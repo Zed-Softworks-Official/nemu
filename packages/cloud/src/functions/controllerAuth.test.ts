@@ -247,6 +247,61 @@ describe('Registering a Controller', () => {
         })
     })
 
+    test('a nonce is spent by a failed attempt too', async () => {
+        const t = setup()
+        const nonce = await challenge(t)
+        const failed = await register(t, { signWith: impostorSecret, nonce })
+        expect(failed.status).toBe(403)
+
+        const retry = await register(t, { nonce })
+
+        expect(retry).toEqual({ status: 401, body: { error: 'bad_challenge' } })
+    })
+
+    test('a nonce Convex did not issue is refused', async () => {
+        const t = setup()
+
+        const attempt = await register(t, {
+            nonce: b64urlEncode(new Uint8Array(32).fill(1)),
+        })
+
+        expect(attempt).toEqual({
+            status: 401,
+            body: { error: 'bad_challenge' },
+        })
+    })
+
+    test('asking for challenges stores nothing, so nobody can use them up', async () => {
+        const t = setup()
+        await register(t)
+        for (let i = 0; i < 50; i++) await challenge(t)
+
+        expect(
+            await t.run((ctx) =>
+                ctx.db.query('spentControllerChallenges').collect()
+            )
+        ).toHaveLength(1)
+        expect(
+            (await post(t, '/controllers/session', await sessionBody(t))).status
+        ).toBe(200)
+    })
+
+    test('an unsigned attempt does not learn which key a Controller ID is bound to', async () => {
+        const t = setup()
+        await register(t)
+        const body = await registrationBody(t, { secret: impostorSecret })
+
+        const attempt = await post(t, '/controllers/register', {
+            ...body,
+            signature: b64urlEncode(new Uint8Array(64)),
+        })
+
+        expect(attempt).toEqual({
+            status: 403,
+            body: { error: 'bad_signature' },
+        })
+    })
+
     test('a nonce expires within a minute', async () => {
         vi.useFakeTimers()
         const t = setup()

@@ -1,4 +1,3 @@
-import { MINUTE, RateLimiter } from '@convex-dev/rate-limiter'
 import {
     acceptableSigningKey,
     b64urlDecode,
@@ -8,7 +7,6 @@ import {
     verifyControllerSession,
 } from '@nemu/protocol/relay-crypto'
 import { ConvexError } from 'convex/values'
-import { components } from '../functions/_generated/api'
 import type { MutationCtx } from '../functions/_generated/server'
 
 // Controller authentication (ADR-0009, NEM-134). Convex issues a fresh,
@@ -31,7 +29,6 @@ export type ControllerAuthErrorCode =
     | 'bad_signature'
     | 'key_mismatch'
     | 'unknown_controller'
-    | 'rate_limited'
 
 export function controllerAuthError(
     code: ControllerAuthErrorCode
@@ -57,7 +54,6 @@ const CONTROLLER_AUTH_ERROR_STATUS: Record<ControllerAuthErrorCode, number> = {
     bad_signature: 403,
     unknown_controller: 404,
     key_mismatch: 409,
-    rate_limited: 429,
 }
 
 export function controllerAuthErrorStatus(code: string): number | null {
@@ -85,64 +81,127 @@ export function isLanIpField(value: unknown): value is string | undefined {
     )
 }
 
-/** A fresh nonce, base64url. Made in an HTTP action, where randomness is real. */
-export function newNonce(): string {
-    return b64urlEncode(
-        crypto.getRandomValues(new Uint8Array(CONTROLLER_NONCE_LENGTH))
+const NONCE_LABEL = new TextEncoder().encode('nemu-controller-challenge-v1')
+const NONCE_TIME_BYTES = 8
+const NONCE_RANDOM_BYTES = 8
+const NONCE_MAC_BYTES =
+    CONTROLLER_NONCE_LENGTH - NONCE_TIME_BYTES - NONCE_RANDOM_BYTES
+
+/**
+ * The key Convex MACs its nonces with, derived from the Controller session
+ * signing key so there is no second secret to configure.
+ */
+async function nonceKey(): Promise<CryptoKey> {
+    const secret = process.env.CONTROLLER_JWT_PRIVATE_KEY
+    if (!secret) throw new Error('CONTROLLER_JWT_PRIVATE_KEY is not configured')
+    const material = await crypto.subtle.digest(
+        'SHA-256',
+        new Uint8Array([...NONCE_LABEL, ...new TextEncoder().encode(secret)])
+    )
+    return await crypto.subtle.importKey(
+        'raw',
+        material,
+        { name: 'HMAC', hash: 'SHA-256' },
+        false,
+        ['sign']
     )
 }
 
-export const controllerRateLimiter = new RateLimiter(components.rateLimiter, {
-    /** Core asks for one at start, then about once an hour. */
-    controllerChallenge: {
-        kind: 'token bucket',
-        rate: 20,
-        period: MINUTE,
-    },
-})
+async function nonceMac(
+    controllerId: string,
+    head: Uint8Array
+): Promise<Uint8Array> {
+    const id = new TextEncoder().encode(controllerId)
+    const message = new Uint8Array(4 + id.length + head.length)
+    new DataView(message.buffer).setUint32(0, id.length)
+    message.set(id, 4)
+    message.set(head, 4 + id.length)
+    const mac = await crypto.subtle.sign('HMAC', await nonceKey(), message)
+    return new Uint8Array(mac).subarray(0, NONCE_MAC_BYTES)
+}
 
-export async function storeChallenge(
-    ctx: MutationCtx,
+/**
+ * A fresh nonce for this Controller, base64url: its expiry, random bytes
+ * and a MAC over both and the Controller ID. Issuing one stores nothing, so
+ * nobody can exhaust a Controller's challenges by asking for them.
+ */
+export async function issueNonce(
+    controllerId: string
+): Promise<{ nonce: string; expiresAt: number }> {
+    const expiresAt = Date.now() + CHALLENGE_TTL_MS
+    const head = new Uint8Array(NONCE_TIME_BYTES + NONCE_RANDOM_BYTES)
+    new DataView(head.buffer).setBigUint64(0, BigInt(expiresAt))
+    head.set(
+        crypto.getRandomValues(new Uint8Array(NONCE_RANDOM_BYTES)),
+        NONCE_TIME_BYTES
+    )
+    const nonce = new Uint8Array(CONTROLLER_NONCE_LENGTH)
+    nonce.set(head)
+    nonce.set(await nonceMac(controllerId, head), head.length)
+    return { nonce: b64urlEncode(nonce), expiresAt }
+}
+
+/**
+ * Checks a nonce Convex issued for this Controller and that has not
+ * expired. Returns its expiry, or throws `bad_challenge`. Whether it was
+ * already used is `spendChallenge`'s to check.
+ */
+export async function checkNonce(
     controllerId: string,
     nonce: string
 ): Promise<number> {
-    const { ok } = await controllerRateLimiter.limit(
-        ctx,
-        'controllerChallenge',
-        { key: controllerId }
+    const bytes = b64urlDecode(nonce)
+    if (bytes === null || bytes.length !== CONTROLLER_NONCE_LENGTH) {
+        throw controllerAuthError('bad_challenge')
+    }
+    const head = bytes.subarray(0, NONCE_TIME_BYTES + NONCE_RANDOM_BYTES)
+    const expected = await nonceMac(controllerId, head)
+    const mac = bytes.subarray(head.length)
+    let difference = 0
+    for (let i = 0; i < NONCE_MAC_BYTES; i++) {
+        difference |= (mac[i] ?? 0) ^ (expected[i] ?? 0)
+    }
+    const expiresAt = Number(
+        new DataView(bytes.buffer, bytes.byteOffset).getBigUint64(0)
     )
-    if (!ok) throw controllerAuthError('rate_limited')
-    const expiresAt = Date.now() + CHALLENGE_TTL_MS
-    await ctx.db.insert('controllerChallenges', {
-        controllerId,
-        nonce,
-        expiresAt,
-    })
+    const now = Date.now()
+    if (
+        difference !== 0 ||
+        expiresAt <= now ||
+        expiresAt > now + CHALLENGE_TTL_MS
+    ) {
+        throw controllerAuthError('bad_challenge')
+    }
     return expiresAt
 }
 
 /**
- * Spends a nonce Convex issued for this Controller. A nonce is gone after
- * one try, whether the signature then checks or not.
+ * Records a checked nonce as used. Runs in its own mutation, before the
+ * signature is checked, so a nonce is gone after one try whatever happens
+ * next. Returns false when it was already used.
  */
-export async function consumeChallenge(
+export async function spendNonce(
     ctx: MutationCtx,
     controllerId: string,
-    nonce: string
-): Promise<Uint8Array> {
-    const row = await ctx.db
-        .query('controllerChallenges')
+    nonce: string,
+    expiresAt: number
+): Promise<boolean> {
+    const spent = await ctx.db
+        .query('spentControllerChallenges')
         .withIndex('by_nonce', (q) => q.eq('nonce', nonce))
         .unique()
-    if (!row) throw controllerAuthError('bad_challenge')
-    await ctx.db.delete(row._id)
+    if (spent) return false
+    await ctx.db.insert('spentControllerChallenges', {
+        controllerId,
+        nonce,
+        expiresAt,
+    })
+    return true
+}
+
+export function nonceBytes(nonce: string): Uint8Array {
     const bytes = b64urlDecode(nonce)
-    if (
-        row.controllerId !== controllerId ||
-        row.expiresAt <= Date.now() ||
-        bytes === null ||
-        bytes.length !== CONTROLLER_NONCE_LENGTH
-    ) {
+    if (bytes === null || bytes.length !== CONTROLLER_NONCE_LENGTH) {
         throw controllerAuthError('bad_challenge')
     }
     return bytes

@@ -1,9 +1,9 @@
 import { v } from 'convex/values'
 import { sessionControllerId } from '../lib/auth'
 import {
+    checkNonce,
     checkRegistrationSignature,
     checkSessionSignature,
-    consumeChallenge,
     controllerAuthError,
     controllerAuthErrorStatus,
     decodePublicKey,
@@ -11,8 +11,9 @@ import {
     isControllerId,
     isControllerName,
     isLanIpField,
-    newNonce,
-    storeChallenge,
+    issueNonce,
+    nonceBytes,
+    spendNonce,
 } from '../lib/controllerChallenge'
 import { authedQuery } from '../lib/customFunctions'
 import { isRfc1918Ipv4, lanHostnameFor } from '../lib/lanHostname'
@@ -74,18 +75,29 @@ async function controllerRow(ctx: QueryCtx, controllerId: string) {
         .unique()
 }
 
-export const issueChallenge = internalMutation({
-    args: { controllerId: v.string(), nonce: v.string() },
-    returns: v.number(),
+/** Marks a checked nonce used; false when it already was. */
+export const spendChallenge = internalMutation({
+    args: {
+        controllerId: v.string(),
+        nonce: v.string(),
+        expiresAt: v.number(),
+    },
+    returns: v.boolean(),
     handler: async (ctx, args) => {
-        return await storeChallenge(ctx, args.controllerId, args.nonce)
+        return await spendNonce(
+            ctx,
+            args.controllerId,
+            args.nonce,
+            args.expiresAt
+        )
     },
 })
 
 /**
  * Registers a Controller, or updates the name and LAN address of one already
  * registered. The first registration of a Controller ID binds it to the key
- * that signed it; a registration with any other key is refused.
+ * that signed it; a registration with any other key is refused. The HTTP
+ * route has checked and spent the nonce.
  */
 export const registerController = internalMutation({
     args: {
@@ -101,27 +113,23 @@ export const registerController = internalMutation({
         lanHostname: v.optional(v.string()),
     }),
     handler: async (ctx, args) => {
-        const nonce = await consumeChallenge(ctx, args.controllerId, args.nonce)
         const publicKey = decodePublicKey(args.publicKey)
         if (publicKey === null) throw controllerAuthError('malformed')
-
-        const existing = await ctx.db
-            .query('controllers')
-            .withIndex('by_controller_id', (q) =>
-                q.eq('controllerId', args.controllerId)
-            )
-            .unique()
-        if (existing && existing.publicKey !== args.publicKey) {
-            throw controllerAuthError('key_mismatch')
-        }
+        // The signature first, so only the key's holder learns whether the
+        // Controller ID is bound to another key.
         checkRegistrationSignature({
             controllerId: args.controllerId,
             publicKey,
             name: args.name,
             lanIp: args.lanIp ?? '',
-            nonce,
+            nonce: nonceBytes(args.nonce),
             signature: args.signature,
         })
+
+        const existing = await controllerRow(ctx, args.controllerId)
+        if (existing && existing.publicKey !== args.publicKey) {
+            throw controllerAuthError('key_mismatch')
+        }
 
         const lanIp =
             args.lanIp && isRfc1918Ipv4(args.lanIp) ? args.lanIp : undefined
@@ -155,7 +163,7 @@ export const registerController = internalMutation({
     },
 })
 
-/** Spends the nonce and checks the signature by the registered key. */
+/** Checks the signature by the registered key over a spent nonce. */
 export const acceptSessionChallenge = internalMutation({
     args: {
         controllerId: v.string(),
@@ -164,35 +172,41 @@ export const acceptSessionChallenge = internalMutation({
     },
     returns: v.null(),
     handler: async (ctx, args) => {
-        const nonce = await consumeChallenge(ctx, args.controllerId, args.nonce)
-        const controller = await ctx.db
-            .query('controllers')
-            .withIndex('by_controller_id', (q) =>
-                q.eq('controllerId', args.controllerId)
-            )
-            .unique()
+        const controller = await controllerRow(ctx, args.controllerId)
         if (!controller) throw controllerAuthError('unknown_controller')
         checkSessionSignature({
             controllerId: args.controllerId,
             registeredKey: controller.publicKey,
-            nonce,
+            nonce: nonceBytes(args.nonce),
             signature: args.signature,
         })
         return null
     },
 })
 
-/** Drops nonces nobody spent. */
+const CHALLENGE_CLEANUP_BATCH = 500
+
+/**
+ * Forgets used nonces once they have expired, when nobody could use them
+ * anyway. Reschedules itself while a full batch remains.
+ */
 export const cleanupChallenges = internalMutation({
     args: {},
     returns: v.number(),
     handler: async (ctx) => {
         const expired = await ctx.db
-            .query('controllerChallenges')
+            .query('spentControllerChallenges')
             .withIndex('by_expires_at', (q) => q.lt('expiresAt', Date.now()))
-            .take(500)
+            .take(CHALLENGE_CLEANUP_BATCH)
         for (const row of expired) {
             await ctx.db.delete(row._id)
+        }
+        if (expired.length === CHALLENGE_CLEANUP_BATCH) {
+            await ctx.scheduler.runAfter(
+                0,
+                internal.controllers.cleanupChallenges,
+                {}
+            )
         }
         return expired.length
     },
@@ -475,23 +489,39 @@ export const getByControllerId = query({
     },
 })
 
-/** Body: `{ controllerId }`. 200 `{ nonce, expiresAt }`. */
-export const challengeHttp = httpAction(async (ctx, req) => {
+/** Body: `{ controllerId }`. 200 `{ nonce, expiresAt }`. Stores nothing. */
+export const challengeHttp = httpAction(async (_ctx, req) => {
     const body = await readJson(req)
     if (!body || !isControllerId(body.controllerId)) {
         return jsonError(400, 'malformed')
     }
-    const nonce = newNonce()
     try {
-        const expiresAt = await ctx.runMutation(
-            internal.controllers.issueChallenge,
-            { controllerId: body.controllerId, nonce }
-        )
-        return json(200, { nonce, expiresAt })
-    } catch (error) {
-        return refusal(error, 'Failed to issue a challenge')
+        return json(200, await issueNonce(body.controllerId))
+    } catch {
+        return jsonError(503, 'Challenges are not configured')
     }
 })
+
+/**
+ * Checks a nonce and marks it used, in its own transaction, so it is spent
+ * even when the signature that comes with it fails. Null when accepted.
+ */
+async function spendBodyNonce(
+    ctx: ActionCtx,
+    controllerId: string,
+    nonce: string
+): Promise<Response | null> {
+    try {
+        const expiresAt = await checkNonce(controllerId, nonce)
+        const fresh = await ctx.runMutation(
+            internal.controllers.spendChallenge,
+            { controllerId, nonce, expiresAt }
+        )
+        return fresh ? null : jsonError(401, 'bad_challenge')
+    } catch (error) {
+        return refusal(error, 'Failed to check the challenge')
+    }
+}
 
 async function mintSession(
     ctx: ActionCtx,
@@ -522,6 +552,8 @@ export const registerHttp = httpAction(async (ctx, req) => {
         return jsonError(400, 'malformed')
     }
     const controllerId = body.controllerId
+    const spent = await spendBodyNonce(ctx, controllerId, body.nonce)
+    if (spent) return spent
 
     let result: { shouldIssue: boolean; lanHostname?: string }
     try {
@@ -576,6 +608,8 @@ export const sessionHttp = httpAction(async (ctx, req) => {
     ) {
         return jsonError(400, 'malformed')
     }
+    const spent = await spendBodyNonce(ctx, body.controllerId, body.nonce)
+    if (spent) return spent
     try {
         await ctx.runMutation(internal.controllers.acceptSessionChallenge, {
             controllerId: body.controllerId,

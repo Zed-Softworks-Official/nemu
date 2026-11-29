@@ -31,10 +31,12 @@ export default defineSchema({
     }).index('by_controller_id', ['controllerId']),
 
     /**
-     * Single-use nonces a Controller signs to register or to get a
-     * Controller session (ADR-0009, NEM-134). Spent on first use.
+     * Challenge nonces already used by a Controller to register or to get a
+     * Controller session (ADR-0009, NEM-134), kept until they expire so none
+     * is used twice. Issuing a nonce stores nothing: it carries its own
+     * expiry and a MAC.
      */
-    controllerChallenges: defineTable({
+    spentControllerChallenges: defineTable({
         controllerId: v.string(),
         /** 32 random bytes, base64url. */
         nonce: v.string(),
