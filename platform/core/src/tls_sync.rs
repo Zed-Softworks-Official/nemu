@@ -48,8 +48,13 @@ type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 
 
 /// Convex's TLS endpoints: Convex in production, a fake CA in tests.
 pub trait TlsTransport: Send + Sync {
-    /// `None` while the Controller has no LAN hostname.
-    fn status(&self) -> BoxFuture<'_, Option<TlsStatus>>;
+    /// `None` while the Controller has no LAN hostname. Reports the
+    /// fingerprint of the certificate Core serves, so Convex revokes the
+    /// one whose key it made only once Core has replaced it.
+    fn status<'a>(
+        &'a self,
+        installed_fingerprint: Option<&'a str>,
+    ) -> BoxFuture<'a, Option<TlsStatus>>;
     fn send_csr<'a>(&'a self, csr_pem: &'a str) -> BoxFuture<'a, ()>;
 }
 
@@ -103,12 +108,19 @@ struct HttpTransport {
 }
 
 impl TlsTransport for HttpTransport {
-    fn status(&self) -> BoxFuture<'_, Option<TlsStatus>> {
+    fn status<'a>(
+        &'a self,
+        installed_fingerprint: Option<&'a str>,
+    ) -> BoxFuture<'a, Option<TlsStatus>> {
         Box::pin(async move {
             let url = format!("{}/controllers/tls", self.site_url);
             let response = self
                 .convex
-                .post(&self.client, &url, &serde_json::json!({}))
+                .post(
+                    &self.client,
+                    &url,
+                    &serde_json::json!({ "installedFingerprint": installed_fingerprint }),
+                )
                 .await
                 .map_err(|e| format!("tls {e}"))?;
             if response.status() == reqwest::StatusCode::NOT_FOUND {
@@ -170,6 +182,12 @@ pub fn csr_for(key_pem: &str, hostname: &str) -> Result<String, String> {
         .serialize_request(&key)
         .and_then(|csr| csr.pem())
         .map_err(|e| format!("csr: {e}"))
+}
+
+/// The SHA-256 of the leaf certificate, hex, as Convex computes it.
+pub fn leaf_fingerprint(cert_pem: &str) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    leaf_der(cert_pem).map(|der| hex::encode(Sha256::digest(der.as_ref())))
 }
 
 fn leaf_der(cert_pem: &str) -> Option<CertificateDer<'static>> {
@@ -255,7 +273,11 @@ pub async fn sync_once(
     tls: &SharedTls,
     clock: &mut CsrClock,
 ) -> Result<SyncOutcome, String> {
-    let Some(status) = transport.status().await? else {
+    let installed = tls::load_issued_pems(pool).await?;
+    let fingerprint = installed
+        .as_ref()
+        .and_then(|(cert, _)| leaf_fingerprint(cert));
+    let Some(status) = transport.status(fingerprint.as_deref()).await? else {
         return Ok(SyncOutcome::NoHostname);
     };
     let pending = pending_key(pool).await?;
@@ -273,7 +295,6 @@ pub async fn sync_once(
         return Ok(SyncOutcome::Installed);
     }
 
-    let installed = tls::load_issued_pems(pool).await?;
     let current = match (&status.cert_pem, &installed) {
         (Some(cert), Some((installed_cert, installed_key))) => {
             cert == installed_cert
@@ -324,6 +345,7 @@ mod tests {
     struct FakeConvex {
         status: Mutex<Option<TlsStatus>>,
         csrs: Mutex<Vec<String>>,
+        reported: Mutex<Option<String>>,
     }
 
     impl FakeConvex {
@@ -335,6 +357,7 @@ mod tests {
                     expires_at: None,
                 })),
                 csrs: Mutex::default(),
+                reported: Mutex::default(),
             }
         }
 
@@ -352,8 +375,14 @@ mod tests {
     }
 
     impl TlsTransport for FakeConvex {
-        fn status(&self) -> BoxFuture<'_, Option<TlsStatus>> {
-            Box::pin(async move { Ok(self.status.lock().unwrap().clone()) })
+        fn status<'a>(
+            &'a self,
+            installed_fingerprint: Option<&'a str>,
+        ) -> BoxFuture<'a, Option<TlsStatus>> {
+            Box::pin(async move {
+                *self.reported.lock().unwrap() = installed_fingerprint.map(str::to_string);
+                Ok(self.status.lock().unwrap().clone())
+            })
         }
 
         fn send_csr<'a>(&'a self, csr_pem: &'a str) -> BoxFuture<'a, ()> {
@@ -457,7 +486,7 @@ mod tests {
         );
         assert_eq!(
             tls::load_issued_pems(&pool).await.unwrap(),
-            Some((cert, key))
+            Some((cert.clone(), key))
         );
         assert!(pending_key(&pool).await.unwrap().is_none());
         assert!(tls.read().unwrap().is_some());
@@ -467,6 +496,11 @@ mod tests {
             SyncOutcome::Current
         );
         assert_eq!(convex.csrs().len(), 1);
+        // Core tells Convex which certificate it now serves.
+        assert_eq!(
+            convex.reported.lock().unwrap().clone(),
+            leaf_fingerprint(&cert)
+        );
     }
 
     #[tokio::test]

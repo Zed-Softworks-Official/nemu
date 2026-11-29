@@ -15,6 +15,7 @@ import {
     nonceBytes,
     spendNonce,
 } from '../lib/controllerChallenge'
+import { leafFingerprint } from '../lib/csr'
 import { authedQuery } from '../lib/customFunctions'
 import { isRfc1918Ipv4, lanHostnameFor } from '../lib/lanHostname'
 import { currentEpoch } from '../lib/membershipRoutes'
@@ -234,6 +235,8 @@ export const saveCsr = internalMutation({
 export const saveIssuedCertificate = internalMutation({
     args: {
         controllerId: v.string(),
+        /** The CSR the certificate was ordered for. */
+        csrPem: v.string(),
         certPem: v.string(),
         expiresAt: v.number(),
         lanHostname: v.string(),
@@ -250,7 +253,11 @@ export const saveIssuedCertificate = internalMutation({
             tlsCertPem: args.certPem,
             tlsExpiresAt: args.expiresAt,
             lanHostname: args.lanHostname,
-            tlsCsrPem: undefined,
+            // A newer CSR that arrived during the order still waits.
+            tlsCsrPem:
+                controller.tlsCsrPem === args.csrPem
+                    ? undefined
+                    : controller.tlsCsrPem,
             tlsKeyPem: undefined,
             legacyTlsCertPem: legacy,
         })
@@ -627,19 +634,26 @@ export const sessionHttp = httpAction(async (ctx, req) => {
 })
 
 /**
- * Needs a Controller session. 200 `{ hostname, certPem?, expiresAt? }`;
- * 404 while the Controller has no LAN hostname. Fetching a certificate for
- * the Controller's own key retires the one whose key Convex made.
+ * Needs a Controller session. Body: `{ installedFingerprint? }`, the SHA-256
+ * of the leaf certificate the Controller serves. 200 `{ hostname, certPem?,
+ * expiresAt? }`; 404 while the Controller has no LAN hostname. Once the
+ * Controller reports it has installed the certificate for its own key, the
+ * one whose key Convex made is revoked.
  */
-export const getTlsHttp = httpAction(async (ctx) => {
+export const getTlsHttp = httpAction(async (ctx, req) => {
     const controllerId = await sessionControllerId(ctx)
     if (!controllerId) return jsonError(401, 'unauthorized')
+    const request = await readJson(req)
 
     const status = await ctx.runQuery(internal.controllers.getTlsStatus, {
         controllerId,
     })
     if (!status) return jsonError(404, 'no_lan_hostname')
-    if (status.retireLegacy) {
+    const installed =
+        status.certPem !== undefined &&
+        typeof request?.installedFingerprint === 'string' &&
+        request.installedFingerprint === (await leafFingerprint(status.certPem))
+    if (status.retireLegacy && installed) {
         await ctx.scheduler.runAfter(
             0,
             internal.acmeActions.revokeLegacyCertificate,
