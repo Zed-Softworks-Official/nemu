@@ -60,6 +60,10 @@ A Controller-signed authorization that binds an Access Client's public keys to o
 A short-lived authorization the Controller gives an Access Client on the home network after the Access Client proves it holds its keys.
 _Avoid_: LAN token, session token
 
+**Controller session**:
+A short-lived authorization Convex gives a Controller after the Controller signs a challenge with its Controller identity key.
+_Avoid_: controller JWT, registration secret
+
 **Pairing code**:
 The short one-time code that proves, during local pairing, that an Access Client and a Controller are talking to each other and not to an impostor.
 
