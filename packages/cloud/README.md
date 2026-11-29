@@ -21,3 +21,19 @@ node scripts/generate-controller-jwt.mjs
 # pipe the printed PEM into: npx convex env set CONTROLLER_JWT_PRIVATE_KEY
 # then push Convex so auth.config picks up the JWKS
 ```
+
+## LAN certificates (NEM-122)
+
+The Controller makes its LAN TLS key and sends a CSR to
+`/controllers/tls/csr`; Convex orders the certificate on DNS-01 and stores
+only the chain. Deployments that ran a release from before NEM-122 still hold
+keys Convex made. After deploying, run this once:
+
+```bash
+npx convex run controllers:retireLegacyTlsKeys
+```
+
+It deletes every such key and keeps each certificate until the Controller
+reports it has installed one for its own key; Convex then revokes the old
+certificate. `controllers.tlsKeyPem` leaves the schema once this has run in
+every deployment.

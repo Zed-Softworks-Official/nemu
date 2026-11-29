@@ -48,6 +48,29 @@ function dnsNames(request: x509.Pkcs10CertificateRequest): string[] | null {
     return names.map((name) => name.value)
 }
 
+/**
+ * The SHA-256 of a PEM chain's leaf certificate, hex. The Controller reports
+ * the fingerprint of the certificate it has installed.
+ */
+export async function leafFingerprint(certPem: string): Promise<string | null> {
+    const match = certPem.match(
+        /-----BEGIN CERTIFICATE-----([A-Za-z0-9+/=\s]+)-----END CERTIFICATE-----/
+    )
+    if (!match?.[1]) return null
+    let der: Uint8Array<ArrayBuffer>
+    try {
+        der = Uint8Array.from(atob(match[1].replace(/\s/g, '')), (char) =>
+            char.charCodeAt(0)
+        )
+    } catch {
+        return null
+    }
+    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', der))
+    return Array.from(digest, (byte) =>
+        byte.toString(16).padStart(2, '0')
+    ).join('')
+}
+
 export async function checkCsr(
     csrPem: string,
     hostname: string

@@ -152,6 +152,7 @@ export const issueForController = internalAction({
 
         await ctx.runMutation(internal.controllers.saveIssuedCertificate, {
             controllerId: args.controllerId,
+            csrPem: csr,
             certPem,
             expiresAt,
             lanHostname: hostname,

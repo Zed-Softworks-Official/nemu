@@ -8,6 +8,7 @@ import * as x509 from '@peculiar/x509'
 import { convexTest } from 'convex-test'
 import { describe, expect, test } from 'vitest'
 import { CONTROLLER_JWT_ISSUER } from '../lib/controllerAuth'
+import { leafFingerprint } from '../lib/csr'
 import { internal } from './_generated/api'
 import schema from './schema'
 
@@ -17,6 +18,9 @@ const CONTROLLER_ID = 'nemu_0123456789abcdef'
 const HOSTNAME = 'nemu-0123456789abcdef.lan.nemu.sh'
 const OTHER_HOSTNAME = 'nemu-fedcba9876543210.lan.nemu.sh'
 const P256 = { name: 'ECDSA', namedCurve: 'P-256', hash: 'SHA-256' }
+/** A stand-in chain: its fingerprint is all the tests read. */
+const CSR_CERT =
+    '-----BEGIN CERTIFICATE-----\nAAEC\n-----END CERTIFICATE-----\n'
 
 function setup() {
     const t = convexTest(schema, modules)
@@ -180,28 +184,53 @@ describe('Reading the certificate', () => {
 
         await t.mutation(internal.controllers.saveIssuedCertificate, {
             controllerId: CONTROLLER_ID,
-            certPem: 'csr-cert',
+            csrPem: 'csr',
+            certPem: CSR_CERT,
             expiresAt,
             lanHostname: HOSTNAME,
         })
 
         const row = await controller(t)
         expect(row).toMatchObject({
-            tlsCertPem: 'csr-cert',
+            tlsCertPem: CSR_CERT,
             tlsExpiresAt: expiresAt,
             legacyTlsCertPem: 'legacy-cert',
         })
         expect(row?.tlsKeyPem).toBeUndefined()
         expect(row?.tlsCsrPem).toBeUndefined()
 
-        // The Controller fetching its own certificate retires the old one.
+        // Fetching the new certificate does not retire the old one: the
+        // Controller may still be serving it.
         expect(await post(t, '/controllers/tls', {})).toEqual({
             status: 200,
-            body: { hostname: HOSTNAME, certPem: 'csr-cert', expiresAt },
+            body: { hostname: HOSTNAME, certPem: CSR_CERT, expiresAt },
+        })
+        expect(await scheduled(t)).not.toContain(
+            'acmeActions:revokeLegacyCertificate'
+        )
+
+        // Reporting it installed does.
+        await post(t, '/controllers/tls', {
+            installedFingerprint: await leafFingerprint(CSR_CERT),
         })
         expect(await scheduled(t)).toContain(
             'acmeActions:revokeLegacyCertificate'
         )
+    })
+
+    test('a CSR that arrives during an order is not cleared by that order', async () => {
+        const t = setup()
+        await seedController(t, { tlsCsrPem: 'renewal-csr' })
+
+        await t.mutation(internal.controllers.saveIssuedCertificate, {
+            controllerId: CONTROLLER_ID,
+            csrPem: 'first-csr',
+            certPem: CSR_CERT,
+            expiresAt: Date.now() + 1000,
+            lanHostname: HOSTNAME,
+        })
+
+        expect((await controller(t))?.tlsCsrPem).toBe('renewal-csr')
     })
 
     test('no response ever carries a private key', async () => {
