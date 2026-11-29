@@ -308,6 +308,19 @@ diesel::table! {
 }
 
 diesel::table! {
+    invitation_outbox (sequence) {
+        sequence -> Int8,
+        invitation_id -> Uuid,
+        #[max_length = 255]
+        email -> Varchar,
+        #[max_length = 16]
+        state -> Varchar,
+        created_at -> Timestamptz,
+        published_at -> Nullable<Timestamptz>,
+    }
+}
+
+diesel::table! {
     members (id) {
         id -> Uuid,
         #[max_length = 255]
@@ -459,6 +472,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     history_retention_checkpoints,
     home_meter_designation_periods,
     home_timezone_periods,
+    invitation_outbox,
     members,
     membership_routing_outbox,
     meter_epochs,

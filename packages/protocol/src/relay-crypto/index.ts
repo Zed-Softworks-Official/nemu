@@ -86,6 +86,17 @@ export {
 } from './grant.ts'
 export { acceptableEncryptionKey, x25519PublicKey } from './hpke.ts'
 export {
+    encodeInvitationProjection,
+    type InvitationProjection,
+    type InvitationState,
+    invitationProjectionSchema,
+    invitationStateSchema,
+    type SignedInvitationProjection,
+    signedInvitationProjectionSchema,
+    signInvitationProjection,
+    verifyInvitationProjection,
+} from './invitation.ts'
+export {
     encodeMembershipProjection,
     type MembershipProjection,
     type MembershipRoutingState,

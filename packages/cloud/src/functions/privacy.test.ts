@@ -53,7 +53,6 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
     /** Single-use nonces a Controller signs (NEM-134); not credentials. */
     controllerChallenges: ['controllerId', 'nonce', 'expiresAt'],
     acmeAccounts: ['directoryUrl', 'accountKeyPem'],
-    pairings: ['userId', 'controllerId', 'createdAt', 'role'],
     membershipRoutes: [
         'controllerId',
         'identityEpoch',
@@ -64,7 +63,15 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
         'accessClientIds',
         'signature',
     ],
-    invites: ['controllerId', 'email', 'invitedByUserId', 'createdAt'],
+    invites: [
+        'controllerId',
+        'identityEpoch',
+        'invitationId',
+        'email',
+        'state',
+        'sequence',
+        'signature',
+    ],
     relayMessages: [
         'kind',
         'controllerId',

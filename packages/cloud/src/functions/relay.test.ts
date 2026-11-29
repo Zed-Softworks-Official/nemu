@@ -325,15 +325,6 @@ describe('Relay envelope storage', () => {
     test('send requires an active Membership by the signed routing projection', async () => {
         const { t, client } = setup()
         await seedController(t)
-        // A legacy pairing alone no longer routes.
-        await t.run(async (ctx) => {
-            await ctx.db.insert('pairings', {
-                userId: USER_ID,
-                controllerId: CONTROLLER_ID,
-                createdAt: Date.now(),
-                role: 'owner',
-            })
-        })
 
         await expect(
             client.mutation(api.relay.send, { sealed: sealedRequest() })

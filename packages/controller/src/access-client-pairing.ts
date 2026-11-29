@@ -70,8 +70,6 @@ export type AccessClientPairingOptions = {
         code: string,
         staging: AccessClientKeyStore
     ) => Promise<void>
-    /** Record the cloud Membership routing projection after LAN pairing. */
-    recordMembership?: (controllerId: string) => Promise<void>
 }
 
 export type AccessClientPairing = {
@@ -171,16 +169,6 @@ export function createAccessClientPairing(
         if (staging.staged()?.enrollment.controllerId !== home.controllerId) {
             set(failure('wrong_home'))
             return
-        }
-
-        if (options.recordMembership) {
-            try {
-                await options.recordMembership(home.controllerId)
-            } catch (err) {
-                if (current(id)) set(failure('unknown', errorMessage(err)))
-                return
-            }
-            if (!current(id)) return
         }
 
         try {
