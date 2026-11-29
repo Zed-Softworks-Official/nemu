@@ -78,7 +78,7 @@ pub(crate) fn app_state(pool: DbPool) -> AppState {
             encryption_key: ControllerEncryptionKey::generate(),
         }),
         convex_site_url: None,
-        registration_secret: None,
+        convex: None,
         lan_ip: None,
         updater: Arc::new(crate::updater_control::SocketUpdater::new(
             "/nonexistent/nemu-updater.sock",

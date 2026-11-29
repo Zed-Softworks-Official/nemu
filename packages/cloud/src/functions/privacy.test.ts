@@ -50,6 +50,8 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
         'tlsKeyPem',
         'tlsExpiresAt',
     ],
+    /** Single-use nonces a Controller signs (NEM-134); not credentials. */
+    controllerChallenges: ['controllerId', 'nonce', 'expiresAt'],
     acmeAccounts: ['directoryUrl', 'accountKeyPem'],
     pairings: ['userId', 'controllerId', 'createdAt', 'role'],
     membershipRoutes: [

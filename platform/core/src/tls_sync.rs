@@ -46,16 +46,11 @@ async fn run_tls_sync(state: AppState, tls: SharedTls) {
 
 async fn poll_once(state: &AppState, site_url: &str, tls: &SharedTls) -> Result<(), String> {
     let url = format!("{}/controllers/tls", site_url.trim_end_matches('/'));
-    let client = reqwest::Client::new();
-    let response = client
-        .post(&url)
-        .json(&serde_json::json!({
-            "controllerId": state.identity.controller_id,
-            "registrationSecret": state.registration_secret,
-        }))
-        .send()
+    let convex = state.convex.as_ref().ok_or("Convex is not configured")?;
+    let response = convex
+        .post(&reqwest::Client::new(), &url, &serde_json::json!({}))
         .await
-        .map_err(|e| format!("tls request failed: {e}"))?;
+        .map_err(|e| format!("tls {e}"))?;
 
     if response.status().as_u16() == 404 {
         return Ok(());

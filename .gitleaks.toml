@@ -4,7 +4,7 @@ title = "nemu"
 useDefault = true
 
 [allowlist]
-description = "Public consumer installer registration secret (intentional shared default)"
+description = "The former public installer registration secret. Removed in NEM-134; still in git history."
 regexTarget = "match"
 regexes = [
     '''43a1d23942fd0757c14aff37da23c95525aaf48ec51deb6935c4ce79b8c56ac6''',

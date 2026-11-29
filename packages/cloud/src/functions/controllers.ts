@@ -1,36 +1,58 @@
 import { v } from 'convex/values'
+import { sessionControllerId } from '../lib/auth'
+import {
+    checkRegistrationSignature,
+    checkSessionSignature,
+    consumeChallenge,
+    controllerAuthError,
+    controllerAuthErrorStatus,
+    decodePublicKey,
+    errorCode,
+    isControllerId,
+    isControllerName,
+    isLanIpField,
+    newNonce,
+    storeChallenge,
+} from '../lib/controllerChallenge'
 import { authedQuery } from '../lib/customFunctions'
 import { isRfc1918Ipv4, lanHostnameFor } from '../lib/lanHostname'
 import { internal } from './_generated/api'
 import {
+    type ActionCtx,
     httpAction,
     internalMutation,
     internalQuery,
     query,
 } from './_generated/server'
 
-function requireRegistrationSecret(
-    provided: string | undefined
-): Response | null {
-    const expected = process.env.CONTROLLER_REGISTRATION_SECRET
-    if (!expected) {
-        return new Response(
-            JSON.stringify({
-                error: 'CONTROLLER_REGISTRATION_SECRET is not configured',
-            }),
-            {
-                status: 503,
-                headers: { 'Content-Type': 'application/json' },
-            }
-        )
+function json(status: number, body: unknown): Response {
+    return new Response(JSON.stringify(body), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+    })
+}
+
+function jsonError(status: number, error: string): Response {
+    return json(status, { error })
+}
+
+/** Maps a refusal to its status and code; anything else is a 500. */
+function refusal(error: unknown, fallback: string): Response {
+    const code = errorCode(error)
+    const status = code === null ? null : controllerAuthErrorStatus(code)
+    if (code !== null && status !== null) return jsonError(status, code)
+    return jsonError(500, fallback)
+}
+
+async function readJson(req: Request): Promise<Record<string, unknown> | null> {
+    try {
+        const body: unknown = await req.json()
+        return typeof body === 'object' && body !== null && !Array.isArray(body)
+            ? (body as Record<string, unknown>)
+            : null
+    } catch {
+        return null
     }
-    if (provided !== expected) {
-        return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-            status: 401,
-            headers: { 'Content-Type': 'application/json' },
-        })
-    }
-    return null
 }
 
 const controllerPublicValidator = v.object({
@@ -41,23 +63,36 @@ const controllerPublicValidator = v.object({
     lanHostname: v.optional(v.string()),
 })
 
+export const issueChallenge = internalMutation({
+    args: { controllerId: v.string(), nonce: v.string() },
+    returns: v.number(),
+    handler: async (ctx, args) => {
+        return await storeChallenge(ctx, args.controllerId, args.nonce)
+    },
+})
+
+/**
+ * Registers a Controller, or updates the name and LAN address of one already
+ * registered. The first registration of a Controller ID binds it to the key
+ * that signed it; a registration with any other key is refused.
+ */
 export const registerController = internalMutation({
     args: {
         controllerId: v.string(),
         publicKey: v.string(),
         name: v.string(),
         lanIp: v.optional(v.string()),
+        nonce: v.string(),
+        signature: v.string(),
     },
     returns: v.object({
         shouldIssue: v.boolean(),
         lanHostname: v.optional(v.string()),
     }),
     handler: async (ctx, args) => {
-        const lanIp =
-            args.lanIp && isRfc1918Ipv4(args.lanIp) ? args.lanIp : undefined
-        const lanHostname = lanIp
-            ? lanHostnameFor(args.controllerId)
-            : undefined
+        const nonce = await consumeChallenge(ctx, args.controllerId, args.nonce)
+        const publicKey = decodePublicKey(args.publicKey)
+        if (publicKey === null) throw controllerAuthError('malformed')
 
         const existing = await ctx.db
             .query('controllers')
@@ -65,10 +100,26 @@ export const registerController = internalMutation({
                 q.eq('controllerId', args.controllerId)
             )
             .unique()
+        if (existing && existing.publicKey !== args.publicKey) {
+            throw controllerAuthError('key_mismatch')
+        }
+        checkRegistrationSignature({
+            controllerId: args.controllerId,
+            publicKey,
+            name: args.name,
+            lanIp: args.lanIp ?? '',
+            nonce,
+            signature: args.signature,
+        })
+
+        const lanIp =
+            args.lanIp && isRfc1918Ipv4(args.lanIp) ? args.lanIp : undefined
+        const lanHostname = lanIp
+            ? lanHostnameFor(args.controllerId)
+            : undefined
 
         if (existing) {
             await ctx.db.patch(existing._id, {
-                publicKey: args.publicKey,
                 name: args.name,
                 ...(lanIp ? { lanIp, lanHostname } : {}),
             })
@@ -90,6 +141,49 @@ export const registerController = internalMutation({
             shouldIssue: Boolean(lanIp),
             lanHostname,
         }
+    },
+})
+
+/** Spends the nonce and checks the signature by the registered key. */
+export const acceptSessionChallenge = internalMutation({
+    args: {
+        controllerId: v.string(),
+        nonce: v.string(),
+        signature: v.string(),
+    },
+    returns: v.null(),
+    handler: async (ctx, args) => {
+        const nonce = await consumeChallenge(ctx, args.controllerId, args.nonce)
+        const controller = await ctx.db
+            .query('controllers')
+            .withIndex('by_controller_id', (q) =>
+                q.eq('controllerId', args.controllerId)
+            )
+            .unique()
+        if (!controller) throw controllerAuthError('unknown_controller')
+        checkSessionSignature({
+            controllerId: args.controllerId,
+            registeredKey: controller.publicKey,
+            nonce,
+            signature: args.signature,
+        })
+        return null
+    },
+})
+
+/** Drops nonces nobody spent. */
+export const cleanupChallenges = internalMutation({
+    args: {},
+    returns: v.number(),
+    handler: async (ctx) => {
+        const expired = await ctx.db
+            .query('controllerChallenges')
+            .withIndex('by_expires_at', (q) => q.lt('expiresAt', Date.now()))
+            .take(500)
+        for (const row of expired) {
+            await ctx.db.delete(row._id)
+        }
+        return expired.length
     },
 })
 
@@ -302,186 +396,131 @@ export const getByControllerId = query({
     },
 })
 
-export const registerHttp = httpAction(async (ctx, req) => {
-    let body: {
-        controllerId?: string
-        publicKey?: string
-        name?: string
-        registrationSecret?: string
-        lanIp?: string
+/** Body: `{ controllerId }`. 200 `{ nonce, expiresAt }`. */
+export const challengeHttp = httpAction(async (ctx, req) => {
+    const body = await readJson(req)
+    if (!body || !isControllerId(body.controllerId)) {
+        return jsonError(400, 'malformed')
     }
+    const nonce = newNonce()
     try {
-        body = await req.json()
-    } catch {
-        return new Response(JSON.stringify({ error: 'Invalid JSON' }), {
-            status: 400,
-            headers: { 'Content-Type': 'application/json' },
-        })
+        const expiresAt = await ctx.runMutation(
+            internal.controllers.issueChallenge,
+            { controllerId: body.controllerId, nonce }
+        )
+        return json(200, { nonce, expiresAt })
+    } catch (error) {
+        return refusal(error, 'Failed to issue a challenge')
     }
+})
 
-    const secretError = requireRegistrationSecret(body.registrationSecret)
-    if (secretError) return secretError
+async function mintSession(
+    ctx: ActionCtx,
+    controllerId: string
+): Promise<{ token: string; expiresAt: number }> {
+    return await ctx.runAction(
+        internal.controllerJwtActions.mintControllerSession,
+        { controllerId }
+    )
+}
 
-    if (!body.controllerId || !body.publicKey || !body.name) {
-        return new Response(
-            JSON.stringify({
-                error: 'controllerId, publicKey, and name are required',
-            }),
+/**
+ * Body: `{ controllerId, publicKey, name, lanIp?, nonce, signature }`, the
+ * signature by `publicKey` over the registration and a nonce from
+ * `/controllers/challenge`. 200 `{ ok, lanHostname?, token, expiresAt }`.
+ */
+export const registerHttp = httpAction(async (ctx, req) => {
+    const body = await readJson(req)
+    if (
+        !body ||
+        !isControllerId(body.controllerId) ||
+        typeof body.publicKey !== 'string' ||
+        !isControllerName(body.name) ||
+        !isLanIpField(body.lanIp) ||
+        typeof body.nonce !== 'string' ||
+        typeof body.signature !== 'string'
+    ) {
+        return jsonError(400, 'malformed')
+    }
+    const controllerId = body.controllerId
+
+    let result: { shouldIssue: boolean; lanHostname?: string }
+    try {
+        result = await ctx.runMutation(
+            internal.controllers.registerController,
             {
-                status: 400,
-                headers: { 'Content-Type': 'application/json' },
+                controllerId,
+                publicKey: body.publicKey,
+                name: body.name,
+                lanIp: body.lanIp,
+                nonce: body.nonce,
+                signature: body.signature,
             }
         )
+    } catch (error) {
+        return refusal(error, 'Failed to register')
     }
-
-    const result = await ctx.runMutation(
-        internal.controllers.registerController,
-        {
-            controllerId: body.controllerId,
-            publicKey: body.publicKey,
-            name: body.name,
-            lanIp: body.lanIp,
-        }
-    )
 
     if (result.shouldIssue) {
         await ctx.scheduler.runAfter(
             0,
             internal.acmeActions.issueForController,
-            {
-                controllerId: body.controllerId,
-            }
+            { controllerId }
         )
     }
 
-    let session: { token: string; expiresAt: number } | undefined
     try {
-        session = await ctx.runAction(
-            internal.controllerJwtActions.mintControllerSession,
-            { controllerId: body.controllerId }
-        )
-    } catch (error) {
-        console.error('Failed to mint controller session on register', error)
-    }
-
-    return new Response(
-        JSON.stringify({
+        const session = await mintSession(ctx, controllerId)
+        return json(200, {
             ok: true,
             lanHostname: result.lanHostname,
-            ...(session
-                ? { token: session.token, expiresAt: session.expiresAt }
-                : {}),
-        }),
-        {
-            status: 200,
-            headers: { 'Content-Type': 'application/json' },
-        }
-    )
+            token: session.token,
+            expiresAt: session.expiresAt,
+        })
+    } catch {
+        return jsonError(500, 'Failed to mint a session')
+    }
 })
 
+/**
+ * Body: `{ controllerId, nonce, signature }`, the signature by the
+ * registered key over a nonce from `/controllers/challenge`.
+ * 200 `{ token, expiresAt }`.
+ */
 export const sessionHttp = httpAction(async (ctx, req) => {
-    let body: {
-        controllerId?: string
-        registrationSecret?: string
+    const body = await readJson(req)
+    if (
+        !body ||
+        !isControllerId(body.controllerId) ||
+        typeof body.nonce !== 'string' ||
+        typeof body.signature !== 'string'
+    ) {
+        return jsonError(400, 'malformed')
     }
     try {
-        body = await req.json()
-    } catch {
-        return new Response(JSON.stringify({ error: 'Invalid JSON' }), {
-            status: 400,
-            headers: { 'Content-Type': 'application/json' },
-        })
-    }
-
-    const secretError = requireRegistrationSecret(body.registrationSecret)
-    if (secretError) return secretError
-
-    if (!body.controllerId) {
-        return new Response(
-            JSON.stringify({ error: 'controllerId is required' }),
-            {
-                status: 400,
-                headers: { 'Content-Type': 'application/json' },
-            }
-        )
-    }
-
-    const exists = await ctx.runQuery(internal.relay.controllerExists, {
-        controllerId: body.controllerId,
-    })
-    if (!exists) {
-        return new Response(JSON.stringify({ error: 'Controller not found' }), {
-            status: 404,
-            headers: { 'Content-Type': 'application/json' },
-        })
-    }
-
-    try {
-        const session = await ctx.runAction(
-            internal.controllerJwtActions.mintControllerSession,
-            { controllerId: body.controllerId }
-        )
-        return new Response(JSON.stringify(session), {
-            status: 200,
-            headers: { 'Content-Type': 'application/json' },
+        await ctx.runMutation(internal.controllers.acceptSessionChallenge, {
+            controllerId: body.controllerId,
+            nonce: body.nonce,
+            signature: body.signature,
         })
     } catch (error) {
-        const message =
-            error instanceof Error ? error.message : 'Failed to mint session'
-        return new Response(JSON.stringify({ error: message }), {
-            status: 500,
-            headers: { 'Content-Type': 'application/json' },
-        })
+        return refusal(error, 'Failed to check the challenge')
+    }
+    try {
+        return json(200, await mintSession(ctx, body.controllerId))
+    } catch {
+        return jsonError(500, 'Failed to mint a session')
     }
 })
 
-export const getTlsHttp = httpAction(async (ctx, req) => {
-    let body: {
-        controllerId?: string
-        registrationSecret?: string
-    }
-    try {
-        body = await req.json()
-    } catch {
-        return new Response(JSON.stringify({ error: 'Invalid JSON' }), {
-            status: 400,
-            headers: { 'Content-Type': 'application/json' },
-        })
-    }
-
-    const expected = process.env.CONTROLLER_REGISTRATION_SECRET
-    if (expected && body.registrationSecret !== expected) {
-        return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-            status: 401,
-            headers: { 'Content-Type': 'application/json' },
-        })
-    }
-
-    if (!body.controllerId) {
-        return new Response(
-            JSON.stringify({ error: 'controllerId is required' }),
-            {
-                status: 400,
-                headers: { 'Content-Type': 'application/json' },
-            }
-        )
-    }
+/** Needs a Controller session; serves that Controller's TLS material. */
+export const getTlsHttp = httpAction(async (ctx) => {
+    const controllerId = await sessionControllerId(ctx)
+    if (!controllerId) return jsonError(401, 'unauthorized')
 
     const bundle = await ctx.runQuery(internal.controllers.getTlsBundle, {
-        controllerId: body.controllerId,
+        controllerId,
     })
-    if (!bundle) {
-        return new Response(
-            JSON.stringify({ error: 'TLS material not ready' }),
-            {
-                status: 404,
-                headers: { 'Content-Type': 'application/json' },
-            }
-        )
-    }
-
-    return new Response(JSON.stringify(bundle), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-    })
+    if (!bundle) return jsonError(404, 'TLS material not ready')
+    return json(200, bundle)
 })

@@ -264,21 +264,24 @@ pub async fn publish_pending(
     Ok(published)
 }
 
-/// Publishes to Convex over HTTP (`POST /membership/publish`), authenticated
-/// like the Relay HTTP fallback. Convex checks the signature against the
-/// Controller public key it registered.
+/// Publishes to Convex over HTTP (`POST /membership/publish`) with the
+/// Controller session. Convex checks the signature against the Controller
+/// public key it registered.
 pub struct HttpSink {
     client: reqwest::Client,
     url: String,
-    registration_secret: Option<String>,
+    convex: std::sync::Arc<crate::registration::ControllerSessions>,
 }
 
 impl HttpSink {
-    pub fn new(site_url: &str, registration_secret: Option<String>) -> Self {
+    pub fn new(
+        site_url: &str,
+        convex: std::sync::Arc<crate::registration::ControllerSessions>,
+    ) -> Self {
         Self {
             client: reqwest::Client::new(),
             url: format!("{}/membership/publish", site_url.trim_end_matches('/')),
-            registration_secret,
+            convex,
         }
     }
 }
@@ -291,15 +294,10 @@ struct PublishReply {
 impl ProjectionSink for HttpSink {
     async fn publish(&self, signed: &SignedMembershipProjection) -> Result<PublishOutcome, String> {
         let response = self
-            .client
-            .post(&self.url)
-            .json(&json!({
-                "registrationSecret": self.registration_secret,
-                "signed": signed,
-            }))
-            .send()
+            .convex
+            .post(&self.client, &self.url, &json!({ "signed": signed }))
             .await
-            .map_err(|e| format!("publish request failed: {e}"))?;
+            .map_err(|e| format!("publish {e}"))?;
         let status = response.status();
         if !status.is_success() {
             return Err(format!("publish failed ({status})"));

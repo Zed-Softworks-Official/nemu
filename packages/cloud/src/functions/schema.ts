@@ -14,6 +14,19 @@ export default defineSchema({
         tlsExpiresAt: v.optional(v.number()),
     }).index('by_controller_id', ['controllerId']),
 
+    /**
+     * Single-use nonces a Controller signs to register or to get a
+     * Controller session (ADR-0009, NEM-134). Spent on first use.
+     */
+    controllerChallenges: defineTable({
+        controllerId: v.string(),
+        /** 32 random bytes, base64url. */
+        nonce: v.string(),
+        expiresAt: v.number(),
+    })
+        .index('by_nonce', ['nonce'])
+        .index('by_expires_at', ['expiresAt']),
+
     acmeAccounts: defineTable({
         directoryUrl: v.string(),
         accountKeyPem: v.string(),

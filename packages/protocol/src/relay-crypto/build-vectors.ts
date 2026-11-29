@@ -16,6 +16,10 @@ import {
     utf8Encode,
 } from './bytes.ts'
 import {
+    signControllerRegistration,
+    signControllerSession,
+} from './controller-auth.ts'
+import {
     CpaceInitiator,
     CpaceResponder,
     confirmationTag,
@@ -623,6 +627,53 @@ export async function buildRelayCryptoVectors() {
         signer(controller)
     )
 
+    const registration = {
+        controllerId: CONTROLLER_ID,
+        publicKey: hexDecode(controller.signingPublic),
+        name: 'Home',
+        lanIp: '192.168.1.20',
+        nonce: seed('controller-auth/register-nonce'),
+    }
+    const registrationSignature = await signControllerRegistration(
+        signer(controller),
+        registration
+    )
+    const impostorRegistration = {
+        ...registration,
+        publicKey: hexDecode(impostor.signingPublic),
+    }
+    const impostorRegistrationSignature = await signControllerRegistration(
+        signer(impostor),
+        impostorRegistration
+    )
+    const registrationJson = (
+        r: typeof registration,
+        signature: Uint8Array,
+        overrides: Record<string, string> = {}
+    ) => ({
+        controllerId: r.controllerId,
+        publicKey: hexEncode(r.publicKey),
+        controllerName: r.name,
+        lanIp: r.lanIp,
+        nonce: hexEncode(r.nonce),
+        signature: hexEncode(signature),
+        ...overrides,
+    })
+    const controllerSession = {
+        controllerId: CONTROLLER_ID,
+        nonce: seed('controller-auth/session-nonce'),
+    }
+    const controllerSessionSignature = await signControllerSession(
+        signer(controller),
+        controllerSession
+    )
+    const controllerSessionJson = (overrides: Record<string, string> = {}) => ({
+        controllerId: controllerSession.controllerId,
+        nonce: hexEncode(controllerSession.nonce),
+        signature: hexEncode(controllerSessionSignature),
+        ...overrides,
+    })
+
     const policy = {
         controllerId: CONTROLLER_ID,
         identityEpoch: IDENTITY_EPOCH,
@@ -688,7 +739,74 @@ export async function buildRelayCryptoVectors() {
         lanRefusals: [
             { name: 'Local session refused: tombstoned', ...lanRefusalJson() },
         ],
+        /** Signed by the key each registers (NEM-134). */
+        controllerRegistrations: [
+            {
+                name: 'Controller registration',
+                ...registrationJson(registration, registrationSignature),
+            },
+            {
+                name: 'Controller registration without a LAN address',
+                ...registrationJson(
+                    { ...registration, lanIp: '' },
+                    await signControllerRegistration(signer(controller), {
+                        ...registration,
+                        lanIp: '',
+                    })
+                ),
+            },
+        ],
+        /** Signed by `keys.controller` over a Convex nonce (NEM-134). */
+        controllerSessions: [
+            {
+                name: 'Controller session challenge',
+                ...controllerSessionJson(),
+            },
+        ],
         rejections: {
+            /** Each must fail verification against its own `publicKey`. */
+            controllerRegistrations: [
+                {
+                    name: 'claiming the Controller key, signed by another',
+                    ...registrationJson(
+                        registration,
+                        impostorRegistrationSignature
+                    ),
+                },
+                {
+                    name: 'with its LAN address rewritten',
+                    ...registrationJson(registration, registrationSignature, {
+                        lanIp: '10.0.0.66',
+                    }),
+                },
+                {
+                    name: 'over another nonce',
+                    ...registrationJson(registration, registrationSignature, {
+                        nonce: hexEncode(seed('controller-auth/other')),
+                    }),
+                },
+            ],
+            /** Each must fail verification against `keys.controller`. */
+            controllerSessions: [
+                {
+                    name: 'over another nonce',
+                    ...controllerSessionJson({
+                        nonce: hexEncode(seed('controller-auth/other')),
+                    }),
+                },
+                {
+                    name: 'for another Controller',
+                    ...controllerSessionJson({
+                        controllerId: 'nemu_fedcba9876543210',
+                    }),
+                },
+                {
+                    name: 'used as a registration signature',
+                    ...controllerSessionJson({
+                        signature: hexEncode(registrationSignature),
+                    }),
+                },
+            ],
             /** Each must fail verification against `keys.controller`. */
             lanRefusals: [
                 {

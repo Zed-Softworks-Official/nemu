@@ -14,6 +14,7 @@
 //! - [`envelope`]: sealed Relay requests, responses and pushes.
 //! - [`grant`]: Access grants as EdDSA JWS.
 //! - [`projection`]: signed Membership routing projections.
+//! - [`controller_auth`]: the Controller's signed challenges to Convex.
 //! - [`replay`]: the 64-entry sliding counter window.
 //! - [`session`]: the Local session challenge, and checks on Access Client
 //!   public keys before Core binds them into an Access grant.
@@ -22,6 +23,7 @@
 //! are NEM-132's, so their sealing is still unused outside tests.
 #![cfg_attr(not(test), allow(dead_code))]
 
+pub mod controller_auth;
 pub mod cpace;
 pub mod envelope;
 pub mod grant;

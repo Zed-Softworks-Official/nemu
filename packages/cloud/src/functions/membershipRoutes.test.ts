@@ -11,7 +11,8 @@ import {
     verifyMembershipProjection,
 } from '@nemu/protocol/relay-crypto'
 import { convexTest } from 'convex-test'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
+import { CONTROLLER_JWT_ISSUER } from '../lib/controllerAuth'
 import { api } from './_generated/api'
 import schema from './schema'
 
@@ -19,7 +20,6 @@ const modules = import.meta.glob('./**/*.*s')
 
 const CONTROLLER_ID = 'nemu_0123456789abcdef'
 const USER_ID = 'user_2abc'
-const REGISTRATION_SECRET = 'registration-secret'
 const controllerSecret = new Uint8Array(32).fill(7)
 const impostorSecret = new Uint8Array(32).fill(9)
 const controllerKey = ed25519PublicKey(controllerSecret)
@@ -76,8 +76,17 @@ async function signed(
     )
 }
 
-async function publish(t: TestConvex, body: unknown) {
-    const response = await t.fetch('/membership/publish', {
+/** Posts as the Controller session for `as`; `as: null` sends none. */
+async function publish(
+    t: TestConvex,
+    body: unknown,
+    as: string | null = CONTROLLER_ID
+) {
+    const caller =
+        as === null
+            ? t
+            : t.withIdentity({ subject: as, issuer: CONTROLLER_JWT_ISSUER })
+    const response = await caller.fetch('/membership/publish', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -105,10 +114,6 @@ async function routes(t: TestConvex) {
     return await t.run((ctx) => ctx.db.query('membershipRoutes').collect())
 }
 
-beforeEach(() => {
-    vi.stubEnv('CONTROLLER_REGISTRATION_SECRET', REGISTRATION_SECRET)
-})
-
 afterEach(() => {
     vi.unstubAllEnvs()
     vi.restoreAllMocks()
@@ -122,7 +127,6 @@ describe('Publishing Membership routing projections', () => {
 
         expect(
             await publish(t, {
-                registrationSecret: REGISTRATION_SECRET,
                 signed: projectionSigned,
             })
         ).toEqual({ status: 200, body: { outcome: 'stored' } })
@@ -152,7 +156,6 @@ describe('Publishing Membership routing projections', () => {
 
         expect(
             await publish(t, {
-                registrationSecret: REGISTRATION_SECRET,
                 signed: await signed({}, impostorSecret),
             })
         ).toEqual({ status: 403, body: { error: 'bad_signature' } })
@@ -160,37 +163,42 @@ describe('Publishing Membership routing projections', () => {
         tampered.projection.accessClientIds = ['someone-elses']
         expect(
             await publish(t, {
-                registrationSecret: REGISTRATION_SECRET,
                 signed: tampered,
             })
         ).toEqual({ status: 403, body: { error: 'bad_signature' } })
         expect(await routes(t)).toEqual([])
     })
 
-    test('malformed projections, unknown Controllers and a wrong secret are refused', async () => {
+    test('malformed projections, unknown or other Controllers, and calls without a session are refused', async () => {
         const { t } = setup()
         await seedController(t)
         const good = await signed()
 
         expect(
             await publish(t, {
-                registrationSecret: REGISTRATION_SECRET,
                 signed: {
                     ...good,
                     projection: { ...good.projection, role: 'owner' },
                 },
             })
         ).toEqual({ status: 400, body: { error: 'malformed' } })
+        const other = 'nemu_fedcba9876543210'
         expect(
-            await publish(t, {
-                registrationSecret: REGISTRATION_SECRET,
-                signed: await signed({ controllerId: 'nemu_fedcba9876543210' }),
-            })
+            await publish(
+                t,
+                { signed: await signed({ controllerId: other }) },
+                other
+            )
         ).toEqual({ status: 404, body: { error: 'Controller not found' } })
         expect(
-            (await publish(t, { registrationSecret: 'wrong', signed: good }))
-                .status
-        ).toBe(401)
+            await publish(t, {
+                signed: await signed({ controllerId: other }),
+            })
+        ).toEqual({ status: 403, body: { error: 'wrong_controller' } })
+        expect(await publish(t, { signed: good }, null)).toEqual({
+            status: 401,
+            body: { error: 'unauthorized' },
+        })
         expect(await routes(t)).toEqual([])
     })
 
@@ -198,7 +206,6 @@ describe('Publishing Membership routing projections', () => {
         const { t } = setup()
         await seedController(t)
         const body = async (overrides: Partial<MembershipProjection>) => ({
-            registrationSecret: REGISTRATION_SECRET,
             signed: await signed(overrides),
         })
 
@@ -232,7 +239,6 @@ describe('Relay routing on the projection', () => {
         await seedController(t)
         const publishAt = async (overrides: Partial<MembershipProjection>) =>
             await publish(t, {
-                registrationSecret: REGISTRATION_SECRET,
                 signed: await signed(overrides),
             })
 
@@ -254,7 +260,6 @@ describe('Relay routing on the projection', () => {
         await seedController(t)
         const original = await signed({ sequence: 3 })
         await publish(t, {
-            registrationSecret: REGISTRATION_SECRET,
             signed: original,
         })
         const args = {
@@ -290,11 +295,9 @@ describe('Relay routing on the projection', () => {
 
         const good = await signed()
         await publish(t, {
-            registrationSecret: REGISTRATION_SECRET,
             signed: good,
         })
         await publish(t, {
-            registrationSecret: REGISTRATION_SECRET,
             signed: await signed({}, impostorSecret),
         })
 

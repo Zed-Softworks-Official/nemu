@@ -12,6 +12,12 @@ import { ed25519 } from '@noble/curves/ed25519.js'
 import { buildRelayCryptoVectors } from './build-vectors.ts'
 import { hexDecode, hexEncode, utf8Decode, utf8Encode } from './bytes.ts'
 import {
+    signControllerRegistration,
+    signControllerSession,
+    verifyControllerRegistration,
+    verifyControllerSession,
+} from './controller-auth.ts'
+import {
     CpaceError,
     CpaceInitiator,
     CpaceResponder,
@@ -615,6 +621,78 @@ describe('LAN pair-again refusals', () => {
                 verifyLanRefusal(
                     h(controller.signingPublic),
                     refusal(r),
+                    h(r.signature)
+                ),
+                false
+            )
+        })
+    }
+})
+
+describe('Controller authentication', () => {
+    const registration = (v: {
+        controllerId: string
+        publicKey: string
+        controllerName: string
+        lanIp: string
+        nonce: string
+    }) => ({
+        controllerId: v.controllerId,
+        publicKey: h(v.publicKey),
+        name: v.controllerName,
+        lanIp: v.lanIp,
+        nonce: h(v.nonce),
+    })
+    const session = (v: { controllerId: string; nonce: string }) => ({
+        controllerId: v.controllerId,
+        nonce: h(v.nonce),
+    })
+
+    for (const v of fixture.controllerRegistrations) {
+        it(`signs and verifies: ${v.name}`, async () => {
+            const signature = await signControllerRegistration(
+                ed25519Signer(h(controller.signingSecret)),
+                registration(v)
+            )
+            assert.equal(hexEncode(signature), v.signature)
+            assert.ok(
+                verifyControllerRegistration(registration(v), h(v.signature))
+            )
+        })
+    }
+
+    for (const r of fixture.rejections.controllerRegistrations) {
+        it(`rejects a registration ${r.name}`, () => {
+            assert.equal(
+                verifyControllerRegistration(registration(r), h(r.signature)),
+                false
+            )
+        })
+    }
+
+    for (const v of fixture.controllerSessions) {
+        it(`signs and verifies: ${v.name}`, async () => {
+            const signature = await signControllerSession(
+                ed25519Signer(h(controller.signingSecret)),
+                session(v)
+            )
+            assert.equal(hexEncode(signature), v.signature)
+            assert.ok(
+                verifyControllerSession(
+                    h(controller.signingPublic),
+                    session(v),
+                    h(v.signature)
+                )
+            )
+        })
+    }
+
+    for (const r of fixture.rejections.controllerSessions) {
+        it(`rejects a session challenge ${r.name}`, () => {
+            assert.equal(
+                verifyControllerSession(
+                    h(controller.signingPublic),
+                    session(r),
                     h(r.signature)
                 ),
                 false
