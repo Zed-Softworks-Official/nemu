@@ -1,18 +1,17 @@
 import {
-    type InvitationProjection,
-    ProjectionError,
     signedInvitationProjectionSchema,
     supersedesProjection,
     verifyInvitationProjection,
 } from '@nemu/protocol/relay-crypto'
 import type { MutationCtx, QueryCtx } from '../functions/_generated/server'
+import { currentEpoch } from './membershipRoutes'
 import {
     controllerFor,
-    currentEpoch,
-    decodeBase64,
     type PublishOutcome,
     projectionError,
-} from './membershipRoutes'
+    publishingControllerKey,
+    verified,
+} from './projections'
 
 // Signed Invitation projections (ADR-0005, NEM-135). The Controller is the
 // only Invitation authority: an Invitation is its pending Member. Convex
@@ -32,22 +31,14 @@ export async function publishInvitation(
     const parsed = signedInvitationProjectionSchema.safeParse(signed)
     if (!parsed.success) throw projectionError('malformed')
     const { controllerId } = parsed.data.projection
-    if (controllerId !== sessionControllerId) {
-        throw projectionError('wrong_controller')
-    }
-    const controller = await controllerFor(ctx, controllerId)
-    if (!controller) throw projectionError('unknown_controller')
-    const key = decodeBase64(controller.publicKey)
-    if (key === null || key.length !== 32)
-        throw projectionError('bad_signature')
-
-    let projection: InvitationProjection
-    try {
-        projection = verifyInvitationProjection(parsed.data, controllerId, key)
-    } catch (error) {
-        if (error instanceof ProjectionError) throw projectionError(error.code)
-        throw error
-    }
+    const key = await publishingControllerKey(
+        ctx,
+        controllerId,
+        sessionControllerId
+    )
+    const projection = verified(() =>
+        verifyInvitationProjection(parsed.data, controllerId, key)
+    )
 
     const current = await ctx.db
         .query('invites')

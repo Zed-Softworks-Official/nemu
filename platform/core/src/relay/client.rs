@@ -52,14 +52,17 @@ async fn run_relay_loop(state: AppState) {
 
     info!(%cloud_url, "relay client started");
     spawn_capability_pushes(state.clone(), site_url.clone());
-    crate::pairing::routing::spawn_publisher(
-        state.clone(),
-        crate::pairing::routing::HttpSink::new(&site_url, convex.clone()),
-    );
-    crate::pairing::invitations::spawn_publisher(
-        state.clone(),
-        crate::pairing::invitations::HttpSink::new(&site_url, convex.clone()),
-    );
+    {
+        use crate::pairing::outbox::{HttpSink, spawn_publisher};
+        spawn_publisher::<crate::pairing::routing::RoutingOutbox>(
+            state.clone(),
+            HttpSink::new(&site_url, "/membership/publish", convex.clone()),
+        );
+        spawn_publisher::<crate::pairing::invitations::InvitationOutbox>(
+            state.clone(),
+            HttpSink::new(&site_url, "/invitations/publish", convex.clone()),
+        );
+    }
 
     loop {
         match run_subscription_relay(&state, &convex, &cloud_url).await {

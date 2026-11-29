@@ -1,14 +1,18 @@
 import {
-    type MembershipProjection,
-    ProjectionError,
     type SignedMembershipProjection,
     signedMembershipProjectionSchema,
     supersedesProjection,
     verifyMembershipProjection,
 } from '@nemu/protocol/relay-crypto'
-import { ConvexError, v } from 'convex/values'
+import { v } from 'convex/values'
 import type { Doc } from '../functions/_generated/dataModel'
 import type { MutationCtx, QueryCtx } from '../functions/_generated/server'
+import {
+    type PublishOutcome,
+    projectionError,
+    publishingControllerKey,
+    verified,
+} from './projections'
 
 // Signed Membership routing projections (ADR-0005, ADR-0011, NEM-133). The
 // Controller is the Membership authority; Convex keeps only the latest
@@ -34,46 +38,6 @@ export const signedMembershipProjectionValidator = v.object({
     }),
     signature: v.string(),
 })
-
-export type PublishOutcome = 'stored' | 'stale'
-
-export type ProjectionPublishErrorCode =
-    | 'malformed'
-    | 'bad_signature'
-    | 'wrong_controller'
-    | 'unknown_controller'
-
-/** Error codes only, so a refusal never echoes what it was sent. */
-export function projectionError(code: ProjectionPublishErrorCode): ConvexError<{
-    code: ProjectionPublishErrorCode
-}> {
-    const error = new ConvexError({ code })
-    error.message = code
-    return error
-}
-
-/** Controllers register their Ed25519 public key as standard base64. */
-export function decodeBase64(text: string): Uint8Array | null {
-    try {
-        const binary = atob(text)
-        const bytes = new Uint8Array(binary.length)
-        for (let i = 0; i < binary.length; i++) {
-            bytes[i] = binary.charCodeAt(i)
-        }
-        return bytes
-    } catch {
-        return null
-    }
-}
-
-export async function controllerFor(ctx: QueryCtx, controllerId: string) {
-    return await ctx.db
-        .query('controllers')
-        .withIndex('by_controller_id', (q) =>
-            q.eq('controllerId', controllerId)
-        )
-        .unique()
-}
 
 export function toSignedProjection(
     route: Doc<'membershipRoutes'>
@@ -106,22 +70,14 @@ export async function publishProjection(
     const parsed = signedMembershipProjectionSchema.safeParse(signed)
     if (!parsed.success) throw projectionError('malformed')
     const { controllerId } = parsed.data.projection
-    if (controllerId !== sessionControllerId) {
-        throw projectionError('wrong_controller')
-    }
-    const controller = await controllerFor(ctx, controllerId)
-    if (!controller) throw projectionError('unknown_controller')
-    const key = decodeBase64(controller.publicKey)
-    if (key === null || key.length !== 32)
-        throw projectionError('bad_signature')
-
-    let projection: MembershipProjection
-    try {
-        projection = verifyMembershipProjection(parsed.data, controllerId, key)
-    } catch (error) {
-        if (error instanceof ProjectionError) throw projectionError(error.code)
-        throw error
-    }
+    const key = await publishingControllerKey(
+        ctx,
+        controllerId,
+        sessionControllerId
+    )
+    const projection = verified(() =>
+        verifyMembershipProjection(parsed.data, controllerId, key)
+    )
 
     const current = await ctx.db
         .query('membershipRoutes')

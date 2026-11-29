@@ -19,6 +19,7 @@ import { leafFingerprint } from '../lib/csr'
 import { authedQuery } from '../lib/customFunctions'
 import { isRfc1918Ipv4, lanHostnameFor } from '../lib/lanHostname'
 import { currentEpoch } from '../lib/membershipRoutes'
+import { controllerFor } from '../lib/projections'
 import { internal } from './_generated/api'
 import {
     type ActionCtx,
@@ -66,15 +67,6 @@ const controllerPublicValidator = v.object({
     registeredAt: v.number(),
     lanHostname: v.optional(v.string()),
 })
-
-async function controllerRow(ctx: QueryCtx, controllerId: string) {
-    return await ctx.db
-        .query('controllers')
-        .withIndex('by_controller_id', (q) =>
-            q.eq('controllerId', controllerId)
-        )
-        .unique()
-}
 
 /** Marks a checked nonce used; false when it already was. */
 export const spendChallenge = internalMutation({
@@ -127,7 +119,7 @@ export const registerController = internalMutation({
             signature: args.signature,
         })
 
-        const existing = await controllerRow(ctx, args.controllerId)
+        const existing = await controllerFor(ctx, args.controllerId)
         if (existing && existing.publicKey !== args.publicKey) {
             throw controllerAuthError('key_mismatch')
         }
@@ -173,7 +165,7 @@ export const acceptSessionChallenge = internalMutation({
     },
     returns: v.null(),
     handler: async (ctx, args) => {
-        const controller = await controllerRow(ctx, args.controllerId)
+        const controller = await controllerFor(ctx, args.controllerId)
         if (!controller) throw controllerAuthError('unknown_controller')
         checkSessionSignature({
             controllerId: args.controllerId,
@@ -221,7 +213,7 @@ export const saveCsr = internalMutation({
     args: { controllerId: v.string(), csrPem: v.string() },
     returns: v.null(),
     handler: async (ctx, args) => {
-        const controller = await controllerRow(ctx, args.controllerId)
+        const controller = await controllerFor(ctx, args.controllerId)
         if (!controller) throw new Error('Controller not found')
         await ctx.db.patch(controller._id, { tlsCsrPem: args.csrPem })
         return null
@@ -243,7 +235,7 @@ export const saveIssuedCertificate = internalMutation({
     },
     returns: v.null(),
     handler: async (ctx, args) => {
-        const controller = await controllerRow(ctx, args.controllerId)
+        const controller = await controllerFor(ctx, args.controllerId)
         if (!controller) throw new Error('Controller not found')
         const legacy =
             controller.tlsKeyPem !== undefined
@@ -296,7 +288,7 @@ export const getLegacyCertificate = internalQuery({
     returns: v.union(v.string(), v.null()),
     handler: async (ctx, args) => {
         return (
-            (await controllerRow(ctx, args.controllerId))?.legacyTlsCertPem ??
+            (await controllerFor(ctx, args.controllerId))?.legacyTlsCertPem ??
             null
         )
     },
@@ -306,7 +298,7 @@ export const clearLegacyCertificate = internalMutation({
     args: { controllerId: v.string(), certPem: v.string() },
     returns: v.null(),
     handler: async (ctx, args) => {
-        const controller = await controllerRow(ctx, args.controllerId)
+        const controller = await controllerFor(ctx, args.controllerId)
         if (controller?.legacyTlsCertPem === args.certPem) {
             await ctx.db.patch(controller._id, { legacyTlsCertPem: undefined })
         }
@@ -326,7 +318,7 @@ export const getForIssue = internalQuery({
         v.null()
     ),
     handler: async (ctx, args) => {
-        const controller = await controllerRow(ctx, args.controllerId)
+        const controller = await controllerFor(ctx, args.controllerId)
         if (!controller) return null
         return {
             controllerId: controller.controllerId,
@@ -353,7 +345,7 @@ export const getTlsStatus = internalQuery({
         v.null()
     ),
     handler: async (ctx, args) => {
-        const controller = await controllerRow(ctx, args.controllerId)
+        const controller = await controllerFor(ctx, args.controllerId)
         if (!controller?.lanHostname) return null
         // A certificate whose key Convex made is not the Controller's.
         const ownCert =
