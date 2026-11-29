@@ -1,97 +1,546 @@
-use std::sync::Arc;
-use std::time::Duration;
+//! The LAN certificate for `*.lan.nemu.sh` (NEM-122, ADR-0009).
+//!
+//! The Controller makes the certificate's key pair itself and keeps the
+//! private key in its own database; it never leaves the Controller. It sends
+//! Convex a CSR for its LAN hostname with its Controller session, Convex
+//! orders the certificate on DNS-01 and returns the chain, and Core installs
+//! the chain only if it certifies the key Core made. A new key is made for
+//! every renewal, 30 days before the certificate expires.
 
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use diesel::prelude::*;
+use rustls::pki_types::CertificateDer;
 use serde::Deserialize;
 use tracing::{info, warn};
 
+use crate::db::schema::settings;
+use crate::identity::{get_string, set_string};
 use crate::listen::SharedTls;
-use crate::state::AppState;
+use crate::state::{AppState, DbPool};
 use crate::tls;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(180);
+/// Renew this long before the certificate expires.
+const RENEW_WITHIN_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+/// Send a waiting CSR again after this long, in case an order failed.
+const CSR_RESEND: Duration = Duration::from_secs(60 * 60);
 
-#[derive(Debug, Deserialize)]
+/// The key pair waiting for a certificate, and the hostname it is for.
+const KEY_PENDING_KEY: &str = "tls_le_pending_key_pem";
+const KEY_PENDING_HOSTNAME: &str = "tls_le_pending_hostname";
+
+/// What Convex says about this Controller's LAN certificate.
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct TlsBundle {
-    hostname: String,
-    cert_pem: String,
-    key_pem: String,
+pub struct TlsStatus {
+    pub hostname: String,
+    /// The chain ordered for this Controller's latest CSR, if any.
+    pub cert_pem: Option<String>,
+    /// Unix milliseconds.
+    pub expires_at: Option<i64>,
+}
+
+type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
+
+/// Convex's TLS endpoints: Convex in production, a fake CA in tests.
+pub trait TlsTransport: Send + Sync {
+    /// `None` while the Controller has no LAN hostname.
+    fn status(&self) -> BoxFuture<'_, Option<TlsStatus>>;
+    fn send_csr<'a>(&'a self, csr_pem: &'a str) -> BoxFuture<'a, ()>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyncOutcome {
+    NoHostname,
+    /// The installed certificate is for Core's key and not due.
+    Current,
+    Installed,
+    CsrSent,
+    /// A CSR is out and Convex has not answered it yet.
+    Waiting,
+}
+
+/// The CSR schedule, kept in memory: a restart sends the waiting CSR again.
+#[derive(Default)]
+pub struct CsrClock {
+    last_sent: Option<Instant>,
 }
 
 pub fn spawn_tls_sync(state: AppState, tls: SharedTls, operator_files: bool) {
     if operator_files {
-        info!("NEMU_TLS_CERT_PATH set; skipping cloud TLS poll");
+        info!("NEMU_TLS_CERT_PATH set; skipping cloud TLS sync");
         return;
     }
-    if state.convex_site_url.is_none() {
+    let (Some(site_url), Some(convex)) = (state.convex_site_url.clone(), state.convex.clone())
+    else {
         return;
-    }
+    };
+    let transport = HttpTransport {
+        client: reqwest::Client::new(),
+        site_url: site_url.trim_end_matches('/').to_string(),
+        convex,
+    };
     tokio::spawn(async move {
-        run_tls_sync(state, tls).await;
+        info!("LAN TLS sync started");
+        let mut clock = CsrClock::default();
+        loop {
+            if let Err(error) = sync_once(&state.db, &transport, &tls, &mut clock).await {
+                warn!(%error, "LAN TLS sync failed");
+            }
+            tokio::time::sleep(POLL_INTERVAL).await;
+        }
     });
 }
 
-async fn run_tls_sync(state: AppState, tls: SharedTls) {
-    let Some(site_url) = state.convex_site_url.clone() else {
-        return;
-    };
-    info!("LAN TLS poll started");
-    loop {
-        if let Err(error) = poll_once(&state, &site_url, &tls).await {
-            warn!(%error, "LAN TLS poll failed");
-        }
-        tokio::time::sleep(POLL_INTERVAL).await;
+struct HttpTransport {
+    client: reqwest::Client,
+    site_url: String,
+    convex: Arc<crate::registration::ControllerSessions>,
+}
+
+impl TlsTransport for HttpTransport {
+    fn status(&self) -> BoxFuture<'_, Option<TlsStatus>> {
+        Box::pin(async move {
+            let url = format!("{}/controllers/tls", self.site_url);
+            let response = self
+                .convex
+                .post(&self.client, &url, &serde_json::json!({}))
+                .await
+                .map_err(|e| format!("tls {e}"))?;
+            if response.status() == reqwest::StatusCode::NOT_FOUND {
+                return Ok(None);
+            }
+            if !response.status().is_success() {
+                return Err(format!("tls status failed ({})", response.status()));
+            }
+            response
+                .json()
+                .await
+                .map(Some)
+                .map_err(|e| format!("tls status decode failed: {e}"))
+        })
+    }
+
+    fn send_csr<'a>(&'a self, csr_pem: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let url = format!("{}/controllers/tls/csr", self.site_url);
+            let response = self
+                .convex
+                .post(
+                    &self.client,
+                    &url,
+                    &serde_json::json!({ "csrPem": csr_pem }),
+                )
+                .await
+                .map_err(|e| format!("csr {e}"))?;
+            if !response.status().is_success() {
+                // Convex refuses with a bare code.
+                let status = response.status();
+                let body: serde_json::Value = response.json().await.unwrap_or_default();
+                return Err(format!(
+                    "csr refused ({status}) {}",
+                    body["error"].as_str().unwrap_or("")
+                ));
+            }
+            Ok(())
+        })
     }
 }
 
-async fn poll_once(state: &AppState, site_url: &str, tls: &SharedTls) -> Result<(), String> {
-    let url = format!("{}/controllers/tls", site_url.trim_end_matches('/'));
-    let convex = state.convex.as_ref().ok_or("Convex is not configured")?;
-    let response = convex
-        .post(&reqwest::Client::new(), &url, &serde_json::json!({}))
+/// A new ECDSA P-256 key pair, as PEM. It stays in Core's database.
+fn new_key_pem() -> Result<String, String> {
+    rcgen::KeyPair::generate()
+        .map(|key| key.serialize_pem())
+        .map_err(|e| format!("tls key: {e}"))
+}
+
+/// A CSR for `hostname`, signed by the key in `key_pem`.
+pub fn csr_for(key_pem: &str, hostname: &str) -> Result<String, String> {
+    let key = rcgen::KeyPair::from_pem(key_pem).map_err(|e| format!("tls key: {e}"))?;
+    let mut params = rcgen::CertificateParams::new(vec![hostname.to_string()])
+        .map_err(|e| format!("csr params: {e}"))?;
+    params
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, hostname);
+    params
+        .serialize_request(&key)
+        .and_then(|csr| csr.pem())
+        .map_err(|e| format!("csr: {e}"))
+}
+
+fn leaf_der(cert_pem: &str) -> Option<CertificateDer<'static>> {
+    rustls_pemfile::certs(&mut cert_pem.as_bytes())
+        .next()
+        .and_then(Result::ok)
+}
+
+/// Whether the leaf certificate of `cert_pem` certifies the key in
+/// `key_pem`: its SubjectPublicKeyInfo appears in the certificate.
+pub fn certifies(cert_pem: &str, key_pem: &str) -> bool {
+    let Ok(key) = rcgen::KeyPair::from_pem(key_pem) else {
+        return false;
+    };
+    let spki = rcgen::PublicKeyData::subject_public_key_info(&key);
+    leaf_der(cert_pem).is_some_and(|der| der.windows(spki.len()).any(|window| window == spki))
+}
+
+async fn pending_key(pool: &DbPool) -> Result<Option<(String, String)>, String> {
+    let conn = pool
+        .get()
         .await
-        .map_err(|e| format!("tls {e}"))?;
+        .map_err(|e| format!("db pool error: {e}"))?;
+    conn.interact(|conn| {
+        Ok(
+            match (
+                get_string(conn, KEY_PENDING_KEY)?,
+                get_string(conn, KEY_PENDING_HOSTNAME)?,
+            ) {
+                (Some(key), Some(hostname)) => Some((key, hostname)),
+                _ => None,
+            },
+        )
+    })
+    .await
+    .map_err(|e| format!("db interact error: {e}"))?
+}
 
-    if response.status().as_u16() == 404 {
-        return Ok(());
-    }
-    if !response.status().is_success() {
-        let status = response.status();
-        let text = response.text().await.unwrap_or_default();
-        return Err(format!("tls fetch failed ({status}): {text}"));
-    }
-
-    let bundle: TlsBundle = response
-        .json()
+async fn set_pending_key(pool: &DbPool, key_pem: &str, hostname: &str) -> Result<(), String> {
+    let conn = pool
+        .get()
         .await
-        .map_err(|e| format!("tls decode failed: {e}"))?;
+        .map_err(|e| format!("db pool error: {e}"))?;
+    let (key_pem, hostname) = (key_pem.to_string(), hostname.to_string());
+    conn.interact(move |conn| {
+        set_string(conn, KEY_PENDING_KEY, &key_pem)?;
+        set_string(conn, KEY_PENDING_HOSTNAME, &hostname)
+    })
+    .await
+    .map_err(|e| format!("db interact error: {e}"))?
+}
 
-    let existing = tls::load_issued_pems(&state.db).await?;
-    if existing
-        .as_ref()
-        .is_some_and(|(cert, key)| cert == &bundle.cert_pem && key == &bundle.key_pem)
-    {
-        return Ok(());
-    }
+async fn clear_pending_key(pool: &DbPool) -> Result<(), String> {
+    let conn = pool
+        .get()
+        .await
+        .map_err(|e| format!("db pool error: {e}"))?;
+    conn.interact(|conn| {
+        diesel::delete(
+            settings::table.filter(settings::key.eq_any([KEY_PENDING_KEY, KEY_PENDING_HOSTNAME])),
+        )
+        .execute(conn)
+        .map(|_| ())
+        .map_err(|e| format!("settings delete failed: {e}"))
+    })
+    .await
+    .map_err(|e| format!("db interact error: {e}"))?
+}
 
-    let config = tls::server_config_from_pem(&bundle.cert_pem, &bundle.key_pem)?;
-    tls::persist_issued_tls(
-        &state.db,
-        &bundle.cert_pem,
-        &bundle.key_pem,
-        &bundle.hostname,
-    )
-    .await?;
-
+fn install(tls: &SharedTls, config: rustls::ServerConfig) {
     match tls.write() {
-        Ok(mut guard) => {
-            *guard = Some(Arc::new(config));
+        Ok(mut guard) => *guard = Some(Arc::new(config)),
+        Err(poisoned) => *poisoned.into_inner() = Some(Arc::new(config)),
+    }
+}
+
+/// One round: install a certificate Convex ordered for Core's waiting key,
+/// or, when the installed one is missing, not Core's own or due for
+/// renewal, make a key and send its CSR.
+pub async fn sync_once(
+    pool: &DbPool,
+    transport: &impl TlsTransport,
+    tls: &SharedTls,
+    clock: &mut CsrClock,
+) -> Result<SyncOutcome, String> {
+    let Some(status) = transport.status().await? else {
+        return Ok(SyncOutcome::NoHostname);
+    };
+    let pending = pending_key(pool).await?;
+
+    if let (Some(cert), Some((key, hostname))) = (&status.cert_pem, &pending)
+        && hostname == &status.hostname
+        && certifies(cert, key)
+    {
+        let config = tls::server_config_from_pem(cert, key)?;
+        tls::persist_issued_tls(pool, cert, key, &status.hostname).await?;
+        clear_pending_key(pool).await?;
+        install(tls, config);
+        clock.last_sent = None;
+        info!(hostname = %status.hostname, "installed LAN certificate for this Controller's own key");
+        return Ok(SyncOutcome::Installed);
+    }
+
+    let installed = tls::load_issued_pems(pool).await?;
+    let current = match (&status.cert_pem, &installed) {
+        (Some(cert), Some((installed_cert, installed_key))) => {
+            cert == installed_cert
+                && certifies(cert, installed_key)
+                && status.expires_at.is_some_and(|expires| {
+                    expires - RENEW_WITHIN_MS > chrono::Utc::now().timestamp_millis()
+                })
         }
-        Err(poisoned) => {
-            *poisoned.into_inner() = Some(Arc::new(config));
+        _ => false,
+    };
+    if current {
+        return Ok(SyncOutcome::Current);
+    }
+
+    let key = match pending {
+        Some((key, hostname)) if hostname == status.hostname => key,
+        _ => {
+            let key = new_key_pem()?;
+            set_pending_key(pool, &key, &status.hostname).await?;
+            clock.last_sent = None;
+            key
+        }
+    };
+    if clock
+        .last_sent
+        .is_some_and(|sent| sent.elapsed() < CSR_RESEND)
+    {
+        return Ok(SyncOutcome::Waiting);
+    }
+    transport
+        .send_csr(&csr_for(&key, &status.hostname)?)
+        .await?;
+    clock.last_sent = Some(Instant::now());
+    info!(hostname = %status.hostname, "sent a CSR for the LAN certificate");
+    Ok(SyncOutcome::CsrSent)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Mutex, RwLock};
+
+    use super::*;
+
+    const HOSTNAME: &str = "nemu-00000000feedbeef.lan.nemu.sh";
+
+    /// Convex and its CA, faked: it hands back whatever certificate the test
+    /// issues, and records each CSR.
+    struct FakeConvex {
+        status: Mutex<Option<TlsStatus>>,
+        csrs: Mutex<Vec<String>>,
+    }
+
+    impl FakeConvex {
+        fn new() -> Self {
+            Self {
+                status: Mutex::new(Some(TlsStatus {
+                    hostname: HOSTNAME.to_string(),
+                    cert_pem: None,
+                    expires_at: None,
+                })),
+                csrs: Mutex::default(),
+            }
+        }
+
+        fn serve(&self, cert_pem: String, expires_in_days: i64) {
+            let mut status = self.status.lock().unwrap();
+            let status = status.as_mut().unwrap();
+            status.cert_pem = Some(cert_pem);
+            status.expires_at =
+                Some(chrono::Utc::now().timestamp_millis() + expires_in_days * 24 * 60 * 60 * 1000);
+        }
+
+        fn csrs(&self) -> Vec<String> {
+            self.csrs.lock().unwrap().clone()
         }
     }
 
-    info!(hostname = %bundle.hostname, "installed Let's Encrypt certificate");
-    Ok(())
+    impl TlsTransport for FakeConvex {
+        fn status(&self) -> BoxFuture<'_, Option<TlsStatus>> {
+            Box::pin(async move { Ok(self.status.lock().unwrap().clone()) })
+        }
+
+        fn send_csr<'a>(&'a self, csr_pem: &'a str) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                self.csrs.lock().unwrap().push(csr_pem.to_string());
+                Ok(())
+            })
+        }
+    }
+
+    /// A certificate for `hostname` and the public half of `key_pem`, from a
+    /// throwaway CA, as Let's Encrypt would issue for the CSR.
+    fn issue_for(key_pem: &str) -> String {
+        let ca_key = rcgen::KeyPair::generate().unwrap();
+        let mut ca_params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        let ca = rcgen::CertifiedIssuer::self_signed(ca_params, ca_key).unwrap();
+        let subject = rcgen::KeyPair::from_pem(key_pem).unwrap();
+        rcgen::CertificateParams::new(vec![HOSTNAME.to_string()])
+            .unwrap()
+            .signed_by(&subject, &ca)
+            .unwrap()
+            .pem()
+    }
+
+    async fn fresh_pool() -> DbPool {
+        let pool = crate::db::test_pool();
+        let conn = pool.get().await.unwrap();
+        conn.interact(|conn| {
+            diesel::delete(settings::table.filter(settings::key.like("tls_le_%"))).execute(conn)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        pool
+    }
+
+    fn shared() -> SharedTls {
+        Arc::new(RwLock::new(None))
+    }
+
+    #[test]
+    fn a_csr_names_the_hostname_and_carries_no_private_key() {
+        let key = new_key_pem().unwrap();
+        let csr = csr_for(&key, HOSTNAME).unwrap();
+
+        assert!(csr.starts_with("-----BEGIN CERTIFICATE REQUEST-----"));
+        assert!(!csr.contains("PRIVATE KEY"));
+        let der = rustls_pemfile::read_one(&mut csr.as_bytes())
+            .unwrap()
+            .unwrap();
+        let rustls_pemfile::Item::Csr(der) = der else {
+            panic!("not a CSR");
+        };
+        assert!(
+            der.windows(HOSTNAME.len())
+                .any(|w| w == HOSTNAME.as_bytes())
+        );
+    }
+
+    #[test]
+    fn a_certificate_certifies_only_the_key_it_was_issued_for() {
+        let ours = new_key_pem().unwrap();
+        let theirs = new_key_pem().unwrap();
+        let cert = issue_for(&ours);
+
+        assert!(certifies(&cert, &ours));
+        assert!(!certifies(&cert, &theirs));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn core_makes_its_key_sends_a_csr_and_installs_the_chain_for_that_key() {
+        let _home = crate::db::HOME_TABLES.lock().await;
+        let pool = fresh_pool().await;
+        let convex = FakeConvex::new();
+        let tls = shared();
+        let mut clock = CsrClock::default();
+
+        assert_eq!(
+            sync_once(&pool, &convex, &tls, &mut clock).await.unwrap(),
+            SyncOutcome::CsrSent
+        );
+        let (key, hostname) = pending_key(&pool).await.unwrap().unwrap();
+        assert_eq!(hostname, HOSTNAME);
+        assert_eq!(convex.csrs().len(), 1);
+
+        // Until Convex answers, the same key waits and the CSR is not resent.
+        assert_eq!(
+            sync_once(&pool, &convex, &tls, &mut clock).await.unwrap(),
+            SyncOutcome::Waiting
+        );
+        assert_eq!(pending_key(&pool).await.unwrap().unwrap().0, key);
+        assert_eq!(convex.csrs().len(), 1);
+
+        let cert = issue_for(&key);
+        convex.serve(cert.clone(), 90);
+        assert_eq!(
+            sync_once(&pool, &convex, &tls, &mut clock).await.unwrap(),
+            SyncOutcome::Installed
+        );
+        assert_eq!(
+            tls::load_issued_pems(&pool).await.unwrap(),
+            Some((cert, key))
+        );
+        assert!(pending_key(&pool).await.unwrap().is_none());
+        assert!(tls.read().unwrap().is_some());
+
+        assert_eq!(
+            sync_once(&pool, &convex, &tls, &mut clock).await.unwrap(),
+            SyncOutcome::Current
+        );
+        assert_eq!(convex.csrs().len(), 1);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn a_certificate_for_any_other_key_is_never_installed() {
+        let _home = crate::db::HOME_TABLES.lock().await;
+        let pool = fresh_pool().await;
+        let convex = FakeConvex::new();
+        let tls = shared();
+        let mut clock = CsrClock::default();
+        sync_once(&pool, &convex, &tls, &mut clock).await.unwrap();
+
+        // A certificate whose key someone else holds, Convex included.
+        convex.serve(issue_for(&new_key_pem().unwrap()), 90);
+
+        assert_eq!(
+            sync_once(&pool, &convex, &tls, &mut clock).await.unwrap(),
+            SyncOutcome::Waiting
+        );
+        assert_eq!(tls::load_issued_pems(&pool).await.unwrap(), None);
+        assert!(tls.read().unwrap().is_none());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn renewal_makes_a_new_key_30_days_before_expiry() {
+        let _home = crate::db::HOME_TABLES.lock().await;
+        let pool = fresh_pool().await;
+        let convex = FakeConvex::new();
+        let tls = shared();
+        let mut clock = CsrClock::default();
+        sync_once(&pool, &convex, &tls, &mut clock).await.unwrap();
+        let (first_key, _) = pending_key(&pool).await.unwrap().unwrap();
+        convex.serve(issue_for(&first_key), 29);
+        sync_once(&pool, &convex, &tls, &mut clock).await.unwrap();
+
+        assert_eq!(
+            sync_once(&pool, &convex, &tls, &mut clock).await.unwrap(),
+            SyncOutcome::CsrSent
+        );
+        let (renewal_key, _) = pending_key(&pool).await.unwrap().unwrap();
+        assert_ne!(renewal_key, first_key);
+        assert_eq!(convex.csrs().len(), 2);
+        // The installed certificate keeps serving until the new one arrives.
+        assert_eq!(
+            tls::load_issued_pems(&pool)
+                .await
+                .unwrap()
+                .map(|(_, key)| key),
+            Some(first_key)
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn a_certificate_whose_key_convex_made_is_replaced_by_one_for_cores_key() {
+        let _home = crate::db::HOME_TABLES.lock().await;
+        let pool = fresh_pool().await;
+        // Before NEM-122, Core installed a certificate and key from Convex.
+        let convex_key = new_key_pem().unwrap();
+        let legacy = issue_for(&convex_key);
+        tls::persist_issued_tls(&pool, &legacy, &convex_key, HOSTNAME)
+            .await
+            .unwrap();
+        let convex = FakeConvex::new();
+        let tls = shared();
+        let mut clock = CsrClock::default();
+
+        // Convex no longer serves the certificate whose key it made.
+        assert_eq!(
+            sync_once(&pool, &convex, &tls, &mut clock).await.unwrap(),
+            SyncOutcome::CsrSent
+        );
+        let (key, _) = pending_key(&pool).await.unwrap().unwrap();
+        assert_ne!(key, convex_key);
+    }
 }

@@ -4,6 +4,7 @@ import { X509Certificate } from 'node:crypto'
 import { Resolver } from 'node:dns/promises'
 import acme from 'acme-client'
 import { v } from 'convex/values'
+import { checkCsr } from '../lib/csr'
 import {
     deleteRecordsByName,
     upsertRecord,
@@ -13,21 +14,16 @@ import { lanHostnameFor, vercelRecordName } from '../lib/lanHostname'
 import { internal } from './_generated/api'
 import { type ActionCtx, internalAction } from './_generated/server'
 
+// LAN certificates (NEM-122). The Controller makes its key pair and sends a
+// CSR (`/controllers/tls/csr`); Convex orders the certificate for that CSR on
+// DNS-01 and stores only the chain. Convex never makes or sees a LAN TLS
+// private key. The Controller decides when to renew, with a new key.
+
 const PRODUCTION_DIRECTORY = 'https://acme-v02.api.letsencrypt.org/directory'
 const RENEW_WITHIN_MS = 30 * 24 * 60 * 60 * 1000
 
 function directoryUrl(): string {
     return process.env.ACME_DIRECTORY_URL ?? PRODUCTION_DIRECTORY
-}
-
-function isUntrustedLanCert(certPem: string): boolean {
-    try {
-        const parsed = new X509Certificate(certPem)
-        const haystack = `${parsed.issuer} ${parsed.subject}`
-        return /staging/i.test(haystack)
-    } catch {
-        return true
-    }
 }
 
 function zone(): string {
@@ -56,6 +52,18 @@ async function waitForTxt(fqdn: string, value: string): Promise<void> {
     throw new Error(`ACME TXT for ${fqdn} did not become publicly visible`)
 }
 
+export const checkControllerCsr = internalAction({
+    args: { csrPem: v.string(), hostname: v.string() },
+    returns: v.union(
+        v.literal('ok'),
+        v.literal('malformed'),
+        v.literal('wrong_hostname'),
+        v.literal('weak_key'),
+        v.literal('bad_signature')
+    ),
+    handler: async (_ctx, args) => await checkCsr(args.csrPem, args.hostname),
+})
+
 async function loadAccountKey(ctx: ActionCtx): Promise<Buffer> {
     const url = directoryUrl()
     const existing = await ctx.runQuery(internal.controllers.getAcmeAccount, {
@@ -71,6 +79,20 @@ async function loadAccountKey(ctx: ActionCtx): Promise<Buffer> {
         accountKeyPem: pem,
     })
     return Buffer.from(pem)
+}
+
+async function acmeClient(ctx: ActionCtx) {
+    const accountKey = await loadAccountKey(ctx)
+    const client = new acme.Client({
+        directoryUrl: directoryUrl(),
+        accountKey,
+    })
+    const contact = process.env.ACME_CONTACT_EMAIL
+    await client.createAccount({
+        termsOfServiceAgreed: true,
+        ...(contact ? { contact: [`mailto:${contact}`] } : {}),
+    })
+    return client
 }
 
 export const issueForController = internalAction({
@@ -96,31 +118,13 @@ export const issueForController = internalAction({
         const recordName = vercelRecordName(hostname, zone())
         await upsertRecord(recordName, 'A', controller.lanIp)
 
-        const now = Date.now()
-        const hasTrustedCert =
-            Boolean(controller.tlsCertPem) &&
-            !isUntrustedLanCert(controller.tlsCertPem ?? '') &&
-            controller.tlsExpiresAt !== undefined &&
-            controller.tlsExpiresAt > now + RENEW_WITHIN_MS
-        if (hasTrustedCert) {
+        // Convex orders only for a CSR the Controller sent.
+        const csr = controller.tlsCsrPem
+        if (!csr) {
             return null
         }
 
-        const accountKey = await loadAccountKey(ctx)
-        const client = new acme.Client({
-            directoryUrl: directoryUrl(),
-            accountKey,
-        })
-
-        const contact = process.env.ACME_CONTACT_EMAIL
-        await client.createAccount({
-            termsOfServiceAgreed: true,
-            ...(contact ? { contact: [`mailto:${contact}`] } : {}),
-        })
-
-        const [privateKey, csr] = await acme.crypto.createCsr({
-            commonName: hostname,
-        })
+        const client = await acmeClient(ctx)
 
         const challengeName = `_acme-challenge.${recordName}`
         const challengeFqdn = `_acme-challenge.${hostname}`
@@ -146,12 +150,58 @@ export const issueForController = internalAction({
             throw new Error('Issued certificate has an unreadable expiry')
         }
 
-        await ctx.runMutation(internal.controllers.saveTlsMaterial, {
+        await ctx.runMutation(internal.controllers.saveIssuedCertificate, {
             controllerId: args.controllerId,
             certPem,
-            keyPem: privateKey.toString(),
             expiresAt,
             lanHostname: hostname,
+        })
+        return null
+    },
+})
+
+/**
+ * Revokes a certificate whose key Convex made, once the Controller has one
+ * for its own key: Convex held that key, so the certificate must not stay
+ * valid until it expires. The ACME account that ordered it signs the
+ * revocation. One that is already revoked or expired is just forgotten.
+ */
+export const revokeLegacyCertificate = internalAction({
+    args: { controllerId: v.string() },
+    returns: v.null(),
+    handler: async (ctx, args) => {
+        const certPem = await ctx.runQuery(
+            internal.controllers.getLegacyCertificate,
+            { controllerId: args.controllerId }
+        )
+        if (!certPem) return null
+
+        let expired = false
+        try {
+            expired =
+                Date.parse(new X509Certificate(certPem).validTo) <= Date.now()
+        } catch {
+            // Unreadable: nothing can revoke it, so forget it.
+            expired = true
+        }
+        if (!expired) {
+            const client = await acmeClient(ctx)
+            try {
+                // RFC 5280 reason 4: superseded.
+                await client.revokeCertificate(certPem, { reason: 4 })
+            } catch (error) {
+                const message = error instanceof Error ? error.message : ''
+                if (!/already revoked|expired/i.test(message)) {
+                    console.warn(
+                        'LAN certificate revocation failed; will retry'
+                    )
+                    return null
+                }
+            }
+        }
+        await ctx.runMutation(internal.controllers.clearLegacyCertificate, {
+            controllerId: args.controllerId,
+            certPem,
         })
         return null
     },
