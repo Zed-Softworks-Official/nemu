@@ -23,6 +23,7 @@ import {
     httpAction,
     internalMutation,
     internalQuery,
+    type QueryCtx,
     query,
 } from './_generated/server'
 
@@ -63,6 +64,15 @@ const controllerPublicValidator = v.object({
     registeredAt: v.number(),
     lanHostname: v.optional(v.string()),
 })
+
+async function controllerRow(ctx: QueryCtx, controllerId: string) {
+    return await ctx.db
+        .query('controllers')
+        .withIndex('by_controller_id', (q) =>
+            q.eq('controllerId', controllerId)
+        )
+        .unique()
+}
 
 export const issueChallenge = internalMutation({
     args: { controllerId: v.string(), nonce: v.string() },
@@ -188,31 +198,97 @@ export const cleanupChallenges = internalMutation({
     },
 })
 
-export const saveTlsMaterial = internalMutation({
+/**
+ * Keeps a CSR the HTTP route has checked, for `issueForController` to order.
+ * A newer CSR replaces one still waiting.
+ */
+export const saveCsr = internalMutation({
+    args: { controllerId: v.string(), csrPem: v.string() },
+    returns: v.null(),
+    handler: async (ctx, args) => {
+        const controller = await controllerRow(ctx, args.controllerId)
+        if (!controller) throw new Error('Controller not found')
+        await ctx.db.patch(controller._id, { tlsCsrPem: args.csrPem })
+        return null
+    },
+})
+
+/**
+ * Stores a certificate ordered for the Controller's CSR. A certificate whose
+ * key Convex made is kept for revocation and its key deleted.
+ */
+export const saveIssuedCertificate = internalMutation({
     args: {
         controllerId: v.string(),
         certPem: v.string(),
-        keyPem: v.string(),
         expiresAt: v.number(),
         lanHostname: v.string(),
     },
     returns: v.null(),
     handler: async (ctx, args) => {
-        const existing = await ctx.db
-            .query('controllers')
-            .withIndex('by_controller_id', (q) =>
-                q.eq('controllerId', args.controllerId)
-            )
-            .unique()
-        if (!existing) {
-            throw new Error('Controller not found')
-        }
-        await ctx.db.patch(existing._id, {
+        const controller = await controllerRow(ctx, args.controllerId)
+        if (!controller) throw new Error('Controller not found')
+        const legacy =
+            controller.tlsKeyPem !== undefined
+                ? controller.tlsCertPem
+                : controller.legacyTlsCertPem
+        await ctx.db.patch(controller._id, {
             tlsCertPem: args.certPem,
-            tlsKeyPem: args.keyPem,
             tlsExpiresAt: args.expiresAt,
             lanHostname: args.lanHostname,
+            tlsCsrPem: undefined,
+            tlsKeyPem: undefined,
+            legacyTlsCertPem: legacy,
         })
+        return null
+    },
+})
+
+/**
+ * One-off migration (NEM-122): deletes every LAN TLS key Convex made, and
+ * keeps each certificate for revocation. Until the Controller sends a CSR it
+ * keeps serving the certificate it already installed. Run once per
+ * deployment with `npx convex run controllers:retireLegacyTlsKeys`.
+ */
+export const retireLegacyTlsKeys = internalMutation({
+    args: {},
+    returns: v.number(),
+    handler: async (ctx) => {
+        let retired = 0
+        for await (const controller of ctx.db.query('controllers')) {
+            if (controller.tlsKeyPem === undefined) continue
+            await ctx.db.patch(controller._id, {
+                tlsKeyPem: undefined,
+                tlsCertPem: undefined,
+                tlsExpiresAt: undefined,
+                legacyTlsCertPem:
+                    controller.legacyTlsCertPem ?? controller.tlsCertPem,
+            })
+            retired += 1
+        }
+        return retired
+    },
+})
+
+export const getLegacyCertificate = internalQuery({
+    args: { controllerId: v.string() },
+    returns: v.union(v.string(), v.null()),
+    handler: async (ctx, args) => {
+        return (
+            (await controllerRow(ctx, args.controllerId))?.legacyTlsCertPem ??
+            null
+        )
+    },
+})
+
+export const clearLegacyCertificate = internalMutation({
+    args: { controllerId: v.string(), certPem: v.string() },
+    returns: v.null(),
+    handler: async (ctx, args) => {
+        const controller = await controllerRow(ctx, args.controllerId)
+        if (controller?.legacyTlsCertPem === args.certPem) {
+            await ctx.db.patch(controller._id, { legacyTlsCertPem: undefined })
+        }
         return null
     },
 })
@@ -224,60 +300,54 @@ export const getForIssue = internalQuery({
             controllerId: v.string(),
             lanIp: v.optional(v.string()),
             lanHostname: v.optional(v.string()),
-            tlsCertPem: v.optional(v.string()),
-            tlsExpiresAt: v.optional(v.number()),
+            tlsCsrPem: v.optional(v.string()),
         }),
         v.null()
     ),
     handler: async (ctx, args) => {
-        const controller = await ctx.db
-            .query('controllers')
-            .withIndex('by_controller_id', (q) =>
-                q.eq('controllerId', args.controllerId)
-            )
-            .unique()
+        const controller = await controllerRow(ctx, args.controllerId)
         if (!controller) return null
         return {
             controllerId: controller.controllerId,
             lanIp: controller.lanIp,
             lanHostname: controller.lanHostname,
-            tlsCertPem: controller.tlsCertPem,
-            tlsExpiresAt: controller.tlsExpiresAt,
+            tlsCsrPem: controller.tlsCsrPem,
         }
     },
 })
 
-export const getTlsBundle = internalQuery({
+/**
+ * What the Controller may read about its LAN certificate: its hostname,
+ * and the certificate once one is ordered for its own CSR. Never a key.
+ */
+export const getTlsStatus = internalQuery({
     args: { controllerId: v.string() },
     returns: v.union(
         v.object({
             hostname: v.string(),
-            certPem: v.string(),
-            keyPem: v.string(),
-            expiresAt: v.number(),
+            certPem: v.optional(v.string()),
+            expiresAt: v.optional(v.number()),
+            retireLegacy: v.boolean(),
         }),
         v.null()
     ),
     handler: async (ctx, args) => {
-        const controller = await ctx.db
-            .query('controllers')
-            .withIndex('by_controller_id', (q) =>
-                q.eq('controllerId', args.controllerId)
-            )
-            .unique()
-        if (
-            !controller?.tlsCertPem ||
-            !controller.tlsKeyPem ||
-            !controller.lanHostname ||
-            controller.tlsExpiresAt === undefined
-        ) {
-            return null
-        }
+        const controller = await controllerRow(ctx, args.controllerId)
+        if (!controller?.lanHostname) return null
+        // A certificate whose key Convex made is not the Controller's.
+        const ownCert =
+            controller.tlsKeyPem === undefined &&
+            controller.tlsCertPem !== undefined &&
+            controller.tlsExpiresAt !== undefined
         return {
             hostname: controller.lanHostname,
-            certPem: controller.tlsCertPem,
-            keyPem: controller.tlsKeyPem,
-            expiresAt: controller.tlsExpiresAt,
+            ...(ownCert
+                ? {
+                      certPem: controller.tlsCertPem,
+                      expiresAt: controller.tlsExpiresAt,
+                  }
+                : {}),
+            retireLegacy: ownCert && controller.legacyTlsCertPem !== undefined,
         }
     },
 })
@@ -522,14 +592,60 @@ export const sessionHttp = httpAction(async (ctx, req) => {
     }
 })
 
-/** Needs a Controller session; serves that Controller's TLS material. */
+/**
+ * Needs a Controller session. 200 `{ hostname, certPem?, expiresAt? }`;
+ * 404 while the Controller has no LAN hostname. Fetching a certificate for
+ * the Controller's own key retires the one whose key Convex made.
+ */
 export const getTlsHttp = httpAction(async (ctx) => {
     const controllerId = await sessionControllerId(ctx)
     if (!controllerId) return jsonError(401, 'unauthorized')
 
-    const bundle = await ctx.runQuery(internal.controllers.getTlsBundle, {
+    const status = await ctx.runQuery(internal.controllers.getTlsStatus, {
         controllerId,
     })
-    if (!bundle) return jsonError(404, 'TLS material not ready')
-    return json(200, bundle)
+    if (!status) return jsonError(404, 'no_lan_hostname')
+    if (status.retireLegacy) {
+        await ctx.scheduler.runAfter(
+            0,
+            internal.acmeActions.revokeLegacyCertificate,
+            { controllerId }
+        )
+    }
+    const { retireLegacy: _, ...body } = status
+    return json(200, body)
+})
+
+/**
+ * Needs a Controller session. Body: `{ csrPem }`, a PKCS #10 request for
+ * the Controller's own LAN hostname, signed by the key the Controller made.
+ * 202 once Convex has it; `issueForController` orders the certificate.
+ */
+export const tlsCsrHttp = httpAction(async (ctx, req) => {
+    const controllerId = await sessionControllerId(ctx)
+    if (!controllerId) return jsonError(401, 'unauthorized')
+
+    const body = await readJson(req)
+    if (!body || typeof body.csrPem !== 'string') {
+        return jsonError(400, 'malformed')
+    }
+    const controller = await ctx.runQuery(internal.controllers.getForIssue, {
+        controllerId,
+    })
+    if (!controller?.lanHostname) return jsonError(409, 'no_lan_hostname')
+
+    const check = await ctx.runAction(internal.acmeActions.checkControllerCsr, {
+        csrPem: body.csrPem,
+        hostname: controller.lanHostname,
+    })
+    if (check !== 'ok') return jsonError(400, check)
+
+    await ctx.runMutation(internal.controllers.saveCsr, {
+        controllerId,
+        csrPem: body.csrPem,
+    })
+    await ctx.scheduler.runAfter(0, internal.acmeActions.issueForController, {
+        controllerId,
+    })
+    return json(202, { ok: true })
 })

@@ -9,6 +9,7 @@ import {
     getTlsHttp,
     registerHttp,
     sessionHttp,
+    tlsCsrHttp,
 } from './controllers'
 
 // Controller endpoints (ADR-0009, NEM-134). A Controller proves itself only
@@ -41,6 +42,12 @@ http.route({
     path: '/controllers/tls',
     method: 'POST',
     handler: getTlsHttp,
+})
+
+http.route({
+    path: '/controllers/tls/csr',
+    method: 'POST',
+    handler: tlsCsrHttp,
 })
 
 function jsonError(status: number, error: string): Response {

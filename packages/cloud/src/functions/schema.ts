@@ -9,9 +9,25 @@ export default defineSchema({
         registeredAt: v.number(),
         lanIp: v.optional(v.string()),
         lanHostname: v.optional(v.string()),
+        /** The LAN certificate chain, ordered for the Controller's CSR. */
         tlsCertPem: v.optional(v.string()),
-        tlsKeyPem: v.optional(v.string()),
         tlsExpiresAt: v.optional(v.number()),
+        /**
+         * The CSR waiting for a certificate (NEM-122). The Controller made
+         * its key pair; Convex never sees the private key.
+         */
+        tlsCsrPem: v.optional(v.string()),
+        /**
+         * A certificate whose key Convex made, before NEM-122, waiting to be
+         * revoked once the Controller has fetched one for its own key.
+         */
+        legacyTlsCertPem: v.optional(v.string()),
+        /**
+         * Before NEM-122 only: a LAN TLS private key Convex made. Nothing
+         * writes it; `retireLegacyTlsKeys` deletes every one. Leaves the
+         * schema once that has run in every deployment.
+         */
+        tlsKeyPem: v.optional(v.string()),
     }).index('by_controller_id', ['controllerId']),
 
     /**
