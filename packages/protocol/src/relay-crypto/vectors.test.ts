@@ -53,6 +53,10 @@ import {
     setupBaseSender,
 } from './hpke.ts'
 import {
+    signInvitationProjection,
+    verifyInvitationProjection,
+} from './invitation.ts'
+import {
     ProjectionError,
     signMembershipProjection,
     supersedesProjection,
@@ -511,7 +515,7 @@ describe('Membership routing projections', () => {
     for (const v of fixture.membershipProjections) {
         it(`signs and verifies: ${v.name}`, async () => {
             const signed = await signMembershipProjection(
-                v.signed.projection as never,
+                v.signed.projection,
                 ed25519Signer(h(controller.signingSecret))
             )
             assert.deepEqual(signed, v.signed)
@@ -624,6 +628,45 @@ describe('LAN pair-again refusals', () => {
                     h(r.signature)
                 ),
                 false
+            )
+        })
+    }
+})
+
+describe('Invitation projections', () => {
+    const CONTROLLER_ID =
+        fixture.membershipProjections[0]?.signed.projection.controllerId ?? ''
+
+    for (const v of fixture.invitationProjections) {
+        it(`signs and verifies: ${v.name}`, async () => {
+            const signed = await signInvitationProjection(
+                v.signed.projection,
+                ed25519Signer(h(controller.signingSecret))
+            )
+            assert.deepEqual(signed, v.signed)
+            assert.deepEqual(
+                verifyInvitationProjection(
+                    v.signed,
+                    v.signed.projection.controllerId,
+                    h(controller.signingPublic)
+                ),
+                v.signed.projection
+            )
+        })
+    }
+
+    for (const r of fixture.rejections.invitationProjections) {
+        it(`rejects an Invitation projection ${r.name}`, () => {
+            assert.throws(
+                () =>
+                    verifyInvitationProjection(
+                        r.signed,
+                        CONTROLLER_ID,
+                        h(controller.signingPublic)
+                    ),
+                (error) =>
+                    error instanceof ProjectionError &&
+                    error.code === r.expectedError
             )
         })
     }

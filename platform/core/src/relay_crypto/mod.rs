@@ -13,6 +13,7 @@
 //!   HKDF-SHA256 and ChaCha20-Poly1305.
 //! - [`envelope`]: sealed Relay requests, responses and pushes.
 //! - [`grant`]: Access grants as EdDSA JWS.
+//! - [`invitation`]: signed Invitation projections.
 //! - [`projection`]: signed Membership routing projections.
 //! - [`controller_auth`]: the Controller's signed challenges to Convex.
 //! - [`replay`]: the 64-entry sliding counter window.
@@ -28,6 +29,7 @@ pub mod cpace;
 pub mod envelope;
 pub mod grant;
 pub mod hpke;
+pub mod invitation;
 pub mod projection;
 pub mod replay;
 pub mod session;

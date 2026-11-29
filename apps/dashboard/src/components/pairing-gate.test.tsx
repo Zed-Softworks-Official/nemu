@@ -20,7 +20,7 @@ vi.mock('next/navigation', () => ({
 }))
 
 vi.mock('@nemu/cloud', () => ({
-    api: { pairings: { list: 'pairings.list' } },
+    api: { controllers: { listMine: 'controllers.listMine' } },
     useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }),
     useQuery: () => [{ controllerId: 'lake' }],
 }))

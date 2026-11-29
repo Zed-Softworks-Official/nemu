@@ -53,7 +53,7 @@ export function projectionError(code: ProjectionPublishErrorCode): ConvexError<{
 }
 
 /** Controllers register their Ed25519 public key as standard base64. */
-function decodeBase64(text: string): Uint8Array | null {
+export function decodeBase64(text: string): Uint8Array | null {
     try {
         const binary = atob(text)
         const bytes = new Uint8Array(binary.length)
@@ -66,7 +66,7 @@ function decodeBase64(text: string): Uint8Array | null {
     }
 }
 
-async function controllerFor(ctx: QueryCtx, controllerId: string) {
+export async function controllerFor(ctx: QueryCtx, controllerId: string) {
     return await ctx.db
         .query('controllers')
         .withIndex('by_controller_id', (q) =>
@@ -150,7 +150,7 @@ export async function publishProjection(
  * an older epoch belong to a retired Controller instance (a restored Home
  * republishes every active Membership under its new epoch).
  */
-async function currentEpoch(
+export async function currentEpoch(
     ctx: QueryCtx,
     controllerId: string
 ): Promise<number | null> {

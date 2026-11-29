@@ -116,13 +116,6 @@ function AccountHomes(props: { accountId: string; children: React.ReactNode }) {
                     keyStore: staging,
                 })
             },
-            recordMembership: async (controllerId) => {
-                // Selectable Homes already have this record. LAN pairing must
-                // finish with no internet, so do not wait for the cloud.
-                void convex
-                    .mutation(api.pairings.create, { controllerId })
-                    .catch(() => {})
-            },
         }),
         [accountId]
     )

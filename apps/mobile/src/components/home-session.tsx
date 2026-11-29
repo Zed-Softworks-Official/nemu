@@ -55,7 +55,6 @@ export type HomeSessionServices = {
         code: string,
         staging: AccessClientKeyStore
     ) => Promise<void>
-    recordMembership: (controllerId: string) => Promise<void>
 }
 
 export type HomeRoute = 'loading' | 'select-home' | 'pair' | 'app'
@@ -230,7 +229,6 @@ export function HomeSessionProvider({
                         : identifyController(baseUrl),
                 pairOnLan: (baseUrl, code, staging) =>
                     services.pairOnLan(home, baseUrl, code, staging),
-                recordMembership: services.recordMembership,
             }),
         [accessClientKeyStore, connectors, services]
     )

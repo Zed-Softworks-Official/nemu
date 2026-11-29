@@ -58,7 +58,6 @@ export async function pairedServices(
         pairOnLan: async (_home, _baseUrl, code, staging) => {
             await pairFakeAccessClient(controller, staging, { code })
         },
-        recordMembership: async () => {},
     }
     return { services, keyStore }
 }

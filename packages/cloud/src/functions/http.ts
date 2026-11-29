@@ -117,45 +117,78 @@ export const relayRespondHttp = httpAction(async (ctx, req) => {
 })
 
 /**
- * Needs a Controller session. Body: `{ signed }`, a signed Membership
- * routing projection from that Controller's outbox (NEM-133). 200
+ * A signed projection endpoint. Needs a Controller session. Body:
+ * `{ signed }`, a projection from that Controller's outbox. 200
  * `{ outcome: 'stored' | 'stale' }`; both mean Core may mark it published.
  */
-export const membershipPublishHttp = httpAction(async (ctx, req) => {
-    const controllerId = await sessionControllerId(ctx)
-    if (!controllerId) return jsonError(401, 'unauthorized')
+function projectionPublishHttp(
+    publish: (
+        ctx: Parameters<Parameters<typeof httpAction>[0]>[0],
+        controllerId: string,
+        signed: unknown
+    ) => Promise<'stored' | 'stale'>
+) {
+    return httpAction(async (ctx, req) => {
+        const controllerId = await sessionControllerId(ctx)
+        if (!controllerId) return jsonError(401, 'unauthorized')
 
-    let body: { signed?: unknown }
-    try {
-        body = await req.json()
-    } catch {
-        return jsonError(400, 'Invalid JSON')
-    }
-
-    try {
-        const outcome = await ctx.runMutation(
-            internal.relay.publishMembershipInternal,
-            { controllerId, signed: body.signed ?? null }
-        )
-        return new Response(JSON.stringify({ outcome }), {
-            status: 200,
-            headers: { 'Content-Type': 'application/json' },
-        })
-    } catch (error) {
-        // Privacy: codes only, never an echo of the projection.
-        const code = errorCode(error)
-        switch (code) {
-            case 'malformed':
-                return jsonError(400, 'malformed')
-            case 'unknown_controller':
-                return jsonError(404, 'Controller not found')
-            case 'bad_signature':
-            case 'wrong_controller':
-                return jsonError(403, code)
-            default:
-                return jsonError(500, 'Failed to publish')
+        let body: { signed?: unknown }
+        try {
+            body = await req.json()
+        } catch {
+            return jsonError(400, 'Invalid JSON')
         }
-    }
+
+        try {
+            const outcome = await publish(
+                ctx,
+                controllerId,
+                body.signed ?? null
+            )
+            return new Response(JSON.stringify({ outcome }), {
+                status: 200,
+                headers: { 'Content-Type': 'application/json' },
+            })
+        } catch (error) {
+            // Privacy: codes only, never an echo of the projection.
+            const code = errorCode(error)
+            switch (code) {
+                case 'malformed':
+                    return jsonError(400, 'malformed')
+                case 'unknown_controller':
+                    return jsonError(404, 'Controller not found')
+                case 'bad_signature':
+                case 'wrong_controller':
+                    return jsonError(403, code)
+                default:
+                    return jsonError(500, 'Failed to publish')
+            }
+        }
+    })
+}
+
+/** Signed Membership routing projections (NEM-133). */
+export const membershipPublishHttp = projectionPublishHttp(
+    async (ctx, controllerId, signed) =>
+        await ctx.runMutation(internal.relay.publishMembershipInternal, {
+            controllerId,
+            signed,
+        })
+)
+
+/** Signed Invitation projections (NEM-135). */
+export const invitationPublishHttp = projectionPublishHttp(
+    async (ctx, controllerId, signed) =>
+        await ctx.runMutation(internal.invites.publishInternal, {
+            controllerId,
+            signed,
+        })
+)
+
+http.route({
+    path: '/invitations/publish',
+    method: 'POST',
+    handler: invitationPublishHttp,
 })
 
 http.route({

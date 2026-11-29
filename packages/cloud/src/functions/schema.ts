@@ -32,20 +32,10 @@ export default defineSchema({
         accountKeyPem: v.string(),
     }).index('by_directory', ['directoryUrl']),
 
-    pairings: defineTable({
-        userId: v.string(),
-        controllerId: v.string(),
-        createdAt: v.number(),
-        role: v.optional(v.union(v.literal('owner'), v.literal('member'))),
-    })
-        .index('by_user', ['userId'])
-        .index('by_user_and_controller', ['userId', 'controllerId'])
-        .index('by_controller', ['controllerId']),
-
     /**
      * Signed Membership routing projections (ADR-0005, NEM-133): the latest
      * one per Membership, as the Controller signed it. Routing facts only.
-     * Relay routes on these, not on `pairings`.
+     * Relay routes on these, and an Account's Homes are its active ones.
      */
     membershipRoutes: defineTable({
         controllerId: v.string(),
@@ -66,16 +56,33 @@ export default defineSchema({
     })
         .index('by_membership', ['controllerId', 'membershipId'])
         .index('by_controller_and_account', ['controllerId', 'accountId'])
+        .index('by_account', ['accountId'])
         .index('by_controller_and_epoch', ['controllerId', 'identityEpoch']),
 
+    /**
+     * Signed Invitation projections (ADR-0005, NEM-135): the latest one per
+     * Invitation, as the Controller signed it. The Controller is the only
+     * Invitation authority; Convex lists pending ones to the invitee by
+     * email so their app can say "accept this at home".
+     */
     invites: defineTable({
         controllerId: v.string(),
+        identityEpoch: v.number(),
+        /** The Controller's pending Member ID. */
+        invitationId: v.string(),
+        /** Normalized: trimmed and lowercase. */
         email: v.string(),
-        invitedByUserId: v.string(),
-        createdAt: v.number(),
+        state: v.union(
+            v.literal('pending'),
+            v.literal('revoked'),
+            v.literal('accepted')
+        ),
+        sequence: v.number(),
+        /** The Controller's Ed25519 signature, base64url. */
+        signature: v.string(),
     })
-        .index('by_email', ['email'])
-        .index('by_controller_and_email', ['controllerId', 'email']),
+        .index('by_invitation', ['controllerId', 'invitationId'])
+        .index('by_email_and_state', ['email', 'state']),
 
     /**
      * Relay mailbox (ADR-0001). Each row is a sealed envelope's clear header

@@ -1,7 +1,7 @@
 'use client'
 
 import { useUser } from '@clerk/nextjs'
-import { api, useConvexAuth, useMutation, useQuery } from '@nemu/cloud'
+import { api, useConvexAuth, useQuery } from '@nemu/cloud'
 import {
     clearRememberedBaseUrl,
     clearRememberedControllerId,
@@ -75,10 +75,6 @@ export default function SettingsPage() {
         api.controllers.listMine,
         isAuthenticated ? {} : 'skip'
     )
-    const removePairing = useMutation(api.pairings.remove)
-    const removeUserPairing = useMutation(api.pairings.removeUser)
-    const invitePairing = useMutation(api.pairings.invite)
-    const removeInvite = useMutation(api.invites.remove)
 
     const controller = controllers?.[0]
     const controllerId =
@@ -268,8 +264,8 @@ export default function SettingsPage() {
         setBusyInvite(true)
         setInviteError(null)
         try {
+            // The Controller publishes the signed Invitation to Nemu cloud.
             await inviteMember(email)
-            await invitePairing({ controllerId, email })
             setInviteHint(email)
             await loadHousehold()
         } catch (err) {
@@ -291,14 +287,9 @@ export default function SettingsPage() {
     async function handleRemoveMember(member: HouseholdMember) {
         if (controllerId === '—') return
         try {
+            // Removing a Member ends its Membership, and revoking a pending
+            // one revokes the Invitation; the Controller publishes both.
             await removeMember(member.id)
-            if (member.userId) {
-                await removeUserPairing({
-                    controllerId,
-                    userId: member.userId,
-                })
-            }
-            await removeInvite({ controllerId, email: member.email })
             await loadHousehold()
         } catch (err) {
             setHouseholdError(
@@ -370,9 +361,6 @@ export default function SettingsPage() {
                     // Local credentials still need to be cleared.
                 }
             }
-            if (controllerId && controllerId !== '—') {
-                await removePairing({ controllerId })
-            }
             await clearThisBrowser()
             router.replace('/setup')
         } catch (err) {
@@ -394,9 +382,6 @@ export default function SettingsPage() {
         setBusyRemoving(true)
         try {
             await handleRemoveMember(me)
-            if (controllerId && controllerId !== '—') {
-                await removePairing({ controllerId })
-            }
             await clearThisBrowser()
             router.replace('/setup')
         } finally {

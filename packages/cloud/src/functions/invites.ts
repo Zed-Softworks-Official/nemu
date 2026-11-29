@@ -1,64 +1,43 @@
 import { v } from 'convex/values'
-import { authedMutation, authedQuery } from '../lib/customFunctions'
+import { authedQuery } from '../lib/customFunctions'
 import { normalizeEmail } from '../lib/email'
+import { pendingInvitationsFor, publishInvitation } from '../lib/invitations'
+import { internalMutation } from './_generated/server'
 
-const inviteValidator = v.object({
-    _id: v.id('invites'),
-    _creationTime: v.number(),
-    controllerId: v.string(),
-    email: v.string(),
-    invitedByUserId: v.string(),
-    createdAt: v.number(),
-})
+// Invitations (NEM-135). The Controller is the only Invitation authority:
+// Owners invite and revoke through the Controller's `inviteMember` and
+// `removeMember`, over LAN or Relay, and an invitee accepts at home. Convex
+// only lists what the Controller signed.
 
+/** The caller's pending Invitations, found by their Account's email. */
 export const listMine = authedQuery({
     args: {},
-    returns: v.array(inviteValidator),
+    returns: v.array(
+        v.object({
+            controllerId: v.string(),
+            invitationId: v.string(),
+            homeName: v.string(),
+        })
+    ),
     handler: async (ctx) => {
         const email = normalizeEmail(ctx.identity.email)
-        if (!email) {
-            return []
-        }
-        return await ctx.db
-            .query('invites')
-            .withIndex('by_email', (q) => q.eq('email', email))
-            .collect()
+        if (!email) return []
+        return await pendingInvitationsFor(ctx, email)
     },
 })
 
-export const remove = authedMutation({
+/**
+ * The Controller publishes a signed Invitation projection from its outbox.
+ * The HTTP route has checked the Controller session; the signature, against
+ * the Controller's registered key, is the gate.
+ */
+export const publishInternal = internalMutation({
     args: {
         controllerId: v.string(),
-        email: v.string(),
+        signed: v.any(),
     },
-    returns: v.null(),
+    returns: v.union(v.literal('stored'), v.literal('stale')),
     handler: async (ctx, args) => {
-        const caller = await ctx.db
-            .query('pairings')
-            .withIndex('by_user_and_controller', (q) =>
-                q
-                    .eq('userId', ctx.identity.subject)
-                    .eq('controllerId', args.controllerId)
-            )
-            .unique()
-        if (!caller || (caller.role !== 'owner' && caller.role !== undefined)) {
-            throw new Error('Only the home owner can revoke invites')
-        }
-
-        const email = normalizeEmail(args.email)
-        if (!email) {
-            throw new Error('Email is invalid')
-        }
-
-        const invite = await ctx.db
-            .query('invites')
-            .withIndex('by_controller_and_email', (q) =>
-                q.eq('controllerId', args.controllerId).eq('email', email)
-            )
-            .unique()
-        if (invite) {
-            await ctx.db.delete(invite._id)
-        }
-        return null
+        return await publishInvitation(ctx, args.signed, args.controllerId)
     },
 })

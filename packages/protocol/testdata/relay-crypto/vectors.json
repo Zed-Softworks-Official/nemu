@@ -424,6 +424,50 @@
             }
         }
     ],
+    "invitationProjections": [
+        {
+            "name": "pending Invitation",
+            "signed": {
+                "projection": {
+                    "controllerId": "nemu_0123456789abcdef",
+                    "identityEpoch": 3,
+                    "invitationId": "mem_77",
+                    "email": "guest@example.com",
+                    "state": "pending",
+                    "sequence": 3
+                },
+                "signature": "O95bCGwU56iQJhwOAVzlYHmT1SWHsZOIYxIeOg9TDwUY9lhYRPHmICltlr9IJF9e2uZaMTiiuLwvhz9hfTMTBw"
+            }
+        },
+        {
+            "name": "accepted Invitation",
+            "signed": {
+                "projection": {
+                    "controllerId": "nemu_0123456789abcdef",
+                    "identityEpoch": 3,
+                    "invitationId": "mem_77",
+                    "email": "guest@example.com",
+                    "state": "accepted",
+                    "sequence": 4
+                },
+                "signature": "3rW54AtRRtjOsZM8rwgGA6YG5HBwexkO2c-R_SgKOJ7XJFrKg-VcIe8g6h6pdDWRY3r5SOKYwEwBllMkKlabBA"
+            }
+        },
+        {
+            "name": "revoked Invitation",
+            "signed": {
+                "projection": {
+                    "controllerId": "nemu_0123456789abcdef",
+                    "identityEpoch": 3,
+                    "invitationId": "mem_77",
+                    "email": "guest@example.com",
+                    "state": "revoked",
+                    "sequence": 5
+                },
+                "signature": "kxTfJSY0GsUAai4XL5beO7DCPFeLyps9zOrJl2NilxFuoGbXl0x79WkzrnUADyNRhF32ekZrbvx4QLE7hWJvDA"
+            }
+        }
+    ],
     "localSessions": [
         {
             "name": "Local session challenge",
@@ -982,6 +1026,99 @@
                 },
                 "acceptedCounters": [],
                 "expectedError": "bad_signature"
+            }
+        ],
+        "invitationProjections": [
+            {
+                "name": "signed by a key other than the Controller",
+                "signed": {
+                    "projection": {
+                        "controllerId": "nemu_0123456789abcdef",
+                        "identityEpoch": 3,
+                        "invitationId": "mem_77",
+                        "email": "guest@example.com",
+                        "state": "pending",
+                        "sequence": 3
+                    },
+                    "signature": "vMdIg-8tspNyMqPX8ad0wJsPC7bKZawArCIGPM5_EIBa61Dpobac7PnQQySP6B5ZKBEcUG2E-r3nSYss_9JhBw"
+                },
+                "expectedError": "bad_signature"
+            },
+            {
+                "name": "signed by another Controller",
+                "signed": {
+                    "projection": {
+                        "controllerId": "nemu_fedcba9876543210",
+                        "identityEpoch": 3,
+                        "invitationId": "mem_77",
+                        "email": "guest@example.com",
+                        "state": "pending",
+                        "sequence": 3
+                    },
+                    "signature": "bb6A0v7lz2NSOGy_jk48e3G0LYFfRu_ckeoI2zl8Eq5xukzAHLRIjvgO_PufkeqSNxQgfgCZDb829aMEUIhEBQ"
+                },
+                "expectedError": "wrong_controller"
+            },
+            {
+                "name": "with its email rewritten",
+                "signed": {
+                    "projection": {
+                        "controllerId": "nemu_0123456789abcdef",
+                        "identityEpoch": 3,
+                        "invitationId": "mem_77",
+                        "email": "attacker@example.com",
+                        "state": "pending",
+                        "sequence": 3
+                    },
+                    "signature": "O95bCGwU56iQJhwOAVzlYHmT1SWHsZOIYxIeOg9TDwUY9lhYRPHmICltlr9IJF9e2uZaMTiiuLwvhz9hfTMTBw"
+                },
+                "expectedError": "bad_signature"
+            },
+            {
+                "name": "with a revocation rewritten as pending",
+                "signed": {
+                    "projection": {
+                        "controllerId": "nemu_0123456789abcdef",
+                        "identityEpoch": 3,
+                        "invitationId": "mem_77",
+                        "email": "guest@example.com",
+                        "state": "pending",
+                        "sequence": 5
+                    },
+                    "signature": "kxTfJSY0GsUAai4XL5beO7DCPFeLyps9zOrJl2NilxFuoGbXl0x79WkzrnUADyNRhF32ekZrbvx4QLE7hWJvDA"
+                },
+                "expectedError": "bad_signature"
+            },
+            {
+                "name": "with an email that is not normalized",
+                "signed": {
+                    "projection": {
+                        "controllerId": "nemu_0123456789abcdef",
+                        "identityEpoch": 3,
+                        "invitationId": "mem_77",
+                        "email": "Guest@Example.com",
+                        "state": "pending",
+                        "sequence": 3
+                    },
+                    "signature": "O95bCGwU56iQJhwOAVzlYHmT1SWHsZOIYxIeOg9TDwUY9lhYRPHmICltlr9IJF9e2uZaMTiiuLwvhz9hfTMTBw"
+                },
+                "expectedError": "malformed"
+            },
+            {
+                "name": "with a role added",
+                "signed": {
+                    "projection": {
+                        "controllerId": "nemu_0123456789abcdef",
+                        "identityEpoch": 3,
+                        "invitationId": "mem_77",
+                        "email": "guest@example.com",
+                        "state": "pending",
+                        "sequence": 3,
+                        "role": "owner"
+                    },
+                    "signature": "O95bCGwU56iQJhwOAVzlYHmT1SWHsZOIYxIeOg9TDwUY9lhYRPHmICltlr9IJF9e2uZaMTiiuLwvhz9hfTMTBw"
+                },
+                "expectedError": "malformed"
             }
         ],
         "membershipProjections": [

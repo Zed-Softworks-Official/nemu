@@ -9,8 +9,16 @@ import { colors } from '~/constants/colors'
 
 const StyledSafeAreaView = styled(SafeAreaView)
 
-export function SelectHomeScreen() {
+/** A pending Invitation, as the Controller signed it (NEM-135). */
+export type PendingInvitation = {
+    controllerId: string
+    invitationId: string
+    homeName: string
+}
+
+export function SelectHomeScreen(props: { invitations?: PendingInvitation[] }) {
     const { homes, selectHome } = useHomeSession()
+    const invitations = props.invitations ?? []
 
     return (
         <View className="flex-1 bg-background">
@@ -38,6 +46,15 @@ export function SelectHomeScreen() {
                             dashboard while you are on the Home’s network. It
                             will appear here.
                         </Text>
+                        {invitations.map((invitation) => (
+                            <Text
+                                className="font-medium text-foreground text-sm"
+                                key={`${invitation.controllerId}/${invitation.invitationId}`}
+                            >
+                                You’re invited to {invitation.homeName}. Accept
+                                it at home.
+                            </Text>
+                        ))}
                     </View>
                 ) : (
                     <ScrollView contentContainerClassName="gap-3">

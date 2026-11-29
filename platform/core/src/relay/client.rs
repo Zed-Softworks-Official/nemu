@@ -56,6 +56,10 @@ async fn run_relay_loop(state: AppState) {
         state.clone(),
         crate::pairing::routing::HttpSink::new(&site_url, convex.clone()),
     );
+    crate::pairing::invitations::spawn_publisher(
+        state.clone(),
+        crate::pairing::invitations::HttpSink::new(&site_url, convex.clone()),
+    );
 
     loop {
         match run_subscription_relay(&state, &convex, &cloud_url).await {

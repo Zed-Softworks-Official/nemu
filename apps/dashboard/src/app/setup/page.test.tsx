@@ -4,6 +4,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import SetupPage from './page'
 
 const keys = vi.hoisted(() => ({ supported: true }))
+const cloud = vi.hoisted(() => ({
+    invitations: [] as Array<{
+        controllerId: string
+        invitationId: string
+        homeName: string
+    }>,
+}))
 
 vi.mock('next/navigation', () => ({
     useRouter: () => ({ replace: vi.fn(), push: vi.fn(), refresh: vi.fn() }),
@@ -16,11 +23,12 @@ vi.mock('@clerk/nextjs', () => ({
 
 vi.mock('@nemu/cloud', () => ({
     api: {
-        pairings: { create: 'pairings.create' },
         controllers: { listMine: 'controllers.listMine' },
+        invites: { listMine: 'invites.listMine' },
     },
-    useMutation: () => vi.fn(),
-    useQuery: () => [],
+    useConvex: () => ({ query: vi.fn(async () => []) }),
+    useQuery: (name: string) =>
+        name === 'invites.listMine' ? cloud.invitations : [],
 }))
 
 vi.mock('@nemu/controller', async (importOriginal) => ({
@@ -37,6 +45,7 @@ vi.mock('~/lib/access-client-keys', () => ({
 
 beforeEach(() => {
     keys.supported = true
+    cloud.invitations = []
     localStorage.clear()
 })
 
@@ -66,5 +75,22 @@ describe('SetupPage', () => {
         expect(
             screen.queryByText(/Use a current version of Chrome/)
         ).not.toBeInTheDocument()
+    })
+
+    it('tells an invitee to accept their pending Invitation at home', async () => {
+        cloud.invitations = [
+            {
+                controllerId: 'nemu_0123456789abcdef',
+                invitationId: 'invitation-1',
+                homeName: 'Lake House',
+            },
+        ]
+
+        render(<SetupPage />)
+
+        expect(
+            await screen.findByText(/invited to Lake House/)
+        ).toBeInTheDocument()
+        expect(screen.getByText(/Accept it at home/)).toBeInTheDocument()
     })
 })

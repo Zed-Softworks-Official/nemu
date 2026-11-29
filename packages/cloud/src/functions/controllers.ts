@@ -16,6 +16,7 @@ import {
 } from '../lib/controllerChallenge'
 import { authedQuery } from '../lib/customFunctions'
 import { isRfc1918Ipv4, lanHostnameFor } from '../lib/lanHostname'
+import { currentEpoch } from '../lib/membershipRoutes'
 import { internal } from './_generated/api'
 import {
     type ActionCtx,
@@ -346,18 +347,26 @@ export const listMine = authedQuery({
             lanHostname: v.optional(v.string()),
         })
     ),
+    // An Account's Homes are the ones whose Controller last said it holds
+    // an active Membership there (NEM-135): Convex keeps no record of its
+    // own, so nothing here can add a Home.
     handler: async (ctx) => {
-        const pairings = await ctx.db
-            .query('pairings')
-            .withIndex('by_user', (q) => q.eq('userId', ctx.identity.subject))
-            .collect()
+        const routes = await ctx.db
+            .query('membershipRoutes')
+            .withIndex('by_account', (q) =>
+                q.eq('accountId', ctx.identity.subject)
+            )
+            .take(100)
 
         const results = []
-        for (const pairing of pairings) {
+        for (const route of routes) {
+            if (route.state !== 'active') continue
+            const epoch = await currentEpoch(ctx, route.controllerId)
+            if (route.identityEpoch !== epoch) continue
             const controller = await ctx.db
                 .query('controllers')
                 .withIndex('by_controller_id', (q) =>
-                    q.eq('controllerId', pairing.controllerId)
+                    q.eq('controllerId', route.controllerId)
                 )
                 .unique()
             if (controller) {
@@ -366,7 +375,7 @@ export const listMine = authedQuery({
                     name: controller.name,
                     publicKey: controller.publicKey,
                     registeredAt: controller.registeredAt,
-                    pairedAt: pairing.createdAt,
+                    pairedAt: route._creationTime,
                     lanHostname: controller.lanHostname,
                 })
             }

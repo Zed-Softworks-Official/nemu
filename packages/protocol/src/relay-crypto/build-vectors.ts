@@ -40,6 +40,10 @@ import {
 import { type AccessGrant, issueGrant } from './grant.ts'
 import { x25519PublicKey } from './hpke.ts'
 import {
+    type InvitationProjection,
+    signInvitationProjection,
+} from './invitation.ts'
+import {
     type MembershipProjection,
     signMembershipProjection,
 } from './projection.ts'
@@ -674,6 +678,27 @@ export async function buildRelayCryptoVectors() {
         ...overrides,
     })
 
+    const pendingInvitation: InvitationProjection = {
+        controllerId: CONTROLLER_ID,
+        identityEpoch: IDENTITY_EPOCH,
+        invitationId: 'mem_77',
+        email: 'guest@example.com',
+        state: 'pending',
+        sequence: 3,
+    }
+    const signedPendingInvitation = await signInvitationProjection(
+        pendingInvitation,
+        signer(controller)
+    )
+    const signedAcceptedInvitation = await signInvitationProjection(
+        { ...pendingInvitation, state: 'accepted', sequence: 4 },
+        signer(controller)
+    )
+    const signedRevokedInvitation = await signInvitationProjection(
+        { ...pendingInvitation, state: 'revoked', sequence: 5 },
+        signer(controller)
+    )
+
     const policy = {
         controllerId: CONTROLLER_ID,
         identityEpoch: IDENTITY_EPOCH,
@@ -724,6 +749,12 @@ export async function buildRelayCryptoVectors() {
         membershipProjections: [
             { name: 'active Membership', signed: signedActive },
             { name: 'ended Membership', signed: signedEnded },
+        ],
+        /** Signed by `keys.controller` (NEM-135). */
+        invitationProjections: [
+            { name: 'pending Invitation', signed: signedPendingInvitation },
+            { name: 'accepted Invitation', signed: signedAcceptedInvitation },
+            { name: 'revoked Invitation', signed: signedRevokedInvitation },
         ],
         /** Signed by `keys.accessClient` (NEM-126). */
         localSessions: [
@@ -1025,6 +1056,69 @@ export async function buildRelayCryptoVectors() {
                     },
                     acceptedCounters: [],
                     expectedError: 'bad_signature',
+                },
+            ],
+            /** Verified against `controllerId` and the Controller's key. */
+            invitationProjections: [
+                {
+                    name: 'signed by a key other than the Controller',
+                    signed: await signInvitationProjection(
+                        pendingInvitation,
+                        signer(impostor)
+                    ),
+                    expectedError: 'bad_signature',
+                },
+                {
+                    name: 'signed by another Controller',
+                    signed: await signInvitationProjection(
+                        {
+                            ...pendingInvitation,
+                            controllerId: 'nemu_fedcba9876543210',
+                        },
+                        signer(controller)
+                    ),
+                    expectedError: 'wrong_controller',
+                },
+                {
+                    name: 'with its email rewritten',
+                    signed: {
+                        ...signedPendingInvitation,
+                        projection: {
+                            ...pendingInvitation,
+                            email: 'attacker@example.com',
+                        },
+                    },
+                    expectedError: 'bad_signature',
+                },
+                {
+                    name: 'with a revocation rewritten as pending',
+                    signed: {
+                        ...signedRevokedInvitation,
+                        projection: {
+                            ...signedRevokedInvitation.projection,
+                            state: 'pending',
+                        },
+                    },
+                    expectedError: 'bad_signature',
+                },
+                {
+                    name: 'with an email that is not normalized',
+                    signed: {
+                        ...signedPendingInvitation,
+                        projection: {
+                            ...pendingInvitation,
+                            email: 'Guest@Example.com',
+                        },
+                    },
+                    expectedError: 'malformed',
+                },
+                {
+                    name: 'with a role added',
+                    signed: {
+                        ...signedPendingInvitation,
+                        projection: { ...pendingInvitation, role: 'owner' },
+                    },
+                    expectedError: 'malformed',
                 },
             ],
             /** Verified against `controllerId` and the Controller's key. */
