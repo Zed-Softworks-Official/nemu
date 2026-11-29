@@ -30,7 +30,9 @@ pub struct AppState {
     pub health: Arc<HealthFlags>,
     pub identity: Arc<ControllerIdentity>,
     pub convex_site_url: Option<String>,
-    pub registration_secret: Option<String>,
+    /// Registration and the Controller session with Convex (NEM-134).
+    /// `None` without `NEMU_CONVEX_SITE_URL`.
+    pub convex: Option<Arc<crate::registration::ControllerSessions>>,
     pub lan_ip: Option<String>,
     pub updater: Arc<dyn UpdaterControl>,
     /// Live capability watches over Relay (NEM-132). Memory only.

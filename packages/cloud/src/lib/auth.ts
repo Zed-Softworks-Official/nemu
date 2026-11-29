@@ -1,4 +1,4 @@
-import type { MutationCtx, QueryCtx } from '@nemu/cloud/server'
+import type { ActionCtx, MutationCtx, QueryCtx } from '@nemu/cloud/server'
 import { isControllerIssuer } from './controllerAuth'
 
 export type Identity = {
@@ -49,4 +49,16 @@ export async function requireControllerIdentity(
         tokenIdentifier: identity.tokenIdentifier,
         issuer: identity.issuer,
     }
+}
+
+/**
+ * The Controller an HTTP request's Controller session names, or null when
+ * the request carries none (an Account's session is not one).
+ */
+export async function sessionControllerId(
+    ctx: Pick<ActionCtx, 'auth'>
+): Promise<string | null> {
+    const identity = await ctx.auth.getUserIdentity()
+    if (!identity || !isControllerIssuer(identity.issuer)) return null
+    return identity.subject
 }

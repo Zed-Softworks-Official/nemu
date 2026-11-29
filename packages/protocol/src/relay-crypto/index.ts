@@ -16,6 +16,19 @@ export {
     utf8Encode,
 } from './bytes.ts'
 export {
+    CONTROLLER_NONCE_LENGTH,
+    CONTROLLER_REGISTER_LABEL,
+    CONTROLLER_SESSION_LABEL,
+    type ControllerRegistration,
+    type ControllerSessionChallenge,
+    controllerRegistrationMessage,
+    controllerSessionMessage,
+    signControllerRegistration,
+    signControllerSession,
+    verifyControllerRegistration,
+    verifyControllerSession,
+} from './controller-auth.ts'
+export {
     accessClientAssociatedData,
     CpaceError,
     type CpaceErrorCode,

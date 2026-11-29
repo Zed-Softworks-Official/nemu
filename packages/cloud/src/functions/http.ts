@@ -1,11 +1,29 @@
 import { httpRouter } from 'convex/server'
-import { ConvexError } from 'convex/values'
+import { sessionControllerId } from '../lib/auth'
+import { errorCode } from '../lib/controllerChallenge'
 import { parseSealedToClient } from '../lib/relay'
 import { internal } from './_generated/api'
 import { httpAction } from './_generated/server'
-import { getTlsHttp, registerHttp, sessionHttp } from './controllers'
+import {
+    challengeHttp,
+    getTlsHttp,
+    registerHttp,
+    sessionHttp,
+} from './controllers'
+
+// Controller endpoints (ADR-0009, NEM-134). A Controller proves itself only
+// at `/controllers/register` and `/controllers/session`, by signing a nonce
+// from `/controllers/challenge`. Every other Controller endpoint accepts only
+// the Controller session that `/controllers/session` mints, sent as a bearer
+// token, and serves only the Controller it names.
 
 const http = httpRouter()
+
+http.route({
+    path: '/controllers/challenge',
+    method: 'POST',
+    handler: challengeHttp,
+})
 
 http.route({
     path: '/controllers/register',
@@ -32,43 +50,20 @@ function jsonError(status: number, error: string): Response {
     })
 }
 
-function authorizeController(body: {
-    registrationSecret?: string
-}): Response | null {
-    const expected = process.env.CONTROLLER_REGISTRATION_SECRET
-    if (expected && body.registrationSecret !== expected) {
-        return jsonError(401, 'Unauthorized')
-    }
-    return null
-}
-
-export const relayPendingHttp = httpAction(async (ctx, req) => {
-    let body: {
-        controllerId?: string
-        registrationSecret?: string
-    }
-    try {
-        body = await req.json()
-    } catch {
-        return jsonError(400, 'Invalid JSON')
-    }
-
-    const authError = authorizeController(body)
-    if (authError) return authError
-
-    if (!body.controllerId) {
-        return jsonError(400, 'controllerId is required')
-    }
+/** Needs a Controller session; lists that Controller's sealed requests. */
+export const relayPendingHttp = httpAction(async (ctx) => {
+    const controllerId = await sessionControllerId(ctx)
+    if (!controllerId) return jsonError(401, 'unauthorized')
 
     const exists = await ctx.runQuery(internal.relay.controllerExists, {
-        controllerId: body.controllerId,
+        controllerId,
     })
     if (!exists) {
         return jsonError(404, 'Controller not found')
     }
 
     const messages = await ctx.runQuery(internal.relay.pendingForController, {
-        controllerId: body.controllerId,
+        controllerId,
     })
 
     return new Response(JSON.stringify({ messages }), {
@@ -77,20 +72,20 @@ export const relayPendingHttp = httpAction(async (ctx, req) => {
     })
 })
 
-/** Body: `{ registrationSecret?, sealed }`, where `sealed` is a response or push. */
+/**
+ * Needs a Controller session. Body: `{ sealed }`, a response or push from
+ * that Controller.
+ */
 export const relayRespondHttp = httpAction(async (ctx, req) => {
-    let body: {
-        sealed?: unknown
-        registrationSecret?: string
-    }
+    const controllerId = await sessionControllerId(ctx)
+    if (!controllerId) return jsonError(401, 'unauthorized')
+
+    let body: { sealed?: unknown }
     try {
         body = await req.json()
     } catch {
         return jsonError(400, 'Invalid JSON')
     }
-
-    const authError = authorizeController(body)
-    if (authError) return authError
 
     // Privacy: a bad envelope gets a fixed message, never an echo of itself.
     const sealed = parseSealedToClient(body.sealed)
@@ -100,6 +95,7 @@ export const relayRespondHttp = httpAction(async (ctx, req) => {
 
     try {
         const id = await ctx.runMutation(internal.relay.respondInternal, {
+            controllerId,
             sealed,
         })
         return new Response(JSON.stringify({ ok: true, id }), {
@@ -113,33 +109,33 @@ export const relayRespondHttp = httpAction(async (ctx, req) => {
         ) {
             return jsonError(404, 'Controller not found')
         }
+        if (errorCode(error) === 'wrong_controller') {
+            return jsonError(403, 'wrong_controller')
+        }
         return jsonError(500, 'Failed to respond')
     }
 })
 
 /**
- * Body: `{ registrationSecret?, signed }`, a signed Membership routing
- * projection from the Controller's outbox (NEM-133). 200 `{ outcome:
- * 'stored' | 'stale' }`; both mean Core may mark it published.
+ * Needs a Controller session. Body: `{ signed }`, a signed Membership
+ * routing projection from that Controller's outbox (NEM-133). 200
+ * `{ outcome: 'stored' | 'stale' }`; both mean Core may mark it published.
  */
 export const membershipPublishHttp = httpAction(async (ctx, req) => {
-    let body: {
-        signed?: unknown
-        registrationSecret?: string
-    }
+    const controllerId = await sessionControllerId(ctx)
+    if (!controllerId) return jsonError(401, 'unauthorized')
+
+    let body: { signed?: unknown }
     try {
         body = await req.json()
     } catch {
         return jsonError(400, 'Invalid JSON')
     }
 
-    const authError = authorizeController(body)
-    if (authError) return authError
-
     try {
         const outcome = await ctx.runMutation(
             internal.relay.publishMembershipInternal,
-            { signed: body.signed ?? null }
+            { controllerId, signed: body.signed ?? null }
         )
         return new Response(JSON.stringify({ outcome }), {
             status: 200,
@@ -147,13 +143,7 @@ export const membershipPublishHttp = httpAction(async (ctx, req) => {
         })
     } catch (error) {
         // Privacy: codes only, never an echo of the projection.
-        const code =
-            error instanceof ConvexError &&
-            typeof error.data === 'object' &&
-            error.data !== null &&
-            'code' in error.data
-                ? String(error.data.code)
-                : null
+        const code = errorCode(error)
         switch (code) {
             case 'malformed':
                 return jsonError(400, 'malformed')

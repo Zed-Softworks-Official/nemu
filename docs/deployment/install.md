@@ -4,7 +4,7 @@ Nemu’s controller runs as a Docker Compose stack on hardware you own, kept cur
 
 ## One-liner
 
-No env vars are required for Nemu cloud. The installer bakes the production Convex site URL and a **public shared** registration secret (anyone who can download the script can register a controller to that deployment — intentional for consumer installs).
+No env vars are required for Nemu cloud. The installer bakes the production Convex site URL. There is no shared secret: the Controller registers its own identity key with Convex and proves it holds the key by signing a Convex challenge, and Convex binds each Controller ID to the first key that registers it.
 
 ```bash
 curl -fsSL https://get.nemu.sh | sudo sh
@@ -31,7 +31,6 @@ curl -fsSL https://get.nemu.sh
 ```bash
 curl -fsSL https://get.nemu.sh | sudo \
   NEMU_CONVEX_SITE_URL=https://YOUR_DEPLOYMENT.convex.site \
-  CONTROLLER_REGISTRATION_SECRET=your_secret \
   NEMU_CONTROLLER_NAME=Home \
   sh
 ```
@@ -42,7 +41,6 @@ curl -fsSL https://get.nemu.sh | sudo \
 curl -fsSL https://get.nemu.sh | sudo sh -s -- \
   --force \
   --convex-url=https://YOUR_DEPLOYMENT.convex.cloud \
-  --registration-secret=your_secret \
   --controller-name=Home
 ```
 
@@ -51,7 +49,6 @@ curl -fsSL https://get.nemu.sh | sudo sh -s -- \
 | `NEMU_CONVEX_SITE_URL` / `--convex-url`                    | Override Convex HTTP site URL (default: Nemu prod); relay derives `.convex.cloud` |
 | `CONVEX_URL`                                               | Alias for the Convex deployment URL (`.cloud` → `.site`)           |
 | `NEMU_CONTROLLER_NAME` / `--controller-name`               | Display name (default `Home`)                                      |
-| `CONTROLLER_REGISTRATION_SECRET` / `--registration-secret` | Override shared secret with cloud (default: public Nemu prod value) |
 | `NEMU_ZIGBEE_DEVICE` / `--zigbee-device`                   | Host serial path (default auto: `/dev/ttyACM0`, `/dev/ttyUSB0`, …) |
 | `NEMU_CHANNEL` / `--channel`                               | Release channel for a new Home: `stable` (default) or `canary`. An existing Home keeps its channel |
 | `NEMU_FORCE=1` / `--force`                                 | Re-run on an existing `/opt/nemu` (keeps `.env`, Home data, and the Release) |

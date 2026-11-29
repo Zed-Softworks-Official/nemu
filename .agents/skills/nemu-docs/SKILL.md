@@ -53,4 +53,4 @@ Voice is post-beta and not implemented in the Controller. Design the separate sp
 2. Convex may persist identity references, signed Membership routing projections, Controller public identity, invitations, ACME records, and an Owner-enabled opaque encrypted Home backup.
 3. Convex has no durable readable Home model or History. Relay holds only short-lived end-to-end encrypted envelopes and short-lived traffic metadata.
 4. Controller, Access Client, TLS, and backup private keys stay outside Convex. Cloud logs exclude Relay contents, Device identifiers, Commands, and Device state.
-5. Treat the current plaintext Relay, shared registration secret, and cloud-generated TLS key as migration gaps, not patterns to extend.
+5. Treat the cloud-generated TLS key as a migration gap, not a pattern to extend.

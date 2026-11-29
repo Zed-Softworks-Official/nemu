@@ -100,11 +100,15 @@ export function toSignedProjection(
  */
 export async function publishProjection(
     ctx: MutationCtx,
-    signed: unknown
+    signed: unknown,
+    sessionControllerId: string
 ): Promise<PublishOutcome> {
     const parsed = signedMembershipProjectionSchema.safeParse(signed)
     if (!parsed.success) throw projectionError('malformed')
     const { controllerId } = parsed.data.projection
+    if (controllerId !== sessionControllerId) {
+        throw projectionError('wrong_controller')
+    }
     const controller = await controllerFor(ctx, controllerId)
     if (!controller) throw projectionError('unknown_controller')
     const key = decodeBase64(controller.publicKey)
