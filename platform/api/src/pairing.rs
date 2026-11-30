@@ -13,11 +13,11 @@ use crate::state::ApiState;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AccessClientsResponse {
+pub(crate) struct AccessClientsResponse {
     pub access_clients: Vec<AccessClientResource>,
 }
 
-pub async fn list_access_clients_handler(
+pub(crate) async fn list_access_clients_handler(
     State(state): State<ApiState>,
     _auth: AuthenticatedClient,
 ) -> ApiResult<Json<AccessClientsResponse>> {
@@ -25,7 +25,7 @@ pub async fn list_access_clients_handler(
     Ok(Json(AccessClientsResponse { access_clients }))
 }
 
-pub async fn revoke_access_client_handler(
+pub(crate) async fn revoke_access_client_handler(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
     Path(id): Path<String>,
@@ -34,7 +34,7 @@ pub async fn revoke_access_client_handler(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn revoke_current_handler(
+pub(crate) async fn revoke_current_handler(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
 ) -> ApiResult<StatusCode> {

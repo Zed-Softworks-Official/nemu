@@ -6,7 +6,7 @@ use crate::state::ApiState;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct IdentifyResponse {
+pub(crate) struct IdentifyResponse {
     pub controller_id: String,
     pub name: String,
     pub version: String,
@@ -17,7 +17,7 @@ pub struct IdentifyResponse {
     pub claimable: bool,
 }
 
-pub async fn identify(State(state): State<ApiState>) -> Json<IdentifyResponse> {
+pub(crate) async fn identify(State(state): State<ApiState>) -> Json<IdentifyResponse> {
     Json(IdentifyResponse {
         controller_id: state.identity.controller_id.clone(),
         name: state.identity.name.clone(),

@@ -10,39 +10,39 @@ use crate::error::ApiResult;
 use crate::state::ApiState;
 
 #[derive(Serialize)]
-pub struct RoomsResponse {
+pub(crate) struct RoomsResponse {
     pub rooms: Vec<RoomResource>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CreateRoomBody {
+pub(crate) struct CreateRoomBody {
     pub name: String,
     pub sort_order: Option<i32>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct PatchRoomBody {
+pub(crate) struct PatchRoomBody {
     pub name: Option<String>,
     pub sort_order: Option<i32>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DeleteRoomBody {
+pub(crate) struct DeleteRoomBody {
     /// Required; `null` moves the Room's contents to No Room.
     #[serde(deserialize_with = "nemu_protocol::required_nullable")]
     pub destination_room_id: Option<String>,
 }
 
-pub async fn list_rooms(State(state): State<ApiState>) -> ApiResult<Json<RoomsResponse>> {
+pub(crate) async fn list_rooms(State(state): State<ApiState>) -> ApiResult<Json<RoomsResponse>> {
     Ok(Json(RoomsResponse {
         rooms: load_rooms(&state).await?,
     }))
 }
 
-pub async fn create_room(
+pub(crate) async fn create_room(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
     Json(body): Json<CreateRoomBody>,
@@ -51,7 +51,7 @@ pub async fn create_room(
     Ok((axum::http::StatusCode::CREATED, Json(room)))
 }
 
-pub async fn patch_room(
+pub(crate) async fn patch_room(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
     Path(id): Path<String>,
@@ -62,7 +62,7 @@ pub async fn patch_room(
     Ok(Json(room))
 }
 
-pub async fn delete_room(
+pub(crate) async fn delete_room(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
     Path(id): Path<String>,

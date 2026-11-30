@@ -9,7 +9,7 @@ use thiserror::Error;
 
 /// UTC bounds of one local day or month, tagged with the timezone that defined it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CalendarBucket {
+pub(super) struct CalendarBucket {
     pub timezone: String,
     pub start: DateTime<Utc>,
     pub end: DateTime<Utc>,
@@ -28,13 +28,13 @@ pub struct TimezonePeriod {
 /// No running route changes the Home timezone yet; tests cover the rule.
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TimezoneChange {
+pub(super) struct TimezoneChange {
     pub closed: TimezonePeriod,
     pub opened: TimezonePeriod,
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
-pub enum CalendarError {
+pub(super) enum CalendarError {
     #[error("unknown IANA timezone")]
     UnknownTimezone,
     #[cfg(test)]
@@ -54,7 +54,7 @@ pub enum CalendarError {
     InvalidPeriod,
 }
 
-pub fn daily_bucket(
+pub(super) fn daily_bucket(
     timezone: &str,
     instant: DateTime<Utc>,
 ) -> Result<CalendarBucket, CalendarError> {
@@ -63,7 +63,7 @@ pub fn daily_bucket(
     natural_day(timezone, tz, date)
 }
 
-pub fn monthly_bucket(
+pub(super) fn monthly_bucket(
     timezone: &str,
     instant: DateTime<Utc>,
 ) -> Result<CalendarBucket, CalendarError> {
@@ -77,7 +77,7 @@ pub fn monthly_bucket(
 /// A change requested at `requested_at` takes effect at the next midnight in
 /// `new_timezone`. The old period keeps its timezone and earlier bounds.
 #[cfg(test)]
-pub fn schedule_timezone_change(
+pub(super) fn schedule_timezone_change(
     current: &TimezonePeriod,
     new_timezone: &str,
     requested_at: DateTime<Utc>,
@@ -114,7 +114,7 @@ pub fn schedule_timezone_change(
 /// Rebuilds every local day in a closed period. Days the period does not cover
 /// completely are partial. An open period has no finite end.
 #[cfg(test)]
-pub fn daily_buckets(period: &TimezonePeriod) -> Result<Vec<CalendarBucket>, CalendarError> {
+pub(super) fn daily_buckets(period: &TimezonePeriod) -> Result<Vec<CalendarBucket>, CalendarError> {
     let until = period.effective_until.ok_or(CalendarError::OpenPeriod)?;
     if until <= period.effective_from {
         return Err(CalendarError::InvalidPeriod);

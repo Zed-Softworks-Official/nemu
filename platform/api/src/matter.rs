@@ -8,18 +8,18 @@ use nemu_home::caller::AuthenticatedClient;
 use nemu_home::commissioning::{self, CommissionRequest, MatterWifi, Via};
 
 #[derive(Serialize)]
-pub struct CommissionResponse {
+pub(crate) struct CommissionResponse {
     pub ok: bool,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SaveWifiBody {
+pub(crate) struct SaveWifiBody {
     pub wifi_ssid: String,
     pub wifi_password: String,
 }
 
-pub async fn commission(
+pub(crate) async fn commission(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
     Json(body): Json<CommissionRequest>,
@@ -28,7 +28,7 @@ pub async fn commission(
     Ok(Json(CommissionResponse { ok: true }))
 }
 
-pub async fn cancel(
+pub(crate) async fn cancel(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
 ) -> ApiResult<Json<CommissionResponse>> {
@@ -36,14 +36,14 @@ pub async fn cancel(
     Ok(Json(CommissionResponse { ok: true }))
 }
 
-pub async fn get_wifi(
+pub(crate) async fn get_wifi(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
 ) -> ApiResult<Json<MatterWifi>> {
     Ok(Json(commissioning::read_matter_wifi(&state, &auth).await?))
 }
 
-pub async fn put_wifi(
+pub(crate) async fn put_wifi(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
     Json(body): Json<SaveWifiBody>,

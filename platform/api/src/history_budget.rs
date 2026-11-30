@@ -18,14 +18,14 @@ use nemu_home::members::require_owner;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct PutBudgetBody {
+pub(crate) struct PutBudgetBody {
     pub budget_bytes: u64,
     #[serde(default)]
     pub confirm_deletion: bool,
 }
 
 #[derive(Debug)]
-pub enum UpdateError {
+pub(crate) enum UpdateError {
     Api(ApiError),
     Confirmation(ConfirmationRequired),
 }
@@ -72,7 +72,7 @@ struct ConfirmationBody {
     restores_deleted_history: bool,
 }
 
-pub async fn show(
+pub(crate) async fn show(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
 ) -> ApiResult<Json<HistoryBudgetView>> {
@@ -83,7 +83,7 @@ pub async fn show(
     Ok(Json(snapshot.view()))
 }
 
-pub async fn update(
+pub(crate) async fn update(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
     Json(body): Json<PutBudgetBody>,

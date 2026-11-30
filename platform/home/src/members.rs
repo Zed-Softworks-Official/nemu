@@ -1,5 +1,4 @@
-use crate::error::ErrorKind;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use uuid::Uuid;
 
 use crate::account_proof::AccountIdentity;

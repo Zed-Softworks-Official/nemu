@@ -6,11 +6,11 @@ use serde::Deserialize;
 const DASHBOARD_SETUP: &str = "https://app.nemu.sh/setup";
 
 #[derive(Debug, Deserialize)]
-pub struct LandingQuery {
+pub(crate) struct LandingQuery {
     next: Option<String>,
 }
 
-pub async fn landing(Query(query): Query<LandingQuery>) -> Html<String> {
+pub(crate) async fn landing(Query(query): Query<LandingQuery>) -> Html<String> {
     let next = query
         .next
         .as_deref()

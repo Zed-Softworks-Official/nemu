@@ -13,14 +13,14 @@ use crate::registration::ControllerSessions;
 /// Publishes to a Convex endpoint over HTTP with the Controller session, as
 /// `{ signed }`. Convex checks the signature against the Controller public
 /// key it registered.
-pub struct HttpSink {
+pub(crate) struct HttpSink {
     client: reqwest::Client,
     url: String,
     convex: Arc<ControllerSessions>,
 }
 
 impl HttpSink {
-    pub fn new(site_url: &str, path: &str, convex: Arc<ControllerSessions>) -> Self {
+    pub(crate) fn new(site_url: &str, path: &str, convex: Arc<ControllerSessions>) -> Self {
         Self {
             client: reqwest::Client::new(),
             url: format!("{}{path}", site_url.trim_end_matches('/')),

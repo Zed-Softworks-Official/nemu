@@ -41,11 +41,11 @@ use nemu_home::relay_crypto::envelope::{
 };
 
 /// How long a watch lives without a renewal. Clients renew every 20 s.
-pub const CAPABILITY_WATCH_TTL: Duration = Duration::from_secs(45);
+pub(crate) const CAPABILITY_WATCH_TTL: Duration = Duration::from_secs(45);
 
 /// Live watches one Access Client may hold, one per open tab or app. The
 /// oldest is dropped past this.
-pub const MAX_WATCHES_PER_ACCESS_CLIENT: usize = 8;
+pub(crate) const MAX_WATCHES_PER_ACCESS_CLIENT: usize = 8;
 
 struct Watch {
     access_client_id: Uuid,
@@ -165,7 +165,7 @@ pub(crate) async fn register(
 
 /// Seals capability changes and commissioning progress for every live
 /// watch, ending the watches of revoked Access Clients first.
-pub struct CapabilityPushes {
+pub(crate) struct CapabilityPushes {
     state: RelayState,
     revocations: broadcast::Receiver<Uuid>,
     changes: broadcast::Receiver<CapabilityChange>,
@@ -174,7 +174,7 @@ pub struct CapabilityPushes {
 
 impl CapabilityPushes {
     /// Subscribes at once, so nothing emitted after this is missed.
-    pub fn new(state: RelayState) -> Self {
+    pub(crate) fn new(state: RelayState) -> Self {
         let revocations = state.local_sessions.revocations();
         let changes = state.capabilities.subscribe();
         let events = state.events.subscribe();
@@ -187,7 +187,7 @@ impl CapabilityPushes {
     }
 
     /// The sealed pushes of `event`, one per live watch.
-    pub async fn seal(&mut self, event: &DeviceEvent) -> Vec<SealedPush> {
+    pub(crate) async fn seal(&mut self, event: &DeviceEvent) -> Vec<SealedPush> {
         self.seal_at(event, Instant::now()).await
     }
 
@@ -232,7 +232,7 @@ impl CapabilityPushes {
     /// Seals every capability change and commissioning step until the
     /// service stops, handing each push to `out` in order. A revocation ends
     /// its watches as it arrives.
-    pub async fn run(mut self, out: mpsc::Sender<SealedPush>) {
+    pub(crate) async fn run(mut self, out: mpsc::Sender<SealedPush>) {
         let mut revocations_open = true;
         let mut events_open = true;
         loop {

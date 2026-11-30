@@ -1,17 +1,17 @@
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value as JsonValue, json};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
-pub enum Z2mError {
+pub(crate) enum Z2mError {
     #[error("invalid payload: {0}")]
     InvalidPayload(String),
 }
 
-pub use nemu_home::devices::{Z2mDefinition, Z2mDeviceDescriptor};
+pub(crate) use nemu_home::devices::Z2mDeviceDescriptor;
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct Z2mBridgeEvent {
+pub(crate) struct Z2mBridgeEvent {
     #[serde(rename = "type")]
     pub event_type: String,
     #[serde(default)]
@@ -19,7 +19,7 @@ pub struct Z2mBridgeEvent {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct Z2mBridgeResponse {
+pub(crate) struct Z2mBridgeResponse {
     pub status: String,
     #[serde(default)]
     pub data: JsonValue,
@@ -30,7 +30,7 @@ pub struct Z2mBridgeResponse {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum IncomingTopic {
+pub(crate) enum IncomingTopic {
     BridgeState,
     BridgeDevices,
     BridgeEvent,
@@ -44,7 +44,7 @@ pub enum IncomingTopic {
 }
 
 /// Parse a topic relative to the base topic (e.g. `zigbee2mqtt`).
-pub fn parse_topic(base_topic: &str, topic: &str) -> IncomingTopic {
+pub(crate) fn parse_topic(base_topic: &str, topic: &str) -> IncomingTopic {
     let prefix = format!("{base_topic}/");
     let Some(rest) = topic.strip_prefix(&prefix) else {
         if topic == base_topic {
@@ -95,7 +95,7 @@ fn named_device_suffix(rest: &str, suffix: &str) -> Option<String> {
     Some(name.to_string())
 }
 
-pub fn parse_bridge_state(payload: &str) -> Result<bool, Z2mError> {
+pub(crate) fn parse_bridge_state(payload: &str) -> Result<bool, Z2mError> {
     // z2m may send plain "online"/"offline" or JSON {"state":"online"}
     let trimmed = payload.trim();
     if trimmed == "online" {
@@ -115,19 +115,19 @@ pub fn parse_bridge_state(payload: &str) -> Result<bool, Z2mError> {
     }
 }
 
-pub fn parse_devices_payload(payload: &str) -> Result<Vec<Z2mDeviceDescriptor>, Z2mError> {
+pub(crate) fn parse_devices_payload(payload: &str) -> Result<Vec<Z2mDeviceDescriptor>, Z2mError> {
     serde_json::from_str(payload).map_err(|e| Z2mError::InvalidPayload(e.to_string()))
 }
 
-pub fn parse_bridge_event(payload: &str) -> Result<Z2mBridgeEvent, Z2mError> {
+pub(crate) fn parse_bridge_event(payload: &str) -> Result<Z2mBridgeEvent, Z2mError> {
     serde_json::from_str(payload).map_err(|e| Z2mError::InvalidPayload(e.to_string()))
 }
 
-pub fn parse_bridge_response(payload: &str) -> Result<Z2mBridgeResponse, Z2mError> {
+pub(crate) fn parse_bridge_response(payload: &str) -> Result<Z2mBridgeResponse, Z2mError> {
     serde_json::from_str(payload).map_err(|e| Z2mError::InvalidPayload(e.to_string()))
 }
 
-pub fn parse_availability(payload: &str) -> Result<bool, Z2mError> {
+pub(crate) fn parse_availability(payload: &str) -> Result<bool, Z2mError> {
     let trimmed = payload.trim();
     if trimmed == "online" {
         return Ok(true);
@@ -146,41 +146,41 @@ pub fn parse_availability(payload: &str) -> Result<bool, Z2mError> {
     }
 }
 
-pub fn set_topic(base_topic: &str, friendly_name: &str) -> String {
+pub(crate) fn set_topic(base_topic: &str, friendly_name: &str) -> String {
     format!("{base_topic}/{friendly_name}/set")
 }
 
-pub fn get_topic(base_topic: &str, friendly_name: &str) -> String {
+pub(crate) fn get_topic(base_topic: &str, friendly_name: &str) -> String {
     format!("{base_topic}/{friendly_name}/get")
 }
 
-pub fn get_state_payload() -> String {
+pub(crate) fn get_state_payload() -> String {
     json!({ "state": "" }).to_string()
 }
 
-pub fn permit_join_topic(base_topic: &str) -> String {
+pub(crate) fn permit_join_topic(base_topic: &str) -> String {
     format!("{base_topic}/bridge/request/permit_join")
 }
 
-pub fn rename_topic(base_topic: &str) -> String {
+pub(crate) fn rename_topic(base_topic: &str) -> String {
     format!("{base_topic}/bridge/request/device/rename")
 }
 
-pub fn remove_topic(base_topic: &str) -> String {
+pub(crate) fn remove_topic(base_topic: &str) -> String {
     format!("{base_topic}/bridge/request/device/remove")
 }
 
-pub fn health_check_topic(base_topic: &str) -> String {
+pub(crate) fn health_check_topic(base_topic: &str) -> String {
     format!("{base_topic}/bridge/request/health/check")
 }
 
 /// A retained Matter "online" survives broker restart after the process has
 /// died. Confirm it with a live health response before trusting it.
-pub fn matter_online_needs_probe(retained: bool, online: bool) -> bool {
+pub(crate) fn matter_online_needs_probe(retained: bool, online: bool) -> bool {
     retained && online
 }
 
-pub fn bridge_response_wakes_request(endpoint: &str) -> bool {
+pub(crate) fn bridge_response_wakes_request(endpoint: &str) -> bool {
     matches!(
         endpoint,
         "device/remove" | "commission" | "commission/cancel" | "health/check"
@@ -188,26 +188,26 @@ pub fn bridge_response_wakes_request(endpoint: &str) -> bool {
 }
 
 /// nemu-matter: start commissioning by pairing code.
-pub fn commission_topic(base_topic: &str) -> String {
+pub(crate) fn commission_topic(base_topic: &str) -> String {
     format!("{base_topic}/bridge/request/commission")
 }
 
 /// nemu-matter: abort an in-flight commission (leave pairing wizard).
-pub fn commission_cancel_topic(base_topic: &str) -> String {
+pub(crate) fn commission_cancel_topic(base_topic: &str) -> String {
     format!("{base_topic}/bridge/request/commission/cancel")
 }
 
-pub fn permit_join_payload(seconds: u32) -> String {
+pub(crate) fn permit_join_payload(seconds: u32) -> String {
     // Zigbee2MQTT 2.x dropped the legacy `value` field; `time` alone opens the network.
     json!({ "time": seconds }).to_string()
 }
 
-pub fn rename_payload(from: &str, to: &str) -> String {
+pub(crate) fn rename_payload(from: &str, to: &str) -> String {
     // Prefer ieee when it looks like one; z2m accepts either.
     json!({ "from": from, "to": to }).to_string()
 }
 
-pub fn remove_payload(id: &str, transaction: &str, force: bool) -> String {
+pub(crate) fn remove_payload(id: &str, transaction: &str, force: bool) -> String {
     json!({
         "id": id,
         "force": force,
@@ -221,14 +221,14 @@ pub fn remove_payload(id: &str, transaction: &str, force: bool) -> String {
 
 /// Zigbee2MQTT could not deliver the leave. A force remove drops the device
 /// from the coordinator without waiting for a route to it.
-pub fn zigbee_remove_needs_force(error: &str) -> bool {
+pub(crate) fn zigbee_remove_needs_force(error: &str) -> bool {
     let lower = error.to_ascii_lowercase();
     lower.contains("nwkroutediscoveryfailed")
         || lower.contains("failed to send zdo")
         || lower.contains("(0xd0)")
 }
 
-pub fn interview_status(
+pub(crate) fn interview_status(
     event_type: &str,
     data: &JsonValue,
 ) -> Option<(String, nemu_home::events::InterviewStatus)> {

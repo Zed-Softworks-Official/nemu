@@ -11,7 +11,7 @@ use nemu_home::members::require_owner;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AuditRecordResponse {
+pub(crate) struct AuditRecordResponse {
     pub id: String,
     pub kind: String,
     pub actor_user_id: Option<String>,
@@ -34,11 +34,11 @@ impl From<AuditRow> for AuditRecordResponse {
 }
 
 #[derive(Serialize)]
-pub struct AuditResponse {
+pub(crate) struct AuditResponse {
     pub records: Vec<AuditRecordResponse>,
 }
 
-pub async fn list_audit(
+pub(crate) async fn list_audit(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
 ) -> ApiResult<Json<AuditResponse>> {

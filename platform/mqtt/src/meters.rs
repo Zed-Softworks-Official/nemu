@@ -19,7 +19,7 @@ const RETRY_WINDOW: Duration = Duration::seconds(2);
 const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct MeterCursor {
+pub(crate) struct MeterCursor {
     fingerprint: String,
     observation_id: String,
     observed_at: DateTime<Utc>,
@@ -34,14 +34,14 @@ fn trustworthy_time() -> TimeTrust {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ZigbeeMeter {
+pub(crate) struct ZigbeeMeter {
     pub manifest: AdapterCapabilityManifest,
     pub report: AdapterObservationReport,
     pub cursor: MeterCursor,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ZigbeeJournal {
+pub(crate) struct ZigbeeJournal {
     #[serde(default)]
     cursors: HashMap<String, MeterCursor>,
     #[serde(default)]
@@ -49,30 +49,30 @@ pub struct ZigbeeJournal {
 }
 
 impl ZigbeeJournal {
-    pub fn parse(raw: &str) -> Self {
+    pub(crate) fn parse(raw: &str) -> Self {
         serde_json::from_str(raw).unwrap_or_default()
     }
 
-    pub fn export(&self) -> String {
+    pub(crate) fn export(&self) -> String {
         serde_json::to_string(self).unwrap_or_else(|_| "{}".to_string())
     }
 
-    pub fn cursor(&self, external_id: &str) -> Option<&MeterCursor> {
+    pub(crate) fn cursor(&self, external_id: &str) -> Option<&MeterCursor> {
         self.cursors.get(external_id)
     }
 
-    pub fn assigned(&self, external_id: &str) -> HashMap<String, String> {
+    pub(crate) fn assigned(&self, external_id: &str) -> HashMap<String, String> {
         self.capability_ids
             .get(external_id)
             .cloned()
             .unwrap_or_default()
     }
 
-    pub fn remember_cursor(&mut self, external_id: &str, cursor: MeterCursor) {
+    pub(crate) fn remember_cursor(&mut self, external_id: &str, cursor: MeterCursor) {
         self.cursors.insert(external_id.to_string(), cursor);
     }
 
-    pub fn remember_ids(&mut self, external_id: &str, registered: &[RegisteredCapability]) {
+    pub(crate) fn remember_ids(&mut self, external_id: &str, registered: &[RegisteredCapability]) {
         let ids = registered
             .iter()
             .map(|capability| {
@@ -86,7 +86,7 @@ impl ZigbeeJournal {
     }
 }
 
-pub fn translate_zigbee(
+pub(crate) fn translate_zigbee(
     external_id: &str,
     state: &Value,
     cursor: Option<&MeterCursor>,

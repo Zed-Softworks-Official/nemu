@@ -11,14 +11,14 @@ use uuid::Uuid;
 
 /// Caller-supplied closed time bound. `end` is exclusive of any later interval that merely touches it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ClosedInterval {
+pub(super) struct ClosedInterval {
     pub start: DateTime<Utc>,
     pub end: DateTime<Utc>,
 }
 
 /// Absolute cumulative counter sample. Values are imported or exported energy, not consumption deltas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CounterObservation {
+pub(super) struct CounterObservation {
     pub observed_at: DateTime<Utc>,
     pub value: i64,
     pub reset: bool,
@@ -27,7 +27,7 @@ pub struct CounterObservation {
 
 /// One Capability series. A different `capability_id` is a different series and starts its own epoch.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MeasuredEnergyQuery {
+pub(super) struct MeasuredEnergyQuery {
     pub capability_id: Uuid,
     pub resolution: i64,
     pub observations: Vec<CounterObservation>,
@@ -39,7 +39,7 @@ pub struct MeasuredEnergyQuery {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MeterEpochReason {
+pub(super) enum MeterEpochReason {
     Initial,
     CounterDecrease,
     AdapterReset,
@@ -47,7 +47,7 @@ pub enum MeterEpochReason {
 }
 
 impl MeterEpochReason {
-    pub fn as_str(self) -> &'static str {
+    pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Initial => "initial",
             Self::CounterDecrease => "counter_decrease",
@@ -58,7 +58,7 @@ impl MeterEpochReason {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MeterEpoch {
+pub(super) struct MeterEpoch {
     pub capability_id: Uuid,
     pub started_at: DateTime<Utc>,
     pub ended_at: Option<DateTime<Utc>>,
@@ -66,13 +66,13 @@ pub struct MeterEpoch {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BoundaryAllocation {
+pub(super) enum BoundaryAllocation {
     Exact,
     Interpolated,
 }
 
 impl BoundaryAllocation {
-    pub fn as_str(self) -> &'static str {
+    pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Exact => "exact",
             Self::Interpolated => "interpolated",
@@ -81,12 +81,12 @@ impl BoundaryAllocation {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EnergyProvenance {
+pub(super) enum EnergyProvenance {
     MeasuredFromCounter,
 }
 
 impl EnergyProvenance {
-    pub fn as_str(self) -> &'static str {
+    pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::MeasuredFromCounter => "measured_from_counter",
         }
@@ -94,21 +94,21 @@ impl EnergyProvenance {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ObservationEndpoint {
+pub(super) struct ObservationEndpoint {
     pub observed_at: DateTime<Utc>,
     pub value: i64,
 }
 
 /// Endpoints of one within-epoch step. `measured` is the nonnegative fixed-point delta.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CounterSegment {
+pub(super) struct CounterSegment {
     pub start: ObservationEndpoint,
     pub end: ObservationEndpoint,
     pub measured: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EnergyCounterRollup {
+pub(super) struct EnergyCounterRollup {
     pub capability_id: Uuid,
     pub bucket: ClosedInterval,
     pub first: ObservationEndpoint,
@@ -122,14 +122,14 @@ pub struct EnergyCounterRollup {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MeasuredEnergy {
+pub(super) struct MeasuredEnergy {
     pub epochs: Vec<MeterEpoch>,
     pub segments: Vec<CounterSegment>,
     pub rollups: Vec<EnergyCounterRollup>,
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
-pub enum MeterEpochError {
+pub(super) enum MeterEpochError {
     #[error("resolution must be nonnegative")]
     InvalidResolution,
     #[error("observations must be strictly increasing in time")]
@@ -140,7 +140,7 @@ pub enum MeterEpochError {
     Overflow,
 }
 
-pub fn measure_energy(
+pub(super) fn measure_energy(
     query: &MeasuredEnergyQuery,
     buckets: &[ClosedInterval],
 ) -> Result<MeasuredEnergy, MeterEpochError> {
@@ -214,7 +214,7 @@ pub fn measure_energy(
 /// Retention recomputes from the original observations through `measure_energy`. This checks
 /// that those endpoints reproduce the same rollup.
 #[cfg(test)]
-pub fn recompute_from_endpoints(
+pub(super) fn recompute_from_endpoints(
     capability_id: Uuid,
     resolution: i64,
     segments: &[CounterSegment],
@@ -242,7 +242,7 @@ pub fn recompute_from_endpoints(
     allocate_rollups(capability_id, &derived, buckets)
 }
 
-pub fn energy_counter_rollup_upsert_sql() -> &'static str {
+pub(super) fn energy_counter_rollup_upsert_sql() -> &'static str {
     "INSERT INTO energy_counter_rollups (
     capability_id, bucket_start, bucket_end,
     first_observed_at, first_value, last_observed_at, last_value,
@@ -262,7 +262,7 @@ ON CONFLICT (capability_id, bucket_start) DO UPDATE SET
     provenance = EXCLUDED.provenance"
 }
 
-pub fn meter_epoch_upsert_sql() -> &'static str {
+pub(super) fn meter_epoch_upsert_sql() -> &'static str {
     "INSERT INTO meter_epochs (capability_id, started_at, ended_at, reason)
 VALUES ($1, $2, $3, $4)
 ON CONFLICT (capability_id, started_at) DO UPDATE SET

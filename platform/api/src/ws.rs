@@ -17,7 +17,7 @@ use nemu_home::pairing::approvals::AccessClientApproval;
 use nemu_home::pairing::tombstones::access_client_status;
 use nemu_home::relay_crypto::envelope::AccessClientStatus;
 
-pub async fn ws_handler(
+pub(crate) async fn ws_handler(
     ws: WebSocketUpgrade,
     State(state): State<ApiState>,
     auth: AuthenticatedClient,

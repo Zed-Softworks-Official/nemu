@@ -7,7 +7,7 @@ use crate::error::ApiError;
 use crate::state::ApiState;
 
 /// Admits a Local session and hands the caller to the handler.
-pub async fn require_local_session(
+pub(crate) async fn require_local_session(
     State(state): State<ApiState>,
     mut request: Request,
     next: Next,

@@ -13,18 +13,18 @@ use nemu_home::events::DeviceResource;
 use nemu_home::setup::{self, RoomAssignment};
 
 #[derive(Serialize)]
-pub struct DevicesResponse {
+pub(crate) struct DevicesResponse {
     pub devices: Vec<DeviceResource>,
 }
 
 #[derive(Deserialize)]
-pub struct ListDevicesQuery {
+pub(crate) struct ListDevicesQuery {
     pub room: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct PatchDeviceBody {
+pub(crate) struct PatchDeviceBody {
     pub name: Option<String>,
     /// Absent leaves the Room alone; `null` clears it.
     #[serde(default, deserialize_with = "present")]
@@ -40,18 +40,18 @@ where
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ComponentRoomBody {
+pub(crate) struct ComponentRoomBody {
     /// Required; `null` clears the Component's Room.
     #[serde(deserialize_with = "nemu_protocol::required_nullable")]
     pub room_id: Option<String>,
 }
 
 #[derive(Deserialize)]
-pub struct PatchOutletBody {
+pub(crate) struct PatchOutletBody {
     pub name: String,
 }
 
-pub async fn list_devices(
+pub(crate) async fn list_devices(
     State(state): State<ApiState>,
     Query(query): Query<ListDevicesQuery>,
 ) -> ApiResult<Json<DevicesResponse>> {
@@ -72,7 +72,7 @@ pub async fn list_devices(
     Ok(Json(DevicesResponse { devices: resources }))
 }
 
-pub async fn get_device(
+pub(crate) async fn get_device(
     State(state): State<ApiState>,
     Path(id): Path<String>,
 ) -> ApiResult<Json<DeviceResource>> {
@@ -85,7 +85,7 @@ pub async fn get_device(
     Ok(Json(state.registry.to_resource(&state, &device).await))
 }
 
-pub async fn patch_device(
+pub(crate) async fn patch_device(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
     Path(id): Path<String>,
@@ -116,7 +116,7 @@ pub async fn patch_device(
 }
 
 /// Assign one Component to a Room, or clear it with `roomId: null`.
-pub async fn put_component_room(
+pub(crate) async fn put_component_room(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
     Path((id, component_id)): Path<(String, String)>,
@@ -130,7 +130,7 @@ pub async fn put_component_room(
     Ok(Json(setup::assign_room(&state, &auth, assignment).await?))
 }
 
-pub async fn delete_device(
+pub(crate) async fn delete_device(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
     Path(id): Path<String>,
@@ -139,7 +139,7 @@ pub async fn delete_device(
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
-pub async fn patch_outlet(
+pub(crate) async fn patch_outlet(
     State(state): State<ApiState>,
     Path((id, outlet_id)): Path<(String, String)>,
     Json(body): Json<PatchOutletBody>,
@@ -149,7 +149,7 @@ pub async fn patch_outlet(
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
-pub async fn set_device(
+pub(crate) async fn set_device(
     State(state): State<ApiState>,
     Path(id): Path<String>,
     headers: HeaderMap,
@@ -172,7 +172,7 @@ pub async fn set_device(
 }
 
 #[derive(Serialize)]
-pub struct StatusOk {
+pub(crate) struct StatusOk {
     pub ok: bool,
     pub outcome: String,
 }

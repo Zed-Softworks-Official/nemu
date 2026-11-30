@@ -14,13 +14,13 @@ use crate::db::schema::{gauge_rollups, power_rollups};
 
 /// Closed UTC interval. Buckets use a positive duration. Breaks may be a single instant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ClosedInterval {
+pub(super) struct ClosedInterval {
     pub start: DateTime<Utc>,
     pub end: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct GaugeObservation {
+pub(super) struct GaugeObservation {
     pub observed_at: DateTime<Utc>,
     pub value: i64,
     pub scale: u8,
@@ -28,7 +28,7 @@ pub struct GaugeObservation {
 
 /// Caller-supplied observations, break intervals, freshness, and UTC buckets.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RollupInput {
+pub(super) struct RollupInput {
     pub observations: Vec<GaugeObservation>,
     pub breaks: Vec<ClosedInterval>,
     pub freshness: Duration,
@@ -37,13 +37,13 @@ pub struct RollupInput {
 
 /// Union of valid trapezoid time divided by the bucket's actual elapsed duration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Coverage {
+pub(super) struct Coverage {
     pub covered_ns: i64,
     pub elapsed_ns: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PowerRollup {
+pub(super) struct PowerRollup {
     pub bucket: ClosedInterval,
     pub scale: u8,
     pub mean: Option<i64>,
@@ -56,7 +56,7 @@ pub struct PowerRollup {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GaugeRollup {
+pub(super) struct GaugeRollup {
     pub bucket: ClosedInterval,
     pub scale: u8,
     pub mean: Option<i64>,
@@ -66,7 +66,7 @@ pub struct GaugeRollup {
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
-pub enum RollupError {
+pub(super) enum RollupError {
     #[error("rollup interval is empty or reversed")]
     InvalidInterval,
     #[error("fixed-point scale must be 0..=9")]
@@ -80,7 +80,7 @@ pub enum RollupError {
 /// Voltage or current. Power lives in `power_rollups` and has no gauge kind.
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GaugeKind {
+pub(super) enum GaugeKind {
     Voltage,
     Current,
 }
@@ -96,7 +96,7 @@ impl GaugeKind {
 
 const NS_PER_HOUR: i128 = 3_600_000_000_000;
 
-pub fn rollup_power(input: &RollupInput) -> Result<Vec<PowerRollup>, RollupError> {
+pub(super) fn rollup_power(input: &RollupInput) -> Result<Vec<PowerRollup>, RollupError> {
     let summaries = summarize(input, true)?;
     Ok(summaries
         .into_iter()
@@ -114,7 +114,7 @@ pub fn rollup_power(input: &RollupInput) -> Result<Vec<PowerRollup>, RollupError
         .collect())
 }
 
-pub fn rollup_gauge(input: &RollupInput) -> Result<Vec<GaugeRollup>, RollupError> {
+pub(super) fn rollup_gauge(input: &RollupInput) -> Result<Vec<GaugeRollup>, RollupError> {
     let summaries = summarize(input, false)?;
     Ok(summaries
         .into_iter()
@@ -131,7 +131,7 @@ pub fn rollup_gauge(input: &RollupInput) -> Result<Vec<GaugeRollup>, RollupError
 
 /// Idempotent upsert by Capability and bucket start. Later rows in `rollups` win.
 #[allow(dead_code)]
-pub fn upsert_power_rollups(
+pub(super) fn upsert_power_rollups(
     conn: &mut PgConnection,
     capability_id: Uuid,
     rollups: &[PowerRollup],
@@ -160,7 +160,7 @@ pub fn upsert_power_rollups(
 
 /// Idempotent upsert by Capability and bucket start. Later rows in `rollups` win.
 #[allow(dead_code)]
-pub fn upsert_gauge_rollups(
+pub(super) fn upsert_gauge_rollups(
     conn: &mut PgConnection,
     capability_id: Uuid,
     kind: GaugeKind,

@@ -23,12 +23,12 @@ use super::meter_epoch::{
 };
 
 /// History budget fraction that starts cleanup. 90 percent, integer arithmetic.
-pub const CLEANUP_START_PERCENT: u128 = 90;
+pub(super) const CLEANUP_START_PERCENT: u128 = 90;
 /// Cleanup keeps going until usage is strictly below this fraction of the budget.
-pub const CLEANUP_STOP_PERCENT: u128 = 80;
+pub(super) const CLEANUP_STOP_PERCENT: u128 = 80;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Resolution {
+pub(super) enum Resolution {
     Raw,
     OneMinute,
     FiveMinute,
@@ -38,7 +38,7 @@ pub enum Resolution {
 }
 
 impl Resolution {
-    pub fn as_str(self) -> &'static str {
+    pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Raw => "raw",
             Self::OneMinute => "one_minute",
@@ -63,7 +63,7 @@ impl Resolution {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RetainFor {
+pub(super) enum RetainFor {
     Hours(i64),
     Days(i64),
     Months(u32),
@@ -71,7 +71,7 @@ pub enum RetainFor {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RetentionTier {
+pub(super) struct RetentionTier {
     pub resolution: Resolution,
     pub retain: RetainFor,
 }
@@ -137,7 +137,7 @@ const GAUGE_TIERS: [RetentionTier; 4] = [
     },
 ];
 
-pub fn retention_tiers(kind: CapabilityKind) -> &'static [RetentionTier] {
+pub(super) fn retention_tiers(kind: CapabilityKind) -> &'static [RetentionTier] {
     match kind {
         CapabilityKind::Power => &POWER_TIERS,
         CapabilityKind::ImportedEnergy | CapabilityKind::ExportedEnergy => &ENERGY_TIERS,
@@ -145,11 +145,11 @@ pub fn retention_tiers(kind: CapabilityKind) -> &'static [RetentionTier] {
     }
 }
 
-pub fn raw_retention(kind: CapabilityKind) -> RetainFor {
+pub(super) fn raw_retention(kind: CapabilityKind) -> RetainFor {
     retention_tiers(kind)[0].retain
 }
 
-pub fn next_resolution(kind: CapabilityKind, resolution: Resolution) -> Option<Resolution> {
+pub(super) fn next_resolution(kind: CapabilityKind, resolution: Resolution) -> Option<Resolution> {
     let tiers = retention_tiers(kind);
     let index = tiers
         .iter()
@@ -157,7 +157,7 @@ pub fn next_resolution(kind: CapabilityKind, resolution: Resolution) -> Option<R
     tiers.get(index + 1).map(|tier| tier.resolution)
 }
 
-pub fn retained_until(instant: DateTime<Utc>, retain: RetainFor) -> Option<DateTime<Utc>> {
+pub(super) fn retained_until(instant: DateTime<Utc>, retain: RetainFor) -> Option<DateTime<Utc>> {
     match retain {
         RetainFor::Hours(hours) => instant.checked_add_signed(Duration::hours(hours)),
         RetainFor::Days(days) => instant.checked_add_signed(Duration::days(days)),
@@ -169,11 +169,15 @@ pub fn retained_until(instant: DateTime<Utc>, retain: RetainFor) -> Option<DateT
 }
 
 /// True when `now` is strictly after the retention instant. The boundary itself is still kept.
-pub fn past_retention(instant: DateTime<Utc>, now: DateTime<Utc>, retain: RetainFor) -> bool {
+pub(super) fn past_retention(
+    instant: DateTime<Utc>,
+    now: DateTime<Utc>,
+    retain: RetainFor,
+) -> bool {
     retained_until(instant, retain).is_some_and(|until| now > until)
 }
 
-pub fn observation_is_correctable(
+pub(super) fn observation_is_correctable(
     kind: CapabilityKind,
     observed_at: DateTime<Utc>,
     received_at: DateTime<Utc>,
@@ -182,20 +186,20 @@ pub fn observation_is_correctable(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TimeSpan {
+pub(super) struct TimeSpan {
     pub start: DateTime<Utc>,
     pub end: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct RollupBucket {
+pub(super) struct RollupBucket {
     pub resolution: Resolution,
     pub start: DateTime<Utc>,
     pub end: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SeriesPoint {
+pub(super) struct SeriesPoint {
     pub observed_at: DateTime<Utc>,
     pub value: i64,
     pub scale: u8,
@@ -203,13 +207,13 @@ pub struct SeriesPoint {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct AcceptedObservation {
+pub(super) struct AcceptedObservation {
     pub observed_at: DateTime<Utc>,
     pub received_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SeriesRecompute {
+pub(super) struct SeriesRecompute {
     pub capability_id: Uuid,
     pub kind: CapabilityKind,
     pub points: Vec<SeriesPoint>,
@@ -223,7 +227,7 @@ pub struct SeriesRecompute {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecomputedRollups {
+pub(super) struct RecomputedRollups {
     pub power: Vec<(Resolution, PowerRollup)>,
     pub gauge: Vec<(Resolution, GaugeRollup)>,
     pub energy: Vec<(Resolution, EnergyCounterRollup)>,
@@ -242,22 +246,22 @@ impl RecomputedRollups {
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
-pub enum RecomputeError {
+pub(super) enum RecomputeError {
     #[error(transparent)]
     Gauge(#[from] gauge_rollup::RollupError),
     #[error(transparent)]
     Energy(#[from] meter_epoch::MeterEpochError),
 }
 
-pub fn energy_counter_upsert_sql() -> &'static str {
+pub(super) fn energy_counter_upsert_sql() -> &'static str {
     meter_epoch::energy_counter_rollup_upsert_sql()
 }
 
-pub fn epoch_upsert_sql() -> &'static str {
+pub(super) fn epoch_upsert_sql() -> &'static str {
     meter_epoch::meter_epoch_upsert_sql()
 }
 
-pub fn checkpoint_upsert_sql() -> &'static str {
+pub(super) fn checkpoint_upsert_sql() -> &'static str {
     "INSERT INTO history_retention_checkpoints (
     capability_id, kind, step, resolution, range_start, range_end, verified
 ) VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -265,7 +269,7 @@ ON CONFLICT (capability_id, step, resolution, range_start, range_end) DO UPDATE 
     verified = EXCLUDED.verified"
 }
 
-pub fn buckets_covering(
+pub(super) fn buckets_covering(
     resolution: Resolution,
     start: DateTime<Utc>,
     end: DateTime<Utc>,
@@ -294,7 +298,9 @@ pub fn buckets_covering(
     buckets
 }
 
-pub fn recompute_series(request: &SeriesRecompute) -> Result<RecomputedRollups, RecomputeError> {
+pub(super) fn recompute_series(
+    request: &SeriesRecompute,
+) -> Result<RecomputedRollups, RecomputeError> {
     let points = ordered_points(&request.points);
     let buckets = affected_buckets(request.kind, &points, &request.accepted);
     if buckets.is_empty() {
@@ -565,7 +571,7 @@ fn floor_minutes(at: DateTime<Utc>, step: u32) -> DateTime<Utc> {
 
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BucketUpsert {
+pub(super) struct BucketUpsert {
     pub capability_id: Uuid,
     pub resolution: Resolution,
     pub bucket_start: DateTime<Utc>,
@@ -574,7 +580,7 @@ pub struct BucketUpsert {
 
 /// In-memory stand-in for the existing `ON CONFLICT` rollup upserts.
 #[cfg(test)]
-pub fn upsert_bucket_rows(table: &mut Vec<BucketUpsert>, rows: &[BucketUpsert]) {
+pub(super) fn upsert_bucket_rows(table: &mut Vec<BucketUpsert>, rows: &[BucketUpsert]) {
     for row in rows {
         if let Some(existing) = table.iter_mut().find(|kept| {
             kept.capability_id == row.capability_id
@@ -589,7 +595,7 @@ pub fn upsert_bucket_rows(table: &mut Vec<BucketUpsert>, rows: &[BucketUpsert]) 
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RetentionStep {
+pub(super) enum RetentionStep {
     Rollup,
     Cleanup,
 }
@@ -612,7 +618,7 @@ impl RetentionStep {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Checkpoint {
+pub(super) struct Checkpoint {
     pub capability_id: Uuid,
     pub kind: CapabilityKind,
     pub step: RetentionStep,
@@ -623,7 +629,7 @@ pub struct Checkpoint {
 }
 
 #[cfg(test)]
-pub fn upsert_checkpoint(table: &mut Vec<Checkpoint>, checkpoint: Checkpoint) {
+pub(super) fn upsert_checkpoint(table: &mut Vec<Checkpoint>, checkpoint: Checkpoint) {
     if let Some(existing) = table
         .iter_mut()
         .find(|row| same_checkpoint_key(row, &checkpoint))
@@ -636,7 +642,7 @@ pub fn upsert_checkpoint(table: &mut Vec<Checkpoint>, checkpoint: Checkpoint) {
 }
 
 #[cfg(test)]
-pub fn rerun_is_noop(checkpoints: &[Checkpoint], step: &Checkpoint) -> bool {
+pub(super) fn rerun_is_noop(checkpoints: &[Checkpoint], step: &Checkpoint) -> bool {
     checkpoints
         .iter()
         .any(|row| row.verified && same_checkpoint_key(row, step))
@@ -652,12 +658,12 @@ fn same_checkpoint_key(left: &Checkpoint, right: &Checkpoint) -> bool {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RollupRerun {
+pub(super) enum RollupRerun {
     Noop,
     Recompute,
 }
 
-pub fn rollup_rerun(
+pub(super) fn rollup_rerun(
     checkpoints: &[Checkpoint],
     capability_id: Uuid,
     kind: CapabilityKind,
@@ -692,7 +698,7 @@ fn verified_rollup_covers(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HistoryRange {
+pub(super) struct HistoryRange {
     pub capability_id: Uuid,
     pub kind: CapabilityKind,
     pub resolution: Resolution,
@@ -702,33 +708,37 @@ pub struct HistoryRange {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DropBlocked {
+pub(super) enum DropBlocked {
     NextTierUnverified,
     OnlyRemainingVerified,
 }
 
-pub fn usage_reaches_start(usage_bytes: u64, budget_bytes: u64) -> bool {
+pub(super) fn usage_reaches_start(usage_bytes: u64, budget_bytes: u64) -> bool {
     if budget_bytes == 0 {
         return usage_bytes > 0;
     }
     u128::from(usage_bytes) * 100 >= u128::from(budget_bytes) * CLEANUP_START_PERCENT
 }
 
-pub fn usage_below_stop(usage_bytes: u64, budget_bytes: u64) -> bool {
+pub(super) fn usage_below_stop(usage_bytes: u64, budget_bytes: u64) -> bool {
     if budget_bytes == 0 {
         return usage_bytes == 0;
     }
     u128::from(usage_bytes) * 100 < u128::from(budget_bytes) * CLEANUP_STOP_PERCENT
 }
 
-pub fn history_cleanup_running(usage_bytes: u64, budget_bytes: u64, already_running: bool) -> bool {
+pub(super) fn history_cleanup_running(
+    usage_bytes: u64,
+    budget_bytes: u64,
+    already_running: bool,
+) -> bool {
     if usage_below_stop(usage_bytes, budget_bytes) {
         return false;
     }
     already_running || usage_reaches_start(usage_bytes, budget_bytes)
 }
 
-pub fn diagnostic_partitions_to_prune(
+pub(super) fn diagnostic_partitions_to_prune(
     partitions: &[DiagnosticPartition],
     now: DateTime<Utc>,
 ) -> Vec<String> {
@@ -738,7 +748,7 @@ pub fn diagnostic_partitions_to_prune(
     crate::diagnostics::partitions_to_drop(partitions.to_vec(), oldest_end, MAX_BYTES)
 }
 
-pub struct CleanupInput<'a> {
+pub(super) struct CleanupInput<'a> {
     pub now: DateTime<Utc>,
     pub usage_bytes: u64,
     pub budget_bytes: u64,
@@ -749,12 +759,12 @@ pub struct CleanupInput<'a> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum CleanupAction {
+pub(super) enum CleanupAction {
     PruneDiagnostics { partitions: Vec<String> },
     DropRange(HistoryRange),
 }
 
-pub fn plan_cleanup(input: &CleanupInput<'_>) -> Vec<CleanupAction> {
+pub(super) fn plan_cleanup(input: &CleanupInput<'_>) -> Vec<CleanupAction> {
     let mut actions = Vec::new();
     let partitions = diagnostic_partitions_to_prune(input.diagnostic_partitions, input.now);
     if !partitions.is_empty() {
@@ -785,7 +795,7 @@ pub fn plan_cleanup(input: &CleanupInput<'_>) -> Vec<CleanupAction> {
 
 /// Inputs the running sweep loads after diagnostic partitions have already been pruned.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SweepSnapshot {
+pub(super) struct SweepSnapshot {
     pub now: DateTime<Utc>,
     pub usage_bytes: u64,
     pub budget_bytes: u64,
@@ -794,7 +804,7 @@ pub struct SweepSnapshot {
     pub checkpoints: Vec<Checkpoint>,
 }
 
-pub fn planned_drops(snapshot: &SweepSnapshot) -> Vec<HistoryRange> {
+pub(super) fn planned_drops(snapshot: &SweepSnapshot) -> Vec<HistoryRange> {
     plan_cleanup(&CleanupInput {
         now: snapshot.now,
         usage_bytes: snapshot.usage_bytes,
@@ -814,7 +824,7 @@ pub fn planned_drops(snapshot: &SweepSnapshot) -> Vec<HistoryRange> {
 
 /// Applies only the ranges `planned_drops` returns, in that order. Daily stays last
 /// because the planner already orders it.
-pub fn apply_planned_drops(
+pub(super) fn apply_planned_drops(
     snapshot: &SweepSnapshot,
     mut apply: impl FnMut(&HistoryRange) -> Result<(), String>,
 ) -> Result<Vec<HistoryRange>, String> {
@@ -825,7 +835,7 @@ pub fn apply_planned_drops(
     Ok(drops)
 }
 
-pub async fn sweep_budget(
+pub(super) async fn sweep_budget(
     pool: &crate::state::DbPool,
     now: DateTime<Utc>,
     already_running: bool,
@@ -1158,7 +1168,7 @@ struct RollupRangeRow {
     bytes: i64,
 }
 
-pub fn drop_block(
+pub(super) fn drop_block(
     range: &HistoryRange,
     ranges: &[HistoryRange],
     checkpoints: &[Checkpoint],

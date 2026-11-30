@@ -117,4 +117,4 @@ through_domain_error!(
     nemu_home::pairing::approvals::ApprovalError,
 );
 
-pub type ApiResult<T> = Result<T, ApiError>;
+pub(crate) type ApiResult<T> = Result<T, ApiError>;

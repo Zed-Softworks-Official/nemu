@@ -169,38 +169,6 @@ pub fn set_string(conn: &mut PgConnection, key: &str, value: &str) -> Result<(),
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-    async fn the_controller_creates_and_keeps_its_encryption_key_beside_its_identity_key() {
-        let pool = crate::db::test_pool();
-        let first = load_or_create_identity(&pool, "Home").await.unwrap();
-        let again = load_or_create_identity(&pool, "Home").await.unwrap();
-        assert_eq!(
-            first.encryption_key.public_key,
-            again.encryption_key.public_key
-        );
-        assert_eq!(first.keypair.public_key_b64, again.keypair.public_key_b64);
-        assert_eq!(
-            crate::relay_crypto::hpke::public_key(&again.encryption_key.secret_key),
-            again.encryption_key.public_key
-        );
-        assert_eq!(
-            read_setting(&pool, KEY_ENCRYPTION_PUBLIC_KEY)
-                .await
-                .unwrap(),
-            Some(first.encryption_key.public_key_b64())
-        );
-        assert_ne!(
-            first.encryption_key.public_key,
-            first.keypair.signing_key.verifying_key().to_bytes()
-        );
-    }
-}
-
 /// The identity epoch of a Home that has never been restored onto a new
 /// Controller instance.
 pub const INITIAL_IDENTITY_EPOCH: u64 = 1;
@@ -238,4 +206,36 @@ pub async fn current_lan_hostname(pool: &crate::state::DbPool) -> Option<String>
         .await
         .ok()?
         .ok()?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn the_controller_creates_and_keeps_its_encryption_key_beside_its_identity_key() {
+        let pool = crate::db::test_pool();
+        let first = load_or_create_identity(&pool, "Home").await.unwrap();
+        let again = load_or_create_identity(&pool, "Home").await.unwrap();
+        assert_eq!(
+            first.encryption_key.public_key,
+            again.encryption_key.public_key
+        );
+        assert_eq!(first.keypair.public_key_b64, again.keypair.public_key_b64);
+        assert_eq!(
+            crate::relay_crypto::hpke::public_key(&again.encryption_key.secret_key),
+            again.encryption_key.public_key
+        );
+        assert_eq!(
+            read_setting(&pool, KEY_ENCRYPTION_PUBLIC_KEY)
+                .await
+                .unwrap(),
+            Some(first.encryption_key.public_key_b64())
+        );
+        assert_ne!(
+            first.encryption_key.public_key,
+            first.keypair.signing_key.verifying_key().to_bytes()
+        );
+    }
 }

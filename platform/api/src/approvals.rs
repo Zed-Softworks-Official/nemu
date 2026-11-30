@@ -35,25 +35,25 @@ pub(crate) fn decision(body: DecisionBody) -> Decision {
 
 /// `accessClientApprovalsResponseSchema`
 #[derive(Debug, Serialize)]
-pub struct ApprovalsResponse {
+pub(crate) struct ApprovalsResponse {
     pub approvals: Vec<AccessClientApproval>,
 }
 
 /// `decideAccessClientApprovalRequestSchema`
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct DecideBody {
+pub(crate) struct DecideBody {
     pub decision: DecisionBody,
 }
 
 /// `decideAccessClientApprovalResponseSchema`
 #[derive(Debug, Serialize)]
-pub struct DecideResponse {
+pub(crate) struct DecideResponse {
     pub approval: AccessClientApproval,
 }
 
 /// `GET /api/access-client-approvals`
-pub async fn list_handler(
+pub(crate) async fn list_handler(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
 ) -> ApiResult<Json<ApprovalsResponse>> {
@@ -62,7 +62,7 @@ pub async fn list_handler(
 }
 
 /// `POST /api/access-client-approvals/{approvalId}`
-pub async fn decide_handler(
+pub(crate) async fn decide_handler(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
     Path(approval_id): Path<String>,
@@ -76,7 +76,7 @@ pub async fn decide_handler(
 /// `accessClientApprovalStatusSchema`
 #[derive(Debug, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
-pub enum StatusResponse {
+pub(crate) enum StatusResponse {
     #[serde(rename_all = "camelCase")]
     Pending {
         expires_at: String,
@@ -94,7 +94,7 @@ pub enum StatusResponse {
 
 /// `GET /api/pairing/approvals/{approvalId}`: the waiting Access Client's
 /// view of its request. Unauthenticated; the approval ID is the credential.
-pub async fn approval_status(
+pub(crate) async fn approval_status(
     State(state): State<ApiState>,
     Path(approval_id): Path<String>,
 ) -> ApiResult<Json<StatusResponse>> {

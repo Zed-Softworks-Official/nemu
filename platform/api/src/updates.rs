@@ -13,7 +13,7 @@ use nemu_home::updates::{
 use crate::error::{ApiError, ApiResult};
 use crate::state::ApiState;
 
-pub async fn status(
+pub(crate) async fn status(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
 ) -> ApiResult<Json<ReleaseStatus>> {
@@ -37,7 +37,7 @@ fn parse_confirmed_release(body: &[u8]) -> ApiResult<Option<String>> {
         .map_err(|_| ApiError::bad_request("invalid_request", "The install request is not valid"))
 }
 
-pub async fn apply(
+pub(crate) async fn apply(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
     // Clients that predate confirming a Release send no body.
@@ -49,7 +49,7 @@ pub async fn apply(
     ))
 }
 
-pub async fn rollback(
+pub(crate) async fn rollback(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
 ) -> ApiResult<Json<ApplyUpdateResponse>> {
@@ -62,7 +62,7 @@ pub(crate) struct SwitchChannelRequest {
     channel: String,
 }
 
-pub async fn switch_channel(
+pub(crate) async fn switch_channel(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
     Json(body): Json<SwitchChannelRequest>,

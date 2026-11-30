@@ -27,14 +27,14 @@ use nemu_home::relay_crypto::wire::{b64url_decode, b64url_decode_32, b64url_enco
 
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct StartPairingBody {
+pub(crate) struct StartPairingBody {
     #[serde(default)]
     pub secret: Option<PairingSecret>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct StartPairingResponse {
+pub(crate) struct StartPairingResponse {
     pub run_id: String,
     pub sid: String,
     pub controller_id: String,
@@ -42,7 +42,7 @@ pub struct StartPairingResponse {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ExchangeBody {
+pub(crate) struct ExchangeBody {
     pub ya: String,
     pub ad_a: String,
     pub client_label: String,
@@ -53,7 +53,7 @@ pub struct ExchangeBody {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ExchangeResponse {
+pub(crate) struct ExchangeResponse {
     pub yb: String,
     pub ad_b: String,
     pub tag_b: String,
@@ -61,13 +61,13 @@ pub struct ExchangeResponse {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ConfirmBody {
+pub(crate) struct ConfirmBody {
     pub tag_a: String,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ConfirmResponse {
+pub(crate) struct ConfirmResponse {
     pub controller_id: String,
     pub access_client_id: String,
     pub membership_id: String,
@@ -76,13 +76,13 @@ pub struct ConfirmResponse {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ChallengeResponse {
+pub(crate) struct ChallengeResponse {
     pub nonce: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct OpenSessionBody {
+pub(crate) struct OpenSessionBody {
     pub access_client_id: String,
     pub nonce: String,
     pub signature: String,
@@ -93,7 +93,7 @@ pub struct OpenSessionBody {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct OpenSessionResponse {
+pub(crate) struct OpenSessionResponse {
     pub session: String,
     pub expires_in_seconds: u64,
 }
@@ -117,7 +117,7 @@ fn run_id(raw: &str) -> ApiResult<Uuid> {
 /// The sealed pair request's answer.
 #[derive(Serialize)]
 #[serde(tag = "outcome", rename_all = "camelCase")]
-pub enum PairResponse {
+pub(crate) enum PairResponse {
     #[serde(rename_all = "camelCase")]
     Paired {
         controller_id: String,
@@ -135,7 +135,7 @@ pub enum PairResponse {
 
 /// `POST /api/pairing/runs`: a signed start, or a CPace run when the body
 /// names a `secret`.
-pub async fn start(
+pub(crate) async fn start(
     State(state): State<ApiState>,
     body: Option<Json<StartPairingBody>>,
 ) -> Response {
@@ -155,7 +155,7 @@ pub async fn start(
 }
 
 /// `POST /api/pairing/runs/{runId}/pair`
-pub async fn pair(
+pub(crate) async fn pair(
     State(state): State<ApiState>,
     Path(raw_run_id): Path<String>,
     Json(body): Json<SealedPairRequest>,
@@ -176,7 +176,7 @@ pub async fn pair(
 }
 
 /// `POST /api/pairing/runs/{runId}/exchange`
-pub async fn exchange_keys(
+pub(crate) async fn exchange_keys(
     State(state): State<ApiState>,
     Path(raw_run_id): Path<String>,
     Json(body): Json<ExchangeBody>,
@@ -204,7 +204,7 @@ pub async fn exchange_keys(
 }
 
 /// `POST /api/pairing/runs/{runId}/confirm`
-pub async fn confirm(
+pub(crate) async fn confirm(
     State(state): State<ApiState>,
     Path(raw_run_id): Path<String>,
     Json(body): Json<ConfirmBody>,
@@ -221,14 +221,14 @@ pub async fn confirm(
 }
 
 /// `POST /api/local-sessions/challenge`
-pub async fn challenge(State(state): State<ApiState>) -> Json<ChallengeResponse> {
+pub(crate) async fn challenge(State(state): State<ApiState>) -> Json<ChallengeResponse> {
     Json(ChallengeResponse {
         nonce: b64url_encode(&state.local_sessions.issue_challenge()),
     })
 }
 
 /// `POST /api/local-sessions`
-pub async fn open(
+pub(crate) async fn open(
     State(state): State<ApiState>,
     Json(body): Json<OpenSessionBody>,
 ) -> ApiResult<(StatusCode, Json<OpenSessionResponse>)> {

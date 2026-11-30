@@ -24,8 +24,6 @@ use tower::ServiceExt;
 use nemu_api::ApiState;
 use nemu_db::models::Member;
 use nemu_db::schema::{access_clients, members, settings};
-use nemu_home::crypto::{ControllerEncryptionKey, ControllerKeypair};
-use nemu_home::identity::ControllerIdentity;
 use nemu_home::pairing::exchange::{
     MAX_RECOVERY_ATTEMPTS, RECOVERY_KEY_SETTING, bind_access_client,
 };

@@ -611,52 +611,6 @@ pub fn spawn_expiry_loop(state: Home) {
     });
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn member(id: Uuid, role: &str, status: &str) -> Member {
-        Member {
-            id,
-            user_id: Some("user".into()),
-            email: "user@example.com".into(),
-            display_name: None,
-            role: role.into(),
-            status: status.into(),
-            created_at: Utc::now(),
-        }
-    }
-
-    #[test]
-    fn only_owners_and_the_requesting_membership_may_see_a_request() {
-        let requester = Uuid::new_v4();
-        let approval = AccessClientApproval {
-            approval_id: new_approval_id(),
-            membership_id: requester.to_string(),
-            email: "user@example.com".into(),
-            label: "new phone".into(),
-            created_at: String::new(),
-            expires_at: String::new(),
-            state: "pending".into(),
-        };
-        assert!(approval.eligible(&member(requester, "member", "active")));
-        assert!(approval.eligible(&member(Uuid::new_v4(), "owner", "active")));
-        assert!(!approval.eligible(&member(Uuid::new_v4(), "member", "active")));
-        assert!(!approval.eligible(&member(Uuid::new_v4(), "owner", "pending")));
-        assert!(!approval.eligible(&member(requester, "member", "pending")));
-    }
-
-    #[test]
-    fn approval_ids_carry_256_random_bits() {
-        let id = new_approval_id();
-        assert_eq!(
-            crate::relay_crypto::wire::b64url_decode(&id).unwrap().len(),
-            32
-        );
-        assert_ne!(id, new_approval_id());
-    }
-}
-
 impl From<ApprovalError> for crate::error::Error {
     fn from(error: ApprovalError) -> Self {
         match error {
@@ -715,4 +669,50 @@ pub async fn decide_access_client_approval(
         decision,
     )
     .await?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn member(id: Uuid, role: &str, status: &str) -> Member {
+        Member {
+            id,
+            user_id: Some("user".into()),
+            email: "user@example.com".into(),
+            display_name: None,
+            role: role.into(),
+            status: status.into(),
+            created_at: Utc::now(),
+        }
+    }
+
+    #[test]
+    fn only_owners_and_the_requesting_membership_may_see_a_request() {
+        let requester = Uuid::new_v4();
+        let approval = AccessClientApproval {
+            approval_id: new_approval_id(),
+            membership_id: requester.to_string(),
+            email: "user@example.com".into(),
+            label: "new phone".into(),
+            created_at: String::new(),
+            expires_at: String::new(),
+            state: "pending".into(),
+        };
+        assert!(approval.eligible(&member(requester, "member", "active")));
+        assert!(approval.eligible(&member(Uuid::new_v4(), "owner", "active")));
+        assert!(!approval.eligible(&member(Uuid::new_v4(), "member", "active")));
+        assert!(!approval.eligible(&member(Uuid::new_v4(), "owner", "pending")));
+        assert!(!approval.eligible(&member(requester, "member", "pending")));
+    }
+
+    #[test]
+    fn approval_ids_carry_256_random_bits() {
+        let id = new_approval_id();
+        assert_eq!(
+            crate::relay_crypto::wire::b64url_decode(&id).unwrap().len(),
+            32
+        );
+        assert_ne!(id, new_approval_id());
+    }
 }

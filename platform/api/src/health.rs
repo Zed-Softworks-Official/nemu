@@ -11,7 +11,7 @@ use crate::state::ApiState;
 /// The public LAN probe. Discovery reads `status`, so it stays unauthenticated
 /// and unchanged; the role-aware summary is [`read_health_summary`].
 #[derive(Serialize)]
-pub struct HealthResponse {
+pub(crate) struct HealthResponse {
     pub status: String,
     pub mqtt: bool,
     pub zigbee: bool,
@@ -19,7 +19,7 @@ pub struct HealthResponse {
     pub db: bool,
 }
 
-pub async fn health_check(State(state): State<ApiState>) -> Json<HealthResponse> {
+pub(crate) async fn health_check(State(state): State<ApiState>) -> Json<HealthResponse> {
     let db_ok = check_db(&state).await;
     let mqtt = state.health.mqtt();
     let zigbee = state.health.zigbee();
@@ -34,7 +34,7 @@ pub async fn health_check(State(state): State<ApiState>) -> Json<HealthResponse>
     })
 }
 
-pub async fn health_summary(
+pub(crate) async fn health_summary(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
 ) -> ApiResult<Json<HealthSummary>> {

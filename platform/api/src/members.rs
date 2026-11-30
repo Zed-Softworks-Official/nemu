@@ -10,17 +10,17 @@ use crate::error::ApiResult;
 use crate::state::ApiState;
 
 #[derive(Serialize)]
-pub struct MembersResponse {
+pub(crate) struct MembersResponse {
     pub members: Vec<MemberResource>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct InviteMemberBody {
+pub(crate) struct InviteMemberBody {
     pub email: String,
 }
 
-pub async fn list_members_handler(
+pub(crate) async fn list_members_handler(
     State(state): State<ApiState>,
     _auth: AuthenticatedClient,
 ) -> ApiResult<Json<MembersResponse>> {
@@ -28,7 +28,7 @@ pub async fn list_members_handler(
     Ok(Json(MembersResponse { members }))
 }
 
-pub async fn invite_member_handler(
+pub(crate) async fn invite_member_handler(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
     Json(body): Json<InviteMemberBody>,
@@ -37,7 +37,7 @@ pub async fn invite_member_handler(
     Ok((StatusCode::CREATED, Json(member)))
 }
 
-pub async fn delete_member_handler(
+pub(crate) async fn delete_member_handler(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
     Path(id): Path<String>,
@@ -47,7 +47,7 @@ pub async fn delete_member_handler(
 }
 
 /// Leaving a Home: ends the caller's own Membership.
-pub async fn leave_home_handler(
+pub(crate) async fn leave_home_handler(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
 ) -> ApiResult<StatusCode> {

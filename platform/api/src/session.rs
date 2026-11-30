@@ -11,7 +11,7 @@ use crate::error::ApiResult;
 use crate::state::ApiState;
 
 /// `GET /api/session`
-pub async fn show(
+pub(crate) async fn show(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
 ) -> ApiResult<Json<SessionResource>> {

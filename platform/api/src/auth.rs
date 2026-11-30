@@ -9,14 +9,14 @@ use crate::error::ApiError;
 use crate::state::ApiState;
 
 /// The `Authorization` scheme for a Local session.
-pub const LOCAL_SESSION_SCHEME: &str = "NemuSession";
+pub(crate) const LOCAL_SESSION_SCHEME: &str = "NemuSession";
 /// The WebSocket query parameter for a Local session; browsers cannot set
 /// headers on a WebSocket.
-pub const LOCAL_SESSION_QUERY: &str = "session";
+pub(crate) const LOCAL_SESSION_QUERY: &str = "session";
 
 /// The error code for a bearer token. Alpha Access Clients held one; they
 /// pair again at home (NEM-131), and clients treat this code that way.
-pub const BEARER_TOKEN_RETIRED: &str = "bearer_token_retired";
+pub(crate) const BEARER_TOKEN_RETIRED: &str = "bearer_token_retired";
 
 impl FromRequestParts<ApiState> for AuthenticatedClient {
     type Rejection = ApiError;
@@ -42,7 +42,7 @@ fn unauthorized(code: &str, message: &str) -> ApiError {
 /// A bearer token (the `Bearer` scheme or `?token=`) is refused outright,
 /// even next to a valid Local session, with [`BEARER_TOKEN_RETIRED`]. It is
 /// never looked up: the Controller keeps no bearer tokens.
-pub async fn authenticate(
+pub(crate) async fn authenticate(
     state: &ApiState,
     headers: &HeaderMap,
     uri: &Uri,
@@ -84,7 +84,7 @@ fn extract_scheme(headers: &HeaderMap, scheme: &str) -> Option<String> {
     Some(token.to_string())
 }
 
-pub fn extract_local_session(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn extract_local_session(headers: &HeaderMap) -> Option<String> {
     extract_scheme(headers, LOCAL_SESSION_SCHEME)
 }
 

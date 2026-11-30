@@ -8,17 +8,17 @@ use nemu_home::caller::AuthenticatedClient;
 use nemu_home::commissioning::{self, Via};
 
 #[derive(Deserialize)]
-pub struct PermitJoinBody {
+pub(crate) struct PermitJoinBody {
     pub seconds: Option<u32>,
 }
 
 #[derive(Serialize)]
-pub struct PermitJoinResponse {
+pub(crate) struct PermitJoinResponse {
     pub ok: bool,
     pub seconds: u32,
 }
 
-pub async fn permit_join(
+pub(crate) async fn permit_join(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
     Json(body): Json<PermitJoinBody>,
