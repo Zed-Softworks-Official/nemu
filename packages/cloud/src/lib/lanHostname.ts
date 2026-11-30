@@ -1,10 +1,11 @@
-/** Public LAN hostname: {controllerId with _ → -}.lan.{zone} */
+import { lanHostnameFor as lanHostnameInZone } from '@nemu/protocol/relay-crypto'
+
+/** The public LAN hostname under the deployment's LAN zone. */
 export function lanHostnameFor(
     controllerId: string,
     zone = process.env.NEMU_LAN_ZONE ?? 'nemu.sh'
 ): string {
-    const label = controllerId.replaceAll('_', '-')
-    return `${label}.lan.${zone}`
+    return lanHostnameInZone(controllerId, zone)
 }
 
 /** Vercel record name on the apex zone (e.g. nemu-abc.lan for nemu-abc.lan.nemu.sh). */
