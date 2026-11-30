@@ -1,11 +1,12 @@
 import {
     ApiError,
-    type IdentifyResponse,
+    CONTROLLER_UNREGISTERED_ERROR_CODE,
     identifyResponseSchema,
     type PairingConfirmResponse,
     pairingConfirmResponseSchema,
     pairingExchangeRequestSchema,
     pairingExchangeResponseSchema,
+    type RegisteredIdentity,
     startPairingResponseSchema,
 } from '@nemu/protocol'
 import {
@@ -43,7 +44,7 @@ export type PairWithRecoveryKeyInput = {
 
 export type PairWithRecoveryKeyResult = {
     baseUrl: string
-    identity: IdentifyResponse
+    identity: RegisteredIdentity
     enrollment: AccessClientEnrollment
 }
 
@@ -62,9 +63,15 @@ export const WRONG_HOME_ERROR_CODE = 'wrong_home'
 async function identifyHome(
     http: AxiosInstance,
     expectedControllerId: string | undefined
-): Promise<IdentifyResponse> {
+): Promise<RegisteredIdentity> {
     const identifyRes = await http.get('/api/identify')
     const identity = identifyResponseSchema.parse(identifyRes.data)
+    if (!identity.registered) {
+        throw new ApiError(
+            CONTROLLER_UNREGISTERED_ERROR_CODE,
+            'This Controller has not registered with Nemu cloud yet'
+        )
+    }
     if (
         expectedControllerId &&
         identity.controllerId !== expectedControllerId

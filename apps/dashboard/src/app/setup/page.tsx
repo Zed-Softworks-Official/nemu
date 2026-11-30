@@ -21,7 +21,7 @@ import {
     TLS_TRUSTED_MESSAGE,
     useController,
 } from '@nemu/controller'
-import { type IdentifyResponse, isPairAgainReason } from '@nemu/protocol'
+import { isPairAgainReason, type RegisteredIdentity } from '@nemu/protocol'
 import { Button } from '@nemu/ui/components/button'
 import { Input } from '@nemu/ui/components/input'
 import { useRouter } from 'next/navigation'
@@ -44,7 +44,12 @@ type Claim =
     | { kind: 'invalid' }
     | { kind: 'checking'; baseUrl: string }
     | { kind: 'unreachable'; baseUrl: string }
-    | { kind: 'ready'; baseUrl: string; identity: IdentifyResponse }
+    /** Not registered with Nemu cloud yet (ADR-0041); checked again soon. */
+    | { kind: 'connecting'; baseUrl: string; name: string }
+    | { kind: 'ready'; baseUrl: string; identity: RegisteredIdentity }
+
+/** How soon to ask again while the claim link's Controller is connecting. */
+const CONNECTING_POLL_MS = 3_000
 
 const CONVEX_PAIR_TIMEOUT_MS = 15_000
 const CONVEX_PAIR_POLL_MS = 1_000
@@ -243,15 +248,31 @@ export default function SetupPage() {
 
     useEffect(() => () => machine.current?.cancel(), [])
 
-    const checkClaim = useCallback(async (baseUrl: string) => {
-        setClaim({ kind: 'checking', baseUrl })
-        try {
-            const identity = await identifyController(baseUrl)
-            setClaim({ kind: 'ready', baseUrl, identity })
-        } catch {
-            setClaim({ kind: 'unreachable', baseUrl })
-        }
-    }, [])
+    const checkClaim = useCallback(
+        async (baseUrl: string, { again = false } = {}) => {
+            if (!again) setClaim({ kind: 'checking', baseUrl })
+            try {
+                const identity = await identifyController(baseUrl)
+                setClaim(
+                    identity.registered
+                        ? { kind: 'ready', baseUrl, identity }
+                        : { kind: 'connecting', baseUrl, name: identity.name }
+                )
+            } catch {
+                setClaim({ kind: 'unreachable', baseUrl })
+            }
+        },
+        []
+    )
+
+    useEffect(() => {
+        if (claim.kind !== 'connecting') return
+        const timer = window.setTimeout(
+            () => void checkClaim(claim.baseUrl, { again: true }),
+            CONNECTING_POLL_MS
+        )
+        return () => window.clearTimeout(timer)
+    }, [claim, checkClaim])
 
     useEffect(() => {
         const params = new URLSearchParams(window.location.search)
@@ -362,6 +383,11 @@ export default function SetupPage() {
                 )
             }
             const identity = await identifyController(probe.baseUrl)
+            if (!identity.registered) {
+                throw new Error(
+                    `${identity.name} is still connecting to Nemu cloud. Try again in a moment.`
+                )
+            }
             startPairing({
                 controllerId: identity.controllerId,
                 name: identity.name,
@@ -388,6 +414,7 @@ export default function SetupPage() {
     const claimUrl =
         claim.kind === 'checking' ||
         claim.kind === 'unreachable' ||
+        claim.kind === 'connecting' ||
         claim.kind === 'ready'
             ? claim.baseUrl
             : null
@@ -526,6 +553,18 @@ export default function SetupPage() {
                                         : 'Trust controller'}
                                 </Button>
                             )}
+                        </div>
+                    ) : null}
+                    {claim.kind === 'connecting' ? (
+                        <div
+                            aria-live="polite"
+                            className="space-y-2 rounded-xl border border-border/80 bg-muted/30 p-4 text-sm"
+                        >
+                            <p className="font-medium">{claim.name}</p>
+                            <p className="text-muted-foreground text-xs leading-relaxed">
+                                This controller is still connecting to Nemu
+                                cloud. It can be claimed once it has finished.
+                            </p>
                         </div>
                     ) : null}
                     {claim.kind === 'ready' ? (

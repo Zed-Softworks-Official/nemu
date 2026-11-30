@@ -1,3 +1,5 @@
+import { isControllerId } from '@nemu/protocol/relay-crypto'
+
 /**
  * The dashboard's remembered Home: which Controller it last used and where
  * that Controller answered on the home network. Not a credential; Access
@@ -34,7 +36,13 @@ export function clearRememberedBaseUrl(): void {
 
 export function getRememberedControllerId(): string | null {
     if (!canUseStorage()) return null
-    return localStorage.getItem(CONTROLLER_ID_KEY)
+    const controllerId = localStorage.getItem(CONTROLLER_ID_KEY)
+    if (controllerId === null || isControllerId(controllerId)) {
+        return controllerId
+    }
+    // A Home remembered from before ADR-0041: pair again.
+    localStorage.removeItem(CONTROLLER_ID_KEY)
+    return null
 }
 
 export function setRememberedControllerId(controllerId: string): void {

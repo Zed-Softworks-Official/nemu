@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import SetupPage from './page'
 
-const HOME = 'nemu_0123456789abcdef'
+const HOME = 'nemu_25d5ba67a8c15121c405e90e7fdffe80'
 
 const keys = vi.hoisted(() => ({ supported: true }))
 const router = vi.hoisted(() => ({
@@ -122,7 +122,11 @@ beforeEach(() => {
     window.history.replaceState({}, '', '/setup')
     router.replace.mockReset()
     lan.identify.mockReset()
-    lan.identify.mockResolvedValue({ controllerId: HOME, name: 'Lake House' })
+    lan.identify.mockResolvedValue({
+        registered: true as const,
+        controllerId: HOME,
+        name: 'Lake House',
+    })
     lan.pair.mockReset()
     lan.pair.mockImplementation(async (_url, input) => grant(input.keyStore))
 })
@@ -171,7 +175,11 @@ describe('SetupPage', () => {
             if (url !== 'https://lake.lan.nemu.sh:6368') {
                 throw new ApiError('network_error', 'down')
             }
-            return { controllerId: HOME, name: 'Lake House' }
+            return {
+                registered: true as const,
+                controllerId: HOME,
+                name: 'Lake House',
+            }
         })
 
         render(<SetupPage />)
@@ -278,6 +286,7 @@ describe('SetupPage', () => {
             `/setup?controller=${encodeURIComponent('https://192.168.1.50:6368')}`
         )
         lan.identify.mockResolvedValue({
+            registered: true,
             controllerId: HOME,
             name: 'New Controller',
             claimable: true,
@@ -300,6 +309,40 @@ describe('SetupPage', () => {
         expect(lan.pair.mock.calls[0]?.[1].controllerId).toBe(HOME)
     })
 
+    it('shows a claim link’s Controller as still connecting until it registers', async () => {
+        window.history.replaceState(
+            {},
+            '',
+            `/setup?controller=${encodeURIComponent('https://192.168.1.50:6368')}`
+        )
+        lan.identify.mockResolvedValueOnce({
+            registered: false,
+            name: 'New Controller',
+        })
+        lan.identify.mockResolvedValue({
+            registered: true,
+            controllerId: HOME,
+            name: 'New Controller',
+            claimable: true,
+        })
+
+        render(<SetupPage />)
+
+        expect(
+            await screen.findByText(/still connecting to Nemu cloud/)
+        ).toBeInTheDocument()
+        expect(
+            screen.queryByRole('button', { name: 'Claim controller' })
+        ).not.toBeInTheDocument()
+        expect(
+            await screen.findByRole(
+                'button',
+                { name: 'Claim controller' },
+                { timeout: 5_000 }
+            )
+        ).toBeInTheDocument()
+    })
+
     it('names the host command when the Claim window has closed', async () => {
         window.history.replaceState(
             {},
@@ -307,6 +350,7 @@ describe('SetupPage', () => {
             `/setup?controller=${encodeURIComponent('https://abc.lan.nemu.sh:6368')}`
         )
         lan.identify.mockResolvedValue({
+            registered: true,
             controllerId: HOME,
             name: 'New Controller',
             claimable: false,
@@ -330,6 +374,7 @@ describe('SetupPage', () => {
             `/setup?controller=${encodeURIComponent('https://abc.lan.nemu.sh:6368')}`
         )
         lan.identify.mockResolvedValue({
+            registered: true,
             controllerId: HOME,
             name: 'New Controller',
             claimable: true,

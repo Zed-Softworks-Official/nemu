@@ -30,6 +30,8 @@ class MemoryStorage {
     }
 }
 
+const HOME_A = `nemu_${'a'.repeat(32)}`
+
 const globals = globalThis as { window?: unknown; localStorage?: unknown }
 
 describe('the remembered Home', () => {
@@ -45,9 +47,9 @@ describe('the remembered Home', () => {
     })
 
     it('remembers the Home and its LAN address, which are not credentials', () => {
-        setRememberedControllerId('home-a')
+        setRememberedControllerId(HOME_A)
         setRememberedBaseUrl('https://a.lan.nemu.sh:6368/')
-        assert.equal(getRememberedControllerId(), 'home-a')
+        assert.equal(getRememberedControllerId(), HOME_A)
         assert.equal(getRememberedBaseUrl(), 'https://a.lan.nemu.sh:6368')
         assert.deepEqual(storage.keys().sort(), [
             'nemu.controller.baseUrl',
@@ -56,7 +58,7 @@ describe('the remembered Home', () => {
     })
 
     it('forgets every bearer token an alpha build left, and keeps the Home', () => {
-        setRememberedControllerId('home-a')
+        setRememberedControllerId(HOME_A)
         storage.setItem('nemu.controller.clientToken', 'token-a')
         storage.setItem(
             'nemu.controller.credential.home-a',
@@ -70,7 +72,14 @@ describe('the remembered Home', () => {
         discardLegacyClientTokens()
 
         assert.deepEqual(storage.keys(), ['nemu.controller.id'])
-        assert.equal(getRememberedControllerId(), 'home-a')
+        assert.equal(getRememberedControllerId(), HOME_A)
+    })
+
+    it('forgets a Home remembered by an old random Controller ID', () => {
+        storage.setItem('nemu.controller.id', 'nemu_0123456789abcdef')
+
+        assert.equal(getRememberedControllerId(), null)
+        assert.deepEqual(storage.keys(), [])
     })
 
     it('does nothing without browser storage', () => {
