@@ -1,7 +1,7 @@
 import { ControllerProvider, useController } from '@nemu/controller'
 import {
-    createMemoryCredentialStore,
     FakeController,
+    fakeAccessClientKeyStore,
     fakeControllerConnectors,
 } from '@nemu/controller/testing'
 import type { Device, SessionRole } from '@nemu/protocol'
@@ -87,7 +87,7 @@ const FakeScanner: CodeScanner = ({ onCode }) => (
 function home(lanReachable: boolean, role: SessionRole = 'member') {
     return new FakeController({
         controllerId: 'lake',
-        acceptedTokens: ['token'],
+        acceptedAccessClients: ['phone-access-client'],
         lanReachable,
         role,
         devices: [structuredClone(PLUG)],
@@ -139,14 +139,16 @@ async function renderDevicesTab(
         initialUrl?: string
     } = {}
 ) {
-    const credentialStore = createMemoryCredentialStore()
-    credentialStore.set(controller.controllerId, { clientToken: 'token' })
+    const accessClientKeyStore = fakeAccessClientKeyStore({
+        [controller.controllerId]: 'phone-access-client',
+    })
     const connectors = fakeControllerConnectors(controller)
     const discover = connectors.discover
     return renderRouter(
         {
             _layout: () => (
                 <ControllerProvider
+                    accessClientKeyStore={accessClientKeyStore}
                     connectors={{
                         ...connectors,
                         discover: async (...args) => {
@@ -155,7 +157,6 @@ async function renderDevicesTab(
                         },
                     }}
                     controllerId={controller.controllerId}
-                    credentialStore={credentialStore}
                     lanCandidates={[controller.baseUrl]}
                 >
                     <Connection />
@@ -411,6 +412,91 @@ describe('Adding a Device while the connection changes', () => {
             expect.objectContaining({ type: 'cancelMatterCommission' })
         )
         await screen.findByRole('button', { name: 'Cancel' })
+    })
+
+    it('shows each commissioning step, over LAN and then over Relay', async () => {
+        const controller = home(true)
+        await renderDevicesTab(controller)
+        await commissioningMatter(controller)
+        await act(async () =>
+            controller.commissioningStep({
+                status: 'active',
+                step: 'discovering',
+            })
+        )
+        await screen.findByText('Looking for your Device')
+
+        await act(async () =>
+            controller.commissioningStep({
+                status: 'active',
+                step: 'connecting',
+            })
+        )
+        await screen.findByText('Connecting securely')
+        expect(screen.getByLabelText('Commissioning steps')).toBeTruthy()
+        expect(screen.getByText('✓ Looking for your Device')).toBeTruthy()
+        expect(screen.getByText('○ Joining your Home')).toBeTruthy()
+
+        // Over Relay the step arrives as a sealed push on the watch and
+        // shows the same way.
+        controller.lanReachable = false
+        await act(() => reprobe())
+        await screen.findByText('Connected over relay')
+        await act(async () =>
+            controller.commissioningStep({
+                status: 'active',
+                step: 'configuring_network',
+            })
+        )
+        await screen.findByText('Sending your Wi‑Fi details')
+        expect(screen.getByText('✓ Connecting securely')).toBeTruthy()
+        expect(screen.getByText('○ Joining your Home')).toBeTruthy()
+    })
+
+    it.each([
+        ['LAN', true],
+        ['Relay', false],
+    ])('names the step that failed, with guidance, over %s', async (_label, lanReachable) => {
+        const controller = home(true)
+        await renderDevicesTab(controller)
+        await commissioningMatter(controller)
+        if (!lanReachable) {
+            controller.lanReachable = false
+            await act(() => reprobe())
+            await screen.findByText('Connected over relay')
+        }
+
+        await act(async () => {
+            controller.commissioningStep({
+                status: 'failed',
+                step: 'configuring_network',
+                reason: 'network_rejected',
+            })
+            // On LAN the older failed interview follows; it changes nothing.
+            if (lanReachable) {
+                controller.emit({
+                    type: 'interview',
+                    externalId: 'commissioning',
+                    status: 'failed',
+                    error: 'Put the device back in pairing mode and try again.',
+                })
+            }
+        })
+
+        await screen.findByText('The Device wasn’t added')
+        expect(
+            screen.getByText('The Device couldn’t get on your Wi‑Fi.')
+        ).toBeTruthy()
+        expect(
+            screen.getByText(
+                'Check your Wi‑Fi name and password, and use a 2.4 GHz network, not 5 GHz.'
+            )
+        ).toBeTruthy()
+        expect(
+            screen.queryByText(
+                'Put the device back in pairing mode and try again.'
+            )
+        ).toBeNull()
     })
 
     it.each([

@@ -1,12 +1,12 @@
 'use client'
 
 import {
+    type AccessClient,
     type ApplyUpdateResponse,
     type AssignRoomRequest,
-    type BootstrapOwnerRequest,
     type CapabilityView,
-    type ClientToken,
     type CommandResult,
+    type CommissioningProgress,
     type CommissionRequest,
     type CommissionResponse,
     type ConnectionStatus,
@@ -48,17 +48,27 @@ import {
     useRef,
     useState,
 } from 'react'
+import type { AccessClientKeyStore } from './access-client-keys.ts'
+import {
+    commissioningFailedStepLabel,
+    commissioningFailureGuidance,
+} from './commissioning-progress.ts'
 import {
     ControllerConnection,
     type ControllerConnectors,
+    type PairingLoss,
 } from './connection.ts'
 import type { ReleaseUpdate, ReleaseUpdateKind } from './release-update.ts'
-import type { ControllerCredentialStore } from './storage.ts'
 import type { RelayApi } from './transports/relay.ts'
 
 type ControllerContextValue = {
     connection: ControllerConnection
     status: ConnectionStatus
+    /**
+     * Set when this client must pair again at home: its keys are lost, or
+     * the Controller revoked or no longer knows it. Needs a key store.
+     */
+    pairingLoss: PairingLoss | null
     reprobe: () => Promise<void>
     getDevices: () => Promise<Device[]>
     queryHistory: (query: HistoryQuery) => Promise<HistoryQueryRead>
@@ -108,11 +118,12 @@ type ControllerContextValue = {
     getMembers: () => Promise<HouseholdMember[]>
     inviteMember: (email: string) => Promise<HouseholdMember>
     removeMember: (memberId: string) => Promise<void>
-    getTokens: () => Promise<ClientToken[]>
-    revokeToken: (tokenId: string) => Promise<void>
-    revokeCurrentToken: () => Promise<void>
+    /** The Home's Access Clients, each named by its Access Client ID. */
+    listAccessClients: () => Promise<AccessClient[]>
+    revokeAccessClient: (accessClientId: string) => Promise<void>
+    /** Revokes this Access Client only. */
+    revokeCurrentAccessClient: () => Promise<void>
     leaveHome: () => Promise<void>
-    bootstrapOwner: (request: BootstrapOwnerRequest) => Promise<HouseholdMember>
     getReleaseStatus: () => Promise<UpdateStatusResponse>
     /** The caller's Membership role, only for deciding what to show. */
     getSession: () => Promise<SessionResponse>
@@ -139,11 +150,14 @@ export type ControllerProviderProps = {
     children: ReactNode
     convex?: ConvexReactClient
     relayApi?: RelayApi
+    /**
+     * This client's Access Client keys. Local sessions and sealed Relay
+     * requests are made with them; they are the only credential.
+     */
+    accessClientKeyStore: AccessClientKeyStore
     lanCandidates?: string[]
-    /** The selected Home. Scopes LAN discovery, Relay, and credentials. */
+    /** The selected Home. Scopes LAN discovery, Relay, and keys. */
     controllerId?: string | null
-    /** Per-Home Access Client credentials (default: localStorage). */
-    credentialStore?: ControllerCredentialStore
     /** Replace network access, e.g. with `fakeControllerConnectors`. */
     connectors?: Partial<ControllerConnectors>
     /** Use a prebuilt connection instead of building one from props. */
@@ -158,9 +172,9 @@ export function ControllerProvider({
     children,
     convex,
     relayApi,
+    accessClientKeyStore,
     lanCandidates,
     controllerId,
-    credentialStore,
     connectors,
     connection: providedConnection,
     autoStart = true,
@@ -175,9 +189,9 @@ export function ControllerProvider({
             new ControllerConnection({
                 convex,
                 relayApi,
+                accessClientKeyStore,
                 lanCandidates,
                 controllerId,
-                credentialStore,
                 connectors,
                 relayAllowed: () => relayAllowedRef.current,
             }),
@@ -185,9 +199,9 @@ export function ControllerProvider({
             providedConnection,
             convex,
             relayApi,
+            accessClientKeyStore,
             lanCandidates,
             controllerId,
-            credentialStore,
             connectors,
         ]
     )
@@ -202,6 +216,12 @@ export function ControllerProvider({
 
     useEffect(
         () => connection.subscribeReleaseUpdate(setReleaseUpdate),
+        [connection]
+    )
+
+    const [pairingLoss, setPairingLoss] = useState<PairingLoss | null>(null)
+    useEffect(
+        () => connection.subscribePairingLoss(setPairingLoss),
         [connection]
     )
 
@@ -317,20 +337,20 @@ export function ControllerProvider({
         (memberId: string) => connection.removeMember(memberId),
         [connection]
     )
-    const getTokens = useCallback(() => connection.getTokens(), [connection])
-    const revokeToken = useCallback(
-        (tokenId: string) => connection.revokeToken(tokenId),
+    const listAccessClients = useCallback(
+        () => connection.listAccessClients(),
         [connection]
     )
-    const revokeCurrentToken = useCallback(
-        () => connection.revokeCurrentToken(),
+    const revokeAccessClient = useCallback(
+        (accessClientId: string) =>
+            connection.revokeAccessClient(accessClientId),
+        [connection]
+    )
+    const revokeCurrentAccessClient = useCallback(
+        () => connection.revokeCurrentAccessClient(),
         [connection]
     )
     const leaveHome = useCallback(() => connection.leaveHome(), [connection])
-    const bootstrapOwner = useCallback(
-        (request: BootstrapOwnerRequest) => connection.bootstrapOwner(request),
-        [connection]
-    )
     const getSession = useCallback(() => connection.getSession(), [connection])
     const getReleaseStatus = useCallback(
         () => connection.getReleaseStatus(),
@@ -367,6 +387,7 @@ export function ControllerProvider({
         () => ({
             connection,
             status,
+            pairingLoss,
             reprobe,
             getDevices,
             queryHistory,
@@ -392,11 +413,10 @@ export function ControllerProvider({
             getMembers,
             inviteMember,
             removeMember,
-            getTokens,
-            revokeToken,
-            revokeCurrentToken,
+            listAccessClients,
+            revokeAccessClient,
+            revokeCurrentAccessClient,
             leaveHome,
-            bootstrapOwner,
             getSession,
             getReleaseStatus,
             getHealthSummary,
@@ -410,6 +430,7 @@ export function ControllerProvider({
         [
             connection,
             status,
+            pairingLoss,
             reprobe,
             getDevices,
             queryHistory,
@@ -435,11 +456,10 @@ export function ControllerProvider({
             getMembers,
             inviteMember,
             removeMember,
-            getTokens,
-            revokeToken,
-            revokeCurrentToken,
+            listAccessClients,
+            revokeAccessClient,
+            revokeCurrentAccessClient,
             leaveHome,
-            bootstrapOwner,
             getSession,
             getReleaseStatus,
             getHealthSummary,
@@ -582,6 +602,11 @@ export function useDevicePairing(): {
     error: Error | null
     secondsRemaining: number
     commissionProgress: CommissionProgress | null
+    /**
+     * The Protocol-neutral step commissioning has reached, or the step that
+     * failed. Arrives the same over LAN and over Relay.
+     */
+    commissioningStep: CommissioningProgress | null
     /** Connected over Relay, which never carries a Matter pairing code. */
     matterNeedsHomeNetwork: boolean
     /** `null` until it is read, which needs the Home network. */
@@ -621,6 +646,8 @@ export function useDevicePairing(): {
     const [secondsRemaining, setSecondsRemaining] = useState(0)
     const [commissionProgress, setCommissionProgress] =
         useState<CommissionProgress | null>(null)
+    const [commissioningStep, setCommissioningStep] =
+        useState<CommissioningProgress | null>(null)
     const [savedWifi, setSavedWifi] = useState<MatterWifiResponse | null>(null)
     const lastMatterRequest = useRef<CommissionRequest | null>(null)
     const knownDeviceIds = useRef(new Set<string>())
@@ -630,6 +657,12 @@ export function useDevicePairing(): {
     discoveredDevicesRef.current = discoveredDevices
     const commissionProgressRef = useRef(commissionProgress)
     commissionProgressRef.current = commissionProgress
+    const commissioningStepRef = useRef(commissioningStep)
+    commissioningStepRef.current = commissioningStep
+    /** Whether the Controller has said the Device is commissioned. */
+    const commissionConnected = () =>
+        commissionProgressRef.current?.stage === 'connected' ||
+        commissioningStepRef.current?.status === 'completed'
     const pairingAttemptRef = useRef(0)
 
     const beginPairingAttempt = () => {
@@ -666,8 +699,7 @@ export function useDevicePairing(): {
         try {
             const devices = await getDevices()
             const known = knownDeviceIds.current
-            const connected =
-                commissionProgressRef.current?.stage === 'connected'
+            const connected = commissionConnected()
             const candidates = devices.filter((device) =>
                 isMatterJoinCandidate(device, known, connected)
             )
@@ -722,6 +754,32 @@ export function useDevicePairing(): {
                 }
             }
 
+            if (event.type === 'commissioningStep') {
+                const { type: _type, ...progress } = event
+                commissioningStepRef.current = progress
+                setCommissioningStep(progress)
+                if (protocol === 'matter' && progress.status === 'completed') {
+                    setExpiresAt(Date.now() + MATTER_CONNECTED_WAIT_MS)
+                    void absorbMatterJoins()
+                }
+                // A failed step ends the pairing view on its own, without
+                // waiting for the older failed interview, which never comes
+                // over Relay.
+                if (
+                    progress.status === 'failed' &&
+                    discoveredDevicesRef.current.length === 0
+                ) {
+                    setError(
+                        new Error(
+                            `${commissioningFailedStepLabel(progress.step)} ${commissioningFailureGuidance(progress.reason)}`
+                        )
+                    )
+                    void stopPairingRadiosRef.current()
+                    setPhase('error')
+                    setExpiresAt(null)
+                }
+            }
+
             if (event.type === 'interview') {
                 setInterviews((current) => {
                     const next = current.filter(
@@ -740,8 +798,15 @@ export function useDevicePairing(): {
                 if (event.status === 'failed') {
                     const alreadyJoined =
                         discoveredDevicesRef.current.length > 0 ||
-                        commissionProgressRef.current?.stage === 'connected'
+                        commissionConnected()
                     if (event.externalId === 'commissioning' && alreadyJoined) {
+                        return
+                    }
+                    // The failed step came first and says more.
+                    if (
+                        event.externalId === 'commissioning' &&
+                        commissioningStepRef.current?.status === 'failed'
+                    ) {
                         return
                     }
                     setError(
@@ -858,9 +923,7 @@ export function useDevicePairing(): {
                         if (joined.length > 0) return
                         if (phaseRef.current !== 'discovering') return
                         if (discoveredDevicesRef.current.length > 0) return
-                        if (
-                            commissionProgressRef.current?.stage === 'connected'
-                        ) {
+                        if (commissionConnected()) {
                             void stopPairingRadios()
                             setError(
                                 new Error(
@@ -915,6 +978,7 @@ export function useDevicePairing(): {
         setExpiresAt(null)
         setSecondsRemaining(0)
         setCommissionProgress(null)
+        setCommissioningStep(null)
         lastMatterRequest.current = null
         knownDeviceIds.current = new Set()
     }, [stopPairingRadios])
@@ -1005,6 +1069,7 @@ export function useDevicePairing(): {
                 stage: 'looking',
                 message: 'Looking for your device',
             })
+            setCommissioningStep(null)
             setExpiresAt(Date.now() + MATTER_CONNECT_MS)
             setSecondsRemaining(MATTER_CONNECT_MS / 1000)
 
@@ -1097,6 +1162,7 @@ export function useDevicePairing(): {
         error,
         secondsRemaining,
         commissionProgress,
+        commissioningStep,
         matterNeedsHomeNetwork: status.mode === 'relay',
         savedWifi,
         chooseMatter,

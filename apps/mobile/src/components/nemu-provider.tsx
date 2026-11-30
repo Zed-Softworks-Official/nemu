@@ -6,7 +6,7 @@ import {
     useConvexAuth,
     useQuery,
 } from '@nemu/cloud'
-import { mintSessionViaRelay, pairWithController } from '@nemu/controller'
+import { pairWithController, type RelayApi } from '@nemu/controller'
 import * as Device from 'expo-device'
 import { useEffect, useMemo, useRef } from 'react'
 
@@ -17,8 +17,8 @@ import {
 } from '~/components/home-session'
 import { env } from '~/env'
 import {
+    createSecureAccessClientKeyStore,
     createSecureActiveHomeStore,
-    createSecureCredentialStore,
     createSecureHomeListStore,
 } from '~/lib/secure-credential-store'
 
@@ -26,14 +26,13 @@ const convex = new ConvexReactClient(
     env.EXPO_PUBLIC_CONVEX_URL.replace(/\/$/, '')
 )
 
-const relayApi = {
+// Sealed envelopes only (ADR-0001): RelayTransport seals every request with
+// this phone's Access Client keys from the secure store.
+const relayApi: RelayApi = {
     send: api.relay.send,
     responses: api.relay.responses,
-}
-
-const sessionMintApi = {
-    request: api.sessionMints.request,
-    responses: api.relay.responses,
+    acknowledge: api.relay.acknowledge,
+    membership: api.relay.membership,
 }
 
 function clientLabel(): string {
@@ -94,8 +93,11 @@ function AccountHomes(props: { accountId: string; children: React.ReactNode }) {
 
     const services = useMemo<HomeSessionServices>(
         () => ({
-            credentialStore: createSecureCredentialStore(accountId),
+            accessClientKeyStore: createSecureAccessClientKeyStore(accountId),
             activeHomeStore: createSecureActiveHomeStore(accountId),
+            // CPace on the Pairing code (ADR-0037). The Controller decides
+            // whether this pairs a Member's new phone, accepts an Invitation
+            // or makes the first Owner.
             pairOnLan: async (home, baseUrl, code, staging) => {
                 const current = userRef.current
                 const email = current?.primaryEmailAddress?.emailAddress
@@ -111,29 +113,8 @@ function AccountHomes(props: { accountId: string; children: React.ReactNode }) {
                     email,
                     displayName: current.fullName ?? undefined,
                     expectedControllerId: home.controllerId,
-                    credentialStore: staging,
+                    keyStore: staging,
                 })
-            },
-            mintOverRelay: async (home, staging) => {
-                // Convex would hold the request until reconnect.
-                if (!convex.connectionState().isWebSocketConnected) {
-                    throw new Error('Timed out: not connected to the Relay')
-                }
-                await mintSessionViaRelay({
-                    convex,
-                    api: sessionMintApi,
-                    controllerId: home.controllerId,
-                    clientLabel: clientLabel(),
-                    displayName: userRef.current?.fullName ?? undefined,
-                    credentialStore: staging,
-                })
-            },
-            recordMembership: async (controllerId) => {
-                // Selectable Homes already have this record. LAN pairing must
-                // finish with no internet, so do not wait for the cloud.
-                void convex
-                    .mutation(api.pairings.create, { controllerId })
-                    .catch(() => {})
             },
         }),
         [accountId]

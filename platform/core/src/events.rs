@@ -68,6 +68,11 @@ pub enum DeviceEvent {
         revision: u64,
         state: crate::capabilities::CapabilityState,
     },
+    /// Commissioning progress in Protocol-neutral steps. Sent over the LAN
+    /// WebSocket and as a sealed Relay push on the capability watch; it
+    /// carries only enums (`commissioning_progress.rs`).
+    #[serde(rename = "commissioningStep")]
+    CommissioningStep(crate::commissioning_progress::CommissioningProgress),
 }
 
 impl DeviceEvent {

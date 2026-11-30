@@ -29,7 +29,7 @@ services:
   nemu-matter:
     image: ghcr.io/zed-softworks-official/nemu-matter:latest
     restart: unless-stopped
-    network_mode: host # mDNS + IPv6 + BlueZ, non-negotiable
+    network_mode: host # mDNS + IPv6 + Bluetooth, non-negotiable
     depends_on:
       - mosquitto
     environment:
@@ -39,6 +39,9 @@ services:
       MATTER_DATA_DIR: /data
       MATTER_PAA_DIR: /data/paa-roots
       MATTER_CD_DIR: /data/cd-roots
+      # TODO(NEM-113): matter.js drives Bluetooth over HCI, not BlueZ over
+      # D-Bus. Drop DBUS_SYSTEM_BUS_ADDRESS and the /run/dbus mount once the
+      # hardware spike confirms direct HCI in the container.
       DBUS_SYSTEM_BUS_ADDRESS: unix:path=/run/dbus/system_bus_socket
     security_opt:
       - apparmor:unconfined
@@ -85,7 +88,6 @@ services:
       NEMU_LISTEN_ADDR: 0.0.0.0:6368
       NEMU_CONVEX_SITE_URL: ${NEMU_CONVEX_SITE_URL:-}
       NEMU_CONTROLLER_NAME: ${NEMU_CONTROLLER_NAME:-Home}
-      CONTROLLER_REGISTRATION_SECRET: ${CONTROLLER_REGISTRATION_SECRET:-}
       NEMU_TLS: ${NEMU_TLS:-1}
       NEMU_TLS_SAN: ${NEMU_TLS_SAN:-}
       # Host Updater control socket (ADR-0033). Only nemu-core mounts it.

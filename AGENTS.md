@@ -2,11 +2,13 @@
 
 ## Documentation
 
-Product direction lives in Superhuman Docs:
+Graphify is the source of truth for the code: what exists, where it lives, and what a change affects. See "Use Graphify before grep" below.
+
+Planning and architecture direction live in Superhuman Docs:
 
 **[Nemu](https://docs.superhuman.com/d/_d06TiZ2FvM1)** (`superhuman://docs/06TiZ2FvM1`)
 
-Before changing product code, load the **`nemu-docs`** skill. Use **Current Architecture** for shipped facts, **Target Architecture** for accepted decisions, and **Beta Roadmap** for sequence. Never describe target behavior as shipped. Superhuman no longer maps the repo tree; find code with Graphify (the **`graphify`** skill).
+Before designing or changing product behavior, load the **`nemu-docs`** skill. Use **Target Architecture** for accepted direction and **Beta Roadmap** for sequence. These pages are plans, not facts about the code: never describe them as built, and when one disagrees with the code, trust the code and flag the drift.
 
 Public deployment docs remain in git:
 
@@ -17,6 +19,8 @@ Public deployment docs remain in git:
 ## Branches
 
 `master` is the default and Stable branch; `canary` is the development branch. Cut feature branches from `origin/canary` and open PRs with base `canary`, never `master`. Promote to `master` only through a `canary` → `master` PR after the change is verified on Canary. See `docs/deployment/github-release-protections.md`.
+
+Work that spans more than one ticket (`/implement-spec`, or several tickets in one session) lands on one **integration branch**, cut from `origin/canary` and named with the spec or parent ticket's `gitBranchName`. Each ticket gets its own local worktree and branch off the integration branch; merge finished ticket branches into the integration branch locally, then delete the worktree and branch. Push only the integration branch, and open exactly one PR from it to `canary`. Ticket branches stay local: they are never pushed and never get their own PR.
 
 ## Privacy (non-negotiable)
 
@@ -29,6 +33,8 @@ Skills live in `.agents/skills/`. `.claude/skills/` and `.cursor/skills/` hold s
 ### Issue tracker
 
 Issues live in Linear (Nemu team), via Linear MCP. See `docs/agents/issue-tracker.md`.
+
+File every **follow-up** ticket (work found during `/implement`, `/implement-spec`, a code review, or any implementation that falls outside the ticket in hand) as a sub-issue of the standing **Follow-ups** parent issue. See "Follow-up tickets" in `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 

@@ -15,10 +15,9 @@
 #   curl -fsSL https://get.nemu.sh | sudo sh -s -- --force
 # Canary Release channel instead of Stable:
 #   curl -fsSL https://get.nemu.sh | sudo NEMU_CHANNEL=canary sh
-# Custom Convex / secret (self-hosted or non-prod):
+# Custom Convex (self-hosted or non-prod):
 #   curl -fsSL https://get.nemu.sh | sudo \
 #     NEMU_CONVEX_SITE_URL=https://….convex.site \
-#     CONTROLLER_REGISTRATION_SECRET=… \
 #     sh
 # Inspect without running:
 #   curl -fsSL https://get.nemu.sh
@@ -27,7 +26,6 @@
 #   NEMU_CONVEX_SITE_URL  Convex HTTP site URL (https://….convex.site)
 #   CONVEX_URL            Alias; .convex.cloud is rewritten to .convex.site
 #   NEMU_CONTROLLER_NAME  Display name (default Home)
-#   CONTROLLER_REGISTRATION_SECRET  Shared with Convex (public default for consumer installs)
 #   NEMU_ZIGBEE_DEVICE    Host serial path
 #   NEMU_CHANNEL          Release channel for a new Home: stable (default) or canary.
 #                         An existing Home keeps its channel; switch it in Settings.
@@ -56,17 +54,16 @@ RELEASE_PUBLIC_KEY="LcAhCy1owu5LTP0rZea9R1wHERptGH+qmckOpl+ZD7U="
 # concatenates with the base64 key without re-encoding.
 ED25519_SPKI_PREFIX="MCowBQYDK2VwAyEA"
 
-# Public Nemu prod defaults (anyone with the install script can register a controller).
-# Override via env/flags for self-hosted deployments. Must match Convex CONTROLLER_REGISTRATION_SECRET.
+# Public Nemu prod default. Override via env/flags for self-hosted deployments.
+# Controllers authenticate to Convex by signing a challenge with their own
+# identity key (ADR-0009), so the installer needs no shared secret.
 DEFAULT_NEMU_CONVEX_SITE_URL="https://veracious-goat-294.convex.site"
-DEFAULT_CONTROLLER_REGISTRATION_SECRET="43a1d23942fd0757c14aff37da23c95525aaf48ec51deb6935c4ce79b8c56ac6"
 
 FORCE=0
 ARG_CHANNEL=""
 ARG_CONVEX_URL=""
 ARG_CONTROLLER_NAME=""
 ARG_ZIGBEE_DEVICE=""
-ARG_REGISTRATION_SECRET=""
 
 log() {
   printf '==> %s\n' "$*"
@@ -129,18 +126,6 @@ resolve_controller_name() {
   printf '%s\n' "${ARG_CONTROLLER_NAME:-${NEMU_CONTROLLER_NAME:-Home}}"
 }
 
-# Flag/env → existing .env → baked Nemu prod default.
-resolve_registration_secret() {
-  secret="${ARG_REGISTRATION_SECRET:-${CONTROLLER_REGISTRATION_SECRET:-}}"
-  if [ -z "${secret}" ]; then
-    secret="$(read_env CONTROLLER_REGISTRATION_SECRET || true)"
-  fi
-  if [ -z "${secret}" ]; then
-    secret="${DEFAULT_CONTROLLER_REGISTRATION_SECRET}"
-  fi
-  printf '%s\n' "${secret}"
-}
-
 parse_args() {
   while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -174,13 +159,6 @@ parse_args() {
       --zigbee-device)
         shift
         ARG_ZIGBEE_DEVICE="${1:-}"
-        ;;
-      --registration-secret=*)
-        ARG_REGISTRATION_SECRET="${1#--registration-secret=}"
-        ;;
-      --registration-secret)
-        shift
-        ARG_REGISTRATION_SECRET="${1:-}"
         ;;
       --)
         shift
@@ -375,9 +353,8 @@ resolve_tls_san() {
 write_env_overrides() {
   convex_site_url="$1"
   controller_name="$2"
-  registration_secret="$3"
-  zigbee_dev="$4"
-  tls_san="$5"
+  zigbee_dev="$3"
+  tls_san="$4"
 
   if [ -n "${convex_site_url}" ]; then
     upsert_env "NEMU_CONVEX_SITE_URL" "${convex_site_url}" "${ENV_FILE}"
@@ -385,8 +362,9 @@ write_env_overrides() {
   if [ -n "${ARG_CONTROLLER_NAME:-${NEMU_CONTROLLER_NAME:-}}" ]; then
     upsert_env "NEMU_CONTROLLER_NAME" "${controller_name}" "${ENV_FILE}"
   fi
-  if [ -n "${registration_secret}" ]; then
-    upsert_env "CONTROLLER_REGISTRATION_SECRET" "${registration_secret}" "${ENV_FILE}"
+  # The shared registration secret is gone (NEM-134); drop a stale line.
+  if grep -q '^CONTROLLER_REGISTRATION_SECRET=' "${ENV_FILE}"; then
+    sed -i '/^CONTROLLER_REGISTRATION_SECRET=/d' "${ENV_FILE}"
   fi
   if [ -n "${zigbee_dev}" ]; then
     upsert_env "NEMU_ZIGBEE_DEVICE" "${zigbee_dev}" "${ENV_FILE}"
@@ -440,7 +418,6 @@ EOF
 
   convex_site_url="$(resolve_convex_site_url)"
   controller_name="$(resolve_controller_name)"
-  registration_secret="$(resolve_registration_secret)"
   tls_san="$(resolve_tls_san)"
 
   if [ ! -f "${ENV_FILE}" ]; then
@@ -451,7 +428,6 @@ POSTGRES_PASSWORD=${password}
 POSTGRES_DB=nemu
 NEMU_CONVEX_SITE_URL=${convex_site_url}
 NEMU_CONTROLLER_NAME=${controller_name}
-CONTROLLER_REGISTRATION_SECRET=${registration_secret}
 NEMU_ZIGBEE_DEVICE=${zigbee_dev:-/dev/ttyACM0}
 NEMU_TLS_SAN=${tls_san}
 TZ=${TZ:-UTC}
@@ -461,7 +437,7 @@ EOF
     log "Wrote ${ENV_FILE}"
   else
     log "Keeping existing ${ENV_FILE}"
-    write_env_overrides "${convex_site_url}" "${controller_name}" "${registration_secret}" "${zigbee_dev}" "${tls_san}"
+    write_env_overrides "${convex_site_url}" "${controller_name}" "${zigbee_dev}" "${tls_san}"
   fi
 
   if [ -n "${convex_site_url}" ]; then

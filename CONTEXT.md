@@ -56,6 +56,17 @@ An Account ending its own Membership in a Home. Every Access Client of that Memb
 **Access grant**:
 A Controller-signed authorization that binds an Access Client's public keys to one Membership. The grant remains valid until the Controller revokes it.
 
+**Local session**:
+A short-lived authorization the Controller gives an Access Client on the home network after the Access Client proves it holds its keys.
+_Avoid_: LAN token, session token
+
+**Controller session**:
+A short-lived authorization Convex gives a Controller after the Controller signs a challenge with its Controller identity key.
+_Avoid_: controller JWT, registration secret
+
+**Pairing code**:
+The short one-time code that proves, during local pairing, that an Access Client and a Controller are talking to each other and not to an impostor.
+
 **Invitation**:
 An Owner's request to add an Account to a Home. An Invitation identifies the Account but grants no access until the Account accepts it from the Home network.
 
@@ -261,6 +272,10 @@ _Avoid_: Home backup, checkpoint
 
 **Product analytics**:
 Optional, cloud-bound usage and error reporting. Product analytics are disabled by default and require an explicit choice during setup.
+
+**Error reporting**:
+The Controller's part of Product analytics: scrubbed, pseudonymous runtime errors and crashes sent to the cloud only after an Owner consents for the Home.
+_Avoid_: Observability, telemetry, crash reporting
 
 **Controller health metrics**:
 Controller-local operational readings such as CPU temperature, memory and disk use, database size, History budget, and service health. They support maintenance and updates and are distinct from Product analytics.
