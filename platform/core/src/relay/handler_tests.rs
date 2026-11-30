@@ -69,6 +69,7 @@ fn app_state(pool: DbPool, identity: Arc<ControllerIdentity>) -> AppState {
         capability_watches: Arc::default(),
         pairing_runs: Arc::default(),
         local_sessions: Arc::default(),
+        account_verifier: None,
     }
 }
 
