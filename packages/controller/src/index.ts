@@ -45,6 +45,7 @@ export { ControllerConnection } from './connection.ts'
 export type { ProbeResult } from './discovery.ts'
 export {
     buildTlsTrustUrl,
+    claimLinkController,
     DEFAULT_HTTPS_LAN_CANDIDATES,
     DEFAULT_LAN_CANDIDATES,
     discoverController,

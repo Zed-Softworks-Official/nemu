@@ -5,18 +5,18 @@ import { api, useConvexAuth, useQuery } from '@nemu/cloud'
 import {
     clearRememberedBaseUrl,
     clearRememberedControllerId,
-    createControllerHttp,
     discardLegacyClientTokens,
     getRememberedBaseUrl,
     getRememberedControllerId,
-    LocalSession,
+    useAccessClientApprovals,
     useController,
 } from '@nemu/controller'
 import {
     type AccessClient,
+    type AccessClientApproval,
+    type AccessClientApprovalDecision,
+    ApiError,
     type HouseholdMember,
-    type PairingCodeResponse,
-    pairingCodeResponseSchema,
     type ReleaseChannel,
 } from '@nemu/protocol'
 import { Badge } from '@nemu/ui/components/badge'
@@ -93,11 +93,6 @@ export default function SettingsPage() {
     const [copied, setCopied] = useState(false)
     const [platformVersion, setPlatformVersion] = useState<string | null>(null)
     const [releaseChannel, setReleaseChannel] = useState<string | null>(null)
-    const [inviteCode, setInviteCode] = useState<PairingCodeResponse | null>(
-        null
-    )
-    const [busyCode, setBusyCode] = useState(false)
-    const [codeError, setCodeError] = useState<string | null>(null)
     const [updateState, setUpdateState] = useState<ReleaseReadState>({
         kind: 'idle',
     })
@@ -309,38 +304,6 @@ export default function SettingsPage() {
         }
     }
 
-    async function handleMintPairingCode() {
-        if (!baseUrl) {
-            setCodeError('Connect on your home network to mint a pairing code.')
-            return
-        }
-        setBusyCode(true)
-        setCodeError(null)
-        try {
-            if (!controllerId || controllerId === '—') {
-                throw new Error('This browser is not paired with a Home.')
-            }
-            // Signed in with this browser's keys (a Local session).
-            const http = createControllerHttp(baseUrl, {
-                localSession: new LocalSession({
-                    baseUrl,
-                    controllerId,
-                    keyStore: dashboardKeyStore,
-                }),
-            })
-            const { data } = await http.post('/api/pairing-code')
-            setInviteCode(pairingCodeResponseSchema.parse(data))
-        } catch (err) {
-            setCodeError(
-                err instanceof Error
-                    ? err.message
-                    : 'Could not mint pairing code'
-            )
-        } finally {
-            setBusyCode(false)
-        }
-    }
-
     /** Drops this browser's keys and Home on this browser only. */
     async function clearThisBrowser() {
         if (controllerId && controllerId !== '—') {
@@ -512,8 +475,8 @@ export default function SettingsPage() {
                                     Invite someone to this home
                                 </CardTitle>
                                 <CardDescription>
-                                    They sign in with Google using this email.
-                                    No pairing code, and they can use any of
+                                    They sign in with Google using this email
+                                    and join from your Home network, on any of
                                     their devices.
                                 </CardDescription>
                             </CardHeader>
@@ -702,46 +665,7 @@ export default function SettingsPage() {
                         </CardContent>
                     </Card>
 
-                    {isOwner ? (
-                        <Card>
-                            <CardHeader>
-                                <CardTitle>Add a device with a code</CardTitle>
-                                <CardDescription>
-                                    Offline LAN fallback for a device that
-                                    already belongs to someone in this home.
-                                </CardDescription>
-                            </CardHeader>
-                            <CardContent className="space-y-3">
-                                {inviteCode ? (
-                                    <p className="font-mono text-3xl tracking-[0.3em]">
-                                        {inviteCode.code}
-                                    </p>
-                                ) : (
-                                    <p className="text-muted-foreground text-sm">
-                                        Requires a Home connection. Codes expire
-                                        in about 5 minutes.
-                                    </p>
-                                )}
-                                {codeError ? (
-                                    <p className="text-destructive text-sm">
-                                        {codeError}
-                                    </p>
-                                ) : null}
-                            </CardContent>
-                            <CardFooter className="border-t">
-                                <Button
-                                    disabled={busyCode || status.mode !== 'lan'}
-                                    onClick={() => void handleMintPairingCode()}
-                                    size="sm"
-                                    variant="outline"
-                                >
-                                    {busyCode
-                                        ? 'Generating…'
-                                        : 'Generate pairing code'}
-                                </Button>
-                            </CardFooter>
-                        </Card>
-                    ) : null}
+                    <ApprovalsCard connected={connected} members={members} />
 
                     <Card>
                         <CardHeader>
@@ -989,5 +913,130 @@ function ClientRow({
                 Revoke
             </Button>
         </div>
+    )
+}
+
+const APPROVAL_REFUSALS: Partial<Record<string, string>> = {
+    approval_not_found: 'That request is gone. It may have expired.',
+    approval_not_pending: 'Someone already decided that request.',
+}
+
+function formatRequestedAt(iso: string): string {
+    const date = new Date(iso)
+    if (Number.isNaN(date.getTime())) return iso
+    return date.toLocaleString([], {
+        month: 'short',
+        day: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+    })
+}
+
+/**
+ * Pending Access Client approval requests (ADR-0039): a Member's new phone
+ * or browser waits here for one tap. Over LAN or Relay; an Owner sees every
+ * Membership's requests.
+ */
+function ApprovalsCard({
+    connected,
+    members,
+}: {
+    connected: boolean
+    members: HouseholdMember[]
+}) {
+    const { approvals, error, decide } = useAccessClientApprovals()
+    const [busy, setBusy] = useState<string | null>(null)
+    const [decideError, setDecideError] = useState<string | null>(null)
+
+    async function handleDecide(
+        approval: AccessClientApproval,
+        decision: AccessClientApprovalDecision
+    ) {
+        setBusy(approval.approvalId)
+        setDecideError(null)
+        try {
+            await decide(approval.approvalId, decision)
+        } catch (err) {
+            setDecideError(
+                (err instanceof ApiError && APPROVAL_REFUSALS[err.code]) ||
+                    (err instanceof Error
+                        ? err.message
+                        : 'Could not decide the request')
+            )
+        } finally {
+            setBusy(null)
+        }
+    }
+
+    const owner = (approval: AccessClientApproval) => {
+        const member = members.find(
+            (m) => m.email.toLowerCase() === approval.email.toLowerCase()
+        )
+        return member?.displayName || approval.email
+    }
+
+    return (
+        <Card>
+            <CardHeader>
+                <CardTitle>Approval requests</CardTitle>
+                <CardDescription>
+                    New phones and browsers wait here until someone in the Home
+                    approves them. Requests expire after 5 minutes.
+                </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+                {approvals.length === 0 ? (
+                    <p className="text-muted-foreground text-sm">
+                        {connected
+                            ? 'No devices are waiting for approval.'
+                            : 'Connect to the controller to see approval requests.'}
+                    </p>
+                ) : (
+                    approvals.map((approval, index) => (
+                        <div key={approval.approvalId}>
+                            {index > 0 ? <Separator className="mb-4" /> : null}
+                            <div className="flex items-center gap-3">
+                                <div className="flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                                    <LaptopIcon className="size-4" />
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                    <p className="truncate font-medium text-sm">
+                                        {approval.label}
+                                    </p>
+                                    <p className="truncate text-muted-foreground text-xs">
+                                        {owner(approval)} · requested{' '}
+                                        {formatRequestedAt(approval.createdAt)}
+                                    </p>
+                                </div>
+                                <Button
+                                    disabled={busy !== null}
+                                    onClick={() =>
+                                        void handleDecide(approval, 'deny')
+                                    }
+                                    size="sm"
+                                    variant="ghost"
+                                >
+                                    Deny
+                                </Button>
+                                <Button
+                                    disabled={busy !== null}
+                                    onClick={() =>
+                                        void handleDecide(approval, 'approve')
+                                    }
+                                    size="sm"
+                                >
+                                    Approve
+                                </Button>
+                            </div>
+                        </div>
+                    ))
+                )}
+                {decideError || error ? (
+                    <p className="text-destructive text-sm">
+                        {decideError ?? error?.message}
+                    </p>
+                ) : null}
+            </CardContent>
+        </Card>
     )
 }
