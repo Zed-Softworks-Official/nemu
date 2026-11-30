@@ -65,7 +65,7 @@ A short-lived authorization Convex gives a Controller after the Controller signs
 _Avoid_: controller JWT, registration secret
 
 **Local pairing**:
-An Access Client receiving its Access grant from the Controller over the Home network. It requires a signed-in Account and one source of authority: a First-Owner claim, an Invitation, or an Access Client approval. No typed code is involved.
+An Access Client receiving its Access grant from the Controller over the Home network. It requires a signed-in Account and one source of authority: a First-Owner claim, an Owner's own Account, an Invitation, or an Access Client approval. No typed code is involved.
 _Avoid_: Pairing code, code pairing
 
 **Claim window**:

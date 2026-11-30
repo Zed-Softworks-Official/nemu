@@ -9,9 +9,8 @@
 //! 2. [`pair`]: open the sealed request against that run, refuse tombstoned
 //!    keys, verify the Clerk session token, resolve the Account's authority,
 //!    then bind the keys and issue the Access grant, or, for an existing
-//!    Member, create an Access Client approval request (`approvals`). An
-//!    Owner with no Access Client binds directly, since nothing could
-//!    approve the request.
+//!    Member who is not an Owner, create an Access Client approval request
+//!    (`approvals`).
 //!
 //! Runs share [`super::exchange::PairingRuns`] with CPace, so they have the
 //! same TTL and cap. Each run takes one request, which consumes it: a
@@ -39,10 +38,10 @@ use crate::state::Home;
 /// What a sealed pair request resolved to.
 #[derive(Debug)]
 pub enum PairOutcome {
-    /// A First-Owner claim or an accepted Invitation: the Access Client is
-    /// bound and has its grant.
+    /// A First-Owner claim, an Owner's Account, or an accepted Invitation:
+    /// the Access Client is bound and has its grant.
     Paired(PairedAccessClient),
-    /// An existing Member's new Access Client: it waits on the approval
+    /// A Member's new Access Client: it waits on the approval
     /// request on the LAN (`GET /api/pairing/approvals/{approvalId}`).
     AwaitingApproval(CreatedApproval),
 }
@@ -181,7 +180,7 @@ enum Authorized {
 /// commits only with its Access Client: a refused bind leaves the Home
 /// unclaimed with its Claim window open, or the Invitation pending. An
 /// existing Member's request writes nothing here and becomes an Access
-/// Client approval request, unless an Owner with no Access Client sent it.
+/// Client approval request; an Owner's binds like a claim.
 pub async fn authorize_and_bind(
     state: &Home,
     account: AccountIdentity,
@@ -200,9 +199,7 @@ pub async fn authorize_and_bind(
                     match resolve_pairing_authority_on(conn, &account, chrono::Utc::now())? {
                         PairingAuthority::FirstOwnerClaim(owner) => (owner, "first_owner_claim"),
                         PairingAuthority::InvitationAccepted(member) => (member, "invitation"),
-                        PairingAuthority::OwnerWithoutAccessClient(owner) => {
-                            (owner, "owner_without_access_client")
-                        }
+                        PairingAuthority::Owner(owner) => (owner, "owner"),
                         PairingAuthority::ApprovalRequired(member) => {
                             return Ok(Authorized::ApprovalRequired(member));
                         }
