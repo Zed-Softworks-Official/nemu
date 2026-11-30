@@ -22,7 +22,11 @@ on:
       - scripts/platform-paths*.sh
       - scripts/release-*.sh
       - .github/workflows/matter-harness.yml
+  # Branches with a PR are checked by pull_request; push covers what lands.
   push:
+    branches:
+      - canary
+      - master
     paths:
       - platform/matter-adapter/**
       - packages/protocol/**
@@ -31,6 +35,12 @@ on:
       - scripts/release-*.sh
       - .github/workflows/matter-harness.yml
   workflow_dispatch:
+
+# A step ends after 1 s without messages rather than 3 s. The offline step
+# keeps its 90 s: matter.js needs the subscription interval plus two peer
+# response times to notice a silent Device.
+env:
+  MATTER_HARNESS_QUIET_MS: "1000"
 
 concurrency:
   group: matter-harness-${{ github.ref }}
