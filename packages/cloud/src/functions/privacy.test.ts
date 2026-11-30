@@ -66,7 +66,7 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
         'accessClientIds',
         'signature',
     ],
-    invites: [
+    invitations: [
         'controllerId',
         'identityEpoch',
         'invitationId',

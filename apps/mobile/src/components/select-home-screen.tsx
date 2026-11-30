@@ -16,6 +16,17 @@ export type PendingInvitation = {
     homeName: string
 }
 
+function InvitationNotices(props: { invitations: PendingInvitation[] }) {
+    return props.invitations.map((invitation) => (
+        <Text
+            className="font-medium text-foreground text-sm"
+            key={`${invitation.controllerId}/${invitation.invitationId}`}
+        >
+            You’re invited to {invitation.homeName}. Accept it at home.
+        </Text>
+    ))
+}
+
 export function SelectHomeScreen(props: { invitations?: PendingInvitation[] }) {
     const { homes, selectHome } = useHomeSession()
     const invitations = props.invitations ?? []
@@ -46,15 +57,7 @@ export function SelectHomeScreen(props: { invitations?: PendingInvitation[] }) {
                             dashboard while you are on the Home’s network. It
                             will appear here.
                         </Text>
-                        {invitations.map((invitation) => (
-                            <Text
-                                className="font-medium text-foreground text-sm"
-                                key={`${invitation.controllerId}/${invitation.invitationId}`}
-                            >
-                                You’re invited to {invitation.homeName}. Accept
-                                it at home.
-                            </Text>
-                        ))}
+                        <InvitationNotices invitations={invitations} />
                     </View>
                 ) : (
                     <ScrollView contentContainerClassName="gap-3">
@@ -79,6 +82,7 @@ export function SelectHomeScreen(props: { invitations?: PendingInvitation[] }) {
                                 />
                             </Pressable>
                         ))}
+                        <InvitationNotices invitations={invitations} />
                     </ScrollView>
                 )}
             </StyledSafeAreaView>

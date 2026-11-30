@@ -41,7 +41,7 @@ export async function publishInvitation(
     )
 
     const current = await ctx.db
-        .query('invites')
+        .query('invitations')
         .withIndex('by_invitation', (q) =>
             q
                 .eq('controllerId', projection.controllerId)
@@ -54,7 +54,7 @@ export async function publishInvitation(
     if (current) {
         await ctx.db.replace(current._id, row)
     } else {
-        await ctx.db.insert('invites', row)
+        await ctx.db.insert('invitations', row)
     }
     return 'stored'
 }
@@ -75,7 +75,7 @@ export async function pendingInvitationsFor(
     email: string
 ): Promise<PendingInvitation[]> {
     const rows = await ctx.db
-        .query('invites')
+        .query('invitations')
         .withIndex('by_email_and_state', (q) =>
             q.eq('email', email).eq('state', 'pending')
         )

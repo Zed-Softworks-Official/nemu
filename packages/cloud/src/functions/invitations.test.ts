@@ -140,7 +140,7 @@ describe('Signed Invitation projections', () => {
         const invitee = t.withIdentity(
             account('user-guest', ' Guest@Example.com ')
         )
-        expect(await invitee.query(api.invites.listMine, {})).toEqual([
+        expect(await invitee.query(api.invitations.listMine, {})).toEqual([
             {
                 controllerId: CONTROLLER_ID,
                 invitationId: 'invitation-1',
@@ -150,7 +150,7 @@ describe('Signed Invitation projections', () => {
         const stranger = t.withIdentity(
             account('user-stranger', 'stranger@example.com')
         )
-        expect(await stranger.query(api.invites.listMine, {})).toEqual([])
+        expect(await stranger.query(api.invitations.listMine, {})).toEqual([])
     })
 
     test('a revoked or accepted Invitation is no longer listed', async () => {
@@ -172,7 +172,7 @@ describe('Signed Invitation projections', () => {
             sequence: 3,
         })
 
-        expect(await invitee.query(api.invites.listMine, {})).toEqual([])
+        expect(await invitee.query(api.invitations.listMine, {})).toEqual([])
     })
 
     test('a forged, stale or foreign Invitation is refused', async () => {
@@ -199,7 +199,7 @@ describe('Signed Invitation projections', () => {
             await post(t, '/invitations/publish', { signed: tampered })
         ).toEqual({ status: 403, body: { error: 'bad_signature' } })
 
-        const rows = await t.run((ctx) => ctx.db.query('invites').collect())
+        const rows = await t.run((ctx) => ctx.db.query('invitations').collect())
         expect(rows.map((row) => [row.email, row.state, row.sequence])).toEqual(
             [['guest@example.com', 'pending', 5]]
         )
@@ -229,7 +229,9 @@ describe('Signed Invitation projections', () => {
         await seedController(t)
         await publishInvitation(t)
 
-        const [row] = await t.run((ctx) => ctx.db.query('invites').collect())
+        const [row] = await t.run((ctx) =>
+            ctx.db.query('invitations').collect()
+        )
         const { _id, _creationTime, ...fields } = row ?? {}
         expect(Object.keys(fields).sort()).toEqual([
             'controllerId',
@@ -282,6 +284,7 @@ describe("An Account's Homes", () => {
 describe('No Membership authority in Convex', () => {
     test('no table holds a role, and there is no pairings table', () => {
         expect(Object.keys(schema.tables)).not.toContain('pairings')
+        expect(Object.keys(schema.tables)).not.toContain('invites')
         for (const [name, table] of Object.entries(schema.tables)) {
             const fields = Object.keys(
                 (table.validator as unknown as { fields?: object }).fields ?? {}
@@ -292,8 +295,8 @@ describe('No Membership authority in Convex', () => {
 
     test('no module lets an Account create a Membership or an Invitation', async () => {
         expect(Object.keys(modules)).not.toContain('./pairings.ts')
-        const invites = await import('./invites')
-        expect(Object.keys(invites).sort()).toEqual([
+        const invitations = await import('./invitations')
+        expect(Object.keys(invitations).sort()).toEqual([
             'listMine',
             'publishInternal',
         ])

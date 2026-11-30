@@ -25,15 +25,23 @@ node scripts/generate-controller-jwt.mjs
 ## LAN certificates (NEM-122)
 
 The Controller makes its LAN TLS key and sends a CSR to
-`/controllers/tls/csr`; Convex orders the certificate on DNS-01 and stores
-only the chain. Deployments that ran a release from before NEM-122 still hold
-keys Convex made. After deploying, run this once:
+`/controllers/tls/csr`. Convex orders the certificate on DNS-01 and stores
+only the chain. Once the Controller reports it has installed a certificate
+for its own key, Convex revokes the old one whose key it made.
+
+## Migrations after deploying the NEM-140 trust model
+
+Deployments that ran a release from before NEM-122 and NEM-135 still hold
+data the new model drops. After deploying, run each of these once; each
+works in batches and reschedules itself until it is done:
 
 ```bash
-npx convex run controllers:retireLegacyTlsKeys
+npx convex run migrations:retireLegacyTlsKeys
+npx convex run migrations:deleteRetiredTables
 ```
 
-It deletes every such key and keeps each certificate until the Controller
-reports it has installed one for its own key; Convex then revokes the old
-certificate. `controllers.tlsKeyPem` leaves the schema once this has run in
-every deployment.
+- `retireLegacyTlsKeys` deletes every LAN TLS key Convex made and keeps each
+  certificate for revocation. `controllers.tlsKeyPem` leaves the schema once
+  this has run in every deployment (NEM-148).
+- `deleteRetiredTables` deletes the rows left in the dropped `pairings` and
+  `invites` tables.
