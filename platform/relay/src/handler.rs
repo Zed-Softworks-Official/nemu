@@ -39,6 +39,7 @@ use nemu_home::relay_crypto::envelope::{
     SealedResponse, TOMBSTONED_ACCESS_CLIENT, UNKNOWN_ACCESS_CLIENT, open_request, reply_keys,
     seal_response,
 };
+use nemu_protocol::relay_error;
 
 /// Handles one sealed request. Returns the sealed reply to post to the
 /// mailbox, or `None` when the request is dropped.
@@ -170,7 +171,7 @@ async fn run(
     .await?;
     match claim {
         Claim::Mismatch => Ok(dispatch::error_message(
-            "request_id_reused",
+            relay_error::REQUEST_ID_REUSED,
             "This request ID was already used for a different request.",
         )),
         Claim::Retry(Some(stored)) => {
@@ -182,7 +183,7 @@ async fn run(
             Ok(dispatch::dispatch(state, &caller.auth, request, &ledger_id, action).await)
         }
         Claim::Retry(None) => Ok(dispatch::error_message(
-            "outcome_unknown",
+            relay_error::OUTCOME_UNKNOWN,
             "This request did not finish, and it is not run twice. Check the Home, then try again.",
         )),
         Claim::New => {
@@ -215,12 +216,12 @@ fn rejection_reply(
         | RelayRejection::BadSignature
         | RelayRejection::DecryptFailed => return None,
         RelayRejection::RetiredEpoch => (
-            "retired_epoch",
+            relay_error::RETIRED_EPOCH,
             "This Home's Controller changed. Try again.",
             Some(json!({ "identityEpoch": identity_epoch })),
         ),
         RelayRejection::Expired => (
-            "request_expired",
+            relay_error::REQUEST_EXPIRED,
             "This request arrived too late, so nothing changed. Check that this device's clock is right, then try again.",
             None,
         ),
@@ -228,9 +229,9 @@ fn rejection_reply(
         RelayRejection::TombstonedAccessClient => (TOMBSTONED_ACCESS_CLIENT, pair_again, None),
         RelayRejection::Replayed | RelayRejection::OutsideWindow => (
             if rejection == RelayRejection::Replayed {
-                "replayed"
+                relay_error::REPLAYED
             } else {
-                "outside_window"
+                relay_error::OUTSIDE_WINDOW
             },
             "This request was already used. Try again.",
             Some(json!({ "highestCounter": highest_counter })),
@@ -245,7 +246,7 @@ fn rejection_reply(
 
 fn internal_error() -> JsonValue {
     dispatch::error_message(
-        "internal_error",
+        relay_error::INTERNAL_ERROR,
         "The Controller could not handle this request.",
     )
 }

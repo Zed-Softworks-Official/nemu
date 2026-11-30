@@ -19,7 +19,7 @@ use nemu_home::pairing::approvals::{
 };
 use nemu_home::relay_crypto::envelope::{RequestHeader, RequestKeys};
 use nemu_home::setup::{self, load_rooms};
-use nemu_protocol::DecisionBody;
+use nemu_protocol::{DecisionBody, relay_error};
 
 use crate::state::RelayState;
 
@@ -253,21 +253,21 @@ pub(crate) fn parse_action(plaintext: &[u8]) -> Result<RelayAction, ActionReject
 pub(crate) fn rejection_reply(rejection: &ActionRejection) -> JsonValue {
     match rejection {
         ActionRejection::UnsupportedAction { action } => error_message(
-            "unsupported_action",
+            relay_error::UNSUPPORTED_ACTION,
             &format!("This Controller does not support {action:?}. Update the Controller."),
         ),
         ActionRejection::LanOnly { action } => error_message(
-            "unsupported_action",
+            relay_error::UNSUPPORTED_ACTION,
             &format!(
                 "{action:?} is not available over Relay. It needs this phone on the Home network."
             ),
         ),
         ActionRejection::ProtocolMismatch { detail } => error_message(
-            "protocol_mismatch",
+            relay_error::PROTOCOL_MISMATCH,
             &format!("This Controller cannot read the request: {detail}"),
         ),
         ActionRejection::Unreadable => error_message(
-            "protocol_mismatch",
+            relay_error::PROTOCOL_MISMATCH,
             "This Controller cannot read the request.",
         ),
     }
@@ -362,7 +362,7 @@ pub(crate) async fn dispatch(
                 Err(error) => {
                     tracing::warn!(%error, "capability watch registration failed");
                     error_message(
-                        "watch_unavailable",
+                        relay_error::WATCH_UNAVAILABLE,
                         "Live updates are unavailable right now.",
                     )
                 }
@@ -377,7 +377,9 @@ pub(crate) async fn dispatch(
                         body["requestId"] = json!(request_id);
                         body
                     }
-                    Err(_) => error_message("history_unavailable", "History query failed"),
+                    Err(_) => {
+                        error_message(relay_error::HISTORY_UNAVAILABLE, "History query failed")
+                    }
                 },
                 Err(error) => error_message(error.code(), error.message()),
             }
