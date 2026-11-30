@@ -120,7 +120,7 @@ impl Outbox for InvitationOutbox {
                 invitation_id: pending.invitation_id.to_string(),
                 email: pending.email.trim().to_lowercase(),
                 state: InvitationState::parse(&pending.state)?,
-                sequence: u64::try_from(pending.sequence).unwrap_or(0),
+                sequence: u64::try_from(pending.sequence).ok()?,
             },
             &state.identity.keypair.signing_key,
         )

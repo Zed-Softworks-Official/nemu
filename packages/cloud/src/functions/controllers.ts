@@ -214,6 +214,9 @@ export const saveIssuedCertificate = internalMutation({
     handler: async (ctx, args) => {
         const controller = await controllerFor(ctx, args.controllerId)
         if (!controller) throw new Error('Controller not found')
+        const newerCsr =
+            controller.tlsCsrPem !== undefined &&
+            controller.tlsCsrPem !== args.csrPem
         const legacy =
             controller.tlsKeyPem !== undefined
                 ? controller.tlsCertPem
@@ -223,14 +226,19 @@ export const saveIssuedCertificate = internalMutation({
             tlsExpiresAt: args.expiresAt,
             lanHostname: args.lanHostname,
             // A newer CSR that arrived during the order still waits.
-            tlsCsrPem:
-                controller.tlsCsrPem === args.csrPem
-                    ? undefined
-                    : controller.tlsCsrPem,
+            tlsCsrPem: newerCsr ? controller.tlsCsrPem : undefined,
             tlsOrderStartedAt: undefined,
             tlsKeyPem: undefined,
             legacyTlsCertPem: legacy,
         })
+        if (newerCsr) {
+            // Its own order was refused while this one ran; start it now.
+            await ctx.scheduler.runAfter(
+                0,
+                internal.acmeActions.issueForController,
+                { controllerId: args.controllerId }
+            )
+        }
         return null
     },
 })
@@ -360,16 +368,19 @@ export const getTlsStatus = internalQuery({
     },
 })
 
-export const listNeedingRenewal = internalQuery({
-    args: { now: v.number(), withinMs: v.number() },
+/**
+ * Controllers with a LAN address, for the daily `renewExpiring` round:
+ * `issueForController` refreshes each one's LAN DNS record, and orders only
+ * for a CSR the Controller sent that is still waiting.
+ */
+export const listWithLanAddress = internalQuery({
+    args: {},
     returns: v.array(v.string()),
-    handler: async (ctx, _args) => {
+    handler: async (ctx) => {
         const controllers = await ctx.db.query('controllers').take(200)
         const ids: string[] = []
         for (const controller of controllers) {
             if (!controller.lanIp) continue
-            // issueForController refreshes the LAN DNS record, and orders
-            // only for a CSR the Controller sent that is still waiting.
             ids.push(controller.controllerId)
         }
         return ids

@@ -136,10 +136,7 @@ export async function checkNonce(
     controllerId: string,
     nonce: string
 ): Promise<number> {
-    const bytes = b64urlDecode(nonce)
-    if (bytes === null || bytes.length !== CONTROLLER_NONCE_LENGTH) {
-        throw controllerAuthError('bad_challenge')
-    }
+    const bytes = nonceBytes(nonce)
     const head = bytes.subarray(0, NONCE_TIME_BYTES + NONCE_RANDOM_BYTES)
     const expected = await nonceMac(controllerId, head)
     const mac = bytes.subarray(head.length)

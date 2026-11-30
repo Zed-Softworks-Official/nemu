@@ -231,6 +231,8 @@ describe('Reading the certificate', () => {
         })
 
         expect((await controller(t))?.tlsCsrPem).toBe('renewal-csr')
+        // And it is ordered straight away, not at the next daily round.
+        expect(await scheduled(t)).toContain('acmeActions:issueForController')
     })
 
     test('no response ever carries a private key', async () => {
