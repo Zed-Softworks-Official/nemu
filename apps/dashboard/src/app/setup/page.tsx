@@ -455,8 +455,8 @@ export default function SetupPage() {
                     Pair this dashboard with your Nemu controller while you are
                     on your Home network. Signing in is all it takes: a new
                     controller becomes your Home, an invitation is accepted, and
-                    a Home you already belong to asks another of your devices to
-                    approve this one.
+                    an Owner pairs right away. A Member's new browser waits for
+                    approval from another of their devices or an Owner.
                 </p>
             </div>
 
