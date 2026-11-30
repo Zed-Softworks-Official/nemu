@@ -330,13 +330,13 @@ describe('Web Access Client key store (dashboard)', () => {
         await assert.rejects(
             store.save({
                 keys: await store.generate(),
-                enrollment: enrollment(LAKE),
+                enrollment: enrollment('lake'),
             }),
             (err: unknown) =>
                 err instanceof ApiError &&
                 err.code === UNSUPPORTED_BROWSER_ERROR_CODE
         )
-        assert.equal(database.values.has(LAKE), false)
+        assert.equal(database.values.has('lake'), false)
     })
 
     it('loads a record with key bytes from the old fallback as not paired, and clears it', async () => {
