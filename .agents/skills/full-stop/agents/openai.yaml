@@ -1,0 +1,4 @@
+interface:
+  display_name: "Full Stop"
+  short_description: "Take a Linear spec or ticket to a PR to canary, ready for me to merge"
+  default_prompt: "Use $full-stop to make a PR to canary ready for me to merge."
