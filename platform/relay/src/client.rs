@@ -5,6 +5,7 @@
 //! request, from its checks to its reply, is [`crate::handler`]'s.
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::sync::Arc;
 use std::time::Duration;
 
 use convex::{AuthenticationToken, ConvexClient, FunctionResult, Value};
@@ -52,6 +53,7 @@ async fn run_relay_loop(state: RelayState) {
     let cloud_url = convex_cloud_url(&site_url, link.cloud_url_override.as_deref());
 
     info!(%cloud_url, "relay client started");
+    spawn_registration_recorder(state.clone(), convex.clone());
     spawn_capability_pushes(state.clone(), site_url.clone());
     {
         use crate::outbox_sink::HttpSink;
@@ -79,6 +81,21 @@ async fn run_relay_loop(state: RelayState) {
         }
         tokio::time::sleep(Duration::from_millis(IDLE_BACKOFF_MS)).await;
     }
+}
+
+/// Retries recording the registration until the Home holds it, since a
+/// healthy relay never re-registers and the gate stays closed until then.
+fn spawn_registration_recorder(state: RelayState, convex: Arc<ControllerSessions>) {
+    tokio::spawn(async move {
+        loop {
+            match convex.record_accepted(&state.home.db).await {
+                Ok(true) => return,
+                Ok(false) => {}
+                Err(error) => warn!(%error, "recording the Convex registration failed"),
+            }
+            tokio::time::sleep(Duration::from_millis(IDLE_BACKOFF_MS)).await;
+        }
+    });
 }
 
 /// Seals every capability change and commissioning step for each live watch
@@ -111,7 +128,7 @@ async fn reregister(state: &RelayState, convex: &ControllerSessions) {
 
 async fn run_subscription_relay(
     state: &RelayState,
-    convex: &std::sync::Arc<ControllerSessions>,
+    convex: &Arc<ControllerSessions>,
     cloud_url: &str,
 ) -> Result<(), String> {
     let mut client = ConvexClient::new(cloud_url)

@@ -12,6 +12,7 @@
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
@@ -180,6 +181,8 @@ pub struct ControllerSessions {
     identity: Arc<ControllerIdentity>,
     lan_ip: Option<String>,
     current: Mutex<Option<ControllerSession>>,
+    /// Convex has accepted a registration from this process.
+    accepted: AtomicBool,
 }
 
 fn now_ms() -> i64 {
@@ -203,6 +206,7 @@ impl ControllerSessions {
             identity,
             lan_ip,
             current: Mutex::new(None),
+            accepted: AtomicBool::new(false),
         }
     }
 
@@ -223,6 +227,16 @@ impl ControllerSessions {
     /// window of a Home with no Members (ADR-0041).
     pub async fn register(&self, db: &DbPool) -> Result<(), String> {
         self.register_with_convex().await?;
+        self.record_accepted(db).await.map(|_| ())
+    }
+
+    /// Records in the Home a registration Convex has accepted, so a
+    /// recording that failed can be retried without registering again.
+    /// `false` while Convex has accepted none.
+    pub async fn record_accepted(&self, db: &DbPool) -> Result<bool, String> {
+        if !self.accepted.load(Ordering::Acquire) {
+            return Ok(false);
+        }
         if let Some(expires_at) = nemu_home::pairing::claim::record_registration(
             db,
             &self.identity.controller_id,
@@ -235,7 +249,7 @@ impl ControllerSessions {
                 "Claim window open: the first Account to pair on the LAN becomes the Owner"
             );
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Signs a fresh nonce with the identity key, registers with Convex,
@@ -269,6 +283,7 @@ impl ControllerSessions {
             .await?;
         info!(controller_id = %identity.controller_id, "registered controller with Convex");
         *self.current.lock().await = Some(session);
+        self.accepted.store(true, Ordering::Release);
         Ok(())
     }
 
@@ -347,7 +362,7 @@ mod tests {
     use nemu_home::crypto::{ControllerEncryptionKey, ControllerKeypair, derive_controller_id};
     use nemu_home::identity::is_registered;
     use nemu_home::pairing::claim;
-    use nemu_home::test_support::{HOME_TABLES, clear_memberships, test_pool};
+    use nemu_home::test_support::{HOME_TABLES, clear_memberships, test_pool, unreachable_pool};
 
     /// Convex's side of the challenge, as `controllers.ts` does it: single-use
     /// nonces bound to a Controller ID, an ID that must derive from the
@@ -585,6 +600,44 @@ mod tests {
                 .await
                 .unwrap()
         );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn a_registration_convex_accepted_but_core_failed_to_record_is_recorded_on_retry() {
+        let _home = HOME_TABLES.lock().await;
+        let pool = test_pool();
+        clear_memberships(&pool).await;
+        let unreachable = unreachable_pool();
+        let fake = FakeConvex::with_ttl(60 * 60 * 1000);
+        let keypair = ControllerKeypair::generate();
+        let core = sessions(&fake, keypair.clone());
+        assert!(core.register(&unreachable).await.is_err());
+
+        assert!(core.record_accepted(&pool).await.unwrap());
+
+        assert!(is_registered(&pool, &id_of(&keypair)).await.unwrap());
+        assert!(
+            claim::is_claimable(&pool, chrono::Utc::now())
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            fake.state.lock().unwrap().issued,
+            1,
+            "recording needs no second registration"
+        );
+    }
+
+    #[tokio::test]
+    async fn nothing_is_recorded_before_convex_accepts_a_registration() {
+        let core = sessions(
+            &FakeConvex::with_ttl(60 * 60 * 1000),
+            ControllerKeypair::generate(),
+        );
+        let unreachable = unreachable_pool();
+
+        assert!(!core.record_accepted(&unreachable).await.unwrap());
     }
 
     #[test]

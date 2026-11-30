@@ -145,7 +145,7 @@ pub fn home(pool: DbPool, controller_id: &str) -> Home {
 
 /// The isolated test database, and the lock tests hold while they own its
 /// Membership and Access Client tables.
-pub use nemu_db::{HOME_TABLES, test_pool};
+pub use nemu_db::{HOME_TABLES, test_pool, unreachable_pool};
 
 async fn on_test_database(
     pool: &DbPool,
