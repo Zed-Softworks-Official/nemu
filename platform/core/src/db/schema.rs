@@ -134,6 +134,17 @@ diesel::table! {
 }
 
 diesel::table! {
+    claim_window (id) {
+        id -> Bool,
+        opened_at -> Timestamptz,
+        expires_at -> Timestamptz,
+        claimed_at -> Nullable<Timestamptz>,
+        #[max_length = 255]
+        claimed_email -> Nullable<Varchar>,
+    }
+}
+
+diesel::table! {
     command_outcomes (command_id) {
         #[max_length = 255]
         command_id -> Varchar,
@@ -467,6 +478,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     capability_observation_keys,
     capability_observations,
     capability_recording_bounds,
+    claim_window,
     command_outcomes,
     component_rooms,
     device_events,

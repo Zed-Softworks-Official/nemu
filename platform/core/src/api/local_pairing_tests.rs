@@ -206,7 +206,7 @@ pub(super) async fn send(
     Ok(body)
 }
 
-async fn try_pair_signed(
+pub(super) async fn try_pair_signed(
     home: &Home,
     seed: u8,
     token: &str,
@@ -556,8 +556,8 @@ async fn claims_and_existing_members_wait_for_their_own_authority() {
     let _home = crate::db::HOME_TABLES.lock().await;
     let home = Home::new().await;
 
-    // SEAM(NEM-165): with no Members, the First-Owner claim needs the Claim
-    // window, which doesn't exist yet, so it counts as closed.
+    // With no Members, the First-Owner claim needs the Claim window, which
+    // this Home never opened (claim_window_tests covers the claim itself).
     assert_eq!(
         try_pair_signed(&home, 77, &token("owner-1", "owner@example.com"))
             .await

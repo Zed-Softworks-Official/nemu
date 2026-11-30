@@ -74,6 +74,8 @@ export const identifyResponseSchema = z.object({
     name: z.string(),
     version: z.string().optional(),
     lanHostname: z.string().optional(),
+    /** Whether the Controller accepts a First-Owner claim now. Never who claimed it. */
+    claimable: z.boolean().optional(),
 })
 export type IdentifyResponse = z.infer<typeof identifyResponseSchema>
 

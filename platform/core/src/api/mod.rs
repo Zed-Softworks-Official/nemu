@@ -24,6 +24,8 @@ pub mod zigbee;
 #[cfg(test)]
 mod approval_tests;
 #[cfg(test)]
+mod claim_window_tests;
+#[cfg(test)]
 mod invitation_tests;
 #[cfg(test)]
 mod local_access_tests;

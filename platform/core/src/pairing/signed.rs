@@ -34,7 +34,8 @@ use crate::state::AppState;
 /// What a sealed pair request resolved to.
 #[derive(Debug)]
 pub enum PairOutcome {
-    /// An accepted Invitation: the Access Client is bound and has its grant.
+    /// A First-Owner claim or an accepted Invitation: the Access Client is
+    /// bound and has its grant.
     Paired(PairedAccessClient),
     /// An existing Member's new Access Client: it waits on the approval
     /// request on the LAN (`GET /api/pairing/approvals/{approvalId}`).
@@ -154,6 +155,16 @@ pub async fn pair(
 
     let account = verify_account(state, &request.session_token).await?;
     match resolve_pairing_authority(state, &account).await? {
+        PairingAuthority::FirstOwnerClaim(owner) => bind_access_client(
+            state,
+            &owner,
+            label,
+            request.signing_key,
+            request.encryption_key,
+            serde_json::json!("first_owner_claim"),
+        )
+        .await
+        .map(PairOutcome::Paired),
         PairingAuthority::InvitationAccepted(member) => bind_access_client(
             state,
             &member,
