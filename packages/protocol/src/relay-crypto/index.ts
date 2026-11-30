@@ -33,6 +33,7 @@ export {
     CONTROLLER_ID_LABEL,
     deriveControllerId,
     isControllerId,
+    lanHostnameFor,
 } from './controller-id.ts'
 export {
     accessClientAssociatedData,
