@@ -1,7 +1,7 @@
 import { ProjectionError } from '@nemu/protocol/relay-crypto'
-import { ConvexError } from 'convex/values'
 import type { QueryCtx } from '../functions/_generated/server'
 import { decodePublicKey } from './controllerChallenge'
+import { codedError } from './errors'
 
 // What the signed Membership routing projections (NEM-133) and the signed
 // Invitation projections (NEM-135) share: the Controller that may publish
@@ -15,13 +15,8 @@ export type ProjectionPublishErrorCode =
     | 'wrong_controller'
     | 'unknown_controller'
 
-/** Error codes only, so a refusal never echoes what it was sent. */
-export function projectionError(code: ProjectionPublishErrorCode): ConvexError<{
-    code: ProjectionPublishErrorCode
-}> {
-    const error = new ConvexError({ code })
-    error.message = code
-    return error
+export function projectionError(code: ProjectionPublishErrorCode) {
+    return codedError(code)
 }
 
 export async function controllerFor(ctx: QueryCtx, controllerId: string) {

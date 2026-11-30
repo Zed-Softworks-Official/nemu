@@ -1,9 +1,10 @@
 import { httpRouter } from 'convex/server'
-import { sessionControllerId } from '../lib/auth'
-import { errorCode } from '../lib/controllerChallenge'
+import { errorCode } from '../lib/errors'
+import { json, jsonError, readJson, withControllerSession } from '../lib/http'
+import type { PublishOutcome } from '../lib/projections'
 import { parseSealedToClient } from '../lib/relay'
 import { internal } from './_generated/api'
-import { httpAction } from './_generated/server'
+import { type ActionCtx, httpAction } from './_generated/server'
 import {
     challengeHttp,
     getTlsHttp,
@@ -50,78 +51,62 @@ http.route({
     handler: tlsCsrHttp,
 })
 
-function jsonError(status: number, error: string): Response {
-    return new Response(JSON.stringify({ error }), {
-        status,
-        headers: { 'Content-Type': 'application/json' },
-    })
-}
-
 /** Needs a Controller session; lists that Controller's sealed requests. */
-export const relayPendingHttp = httpAction(async (ctx) => {
-    const controllerId = await sessionControllerId(ctx)
-    if (!controllerId) return jsonError(401, 'unauthorized')
+export const relayPendingHttp = httpAction(
+    withControllerSession(async (ctx, _req, controllerId) => {
+        const exists = await ctx.runQuery(internal.relay.controllerExists, {
+            controllerId,
+        })
+        if (!exists) {
+            return jsonError(404, 'Controller not found')
+        }
 
-    const exists = await ctx.runQuery(internal.relay.controllerExists, {
-        controllerId,
-    })
-    if (!exists) {
-        return jsonError(404, 'Controller not found')
-    }
+        const messages = await ctx.runQuery(
+            internal.relay.pendingForController,
+            {
+                controllerId,
+            }
+        )
 
-    const messages = await ctx.runQuery(internal.relay.pendingForController, {
-        controllerId,
+        return json(200, { messages })
     })
-
-    return new Response(JSON.stringify({ messages }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-    })
-})
+)
 
 /**
  * Needs a Controller session. Body: `{ sealed }`, a response or push from
  * that Controller.
  */
-export const relayRespondHttp = httpAction(async (ctx, req) => {
-    const controllerId = await sessionControllerId(ctx)
-    if (!controllerId) return jsonError(401, 'unauthorized')
+export const relayRespondHttp = httpAction(
+    withControllerSession(async (ctx, req, controllerId) => {
+        const body = await readJson(req)
+        if (!body) return jsonError(400, 'Invalid JSON')
 
-    let body: { sealed?: unknown }
-    try {
-        body = await req.json()
-    } catch {
-        return jsonError(400, 'Invalid JSON')
-    }
-
-    // Privacy: a bad envelope gets a fixed message, never an echo of itself.
-    const sealed = parseSealedToClient(body.sealed)
-    if (!sealed) {
-        return jsonError(400, 'malformed')
-    }
-
-    try {
-        const id = await ctx.runMutation(internal.relay.respondInternal, {
-            controllerId,
-            sealed,
-        })
-        return new Response(JSON.stringify({ ok: true, id }), {
-            status: 200,
-            headers: { 'Content-Type': 'application/json' },
-        })
-    } catch (error) {
-        if (
-            error instanceof Error &&
-            error.message === 'Controller not found'
-        ) {
-            return jsonError(404, 'Controller not found')
+        // Privacy: a bad envelope gets a fixed message, never an echo of itself.
+        const sealed = parseSealedToClient(body.sealed)
+        if (!sealed) {
+            return jsonError(400, 'malformed')
         }
-        if (errorCode(error) === 'wrong_controller') {
-            return jsonError(403, 'wrong_controller')
+
+        try {
+            const id = await ctx.runMutation(internal.relay.respondInternal, {
+                controllerId,
+                sealed,
+            })
+            return json(200, { ok: true, id })
+        } catch (error) {
+            if (
+                error instanceof Error &&
+                error.message === 'Controller not found'
+            ) {
+                return jsonError(404, 'Controller not found')
+            }
+            if (errorCode(error) === 'wrong_controller') {
+                return jsonError(403, 'wrong_controller')
+            }
+            return jsonError(500, 'Failed to respond')
         }
-        return jsonError(500, 'Failed to respond')
-    }
-})
+    })
+)
 
 /**
  * A signed projection endpoint. Needs a Controller session. Body:
@@ -130,48 +115,40 @@ export const relayRespondHttp = httpAction(async (ctx, req) => {
  */
 function projectionPublishHttp(
     publish: (
-        ctx: Parameters<Parameters<typeof httpAction>[0]>[0],
+        ctx: ActionCtx,
         controllerId: string,
         signed: unknown
-    ) => Promise<'stored' | 'stale'>
+    ) => Promise<PublishOutcome>
 ) {
-    return httpAction(async (ctx, req) => {
-        const controllerId = await sessionControllerId(ctx)
-        if (!controllerId) return jsonError(401, 'unauthorized')
+    return httpAction(
+        withControllerSession(async (ctx, req, controllerId) => {
+            const body = await readJson(req)
+            if (!body) return jsonError(400, 'Invalid JSON')
 
-        let body: { signed?: unknown }
-        try {
-            body = await req.json()
-        } catch {
-            return jsonError(400, 'Invalid JSON')
-        }
-
-        try {
-            const outcome = await publish(
-                ctx,
-                controllerId,
-                body.signed ?? null
-            )
-            return new Response(JSON.stringify({ outcome }), {
-                status: 200,
-                headers: { 'Content-Type': 'application/json' },
-            })
-        } catch (error) {
-            // Privacy: codes only, never an echo of the projection.
-            const code = errorCode(error)
-            switch (code) {
-                case 'malformed':
-                    return jsonError(400, 'malformed')
-                case 'unknown_controller':
-                    return jsonError(404, 'Controller not found')
-                case 'bad_signature':
-                case 'wrong_controller':
-                    return jsonError(403, code)
-                default:
-                    return jsonError(500, 'Failed to publish')
+            try {
+                const outcome = await publish(
+                    ctx,
+                    controllerId,
+                    body.signed ?? null
+                )
+                return json(200, { outcome })
+            } catch (error) {
+                // Privacy: codes only, never an echo of the projection.
+                const code = errorCode(error)
+                switch (code) {
+                    case 'malformed':
+                        return jsonError(400, 'malformed')
+                    case 'unknown_controller':
+                        return jsonError(404, 'Controller not found')
+                    case 'bad_signature':
+                    case 'wrong_controller':
+                        return jsonError(403, code)
+                    default:
+                        return jsonError(500, 'Failed to publish')
+                }
             }
-        }
-    })
+        })
+    )
 }
 
 /** Signed Membership routing projections (NEM-133). */
