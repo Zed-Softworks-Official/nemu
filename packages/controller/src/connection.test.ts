@@ -5,6 +5,7 @@ import {
     ControllerConnection,
     type ControllerConnectors,
 } from './connection.ts'
+import { setRememberedControllerId } from './storage.ts'
 import {
     FakeController,
     fakeAccessClientKeyStore,
@@ -279,6 +280,73 @@ describe('ControllerConnection for a selected Home', () => {
         await starting
 
         assert.equal(home.connectedTransports().length, 0)
+    })
+})
+
+describe('ControllerConnection for the remembered Home', () => {
+    const globals = globalThis as { window?: unknown; localStorage?: unknown }
+    beforeEach(() => {
+        const items = new Map<string, string>()
+        globals.window = {}
+        globals.localStorage = {
+            getItem: (key: string) => items.get(key) ?? null,
+            setItem: (key: string, value: string) => items.set(key, value),
+            removeItem: (key: string) => items.delete(key),
+        }
+        setRememberedControllerId('home-a')
+    })
+    afterEach(() => {
+        delete globals.window
+        delete globals.localStorage
+    })
+
+    function awayFromHome(neighbourIdentifies: boolean) {
+        const remembered = new FakeController({
+            controllerId: 'home-a',
+            lanReachable: false,
+            acceptedAccessClients: ['client-a'],
+        })
+        const neighbour = new FakeController({
+            controllerId: 'home-b',
+            baseUrl: 'http://nemu.local:6368',
+        })
+        const keyStore = fakeAccessClientKeyStore({ 'home-a': 'client-a' })
+        const fake = fakeControllerConnectors(remembered, neighbour)
+        const connection = connect({
+            accessClientKeyStore: keyStore,
+            lanCandidates: [neighbour.baseUrl],
+            connectors: {
+                ...fake,
+                identify: neighbourIdentifies
+                    ? fake.identify
+                    : async () => {
+                          throw new ApiError('not_found', 'Not Found', 404)
+                      },
+            },
+        })
+        return { connection, neighbour, keyStore }
+    }
+
+    it('sends its keys to no Controller that does not say which Home it is', async () => {
+        const { connection, neighbour, keyStore } = awayFromHome(false)
+
+        await connection.start()
+        await connection.getDevices().catch(() => {})
+
+        assert.ok(neighbour.presentedAccessClientIds.length > 0)
+        assert.ok(!neighbour.presentedAccessClientIds.includes('client-a'))
+        assert.ok(await keyStore.load('home-a'), 'Home A keeps its keys')
+    })
+
+    it('keeps its keys for its own Home when another Home answers on this network', async () => {
+        const { connection, neighbour, keyStore } = awayFromHome(true)
+
+        await connection.start()
+        assert.equal(connection.getStatus().controllerId, 'home-b')
+        await connection.getDevices().catch(() => {})
+
+        assert.ok(!neighbour.presentedAccessClientIds.includes('client-a'))
+        assert.ok(await keyStore.load('home-a'), 'Home A keeps its keys')
     })
 })
 

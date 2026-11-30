@@ -800,7 +800,8 @@ export class ControllerConnection {
         // real call.
         try {
             const selected = this.selectedControllerId
-            let controllerId = this.activeControllerId()
+            // Keys go only to a Controller that said which Home it is.
+            let controllerId: string | null = null
             try {
                 const identity = await this.connectors.identify(probe.baseUrl)
                 if (run !== this.run) return false
@@ -814,9 +815,7 @@ export class ControllerConnection {
                     setRememberedControllerId(identity.controllerId)
                 }
             } catch {
-                // A selected Home must prove its identity before LAN use.
                 if (selected) return false
-                // identify may not exist yet on core
             }
             const keyStore = this.keyStore
             const record = controllerId
