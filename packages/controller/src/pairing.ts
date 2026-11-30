@@ -62,7 +62,11 @@ export type PairWithRecoveryKeyInput = {
     /** The offline Recovery Key (ADR-0012). It never goes over the wire. */
     recoveryKey: string
     clientLabel: string
-    getToken: GetPairingToken
+    /**
+     * A Clerk token from the `nemu-pairing` template. The Controller takes
+     * the Account from it, never from the client.
+     */
+    sessionToken: string
     /** Refuse to pair when the Controller is not this Home. */
     expectedControllerId?: string
     /** Where the new Access Client keys and Access grant are kept. */

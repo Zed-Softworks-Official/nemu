@@ -73,6 +73,7 @@ export type {
 } from './local-pairing.ts'
 export {
     PAIRING_CANCELLED_ERROR_CODE,
+    PAIRING_TOKEN_TEMPLATE,
     pairLocally,
 } from './local-pairing.ts'
 export type { LocalSessionOptions } from './local-session.ts'

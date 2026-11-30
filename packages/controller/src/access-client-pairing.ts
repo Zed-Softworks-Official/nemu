@@ -17,7 +17,7 @@ import {
 } from './access-client-keys.ts'
 import type { LocalPairingProgress } from './local-pairing.ts'
 import {
-    INVALID_GRANT_ERROR_CODE,
+    type LocalPairingProgress,
     SIGNED_OUT_ERROR_CODE,
     WRONG_HOME_ERROR_CODE,
 } from './pairing.ts'

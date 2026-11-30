@@ -113,8 +113,6 @@ export class FakeLanController {
     private firstRefusalSignature: string | null = null
 
     constructor(options: FakeLanControllerOptions = {}) {
-        this.controllerId =
-            options.controllerId ?? 'nemu_000000000000000000000000feedbeef'
         this.recoveryKey = options.recoveryKey ?? 'fake-recovery-key'
         this.pairOutcome = options.pairOutcome ?? 'paired'
         this.signingKey = ed25519PublicKey(this.signingSecret)
