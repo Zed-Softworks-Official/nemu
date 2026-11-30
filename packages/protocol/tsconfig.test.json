@@ -23,6 +23,7 @@
         "src/device.ts",
         "src/device-limits.ts",
         "src/device-limits.test.ts",
+        "src/device-type.test.ts",
         "src/events.ts",
         "src/relay.ts",
         "src/rooms.ts",

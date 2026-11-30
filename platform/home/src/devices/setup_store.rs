@@ -480,4 +480,61 @@ mod tests {
         })
         .await;
     }
+
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn the_device_type_migration_rewrites_stored_types_onto_the_list() {
+        on_test_database(|conn| {
+            use diesel::connection::SimpleConnection;
+
+            let device_with = |conn: &mut PgConnection, device_type: &str| {
+                let device = insert_device(conn, None);
+                diesel::update(devices::table.filter(devices::id.eq(device.id)))
+                    .set(devices::device_type.eq(device_type))
+                    .execute(conn)
+                    .unwrap();
+                device.id
+            };
+            let tombstone_with = |conn: &mut PgConnection, device_type: &str| {
+                let id = device_with(conn, device_type);
+                tombstone_and_delete_device(conn, id, Utc::now()).unwrap();
+                id
+            };
+            let devices_before = [
+                (device_with(conn, "Router"), "other"),
+                (device_with(conn, "enddevice"), "other"),
+                (device_with(conn, "unknown"), "other"),
+                (device_with(conn, "Light"), "light"),
+                (device_with(conn, "occupancy"), "occupancy"),
+            ];
+            let tombstones_before = [
+                (tombstone_with(conn, "Coordinator"), "other"),
+                (tombstone_with(conn, "EndDevice"), "other"),
+                (tombstone_with(conn, "strip"), "strip"),
+            ];
+
+            conn.batch_execute(include_str!(
+                "../../../db/migrations/2026-11-30-000002-0000_device_type_list/up.sql"
+            ))
+            .unwrap();
+
+            for (id, expected) in devices_before {
+                let stored = devices::table
+                    .filter(devices::id.eq(id))
+                    .select(devices::device_type)
+                    .get_result::<String>(conn)
+                    .unwrap();
+                assert_eq!(stored, expected);
+            }
+            for (id, expected) in tombstones_before {
+                let stored = device_tombstones::table
+                    .filter(device_tombstones::device_id.eq(id))
+                    .select(device_tombstones::device_type)
+                    .get_result::<String>(conn)
+                    .unwrap();
+                assert_eq!(stored, expected);
+            }
+        })
+        .await;
+    }
 }

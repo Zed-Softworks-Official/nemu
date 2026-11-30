@@ -116,7 +116,7 @@ pub struct DeviceResource {
     pub(crate) id: String,
     pub name: String,
     #[serde(rename = "type")]
-    pub(crate) device_type: String,
+    pub(crate) device_type: crate::devices::DeviceType,
     pub(crate) protocol: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) model: Option<String>,
@@ -144,7 +144,7 @@ impl DeviceResource {
         Self {
             id: device.id.to_string(),
             name: device.friendly_name.clone(),
-            device_type: device.device_type.clone(),
+            device_type: crate::devices::DeviceType::parse(&device.device_type),
             protocol: device.protocol.clone(),
             model: device.model.clone(),
             room_id: device.room_id.map(|id| id.to_string()),
@@ -208,6 +208,40 @@ mod tests {
         assert_eq!(json["state"]["availability"]["status"], "available");
         assert_eq!(json["state"]["value"]["constraintRevisionId"], "limits");
         assert!(json["state"].get("observedAt").is_none());
+    }
+
+    fn stored_device(device_type: &str) -> crate::db::models::Device {
+        crate::db::models::Device {
+            id: Uuid::nil(),
+            external_id: "0x1".into(),
+            protocol: "zigbee".into(),
+            friendly_name: "Hall sensor".into(),
+            device_type: device_type.into(),
+            model: None,
+            room_id: None,
+            enabled: true,
+            last_seen: None,
+            created_at: None,
+            updated_at: None,
+        }
+    }
+
+    fn wire_type(device_type: &str) -> serde_json::Value {
+        let resource = super::DeviceResource::from_device(&stored_device(device_type), true, None);
+        serde_json::to_value(resource).expect("device serializes")["type"].clone()
+    }
+
+    #[test]
+    fn a_stored_device_type_core_does_not_recognise_reads_as_other() {
+        assert_eq!(wire_type("Router"), "other");
+        assert_eq!(wire_type("enddevice"), "other");
+        assert_eq!(wire_type("thermometer"), "other");
+    }
+
+    #[test]
+    fn a_stored_device_type_from_the_list_reads_as_itself() {
+        assert_eq!(wire_type("occupancy"), "occupancy");
+        assert_eq!(wire_type("strip"), "strip");
     }
 }
 
