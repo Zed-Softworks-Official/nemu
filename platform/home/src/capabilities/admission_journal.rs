@@ -970,10 +970,6 @@ pub fn current_health() -> HistoryHealth {
         .health(queue)
 }
 
-pub(crate) fn journal_path() -> PathBuf {
-    crate::config::history_journal_path().to_path_buf()
-}
-
 pub(crate) fn upsert_history_gap(
     conn: &mut diesel::PgConnection,
     gap: &FinalizedGap,

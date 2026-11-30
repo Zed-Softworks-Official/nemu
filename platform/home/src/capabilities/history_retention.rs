@@ -837,21 +837,23 @@ pub(super) fn apply_planned_drops(
 
 pub(super) async fn sweep_budget(
     pool: &crate::state::DbPool,
+    data_dir: std::sync::Arc<super::history_budget::PostgresDataDir>,
     now: DateTime<Utc>,
     already_running: bool,
 ) -> Result<bool, String> {
     let conn = pool.get().await.map_err(|error| error.to_string())?;
-    conn.interact(move |conn| apply_budget_sweep(conn, now, already_running))
+    conn.interact(move |conn| apply_budget_sweep(conn, &data_dir, now, already_running))
         .await
         .map_err(|error| error.to_string())?
 }
 
 fn apply_budget_sweep(
     conn: &mut PgConnection,
+    data_dir: &super::history_budget::PostgresDataDir,
     now: DateTime<Utc>,
     already_running: bool,
 ) -> Result<bool, String> {
-    let Some(snapshot) = load_sweep_snapshot(conn, now, already_running)? else {
+    let Some(snapshot) = load_sweep_snapshot(conn, data_dir, now, already_running)? else {
         return Ok(false);
     };
     let drops = apply_planned_drops(&snapshot, |range| {
@@ -941,12 +943,13 @@ fn delete_history_range(
 
 fn load_sweep_snapshot(
     conn: &mut PgConnection,
+    data_dir: &super::history_budget::PostgresDataDir,
     now: DateTime<Utc>,
     already_running: bool,
 ) -> Result<Option<SweepSnapshot>, String> {
     let usage_bytes = history_usage_bytes(conn)?;
     let filesystem_total =
-        super::history_budget::read_filesystem_stats(&super::history_budget::filesystem_path(None))
+        super::history_budget::read_filesystem_stats(&data_dir.filesystem_path())
             .ok()
             .map(|stats| stats.total_bytes);
     let Some(budget_bytes) = configured_budget_bytes(conn, filesystem_total)? else {
