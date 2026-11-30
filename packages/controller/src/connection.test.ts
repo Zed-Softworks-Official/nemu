@@ -226,25 +226,6 @@ describe('ControllerConnection for a selected Home', () => {
         assert.equal(connection.getStatus().mode, 'relay')
     })
 
-    it('returns to Relay when a LAN upgrade fails its check', async () => {
-        const home = new FakeController({
-            controllerId: 'home-a',
-            lanReachable: false,
-            acceptedAccessClients: ['client-a'],
-        })
-        const connection = lanSession(home, 5)
-        await connection.start()
-        assert.equal(connection.getStatus().mode, 'relay')
-
-        // Discovery answers, but the Device check fails.
-        home.lanReachable = true
-        home.devicesAvailable = false
-        await new Promise((resolve) => setTimeout(resolve, 30))
-        home.lanReachable = false
-
-        assert.notEqual(connection.getStatus().mode, 'lan')
-    })
-
     it('stays offline on the LAN once it must pair again', async () => {
         const home = new FakeController({
             controllerId: 'home-a',
@@ -458,6 +439,111 @@ describe('Stopping a ControllerConnection', () => {
         mock.timers.tick(reprobeIntervalMs * 3)
         await settle()
         assert.equal(steps.discoveries, stopped)
+    })
+})
+
+describe('A LAN upgrade the Controller refuses', () => {
+    const reprobeIntervalMs = 1_000
+
+    beforeEach(() => mock.timers.enable({ apis: ['setInterval'] }))
+    afterEach(() => mock.timers.reset())
+
+    async function settle(): Promise<void> {
+        for (let i = 0; i < 20; i++) {
+            await new Promise((resolve) => setImmediate(resolve))
+        }
+    }
+
+    async function tick(times = 1): Promise<void> {
+        for (let i = 0; i < times; i++) {
+            mock.timers.tick(reprobeIntervalMs)
+            await settle()
+        }
+    }
+
+    const refusals = {
+        "refuses this client's Local session": (home: FakeController) => {
+            home.lanSessionRefused = true
+        },
+        'fails its Device check': (home: FakeController) => {
+            home.devicesAvailable = false
+        },
+    }
+
+    async function overRelay(refuse: (home: FakeController) => void) {
+        const home = new FakeController({
+            controllerId: 'home-a',
+            lanReachable: false,
+            acceptedAccessClients: ['client-a'],
+        })
+        const fake = fakeControllerConnectors(home)
+        const attempts = { lan: 0 }
+        const connection = connect({
+            controllerId: home.controllerId,
+            accessClientKeyStore: fakeAccessClientKeyStore({
+                [home.controllerId]: 'client-a',
+            }),
+            lanCandidates: [home.baseUrl],
+            connectors: {
+                ...fake,
+                createLanTransport: (options) => {
+                    attempts.lan++
+                    return fake.createLanTransport(options)
+                },
+            },
+            reprobeIntervalMs,
+        })
+        await connection.start()
+        assert.equal(connection.getStatus().mode, 'relay')
+        const modes: string[] = []
+        connection.subscribeStatus((status) => modes.push(status.mode))
+        home.lanReachable = true
+        refuse(home)
+        return { home, connection, attempts, modes }
+    }
+
+    for (const [refusal, refuse] of Object.entries(refusals)) {
+        it(`keeps the Relay transport when the Controller ${refusal}`, async () => {
+            const { home, connection } = await overRelay(refuse)
+            const [relay] = home.connectedTransports()
+
+            await tick()
+
+            assert.equal(connection.getStatus().mode, 'relay')
+            assert.deepEqual(home.connectedTransports(), [relay])
+        })
+
+        it(`never reports LAN when the Controller ${refusal}`, async () => {
+            const { connection, modes } = await overRelay(refuse)
+
+            await tick(3)
+
+            assert.equal(modes.includes('lan'), false)
+            assert.equal(connection.getStatus().mode, 'relay')
+        })
+    }
+
+    it('backs off after repeated LAN refusals', async () => {
+        const { attempts } = await overRelay(
+            refusals["refuses this client's Local session"]
+        )
+
+        await tick(10)
+
+        assert.ok(attempts.lan >= 2, `${attempts.lan} LAN attempts`)
+        assert.ok(attempts.lan <= 4, `${attempts.lan} LAN attempts`)
+    })
+
+    it('upgrades to LAN once the Controller accepts again', async () => {
+        const { home, connection } = await overRelay(
+            refusals["refuses this client's Local session"]
+        )
+        await tick(10)
+
+        home.lanSessionRefused = false
+        await tick(40)
+
+        assert.equal(connection.getStatus().mode, 'lan')
     })
 })
 
