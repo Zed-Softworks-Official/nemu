@@ -682,6 +682,18 @@ describe('A LAN upgrade the Controller refuses', () => {
         assert.equal(steps.lanTransports, 3)
     })
 
+    it('upgrades on the next tick after arriving home', async () => {
+        const home = relayHome()
+        const { connection } = slowSession(home)
+        await connection.start()
+        await tick(10)
+
+        home.lanReachable = true
+        await tick()
+
+        assert.equal(connection.getStatus().mode, 'lan')
+    })
+
     it('upgrades to LAN once the Controller accepts again', async () => {
         const { home, connection } = await overRelay(
             refusals["refuses this client's Local session"]

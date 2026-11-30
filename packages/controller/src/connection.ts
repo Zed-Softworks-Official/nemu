@@ -1045,7 +1045,7 @@ export class ControllerConnection {
         const probe = await this.discover()
         const ok = probe !== null && (await this.attachLan(probe, signal))
         if (signal.aborted) return
-        if (onRelay && !ok) this.lanBackoff.refused()
+        if (onRelay && probe !== null && !ok) this.lanBackoff.refused()
         // LAN is the only path this loop upgrades to, but an offline client
         // must also notice when Relay comes back.
         if (!ok && this.status.mode === 'offline') {
