@@ -183,7 +183,12 @@ pub fn install(
     let next_pin = decode_next_pin(&manifest)?;
     let space = env.space.report().map_err(InstallError::Unavailable)?;
     let snapshot_bytes = snapshot_size(controller_dir);
-    if space.free_bytes < snapshot_bytes.saturating_add(UPDATE_HEADROOM_BYTES) {
+    // The kept snapshot from the previous install is removed before the new
+    // one is written, so its space counts as free here.
+    let available = space
+        .free_bytes
+        .saturating_add(tree_size(&controller_dir.join(SNAPSHOT_DIR)));
+    if available < snapshot_bytes.saturating_add(UPDATE_HEADROOM_BYTES) {
         return Err(InstallError::InsufficientSpace);
     }
 
@@ -1429,6 +1434,34 @@ devices:
         ));
 
         run_install(home.path(), &world, &host).expect("snapshot fits");
+        assert_eq!(
+            read_stored(home.path()).platform_version.as_deref(),
+            Some("0.4.10")
+        );
+    }
+
+    #[test]
+    fn the_kept_rollback_snapshot_counts_as_room_for_the_next_one() {
+        // The previous install's snapshot is removed before the new one is
+        // written, so its space is available to the new snapshot.
+        let home = TempHome::new();
+        seed_home(home.path());
+        seed_postgres(home.path(), 3 * GIB);
+        let kept = home.path().join(SNAPSHOT_DIR).join("postgres");
+        fs::create_dir_all(&kept).unwrap();
+        fs::File::create(kept.join("base"))
+            .unwrap()
+            .set_len(3 * GIB)
+            .unwrap();
+        let world = World::new(home.path());
+        world.free.store(2 * GIB, Ordering::SeqCst);
+        *world.services.lock().unwrap() = running_like_release(3);
+        let host = host_for(signed_with(
+            &release_manifest(pinned_services(9), false),
+            &release_signing_key(),
+        ));
+
+        run_install(home.path(), &world, &host).expect("old snapshot makes room");
         assert_eq!(
             read_stored(home.path()).platform_version.as_deref(),
             Some("0.4.10")
