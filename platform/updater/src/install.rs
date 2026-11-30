@@ -1778,7 +1778,7 @@ devices:
             &release_signing_key(),
         ));
 
-        assert_eq!(run_hourly(home.path(), &world, &host).unwrap(), false);
+        assert!(!run_hourly(home.path(), &world, &host).unwrap());
         assert_eq!(
             read_stored(home.path()).platform_version.as_deref(),
             Some("0.4.9")
@@ -1786,7 +1786,7 @@ devices:
         assert_eq!(read_stored(home.path()).hourly_check_seconds, Some(3600));
 
         world.now.store(3600, Ordering::SeqCst);
-        assert_eq!(run_hourly(home.path(), &world, &host).unwrap(), true);
+        assert!(run_hourly(home.path(), &world, &host).unwrap());
         let stored = read_stored(home.path());
         assert_eq!(stored.platform_version.as_deref(), Some("0.4.10"));
         assert_eq!(stored.channel, Some(ReleaseChannel::Stable));

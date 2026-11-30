@@ -4,7 +4,7 @@ import {
     fakeAccessClientKeyStore,
     fakeControllerConnectors,
 } from '@nemu/controller/testing'
-import type { Device, DeviceState } from '@nemu/protocol'
+import type { Device, DeviceState, DeviceType } from '@nemu/protocol'
 import {
     act,
     fireEvent,
@@ -30,7 +30,7 @@ describe.each([
     ['LAN', true],
     ['Relay', false],
 ] as const)('Device state in the sheet over %s', (_label, lanReachable) => {
-    function home(type: string, state: DeviceState | undefined) {
+    function home(type: DeviceType, state: DeviceState | undefined) {
         const device: Device = {
             id: 'device',
             name: 'Thing',
@@ -68,7 +68,7 @@ describe.each([
         )
     }
 
-    it.each<[string, DeviceState, string[]]>([
+    it.each<[DeviceType, DeviceState, string[]]>([
         [
             'sensor',
             { temperature: 21.4, humidity: 48, battery: 91, linkquality: 100 },

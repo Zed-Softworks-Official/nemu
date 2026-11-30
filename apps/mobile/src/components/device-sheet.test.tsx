@@ -45,7 +45,7 @@ const LAMP: Device = {
 const PLUG: Device = {
     id: 'plug',
     name: 'Desk Plug',
-    type: 'outlet',
+    type: 'switch',
     protocol: 'zigbee',
     externalId: 'plug-ext',
     roomId: null,

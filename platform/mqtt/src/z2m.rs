@@ -305,8 +305,8 @@ mod tests {
 
     #[test]
     fn parses_bridge_state_variants() {
-        assert_eq!(parse_bridge_state("online").unwrap(), true);
-        assert_eq!(parse_bridge_state(r#"{"state":"offline"}"#).unwrap(), false);
+        assert!(parse_bridge_state("online").unwrap());
+        assert!(!parse_bridge_state(r#"{"state":"offline"}"#).unwrap());
     }
 
     #[test]

@@ -115,10 +115,10 @@ impl Config {
 /// `NEMU_HISTORY_JOURNAL_PATH`, or the journal file in `NEMU_DATA_DIR`
 /// (default the working directory).
 fn history_journal_path() -> PathBuf {
-    if let Ok(path) = env::var("NEMU_HISTORY_JOURNAL_PATH") {
-        if !path.is_empty() {
-            return PathBuf::from(path);
-        }
+    if let Ok(path) = env::var("NEMU_HISTORY_JOURNAL_PATH")
+        && !path.is_empty()
+    {
+        return PathBuf::from(path);
     }
     let dir = env::var("NEMU_DATA_DIR").unwrap_or_else(|_| ".".to_string());
     PathBuf::from(dir).join(HISTORY_JOURNAL_FILE)

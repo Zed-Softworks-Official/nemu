@@ -391,7 +391,7 @@ mod tests {
         assert_eq!(message["device"]["externalId"], "plug-1");
         assert_eq!(
             message["capabilities"][0]["capabilityId"],
-            serde_json::to_value(&registered[0].id).unwrap()
+            serde_json::to_value(registered[0].id).unwrap()
         );
         assert_eq!(message["capabilities"][0]["identity"]["kind"], "power");
     }

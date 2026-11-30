@@ -141,9 +141,12 @@ fn chown(path: &Path, uid: u32) -> std::io::Result<()> {
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
     // Only root can give the socket away. A non-root run (tests, development)
     // keeps its own ownership. The group is unchanged: mode 0600 grants none.
+    // SAFETY: `geteuid` takes no arguments and cannot fail.
     if unsafe { libc::geteuid() } != 0 {
         return Ok(());
     }
+    // SAFETY: `path` is a NUL-terminated C string that outlives the call. A gid of `u32::MAX`
+    // is `(gid_t)-1`, which leaves the group unchanged.
     let rc = unsafe { libc::chown(path.as_ptr(), uid, u32::MAX) };
     if rc == 0 {
         Ok(())
@@ -481,6 +484,7 @@ mod tests {
                 .as_nanos()
         ));
         let socket = dir.join("run/updater.sock");
+        // SAFETY: `getuid` takes no arguments and cannot fail.
         let uid = unsafe { libc::getuid() };
         let listener = bind(&socket, uid).expect("bind");
         let ops: Arc<dyn UpdaterOps> = Arc::new(Fake::default());

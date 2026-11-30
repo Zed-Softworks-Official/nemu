@@ -352,7 +352,7 @@ fn prepare(input: &RollupInput) -> Result<Prepared, RollupError> {
             })
         })
         .collect::<Result<Vec<_>, RollupError>>()?;
-    samples.sort_by(|left, right| left.t.cmp(&right.t));
+    samples.sort_by_key(|left| left.t);
     samples.retain(|sample| !inside_break(sample.t, &breaks));
 
     let mut segments = Vec::new();

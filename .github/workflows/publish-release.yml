@@ -192,8 +192,9 @@ jobs:
           toolchain: 1.100.0
 
       - name: Build the Updater binary
-        working-directory: platform/updater
-        run: cargo build --release --locked --bin updater
+        # From the repo root, so platform/rust-toolchain.toml does not make
+        # rustup download its clippy and rustfmt components.
+        run: cargo build --release --locked --bin updater --manifest-path platform/updater/Cargo.toml
 
       - name: Upload the Updater binary
         uses: actions/upload-artifact@v4
