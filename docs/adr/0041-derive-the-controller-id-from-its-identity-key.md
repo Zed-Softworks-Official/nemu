@@ -1,6 +1,6 @@
 # Derive the Controller ID from its identity key
 
-Status: accepted; implemented in NEM-215 (NEM-213 follow-ups).
+Status: accepted; to be implemented under NEM-215 (NEM-213 follow-ups).
 
 A Controller ID is `nemu_` followed by 32 lowercase hex characters: the first 16 bytes of `SHA-256(lv_cat("nemu-controller-id-v1", ed25519_public_key))`. `registerController` recomputes it and refuses a key that doesn't hash to the ID, and an Access Client checks the same thing on every pairing start. Before this, the ID was 64 random bits that Convex bound to whichever key registered it first. Someone on the LAN who read a new Controller's ID from `/api/identify` while blocking its outbound traffic could register the ID with their own key and hold it for good, because a beta Controller can't rotate its key (NEM-143). Now no other key can hold a Controller's ID, and pairing clients no longer ask Convex which key an ID belongs to.
 
