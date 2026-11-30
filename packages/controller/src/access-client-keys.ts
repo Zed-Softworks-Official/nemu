@@ -15,6 +15,7 @@ import {
     type Ed25519Signer,
     ed25519PublicKey,
     ed25519Signer,
+    isControllerId,
     x25519PublicKey,
 } from '@nemu/protocol/relay-crypto'
 import { z } from 'zod'
@@ -334,6 +335,11 @@ export function createSecretAccessClientKeyStore(
             )
         },
         async load(controllerId) {
+            // Keys for an ID from before ADR-0041 are dead: pair again.
+            if (!isControllerId(controllerId)) {
+                await storage.delete(controllerId)
+                return null
+            }
             const raw = await storage.get(controllerId)
             if (!raw) return null
             let value: unknown

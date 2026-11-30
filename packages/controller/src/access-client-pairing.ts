@@ -222,8 +222,10 @@ async function findHome(
     for (const [index, answer] of answers.entries()) {
         if (answer.status !== 'fulfilled') continue
         answered = true
-        if (!answer.value.registered) continue
-        if (answer.value.controllerId === controllerId) {
+        if (
+            answer.value.registered &&
+            answer.value.controllerId === controllerId
+        ) {
             return {
                 kind: 'found',
                 baseUrl: (candidates[index] ?? '').replace(/\/$/, ''),

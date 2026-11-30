@@ -154,6 +154,18 @@ describe('Secret Access Client key store (mobile)', () => {
         assert.equal(await store.load(BARN), null)
     })
 
+    it('drops keys kept for an old random Controller ID, so the phone pairs again', async () => {
+        const secrets = memorySecrets()
+        const store = createSecretAccessClientKeyStore(secrets)
+        await store.save({
+            keys: await store.generate(),
+            enrollment: enrollment(OLD_FORMAT_ID),
+        })
+
+        assert.equal(await store.load(OLD_FORMAT_ID), null)
+        assert.equal(secrets.values.has(OLD_FORMAT_ID), false)
+    })
+
     it('forgets one Home only', async () => {
         const secrets = memorySecrets()
         const store = createSecretAccessClientKeyStore(secrets)
@@ -330,13 +342,13 @@ describe('Web Access Client key store (dashboard)', () => {
         await assert.rejects(
             store.save({
                 keys: await store.generate(),
-                enrollment: enrollment('lake'),
+                enrollment: enrollment(LAKE),
             }),
             (err: unknown) =>
                 err instanceof ApiError &&
                 err.code === UNSUPPORTED_BROWSER_ERROR_CODE
         )
-        assert.equal(database.values.has('lake'), false)
+        assert.equal(database.values.has(LAKE), false)
     })
 
     it('loads a record with key bytes from the old fallback as not paired, and clears it', async () => {
@@ -356,20 +368,16 @@ describe('Web Access Client key store (dashboard)', () => {
         assert.equal(database.values.has(LAKE), false)
     })
 
-    it('drops keys an older build kept for an old random Controller ID on first use', async () => {
+    it('drops keys kept for an old random Controller ID, so the browser pairs again', async () => {
         const database = memoryDatabase()
-        const older = createWebAccessClientKeyStore({ database, storage: null })
-        await older.save({
-            keys: await older.generate(),
-            enrollment: enrollment(LAKE),
-        })
-        database.values.set(OLD_FORMAT_ID, database.values.get(LAKE))
-
         const store = createWebAccessClientKeyStore({ database, storage: null })
-        assert.notEqual(await store.load(LAKE), null)
+        await store.save({
+            keys: await store.generate(),
+            enrollment: enrollment(OLD_FORMAT_ID),
+        })
 
-        assert.equal(database.values.has(OLD_FORMAT_ID), false)
         assert.equal(await store.load(OLD_FORMAT_ID), null)
+        assert.equal(database.values.has(OLD_FORMAT_ID), false)
     })
 
     it('clears a Home, and loads a cleared or foreign record as not paired', async () => {

@@ -130,8 +130,18 @@ const STUDIO_ROOM: IdentifyResponse = {
 }
 
 const TWO_NEW_CONTROLLERS: Network = {
-    [GARDEN]: GARDEN_ROOM,
-    [STUDIO]: STUDIO_ROOM,
+    [GARDEN]: {
+        registered: true,
+        controllerId: 'garden',
+        name: 'Garden Room',
+        claimable: true,
+    },
+    [STUDIO]: {
+        registered: true,
+        controllerId: 'studio',
+        name: 'Studio',
+        claimable: true,
+    },
 }
 
 async function openClaim() {
@@ -180,7 +190,7 @@ describe('Claiming a new Controller', () => {
     it('shows a Controller that has not registered yet as still connecting, until it has', async () => {
         const network: Network = {
             [GARDEN]: { registered: false, name: 'Garden Room' },
-            [STUDIO]: STUDIO_ROOM,
+            [STUDIO]: TWO_NEW_CONTROLLERS[STUDIO] as IdentifyResponse,
         }
         const { tree } = setup({ network })
         await render(tree([]))
@@ -191,7 +201,7 @@ describe('Claiming a new Controller', () => {
         ).toBeTruthy()
         expect(screen.queryByRole('button', { name: 'Garden Room' })).toBeNull()
 
-        network[GARDEN] = GARDEN_ROOM
+        network[GARDEN] = TWO_NEW_CONTROLLERS[GARDEN] as IdentifyResponse
         expect(
             await screen.findByRole(
                 'button',
