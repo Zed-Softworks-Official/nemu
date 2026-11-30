@@ -114,6 +114,39 @@ function stubVercel(
     return deleted
 }
 
+function stubPagedVercel(
+    pages: { id: string; name: string; type: string }[][]
+) {
+    vi.stubEnv('VERCEL_TOKEN', 'token')
+    const deleted: string[] = []
+    vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string, init?: RequestInit) => {
+            if (init?.method === 'DELETE') {
+                deleted.push(
+                    decodeURIComponent(url.split('/records/')[1] ?? '')
+                )
+                return new Response(null, { status: 200 })
+            }
+            const until = new URL(url).searchParams.get('until')
+            const index = until === null ? 0 : Number(until)
+            const next = index + 1 < pages.length ? index + 1 : null
+            return Response.json({
+                records: (pages[index] ?? []).map((r) => ({
+                    ...r,
+                    value: 'x',
+                })),
+                pagination: {
+                    count: pages[index]?.length ?? 0,
+                    next,
+                    prev: null,
+                },
+            })
+        })
+    )
+    return deleted
+}
+
 describe('Deleting old-format Controller IDs', () => {
     test('deletes every row keyed by an old random ID and keeps derived ones', async () => {
         const t = convexTest(schema, modules)
@@ -145,6 +178,33 @@ describe('Deleting old-format Controller IDs', () => {
         const t = convexTest(schema, modules)
         await seed(t, OLD_ID)
         await seed(t, NEW_ID)
+
+        await t.mutation(internal.migrations.deleteOldFormatControllerIds, {})
+        await t.finishAllScheduledFunctions(vi.runAllTimers)
+
+        expect(deleted.sort()).toEqual(['old-a', 'old-acme'])
+    })
+
+    test("deletes an old Controller's records found on a later page of the zone", async () => {
+        const deleted = stubPagedVercel([
+            [
+                {
+                    id: 'new-a',
+                    name: 'nemu-25d5ba67a8c15121c405e90e7fdffe80.lan',
+                    type: 'A',
+                },
+            ],
+            [
+                { id: 'old-a', name: 'nemu-0123456789abcdef.lan', type: 'A' },
+                {
+                    id: 'old-acme',
+                    name: '_acme-challenge.nemu-0123456789abcdef.lan',
+                    type: 'TXT',
+                },
+            ],
+        ])
+        const t = convexTest(schema, modules)
+        await seed(t, OLD_ID)
 
         await t.mutation(internal.migrations.deleteOldFormatControllerIds, {})
         await t.finishAllScheduledFunctions(vi.runAllTimers)
