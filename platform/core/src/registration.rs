@@ -187,7 +187,7 @@ fn now_ms() -> i64 {
 
 fn decode_nonce(nonce: &str) -> Result<Vec<u8>, String> {
     b64url_decode(nonce)
-        .filter(|bytes| bytes.len() == 32)
+        .filter(|bytes| bytes.len() == controller_auth::NONCE_LEN)
         .ok_or_else(|| "Convex sent an unreadable challenge".to_string())
 }
 

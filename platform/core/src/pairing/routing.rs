@@ -182,7 +182,7 @@ impl Outbox for RoutingOutbox {
                 membership_id: row.membership_id.to_string(),
                 account_id: row.account_id,
                 state: routing_state(&row.state)?,
-                sequence: u64::try_from(row.sequence).unwrap_or(0),
+                sequence: u64::try_from(row.sequence).ok()?,
                 access_client_ids,
             },
             &state.identity.keypair.signing_key,

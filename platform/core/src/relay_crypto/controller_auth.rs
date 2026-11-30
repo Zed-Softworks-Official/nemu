@@ -17,6 +17,8 @@ use super::wire::lv_cat;
 
 pub const REGISTER_LABEL: &[u8] = b"nemu-controller-register-v1";
 pub const SESSION_LABEL: &[u8] = b"nemu-controller-session-v1";
+/// Convex's challenge nonces are this many bytes.
+pub const NONCE_LEN: usize = 32;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Registration<'a> {

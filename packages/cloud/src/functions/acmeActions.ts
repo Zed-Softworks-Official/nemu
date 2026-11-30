@@ -20,7 +20,6 @@ import { type ActionCtx, internalAction } from './_generated/server'
 // private key. The Controller decides when to renew, with a new key.
 
 const PRODUCTION_DIRECTORY = 'https://acme-v02.api.letsencrypt.org/directory'
-const RENEW_WITHIN_MS = 30 * 24 * 60 * 60 * 1000
 
 function directoryUrl(): string {
     return process.env.ACME_DIRECTORY_URL ?? PRODUCTION_DIRECTORY
@@ -134,14 +133,13 @@ export const issueForController = internalAction({
             return null
         }
 
-        let certPem: string
         try {
             const client = await acmeClient(ctx)
 
             const challengeName = `_acme-challenge.${recordName}`
             const challengeFqdn = `_acme-challenge.${hostname}`
 
-            certPem = await client.auto({
+            const certPem = await client.auto({
                 csr,
                 challengePriority: ['dns-01'],
                 skipChallengeVerification: true,
@@ -159,26 +157,27 @@ export const issueForController = internalAction({
                     await deleteRecordsByName(challengeName, 'TXT')
                 },
             })
+
+            const parsed = new X509Certificate(certPem)
+            const expiresAt = Date.parse(parsed.validTo)
+            if (Number.isNaN(expiresAt)) {
+                throw new Error('Issued certificate has an unreadable expiry')
+            }
+
+            await ctx.runMutation(internal.controllers.saveIssuedCertificate, {
+                controllerId: args.controllerId,
+                csrPem: csr,
+                certPem,
+                expiresAt,
+                lanHostname: hostname,
+            })
         } catch (error) {
+            // Any failure releases the claim, so the next try can order.
             await ctx.runMutation(internal.controllers.endOrder, {
                 controllerId: args.controllerId,
             })
             throw error
         }
-
-        const parsed = new X509Certificate(certPem)
-        const expiresAt = Date.parse(parsed.validTo)
-        if (Number.isNaN(expiresAt)) {
-            throw new Error('Issued certificate has an unreadable expiry')
-        }
-
-        await ctx.runMutation(internal.controllers.saveIssuedCertificate, {
-            controllerId: args.controllerId,
-            csrPem: csr,
-            certPem,
-            expiresAt,
-            lanHostname: hostname,
-        })
         return null
     },
 })
@@ -235,16 +234,18 @@ export const renewExpiring = internalAction({
     returns: v.null(),
     handler: async (ctx) => {
         const ids = await ctx.runQuery(
-            internal.controllers.listNeedingRenewal,
-            {
-                now: Date.now(),
-                withinMs: RENEW_WITHIN_MS,
-            }
+            internal.controllers.listWithLanAddress,
+            {}
         )
         for (const controllerId of ids) {
-            await ctx.runAction(internal.acmeActions.issueForController, {
-                controllerId,
-            })
+            // One Controller whose order fails must not stop the rest.
+            try {
+                await ctx.runAction(internal.acmeActions.issueForController, {
+                    controllerId,
+                })
+            } catch {
+                console.warn('LAN certificate order failed; retrying tomorrow')
+            }
         }
         return null
     },
