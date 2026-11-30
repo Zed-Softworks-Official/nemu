@@ -62,11 +62,7 @@ export type PairWithRecoveryKeyInput = {
     /** The offline Recovery Key (ADR-0012). It never goes over the wire. */
     recoveryKey: string
     clientLabel: string
-    /**
-     * A Clerk token from the `nemu-pairing` template. The Controller takes
-     * the Account from it, never from the client.
-     */
-    sessionToken: string
+    getToken: GetPairingToken
     /** Refuse to pair when the Controller is not this Home. */
     expectedControllerId?: string
     /** Where the new Access Client keys and Access grant are kept. */
@@ -203,7 +199,7 @@ export async function pairWithRecoveryKey(
             'This Controller belongs to a different Home'
         )
     }
-    const pairingToken = await requestPairingToken(input.getToken)
+    const sessionToken = await requestPairingToken(input.getToken)
     const runPath = `/api/pairing/runs/${encodeURIComponent(run.runId)}`
     const initiator = new CpaceInitiator(
         { code: input.recoveryKey, controllerId, sid: decode(run.sid) },
@@ -216,7 +212,7 @@ export async function pairWithRecoveryKey(
             ya: b64urlEncode(initiator.message.ya),
             adA: b64urlEncode(initiator.message.adA),
             clientLabel: input.clientLabel,
-            pairingToken,
+            sessionToken,
         })
     )
     const reply = pairingExchangeResponseSchema.parse(answered)

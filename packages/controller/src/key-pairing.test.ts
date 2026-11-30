@@ -117,6 +117,22 @@ describe('pairWithRecoveryKey with Access Client keys', () => {
         assert.ok(!lan.requests.some((r) => r.path.endsWith('/exchange')))
     })
 
+    it('refuses to pair when signed out, and sends no exchange', async () => {
+        const lan = await home()
+        const keyStore = createMemoryAccessClientKeyStore()
+
+        await assert.rejects(
+            pairWithRecoveryKey(lan.baseUrl, {
+                ...identity,
+                getToken: async () => null,
+                keyStore,
+            }),
+            { code: 'signed_out' }
+        )
+        assert.equal(await keyStore.load(lan.controllerId), null)
+        assert.ok(!lan.requests.some((r) => r.path.endsWith('/exchange')))
+    })
+
     it('refuses a Controller that does not know the key, and keeps nothing', async () => {
         const lan = await home({ recoveryKey: 'another-recovery-key' })
         const keyStore = createMemoryAccessClientKeyStore()
