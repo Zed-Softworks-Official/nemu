@@ -30,6 +30,8 @@
 #   CONVEX_URL            Alias; .convex.cloud is rewritten to .convex.site
 #   NEMU_CONTROLLER_NAME  Display name (default Home)
 #   NEMU_ZIGBEE_DEVICE    Host serial path
+#   NEMU_LAN_ZONE         LAN DNS zone (default nemu.sh). Must match Convex's
+#                         NEMU_LAN_ZONE, or Core refuses its LAN hostname.
 #   NEMU_CHANNEL          Release channel for a new Home: stable (default) or canary.
 #                         An existing Home keeps its channel; switch it in Settings.
 #   NEMU_FORCE=1          Re-run on an existing /opt/nemu
@@ -407,6 +409,9 @@ write_env_overrides() {
   fi
   if [ -n "${tls_san}" ]; then
     upsert_env "NEMU_TLS_SAN" "${tls_san}" "${ENV_FILE}"
+  fi
+  if [ -n "${NEMU_LAN_ZONE:-}" ]; then
+    upsert_env "NEMU_LAN_ZONE" "${NEMU_LAN_ZONE}" "${ENV_FILE}"
   fi
   if [ -n "${TZ:-}" ]; then
     upsert_env "TZ" "${TZ}" "${ENV_FILE}"
