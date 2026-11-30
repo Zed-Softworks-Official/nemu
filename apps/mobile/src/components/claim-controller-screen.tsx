@@ -31,12 +31,11 @@ export function ClaimControllerScreen(props: { onBack: () => void }) {
     const [round, setRound] = useState(0)
 
     useEffect(() => {
-        // Each search round starts over; a late answer from an earlier one
-        // is dropped.
+        // A late answer from an earlier round is dropped. A round keeps the
+        // Controllers already found on screen until its own answer arrives.
         void round
         const abort = new AbortController()
         let poll: ReturnType<typeof setTimeout> | undefined
-        setSearch({ phase: 'searching' })
         findControllers(abort.signal).then(
             (controllers) => {
                 if (abort.signal.aborted) return
@@ -60,7 +59,10 @@ export function ClaimControllerScreen(props: { onBack: () => void }) {
         }
     }, [findControllers, round])
 
-    const searchAgain = useCallback(() => setRound((n) => n + 1), [])
+    const searchAgain = useCallback(() => {
+        setSearch({ phase: 'searching' })
+        setRound((n) => n + 1)
+    }, [])
 
     const claim = (controller: RegisteredController) =>
         joinHome(
