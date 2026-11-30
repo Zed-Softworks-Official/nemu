@@ -60,7 +60,6 @@ function setup(options?: { selected?: string; controller?: FakeController }) {
         })
     const keyStore: AccessClientKeyStore = createMemoryAccessClientKeyStore()
     let selected = options?.selected ?? null
-    const recordMembership = jest.fn(async () => {})
     const services: HomeSessionServices = {
         accessClientKeyStore: keyStore,
         activeHomeStore: {
@@ -85,14 +84,13 @@ function setup(options?: { selected?: string; controller?: FakeController }) {
         pairOnLan: async (_home, _baseUrl, code, staging) => {
             await pairFakeAccessClient(controller, staging, { code })
         },
-        recordMembership,
     }
     const tree = (homes: MobileHome[] | undefined) => (
         <HomeSessionProvider homes={homes} services={services}>
             <Session />
         </HomeSessionProvider>
     )
-    return { controller, keyStore, recordMembership, tree }
+    return { controller, keyStore, services, tree }
 }
 
 describe('Home selection', () => {
@@ -111,6 +109,47 @@ describe('Home selection', () => {
         const { tree } = setup()
         await render(tree([]))
         expect(screen.getByText('No Homes yet')).toBeTruthy()
+    })
+
+    it('tells a Member of one Home about an Invitation to another', async () => {
+        const { services } = setup()
+        await render(
+            <HomeSessionProvider homes={[LAKE]} services={services}>
+                <SelectHomeScreen
+                    invitations={[
+                        {
+                            controllerId: 'city',
+                            invitationId: 'invitation-2',
+                            homeName: 'City Flat',
+                        },
+                    ]}
+                />
+            </HomeSessionProvider>
+        )
+        expect(screen.getByText('Lake House')).toBeTruthy()
+        expect(
+            screen.getByText('You’re invited to City Flat. Accept it at home.')
+        ).toBeTruthy()
+    })
+
+    it('tells an invitee with no Homes to accept their Invitation at home', async () => {
+        const { services } = setup()
+        await render(
+            <HomeSessionProvider homes={[]} services={services}>
+                <SelectHomeScreen
+                    invitations={[
+                        {
+                            controllerId: 'lake',
+                            invitationId: 'invitation-1',
+                            homeName: 'Lake House',
+                        },
+                    ]}
+                />
+            </HomeSessionProvider>
+        )
+        expect(
+            screen.getByText('You’re invited to Lake House. Accept it at home.')
+        ).toBeTruthy()
     })
 
     it('asks a phone that is not paired to pair with the chosen Home', async () => {
@@ -140,7 +179,7 @@ describe('Access Client pairing', () => {
     }
 
     it('reaches an authorized Controller session over LAN', async () => {
-        const { tree, controller, recordMembership } = setup()
+        const { tree, controller } = setup()
         await reachCodeEntry(tree)
 
         await fireEvent.changeText(
@@ -149,7 +188,6 @@ describe('Access Client pairing', () => {
         )
         await fireEvent.press(screen.getByRole('button', { name: 'Pair' }))
         await screen.findByText('Paired')
-        expect(recordMembership).toHaveBeenCalledWith('lake')
 
         await fireEvent.press(screen.getByRole('button', { name: 'Continue' }))
         await screen.findByText('Controlling Lake House via lan')

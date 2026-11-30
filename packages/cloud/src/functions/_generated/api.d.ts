@@ -13,8 +13,8 @@ import type * as controllerJwtActions from '../controllerJwtActions.js'
 import type * as controllers from '../controllers.js'
 import type * as crons from '../crons.js'
 import type * as http from '../http.js'
-import type * as invites from '../invites.js'
-import type * as pairings from '../pairings.js'
+import type * as invitations from '../invitations.js'
+import type * as migrations from '../migrations.js'
 import type * as relay from '../relay.js'
 
 import type {
@@ -29,8 +29,8 @@ declare const fullApi: ApiFromModules<{
     controllers: typeof controllers
     crons: typeof crons
     http: typeof http
-    invites: typeof invites
-    pairings: typeof pairings
+    invitations: typeof invitations
+    migrations: typeof migrations
     relay: typeof relay
 }>
 

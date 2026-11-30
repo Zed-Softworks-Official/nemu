@@ -14,7 +14,7 @@ use serde_json::{Value as JsonValue, json};
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 
-use crate::registration::{convex_cloud_url, fetch_controller_session, register_with_convex};
+use crate::registration::{ControllerSessions, convex_cloud_url};
 use crate::relay::handler::handle_sealed_request;
 use crate::relay::watches::CapabilityPushes;
 use crate::relay_crypto::envelope::{SealedPush, SealedRequest};
@@ -43,7 +43,8 @@ pub fn spawn_relay_loop(state: AppState) {
 }
 
 async fn run_relay_loop(state: AppState) {
-    let Some(site_url) = state.convex_site_url.clone() else {
+    let (Some(site_url), Some(convex)) = (state.convex_site_url.clone(), state.convex.clone())
+    else {
         info!("NEMU_CONVEX_SITE_URL unset; relay client disabled");
         return;
     };
@@ -51,26 +52,27 @@ async fn run_relay_loop(state: AppState) {
 
     info!(%cloud_url, "relay client started");
     spawn_capability_pushes(state.clone(), site_url.clone());
-    crate::pairing::routing::spawn_publisher(
-        state.clone(),
-        crate::pairing::routing::HttpSink::new(&site_url, state.registration_secret.clone()),
-    );
+    {
+        use crate::pairing::outbox::{HttpSink, spawn_publisher};
+        spawn_publisher::<crate::pairing::routing::RoutingOutbox>(
+            state.clone(),
+            HttpSink::new(&site_url, "/membership/publish", convex.clone()),
+        );
+        spawn_publisher::<crate::pairing::invitations::InvitationOutbox>(
+            state.clone(),
+            HttpSink::new(&site_url, "/invitations/publish", convex.clone()),
+        );
+    }
 
     loop {
-        match run_subscription_relay(&state, &site_url, &cloud_url).await {
+        match run_subscription_relay(&state, &convex, &cloud_url).await {
             Ok(()) => {
                 warn!("relay subscription ended; reconnecting");
             }
             Err(e) => {
                 warn!(error = %e, "relay subscription failed; entering HTTP fallback");
-                let _ = register_with_convex(
-                    &site_url,
-                    &state.identity,
-                    state.registration_secret.as_deref(),
-                    state.lan_ip.as_deref(),
-                )
-                .await;
-                run_http_fallback(&state, &site_url).await;
+                reregister(&convex).await;
+                run_http_fallback(&state, &convex, &site_url).await;
             }
         }
         tokio::time::sleep(Duration::from_millis(IDLE_BACKOFF_MS)).await;
@@ -97,36 +99,33 @@ fn spawn_capability_pushes(state: AppState, site_url: String) {
     });
 }
 
+/// Registers again, after Convex stopped answering. Logs and carries on on
+/// failure; the next round tries again.
+async fn reregister(convex: &ControllerSessions) {
+    if let Err(error) = convex.register().await {
+        warn!(%error, "Convex re-registration failed");
+    }
+}
+
 async fn run_subscription_relay(
     state: &AppState,
-    site_url: &str,
+    convex: &std::sync::Arc<ControllerSessions>,
     cloud_url: &str,
 ) -> Result<(), String> {
     let mut client = ConvexClient::new(cloud_url)
         .await
         .map_err(|e| format!("convex client connect failed: {e}"))?;
 
-    let site_url_owned = site_url.to_string();
-    let controller_id = state.identity.controller_id.clone();
-    let registration_secret = state.registration_secret.clone();
-
     let fetcher = {
-        let site_url_owned = site_url_owned.clone();
-        let controller_id = controller_id.clone();
-        let registration_secret = registration_secret.clone();
-        Box::new(move |_force_refresh: bool| {
-            let site_url_owned = site_url_owned.clone();
-            let controller_id = controller_id.clone();
-            let registration_secret = registration_secret.clone();
+        let convex = convex.clone();
+        Box::new(move |force_refresh: bool| {
+            let convex = convex.clone();
             Box::pin(async move {
-                let session = fetch_controller_session(
-                    &site_url_owned,
-                    &controller_id,
-                    registration_secret.as_deref(),
-                )
-                .await
-                .map_err(anyhow::Error::msg)?;
-                Ok(AuthenticationToken::User(session.token))
+                if force_refresh {
+                    convex.invalidate().await;
+                }
+                let token = convex.token().await.map_err(anyhow::Error::msg)?;
+                Ok(AuthenticationToken::User(token))
             })
                 as std::pin::Pin<
                     Box<
@@ -211,7 +210,7 @@ async fn relay_pending_messages(
     Ok(())
 }
 
-async fn run_http_fallback(state: &AppState, site_url: &str) {
+async fn run_http_fallback(state: &AppState, convex: &ControllerSessions, site_url: &str) {
     let mut consecutive_failures: u32 = 0;
     for _ in 0..FALLBACK_ROUNDS_BEFORE_RETRY {
         let polled = poll_and_process_http(state, site_url).await;
@@ -227,13 +226,7 @@ async fn run_http_fallback(state: &AppState, site_url: &str) {
                 consecutive_failures = consecutive_failures.saturating_add(1);
                 warn!(error = %e, failures = consecutive_failures, "relay HTTP fallback poll failed");
                 if consecutive_failures >= 3 {
-                    let _ = register_with_convex(
-                        site_url,
-                        &state.identity,
-                        state.registration_secret.as_deref(),
-                        state.lan_ip.as_deref(),
-                    )
-                    .await;
+                    reregister(convex).await;
                 }
                 tokio::time::sleep(Duration::from_millis(IDLE_BACKOFF_MS)).await;
             }
@@ -243,18 +236,11 @@ async fn run_http_fallback(state: &AppState, site_url: &str) {
 
 async fn poll_and_process_http(state: &AppState, site_url: &str) -> Result<usize, String> {
     let url = format!("{}/relay/pending", site_url.trim_end_matches('/'));
-    let body = json!({
-        "controllerId": state.identity.controller_id,
-        "registrationSecret": state.registration_secret,
-    });
-
-    let client = reqwest::Client::new();
-    let response = client
-        .post(&url)
-        .json(&body)
-        .send()
+    let convex = state.convex.as_ref().ok_or("Convex is not configured")?;
+    let response = convex
+        .post(&reqwest::Client::new(), &url, &json!({}))
         .await
-        .map_err(|e| format!("pending request failed: {e}"))?;
+        .map_err(|e| format!("pending {e}"))?;
 
     if !response.status().is_success() {
         let status = response.status();
@@ -353,16 +339,11 @@ async fn respond(
         }
         RespondVia::Http { site_url } => {
             let url = format!("{}/relay/respond", site_url.trim_end_matches('/'));
-            let body = json!({
-                "registrationSecret": state.registration_secret,
-                "sealed": sealed,
-            });
-            let response = reqwest::Client::new()
-                .post(&url)
-                .json(&body)
-                .send()
+            let convex = state.convex.as_ref().ok_or("Convex is not configured")?;
+            let response = convex
+                .post(&reqwest::Client::new(), &url, &json!({ "sealed": sealed }))
                 .await
-                .map_err(|e| format!("respond request failed: {e}"))?;
+                .map_err(|e| format!("respond {e}"))?;
             if !response.status().is_success() {
                 let status = response.status();
                 return Err(format!("respond failed ({status})"));

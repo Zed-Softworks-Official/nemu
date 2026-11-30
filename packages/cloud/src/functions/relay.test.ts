@@ -18,7 +18,6 @@ const modules = import.meta.glob('./**/*.*s')
 const CONTROLLER_ID = 'controller-1'
 const ACCESS_CLIENT_ID = 'access-client-1'
 const USER_ID = 'user-1'
-const REGISTRATION_SECRET = 'registration-secret'
 
 function setup() {
     const t = convexTest(schema, modules)
@@ -326,15 +325,6 @@ describe('Relay envelope storage', () => {
     test('send requires an active Membership by the signed routing projection', async () => {
         const { t, client } = setup()
         await seedController(t)
-        // A legacy pairing alone no longer routes.
-        await t.run(async (ctx) => {
-            await ctx.db.insert('pairings', {
-                userId: USER_ID,
-                controllerId: CONTROLLER_ID,
-                createdAt: Date.now(),
-                role: 'owner',
-            })
-        })
 
         await expect(
             client.mutation(api.relay.send, { sealed: sealedRequest() })
@@ -590,6 +580,7 @@ describe('Relay mailbox answers', () => {
 
         await client.mutation(api.relay.send, { sealed: sealedRequest() })
         await t.mutation(internal.relay.respondInternal, {
+            controllerId: CONTROLLER_ID,
             sealed: sealedResponse(),
         })
 
@@ -601,6 +592,7 @@ describe('Relay mailbox answers', () => {
 
         await expect(
             t.mutation(internal.relay.respondInternal, {
+                controllerId: CONTROLLER_ID,
                 sealed: sealedResponse(),
             })
         ).rejects.toThrow('Controller not found')
@@ -756,7 +748,11 @@ describe('Relay rate limits', () => {
 })
 
 describe('Relay HTTP fallback', () => {
-    async function post(t: TestConvex, path: string, body: unknown) {
+    async function post(
+        t: TestConvex | ReturnType<TestConvex['withIdentity']>,
+        path: string,
+        body: unknown
+    ) {
         return await t.fetch(path, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -765,15 +761,13 @@ describe('Relay HTTP fallback', () => {
     }
 
     test('/relay/pending returns sealed requests in the new shape', async () => {
-        vi.stubEnv('CONTROLLER_REGISTRATION_SECRET', REGISTRATION_SECRET)
-        const { t, client } = setup()
+        const { t, client, controller } = setup()
         await seedPairing(t)
         const sealed = sealedRequest()
         await client.mutation(api.relay.send, { sealed })
 
-        const response = await post(t, '/relay/pending', {
+        const response = await post(controller, '/relay/pending', {
             controllerId: CONTROLLER_ID,
-            registrationSecret: REGISTRATION_SECRET,
         })
 
         expect(response.status).toBe(200)
@@ -781,14 +775,12 @@ describe('Relay HTTP fallback', () => {
     })
 
     test('/relay/respond stores a sealed response and clears the request', async () => {
-        vi.stubEnv('CONTROLLER_REGISTRATION_SECRET', REGISTRATION_SECRET)
         const { t, client, controller } = setup()
         await seedPairing(t)
         await client.mutation(api.relay.send, { sealed: sealedRequest() })
         const sealed = sealedResponse()
 
-        const response = await post(t, '/relay/respond', {
-            registrationSecret: REGISTRATION_SECRET,
+        const response = await post(controller, '/relay/respond', {
             sealed,
         })
 
@@ -802,12 +794,10 @@ describe('Relay HTTP fallback', () => {
     })
 
     test('/relay/respond rejects the old plaintext shape', async () => {
-        vi.stubEnv('CONTROLLER_REGISTRATION_SECRET', REGISTRATION_SECRET)
-        const { t } = setup()
+        const { t, controller } = setup()
         await seedPairing(t)
 
-        const response = await post(t, '/relay/respond', {
-            registrationSecret: REGISTRATION_SECRET,
+        const response = await post(controller, '/relay/respond', {
             controllerId: CONTROLLER_ID,
             requestId: 'req',
             payload: 'plaintext',
@@ -816,17 +806,35 @@ describe('Relay HTTP fallback', () => {
         expect(response.status).toBe(400)
     })
 
-    test('/relay/respond requires the registration secret', async () => {
-        vi.stubEnv('CONTROLLER_REGISTRATION_SECRET', REGISTRATION_SECRET)
+    test('/relay/respond requires a Controller session', async () => {
         const { t } = setup()
         await seedPairing(t)
 
         const response = await post(t, '/relay/respond', {
-            registrationSecret: 'wrong',
             sealed: sealedResponse(),
         })
 
         expect(response.status).toBe(401)
+    })
+
+    test('/relay/respond refuses a reply for another Controller', async () => {
+        const { t, client } = setup()
+        await seedPairing(t)
+        await seedController(t, 'controller-2')
+        await client.mutation(api.relay.send, { sealed: sealedRequest() })
+        const other = t.withIdentity({
+            subject: 'controller-2',
+            issuer: CONTROLLER_JWT_ISSUER,
+        })
+
+        const response = await post(other, '/relay/respond', {
+            sealed: sealedResponse(),
+        })
+
+        expect(response.status).toBe(403)
+        expect(
+            await client.query(api.relay.responses, responsesFor(['req']))
+        ).toEqual([])
     })
 
     test('http routes stay registered', () => {
@@ -836,7 +844,6 @@ describe('Relay HTTP fallback', () => {
 
 describe('Relay logging', () => {
     test('no Relay path logs or echoes envelope contents', async () => {
-        vi.stubEnv('CONTROLLER_REGISTRATION_SECRET', REGISTRATION_SECRET)
         const logged: unknown[][] = []
         for (const method of [
             'log',
@@ -870,11 +877,10 @@ describe('Relay logging', () => {
 
         await client.mutation(api.relay.send, { sealed: sealedRequest() })
         await controller.query(api.relay.pendingForMe, {})
-        await t.fetch('/relay/pending', {
+        await controller.fetch('/relay/pending', {
             method: 'POST',
             body: JSON.stringify({
                 controllerId: CONTROLLER_ID,
-                registrationSecret: REGISTRATION_SECRET,
             }),
         })
         await controller.mutation(api.relay.respondAsController, {
@@ -897,10 +903,9 @@ describe('Relay logging', () => {
                 sealed: sealedResponse({ controllerId: 'controller-2' }),
             })
         )
-        const badHttp = await t.fetch('/relay/respond', {
+        const badHttp = await controller.fetch('/relay/respond', {
             method: 'POST',
             body: JSON.stringify({
-                registrationSecret: REGISTRATION_SECRET,
                 sealed: { ...sealedResponse(), header: { requestId: 'x' } },
             }),
         })

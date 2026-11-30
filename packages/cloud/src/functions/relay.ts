@@ -156,15 +156,17 @@ export const membership = authedQuery({
 /**
  * The Controller publishes a signed projection from its outbox. Takes any
  * value: the signature check, against the Controller's registered key, is
- * the gate. The HTTP route has checked the registration secret.
+ * the gate. The HTTP route has checked the Controller session, and the
+ * projection must name that Controller.
  */
 export const publishMembershipInternal = internalMutation({
     args: {
+        controllerId: v.string(),
         signed: v.any(),
     },
     returns: v.union(v.literal('stored'), v.literal('stale')),
     handler: async (ctx, args) => {
-        return await publishProjection(ctx, args.signed)
+        return await publishProjection(ctx, args.signed, args.controllerId)
     },
 })
 
@@ -354,27 +356,16 @@ export const respondAsController = mutation({
     },
 })
 
-/** HTTP fallback write; the caller has checked the registration secret. */
+/** HTTP fallback write, for the Controller whose session the route checked. */
 export const respondInternal = internalMutation({
     args: {
+        controllerId: v.string(),
         sealed: sealedToClientValidator,
     },
     returns: v.id('relayMessages'),
     handler: async (ctx, args) => {
-        return await writeToClient(ctx, args.sealed)
-    },
-})
-
-export const respond = mutation({
-    args: {
-        sealed: sealedToClientValidator,
-        registrationSecret: v.optional(v.string()),
-    },
-    returns: v.id('relayMessages'),
-    handler: async (ctx, args) => {
-        const expected = process.env.CONTROLLER_REGISTRATION_SECRET
-        if (expected && args.registrationSecret !== expected) {
-            throw new Error('Unauthorized')
+        if (args.sealed.header.controllerId !== args.controllerId) {
+            throw relayError('wrong_controller')
         }
         return await writeToClient(ctx, args.sealed)
     },

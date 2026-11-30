@@ -1,7 +1,7 @@
 'use client'
 
 import { useAuth, useUser } from '@clerk/nextjs'
-import { api, useMutation, useQuery } from '@nemu/cloud'
+import { api, useConvex, useQuery } from '@nemu/cloud'
 import {
     buildTlsTrustUrl,
     discardLegacyClientTokens,
@@ -37,30 +37,31 @@ import { dashboardKeyStore } from '~/lib/access-client-keys'
 type Phase = 'discover' | 'pair' | 'saving' | 'done'
 
 const CONVEX_PAIR_TIMEOUT_MS = 15_000
+const CONVEX_PAIR_POLL_MS = 1_000
 
 const UNSUPPORTED_BROWSER_MESSAGE =
     'Use a current version of Chrome, Edge, Safari or Firefox to pair this browser.'
 
-function withTimeout<T>(
-    promise: Promise<T>,
-    ms: number,
-    message: string
-): Promise<T> {
-    return new Promise((resolve, reject) => {
-        const timer = window.setTimeout(() => {
-            reject(new Error(message))
-        }, ms)
-        promise.then(
-            (value) => {
-                window.clearTimeout(timer)
-                resolve(value)
-            },
-            (err: unknown) => {
-                window.clearTimeout(timer)
-                reject(err)
-            }
+/**
+ * Waits until Nemu cloud lists the Home for this Account. Convex learns of
+ * a Membership only from the Controller's signed projection (NEM-135), which
+ * the Controller publishes a few seconds after pairing.
+ */
+async function waitForHome(
+    convex: ReturnType<typeof useConvex>,
+    controllerId: string
+): Promise<void> {
+    const deadline = Date.now() + CONVEX_PAIR_TIMEOUT_MS
+    while (Date.now() < deadline) {
+        const homes = await convex.query(api.controllers.listMine, {})
+        if (homes.some((home) => home.controllerId === controllerId)) return
+        await new Promise((resolve) =>
+            window.setTimeout(resolve, CONVEX_PAIR_POLL_MS)
         )
-    })
+    }
+    throw new Error(
+        'Paired, but Nemu cloud has not confirmed it yet. Check your connection and try Finish pairing again.'
+    )
 }
 
 function formatPairingError(err: unknown): string {
@@ -112,8 +113,12 @@ export default function SetupPage() {
     const { reprobe } = useController()
     const { isSignedIn } = useAuth()
     const { user } = useUser()
-    const createPairing = useMutation(api.pairings.create)
+    const convex = useConvex()
     const mine = useQuery(api.controllers.listMine, isSignedIn ? {} : 'skip')
+    const invitations = useQuery(
+        api.invitations.listMine,
+        isSignedIn ? {} : 'skip'
+    )
     const issuedUrls = useMemo(
         () => lanUrlsFromHostnames((mine ?? []).map((row) => row.lanHostname)),
         [mine]
@@ -281,11 +286,7 @@ export default function SetupPage() {
                 throw new Error('Missing controller id')
             }
 
-            await withTimeout(
-                createPairing({ controllerId: id }),
-                CONVEX_PAIR_TIMEOUT_MS,
-                'Could not reach Nemu cloud. Check your connection and try Finish pairing again.'
-            )
+            await waitForHome(convex, id)
             await reprobe()
             setPhase('done')
             router.replace('/')
@@ -331,6 +332,21 @@ export default function SetupPage() {
 
             {browserSupported && phase === 'discover' ? (
                 <div className="space-y-4">
+                    {invitations?.map((invitation) => (
+                        <div
+                            className="rounded-lg border bg-muted/40 p-3 text-sm"
+                            key={`${invitation.controllerId}/${invitation.invitationId}`}
+                        >
+                            <p className="font-medium">
+                                You&apos;re invited to {invitation.homeName}
+                            </p>
+                            <p className="mt-1 text-muted-foreground text-xs leading-relaxed">
+                                Accept it at home: join that home&apos;s
+                                network, find its controller below, and enter a
+                                pairing code from the owner.
+                            </p>
+                        </div>
+                    ))}
                     <div className="space-y-2">
                         <label
                             className="font-medium text-sm"

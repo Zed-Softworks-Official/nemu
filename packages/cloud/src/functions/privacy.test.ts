@@ -34,8 +34,9 @@ const USER_ID = 'user_2abc'
 /**
  * Every field each Convex table may hold. Adding a field means adding it
  * here, which is the point: a credential cannot slip into a table unseen.
- * `controllers.tlsKeyPem` (the LAN certificate key, NEM-122) and
- * `acmeAccounts.accountKeyPem` are Controller and ACME keys; neither
+ * `controllers.tlsKeyPem` is a LAN certificate key Convex made before
+ * NEM-122; nothing writes it any more and `retireLegacyTlsKeys` deletes
+ * every one. `acmeAccounts.accountKeyPem` is the ACME account key. Neither
  * authenticates as an Access Client.
  */
 const ALLOWED_FIELDS: Record<string, string[]> = {
@@ -49,9 +50,13 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
         'tlsCertPem',
         'tlsKeyPem',
         'tlsExpiresAt',
+        'tlsCsrPem',
+        'tlsOrderStartedAt',
+        'legacyTlsCertPem',
     ],
+    /** Used challenge nonces (NEM-134); not credentials. */
+    spentControllerChallenges: ['controllerId', 'nonce', 'expiresAt'],
     acmeAccounts: ['directoryUrl', 'accountKeyPem'],
-    pairings: ['userId', 'controllerId', 'createdAt', 'role'],
     membershipRoutes: [
         'controllerId',
         'identityEpoch',
@@ -62,7 +67,15 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
         'accessClientIds',
         'signature',
     ],
-    invites: ['controllerId', 'email', 'invitedByUserId', 'createdAt'],
+    invitations: [
+        'controllerId',
+        'identityEpoch',
+        'invitationId',
+        'email',
+        'state',
+        'sequence',
+        'signature',
+    ],
     relayMessages: [
         'kind',
         'controllerId',

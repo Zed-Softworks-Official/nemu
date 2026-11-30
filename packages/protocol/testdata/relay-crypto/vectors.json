@@ -424,6 +424,50 @@
             }
         }
     ],
+    "invitationProjections": [
+        {
+            "name": "pending Invitation",
+            "signed": {
+                "projection": {
+                    "controllerId": "nemu_0123456789abcdef",
+                    "identityEpoch": 3,
+                    "invitationId": "mem_77",
+                    "email": "guest@example.com",
+                    "state": "pending",
+                    "sequence": 3
+                },
+                "signature": "O95bCGwU56iQJhwOAVzlYHmT1SWHsZOIYxIeOg9TDwUY9lhYRPHmICltlr9IJF9e2uZaMTiiuLwvhz9hfTMTBw"
+            }
+        },
+        {
+            "name": "accepted Invitation",
+            "signed": {
+                "projection": {
+                    "controllerId": "nemu_0123456789abcdef",
+                    "identityEpoch": 3,
+                    "invitationId": "mem_77",
+                    "email": "guest@example.com",
+                    "state": "accepted",
+                    "sequence": 4
+                },
+                "signature": "3rW54AtRRtjOsZM8rwgGA6YG5HBwexkO2c-R_SgKOJ7XJFrKg-VcIe8g6h6pdDWRY3r5SOKYwEwBllMkKlabBA"
+            }
+        },
+        {
+            "name": "revoked Invitation",
+            "signed": {
+                "projection": {
+                    "controllerId": "nemu_0123456789abcdef",
+                    "identityEpoch": 3,
+                    "invitationId": "mem_77",
+                    "email": "guest@example.com",
+                    "state": "revoked",
+                    "sequence": 5
+                },
+                "signature": "kxTfJSY0GsUAai4XL5beO7DCPFeLyps9zOrJl2NilxFuoGbXl0x79WkzrnUADyNRhF32ekZrbvx4QLE7hWJvDA"
+            }
+        }
+    ],
     "localSessions": [
         {
             "name": "Local session challenge",
@@ -443,7 +487,84 @@
             "signature": "6c9153544b86a85cc8c81cc788d41992919a31073be07142a004e44d11567f56e1b40f44e9c81a69d30eb1c0decdc35934b2be023fe69fb90296365df5b7c206"
         }
     ],
+    "controllerRegistrations": [
+        {
+            "name": "Controller registration",
+            "controllerId": "nemu_0123456789abcdef",
+            "publicKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
+            "controllerName": "Home",
+            "lanIp": "192.168.1.20",
+            "nonce": "bd4d35109d86dc07404b80290903d7a36ae23e1b995f286082cf81067a82967e",
+            "signature": "83af6d29beb5f5bfbb507a0d2451521946add8be9271c1465960fe0859ceec6cf85b55fc1518ae3087588dfad8282bcec6d4c34334df97232acad692cce18200"
+        },
+        {
+            "name": "Controller registration without a LAN address",
+            "controllerId": "nemu_0123456789abcdef",
+            "publicKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
+            "controllerName": "Home",
+            "lanIp": "",
+            "nonce": "bd4d35109d86dc07404b80290903d7a36ae23e1b995f286082cf81067a82967e",
+            "signature": "efce840ee23fedc3ecc7c88bf1d7aba3ca39c0ec8e4e998c12c13057ed7f517522c5ae88cfdef24709ee43b7ab94f6cffe73274c1fe26e7676132dae8a5d3200"
+        }
+    ],
+    "controllerSessions": [
+        {
+            "name": "Controller session challenge",
+            "controllerId": "nemu_0123456789abcdef",
+            "nonce": "5b311a20b8d10b4fff24a88f0a13043eb36f7be4e855a248e113995b1deaf0e0",
+            "signature": "91f67919988cf6cb70235ac4e67705e7f5dc5409103a837239787f8e815c4112c706200e73e770bf1b25f918d91c5f1443549ec0817d0d5c403b7f99b4382703"
+        }
+    ],
     "rejections": {
+        "controllerRegistrations": [
+            {
+                "name": "claiming the Controller key, signed by another",
+                "controllerId": "nemu_0123456789abcdef",
+                "publicKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
+                "controllerName": "Home",
+                "lanIp": "192.168.1.20",
+                "nonce": "bd4d35109d86dc07404b80290903d7a36ae23e1b995f286082cf81067a82967e",
+                "signature": "f369fbc37ea36e054a9688a45308c30222282951ab9e79c8f08a9fc8145fb5a6dee8887ee0960b12d06dc28e7cdba0b3ddc61548d99c03496319481a5851800e"
+            },
+            {
+                "name": "with its LAN address rewritten",
+                "controllerId": "nemu_0123456789abcdef",
+                "publicKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
+                "controllerName": "Home",
+                "lanIp": "10.0.0.66",
+                "nonce": "bd4d35109d86dc07404b80290903d7a36ae23e1b995f286082cf81067a82967e",
+                "signature": "83af6d29beb5f5bfbb507a0d2451521946add8be9271c1465960fe0859ceec6cf85b55fc1518ae3087588dfad8282bcec6d4c34334df97232acad692cce18200"
+            },
+            {
+                "name": "over another nonce",
+                "controllerId": "nemu_0123456789abcdef",
+                "publicKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
+                "controllerName": "Home",
+                "lanIp": "192.168.1.20",
+                "nonce": "882cdb455d7bf1b5fdeca586912ee7ab7f4bb01d564f0f7461ebe844d81544c8",
+                "signature": "83af6d29beb5f5bfbb507a0d2451521946add8be9271c1465960fe0859ceec6cf85b55fc1518ae3087588dfad8282bcec6d4c34334df97232acad692cce18200"
+            }
+        ],
+        "controllerSessions": [
+            {
+                "name": "over another nonce",
+                "controllerId": "nemu_0123456789abcdef",
+                "nonce": "882cdb455d7bf1b5fdeca586912ee7ab7f4bb01d564f0f7461ebe844d81544c8",
+                "signature": "91f67919988cf6cb70235ac4e67705e7f5dc5409103a837239787f8e815c4112c706200e73e770bf1b25f918d91c5f1443549ec0817d0d5c403b7f99b4382703"
+            },
+            {
+                "name": "for another Controller",
+                "controllerId": "nemu_fedcba9876543210",
+                "nonce": "5b311a20b8d10b4fff24a88f0a13043eb36f7be4e855a248e113995b1deaf0e0",
+                "signature": "91f67919988cf6cb70235ac4e67705e7f5dc5409103a837239787f8e815c4112c706200e73e770bf1b25f918d91c5f1443549ec0817d0d5c403b7f99b4382703"
+            },
+            {
+                "name": "used as a registration signature",
+                "controllerId": "nemu_0123456789abcdef",
+                "nonce": "5b311a20b8d10b4fff24a88f0a13043eb36f7be4e855a248e113995b1deaf0e0",
+                "signature": "83af6d29beb5f5bfbb507a0d2451521946add8be9271c1465960fe0859ceec6cf85b55fc1518ae3087588dfad8282bcec6d4c34334df97232acad692cce18200"
+            }
+        ],
         "lanRefusals": [
             {
                 "name": "over another client nonce",
@@ -905,6 +1026,99 @@
                 },
                 "acceptedCounters": [],
                 "expectedError": "bad_signature"
+            }
+        ],
+        "invitationProjections": [
+            {
+                "name": "signed by a key other than the Controller",
+                "signed": {
+                    "projection": {
+                        "controllerId": "nemu_0123456789abcdef",
+                        "identityEpoch": 3,
+                        "invitationId": "mem_77",
+                        "email": "guest@example.com",
+                        "state": "pending",
+                        "sequence": 3
+                    },
+                    "signature": "vMdIg-8tspNyMqPX8ad0wJsPC7bKZawArCIGPM5_EIBa61Dpobac7PnQQySP6B5ZKBEcUG2E-r3nSYss_9JhBw"
+                },
+                "expectedError": "bad_signature"
+            },
+            {
+                "name": "signed by another Controller",
+                "signed": {
+                    "projection": {
+                        "controllerId": "nemu_fedcba9876543210",
+                        "identityEpoch": 3,
+                        "invitationId": "mem_77",
+                        "email": "guest@example.com",
+                        "state": "pending",
+                        "sequence": 3
+                    },
+                    "signature": "bb6A0v7lz2NSOGy_jk48e3G0LYFfRu_ckeoI2zl8Eq5xukzAHLRIjvgO_PufkeqSNxQgfgCZDb829aMEUIhEBQ"
+                },
+                "expectedError": "wrong_controller"
+            },
+            {
+                "name": "with its email rewritten",
+                "signed": {
+                    "projection": {
+                        "controllerId": "nemu_0123456789abcdef",
+                        "identityEpoch": 3,
+                        "invitationId": "mem_77",
+                        "email": "attacker@example.com",
+                        "state": "pending",
+                        "sequence": 3
+                    },
+                    "signature": "O95bCGwU56iQJhwOAVzlYHmT1SWHsZOIYxIeOg9TDwUY9lhYRPHmICltlr9IJF9e2uZaMTiiuLwvhz9hfTMTBw"
+                },
+                "expectedError": "bad_signature"
+            },
+            {
+                "name": "with a revocation rewritten as pending",
+                "signed": {
+                    "projection": {
+                        "controllerId": "nemu_0123456789abcdef",
+                        "identityEpoch": 3,
+                        "invitationId": "mem_77",
+                        "email": "guest@example.com",
+                        "state": "pending",
+                        "sequence": 5
+                    },
+                    "signature": "kxTfJSY0GsUAai4XL5beO7DCPFeLyps9zOrJl2NilxFuoGbXl0x79WkzrnUADyNRhF32ekZrbvx4QLE7hWJvDA"
+                },
+                "expectedError": "bad_signature"
+            },
+            {
+                "name": "with an email that is not normalized",
+                "signed": {
+                    "projection": {
+                        "controllerId": "nemu_0123456789abcdef",
+                        "identityEpoch": 3,
+                        "invitationId": "mem_77",
+                        "email": "Guest@Example.com",
+                        "state": "pending",
+                        "sequence": 3
+                    },
+                    "signature": "O95bCGwU56iQJhwOAVzlYHmT1SWHsZOIYxIeOg9TDwUY9lhYRPHmICltlr9IJF9e2uZaMTiiuLwvhz9hfTMTBw"
+                },
+                "expectedError": "malformed"
+            },
+            {
+                "name": "with a role added",
+                "signed": {
+                    "projection": {
+                        "controllerId": "nemu_0123456789abcdef",
+                        "identityEpoch": 3,
+                        "invitationId": "mem_77",
+                        "email": "guest@example.com",
+                        "state": "pending",
+                        "sequence": 3,
+                        "role": "owner"
+                    },
+                    "signature": "O95bCGwU56iQJhwOAVzlYHmT1SWHsZOIYxIeOg9TDwUY9lhYRPHmICltlr9IJF9e2uZaMTiiuLwvhz9hfTMTBw"
+                },
+                "expectedError": "malformed"
             }
         ],
         "membershipProjections": [

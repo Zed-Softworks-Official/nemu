@@ -42,6 +42,9 @@ pub(super) async fn empty_home() -> DbPool {
         diesel::delete(members::table).execute(conn)?;
         diesel::delete(pairing_codes::table).execute(conn)?;
         clear_tombstones(conn)?;
+        // Tests that restore a Home raise the epoch; every Home starts at 1.
+        diesel::delete(settings::table.find(crate::relay::handler::IDENTITY_EPOCH_SETTING))
+            .execute(conn)?;
         diesel::delete(settings::table.find(RECOVERY_KEY_SETTING)).execute(conn)
     })
     .await
@@ -78,7 +81,7 @@ pub(crate) fn app_state(pool: DbPool) -> AppState {
             encryption_key: ControllerEncryptionKey::generate(),
         }),
         convex_site_url: None,
-        registration_secret: None,
+        convex: None,
         lan_ip: None,
         updater: Arc::new(crate::updater_control::SocketUpdater::new(
             "/nonexistent/nemu-updater.sock",

@@ -1,0 +1,178 @@
+# External crypto review packet
+
+This packet is for the outside reviewer of NEM-124. It covers what to review, the threat model, where each piece lives, the evidence that already passes, and the decisions we want challenged. Everything here describes the code at commit [`85e9801`](https://github.com/Zed-Softworks-Official/nemu/tree/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c). Line numbers and file contents may differ on later commits.
+
+Nemu is a self-hosted smart-home **Controller** (Rust, "Core") on the home network, plus **Access Clients** (a Next.js dashboard and an Expo mobile app) that pair with it. When an Access Client is away from home it reaches the Controller through **Relay**, a mailbox in Convex, a hosted backend. The Controller is the authority for the Home. Convex only routes. The terms used here are defined in [`CONTEXT.md`](../../CONTEXT.md).
+
+## Scope
+
+In scope. Every item has a Rust twin in Core and a TypeScript twin in `@nemu/protocol`, except where noted:
+
+1. **CPace pairing**: draft-irtf-cfrg-cpace, ristretto255 with SHA-512, keyed by a 6-digit Pairing code. Both sides' Ed25519 and X25519 public keys go into the associated data, with key confirmation in both directions (ADR-0037).
+2. **HPKE base mode, hand-written**: RFC 9180, one suite only: DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305.
+3. **Envelope seal and open**:
+   - A request is HPKE-sealed to the Controller with its clear header as AAD, and the Access Client signs it with Ed25519.
+   - The response and push keys are exported from the request's HPKE context. The response binds the SHA-256 of the request as the Controller received it.
+   - Pushes use the push key with the push counter as the nonce.
+   - A rejected request still gets a sealed answer, through `reply_keys`.
+4. **Access grant**: an EdDSA JWS the Controller issues, binding an Access Client's two public keys to its Membership.
+5. **Replay window**: a 64-entry sliding window over request counters, per Access Client.
+6. **Local session challenge and signed LAN refusal**: how an Access Client proves it holds its key on the home network. A refusal is signed over the client's own nonce, so nobody else can forge a "pair again".
+7. **Signed Membership routing projections and signed Invitation projections**: Controller-signed facts that Convex routes on and stores.
+8. **Controller session challenges**: how the Controller authenticates to Convex.
+   - Convex issues a stateless nonce: expiry, 8 random bytes and a 128-bit HMAC-SHA256 tag over both and the Controller ID.
+   - The Controller signs it with its Ed25519 identity key, to register (binding the Controller ID to that key on first use) or to get a session JWT.
+   - The nonce code is TypeScript only, in Convex.
+9. **Ed25519 strictness on both sides**:
+   - Rust uses `verify_strict`.
+   - TypeScript uses hand-written cofactorless verification with the same rules.
+   - Both refuse weak keys: small-order, torsion and non-canonical.
+
+Out of scope:
+- TLS. Pairing doesn't depend on it, by design (ADR-0037).
+- The LAN certificate issuance flow (NEM-122). A design note is under "Known decisions".
+- Clerk Account authentication.
+- The Controller session JWT itself: ES256 through `jose`, validated by Convex.
+- Matter and Zigbee.
+- Device firmware.
+- Denial of service against Convex.
+- Host OS hardening.
+- Physical attacks on the Controller.
+- Key storage on the clients beyond how it's described below.
+
+## Threat model
+
+Drawn from ADR-0001, ADR-0005, ADR-0009, ADR-0011, ADR-0037 and the privacy rule in [`AGENTS.md`](../../AGENTS.md).
+
+**Convex, or anyone who can read or write it** (operator, breach, subpoena).
+- Can see:
+  - Relay envelope clear headers: Controller ID, identity epoch, Access Client ID, request ID, counter, expiry.
+  - Ciphertexts and signatures.
+  - Signed projections: Account ID, Access Client IDs, and the invitee's email.
+  - Controller public keys.
+  - Certificate chains and CSRs.
+- Must not be able to:
+  - read or forge Commands, Device state or results;
+  - make a client accept a forged response or push;
+  - add itself or an Account to a Home;
+  - make anyone an Owner;
+  - impersonate a Controller to Access Clients;
+  - learn any private key.
+- Can deny service and drop or delay messages. That's accepted.
+
+**Someone on the home Wi‑Fi**, active man in the middle included.
+- Can see and alter all LAN traffic, including plain HTTP pairing.
+- Must not be able to:
+  - pair with the Controller without the Pairing code;
+  - learn the code offline from a recorded exchange;
+  - get better than one online guess per pairing attempt;
+  - make a client drop its keys with a forged refusal.
+
+**A stolen or revoked phone.**
+- Holds its own Access Client keys.
+- After revocation, a tombstone holds its ID and public keys. It must then be refused over LAN and Relay, and must not get a Relay message routed or opened. Before revocation it can do what its Membership allows, which is accepted.
+
+**Someone who records Relay traffic.**
+- Must not be able to decrypt it later.
+- Must not be able to replay a request, either to a running Controller or one restarted from its database.
+- Must not be able to get a retried write run twice; a retry gets the stored outcome.
+
+**Someone who knows a Controller ID.** Controller IDs are public: they appear in the LAN hostname.
+- Must not be able to:
+  - register their own key for that ID;
+  - get a Controller session for it;
+  - publish projections for it;
+  - order a certificate for its hostname;
+  - use up its challenges.
+
+## Code map
+
+Links are fixed at commit `85e9801`. Core paths are under `platform/core/src/relay_crypto/`, TypeScript paths under `packages/protocol/src/relay-crypto/`.
+
+| Item | Rust (Core) | TypeScript (`@nemu/protocol`) |
+| --- | --- | --- |
+| Wire helpers (`lv_cat`, base64url) | [`wire.rs`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/platform/core/src/relay_crypto/wire.rs) | [`bytes.ts`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/packages/protocol/src/relay-crypto/bytes.ts) |
+| CPace | [`cpace.rs`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/platform/core/src/relay_crypto/cpace.rs): `calculate_generator`, `scalar_mult_vfy`, `isk_ir`, `confirmation_tag`, `Initiator`, `Responder` | [`cpace.ts`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/packages/protocol/src/relay-crypto/cpace.ts): `calculateGenerator`, `scalarMultVfy`, `iskIr`, `confirmationTag`, `CpaceInitiator`, `CpaceResponder` |
+| HPKE | [`hpke.rs`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/platform/core/src/relay_crypto/hpke.rs): `setup_base_sender`, `setup_base_receiver`, `Context::{seal, open, export}`, `derive_key_pair` | [`hpke.ts`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/packages/protocol/src/relay-crypto/hpke.ts): `setupBaseSender`, `setupBaseReceiver`, `HpkeContext`, `deriveKeyPair`, `acceptableEncryptionKey` |
+| Envelopes | [`envelope.rs`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/platform/core/src/relay_crypto/envelope.rs): `seal_request`, `open_request`, `request_digest`, `reply_keys`, `seal_response`, `open_response`, `seal_push`, `open_push` | [`envelope.ts`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/packages/protocol/src/relay-crypto/envelope.ts): same names in camelCase |
+| Access grant | [`grant.rs`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/platform/core/src/relay_crypto/grant.rs): `issue_grant`, `verify_grant` | [`grant.ts`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/packages/protocol/src/relay-crypto/grant.ts): `issueGrant`, `verifyGrant` |
+| Replay window | [`replay.rs`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/platform/core/src/relay_crypto/replay.rs): `ReplayWindow::accept` | [`replay.ts`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/packages/protocol/src/relay-crypto/replay.ts): `acceptCounter` |
+| Local session and LAN refusal; key checks | [`session.rs`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/platform/core/src/relay_crypto/session.rs): `verify_challenge`, `sign_refusal`, `acceptable_signing_key`, `acceptable_encryption_key` | [`session.ts`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/packages/protocol/src/relay-crypto/session.ts): `signLocalSessionChallenge`, `verifyLanRefusal` |
+| Membership routing projection | [`projection.rs`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/platform/core/src/relay_crypto/projection.rs): `sign_projection` | [`projection.ts`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/packages/protocol/src/relay-crypto/projection.ts): `verifyMembershipProjection`, `supersedesProjection` |
+| Invitation projection | [`invitation.rs`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/platform/core/src/relay_crypto/invitation.rs): `sign_invitation` | [`invitation.ts`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/packages/protocol/src/relay-crypto/invitation.ts): `verifyInvitationProjection` |
+| Controller challenge signatures | [`controller_auth.rs`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/platform/core/src/relay_crypto/controller_auth.rs): `sign_registration`, `sign_session` | [`controller-auth.ts`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/packages/protocol/src/relay-crypto/controller-auth.ts): `verifyControllerRegistration`, `verifyControllerSession` |
+| Ed25519 strictness | `ed25519_dalek::VerifyingKey::verify_strict` at each call site | [`signing.ts`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/packages/protocol/src/relay-crypto/signing.ts): `ed25519Verify`, `acceptableSigningKey` |
+
+Where the primitives are used:
+
+- **Pairing on the Controller.** [`platform/core/src/pairing/exchange.rs`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/platform/core/src/pairing/exchange.rs) runs CPace and enforces the attempt limits. [`pairing/codes.rs`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/platform/core/src/pairing/codes.rs) handles code expiry, and [`pairing/local_sessions.rs`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/platform/core/src/pairing/local_sessions.rs) the Local session nonces.
+- **Relay on the Controller.** [`platform/core/src/relay/handler.rs`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/platform/core/src/relay/handler.rs) opens requests, checks tombstones and the replay window, and stores outcomes for retries.
+- **The Controller's side of Convex authentication.** [`platform/core/src/registration.rs`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/platform/core/src/registration.rs), in `ControllerSessions`.
+- **Convex's side of the Controller challenge.** [`packages/cloud/src/lib/controllerChallenge.ts`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/packages/cloud/src/lib/controllerChallenge.ts) holds `issueNonce`, `checkNonce` and `spendNonce`. [`packages/cloud/src/functions/controllers.ts`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/packages/cloud/src/functions/controllers.ts) holds `registerController`, `acceptSessionChallenge` and the HTTP actions.
+- **Convex's projection checks.** [`packages/cloud/src/lib/membershipRoutes.ts`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/packages/cloud/src/lib/membershipRoutes.ts) and [`lib/invitations.ts`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/packages/cloud/src/lib/invitations.ts). [`functions/relay.ts`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/packages/cloud/src/functions/relay.ts) routes Relay on the projections.
+
+## Evidence
+
+**Shared wire vectors.** [`packages/protocol/testdata/relay-crypto/vectors.json`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/packages/protocol/testdata/relay-crypto/vectors.json) is generated by [`build-vectors.ts`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/packages/protocol/src/relay-crypto/build-vectors.ts). Both implementations rebuild every vector from fixed inputs and must produce the same bytes. Each vector also comes with rejections that must fail. The vectors cover:
+- HPKE RFC 9180 A.2.1, which is the matching suite, ChaCha20-Poly1305.
+- CPace draft B.3, the ristretto255 vectors.
+- A full pairing transcript and its rejections.
+- Sealed requests, responses and pushes.
+- Access grants.
+- Membership and Invitation projections.
+- Local session challenges and LAN refusals.
+- Controller registration and session challenges.
+- Ed25519 and X25519 edge cases: small-order points, non-canonical encodings, and S ≥ L.
+
+To run them:
+
+```bash
+pnpm --filter @nemu/protocol test         # TypeScript: vectors.test.ts and the rest (291 tests)
+cd platform/core && cargo test relay_crypto   # Rust: relay_crypto::vectors and unit tests
+```
+
+To regenerate the vectors after a deliberate change to the wire format, run `NEMU_WRITE_VECTORS=1 pnpm --filter @nemu/protocol test`, then run Core's tests again.
+
+**Behavior tests.**
+- **Pairing, Local sessions, Relay handling and the outboxes (Core):**
+  - [`api/local_access_tests.rs`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/platform/core/src/api/local_access_tests.rs)
+  - [`relay/handler_tests.rs`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/platform/core/src/relay/handler_tests.rs)
+  - [`api/routing_tests.rs`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/platform/core/src/api/routing_tests.rs)
+  - [`api/invitation_tests.rs`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/platform/core/src/api/invitation_tests.rs)
+
+  These need PostgreSQL: run `cargo test -- --include-ignored` with `CAPABILITY_TEST_DATABASE_URL` set.
+- **Convex checks:**
+  - [`controllerAuth.test.ts`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/packages/cloud/src/functions/controllerAuth.test.ts) covers nonce reuse and expiry, forged nonces, key binding and session-only endpoints.
+  - [`membershipRoutes.test.ts`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/packages/cloud/src/functions/membershipRoutes.test.ts), [`invitations.test.ts`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/packages/cloud/src/functions/invitations.test.ts) and [`relay.test.ts`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/packages/cloud/src/functions/relay.test.ts) cover the projections and Relay routing.
+  - [`privacy.test.ts`](https://github.com/Zed-Softworks-Official/nemu/blob/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c/packages/cloud/src/functions/privacy.test.ts) lists every field Convex may store.
+
+  Run them with `pnpm --filter @nemu/cloud test`.
+
+## Known decisions and open questions
+
+**Decisions we want reviewed, not just accepted:**
+
+- **CPace is our own code** (ADR-0037).
+  - We found no maintained, reviewed CPace library for both Rust and JS that implements the same suite.
+  - It runs on `curve25519-dalek` in Rust and `@noble/curves` in TypeScript.
+  - It is checked against the draft's vectors and against each other.
+  - A 6-digit code gives one online guess per attempt. The Controller allows 5 attempts per code (`MAX_PAIRING_ATTEMPTS`), and a code expires after 5 minutes (`PAIRING_CODE_TTL_MINUTES`). Recovery Key pairing allows 5 attempts per hour (`MAX_RECOVERY_ATTEMPTS`, `RECOVERY_WINDOW`).
+- **HPKE is hand-written for one suite.** That keeps the same bytes on Hermes (React Native) with no WASM. The response and push keys are exported from the request's context, under distinct labels.
+- **Strict Ed25519 everywhere.** TypeScript reimplements `verify_strict`'s rules, because noble's cofactored check would accept signatures Core refuses. Keys must be canonical, prime-order and not small-order.
+- **Rejected requests are answered.** The answer is sealed and signed under keys from the request's encapsulation alone (`reply_keys`). The response binds the request digest, so it can't be mistaken for the answer to a different request.
+- **Controller challenge nonces are stateless.** The nonce MAC key is derived from the Controller session signing key by SHA-256 with a label. Spent nonces are recorded until they expire, at most 60 seconds. The MAC is HMAC-SHA256 truncated to 16 bytes.
+- **A Controller ID is bound to its key on first use.** There's no key rotation in beta; a new key means a new Controller identity (NEM-143). Controller IDs carry 64 random bits.
+- **Projections and freshness.** Projections are ordered by identity epoch, then sequence. A restored Home (a new epoch) wins whatever its sequence.
+
+**No hardware-backed keys:**
+- Web clients use non-extractable Web Crypto Ed25519 and X25519 keys in IndexedDB.
+- Mobile uses `expo-secure-store`, so the OS keystore protects the stored key bytes, but the crypto runs in JS.
+- The Controller's identity key is in its PostgreSQL database.
+
+**Open questions:**
+- Is the attempt limit enough for a 6-digit code, given that a code can be reissued?
+- Is truncating the response and push key export, and the nonce MAC, to their lengths sound?
+- Are there gaps in replay protection across a Controller restore? The identity epoch rises on restore; NEM-147 tracks that.
+- Should Invitation projections carry an expiry?
+
+**LAN certificates (out of scope, for context).** The Controller makes a P-256 key and sends Convex a CSR. Convex orders the certificate through ACME DNS-01 and never sees the key (NEM-122). Pairing doesn't trust this certificate.

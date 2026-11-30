@@ -30,7 +30,6 @@ function setup(
 ) {
     const keyStore = createMemoryAccessClientKeyStore()
     const connectors = fakeControllerConnectors(controller, ...others)
-    const memberships: string[] = []
     const pairing = createAccessClientPairing({
         home: { controllerId: controller.controllerId, name: 'Beach House' },
         lanCandidates: [controller.baseUrl],
@@ -40,20 +39,17 @@ function setup(
         pairOnLan: async (_baseUrl, code, staging) => {
             await pairFakeAccessClient(controller, staging, { code })
         },
-        recordMembership: async (controllerId) => {
-            memberships.push(controllerId)
-        },
         ...overrides,
     })
     const states: AccessClientPairingState[] = []
     pairing.subscribe((state) => states.push(state))
-    return { pairing, keyStore, memberships, states }
+    return { pairing, keyStore, states }
 }
 
 describe('Access Client pairing for the selected Home', () => {
     it('pairs on LAN with a code and keeps the Home Access Client keys', async () => {
         const home = new FakeController({ controllerId: 'home-a' })
-        const { pairing, keyStore, memberships } = setup(home)
+        const { pairing, keyStore } = setup(home)
 
         await pairing.start()
         assert.equal(pairing.getState().phase, 'awaitingCode')
@@ -65,7 +61,6 @@ describe('Access Client pairing for the selected Home', () => {
         const record = await keyStore.load('home-a')
         assert.ok(record)
         assert.ok(home.accepts(record.enrollment.accessClientId))
-        assert.deepEqual(memberships, ['home-a'])
     })
 
     it('reports a wrong code and lets the person try again', async () => {
@@ -172,7 +167,7 @@ describe('Access Client pairing for the selected Home', () => {
     it('cancels in-flight pairing without keeping keys', async () => {
         const home = new FakeController({ controllerId: 'home-a' })
         const gate = deferred<void>()
-        const { pairing, keyStore, memberships } = setup(home, {
+        const { pairing, keyStore } = setup(home, {
             pairOnLan: async (_baseUrl, code, staging) => {
                 await gate.promise
                 await pairFakeAccessClient(home, staging, { code })
@@ -190,24 +185,6 @@ describe('Access Client pairing for the selected Home', () => {
         await submitted
 
         assert.equal(pairing.getState().phase, 'cancelled')
-        assert.equal(await keyStore.load('home-a'), null)
-        assert.deepEqual(memberships, [])
-    })
-
-    it('does not keep keys when recording the Membership fails', async () => {
-        const home = new FakeController({ controllerId: 'home-a' })
-        const { pairing, keyStore } = setup(home, {
-            recordMembership: async () => {
-                throw new Error('Not invited to this home')
-            },
-        })
-
-        await pairing.start()
-        await pairing.submitCode(home.pairingCode)
-
-        const state = pairing.getState()
-        assert.equal(state.phase, 'failed')
-        assert.match(state.phase === 'failed' ? state.message : '', /invited/)
         assert.equal(await keyStore.load('home-a'), null)
     })
 })

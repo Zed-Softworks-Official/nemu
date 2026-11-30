@@ -5,9 +5,10 @@ import {
     sealedRequestSchema,
     sealedResponseSchema,
 } from '@nemu/protocol/relay-crypto'
-import { ConvexError, type Infer, v } from 'convex/values'
+import { type Infer, v } from 'convex/values'
 import { components } from '../functions/_generated/api'
 import type { Doc } from '../functions/_generated/dataModel'
+import { codedError } from './errors'
 
 /** How long Convex keeps an uncollected response or push. */
 export const RELAY_TTL_MS = 5 * 60 * 1000
@@ -128,12 +129,8 @@ export type RelayErrorCode =
     /** The Account holds no active Membership in this Home (NEM-133). */
     | 'no_membership'
 
-export function relayError(code: RelayErrorCode): ConvexError<{
-    code: RelayErrorCode
-}> {
-    const error = new ConvexError({ code })
-    error.message = code
-    return error
+export function relayError(code: RelayErrorCode) {
+    return codedError(code)
 }
 
 function opaqueWithinBounds(...fields: string[]): boolean {

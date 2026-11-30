@@ -9,30 +9,53 @@ export default defineSchema({
         registeredAt: v.number(),
         lanIp: v.optional(v.string()),
         lanHostname: v.optional(v.string()),
+        /** The LAN certificate chain, ordered for the Controller's CSR. */
         tlsCertPem: v.optional(v.string()),
-        tlsKeyPem: v.optional(v.string()),
         tlsExpiresAt: v.optional(v.number()),
+        /**
+         * The CSR waiting for a certificate (NEM-122). The Controller made
+         * its key pair; Convex never sees the private key.
+         */
+        tlsCsrPem: v.optional(v.string()),
+        /** When an order for `tlsCsrPem` started, so only one runs at once. */
+        tlsOrderStartedAt: v.optional(v.number()),
+        /**
+         * A certificate whose key Convex made, before NEM-122, waiting to be
+         * revoked once the Controller has fetched one for its own key.
+         */
+        legacyTlsCertPem: v.optional(v.string()),
+        /**
+         * Before NEM-122 only: a LAN TLS private key Convex made. Nothing
+         * writes it; `retireLegacyTlsKeys` deletes every one. Leaves the
+         * schema once that has run in every deployment.
+         */
+        tlsKeyPem: v.optional(v.string()),
     }).index('by_controller_id', ['controllerId']),
+
+    /**
+     * Challenge nonces already used by a Controller to register or to get a
+     * Controller session (ADR-0009, NEM-134), kept until they expire so none
+     * is used twice. Issuing a nonce stores nothing: it carries its own
+     * expiry and a MAC.
+     */
+    spentControllerChallenges: defineTable({
+        controllerId: v.string(),
+        /** 32 random bytes, base64url. */
+        nonce: v.string(),
+        expiresAt: v.number(),
+    })
+        .index('by_nonce', ['nonce'])
+        .index('by_expires_at', ['expiresAt']),
 
     acmeAccounts: defineTable({
         directoryUrl: v.string(),
         accountKeyPem: v.string(),
     }).index('by_directory', ['directoryUrl']),
 
-    pairings: defineTable({
-        userId: v.string(),
-        controllerId: v.string(),
-        createdAt: v.number(),
-        role: v.optional(v.union(v.literal('owner'), v.literal('member'))),
-    })
-        .index('by_user', ['userId'])
-        .index('by_user_and_controller', ['userId', 'controllerId'])
-        .index('by_controller', ['controllerId']),
-
     /**
      * Signed Membership routing projections (ADR-0005, NEM-133): the latest
      * one per Membership, as the Controller signed it. Routing facts only.
-     * Relay routes on these, not on `pairings`.
+     * Relay routes on these, and an Account's Homes are its active ones.
      */
     membershipRoutes: defineTable({
         controllerId: v.string(),
@@ -53,16 +76,33 @@ export default defineSchema({
     })
         .index('by_membership', ['controllerId', 'membershipId'])
         .index('by_controller_and_account', ['controllerId', 'accountId'])
+        .index('by_account', ['accountId'])
         .index('by_controller_and_epoch', ['controllerId', 'identityEpoch']),
 
-    invites: defineTable({
+    /**
+     * Signed Invitation projections (ADR-0005, NEM-135): the latest one per
+     * Invitation, as the Controller signed it. The Controller is the only
+     * Invitation authority; Convex lists pending ones to the invitee by
+     * email so their app can say "accept this at home".
+     */
+    invitations: defineTable({
         controllerId: v.string(),
+        identityEpoch: v.number(),
+        /** The Controller's pending Member ID. */
+        invitationId: v.string(),
+        /** Normalized: trimmed and lowercase. */
         email: v.string(),
-        invitedByUserId: v.string(),
-        createdAt: v.number(),
+        state: v.union(
+            v.literal('pending'),
+            v.literal('revoked'),
+            v.literal('accepted')
+        ),
+        sequence: v.number(),
+        /** The Controller's Ed25519 signature, base64url. */
+        signature: v.string(),
     })
-        .index('by_email', ['email'])
-        .index('by_controller_and_email', ['controllerId', 'email']),
+        .index('by_invitation', ['controllerId', 'invitationId'])
+        .index('by_email_and_state', ['email', 'state']),
 
     /**
      * Relay mailbox (ADR-0001). Each row is a sealed envelope's clear header

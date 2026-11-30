@@ -12,6 +12,12 @@ import { ed25519 } from '@noble/curves/ed25519.js'
 import { buildRelayCryptoVectors } from './build-vectors.ts'
 import { hexDecode, hexEncode, utf8Decode, utf8Encode } from './bytes.ts'
 import {
+    signControllerRegistration,
+    signControllerSession,
+    verifyControllerRegistration,
+    verifyControllerSession,
+} from './controller-auth.ts'
+import {
     CpaceError,
     CpaceInitiator,
     CpaceResponder,
@@ -46,6 +52,10 @@ import {
     setupBaseReceiver,
     setupBaseSender,
 } from './hpke.ts'
+import {
+    signInvitationProjection,
+    verifyInvitationProjection,
+} from './invitation.ts'
 import {
     ProjectionError,
     signMembershipProjection,
@@ -505,7 +515,7 @@ describe('Membership routing projections', () => {
     for (const v of fixture.membershipProjections) {
         it(`signs and verifies: ${v.name}`, async () => {
             const signed = await signMembershipProjection(
-                v.signed.projection as never,
+                v.signed.projection,
                 ed25519Signer(h(controller.signingSecret))
             )
             assert.deepEqual(signed, v.signed)
@@ -615,6 +625,117 @@ describe('LAN pair-again refusals', () => {
                 verifyLanRefusal(
                     h(controller.signingPublic),
                     refusal(r),
+                    h(r.signature)
+                ),
+                false
+            )
+        })
+    }
+})
+
+describe('Invitation projections', () => {
+    const CONTROLLER_ID =
+        fixture.membershipProjections[0]?.signed.projection.controllerId ?? ''
+
+    for (const v of fixture.invitationProjections) {
+        it(`signs and verifies: ${v.name}`, async () => {
+            const signed = await signInvitationProjection(
+                v.signed.projection,
+                ed25519Signer(h(controller.signingSecret))
+            )
+            assert.deepEqual(signed, v.signed)
+            assert.deepEqual(
+                verifyInvitationProjection(
+                    v.signed,
+                    v.signed.projection.controllerId,
+                    h(controller.signingPublic)
+                ),
+                v.signed.projection
+            )
+        })
+    }
+
+    for (const r of fixture.rejections.invitationProjections) {
+        it(`rejects an Invitation projection ${r.name}`, () => {
+            assert.throws(
+                () =>
+                    verifyInvitationProjection(
+                        r.signed,
+                        CONTROLLER_ID,
+                        h(controller.signingPublic)
+                    ),
+                (error) =>
+                    error instanceof ProjectionError &&
+                    error.code === r.expectedError
+            )
+        })
+    }
+})
+
+describe('Controller authentication', () => {
+    const registration = (v: {
+        controllerId: string
+        publicKey: string
+        controllerName: string
+        lanIp: string
+        nonce: string
+    }) => ({
+        controllerId: v.controllerId,
+        publicKey: h(v.publicKey),
+        name: v.controllerName,
+        lanIp: v.lanIp,
+        nonce: h(v.nonce),
+    })
+    const session = (v: { controllerId: string; nonce: string }) => ({
+        controllerId: v.controllerId,
+        nonce: h(v.nonce),
+    })
+
+    for (const v of fixture.controllerRegistrations) {
+        it(`signs and verifies: ${v.name}`, async () => {
+            const signature = await signControllerRegistration(
+                ed25519Signer(h(controller.signingSecret)),
+                registration(v)
+            )
+            assert.equal(hexEncode(signature), v.signature)
+            assert.ok(
+                verifyControllerRegistration(registration(v), h(v.signature))
+            )
+        })
+    }
+
+    for (const r of fixture.rejections.controllerRegistrations) {
+        it(`rejects a registration ${r.name}`, () => {
+            assert.equal(
+                verifyControllerRegistration(registration(r), h(r.signature)),
+                false
+            )
+        })
+    }
+
+    for (const v of fixture.controllerSessions) {
+        it(`signs and verifies: ${v.name}`, async () => {
+            const signature = await signControllerSession(
+                ed25519Signer(h(controller.signingSecret)),
+                session(v)
+            )
+            assert.equal(hexEncode(signature), v.signature)
+            assert.ok(
+                verifyControllerSession(
+                    h(controller.signingPublic),
+                    session(v),
+                    h(v.signature)
+                )
+            )
+        })
+    }
+
+    for (const r of fixture.rejections.controllerSessions) {
+        it(`rejects a session challenge ${r.name}`, () => {
+            assert.equal(
+                verifyControllerSession(
+                    h(controller.signingPublic),
+                    session(r),
                     h(r.signature)
                 ),
                 false

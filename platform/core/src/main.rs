@@ -42,7 +42,6 @@ use devices::{DeviceRegistry, StateCache};
 use identity::load_or_create_identity;
 use mqtt::{create_client, spawn_mqtt_loop};
 use pairing::codes::mint_pairing_code;
-use registration::register_with_retry;
 use relay::client::spawn_relay_loop;
 use state::{AppState, HealthFlags};
 use updater_control::SocketUpdater;
@@ -103,17 +102,28 @@ async fn main() {
         info!(lan_ip = %ip, "detected LAN IPv4 for trusted hostname");
     }
 
-    if let Some(site_url) = &config.convex_site_url {
-        let _session = register_with_retry(
-            site_url,
-            &identity,
-            config.registration_secret.as_deref(),
-            lan_ip.as_deref(),
-        )
-        .await;
-    } else {
-        warn!("NEMU_CONVEX_SITE_URL unset; skipping Convex registration");
-    }
+    let identity = Arc::new(identity);
+    let convex = match &config.convex_site_url {
+        Some(site_url) => {
+            match registration::ControllerSessions::http(site_url, identity.clone(), lan_ip.clone())
+            {
+                Ok(sessions) => {
+                    if let Err(error) = sessions.register().await {
+                        warn!(%error, "initial Convex registration failed; will retry from relay loop");
+                    }
+                    Some(Arc::new(sessions))
+                }
+                Err(error) => {
+                    warn!(%error, "NEMU_CONVEX_SITE_URL is unusable; skipping Convex");
+                    None
+                }
+            }
+        }
+        None => {
+            warn!("NEMU_CONVEX_SITE_URL unset; skipping Convex registration");
+            None
+        }
+    };
 
     // First-run bootstrap: mint a pairing code and print it when nobody is paired yet.
     match pairing::access_clients::count_access_clients(&pool).await {
@@ -169,9 +179,9 @@ async fn main() {
         mqtt: mqtt_handle,
         events,
         health: Arc::new(HealthFlags::default()),
-        identity: Arc::new(identity),
+        identity,
         convex_site_url: config.convex_site_url.clone(),
-        registration_secret: config.registration_secret.clone(),
+        convex,
         lan_ip: lan_ip.clone(),
         capability_watches: Arc::default(),
         pairing_runs: Arc::default(),

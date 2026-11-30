@@ -16,6 +16,10 @@ import {
     utf8Encode,
 } from './bytes.ts'
 import {
+    signControllerRegistration,
+    signControllerSession,
+} from './controller-auth.ts'
+import {
     CpaceInitiator,
     CpaceResponder,
     confirmationTag,
@@ -35,6 +39,10 @@ import {
 } from './envelope.ts'
 import { type AccessGrant, issueGrant } from './grant.ts'
 import { x25519PublicKey } from './hpke.ts'
+import {
+    type InvitationProjection,
+    signInvitationProjection,
+} from './invitation.ts'
 import {
     type MembershipProjection,
     signMembershipProjection,
@@ -623,6 +631,74 @@ export async function buildRelayCryptoVectors() {
         signer(controller)
     )
 
+    const registration = {
+        controllerId: CONTROLLER_ID,
+        publicKey: hexDecode(controller.signingPublic),
+        name: 'Home',
+        lanIp: '192.168.1.20',
+        nonce: seed('controller-auth/register-nonce'),
+    }
+    const registrationSignature = await signControllerRegistration(
+        signer(controller),
+        registration
+    )
+    const impostorRegistration = {
+        ...registration,
+        publicKey: hexDecode(impostor.signingPublic),
+    }
+    const impostorRegistrationSignature = await signControllerRegistration(
+        signer(impostor),
+        impostorRegistration
+    )
+    const registrationJson = (
+        r: typeof registration,
+        signature: Uint8Array,
+        overrides: Record<string, string> = {}
+    ) => ({
+        controllerId: r.controllerId,
+        publicKey: hexEncode(r.publicKey),
+        controllerName: r.name,
+        lanIp: r.lanIp,
+        nonce: hexEncode(r.nonce),
+        signature: hexEncode(signature),
+        ...overrides,
+    })
+    const controllerSession = {
+        controllerId: CONTROLLER_ID,
+        nonce: seed('controller-auth/session-nonce'),
+    }
+    const controllerSessionSignature = await signControllerSession(
+        signer(controller),
+        controllerSession
+    )
+    const controllerSessionJson = (overrides: Record<string, string> = {}) => ({
+        controllerId: controllerSession.controllerId,
+        nonce: hexEncode(controllerSession.nonce),
+        signature: hexEncode(controllerSessionSignature),
+        ...overrides,
+    })
+
+    const pendingInvitation: InvitationProjection = {
+        controllerId: CONTROLLER_ID,
+        identityEpoch: IDENTITY_EPOCH,
+        invitationId: 'mem_77',
+        email: 'guest@example.com',
+        state: 'pending',
+        sequence: 3,
+    }
+    const signedPendingInvitation = await signInvitationProjection(
+        pendingInvitation,
+        signer(controller)
+    )
+    const signedAcceptedInvitation = await signInvitationProjection(
+        { ...pendingInvitation, state: 'accepted', sequence: 4 },
+        signer(controller)
+    )
+    const signedRevokedInvitation = await signInvitationProjection(
+        { ...pendingInvitation, state: 'revoked', sequence: 5 },
+        signer(controller)
+    )
+
     const policy = {
         controllerId: CONTROLLER_ID,
         identityEpoch: IDENTITY_EPOCH,
@@ -674,6 +750,12 @@ export async function buildRelayCryptoVectors() {
             { name: 'active Membership', signed: signedActive },
             { name: 'ended Membership', signed: signedEnded },
         ],
+        /** Signed by `keys.controller` (NEM-135). */
+        invitationProjections: [
+            { name: 'pending Invitation', signed: signedPendingInvitation },
+            { name: 'accepted Invitation', signed: signedAcceptedInvitation },
+            { name: 'revoked Invitation', signed: signedRevokedInvitation },
+        ],
         /** Signed by `keys.accessClient` (NEM-126). */
         localSessions: [
             {
@@ -688,7 +770,74 @@ export async function buildRelayCryptoVectors() {
         lanRefusals: [
             { name: 'Local session refused: tombstoned', ...lanRefusalJson() },
         ],
+        /** Signed by the key each registers (NEM-134). */
+        controllerRegistrations: [
+            {
+                name: 'Controller registration',
+                ...registrationJson(registration, registrationSignature),
+            },
+            {
+                name: 'Controller registration without a LAN address',
+                ...registrationJson(
+                    { ...registration, lanIp: '' },
+                    await signControllerRegistration(signer(controller), {
+                        ...registration,
+                        lanIp: '',
+                    })
+                ),
+            },
+        ],
+        /** Signed by `keys.controller` over a Convex nonce (NEM-134). */
+        controllerSessions: [
+            {
+                name: 'Controller session challenge',
+                ...controllerSessionJson(),
+            },
+        ],
         rejections: {
+            /** Each must fail verification against its own `publicKey`. */
+            controllerRegistrations: [
+                {
+                    name: 'claiming the Controller key, signed by another',
+                    ...registrationJson(
+                        registration,
+                        impostorRegistrationSignature
+                    ),
+                },
+                {
+                    name: 'with its LAN address rewritten',
+                    ...registrationJson(registration, registrationSignature, {
+                        lanIp: '10.0.0.66',
+                    }),
+                },
+                {
+                    name: 'over another nonce',
+                    ...registrationJson(registration, registrationSignature, {
+                        nonce: hexEncode(seed('controller-auth/other')),
+                    }),
+                },
+            ],
+            /** Each must fail verification against `keys.controller`. */
+            controllerSessions: [
+                {
+                    name: 'over another nonce',
+                    ...controllerSessionJson({
+                        nonce: hexEncode(seed('controller-auth/other')),
+                    }),
+                },
+                {
+                    name: 'for another Controller',
+                    ...controllerSessionJson({
+                        controllerId: 'nemu_fedcba9876543210',
+                    }),
+                },
+                {
+                    name: 'used as a registration signature',
+                    ...controllerSessionJson({
+                        signature: hexEncode(registrationSignature),
+                    }),
+                },
+            ],
             /** Each must fail verification against `keys.controller`. */
             lanRefusals: [
                 {
@@ -907,6 +1056,69 @@ export async function buildRelayCryptoVectors() {
                     },
                     acceptedCounters: [],
                     expectedError: 'bad_signature',
+                },
+            ],
+            /** Verified against `controllerId` and the Controller's key. */
+            invitationProjections: [
+                {
+                    name: 'signed by a key other than the Controller',
+                    signed: await signInvitationProjection(
+                        pendingInvitation,
+                        signer(impostor)
+                    ),
+                    expectedError: 'bad_signature',
+                },
+                {
+                    name: 'signed by another Controller',
+                    signed: await signInvitationProjection(
+                        {
+                            ...pendingInvitation,
+                            controllerId: 'nemu_fedcba9876543210',
+                        },
+                        signer(controller)
+                    ),
+                    expectedError: 'wrong_controller',
+                },
+                {
+                    name: 'with its email rewritten',
+                    signed: {
+                        ...signedPendingInvitation,
+                        projection: {
+                            ...pendingInvitation,
+                            email: 'attacker@example.com',
+                        },
+                    },
+                    expectedError: 'bad_signature',
+                },
+                {
+                    name: 'with a revocation rewritten as pending',
+                    signed: {
+                        ...signedRevokedInvitation,
+                        projection: {
+                            ...signedRevokedInvitation.projection,
+                            state: 'pending',
+                        },
+                    },
+                    expectedError: 'bad_signature',
+                },
+                {
+                    name: 'with an email that is not normalized',
+                    signed: {
+                        ...signedPendingInvitation,
+                        projection: {
+                            ...pendingInvitation,
+                            email: 'Guest@Example.com',
+                        },
+                    },
+                    expectedError: 'malformed',
+                },
+                {
+                    name: 'with a role added',
+                    signed: {
+                        ...signedPendingInvitation,
+                        projection: { ...pendingInvitation, role: 'owner' },
+                    },
+                    expectedError: 'malformed',
                 },
             ],
             /** Verified against `controllerId` and the Controller's key. */

@@ -11,6 +11,13 @@ crons.interval(
 )
 
 crons.interval(
+    'cleanup Controller challenges',
+    { minutes: 5 },
+    internal.controllers.cleanupChallenges,
+    {}
+)
+
+crons.interval(
     'renew LAN TLS certificates',
     { hours: 24 },
     internal.acmeActions.renewExpiring,

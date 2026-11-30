@@ -23,7 +23,12 @@ const PAIRING_CHECK_TIMEOUT_MS = 15_000
 export function PairingGate(props: { children: React.ReactNode }) {
     const router = useRouter()
     const { isAuthenticated, isLoading: authLoading } = useConvexAuth()
-    const pairings = useQuery(api.pairings.list, isAuthenticated ? {} : 'skip')
+    // The Account's Homes, from the Controller's signed Membership routing
+    // projections (NEM-135).
+    const homes = useQuery(
+        api.controllers.listMine,
+        isAuthenticated ? {} : 'skip'
+    )
     const { status, pairingLoss } = useController()
     const [hasKeys, setHasKeys] = useState<boolean | null>(null)
 
@@ -50,7 +55,7 @@ export function PairingGate(props: { children: React.ReactNode }) {
     const isUnresolved =
         authLoading ||
         hasKeys === null ||
-        (isAuthenticated && pairings === undefined)
+        (isAuthenticated && homes === undefined)
 
     useEffect(() => {
         if (!pairingLoss) return
@@ -59,22 +64,22 @@ export function PairingGate(props: { children: React.ReactNode }) {
 
     useEffect(() => {
         if (authLoading || !isAuthenticated || pairingLoss) return
-        if (hasKeys === null || pairings === undefined) return
-        if (hasKeys && pairings.length > 0) return
+        if (hasKeys === null || homes === undefined) return
+        if (hasKeys && homes.length > 0) return
         router.replace('/setup')
-    }, [authLoading, hasKeys, isAuthenticated, pairingLoss, pairings, router])
+    }, [authLoading, hasKeys, isAuthenticated, pairingLoss, homes, router])
 
     useEffect(() => {
         if (authLoading || !isAuthenticated) return
-        if (pairings === undefined || status.mode !== 'lan') return
+        if (homes === undefined || status.mode !== 'lan') return
         if (!status.controllerId || !isLocalDevDashboard()) return
-        const pairedHere = pairings.some(
+        const pairedHere = homes.some(
             (row) => row.controllerId === status.controllerId
         )
         if (!pairedHere) {
             router.replace('/setup')
         }
-    }, [authLoading, isAuthenticated, pairings, router, status])
+    }, [authLoading, isAuthenticated, homes, router, status])
 
     useEffect(() => {
         if (!isUnresolved) return
@@ -102,12 +107,7 @@ export function PairingGate(props: { children: React.ReactNode }) {
         )
     }
 
-    if (
-        pairingLoss ||
-        !hasKeys ||
-        pairings === undefined ||
-        pairings.length === 0
-    ) {
+    if (pairingLoss || !hasKeys || homes === undefined || homes.length === 0) {
         return (
             <div className="flex min-h-svh items-center justify-center text-muted-foreground text-sm">
                 Redirecting to setup…

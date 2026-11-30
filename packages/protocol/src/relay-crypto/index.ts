@@ -16,6 +16,19 @@ export {
     utf8Encode,
 } from './bytes.ts'
 export {
+    CONTROLLER_NONCE_LENGTH,
+    CONTROLLER_REGISTER_LABEL,
+    CONTROLLER_SESSION_LABEL,
+    type ControllerRegistration,
+    type ControllerSessionChallenge,
+    controllerRegistrationMessage,
+    controllerSessionMessage,
+    signControllerRegistration,
+    signControllerSession,
+    verifyControllerRegistration,
+    verifyControllerSession,
+} from './controller-auth.ts'
+export {
     accessClientAssociatedData,
     CpaceError,
     type CpaceErrorCode,
@@ -72,6 +85,17 @@ export {
     verifyGrant,
 } from './grant.ts'
 export { acceptableEncryptionKey, x25519PublicKey } from './hpke.ts'
+export {
+    encodeInvitationProjection,
+    type InvitationProjection,
+    type InvitationState,
+    invitationProjectionSchema,
+    invitationStateSchema,
+    type SignedInvitationProjection,
+    signedInvitationProjectionSchema,
+    signInvitationProjection,
+    verifyInvitationProjection,
+} from './invitation.ts'
 export {
     encodeMembershipProjection,
     type MembershipProjection,

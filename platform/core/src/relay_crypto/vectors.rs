@@ -6,6 +6,7 @@
 use ed25519_dalek::SigningKey;
 use serde_json::Value;
 
+use super::controller_auth::{self, Registration, SessionChallenge};
 use super::cpace::{
     self, CpaceError, Initiator, InitiatorMessage, PairingContext, PartyKeys, Responder,
     ResponderMessage,
@@ -16,6 +17,7 @@ use super::envelope::{
 };
 use super::grant::{self, AccessGrant};
 use super::hpke;
+use super::invitation::{self, SignedInvitationProjection};
 use super::projection::{self, SignedMembershipProjection};
 use super::replay::ReplayWindow;
 use super::session::{self, LocalSessionChallenge};
@@ -492,6 +494,43 @@ fn grants_issue_verify_and_reject() {
 }
 
 #[test]
+fn invitation_projections_sign_verify_and_reject() {
+    let vectors = vectors();
+    let keys = keys(&vectors);
+    let controller_id = s(&vectors["pairing"]["accepted"]["controllerId"]);
+    for v in array(&vectors["invitationProjections"]) {
+        let expected: SignedInvitationProjection =
+            serde_json::from_value(v["signed"].clone()).unwrap();
+        let signed =
+            invitation::sign_invitation(expected.projection.clone(), &keys.controller.signing)
+                .unwrap();
+        assert_eq!(
+            serde_json::to_value(&signed).unwrap(),
+            v["signed"],
+            "{}",
+            s(&v["name"])
+        );
+        let verified =
+            invitation::verify_invitation(&signed, controller_id, &keys.controller.signing_public)
+                .unwrap();
+        assert_eq!(verified, expected.projection);
+    }
+    for r in array(&vectors["rejections"]["invitationProjections"]) {
+        let err = match serde_json::from_value::<SignedInvitationProjection>(r["signed"].clone()) {
+            Err(_) => "malformed".to_string(),
+            Ok(signed) => invitation::verify_invitation(
+                &signed,
+                controller_id,
+                &keys.controller.signing_public,
+            )
+            .unwrap_err()
+            .to_string(),
+        };
+        assert_eq!(err, s(&r["expectedError"]), "{}", s(&r["name"]));
+    }
+}
+
+#[test]
 fn membership_projections_sign_verify_and_reject() {
     let vectors = vectors();
     let keys = keys(&vectors);
@@ -527,6 +566,91 @@ fn membership_projections_sign_verify_and_reject() {
             .to_string(),
         };
         assert_eq!(err, s(&r["expectedError"]), "{}", s(&r["name"]));
+    }
+}
+
+#[test]
+fn controller_registrations_and_sessions_sign_verify_and_reject() {
+    let vectors = vectors();
+    let keys = keys(&vectors);
+    let registration = |v: &Value| {
+        (
+            s(&v["controllerId"]).to_string(),
+            h32(&v["publicKey"]),
+            s(&v["controllerName"]).to_string(),
+            s(&v["lanIp"]).to_string(),
+            h(&v["nonce"]),
+        )
+    };
+    for v in array(&vectors["controllerRegistrations"]) {
+        let (controller_id, public_key, name, lan_ip, nonce) = registration(v);
+        let r = Registration {
+            controller_id: &controller_id,
+            public_key: &public_key,
+            name: &name,
+            lan_ip: &lan_ip,
+            nonce: &nonce,
+        };
+        assert_eq!(
+            hex::encode(controller_auth::sign_registration(
+                &keys.controller.signing,
+                &r
+            )),
+            s(&v["signature"])
+        );
+        assert!(controller_auth::verify(
+            &public_key,
+            &controller_auth::registration_message(&r),
+            &h(&v["signature"])
+        ));
+    }
+    for r in array(&vectors["rejections"]["controllerRegistrations"]) {
+        let (controller_id, public_key, name, lan_ip, nonce) = registration(r);
+        let message = controller_auth::registration_message(&Registration {
+            controller_id: &controller_id,
+            public_key: &public_key,
+            name: &name,
+            lan_ip: &lan_ip,
+            nonce: &nonce,
+        });
+        assert!(
+            !controller_auth::verify(&public_key, &message, &h(&r["signature"])),
+            "{}",
+            s(&r["name"])
+        );
+    }
+    let session = |v: &Value| (s(&v["controllerId"]).to_string(), h(&v["nonce"]));
+    for v in array(&vectors["controllerSessions"]) {
+        let (controller_id, nonce) = session(v);
+        let c = SessionChallenge {
+            controller_id: &controller_id,
+            nonce: &nonce,
+        };
+        assert_eq!(
+            hex::encode(controller_auth::sign_session(&keys.controller.signing, &c)),
+            s(&v["signature"])
+        );
+        assert!(controller_auth::verify(
+            &keys.controller.signing_public,
+            &controller_auth::session_message(&c),
+            &h(&v["signature"])
+        ));
+    }
+    for r in array(&vectors["rejections"]["controllerSessions"]) {
+        let (controller_id, nonce) = session(r);
+        let message = controller_auth::session_message(&SessionChallenge {
+            controller_id: &controller_id,
+            nonce: &nonce,
+        });
+        assert!(
+            !controller_auth::verify(
+                &keys.controller.signing_public,
+                &message,
+                &h(&r["signature"])
+            ),
+            "{}",
+            s(&r["name"])
+        );
     }
 }
 

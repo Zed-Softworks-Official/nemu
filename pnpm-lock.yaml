@@ -607,6 +607,9 @@ importers:
       '@nemu/protocol':
         specifier: workspace:*
         version: link:../protocol
+      '@peculiar/x509':
+        specifier: 1.14.3
+        version: 1.14.3
       '@t3-oss/env-core':
         specifier: ^0.13.11
         version: 0.13.11(typescript@5.9.2)(zod@4.3.6)

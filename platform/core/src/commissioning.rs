@@ -467,6 +467,8 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
     async fn relay_commissioning_writes_one_audit_entry_without_device_identifiers() {
+        // Counts every Audit row, so no other Home test may write one meanwhile.
+        let _home = crate::db::HOME_TABLES.lock().await;
         let pool = crate::db::test_pool();
         let member = member("member");
         let client = client();

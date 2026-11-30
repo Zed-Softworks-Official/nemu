@@ -125,7 +125,7 @@ cd platform/core && cargo run
 
 `nemu-core` applies database migrations when it starts. If no client is paired, it prints a pairing code in its log.
 
-Registration and Relay need more settings. See `NEMU_CONVEX_SITE_URL` and `CONTROLLER_REGISTRATION_SECRET` in [`.env.example`](.env.example), and the [Controller JWT setup](packages/cloud/README.md).
+Registration and Relay need `NEMU_CONVEX_SITE_URL` (see [`.env.example`](.env.example)) and the [Controller session setup](packages/cloud/README.md). The Controller authenticates to Convex by signing a challenge with its own identity key, so there is no shared secret to configure.
 
 To run the Matter adapter too, use `pnpm infra:full`. It needs Linux for host networking and Bluetooth.
 

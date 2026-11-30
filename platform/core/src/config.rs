@@ -58,7 +58,6 @@ pub struct Config {
     pub bridges: Vec<BridgeConfig>,
     pub convex_site_url: Option<String>,
     pub controller_name: String,
-    pub registration_secret: Option<String>,
     pub tls_enabled: bool,
     pub tls_cert_path: Option<String>,
     pub tls_key_path: Option<String>,
@@ -102,9 +101,6 @@ impl Config {
                 .filter(|s| !s.is_empty()),
             controller_name: env::var("NEMU_CONTROLLER_NAME")
                 .unwrap_or_else(|_| "Home".to_string()),
-            registration_secret: env::var("CONTROLLER_REGISTRATION_SECRET")
-                .ok()
-                .filter(|s| !s.is_empty()),
             tls_enabled: env_truthy("NEMU_TLS", true),
             tls_cert_path,
             tls_key_path,
