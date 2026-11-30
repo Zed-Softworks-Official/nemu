@@ -111,6 +111,27 @@ describe('Home selection', () => {
         expect(screen.getByText('No Homes yet')).toBeTruthy()
     })
 
+    it('tells a Member of one Home about an Invitation to another', async () => {
+        const { services } = setup()
+        await render(
+            <HomeSessionProvider homes={[LAKE]} services={services}>
+                <SelectHomeScreen
+                    invitations={[
+                        {
+                            controllerId: 'city',
+                            invitationId: 'invitation-2',
+                            homeName: 'City Flat',
+                        },
+                    ]}
+                />
+            </HomeSessionProvider>
+        )
+        expect(screen.getByText('Lake House')).toBeTruthy()
+        expect(
+            screen.getByText('You’re invited to City Flat. Accept it at home.')
+        ).toBeTruthy()
+    })
+
     it('tells an invitee with no Homes to accept their Invitation at home', async () => {
         const { services } = setup()
         await render(

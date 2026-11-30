@@ -9,7 +9,7 @@ import { SelectHomeScreen } from '~/components/select-home-screen'
 export default function SelectHomeRoute() {
     const { isAuthenticated } = useConvexAuth()
     const invitations = useQuery(
-        api.invites.listMine,
+        api.invitations.listMine,
         isAuthenticated ? {} : 'skip'
     )
     return <SelectHomeScreen invitations={invitations} />

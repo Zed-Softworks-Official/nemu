@@ -24,11 +24,11 @@ vi.mock('@clerk/nextjs', () => ({
 vi.mock('@nemu/cloud', () => ({
     api: {
         controllers: { listMine: 'controllers.listMine' },
-        invites: { listMine: 'invites.listMine' },
+        invitations: { listMine: 'invitations.listMine' },
     },
     useConvex: () => ({ query: vi.fn(async () => []) }),
     useQuery: (name: string) =>
-        name === 'invites.listMine' ? cloud.invitations : [],
+        name === 'invitations.listMine' ? cloud.invitations : [],
 }))
 
 vi.mock('@nemu/controller', async (importOriginal) => ({

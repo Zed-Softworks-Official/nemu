@@ -257,32 +257,6 @@ export const saveIssuedCertificate = internalMutation({
     },
 })
 
-/**
- * One-off migration (NEM-122): deletes every LAN TLS key Convex made, and
- * keeps each certificate for revocation. Until the Controller sends a CSR it
- * keeps serving the certificate it already installed. Run once per
- * deployment with `npx convex run controllers:retireLegacyTlsKeys`.
- */
-export const retireLegacyTlsKeys = internalMutation({
-    args: {},
-    returns: v.number(),
-    handler: async (ctx) => {
-        let retired = 0
-        for await (const controller of ctx.db.query('controllers')) {
-            if (controller.tlsKeyPem === undefined) continue
-            await ctx.db.patch(controller._id, {
-                tlsKeyPem: undefined,
-                tlsCertPem: undefined,
-                tlsExpiresAt: undefined,
-                legacyTlsCertPem:
-                    controller.legacyTlsCertPem ?? controller.tlsCertPem,
-            })
-            retired += 1
-        }
-        return retired
-    },
-})
-
 export const getLegacyCertificate = internalQuery({
     args: { controllerId: v.string() },
     returns: v.union(v.string(), v.null()),

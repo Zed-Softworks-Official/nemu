@@ -83,7 +83,7 @@ export default defineSchema({
      * Invitation authority; Convex lists pending ones to the invitee by
      * email so their app can say "accept this at home".
      */
-    invites: defineTable({
+    invitations: defineTable({
         controllerId: v.string(),
         identityEpoch: v.number(),
         /** The Controller's pending Member ID. */

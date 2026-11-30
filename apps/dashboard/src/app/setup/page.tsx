@@ -115,7 +115,10 @@ export default function SetupPage() {
     const { user } = useUser()
     const convex = useConvex()
     const mine = useQuery(api.controllers.listMine, isSignedIn ? {} : 'skip')
-    const invitations = useQuery(api.invites.listMine, isSignedIn ? {} : 'skip')
+    const invitations = useQuery(
+        api.invitations.listMine,
+        isSignedIn ? {} : 'skip'
+    )
     const issuedUrls = useMemo(
         () => lanUrlsFromHostnames((mine ?? []).map((row) => row.lanHostname)),
         [mine]

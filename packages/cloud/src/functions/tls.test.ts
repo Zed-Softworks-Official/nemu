@@ -267,7 +267,7 @@ describe('Retiring keys Convex made', () => {
         })
 
         expect(
-            await t.mutation(internal.controllers.retireLegacyTlsKeys, {})
+            await t.mutation(internal.migrations.retireLegacyTlsKeys, {})
         ).toBe(1)
 
         const row = await controller(t)

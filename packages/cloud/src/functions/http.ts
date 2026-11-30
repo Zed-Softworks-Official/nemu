@@ -186,7 +186,7 @@ export const membershipPublishHttp = projectionPublishHttp(
 /** Signed Invitation projections (NEM-135). */
 export const invitationPublishHttp = projectionPublishHttp(
     async (ctx, controllerId, signed) =>
-        await ctx.runMutation(internal.invites.publishInternal, {
+        await ctx.runMutation(internal.invitations.publishInternal, {
             controllerId,
             signed,
         })
