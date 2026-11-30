@@ -27,10 +27,10 @@ pub(crate) async fn ws_handler(
 
 async fn handle_socket(socket: WebSocket, state: ApiState, auth: AuthenticatedClient) {
     let (mut sender, mut receiver) = socket.split();
-    let mut events = state.events.subscribe();
-    let mut capability_events = state.capabilities.subscribe();
-    let mut revocations = state.local_sessions.revocations();
-    let mut approvals = state.approvals.subscribe();
+    let mut events = state.home.events.subscribe();
+    let mut capability_events = state.home.capabilities.subscribe();
+    let mut revocations = state.home.local_sessions.revocations();
+    let mut approvals = state.home.approvals.subscribe();
     let access_client = auth.access_client_id;
     let mut watching_revocations = true;
 
@@ -43,9 +43,9 @@ async fn handle_socket(socket: WebSocket, state: ApiState, auth: AuthenticatedCl
 
     // Forward health snapshot.
     let health = DeviceEvent::Health {
-        mqtt: state.health.mqtt(),
-        zigbee: state.health.zigbee(),
-        matter: state.health.matter(),
+        mqtt: state.home.health.mqtt(),
+        zigbee: state.home.health.zigbee(),
+        matter: state.home.health.matter(),
         db: true,
     };
     if let Ok(payload) = serde_json::to_string(&health) {
@@ -54,7 +54,7 @@ async fn handle_socket(socket: WebSocket, state: ApiState, auth: AuthenticatedCl
         }
     }
 
-    let snapshot = DeviceEvent::from_capability_snapshot(state.capabilities.snapshot());
+    let snapshot = DeviceEvent::from_capability_snapshot(state.home.capabilities.snapshot());
     if let Ok(payload) = serde_json::to_string(&snapshot) {
         if sender.send(Message::Text(payload.into())).await.is_err() {
             return;
@@ -102,7 +102,7 @@ async fn handle_socket(socket: WebSocket, state: ApiState, auth: AuthenticatedCl
                     Err(RecvError::Lagged(skipped)) => {
                         debug!(skipped, "capability ws consumer lagged; sending snapshot");
                         let snapshot = DeviceEvent::from_capability_snapshot(
-                            state.capabilities.snapshot(),
+                            state.home.capabilities.snapshot(),
                         );
                         if let Ok(payload) = serde_json::to_string(&snapshot) {
                             if sender.send(Message::Text(payload.into())).await.is_err() {
@@ -142,7 +142,7 @@ async fn handle_socket(socket: WebSocket, state: ApiState, auth: AuthenticatedCl
                 let ended = match revoked {
                     Ok(id) => id == access_client,
                     Err(RecvError::Lagged(_)) => !matches!(
-                        access_client_status(&state.db, &access_client.to_string()).await,
+                        access_client_status(&state.home.db, &access_client.to_string()).await,
                         Ok(AccessClientStatus::Active { .. })
                     ),
                     Err(RecvError::Closed) => {
@@ -186,7 +186,7 @@ async fn approval_visible(
     auth: &AuthenticatedClient,
     approval: &AccessClientApproval,
 ) -> bool {
-    require_active_member(state, auth)
+    require_active_member(&state.home, auth)
         .await
         .is_ok_and(|member| approval.eligible(&member))
 }
@@ -207,7 +207,7 @@ async fn handle_client_text(
             payload,
         } => {
             let result = match Uuid::parse_str(&device_id) {
-                Ok(id) => execute_set(state, &request_id, id, payload).await,
+                Ok(id) => execute_set(&state.home, &request_id, id, payload).await,
                 Err(_) => Err(nemu_home::commands::CommandError::DeviceNotFound),
             };
 
@@ -233,7 +233,8 @@ async fn handle_client_text(
                 .map_err(|e| e.to_string())?;
         }
         ClientWsMessage::RequestCapabilitySnapshot => {
-            let snapshot = DeviceEvent::from_capability_snapshot(state.capabilities.snapshot());
+            let snapshot =
+                DeviceEvent::from_capability_snapshot(state.home.capabilities.snapshot());
             let payload = serde_json::to_string(&snapshot).map_err(|e| e.to_string())?;
             sender
                 .send(Message::Text(payload.into()))
@@ -241,7 +242,7 @@ async fn handle_client_text(
                 .map_err(|e| e.to_string())?;
         }
         ClientWsMessage::HistoryQuery { request_id, query } => {
-            let payload = match history_query::query_for_client(state, auth, query).await {
+            let payload = match history_query::query_for_client(&state.home, auth, query).await {
                 Ok(outcome) => {
                     let mut body = serde_json::to_value(&outcome).map_err(|e| e.to_string())?;
                     body["requestId"] = serde_json::json!(request_id);
@@ -256,7 +257,7 @@ async fn handle_client_text(
                 .map_err(|e| e.to_string())?;
         }
         ClientWsMessage::GetHomeMeterDesignation { request_id } => {
-            let payload = match home_meter::read_designation_for_client(state, auth).await {
+            let payload = match home_meter::read_designation_for_client(&state.home, auth).await {
                 Ok(designation) => designation_body(&request_id, designation),
                 Err(error) => designation_error(&request_id, &error),
             };
@@ -266,7 +267,8 @@ async fn handle_client_text(
             request_id,
             selection,
         } => {
-            let payload = match home_meter::designate_for_client(state, auth, selection).await {
+            let payload = match home_meter::designate_for_client(&state.home, auth, selection).await
+            {
                 Ok(designation) => designation_body(&request_id, Some(designation)),
                 Err(error) => designation_error(&request_id, &error),
             };
@@ -274,7 +276,8 @@ async fn handle_client_text(
         }
         ClientWsMessage::ExportHistoryBackup { request_id } => {
             let payload =
-                match nemu_home::capabilities::history_backup::export_for_client(state, auth).await
+                match nemu_home::capabilities::history_backup::export_for_client(&state.home, auth)
+                    .await
                 {
                     Ok(archive) => serde_json::json!({
                         "type": "historyBackup",
@@ -290,7 +293,9 @@ async fn handle_client_text(
             archive,
         } => {
             let payload = match nemu_home::capabilities::history_backup::import_for_client(
-                state, auth, &archive,
+                &state.home,
+                auth,
+                &archive,
             )
             .await
             {

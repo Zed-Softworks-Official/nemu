@@ -58,14 +58,14 @@ pub(crate) async fn list_devices(
     let devices = if let Some(room) = &query.room {
         let room_id = Uuid::parse_str(room)
             .map_err(|_| ApiError::bad_request("invalid_room", "room query must be a UUID"))?;
-        state.registry.list_by_room(room_id).await
+        state.home.registry.list_by_room(room_id).await
     } else {
-        state.registry.list().await
+        state.home.registry.list().await
     };
 
     let mut resources = Vec::with_capacity(devices.len());
     for device in devices {
-        resources.push(state.registry.to_resource(&state, &device).await);
+        resources.push(state.home.registry.to_resource(&state.home, &device).await);
     }
     resources.sort_by(|a, b| a.name.cmp(&b.name));
 
@@ -78,11 +78,14 @@ pub(crate) async fn get_device(
 ) -> ApiResult<Json<DeviceResource>> {
     let device_id = parse_device_id(&id)?;
     let device = state
+        .home
         .registry
         .get(device_id)
         .await
         .ok_or_else(|| ApiError::not_found("device_not_found", "device not found"))?;
-    Ok(Json(state.registry.to_resource(&state, &device).await))
+    Ok(Json(
+        state.home.registry.to_resource(&state.home, &device).await,
+    ))
 }
 
 pub(crate) async fn patch_device(
@@ -96,10 +99,10 @@ pub(crate) async fn patch_device(
     if body.name.is_some()
         && let Some(room_id) = &body.room_id
     {
-        setup::check_room_target(&state, &auth, room_id.as_deref()).await?;
+        setup::check_room_target(&state.home, &auth, room_id.as_deref()).await?;
     }
     if let Some(name) = body.name {
-        resource = Some(setup::rename_device(&state, &auth, &id, &name).await?);
+        resource = Some(setup::rename_device(&state.home, &auth, &id, &name).await?);
     }
     if let Some(room_id) = body.room_id {
         let assignment = RoomAssignment {
@@ -107,7 +110,7 @@ pub(crate) async fn patch_device(
             component_id: None,
             room_id,
         };
-        resource = Some(setup::assign_room(&state, &auth, assignment).await?);
+        resource = Some(setup::assign_room(&state.home, &auth, assignment).await?);
     }
     match resource {
         Some(resource) => Ok(Json(resource)),
@@ -127,7 +130,9 @@ pub(crate) async fn put_component_room(
         component_id: Some(component_id),
         room_id: body.room_id,
     };
-    Ok(Json(setup::assign_room(&state, &auth, assignment).await?))
+    Ok(Json(
+        setup::assign_room(&state.home, &auth, assignment).await?,
+    ))
 }
 
 pub(crate) async fn delete_device(
@@ -135,7 +140,7 @@ pub(crate) async fn delete_device(
     auth: AuthenticatedClient,
     Path(id): Path<String>,
 ) -> ApiResult<axum::http::StatusCode> {
-    setup::remove_device(&state, &auth, &id).await?;
+    setup::remove_device(&state.home, &auth, &id).await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
@@ -145,7 +150,7 @@ pub(crate) async fn patch_outlet(
     Json(body): Json<PatchOutletBody>,
 ) -> ApiResult<axum::http::StatusCode> {
     let device_id = parse_device_id(&id)?;
-    setup::rename_outlet(&state, device_id, &outlet_id, &body.name).await?;
+    setup::rename_outlet(&state.home, device_id, &outlet_id, &body.name).await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
@@ -162,7 +167,7 @@ pub(crate) async fn set_device(
             .and_then(|value| value.to_str().ok()),
     )
     .map_err(command_to_api)?;
-    let outcome = execute_set(&state, &command_id, device_id, payload)
+    let outcome = execute_set(&state.home, &command_id, device_id, payload)
         .await
         .map_err(command_to_api)?;
     Ok(Json(StatusOk {

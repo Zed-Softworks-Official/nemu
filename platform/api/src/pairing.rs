@@ -21,7 +21,7 @@ pub(crate) async fn list_access_clients_handler(
     State(state): State<ApiState>,
     _auth: AuthenticatedClient,
 ) -> ApiResult<Json<AccessClientsResponse>> {
-    let access_clients = list_household_access_clients(&state).await?;
+    let access_clients = list_household_access_clients(&state.home).await?;
     Ok(Json(AccessClientsResponse { access_clients }))
 }
 
@@ -30,7 +30,7 @@ pub(crate) async fn revoke_access_client_handler(
     auth: AuthenticatedClient,
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
-    revoke_household_access_client(&state, &auth, &id).await?;
+    revoke_household_access_client(&state.home, &auth, &id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -38,6 +38,6 @@ pub(crate) async fn revoke_current_handler(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
 ) -> ApiResult<StatusCode> {
-    nemu_home::access::revoke_current(&state, &auth).await?;
+    nemu_home::access::revoke_current(&state.home, &auth).await?;
     Ok(StatusCode::NO_CONTENT)
 }

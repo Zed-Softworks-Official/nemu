@@ -38,7 +38,7 @@ pub(crate) struct DeleteRoomBody {
 
 pub(crate) async fn list_rooms(State(state): State<ApiState>) -> ApiResult<Json<RoomsResponse>> {
     Ok(Json(RoomsResponse {
-        rooms: load_rooms(&state).await?,
+        rooms: load_rooms(&state.home).await?,
     }))
 }
 
@@ -47,7 +47,7 @@ pub(crate) async fn create_room(
     auth: AuthenticatedClient,
     Json(body): Json<CreateRoomBody>,
 ) -> ApiResult<(axum::http::StatusCode, Json<RoomResource>)> {
-    let room = setup::create_room(&state, &auth, &body.name, body.sort_order).await?;
+    let room = setup::create_room(&state.home, &auth, &body.name, body.sort_order).await?;
     Ok((axum::http::StatusCode::CREATED, Json(room)))
 }
 
@@ -57,8 +57,14 @@ pub(crate) async fn patch_room(
     Path(id): Path<String>,
     Json(body): Json<PatchRoomBody>,
 ) -> ApiResult<Json<RoomResource>> {
-    let room =
-        setup::update_room(&state, &auth, &id, body.name.as_deref(), body.sort_order).await?;
+    let room = setup::update_room(
+        &state.home,
+        &auth,
+        &id,
+        body.name.as_deref(),
+        body.sort_order,
+    )
+    .await?;
     Ok(Json(room))
 }
 
@@ -68,6 +74,6 @@ pub(crate) async fn delete_room(
     Path(id): Path<String>,
     Json(body): Json<DeleteRoomBody>,
 ) -> ApiResult<axum::http::StatusCode> {
-    setup::delete_room(&state, &auth, &id, body.destination_room_id.as_deref()).await?;
+    setup::delete_room(&state.home, &auth, &id, body.destination_room_id.as_deref()).await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }

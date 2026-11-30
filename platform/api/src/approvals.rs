@@ -57,7 +57,7 @@ pub(crate) async fn list_handler(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
 ) -> ApiResult<Json<ApprovalsResponse>> {
-    let approvals = list_access_client_approvals(&state, &auth).await?;
+    let approvals = list_access_client_approvals(&state.home, &auth).await?;
     Ok(Json(ApprovalsResponse { approvals }))
 }
 
@@ -69,7 +69,8 @@ pub(crate) async fn decide_handler(
     Json(body): Json<DecideBody>,
 ) -> ApiResult<Json<DecideResponse>> {
     let approval =
-        decide_access_client_approval(&state, &auth, &approval_id, decision(body.decision)).await?;
+        decide_access_client_approval(&state.home, &auth, &approval_id, decision(body.decision))
+            .await?;
     Ok(Json(DecideResponse { approval }))
 }
 
@@ -98,7 +99,7 @@ pub(crate) async fn approval_status(
     State(state): State<ApiState>,
     Path(approval_id): Path<String>,
 ) -> ApiResult<Json<StatusResponse>> {
-    let status = approvals::status(&state, &approval_id).await?;
+    let status = approvals::status(&state.home, &approval_id).await?;
     Ok(Json(match status {
         ApprovalStatus::Pending { expires_at } => StatusResponse::Pending {
             expires_at: expires_at.to_rfc3339(),
@@ -108,7 +109,7 @@ pub(crate) async fn approval_status(
             membership_id,
             grant,
         } => StatusResponse::Approved {
-            controller_id: state.identity.controller_id.clone(),
+            controller_id: state.home.identity.controller_id.clone(),
             access_client_id: access_client_id.to_string(),
             membership_id: membership_id.to_string(),
             grant,

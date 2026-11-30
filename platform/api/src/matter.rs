@@ -24,7 +24,7 @@ pub(crate) async fn commission(
     auth: AuthenticatedClient,
     Json(body): Json<CommissionRequest>,
 ) -> ApiResult<Json<CommissionResponse>> {
-    commissioning::commission_matter(&state, &auth, Via::Lan, body).await?;
+    commissioning::commission_matter(&state.home, &auth, Via::Lan, body).await?;
     Ok(Json(CommissionResponse { ok: true }))
 }
 
@@ -32,7 +32,7 @@ pub(crate) async fn cancel(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
 ) -> ApiResult<Json<CommissionResponse>> {
-    commissioning::cancel_matter_commission(&state, &auth).await?;
+    commissioning::cancel_matter_commission(&state.home, &auth).await?;
     Ok(Json(CommissionResponse { ok: true }))
 }
 
@@ -40,7 +40,9 @@ pub(crate) async fn get_wifi(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
 ) -> ApiResult<Json<MatterWifi>> {
-    Ok(Json(commissioning::read_matter_wifi(&state, &auth).await?))
+    Ok(Json(
+        commissioning::read_matter_wifi(&state.home, &auth).await?,
+    ))
 }
 
 pub(crate) async fn put_wifi(
@@ -49,7 +51,7 @@ pub(crate) async fn put_wifi(
     Json(body): Json<SaveWifiBody>,
 ) -> ApiResult<Json<MatterWifi>> {
     Ok(Json(
-        commissioning::save_matter_wifi(&state, &auth, &body.wifi_ssid, &body.wifi_password)
+        commissioning::save_matter_wifi(&state.home, &auth, &body.wifi_ssid, &body.wifi_password)
             .await?,
     ))
 }

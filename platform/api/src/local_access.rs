@@ -140,15 +140,15 @@ pub(crate) async fn start(
     body: Option<Json<StartPairingBody>>,
 ) -> Response {
     let Some(secret) = body.and_then(|Json(body)| body.secret) else {
-        return (StatusCode::CREATED, Json(signed::start(&state))).into_response();
+        return (StatusCode::CREATED, Json(signed::start(&state.home))).into_response();
     };
-    let run = exchange::start_run(&state, secret);
+    let run = exchange::start_run(&state.home, secret);
     (
         StatusCode::CREATED,
         Json(StartPairingResponse {
             run_id: run.run_id.to_string(),
             sid: b64url_encode(&run.sid),
-            controller_id: state.identity.controller_id.clone(),
+            controller_id: state.home.identity.controller_id.clone(),
         }),
     )
         .into_response()
@@ -161,7 +161,7 @@ pub(crate) async fn pair(
     Json(body): Json<SealedPairRequest>,
 ) -> ApiResult<Json<PairResponse>> {
     let run_id = run_id(&raw_run_id)?;
-    match signed::pair(&state, run_id, &body).await? {
+    match signed::pair(&state.home, run_id, &body).await? {
         PairOutcome::Paired(paired) => Ok(Json(PairResponse::Paired {
             controller_id: paired.controller_id,
             access_client_id: paired.access_client_id.to_string(),
@@ -187,7 +187,7 @@ pub(crate) async fn exchange_keys(
         ad_a: b64url_decode(&body.ad_a).ok_or_else(|| malformed("adA"))?,
     };
     let reply = exchange::exchange(
-        &state,
+        &state.home,
         run_id,
         &message,
         PairingClaims {
@@ -211,7 +211,7 @@ pub(crate) async fn confirm(
 ) -> ApiResult<Json<ConfirmResponse>> {
     let run_id = run_id(&raw_run_id)?;
     let tag_a = b64url_decode(&body.tag_a).ok_or_else(|| malformed("tagA"))?;
-    let paired = exchange::confirm(&state, run_id, &tag_a).await?;
+    let paired = exchange::confirm(&state.home, run_id, &tag_a).await?;
     Ok(Json(ConfirmResponse {
         controller_id: paired.controller_id,
         access_client_id: paired.access_client_id.to_string(),
@@ -223,7 +223,7 @@ pub(crate) async fn confirm(
 /// `POST /api/local-sessions/challenge`
 pub(crate) async fn challenge(State(state): State<ApiState>) -> Json<ChallengeResponse> {
     Json(ChallengeResponse {
-        nonce: b64url_encode(&state.local_sessions.issue_challenge()),
+        nonce: b64url_encode(&state.home.local_sessions.issue_challenge()),
     })
 }
 
@@ -244,7 +244,7 @@ pub(crate) async fn open(
         .and_then(|bytes| <[u8; NONCE_LEN]>::try_from(bytes).ok())
         .ok_or_else(bad)?;
     let opened = open_local_session(
-        &state,
+        &state.home,
         &body.access_client_id,
         &nonce,
         &signature,

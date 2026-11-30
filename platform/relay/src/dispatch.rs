@@ -286,15 +286,15 @@ pub(crate) async fn dispatch(
     let request_id = header.request_id.as_str();
     match action {
         RelayAction::GetDevices => {
-            let devices = state.registry.list().await;
+            let devices = state.home.registry.list().await;
             let mut resources = Vec::with_capacity(devices.len());
             for device in devices {
-                resources.push(state.registry.to_resource(state, &device).await);
+                resources.push(state.home.registry.to_resource(&state.home, &device).await);
             }
             build_devices_response(resources)
         }
         RelayAction::GetRooms => typed_outcome(
-            load_rooms(state).await,
+            load_rooms(&state.home).await,
             |rooms| json!({ "type": "rooms", "rooms": rooms }),
         ),
         RelayAction::Command {
@@ -302,7 +302,7 @@ pub(crate) async fn dispatch(
             ref payload,
         } => {
             let result = match Uuid::parse_str(device_id) {
-                Ok(id) => execute_set(state, command_ledger_id, id, payload.clone()).await,
+                Ok(id) => execute_set(&state.home, command_ledger_id, id, payload.clone()).await,
                 Err(_) => Err(nemu_home::commands::CommandError::DeviceNotFound),
             };
             match result {
@@ -311,38 +311,39 @@ pub(crate) async fn dispatch(
             }
         }
         RelayAction::ListMembers => typed_outcome(
-            list_household_members(state).await,
+            list_household_members(&state.home).await,
             |members| json!({ "type": "members", "members": members }),
         ),
         RelayAction::InviteMember { email } => typed_outcome(
-            invite_member(state, auth, &email).await,
+            invite_member(&state.home, auth, &email).await,
             |member| json!({ "type": "member", "member": member }),
         ),
         RelayAction::RemoveMember { member_id } => {
-            done_outcome(remove_member(state, auth, &member_id).await)
+            done_outcome(remove_member(&state.home, auth, &member_id).await)
         }
         RelayAction::ListAccessClients => typed_outcome(
-            list_household_access_clients(state).await,
+            list_household_access_clients(&state.home).await,
             |access_clients| json!({ "type": "accessClients", "accessClients": access_clients }),
         ),
         RelayAction::RevokeAccessClient { access_client_id } => {
-            done_outcome(revoke_household_access_client(state, auth, &access_client_id).await)
+            done_outcome(revoke_household_access_client(&state.home, auth, &access_client_id).await)
         }
         RelayAction::ListAccessClientApprovals => typed_outcome(
-            list_access_client_approvals(state, auth).await,
+            list_access_client_approvals(&state.home, auth).await,
             |approvals| json!({ "type": "accessClientApprovals", "approvals": approvals }),
         ),
         RelayAction::DecideAccessClientApproval {
             approval_id,
             decision,
         } => typed_outcome(
-            decide_access_client_approval(state, auth, &approval_id, into_decision(decision)).await,
+            decide_access_client_approval(&state.home, auth, &approval_id, into_decision(decision))
+                .await,
             |approval| json!({ "type": "accessClientApproval", "approval": approval }),
         ),
-        RelayAction::RevokeCurrent => done_outcome(revoke_current(state, auth).await),
-        RelayAction::LeaveHome => done_outcome(leave_home(state, auth).await),
+        RelayAction::RevokeCurrent => done_outcome(revoke_current(&state.home, auth).await),
+        RelayAction::LeaveHome => done_outcome(leave_home(&state.home, auth).await),
         RelayAction::GetCapabilitySnapshot => {
-            let event = DeviceEvent::from_capability_snapshot(state.capabilities.snapshot());
+            let event = DeviceEvent::from_capability_snapshot(state.home.capabilities.snapshot());
             serde_json::to_value(&event).unwrap_or(JsonValue::Null)
         }
         RelayAction::WatchCapabilityChanges { renews } => {
@@ -368,7 +369,8 @@ pub(crate) async fn dispatch(
             }
         }
         RelayAction::HistoryQuery { query } => {
-            match nemu_home::capabilities::history_query::query_for_client(state, auth, query).await
+            match nemu_home::capabilities::history_query::query_for_client(&state.home, auth, query)
+                .await
             {
                 Ok(outcome) => match serde_json::to_value(&outcome) {
                     Ok(mut body) => {
@@ -381,8 +383,11 @@ pub(crate) async fn dispatch(
             }
         }
         RelayAction::GetHomeMeterDesignation => {
-            match nemu_home::capabilities::home_meter::read_designation_for_client(state, auth)
-                .await
+            match nemu_home::capabilities::home_meter::read_designation_for_client(
+                &state.home,
+                auth,
+            )
+            .await
             {
                 Ok(designation) => json!({
                     "type": "homeMeterDesignation",
@@ -393,8 +398,12 @@ pub(crate) async fn dispatch(
             }
         }
         RelayAction::DesignateHomeMeter { selection } => {
-            match nemu_home::capabilities::home_meter::designate_for_client(state, auth, selection)
-                .await
+            match nemu_home::capabilities::home_meter::designate_for_client(
+                &state.home,
+                auth,
+                selection,
+            )
+            .await
             {
                 Ok(designation) => json!({
                     "type": "homeMeterDesignation",
@@ -405,7 +414,9 @@ pub(crate) async fn dispatch(
             }
         }
         RelayAction::ExportHistoryBackup => {
-            match nemu_home::capabilities::history_backup::export_for_client(state, auth).await {
+            match nemu_home::capabilities::history_backup::export_for_client(&state.home, auth)
+                .await
+            {
                 Ok(archive) => json!({
                     "type": "historyBackup",
                     "requestId": request_id,
@@ -415,8 +426,12 @@ pub(crate) async fn dispatch(
             }
         }
         RelayAction::ImportHistoryBackup { archive } => {
-            match nemu_home::capabilities::history_backup::import_for_client(state, auth, &archive)
-                .await
+            match nemu_home::capabilities::history_backup::import_for_client(
+                &state.home,
+                auth,
+                &archive,
+            )
+            .await
             {
                 Ok(()) => json!({
                     "type": "historyBackupRestored",
@@ -427,18 +442,19 @@ pub(crate) async fn dispatch(
         }
         RelayAction::SwitchReleaseChannel { channel } => body_outcome(
             "switchReleaseChannel",
-            nemu_home::updates::switch_release_channel(state, auth, &channel).await,
+            nemu_home::updates::switch_release_channel(&state.home, auth, &channel).await,
         ),
         RelayAction::InstallRelease { platform_version } => body_outcome(
             "installRelease",
-            nemu_home::updates::install_release(state, auth, platform_version.as_deref()).await,
+            nemu_home::updates::install_release(&state.home, auth, platform_version.as_deref())
+                .await,
         ),
         RelayAction::RollbackRelease => body_outcome(
             "rollbackRelease",
-            nemu_home::updates::rollback_release(state, auth).await,
+            nemu_home::updates::rollback_release(&state.home, auth).await,
         ),
         RelayAction::RenameDevice { device_id, name } => {
-            device_outcome(setup::rename_device(state, auth, &device_id, &name).await)
+            device_outcome(setup::rename_device(&state.home, auth, &device_id, &name).await)
         }
         RelayAction::AssignRoom {
             device_id,
@@ -446,7 +462,7 @@ pub(crate) async fn dispatch(
             room_id,
         } => device_outcome(
             setup::assign_room(
-                state,
+                &state.home,
                 auth,
                 setup::RoomAssignment {
                     device_id,
@@ -457,31 +473,31 @@ pub(crate) async fn dispatch(
             .await,
         ),
         RelayAction::RemoveDevice { device_id } => {
-            done_outcome(setup::remove_device(state, auth, &device_id).await)
+            done_outcome(setup::remove_device(&state.home, auth, &device_id).await)
         }
         RelayAction::CreateRoom { name, sort_order } => {
-            room_outcome(setup::create_room(state, auth, &name, sort_order).await)
+            room_outcome(setup::create_room(&state.home, auth, &name, sort_order).await)
         }
         RelayAction::UpdateRoom {
             room_id,
             name,
             sort_order,
         } => room_outcome(
-            setup::update_room(state, auth, &room_id, name.as_deref(), sort_order).await,
+            setup::update_room(&state.home, auth, &room_id, name.as_deref(), sort_order).await,
         ),
         RelayAction::DeleteRoom {
             room_id,
             destination_room_id,
         } => done_outcome(
-            setup::delete_room(state, auth, &room_id, destination_room_id.as_deref()).await,
+            setup::delete_room(&state.home, auth, &room_id, destination_room_id.as_deref()).await,
         ),
         RelayAction::CancelMatterCommission => typed_outcome(
-            nemu_home::commissioning::cancel_matter_commission(state, auth).await,
+            nemu_home::commissioning::cancel_matter_commission(&state.home, auth).await,
             |()| json!({ "type": "cancelMatterCommission", "ok": true }),
         ),
         RelayAction::PermitJoin { seconds } => typed_outcome(
             nemu_home::commissioning::permit_zigbee_join(
-                state,
+                &state.home,
                 auth,
                 nemu_home::commissioning::Via::Relay,
                 seconds,
@@ -491,15 +507,15 @@ pub(crate) async fn dispatch(
         ),
         RelayAction::GetSession => body_outcome(
             "session",
-            nemu_home::session::read_session(state, auth).await,
+            nemu_home::session::read_session(&state.home, auth).await,
         ),
         RelayAction::GetHealthSummary => body_outcome(
             "healthSummary",
-            nemu_home::health::read_health_summary(state, auth).await,
+            nemu_home::health::read_health_summary(&state.home, auth).await,
         ),
         RelayAction::ReleaseStatus => body_outcome(
             "releaseStatus",
-            nemu_home::updates::read_release_status(state, auth).await,
+            nemu_home::updates::read_release_status(&state.home, auth).await,
         ),
     }
 }

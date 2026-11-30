@@ -11,6 +11,6 @@ pub(crate) async fn history_health(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
 ) -> ApiResult<Json<HistoryHealth>> {
-    require_owner(&state, &auth).await?;
+    require_owner(&state.home, &auth).await?;
     Ok(Json(admission_journal::current_health()))
 }

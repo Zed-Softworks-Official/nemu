@@ -1,4 +1,3 @@
-use std::ops::Deref;
 use std::sync::Arc;
 
 use nemu_home::Home;
@@ -36,13 +35,5 @@ impl RelayState {
             convex_url_override,
             capability_watches: Arc::default(),
         }
-    }
-}
-
-impl Deref for RelayState {
-    type Target = Home;
-
-    fn deref(&self) -> &Home {
-        &self.home
     }
 }

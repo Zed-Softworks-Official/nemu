@@ -42,8 +42,8 @@ pub(crate) async fn list_audit(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
 ) -> ApiResult<Json<AuditResponse>> {
-    require_owner(&state, &auth).await?;
-    let records = audit::list_recent(&state.db, 200)
+    require_owner(&state.home, &auth).await?;
+    let records = audit::list_recent(&state.home.db, 200)
         .await
         .map_err(ApiError::internal)?;
     Ok(Json(AuditResponse {

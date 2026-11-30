@@ -97,7 +97,7 @@ pub fn spawn_tls_sync(state: RelayState, tls: SharedTls, operator_files: bool) {
         info!("LAN TLS sync started");
         let mut clock = CsrClock::default();
         loop {
-            if let Err(error) = sync_once(&state.db, &transport, &tls, &mut clock).await {
+            if let Err(error) = sync_once(&state.home.db, &transport, &tls, &mut clock).await {
                 warn!(%error, "LAN TLS sync failed");
             }
             tokio::time::sleep(POLL_INTERVAL).await;

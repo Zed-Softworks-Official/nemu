@@ -145,9 +145,9 @@ async fn run_subscription_relay(
         .map_err(|e| format!("subscribe pendingForMe failed: {e}"))?;
 
     info!("relay subscription active");
-    state.health.set_relay(true);
+    state.home.health.set_relay(true);
     let outcome = relay_pending_messages(state, &mut client, &mut sub).await;
-    state.health.set_relay(false);
+    state.home.health.set_relay(false);
     outcome
 }
 
@@ -215,7 +215,7 @@ async fn run_http_fallback(state: &RelayState, convex: &ControllerSessions, site
     let mut consecutive_failures: u32 = 0;
     for _ in 0..FALLBACK_ROUNDS_BEFORE_RETRY {
         let polled = poll_and_process_http(state, site_url).await;
-        state.health.set_relay(polled.is_ok());
+        state.home.health.set_relay(polled.is_ok());
         match polled {
             Ok(processed) => {
                 consecutive_failures = 0;

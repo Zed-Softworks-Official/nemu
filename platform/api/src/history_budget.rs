@@ -76,8 +76,8 @@ pub(crate) async fn show(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
 ) -> ApiResult<Json<HistoryBudgetView>> {
-    require_owner(&state, &auth).await?;
-    let snapshot = history_budget::load_snapshot(&state.db)
+    require_owner(&state.home, &auth).await?;
+    let snapshot = history_budget::load_snapshot(&state.home.db)
         .await
         .map_err(ApiError::internal)?;
     Ok(Json(snapshot.view()))
@@ -88,14 +88,14 @@ pub(crate) async fn update(
     auth: AuthenticatedClient,
     Json(body): Json<PutBudgetBody>,
 ) -> Result<Json<HistoryBudgetView>, UpdateError> {
-    require_owner(&state, &auth).await?;
+    require_owner(&state.home, &auth).await?;
     let stored = i64::try_from(body.budget_bytes).map_err(|_| {
         ApiError::bad_request(
             "invalid_budget",
             "History budget must fit in a signed 64-bit integer",
         )
     })?;
-    let snapshot = history_budget::load_snapshot(&state.db)
+    let snapshot = history_budget::load_snapshot(&state.home.db)
         .await
         .map_err(ApiError::internal)?;
     let decision = history_budget::evaluate_budget_change(
@@ -113,7 +113,7 @@ pub(crate) async fn update(
         body.confirm_deletion,
         &decision,
     );
-    history_budget::store_budget(&state.db, stored, Utc::now(), audit)
+    history_budget::store_budget(&state.home.db, stored, Utc::now(), audit)
         .await
         .map_err(ApiError::internal)?;
     let mut snapshot = snapshot;

@@ -24,7 +24,7 @@ pub(crate) async fn list_members_handler(
     State(state): State<ApiState>,
     _auth: AuthenticatedClient,
 ) -> ApiResult<Json<MembersResponse>> {
-    let members = list_household_members(&state).await?;
+    let members = list_household_members(&state.home).await?;
     Ok(Json(MembersResponse { members }))
 }
 
@@ -33,7 +33,7 @@ pub(crate) async fn invite_member_handler(
     auth: AuthenticatedClient,
     Json(body): Json<InviteMemberBody>,
 ) -> ApiResult<(StatusCode, Json<MemberResource>)> {
-    let member = invite_member(&state, &auth, &body.email).await?;
+    let member = invite_member(&state.home, &auth, &body.email).await?;
     Ok((StatusCode::CREATED, Json(member)))
 }
 
@@ -42,7 +42,7 @@ pub(crate) async fn delete_member_handler(
     auth: AuthenticatedClient,
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
-    remove_member(&state, &auth, &id).await?;
+    remove_member(&state.home, &auth, &id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -51,6 +51,6 @@ pub(crate) async fn leave_home_handler(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
 ) -> ApiResult<StatusCode> {
-    nemu_home::access::leave_home(&state, &auth).await?;
+    nemu_home::access::leave_home(&state.home, &auth).await?;
     Ok(StatusCode::NO_CONTENT)
 }

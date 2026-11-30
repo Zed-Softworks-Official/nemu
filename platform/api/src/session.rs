@@ -15,5 +15,5 @@ pub(crate) async fn show(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
 ) -> ApiResult<Json<SessionResource>> {
-    Ok(Json(read_session(&state, &auth).await?))
+    Ok(Json(read_session(&state.home, &auth).await?))
 }

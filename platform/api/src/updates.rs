@@ -17,7 +17,7 @@ pub(crate) async fn status(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
 ) -> ApiResult<Json<ReleaseStatus>> {
-    Ok(Json(read_release_status(&state, &auth).await?))
+    Ok(Json(read_release_status(&state.home, &auth).await?))
 }
 
 #[derive(Debug, Deserialize)]
@@ -45,7 +45,7 @@ pub(crate) async fn apply(
 ) -> ApiResult<Json<ApplyUpdateResponse>> {
     let confirmed = parse_confirmed_release(&body)?;
     Ok(Json(
-        install_release(&state, &auth, confirmed.as_deref()).await?,
+        install_release(&state.home, &auth, confirmed.as_deref()).await?,
     ))
 }
 
@@ -53,7 +53,7 @@ pub(crate) async fn rollback(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
 ) -> ApiResult<Json<ApplyUpdateResponse>> {
-    Ok(Json(rollback_release(&state, &auth).await?))
+    Ok(Json(rollback_release(&state.home, &auth).await?))
 }
 
 #[derive(Debug, Deserialize)]
@@ -68,7 +68,7 @@ pub(crate) async fn switch_channel(
     Json(body): Json<SwitchChannelRequest>,
 ) -> ApiResult<Json<SwitchChannelOutcome>> {
     Ok(Json(
-        switch_release_channel(&state, &auth, &body.channel).await?,
+        switch_release_channel(&state.home, &auth, &body.channel).await?,
     ))
 }
 

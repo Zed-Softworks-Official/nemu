@@ -65,25 +65,25 @@ async fn handle(
     state: &RelayState,
     sealed: &SealedRequest,
 ) -> Result<Option<SealedResponse>, String> {
-    let identity_epoch = current_identity_epoch(state).await?;
+    let identity_epoch = current_identity_epoch(&state.home).await?;
     let now_ms = u64::try_from(Utc::now().timestamp_millis()).unwrap_or(0);
 
     // Looked up first because `open_request` takes the answer; it is used
     // only after the Home, epoch, and expiry checks pass.
     let (status, caller) = lookup(state, &sealed.header.access_client_id).await?;
     let window = match &caller {
-        Some(caller) => store::load_window(&state.db, caller.id).await?,
+        Some(caller) => store::load_window(&state.home.db, caller.id).await?,
         None => Default::default(),
     };
 
     let policy = RequestPolicy {
-        controller_id: &state.identity.controller_id,
+        controller_id: &state.home.identity.controller_id,
         identity_epoch,
         now_ms,
     };
     let opened = match open_request(
         sealed,
-        &state.identity.encryption_key.secret_key,
+        &state.home.identity.encryption_key.secret_key,
         &policy,
         |_| status,
         &window,
@@ -99,7 +99,7 @@ async fn handle(
     let Some(caller) = caller else {
         return Ok(None);
     };
-    if !store::advance_window(&state.db, caller.id, window, opened.window).await? {
+    if !store::advance_window(&state.home.db, caller.id, window, opened.window).await? {
         // Another delivery of a request moved the window first.
         return Ok(None);
     }
@@ -126,14 +126,14 @@ async fn lookup(
     state: &RelayState,
     access_client_id: &str,
 ) -> Result<(AccessClientStatus, Option<Caller>), String> {
-    let status = access_client_status(&state.db, access_client_id).await?;
+    let status = access_client_status(&state.home.db, access_client_id).await?;
     let AccessClientStatus::Active { .. } = status else {
         return Ok((status, None));
     };
     let Ok(id) = Uuid::parse_str(access_client_id) else {
         return Ok((AccessClientStatus::Unknown, None));
     };
-    let Some((access_client, member)) = find_access_client(&state.db, id).await? else {
+    let Some((access_client, member)) = find_access_client(&state.home.db, id).await? else {
         return Ok((AccessClientStatus::Unknown, None));
     };
     // Same caller as over LAN, so every handler authorizes it the same way.
@@ -161,7 +161,7 @@ async fn run(
     }
 
     let claim = store::claim(
-        &state.db,
+        &state.home.db,
         caller.id,
         request_id,
         store::body_hash(plaintext),
@@ -189,7 +189,8 @@ async fn run(
             let command = action.is_command();
             let reply = dispatch::dispatch(state, &caller.auth, request, &ledger_id, action).await;
             if !command {
-                store::save_outcome(&state.db, caller.id, request_id, reply.to_string()).await?;
+                store::save_outcome(&state.home.db, caller.id, request_id, reply.to_string())
+                    .await?;
             }
             Ok(reply)
         }
@@ -260,7 +261,7 @@ fn seal(
         request,
         keys,
         reply.to_string().as_bytes(),
-        &state.identity.keypair.signing_key,
+        &state.home.identity.keypair.signing_key,
     )
     .ok()
 }
@@ -271,7 +272,7 @@ fn reply_without_opening(
     sealed: &SealedRequest,
     reply: &JsonValue,
 ) -> Option<SealedResponse> {
-    let keys = reply_keys(sealed, &state.identity.encryption_key.secret_key).ok()?;
+    let keys = reply_keys(sealed, &state.home.identity.encryption_key.secret_key).ok()?;
     seal(state, sealed, &keys, reply)
 }
 

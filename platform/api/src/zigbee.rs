@@ -23,6 +23,7 @@ pub(crate) async fn permit_join(
     auth: AuthenticatedClient,
     Json(body): Json<PermitJoinBody>,
 ) -> ApiResult<Json<PermitJoinResponse>> {
-    let seconds = commissioning::permit_zigbee_join(&state, &auth, Via::Lan, body.seconds).await?;
+    let seconds =
+        commissioning::permit_zigbee_join(&state.home, &auth, Via::Lan, body.seconds).await?;
     Ok(Json(PermitJoinResponse { ok: true, seconds }))
 }

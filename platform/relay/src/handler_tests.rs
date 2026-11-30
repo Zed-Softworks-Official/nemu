@@ -156,14 +156,14 @@ impl Home {
         let state = self.state();
         Self {
             mailbox: Mailbox {
-                state: app_state(state.db.clone(), state.identity.clone()),
+                state: app_state(state.home.db.clone(), state.home.identity.clone()),
             },
         }
     }
 
     async fn client(&self, user_id: &str, role: &str, seed: u8) -> Client {
         let member = insert_member(
-            &self.state().db,
+            &self.state().home.db,
             Some(user_id),
             &format!("{user_id}@example.com"),
             None,
@@ -176,7 +176,7 @@ impl Home {
         let signing = SigningKey::from_bytes(&[seed; 32]);
         let id = Uuid::new_v4();
         insert_access_client(
-            &self.state().db,
+            &self.state().home.db,
             AccessClientInput {
                 id,
                 member_id: member.id,
@@ -188,7 +188,7 @@ impl Home {
         )
         .await
         .unwrap();
-        let identity = &self.state().identity;
+        let identity = &self.state().home.identity;
         Client {
             id: id.to_string(),
             signing,
@@ -205,7 +205,7 @@ impl Home {
 
     async fn count_rooms(&self, name: &str) -> i64 {
         let name = name.to_string();
-        let conn = self.state().db.get().await.unwrap();
+        let conn = self.state().home.db.get().await.unwrap();
         conn.interact(move |conn| {
             rooms::table
                 .filter(rooms::name.eq(name))
@@ -248,7 +248,7 @@ async fn the_role_is_read_on_every_request() {
     let sent = client.seal("r1", json!({ "type": "getSession" }));
     assert_eq!(home.exchange(&client, &sent).await["role"], "member");
 
-    let conn = home.state().db.get().await.unwrap();
+    let conn = home.state().home.db.get().await.unwrap();
     conn.interact(|conn| {
         diesel::update(members::table.filter(members::user_id.eq("user_member")))
             .set(members::role.eq("owner"))
@@ -285,7 +285,7 @@ async fn a_retired_epoch_is_answered_with_the_current_one_and_readdressed() {
     let home = Home::new().await;
     let mut client = home.client("user_owner", "owner", 1).await;
     // A restore moved the Home to epoch 2.
-    let conn = home.state().db.get().await.unwrap();
+    let conn = home.state().home.db.get().await.unwrap();
     conn.interact(|conn| nemu_home::identity::set_string(conn, IDENTITY_EPOCH_SETTING, "2"))
         .await
         .unwrap()
@@ -526,7 +526,7 @@ async fn a_retried_command_returns_the_ledger_outcome_once() {
     assert_eq!(home.exchange(&client, &retry).await, outcome);
 
     let ledger_id = store::command_ledger_id(client.id.parse().unwrap(), "cmd-1");
-    let conn = home.state().db.get().await.unwrap();
+    let conn = home.state().home.db.get().await.unwrap();
     let rows = conn
         .interact(move |conn| {
             command_outcomes::table
@@ -622,7 +622,9 @@ impl Client {
 }
 
 fn change(home: &Home) -> nemu_home::events::DeviceEvent {
-    nemu_home::events::DeviceEvent::from_capability_snapshot(home.state().capabilities.snapshot())
+    nemu_home::events::DeviceEvent::from_capability_snapshot(
+        home.state().home.capabilities.snapshot(),
+    )
 }
 
 fn pushes_on<'a>(pushes: &'a [SealedPush], watching: &Watching) -> Vec<&'a SealedPush> {
@@ -752,7 +754,7 @@ async fn removing_a_member_ends_their_watches_at_once() {
     member.watch(&home, "member-w", None).await;
 
     let member_id = {
-        let conn = home.state().db.get().await.unwrap();
+        let conn = home.state().home.db.get().await.unwrap();
         conn.interact(|conn| {
             members::table
                 .filter(members::user_id.eq("user_member"))
@@ -800,7 +802,9 @@ async fn next_push(sealed: &mut tokio::sync::mpsc::Receiver<SealedPush>) -> Seal
 /// What the adapter publishes on `bridge/commissioning`, as Core reads it.
 fn adapter_step(home: &Home, payload: Value) {
     let progress = parse_commissioning_progress(&payload.to_string()).unwrap();
-    home.state().emit(DeviceEvent::CommissioningStep(progress));
+    home.state()
+        .home
+        .emit(DeviceEvent::CommissioningStep(progress));
 }
 
 #[tokio::test]
@@ -815,11 +819,11 @@ async fn commissioning_progress_is_sealed_on_the_capability_watch() {
     let mut sealed = push_loop(&home);
 
     // The older events carry free text, so they stay on the LAN WebSocket.
-    home.state().emit(DeviceEvent::CommissionProgress {
+    home.state().home.emit(DeviceEvent::CommissionProgress {
         stage: "wifi".into(),
         message: Some("Sending your Wi-Fi details".into()),
     });
-    home.state().emit(DeviceEvent::Interview {
+    home.state().home.emit(DeviceEvent::Interview {
         external_id: "commissioning".into(),
         status: InterviewStatus::Failed,
         error: Some("Use the 2.4 GHz network".into()),
@@ -920,7 +924,9 @@ async fn no_pairing_code_passcode_or_wifi_credential_reaches_a_watch() {
             reason: CommissioningFailureReason::NetworkRejected,
         },
     ] {
-        home.state().emit(DeviceEvent::CommissioningStep(progress));
+        home.state()
+            .home
+            .emit(DeviceEvent::CommissioningStep(progress));
         let push = next_push(&mut sealed).await;
         let opened = client.open_push(&mut watching, &push);
         let mut keys: Vec<_> = opened.as_object().unwrap().keys().cloned().collect();

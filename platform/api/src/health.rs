@@ -20,10 +20,10 @@ pub(crate) struct HealthResponse {
 }
 
 pub(crate) async fn health_check(State(state): State<ApiState>) -> Json<HealthResponse> {
-    let db_ok = check_db(&state).await;
-    let mqtt = state.health.mqtt();
-    let zigbee = state.health.zigbee();
-    let matter = state.health.matter();
+    let db_ok = check_db(&state.home).await;
+    let mqtt = state.home.health.mqtt();
+    let zigbee = state.home.health.zigbee();
+    let matter = state.home.health.matter();
 
     Json(HealthResponse {
         status: overall_status(db_ok, mqtt).to_string(),
@@ -38,5 +38,5 @@ pub(crate) async fn health_summary(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
 ) -> ApiResult<Json<HealthSummary>> {
-    Ok(Json(read_health_summary(&state, &auth).await?))
+    Ok(Json(read_health_summary(&state.home, &auth).await?))
 }

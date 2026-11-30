@@ -156,7 +156,7 @@ pub(crate) async fn register(
         renews,
         Instant::now(),
     );
-    let status = access_client_status(&state.db, &access_client_id.to_string()).await?;
+    let status = access_client_status(&state.home.db, &access_client_id.to_string()).await?;
     if !matches!(status, AccessClientStatus::Active { .. }) {
         state.capability_watches.end(access_client_id);
     }
@@ -175,9 +175,9 @@ pub(crate) struct CapabilityPushes {
 impl CapabilityPushes {
     /// Subscribes at once, so nothing emitted after this is missed.
     pub(crate) fn new(state: RelayState) -> Self {
-        let revocations = state.local_sessions.revocations();
-        let changes = state.capabilities.subscribe();
-        let events = state.events.subscribe();
+        let revocations = state.home.local_sessions.revocations();
+        let changes = state.home.capabilities.subscribe();
+        let events = state.home.events.subscribe();
         Self {
             state,
             revocations,
@@ -198,7 +198,7 @@ impl CapabilityPushes {
         };
         self.state.capability_watches.seal(
             &plaintext,
-            &self.state.identity.keypair.signing_key,
+            &self.state.home.identity.keypair.signing_key,
             now,
         )
     }
@@ -217,7 +217,7 @@ impl CapabilityPushes {
     /// Revocations were missed: asks the database about every watcher.
     async fn end_unless_active(&self) {
         for id in self.state.capability_watches.access_client_ids() {
-            match access_client_status(&self.state.db, &id.to_string()).await {
+            match access_client_status(&self.state.home.db, &id.to_string()).await {
                 Ok(AccessClientStatus::Active { .. }) => {}
                 Ok(_) => self.state.capability_watches.end(id),
                 // Fail closed: the client registers again on its renewal.
@@ -250,7 +250,7 @@ impl CapabilityPushes {
                     Ok(change) => DeviceEvent::from_capability_change(change),
                     Err(RecvError::Lagged(skipped)) => {
                         warn!(skipped, "capability pushes lagged; pushing a snapshot");
-                        DeviceEvent::from_capability_snapshot(self.state.capabilities.snapshot())
+                        DeviceEvent::from_capability_snapshot(self.state.home.capabilities.snapshot())
                     }
                     Err(RecvError::Closed) => return,
                 },

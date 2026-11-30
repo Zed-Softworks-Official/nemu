@@ -56,7 +56,7 @@ pub(crate) async fn authenticate(
     let session = extract_local_session(headers)
         .or_else(|| extract_query(uri, LOCAL_SESSION_QUERY))
         .ok_or_else(|| unauthorized("unauthorized", "Missing Local session"))?;
-    Ok(local_sessions::authenticate(state, &session).await?)
+    Ok(local_sessions::authenticate(&state.home, &session).await?)
 }
 
 fn presents_bearer_token(headers: &HeaderMap, uri: &Uri) -> bool {

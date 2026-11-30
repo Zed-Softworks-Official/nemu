@@ -19,11 +19,11 @@ pub(crate) struct IdentifyResponse {
 
 pub(crate) async fn identify(State(state): State<ApiState>) -> Json<IdentifyResponse> {
     Json(IdentifyResponse {
-        controller_id: state.identity.controller_id.clone(),
-        name: state.identity.name.clone(),
+        controller_id: state.home.identity.controller_id.clone(),
+        name: state.home.identity.name.clone(),
         version: state.version.to_string(),
-        lan_hostname: nemu_home::identity::current_lan_hostname(&state.db).await,
-        claimable: nemu_home::pairing::claim::is_claimable(&state.db, chrono::Utc::now())
+        lan_hostname: nemu_home::identity::current_lan_hostname(&state.home.db).await,
+        claimable: nemu_home::pairing::claim::is_claimable(&state.home.db, chrono::Utc::now())
             .await
             .unwrap_or(false),
     })
