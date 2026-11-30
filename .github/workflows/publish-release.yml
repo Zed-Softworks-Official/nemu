@@ -126,7 +126,7 @@ jobs:
         run: |
           set -euo pipefail
           ./scripts/release-facts.sh "$RUNNER_TEMP/facts" > "$RUNNER_TEMP/release.json"
-          ./platform/updater/target/release/publish-release decide \
+          ./platform/target/release/publish-release decide \
             < "$RUNNER_TEMP/release.json" > "$RUNNER_TEMP/decision.json"
           jq . "$RUNNER_TEMP/decision.json"
           jq -r '"action=\(.action)", "version=\(.platformVersion)", "commit=\(.commit)"' \
@@ -199,7 +199,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: updater-${{ matrix.arch }}
-          path: platform/updater/target/release/updater
+          path: platform/target/release/updater
           if-no-files-found: error
 
   merge-images:
@@ -338,7 +338,7 @@ jobs:
           # files, never with --arg or --argjson.
           work="$RUNNER_TEMP/publish"
           mkdir -p "$work"
-          planner=./platform/updater/target/release/publish-release
+          planner=./platform/target/release/publish-release
           ./scripts/release-facts.sh "$RUNNER_TEMP/facts" > "$work/release.json"
           "$planner" decide < "$work/release.json" > "$work/decision.json"
           jq . "$work/decision.json"

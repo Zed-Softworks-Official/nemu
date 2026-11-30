@@ -1,0 +1,59 @@
+# The Core workspace (ADR-0038). `core` is the `nemu` binary; the library
+# crates are layered by dependency direction, which
+# `core/scripts/check-crate-layers.sh` enforces. The Matter adapter is
+# TypeScript and stays outside it.
+[workspace]
+resolver = "3"
+members = ["core", "api", "protocol", "home", "relay", "mqtt", "db", "updater"]
+
+[workspace.package]
+edition = "2024"
+
+[workspace.dependencies]
+nemu-api = { path = "api" }
+nemu-db = { path = "db" }
+nemu-home = { path = "home" }
+nemu-mqtt = { path = "mqtt" }
+nemu-protocol = { path = "protocol" }
+nemu-relay = { path = "relay" }
+
+anyhow = "1"
+axum = { version = "0.8.9", features = ["ws"] }
+base64 = "0.23.0"
+chacha20poly1305 = "0.10.1"
+chrono = { version = "0.4.45", features = ["serde"] }
+chrono-tz = "0.10.4"
+convex = { version = "0.10.4", default-features = false, features = ["rustls-tls-webpki-roots"] }
+curve25519-dalek = "5.0.0"
+dashmap = "6.1.0"
+deadpool-diesel = { version = "0.6.1", features = ["postgres"] }
+diesel = { version = "2.3.10", features = ["postgres", "uuid", "chrono", "serde_json"] }
+diesel_migrations = "2.3.0"
+dotenvy = "0.15.7"
+ed25519-dalek = { version = "3.0.0", features = ["rand_core"] }
+futures-util = "0.3.31"
+hex = "0.4.3"
+hkdf = "0.13.0"
+hmac = "0.13.0"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["http1", "server-auto", "tokio"] }
+libc = "0.2"
+rand = "0.10.2"
+rcgen = "0.14"
+reqwest = { version = "0.13.4", default-features = false, features = ["json", "rustls"] }
+ring = "0.17.14"
+rumqttc = "0.25.1"
+rustls = "0.23"
+rustls-pemfile = "2"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.150"
+sha2 = "0.11.0"
+subtle = "2.6.1"
+thiserror = "2.0.12"
+tokio = { version = "1.52.3", features = ["full"] }
+tokio-rustls = "0.26"
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.7.0", features = ["cors"] }
+tracing = "0.1.41"
+tracing-subscriber = { version = "0.3.19", features = ["env-filter"] }
+uuid = { version = "1.23.4", features = ["v4", "serde"] }

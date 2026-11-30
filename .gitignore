@@ -71,7 +71,7 @@ docker-compose.override.yml
 # ═══════════════════════════════════════════════════════════════════════════════
 *.sql
 !infra/postgres/init.sql
-!platform/core/migrations/**/*.sql
+!platform/db/migrations/**/*.sql
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # Backups

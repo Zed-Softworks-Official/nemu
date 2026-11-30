@@ -31,23 +31,23 @@ export DATABASE_URL="${database_url}"
 export CAPABILITY_TEST_DATABASE_URL="${database_url}"
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-core_dir="$(cd "${script_dir}/.." && pwd)"
-cd "${core_dir}"
+db_dir="$(cd "${script_dir}/../../db" && pwd)"
+cd "${db_dir}"
 
 diesel migration run
 diesel migration revert
 diesel migration run
-cargo test --locked \
+cargo test --locked -p nemu-home \
     capabilities::persistence::tests::tombstones_resurrect_only_an_exact_identity_match \
     -- --ignored --exact
-cargo test --locked \
+cargo test --locked -p nemu-home \
     capabilities::history::tests::stores_one_row_per_observation_and_keeps_recording_since \
     -- --ignored --exact
-cargo test --locked -- --ignored command_audit_diagnostic_
-cargo test --locked -- --ignored devices::setup_store::tests::
-cargo test --locked api::access::tests -- --ignored
-cargo test --locked commissioning::tests -- --ignored
-cargo test --locked api::local_access_tests -- --ignored
-cargo test --locked relay::handler::tests -- --ignored
-cargo test --locked api::routing_tests -- --ignored
-cargo test --locked identity::tests -- --ignored
+cargo test --locked -p nemu-home -- --ignored command_audit_diagnostic_
+cargo test --locked -p nemu-home -- --ignored devices::setup_store::tests::
+cargo test --locked -p nemu-home access::tests -- --ignored
+cargo test --locked -p nemu-home commissioning::tests -- --ignored
+cargo test --locked -p nemu lan_tests::local_access_tests -- --ignored
+cargo test --locked -p nemu-relay handler::tests -- --ignored
+cargo test --locked -p nemu lan_tests::routing_tests -- --ignored
+cargo test --locked -p nemu-home identity::tests -- --ignored

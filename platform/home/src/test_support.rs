@@ -1,0 +1,181 @@
+//! Test doubles for crates that test against a [`Home`] (behind the
+//! `test-support` feature). They stand in for the adapters and the host
+//! Updater exactly as an unconfigured MQTT client and a missing Updater
+//! socket behave, so tests see the same results they always have.
+
+use std::sync::Arc;
+
+use serde_json::{Value as JsonValue, json};
+
+use crate::command_publisher::{CommandPublisher, PublishFuture};
+use crate::crypto::{ControllerEncryptionKey, ControllerKeypair};
+use crate::devices::Protocol;
+use crate::identity::ControllerIdentity;
+use crate::state::{DbPool, HealthFlags, Home};
+use crate::updater_control::{
+    ReleaseStatus, SwitchChannelOutcome, UPDATER_UNAVAILABLE, UpdaterControl,
+};
+
+/// A [`CommandPublisher`] with no bridges configured: every publish fails
+/// as it would on an MQTT client with no bridge for the protocol, and
+/// cancelling a commission has nothing to cancel.
+#[derive(Debug, Default)]
+pub(crate) struct NullPublisher;
+
+fn not_configured<T>(protocol: Protocol) -> Result<T, String> {
+    Err(format!("{protocol} bridge is not configured"))
+}
+
+impl CommandPublisher for NullPublisher {
+    fn publish_set<'a>(
+        &'a self,
+        protocol: Protocol,
+        _topic_id: &'a str,
+        _payload: &'a JsonValue,
+        _command_id: &'a str,
+    ) -> PublishFuture<'a, ()> {
+        Box::pin(async move { not_configured(protocol) })
+    }
+
+    fn permit_join(&self, _seconds: u32) -> PublishFuture<'_, ()> {
+        Box::pin(async { not_configured(Protocol::Zigbee) })
+    }
+
+    fn rename_device<'a>(
+        &'a self,
+        protocol: Protocol,
+        _from: &'a str,
+        _to: &'a str,
+    ) -> PublishFuture<'a, ()> {
+        Box::pin(async move { not_configured(protocol) })
+    }
+
+    fn remove_device<'a>(
+        &'a self,
+        protocol: Protocol,
+        _external_id: &'a str,
+    ) -> PublishFuture<'a, ()> {
+        Box::pin(async move { not_configured(protocol) })
+    }
+
+    fn commission(&self, _payload: JsonValue) -> PublishFuture<'_, JsonValue> {
+        Box::pin(async { not_configured(Protocol::Matter) })
+    }
+
+    fn cancel_commission(&self) -> PublishFuture<'_, JsonValue> {
+        Box::pin(async { Ok(json!({ "status": "ok" })) })
+    }
+}
+
+/// An [`UpdaterControl`] whose socket is missing: unavailable, and never in
+/// maintenance.
+#[derive(Debug, Default)]
+pub(crate) struct MissingUpdater;
+
+impl UpdaterControl for MissingUpdater {
+    fn status(&self) -> Result<ReleaseStatus, String> {
+        Err(UPDATER_UNAVAILABLE.to_string())
+    }
+
+    fn install(&self, _platform_version: Option<&str>) -> Result<(), String> {
+        Err(UPDATER_UNAVAILABLE.to_string())
+    }
+
+    fn rollback(&self) -> Result<(), String> {
+        Err(UPDATER_UNAVAILABLE.to_string())
+    }
+
+    fn switch_channel(&self, channel: &str) -> Result<SwitchChannelOutcome, String> {
+        if channel != "stable" && channel != "canary" {
+            return Err(format!("unknown Release channel: {channel}"));
+        }
+        Err(UPDATER_UNAVAILABLE.to_string())
+    }
+
+    fn maintenance_mode(&self) -> bool {
+        false
+    }
+}
+
+/// A [`Home`] over `pool` with the doubles above, a fresh Controller
+/// identity named `controller_id`, and no Account verifier.
+pub fn home(pool: DbPool, controller_id: &str) -> Home {
+    Home {
+        db: pool.clone(),
+        history_query_pool: pool.clone(),
+        history_query_slots: Arc::new(tokio::sync::Semaphore::new(1)),
+        history_cursors: Arc::default(),
+        registry: Arc::new(crate::devices::registry::DeviceRegistry::new()),
+        state_cache: Arc::new(crate::devices::state_cache::StateCache::new()),
+        capabilities: Arc::new(crate::capabilities::CapabilityService::new(
+            pool.clone(),
+            pool,
+        )),
+        commands: Arc::new(NullPublisher),
+        events: tokio::sync::broadcast::channel(8).0,
+        health: Arc::new(HealthFlags::default()),
+        identity: Arc::new(ControllerIdentity {
+            controller_id: controller_id.to_string(),
+            name: "Test Home".to_string(),
+            keypair: ControllerKeypair::generate(),
+            encryption_key: ControllerEncryptionKey::generate(),
+        }),
+        updater: Arc::new(MissingUpdater),
+        pairing_runs: Arc::default(),
+        local_sessions: Arc::default(),
+        approvals: Arc::default(),
+        account_verifier: None,
+    }
+}
+
+/// The isolated test database, and the lock tests hold while they own its
+/// Membership and Access Client tables.
+pub use nemu_db::{HOME_TABLES, test_pool};
+
+async fn on_test_database(
+    pool: &DbPool,
+    run: impl FnOnce(&mut diesel::PgConnection) -> diesel::QueryResult<()> + Send + 'static,
+) {
+    pool.get()
+        .await
+        .expect("connect to the isolated test database")
+        .interact(run)
+        .await
+        .expect("test database interaction")
+        .expect("test database query");
+}
+
+/// Empties the Home's Memberships and Access Clients, with their replay
+/// windows, stored outcomes and tombstones, and forgets the identity epoch.
+pub async fn clear_memberships(pool: &DbPool) {
+    use crate::db::schema::{access_clients, members, settings};
+    use diesel::prelude::*;
+
+    on_test_database(pool, |conn| {
+        // Replay windows and stored outcomes go with their Access Clients.
+        diesel::delete(access_clients::table).execute(conn)?;
+        diesel::delete(members::table).execute(conn)?;
+        // Deleting Access Clients tombstones them, and tests reuse key seeds.
+        diesel::sql_query("TRUNCATE access_client_tombstones").execute(conn)?;
+        diesel::delete(settings::table.find(crate::identity::IDENTITY_EPOCH_SETTING))
+            .execute(conn)?;
+        Ok(())
+    })
+    .await;
+}
+
+/// Changes a Member's role behind the Controller's back, as another
+/// Controller process sharing the database would.
+pub async fn set_member_role(pool: &DbPool, user_id: &str, role: &str) {
+    use crate::db::schema::members;
+    use diesel::prelude::*;
+
+    let (user_id, role) = (user_id.to_string(), role.to_string());
+    on_test_database(pool, move |conn| {
+        diesel::update(members::table.filter(members::user_id.eq(user_id)))
+            .set(members::role.eq(role))
+            .execute(conn)
+            .map(|_| ())
+    })
+    .await;
+}

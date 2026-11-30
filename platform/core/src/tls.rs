@@ -5,15 +5,14 @@ use rustls::ServerConfig;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use tracing::{info, warn};
 
-use crate::identity::{get_string, set_string};
-use crate::state::DbPool;
+use nemu_home::DbPool;
+use nemu_home::identity::{KEY_LAN_HOSTNAME, get_string, set_string};
 
 const KEY_TLS_CERT: &str = "tls_cert_pem";
 const KEY_TLS_KEY: &str = "tls_key_pem";
 const KEY_TLS_SAN: &str = "tls_san";
 const KEY_TLS_LE_CERT: &str = "tls_le_cert_pem";
 const KEY_TLS_LE_KEY: &str = "tls_le_key_pem";
-const KEY_LAN_HOSTNAME: &str = "tls_lan_hostname";
 
 pub struct TlsMaterial {
     pub config: Arc<ServerConfig>,
@@ -254,12 +253,4 @@ pub async fn persist_issued_tls(
     })
     .await
     .map_err(|e| format!("db interact error: {e}"))?
-}
-
-pub async fn current_lan_hostname(pool: &DbPool) -> Option<String> {
-    let conn = pool.get().await.ok()?;
-    conn.interact(|conn| get_string(conn, KEY_LAN_HOSTNAME))
-        .await
-        .ok()?
-        .ok()?
 }

@@ -17,11 +17,12 @@ use rustls::pki_types::CertificateDer;
 use serde::Deserialize;
 use tracing::{info, warn};
 
-use crate::db::schema::settings;
-use crate::identity::{get_string, set_string};
 use crate::listen::SharedTls;
-use crate::state::{AppState, DbPool};
 use crate::tls;
+use nemu_db::schema::settings;
+use nemu_home::DbPool;
+use nemu_home::identity::{get_string, set_string};
+use nemu_relay::RelayState;
 
 const POLL_INTERVAL: Duration = Duration::from_secs(180);
 /// Renew this long before the certificate expires.
@@ -78,25 +79,24 @@ pub struct CsrClock {
     last_sent: Option<Instant>,
 }
 
-pub fn spawn_tls_sync(state: AppState, tls: SharedTls, operator_files: bool) {
+pub fn spawn_tls_sync(state: RelayState, tls: SharedTls, operator_files: bool) {
     if operator_files {
         info!("NEMU_TLS_CERT_PATH set; skipping cloud TLS sync");
         return;
     }
-    let (Some(site_url), Some(convex)) = (state.convex_site_url.clone(), state.convex.clone())
-    else {
+    let Some(link) = state.convex.clone() else {
         return;
     };
     let transport = HttpTransport {
         client: reqwest::Client::new(),
-        site_url: site_url.trim_end_matches('/').to_string(),
-        convex,
+        site_url: link.site_url.trim_end_matches('/').to_string(),
+        convex: link.sessions,
     };
     tokio::spawn(async move {
         info!("LAN TLS sync started");
         let mut clock = CsrClock::default();
         loop {
-            if let Err(error) = sync_once(&state.db, &transport, &tls, &mut clock).await {
+            if let Err(error) = sync_once(&state.home.db, &transport, &tls, &mut clock).await {
                 warn!(%error, "LAN TLS sync failed");
             }
             tokio::time::sleep(POLL_INTERVAL).await;
@@ -107,7 +107,7 @@ pub fn spawn_tls_sync(state: AppState, tls: SharedTls, operator_files: bool) {
 struct HttpTransport {
     client: reqwest::Client,
     site_url: String,
-    convex: Arc<crate::registration::ControllerSessions>,
+    convex: Arc<nemu_relay::registration::ControllerSessions>,
 }
 
 impl TlsTransport for HttpTransport {
@@ -440,7 +440,7 @@ mod tests {
     }
 
     async fn fresh_pool() -> DbPool {
-        let pool = crate::db::test_pool();
+        let pool = nemu_db::test_pool();
         let conn = pool.get().await.unwrap();
         conn.interact(|conn| {
             diesel::delete(settings::table.filter(settings::key.like("tls_le_%"))).execute(conn)
@@ -487,7 +487,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
     async fn core_makes_its_key_sends_a_csr_and_installs_the_chain_for_that_key() {
-        let _home = crate::db::HOME_TABLES.lock().await;
+        let _home = nemu_db::HOME_TABLES.lock().await;
         let pool = fresh_pool().await;
         let convex = FakeConvex::new();
         let tls = shared();
@@ -537,7 +537,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
     async fn a_csr_convex_holds_is_not_resent_even_after_a_restart() {
-        let _home = crate::db::HOME_TABLES.lock().await;
+        let _home = nemu_db::HOME_TABLES.lock().await;
         let pool = fresh_pool().await;
         let convex = FakeConvex::new();
         let tls = shared();
@@ -573,7 +573,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
     async fn a_certificate_for_any_other_key_is_never_installed() {
-        let _home = crate::db::HOME_TABLES.lock().await;
+        let _home = nemu_db::HOME_TABLES.lock().await;
         let pool = fresh_pool().await;
         let convex = FakeConvex::new();
         let tls = shared();
@@ -594,7 +594,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
     async fn renewal_makes_a_new_key_30_days_before_expiry() {
-        let _home = crate::db::HOME_TABLES.lock().await;
+        let _home = nemu_db::HOME_TABLES.lock().await;
         let pool = fresh_pool().await;
         let convex = FakeConvex::new();
         let tls = shared();
@@ -624,7 +624,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
     async fn a_certificate_whose_key_convex_made_is_replaced_by_one_for_cores_key() {
-        let _home = crate::db::HOME_TABLES.lock().await;
+        let _home = nemu_db::HOME_TABLES.lock().await;
         let pool = fresh_pool().await;
         // Before NEM-122, Core installed a certificate and key from Convex.
         let convex_key = new_key_pem().unwrap();

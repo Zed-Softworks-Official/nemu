@@ -5,8 +5,42 @@
         "build": {
             "cache": false
         },
+        "build:rust": {
+            "cache": false,
+            "outputs": []
+        },
         "dev": {
             "dependsOn": ["//#infra"]
+        },
+        "fmt:rust": {
+            "inputs": [
+                "$TURBO_DEFAULT$",
+                "../api/**",
+                "../db/**",
+                "../home/**",
+                "../mqtt/**",
+                "../protocol/**",
+                "../relay/**",
+                "../Cargo.toml",
+                "../Cargo.lock",
+                "../rust-toolchain.toml"
+            ],
+            "outputs": []
+        },
+        "clippy": {
+            "inputs": [
+                "$TURBO_DEFAULT$",
+                "../api/**",
+                "../db/**",
+                "../home/**",
+                "../mqtt/**",
+                "../protocol/**",
+                "../relay/**",
+                "../Cargo.toml",
+                "../Cargo.lock",
+                "../rust-toolchain.toml"
+            ],
+            "outputs": []
         }
     }
 }

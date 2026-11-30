@@ -1,0 +1,29 @@
+mod descriptor;
+pub(crate) mod limits;
+mod protocol;
+pub(crate) mod registry;
+pub(crate) mod setup_store;
+pub(crate) mod state_cache;
+
+pub use descriptor::{Z2mDefinition, Z2mDeviceDescriptor};
+pub use protocol::Protocol;
+pub use registry::DeviceRegistry;
+pub use state_cache::StateCache;
+
+/// A Device row as the registry holds it.
+pub use nemu_db::models::Device;
+
+/// The MQTT topic segment core addresses a device by: z2m routes by friendly
+/// name, the matter bridge routes by external id (`nodeId` for strips and
+/// single endpoints, `nodeId:endpoint` when a node is still split) because
+/// Matter has no bridge-side friendly names.
+pub fn device_topic_id(device: &Device) -> &str {
+    match device_protocol(device) {
+        Protocol::Zigbee => &device.friendly_name,
+        Protocol::Matter => &device.external_id,
+    }
+}
+
+pub fn device_protocol(device: &Device) -> Protocol {
+    Protocol::parse(&device.protocol).unwrap_or(Protocol::Zigbee)
+}
