@@ -4,23 +4,12 @@ use axum::http::StatusCode;
 use serde::Serialize;
 use uuid::Uuid;
 
-use crate::api::auth::{AuthenticatedClient, authenticate};
+use crate::api::auth::AuthenticatedClient;
 use crate::api::error::{ApiError, ApiResult};
 use crate::api::members::require_owner;
 use crate::audit::{AuditKind, AuditWrite};
-use crate::pairing::access_clients::{
-    count_access_clients, delete_access_client, list_access_clients,
-};
-use crate::pairing::codes::mint_pairing_code;
-use crate::pairing::members::count_members;
+use crate::pairing::access_clients::{delete_access_client, list_access_clients};
 use crate::state::AppState;
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PairingCodeResponse {
-    pub code: String,
-    pub expires_at: String,
-}
 
 /// One Access Client of the Home, named by its Access Client ID.
 #[derive(Serialize)]
@@ -37,35 +26,6 @@ pub struct AccessClientResource {
 #[serde(rename_all = "camelCase")]
 pub struct AccessClientsResponse {
     pub access_clients: Vec<AccessClientResource>,
-}
-
-/// Mint a short-lived pairing code.
-/// Open during first-run bootstrap; owner-only after household members exist.
-pub async fn create_pairing_code(
-    State(state): State<AppState>,
-    headers: axum::http::HeaderMap,
-    uri: axum::http::Uri,
-) -> ApiResult<Json<PairingCodeResponse>> {
-    let access_client_count = count_access_clients(&state.db)
-        .await
-        .map_err(ApiError::internal)?;
-    let member_count = count_members(&state.db).await.map_err(ApiError::internal)?;
-
-    if access_client_count > 0 {
-        let auth = authenticate(&state, &headers, &uri).await?;
-        if member_count > 0 {
-            require_owner(&state, &auth).await?;
-        }
-    }
-
-    let issued = mint_pairing_code(&state.db)
-        .await
-        .map_err(ApiError::internal)?;
-
-    Ok(Json(PairingCodeResponse {
-        code: issued.code,
-        expires_at: issued.expires_at.to_rfc3339(),
-    }))
 }
 
 pub async fn list_access_clients_handler(

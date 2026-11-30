@@ -202,6 +202,17 @@ diesel::table! {
 }
 
 diesel::table! {
+    diagnostic_events_2026113004 (id, received_at) {
+        id -> Uuid,
+        received_at -> Timestamptz,
+        #[max_length = 64]
+        kind -> Varchar,
+        device_id -> Nullable<Uuid>,
+        payload -> Jsonb,
+    }
+}
+
+diesel::table! {
     energy_counter_rollups (id) {
         id -> Int8,
         capability_id -> Uuid,
@@ -362,20 +373,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    pairing_codes (id) {
-        id -> Uuid,
-        #[max_length = 128]
-        code_hash -> Varchar,
-        expires_at -> Timestamptz,
-        consumed -> Bool,
-        created_at -> Timestamptz,
-        #[max_length = 16]
-        code -> Nullable<Varchar>,
-        attempts -> Int4,
-    }
-}
-
-diesel::table! {
     power_rollups (capability_id, bucket_start) {
         capability_id -> Uuid,
         bucket_start -> Timestamptz,
@@ -464,6 +461,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     device_tombstones,
     devices,
     diagnostic_events,
+    diagnostic_events_2026113004,
     energy_counter_rollups,
     gauge_rollups,
     history_budget,
@@ -476,7 +474,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     members,
     membership_routing_outbox,
     meter_epochs,
-    pairing_codes,
     power_rollups,
     relay_outcomes,
     relay_replay_windows,

@@ -129,14 +129,7 @@ async fn pairing_the_first_owner_publishes_a_signed_active_projection() {
     // The first run covers epoch 1 with every active Membership: none yet.
     assert_eq!(drain(&home, &convex).await, 0);
 
-    let code = home.pairing_code().await;
-    let owner = pair(
-        &home,
-        &code,
-        61,
-        identity_body("owner-1", "owner@example.com"),
-    )
-    .await;
+    let owner = pair(&home, 61, identity_body("owner-1", "owner@example.com")).await;
     // The new Membership, then its first Access Client.
     assert_eq!(drain(&home, &convex).await, 2);
 
@@ -186,14 +179,7 @@ async fn accepting_an_invitation_publishes_the_new_membership() {
     // A pending Invitation has no Account to route to yet.
     assert_eq!(convex.latest(&invited.to_string()), None);
 
-    let code = home.pairing_code().await;
-    let guest = pair(
-        &home,
-        &code,
-        62,
-        identity_body("guest-1", "guest@example.com"),
-    )
-    .await;
+    let guest = pair(&home, 62, identity_body("guest-1", "guest@example.com")).await;
     assert_eq!(guest.membership_id, invited.to_string());
     drain(&home, &convex).await;
     assert_eq!(
@@ -208,27 +194,13 @@ async fn removing_a_member_and_leaving_a_home_publish_ended_projections() {
     let _home = crate::db::HOME_TABLES.lock().await;
     let home = routed_home().await;
     let convex = FakeConvex::for_home(&home);
-    let code = home.pairing_code().await;
-    let owner = pair(
-        &home,
-        &code,
-        63,
-        identity_body("owner-1", "owner@example.com"),
-    )
-    .await;
+    let owner = pair(&home, 63, identity_body("owner-1", "owner@example.com")).await;
     let removed = home
         .member(Some("member-1"), "member@example.com", "member", "active")
         .await;
     home.member(Some("member-2"), "leaver@example.com", "member", "active")
         .await;
-    let code = home.pairing_code().await;
-    let leaver = pair(
-        &home,
-        &code,
-        64,
-        identity_body("member-2", "leaver@example.com"),
-    )
-    .await;
+    let leaver = pair(&home, 64, identity_body("member-2", "leaver@example.com")).await;
     drain(&home, &convex).await;
     let before = convex.latest(&removed.to_string()).unwrap();
     assert_eq!(before.state, MembershipRoutingState::Active);
@@ -357,22 +329,8 @@ async fn pairing_and_revoking_access_clients_republish_who_may_use_relay() {
     let _home = crate::db::HOME_TABLES.lock().await;
     let home = routed_home().await;
     let convex = FakeConvex::for_home(&home);
-    let code = home.pairing_code().await;
-    let phone = pair(
-        &home,
-        &code,
-        64,
-        identity_body("owner-1", "owner@example.com"),
-    )
-    .await;
-    let code = home.pairing_code().await;
-    let tablet = pair(
-        &home,
-        &code,
-        65,
-        identity_body("owner-1", "owner@example.com"),
-    )
-    .await;
+    let phone = pair(&home, 64, identity_body("owner-1", "owner@example.com")).await;
+    let tablet = pair(&home, 65, identity_body("owner-1", "owner@example.com")).await;
     drain(&home, &convex).await;
     let mut both = vec![
         phone.access_client_id.clone(),
