@@ -1,6 +1,7 @@
 import {
     ApiError,
     type ApplyUpdateResponse,
+    NOT_CONNECTED_ERROR_CODE,
     type UpdateStatusResponse,
 } from '@nemu/protocol'
 
@@ -62,8 +63,6 @@ export type ReleaseUpdateController = {
     rollbackRelease: () => Promise<ApplyUpdateResponse>
     /** Find the Controller again, over LAN or Relay. */
     reconnect: () => Promise<void>
-    /** Undo a reconnect that finished after the connection was stopped. */
-    abandonReconnect: () => void
 }
 
 /**
@@ -205,10 +204,7 @@ export class ReleaseUpdateFollower {
                 progress.lostConnection = true
                 this.setReconnecting(true)
                 await this.controller.reconnect()
-                if (run.cancelled) {
-                    this.controller.abandonReconnect()
-                    return
-                }
+                if (run.cancelled) return
                 quietSince = Date.now()
             }
         }
@@ -281,8 +277,12 @@ export function releaseUpdateIsCutOff(error: unknown): boolean {
 export function controllerAnswered(error: unknown): boolean {
     return (
         error instanceof ApiError &&
-        !['network_error', 'timeout', 'unknown', 'http_error'].includes(
-            error.code
-        )
+        ![
+            'network_error',
+            'timeout',
+            'unknown',
+            'http_error',
+            NOT_CONNECTED_ERROR_CODE,
+        ].includes(error.code)
     )
 }

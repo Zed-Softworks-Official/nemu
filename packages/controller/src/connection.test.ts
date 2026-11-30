@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it, mock } from 'node:test'
-import { ApiError } from '@nemu/protocol'
+import { ApiError, NOT_CONNECTED_ERROR_CODE } from '@nemu/protocol'
 import {
     ControllerConnection,
     type ControllerConnectors,
@@ -11,6 +11,7 @@ import {
     fakeAccessClientKeyStore,
     fakeControllerConnectors,
 } from './testing.ts'
+import type { ControllerTransport } from './transports/types.ts'
 
 const connections: ControllerConnection[] = []
 
@@ -149,7 +150,8 @@ describe('ControllerConnection for a selected Home', () => {
 
         await assert.rejects(
             connection.sendCommand({ deviceId: 'lamp', payload: {} }),
-            (err) => err instanceof ApiError && err.code === 'not_connected'
+            (err) =>
+                err instanceof ApiError && err.code === NOT_CONNECTED_ERROR_CODE
         )
         assert.equal(home.commands.length, 0)
     })
@@ -284,20 +286,25 @@ describe('ControllerConnection for a selected Home', () => {
 })
 
 describe('ControllerConnection for the remembered Home', () => {
-    const globals = globalThis as { window?: unknown; localStorage?: unknown }
     beforeEach(() => {
         const items = new Map<string, string>()
-        globals.window = {}
-        globals.localStorage = {
-            getItem: (key: string) => items.get(key) ?? null,
-            setItem: (key: string, value: string) => items.set(key, value),
-            removeItem: (key: string) => items.delete(key),
-        }
+        Object.defineProperty(globalThis, 'window', {
+            value: {},
+            configurable: true,
+        })
+        Object.defineProperty(globalThis, 'localStorage', {
+            value: {
+                getItem: (key: string) => items.get(key) ?? null,
+                setItem: (key: string, value: string) => items.set(key, value),
+                removeItem: (key: string) => items.delete(key),
+            },
+            configurable: true,
+        })
         setRememberedControllerId('home-a')
     })
     afterEach(() => {
-        delete globals.window
-        delete globals.localStorage
+        Reflect.deleteProperty(globalThis, 'window')
+        Reflect.deleteProperty(globalThis, 'localStorage')
     })
 
     function awayFromHome(neighbourIdentifies: boolean) {
@@ -327,14 +334,15 @@ describe('ControllerConnection for the remembered Home', () => {
         return { connection, neighbour, keyStore }
     }
 
-    it('sends its keys to no Controller that does not say which Home it is', async () => {
+    it('keeps Relay to its own Home when a Controller does not say which Home it is', async () => {
         const { connection, neighbour, keyStore } = awayFromHome(false)
 
         await connection.start()
-        await connection.getDevices().catch(() => {})
 
-        assert.ok(neighbour.presentedAccessClientIds.length > 0)
-        assert.ok(!neighbour.presentedAccessClientIds.includes('client-a'))
+        assert.equal(connection.getStatus().mode, 'relay')
+        assert.equal(connection.getStatus().controllerId, 'home-a')
+        assert.deepEqual(neighbour.connectedTransports(), [])
+        assert.deepEqual(neighbour.presentedAccessClientIds, [])
         assert.ok(await keyStore.load('home-a'), 'Home A keeps its keys')
     })
 
@@ -350,78 +358,105 @@ describe('ControllerConnection for the remembered Home', () => {
     })
 })
 
-describe('Stopping a ControllerConnection', () => {
-    const reprobeIntervalMs = 1_000
+const reprobeIntervalMs = 1_000
 
+function mockReprobeTimer(): void {
     beforeEach(() => mock.timers.enable({ apis: ['setInterval'] }))
     afterEach(() => mock.timers.reset())
+}
 
-    async function settle(): Promise<void> {
-        for (let i = 0; i < 20; i++) {
-            await new Promise((resolve) => setImmediate(resolve))
-        }
+async function settle(): Promise<void> {
+    for (let i = 0; i < 20; i++) {
+        await new Promise((resolve) => setImmediate(resolve))
     }
+}
 
-    function held(): { wait: Promise<void>; release: () => void } {
-        let release = () => {}
-        const wait = new Promise<void>((resolve) => {
-            release = resolve
-        })
-        return { wait, release }
+async function tick(times = 1): Promise<void> {
+    for (let i = 0; i < times; i++) {
+        mock.timers.tick(reprobeIntervalMs)
+        await settle()
     }
+}
 
-    function slowSession(home: FakeController) {
-        const fake = fakeControllerConnectors(home)
-        const steps = {
-            discoveries: 0,
-            identify: null as { wait: Promise<void> } | null,
-            connect: null as { wait: Promise<void> } | null,
-        }
-        const slowConnect = <T extends { connect(): Promise<void> }>(
-            transport: T
-        ): T => {
-            const connect = transport.connect.bind(transport)
-            transport.connect = async () => {
-                await steps.connect?.wait
-                await connect()
-            }
-            return transport
-        }
-        const connectors: ControllerConnectors = {
-            async discover(candidates, remembered) {
-                steps.discoveries++
-                return await fake.discover(candidates, remembered)
-            },
-            async identify(baseUrl) {
-                await steps.identify?.wait
-                return await fake.identify(baseUrl)
-            },
-            createLanTransport: (options) =>
-                slowConnect(fake.createLanTransport(options)),
-            createRelayTransport: (options) => {
-                const relay = fake.createRelayTransport(options)
-                return relay && slowConnect(relay)
-            },
-        }
-        const connection = connect({
-            controllerId: home.controllerId,
-            accessClientKeyStore: fakeAccessClientKeyStore({
-                [home.controllerId]: 'client-a',
-            }),
-            lanCandidates: [home.baseUrl],
-            connectors,
-            reprobeIntervalMs,
-        })
-        return { connection, steps }
-    }
+type Held = { wait: Promise<void>; release: () => void }
 
-    function relayHome(): FakeController {
-        return new FakeController({
-            controllerId: 'home-a',
-            lanReachable: false,
-            acceptedAccessClients: ['client-a'],
-        })
+function held(): Held {
+    let release = () => {}
+    const wait = new Promise<void>((resolve) => {
+        release = resolve
+    })
+    return { wait, release }
+}
+
+/** Connectors whose steps a test can hold, over one fake Controller. */
+function slowSession(home: FakeController) {
+    const fake = fakeControllerConnectors(home)
+    const steps: {
+        discoveries: number
+        lanTransports: number
+        identify: Held | null
+        connect: Held | null
+        command: Held | null
+    } = {
+        discoveries: 0,
+        lanTransports: 0,
+        identify: null,
+        connect: null,
+        command: null,
     }
+    const slow = <T extends ControllerTransport>(transport: T): T => {
+        const connect = transport.connect.bind(transport)
+        const sendCommand = transport.sendCommand.bind(transport)
+        transport.connect = async () => {
+            await steps.connect?.wait
+            await connect()
+        }
+        transport.sendCommand = async (command) => {
+            await steps.command?.wait
+            return await sendCommand(command)
+        }
+        return transport
+    }
+    const connectors: ControllerConnectors = {
+        async discover(candidates, remembered) {
+            steps.discoveries++
+            return await fake.discover(candidates, remembered)
+        },
+        async identify(baseUrl) {
+            await steps.identify?.wait
+            return await fake.identify(baseUrl)
+        },
+        createLanTransport: (options) => {
+            steps.lanTransports++
+            return slow(fake.createLanTransport(options))
+        },
+        createRelayTransport: (options) => {
+            const relay = fake.createRelayTransport(options)
+            return relay && slow(relay)
+        },
+    }
+    const connection = connect({
+        controllerId: home.controllerId,
+        accessClientKeyStore: fakeAccessClientKeyStore({
+            [home.controllerId]: 'client-a',
+        }),
+        lanCandidates: [home.baseUrl],
+        connectors,
+        reprobeIntervalMs,
+    })
+    return { connection, steps }
+}
+
+function relayHome(): FakeController {
+    return new FakeController({
+        controllerId: 'home-a',
+        lanReachable: false,
+        acceptedAccessClients: ['client-a'],
+    })
+}
+
+describe('Stopping a ControllerConnection', () => {
+    mockReprobeTimer()
 
     it('attaches no LAN transport when stopped during a slow LAN re-check identify', async () => {
         const home = relayHome()
@@ -432,8 +467,7 @@ describe('Stopping a ControllerConnection', () => {
         home.lanReachable = true
         const identify = held()
         steps.identify = identify
-        mock.timers.tick(reprobeIntervalMs)
-        await settle()
+        await tick()
         connection.stop()
         identify.release()
         await settle()
@@ -450,8 +484,7 @@ describe('Stopping a ControllerConnection', () => {
         home.lanReachable = true
         const lanConnect = held()
         steps.connect = lanConnect
-        mock.timers.tick(reprobeIntervalMs)
-        await settle()
+        await tick()
         connection.stop()
         lanConnect.release()
         await settle()
@@ -470,11 +503,23 @@ describe('Stopping a ControllerConnection', () => {
         home.relayReachable = true
         const relayConnect = held()
         steps.connect = relayConnect
-        mock.timers.tick(reprobeIntervalMs)
-        await settle()
+        await tick()
         connection.stop()
         relayConnect.release()
         await settle()
+
+        assert.equal(connection.getStatus().mode, 'offline')
+        assert.deepEqual(home.connectedTransports(), [])
+    })
+
+    it('attaches nothing when re-probed after a stop', async () => {
+        const home = relayHome()
+        const { connection } = slowSession(home)
+        await connection.start()
+        connection.stop()
+
+        await connection.reprobe()
+        await tick()
 
         assert.equal(connection.getStatus().mode, 'offline')
         assert.deepEqual(home.connectedTransports(), [])
@@ -498,36 +543,73 @@ describe('Stopping a ControllerConnection', () => {
         assert.equal(home.connectedTransports().length, 1)
 
         const before = steps.discoveries
-        mock.timers.tick(reprobeIntervalMs)
-        await settle()
+        await tick()
         assert.equal(steps.discoveries - before, 1)
 
         connection.stop()
         const stopped = steps.discoveries
-        mock.timers.tick(reprobeIntervalMs * 3)
-        await settle()
+        await tick(3)
         assert.equal(steps.discoveries, stopped)
     })
 })
 
+describe('Falling back from LAN while another attempt runs', () => {
+    mockReprobeTimer()
+
+    async function lanDropsCommand() {
+        const home = new FakeController({
+            controllerId: 'home-a',
+            acceptedAccessClients: ['client-a'],
+        })
+        const { connection, steps } = slowSession(home)
+        await connection.start()
+        assert.equal(connection.getStatus().mode, 'lan')
+
+        const accept = home.commandResult
+        home.commandResult = () => {
+            throw new ApiError('network_error', 'Network Error')
+        }
+        const relayConnect = held()
+        steps.connect = relayConnect
+        const sending = connection
+            .sendCommand({ deviceId: 'lamp', payload: {} })
+            .catch(() => {})
+        await settle()
+        home.commandResult = accept
+        steps.connect = null
+        return { home, connection, relayConnect, sending }
+    }
+
+    it('does not report LAN while it falls back to Relay', async () => {
+        const { connection, relayConnect, sending } = await lanDropsCommand()
+
+        assert.notEqual(connection.getStatus().mode, 'lan')
+
+        relayConnect.release()
+        await sending
+        assert.equal(connection.getStatus().mode, 'relay')
+    })
+
+    it('keeps the LAN a later re-probe attached when the earlier Relay fallback connects', async () => {
+        const { home, connection, relayConnect, sending } =
+            await lanDropsCommand()
+
+        await connection.reprobe()
+        assert.equal(connection.getStatus().mode, 'lan')
+        relayConnect.release()
+        await sending
+        await settle()
+
+        assert.equal(connection.getStatus().mode, 'lan')
+        assert.deepEqual(
+            home.connectedTransports().map((transport) => transport.mode),
+            ['lan']
+        )
+    })
+})
+
 describe('A LAN upgrade the Controller refuses', () => {
-    const reprobeIntervalMs = 1_000
-
-    beforeEach(() => mock.timers.enable({ apis: ['setInterval'] }))
-    afterEach(() => mock.timers.reset())
-
-    async function settle(): Promise<void> {
-        for (let i = 0; i < 20; i++) {
-            await new Promise((resolve) => setImmediate(resolve))
-        }
-    }
-
-    async function tick(times = 1): Promise<void> {
-        for (let i = 0; i < times; i++) {
-            mock.timers.tick(reprobeIntervalMs)
-            await settle()
-        }
-    }
+    mockReprobeTimer()
 
     const refusals = {
         "refuses this client's Local session": (home: FakeController) => {
@@ -539,35 +621,15 @@ describe('A LAN upgrade the Controller refuses', () => {
     }
 
     async function overRelay(refuse: (home: FakeController) => void) {
-        const home = new FakeController({
-            controllerId: 'home-a',
-            lanReachable: false,
-            acceptedAccessClients: ['client-a'],
-        })
-        const fake = fakeControllerConnectors(home)
-        const attempts = { lan: 0 }
-        const connection = connect({
-            controllerId: home.controllerId,
-            accessClientKeyStore: fakeAccessClientKeyStore({
-                [home.controllerId]: 'client-a',
-            }),
-            lanCandidates: [home.baseUrl],
-            connectors: {
-                ...fake,
-                createLanTransport: (options) => {
-                    attempts.lan++
-                    return fake.createLanTransport(options)
-                },
-            },
-            reprobeIntervalMs,
-        })
+        const home = relayHome()
+        const { connection, steps } = slowSession(home)
         await connection.start()
         assert.equal(connection.getStatus().mode, 'relay')
         const modes: string[] = []
         connection.subscribeStatus((status) => modes.push(status.mode))
         home.lanReachable = true
         refuse(home)
-        return { home, connection, attempts, modes }
+        return { home, connection, steps, modes }
     }
 
     for (const [refusal, refuse] of Object.entries(refusals)) {
@@ -591,15 +653,33 @@ describe('A LAN upgrade the Controller refuses', () => {
         })
     }
 
+    it('finishes a Relay request in flight across the refused upgrade', async () => {
+        const { home, connection, steps } = await overRelay(
+            refusals['fails its Device check']
+        )
+        const [relay] = home.connectedTransports()
+        const command = held()
+        steps.command = command
+        const sending = connection.sendCommand({
+            deviceId: 'lamp',
+            payload: {},
+        })
+
+        await tick()
+        command.release()
+
+        assert.equal((await sending).ok, true)
+        assert.deepEqual(home.connectedTransports(), [relay])
+    })
+
     it('backs off after repeated LAN refusals', async () => {
-        const { attempts } = await overRelay(
+        const { steps } = await overRelay(
             refusals["refuses this client's Local session"]
         )
 
         await tick(10)
 
-        assert.ok(attempts.lan >= 2, `${attempts.lan} LAN attempts`)
-        assert.ok(attempts.lan <= 4, `${attempts.lan} LAN attempts`)
+        assert.equal(steps.lanTransports, 3)
     })
 
     it('upgrades to LAN once the Controller accepts again', async () => {
@@ -610,6 +690,22 @@ describe('A LAN upgrade the Controller refuses', () => {
 
         home.lanSessionRefused = false
         await tick(40)
+
+        assert.equal(connection.getStatus().mode, 'lan')
+    })
+
+    it('upgrades an offline client on the next tick once LAN accepts again', async () => {
+        const home = relayHome()
+        home.relayReachable = false
+        const { connection } = slowSession(home)
+        await connection.start()
+        home.lanReachable = true
+        home.devicesAvailable = false
+        await tick(5)
+        assert.equal(connection.getStatus().mode, 'offline')
+
+        home.devicesAvailable = true
+        await tick()
 
         assert.equal(connection.getStatus().mode, 'lan')
     })
