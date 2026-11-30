@@ -703,27 +703,18 @@ async fn handle_bridge_event(
                 InterviewStatus::Successful | InterviewStatus::Started
             )
         {
-            let friendly = event
-                .data
-                .get("friendly_name")
-                .or_else(|| event.data.pointer("/device/friendly_name"))
-                .and_then(|v| v.as_str())
-                .unwrap_or(&external_id);
-            let model = event
-                .data
-                .pointer("/device/definition/model")
-                .or_else(|| event.data.get("model"))
-                .and_then(|v| v.as_str());
-            let device_type = event
-                .data
-                .pointer("/device/type")
-                .or_else(|| event.data.get("type"))
-                .and_then(|v| v.as_str())
-                .unwrap_or("unknown");
+            let joined = crate::bridge_devices::joined_device(&event.data, &external_id);
 
             match state
                 .registry
-                .upsert_from_join(state, protocol, &external_id, friendly, device_type, model)
+                .upsert_from_join(
+                    state,
+                    protocol,
+                    &external_id,
+                    joined.friendly_name,
+                    joined.device_type,
+                    joined.model,
+                )
                 .await
             {
                 Ok(device) => {

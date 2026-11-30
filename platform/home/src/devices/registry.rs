@@ -193,7 +193,7 @@ impl DeviceRegistry {
             let conn = pool.get().await.map_err(|e| e.to_string())?;
             let external = desc.external_id.clone();
             let friendly = desc.friendly_name.clone();
-            let dtype = desc.device_type.clone();
+            let dtype = desc.device_type.as_str();
             let model_owned = desc.model.clone();
 
             let device = conn
@@ -203,7 +203,7 @@ impl DeviceRegistry {
                             external_id: &external,
                             protocol: protocol.as_str(),
                             friendly_name: &friendly,
-                            device_type: &dtype,
+                            device_type: dtype,
                             model: model_owned.as_deref(),
                             enabled: true,
                         })
@@ -288,14 +288,14 @@ impl DeviceRegistry {
         protocol: Protocol,
         external_id: &str,
         friendly_name: &str,
-        device_type: &str,
+        device_type: crate::devices::DeviceType,
         model: Option<&str>,
     ) -> Result<Device, String> {
         let pool = &state.db;
         let now = Utc::now();
         let external_owned = external_id.to_string();
         let name_owned = friendly_name.to_string();
-        let type_owned = device_type.to_string();
+        let type_owned = device_type.as_str();
         let model_owned = model.map(str::to_string);
 
         let conn = pool.get().await.map_err(|e| e.to_string())?;
@@ -306,7 +306,7 @@ impl DeviceRegistry {
                         external_id: &external_owned,
                         protocol: protocol.as_str(),
                         friendly_name: &name_owned,
-                        device_type: &type_owned,
+                        device_type: type_owned,
                         model: model_owned.as_deref(),
                         enabled: true,
                     })

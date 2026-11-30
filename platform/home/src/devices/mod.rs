@@ -1,4 +1,5 @@
 mod descriptor;
+mod device_type;
 pub(crate) mod limits;
 mod protocol;
 pub(crate) mod registry;
@@ -6,6 +7,7 @@ pub(crate) mod setup_store;
 pub(crate) mod state_cache;
 
 pub use descriptor::DeviceDescriptor;
+pub use device_type::DeviceType;
 pub use limits::{DeviceLimits, ValueRange};
 pub use protocol::Protocol;
 pub use registry::DeviceRegistry;
