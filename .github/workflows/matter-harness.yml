@@ -2,14 +2,21 @@
 # Devices through the matter.js adapter, over MQTT only, and compares what it
 # publishes with the golden payloads.
 #
+# Two jobs:
+#
+# - checks runs on every PR and push that touches the adapter: type-checks,
+#   unit tests, the release-path test and the nemu-matter image build.
+# - harness runs the two MQTT scenarios. It is slow, so it runs only when a
+#   change lands on canary or master, or on demand: start it on a branch with
+#   `gh workflow run matter-harness.yml --ref <branch>`.
+#
 # Mosquitto runs in Docker. The simulated Devices and the adapter share the
 # runner's network, so mDNS discovery works as on a Controller host.
 #
-# The golden file was recorded from the Rust adapter before NEM-121 deleted it,
-# and is the frozen reference for the MQTT contract. It differs from the Rust
-# recording only in the deliberate fixes NEM-119 and NEM-121 made over Rust
-# (offline availability, Capability IDs kept across a restart). The job runs the
-# whole scenario and compares every step.
+# The golden file is the frozen reference for the MQTT contract. It was first
+# recorded from the Rust adapter before NEM-121 deleted it. A deliberate
+# contract change re-records it in the same PR with
+# `pnpm --filter @nemu/matter-harness harness:record`.
 
 name: Matter harness
 
@@ -50,9 +57,9 @@ permissions:
   contents: read
 
 jobs:
-  matterjs-adapter:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
+  checks:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -81,6 +88,46 @@ jobs:
           pnpm --filter @nemu/matter-harness check-types
           pnpm --filter @nemu/matter-harness test
 
+      - name: Check the release trigger covers what the image copies
+        run: bash scripts/platform-paths.test.sh
+
+      - name: Setup Docker Builder
+        uses: useblacksmith/setup-docker-builder@v2
+        with:
+          cache-key: matter-harness
+
+      - name: Build the nemu-matter image
+        uses: useblacksmith/build-push-action@v2
+        with:
+          # The repo root: the adapter uses the workspace package @nemu/protocol.
+          context: .
+          file: platform/matter-adapter/Dockerfile
+          push: false
+          tags: nemu-matter:ci
+
+  harness:
+    needs: checks
+    if: github.event_name != 'pull_request'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install the adapter and the harness
+        run: pnpm install --frozen-lockfile --filter @nemu/matter-adapter... --filter @nemu/matter-harness...
+
       - name: Build the adapter
         run: pnpm --filter @nemu/matter-adapter build
 
@@ -102,12 +149,6 @@ jobs:
         run: |
           mkdir -p "$TMPDIR"
           pnpm --filter @nemu/matter-harness harness:lifecycle
-
-      - name: Check the release trigger covers what the image copies
-        run: bash scripts/platform-paths.test.sh
-
-      - name: Build the nemu-matter image
-        run: docker build --file platform/matter-adapter/Dockerfile --tag nemu-matter:ci .
 
       - name: Upload the run on failure
         if: failure()

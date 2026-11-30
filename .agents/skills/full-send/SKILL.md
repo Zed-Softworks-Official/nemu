@@ -244,7 +244,7 @@ merge, call `unwatch_pull_request` first.
 
 Proof is evidence you observed yourself in this session: command output, a
 reproduction, a screenshot. CI runs none of the repo's checks except the
-Matter harness, so run them locally on the work branch, after
+Matter workflow, so run them locally on the work branch, after
 `pnpm install --frozen-lockfile`:
 
 - Always: `pnpm check-types`, `pnpm lint`, `pnpm test`.
@@ -254,8 +254,10 @@ Matter harness, so run them locally on the work branch, after
   in `platform/core` with `CAPABILITY_TEST_DATABASE_URL` set to a scratch
   PostgreSQL, and `bash platform/core/scripts/verify-capability-migration.sh`
   for migrations (it shows how to start that database).
-- Matter (the paths `.github/workflows/matter-harness.yml` watches): the
-  `Matter harness` run on the PR's final head counts as proof. Name its URL.
+- Matter (the paths `.github/workflows/matter-harness.yml` watches): PRs
+  run only its `checks` job. Start the full run on the work branch's final
+  head with `gh workflow run matter-harness.yml --ref <branch>`; that run's
+  `harness` job counts as proof. Name its URL.
 - UI or runtime behavior: run the app (`pnpm dev`, `pnpm dev:dashboard`,
   `pnpm dev:mobile`) and look at the change. Green mocked tests do not prove
   that the user experience works. Attach screenshots to the PR when they help
