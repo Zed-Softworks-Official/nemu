@@ -42,6 +42,8 @@ use nemu_home::relay_crypto::wire::{b64url_decode, b64url_encode};
 use nemu_home::{DbPool, Home as HomeState};
 use nemu_relay::RelayState;
 
+use nemu_home::identity::REGISTERED_CONTROLLER_ID_SETTING;
+
 pub(super) const CONTROLLER_ID: &str = "nemu_00000000feedbeef";
 
 pub(super) async fn empty_home() -> DbPool {
@@ -60,6 +62,9 @@ pub(super) async fn empty_home() -> DbPool {
     .await
     .unwrap()
     .unwrap();
+    nemu_home::identity::write_setting(&pool, REGISTERED_CONTROLLER_ID_SETTING, CONTROLLER_ID)
+        .await
+        .unwrap();
     pool
 }
 
@@ -93,6 +98,19 @@ impl Home {
         let state = app_state(empty_home().await);
         let app = router(state.clone());
         Self { state, app }
+    }
+
+    /// A Home whose Controller has never registered with Convex.
+    pub(super) async fn unregistered() -> Self {
+        let home = Self::new().await;
+        let conn = home.state.db.get().await.unwrap();
+        conn.interact(|conn| {
+            diesel::delete(settings::table.find(REGISTERED_CONTROLLER_ID_SETTING)).execute(conn)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+        home
     }
 
     /// The Relay transport over the same state.

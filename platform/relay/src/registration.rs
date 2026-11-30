@@ -3,8 +3,8 @@
 //! The Controller proves who it is only when it registers and when it gets a
 //! Controller session: it asks Convex for a fresh nonce and signs it with its
 //! Ed25519 Controller identity key ([`nemu_home::relay_crypto::controller_auth`]).
-//! The first registration binds the Controller ID to that key, and Convex
-//! refuses any other key for it afterwards. Every other Convex endpoint Core
+//! The Controller ID is derived from that key (ADR-0041), and Convex refuses
+//! any other key for it. Every other Convex endpoint Core
 //! calls (Relay, projections, TLS) takes the Controller session, a
 //! short-lived JWT, as a bearer token. [`ControllerSessions`] keeps one and
 //! renews it before it expires.
@@ -18,6 +18,7 @@ use serde_json::Value as JsonValue;
 use tokio::sync::Mutex;
 use tracing::{info, warn};
 
+use nemu_home::DbPool;
 use nemu_home::identity::ControllerIdentity;
 use nemu_home::relay_crypto::controller_auth::{self, Registration, SessionChallenge};
 use nemu_home::relay_crypto::wire::{b64url_decode, b64url_encode};
@@ -217,10 +218,29 @@ impl ControllerSessions {
         ))
     }
 
-    /// Registers (or re-registers) this Controller, signing a fresh nonce
-    /// with its identity key, and keeps the Controller session Convex
-    /// returns.
-    pub async fn register(&self) -> Result<(), String> {
+    /// Registers (or re-registers) this Controller and records it in the
+    /// Home. The first registration of this Controller ID opens the Claim
+    /// window of a Home with no Members (ADR-0041).
+    pub async fn register(&self, db: &DbPool) -> Result<(), String> {
+        self.register_with_convex().await?;
+        if let Some(expires_at) = nemu_home::pairing::claim::record_registration(
+            db,
+            &self.identity.controller_id,
+            chrono::Utc::now(),
+        )
+        .await?
+        {
+            info!(
+                %expires_at,
+                "Claim window open: the first Account to pair on the LAN becomes the Owner"
+            );
+        }
+        Ok(())
+    }
+
+    /// Signs a fresh nonce with the identity key, registers with Convex,
+    /// and keeps the Controller session Convex returns.
+    async fn register_with_convex(&self) -> Result<(), String> {
         let identity = &self.identity;
         let nonce_text = self.transport.challenge(&identity.controller_id).await?;
         let nonce = decode_nonce(&nonce_text)?;
@@ -463,7 +483,7 @@ mod tests {
         let fake = FakeConvex::with_ttl(60 * 60 * 1000);
         let core = sessions(&fake, ControllerKeypair::generate());
 
-        core.register().await.unwrap();
+        core.register_with_convex().await.unwrap();
 
         assert_eq!(core.token().await.unwrap(), "nemu_0123456789abcdef/1");
         let state = fake.state.lock().unwrap();
@@ -475,7 +495,10 @@ mod tests {
     async fn a_session_is_signed_for_when_missing_and_reused_until_near_expiry() {
         let fake = FakeConvex::with_ttl(60 * 60 * 1000);
         let keypair = ControllerKeypair::generate();
-        sessions(&fake, keypair.clone()).register().await.unwrap();
+        sessions(&fake, keypair.clone())
+            .register_with_convex()
+            .await
+            .unwrap();
         let core = sessions(&fake, keypair);
 
         let first = core.token().await.unwrap();
@@ -489,7 +512,7 @@ mod tests {
     async fn a_session_close_to_expiry_is_renewed() {
         let fake = FakeConvex::with_ttl(RENEW_BEFORE_MS - 1);
         let core = sessions(&fake, ControllerKeypair::generate());
-        core.register().await.unwrap();
+        core.register_with_convex().await.unwrap();
 
         let renewed = core.token().await.unwrap();
 
@@ -500,7 +523,7 @@ mod tests {
     async fn an_invalidated_session_is_replaced_by_a_new_signed_challenge() {
         let fake = FakeConvex::with_ttl(60 * 60 * 1000);
         let core = sessions(&fake, ControllerKeypair::generate());
-        core.register().await.unwrap();
+        core.register_with_convex().await.unwrap();
 
         core.invalidate().await;
 
@@ -511,12 +534,15 @@ mod tests {
     async fn another_key_cannot_take_over_a_registered_controller_id() {
         let fake = FakeConvex::with_ttl(60 * 60 * 1000);
         sessions(&fake, ControllerKeypair::generate())
-            .register()
+            .register_with_convex()
             .await
             .unwrap();
         let impostor = sessions(&fake, ControllerKeypair::generate());
 
-        assert_eq!(impostor.register().await.unwrap_err(), "key_mismatch");
+        assert_eq!(
+            impostor.register_with_convex().await.unwrap_err(),
+            "key_mismatch"
+        );
         assert_eq!(impostor.token().await.unwrap_err(), "bad_signature");
     }
 
