@@ -19,14 +19,14 @@
 //    the ciphertext opens only for this run of this Controller. The
 //    plaintext is
 //
-//        lv_cat("nemu-pair-request-payload-v1", nonce, sessionToken,
+//        lv_cat("nemu-pair-request-payload-v1", nonce, pairingToken,
 //               signingKey, encryptionKey, label, proof)
 //
 //    where `proof` is the Access Client's Ed25519 signature, by the new
 //    `signingKey`, over
 //
 //        lv_cat("nemu-pair-proof-v1", start, signingKey, encryptionKey,
-//               label, sessionToken)
+//               label, pairingToken)
 //
 //    It proves the client holds the key it asks the Controller to bind, for
 //    this run. Each label names one message and nothing else signs or seals
@@ -69,8 +69,8 @@ export const PAIRING_NONCE_LENGTH = 32
 const MAX_ID_BYTES = 256
 /** An Access Client label, as UTF-8. */
 export const MAX_PAIRING_LABEL_BYTES = 256
-/** A Clerk session token, as UTF-8. */
-export const MAX_SESSION_TOKEN_BYTES = 16_384
+/** A `nemu-pairing` token, as UTF-8. */
+export const MAX_PAIRING_TOKEN_BYTES = 16_384
 
 export type LocalPairingErrorCode =
     /** Not the shape of the message, or a field out of bounds. */
@@ -210,8 +210,8 @@ export function verifyPairingStart(
 
 /** What the Access Client asks the Controller to bind. */
 export type PairRequest = {
-    /** The Clerk session token; the Controller takes the Account from it. */
-    sessionToken: string
+    /** The `nemu-pairing` token; the Controller takes the Account from it. */
+    pairingToken: string
     /** The new Access Client's Ed25519 key. */
     signingKey: Uint8Array
     /** The new Access Client's X25519 key. */
@@ -238,7 +238,7 @@ export function pairProofMessage(
         request.signingKey,
         request.encryptionKey,
         utf8Encode(request.label),
-        utf8Encode(request.sessionToken)
+        utf8Encode(request.pairingToken)
     )
 }
 
@@ -251,7 +251,7 @@ export function encodePairRequestPayload(
     return lvCat(
         PAIR_REQUEST_PAYLOAD_LABEL,
         start.nonce,
-        utf8Encode(request.sessionToken),
+        utf8Encode(request.pairingToken),
         request.signingKey,
         request.encryptionKey,
         utf8Encode(request.label),
@@ -260,11 +260,11 @@ export function encodePairRequestPayload(
 }
 
 function inBounds(request: PairRequest): boolean {
-    const token = utf8Encode(request.sessionToken).length
+    const token = utf8Encode(request.pairingToken).length
     const label = utf8Encode(request.label).length
     return (
         token > 0 &&
-        token <= MAX_SESSION_TOKEN_BYTES &&
+        token <= MAX_PAIRING_TOKEN_BYTES &&
         label > 0 &&
         label <= MAX_PAIRING_LABEL_BYTES
     )
@@ -364,7 +364,7 @@ export function openPairRequest(
             Uint8Array,
             Uint8Array,
         ]
-    const sessionToken = utf8Decode(token)
+    const pairingToken = utf8Decode(token)
     const clientLabel = utf8Decode(name)
     if (
         !equalBytes(label, PAIR_REQUEST_PAYLOAD_LABEL) ||
@@ -372,13 +372,13 @@ export function openPairRequest(
         signingKey.length !== 32 ||
         encryptionKey.length !== 32 ||
         proof.length !== 64 ||
-        sessionToken === null ||
+        pairingToken === null ||
         clientLabel === null
     ) {
         throw new LocalPairingError('malformed')
     }
     const request: PairRequest = {
-        sessionToken,
+        pairingToken,
         signingKey: signingKey.slice(),
         encryptionKey: encryptionKey.slice(),
         label: clientLabel,

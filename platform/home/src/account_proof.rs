@@ -237,7 +237,7 @@ struct JwksCache {
     fetched_at: Option<Instant>,
 }
 
-/// Verifies Clerk session tokens. Cheap to share behind an `Arc`.
+/// Verifies `nemu-pairing` Clerk tokens. Cheap to share behind an `Arc`.
 pub struct AccountVerifier {
     issuer: String,
     jwks: Arc<dyn JwksSource>,

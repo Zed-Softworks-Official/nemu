@@ -22,6 +22,7 @@ let controller: FakeLanController | undefined
 afterEach(() => {
     controller?.stop()
     controller = undefined
+    templates.length = 0
 })
 
 async function home(
@@ -34,9 +35,14 @@ async function home(
     return controller
 }
 
+const templates: string[] = []
+
 const identity = {
     clientLabel: 'Kitchen phone',
-    sessionToken: TOKEN,
+    getToken: async ({ template }: { template: string }) => {
+        templates.push(template)
+        return TOKEN
+    },
     recoveryKey: RECOVERY_KEY,
 }
 
@@ -84,14 +90,31 @@ describe('pairWithRecoveryKey with Access Client keys', () => {
         )
         // A CPace run names its secret: a bare start is a signed run.
         assert.deepEqual(lan.requests[1]?.body, { secret: 'recoveryKey' })
-        // The Account comes from the session token alone.
+        // The Account comes from the `nemu-pairing` token alone.
+        assert.deepEqual(templates, ['nemu-pairing'])
         assert.deepEqual(Object.keys(lan.requests[2]?.body ?? {}).sort(), [
             'adA',
             'clientLabel',
-            'sessionToken',
+            'pairingToken',
             'ya',
         ])
-        assert.equal(lan.requests[2]?.body?.sessionToken, TOKEN)
+        assert.equal(lan.requests[2]?.body?.pairingToken, TOKEN)
+    })
+
+    it('refuses to pair when signed out, and sends no exchange', async () => {
+        const lan = await home()
+        const keyStore = createMemoryAccessClientKeyStore()
+
+        await assert.rejects(
+            pairWithRecoveryKey(lan.baseUrl, {
+                ...identity,
+                getToken: async () => null,
+                keyStore,
+            }),
+            { code: 'signed_out' }
+        )
+        assert.equal(await keyStore.load(lan.controllerId), null)
+        assert.ok(!lan.requests.some((r) => r.path.endsWith('/exchange')))
     })
 
     it('refuses a Controller that does not know the key, and keeps nothing', async () => {

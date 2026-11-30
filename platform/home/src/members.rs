@@ -220,7 +220,7 @@ impl From<PairingError> for Error {
 /// the spec's order (NEM-159 "Authority resolution"), inside the caller's
 /// transaction. The caller binds the Access Client in that same
 /// transaction, so a claim or an accepted Invitation is undone when the
-/// bind fails. The Account comes only from a verified Clerk session token.
+/// bind fails. The Account comes only from a verified `nemu-pairing` token.
 /// The caller refuses tombstoned keys before calling this.
 ///
 /// 1. No Members yet: a First-Owner claim if the Claim window is open.

@@ -114,7 +114,7 @@ describe('Access Client pairing for the selected Home', () => {
             state.phase === 'failed' ? state.message : '',
             /isn’t your Home’s Controller/
         )
-        assert.deepEqual(home.sessionTokens, [])
+        assert.deepEqual(home.pairingTokens, [])
         assert.equal(
             home.requests.some((r) => r.path.endsWith('/pair')),
             false
@@ -148,6 +148,27 @@ describe('Access Client pairing for the selected Home', () => {
         await pairing.start()
 
         assert.equal(failedReason(pairing.getState()), 'wrong_home')
+    })
+
+    it('asks to finish install first when only an unregistered Controller answers', async () => {
+        const home = await lanController()
+        const { pairing } = setup(home, {
+            overrides: {
+                identify: async () => ({
+                    registered: false,
+                    name: 'Test Home',
+                }),
+            },
+        })
+
+        await pairing.start()
+
+        const state = pairing.getState()
+        assert.equal(failedReason(state), 'controller_unregistered')
+        assert.match(
+            state.phase === 'failed' ? state.message : '',
+            /finish install/i
+        )
     })
 
     it('asks a Member to pair at home when the Home is not on this network', async () => {
@@ -315,7 +336,7 @@ describe('Access Client pairing for the selected Home', () => {
         })
 
         const run = pairing.start()
-        while (home.sessionTokens.length === 0) {
+        while (home.pairingTokens.length === 0) {
             await new Promise((resolve) => setTimeout(resolve, 1))
         }
         pairing.cancel()

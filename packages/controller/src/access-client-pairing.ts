@@ -15,11 +15,12 @@ import {
     type AccessClientKeyStore,
     stageAccessClientKeys,
 } from './access-client-keys.ts'
+import type { LocalPairingProgress } from './local-pairing.ts'
 import {
-    type LocalPairingProgress,
+    INVALID_GRANT_ERROR_CODE,
     SIGNED_OUT_ERROR_CODE,
-} from './local-pairing.ts'
-import { INVALID_GRANT_ERROR_CODE, WRONG_HOME_ERROR_CODE } from './pairing.ts'
+    WRONG_HOME_ERROR_CODE,
+} from './pairing.ts'
 
 export type PairingHome = {
     controllerId: string
@@ -147,7 +148,7 @@ const REASONS: Partial<Record<string, PairingFailureReason>> = {
  * client says what the person can do instead.
  */
 const CORE_REFUSAL_MESSAGES: Partial<Record<string, string>> = {
-    /** The Clerk session token did not verify: expired, forged or another Account's. */
+    /** The `nemu-pairing` token did not verify: expired, forged or another Account's. */
     invalid_account_proof: 'Sign in again to pair this device.',
     /** The Controller has no Account verifier, or could not fetch Clerk's keys. */
     account_proof_unavailable:
@@ -199,12 +200,14 @@ function errorMessage(err: unknown): string {
 type Found =
     | { kind: 'found'; baseUrl: string; identity: RegisteredIdentity }
     | { kind: 'wrongHome' }
+    | { kind: 'unregistered' }
     | { kind: 'none' }
 
 /**
  * Asks every candidate who it is and picks this Home's Controller by
  * `controllerId`, never by whichever answers first (ADR-0008). Candidates
- * keep their order: the first one that is this Home wins.
+ * keep their order: the first one that is this Home wins. When only
+ * unregistered Controllers answer, one may be this Home still installing.
  */
 async function findHome(
     candidates: string[],
@@ -215,21 +218,31 @@ async function findHome(
         candidates.map((baseUrl) => identify(baseUrl))
     )
     let answered = false
+    let otherHome = false
     for (const [index, answer] of answers.entries()) {
         if (answer.status !== 'fulfilled') continue
         answered = true
-        if (
-            answer.value.registered &&
-            answer.value.controllerId === controllerId
-        ) {
+        if (!answer.value.registered) continue
+        if (answer.value.controllerId === controllerId) {
             return {
                 kind: 'found',
                 baseUrl: (candidates[index] ?? '').replace(/\/$/, ''),
                 identity: answer.value,
             }
         }
+        otherHome = true
     }
-    return answered ? { kind: 'wrongHome' } : { kind: 'none' }
+    if (otherHome) return { kind: 'wrongHome' }
+    return answered ? { kind: 'unregistered' } : { kind: 'none' }
+}
+
+const NOT_FOUND_REASONS: Record<
+    Exclude<Found['kind'], 'found'>,
+    PairingFailureReason
+> = {
+    wrongHome: 'wrong_home',
+    unregistered: 'controller_unregistered',
+    none: 'not_on_home_network',
 }
 
 /**
@@ -317,13 +330,7 @@ export function createAccessClientPairing(
         }
         if (!current(id)) return
         if (found.kind !== 'found') {
-            set(
-                failure(
-                    found.kind === 'wrongHome'
-                        ? 'wrong_home'
-                        : 'not_on_home_network'
-                )
-            )
+            set(failure(NOT_FOUND_REASONS[found.kind]))
             return
         }
 

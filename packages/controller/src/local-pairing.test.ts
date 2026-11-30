@@ -95,7 +95,7 @@ describe('pairLocally', () => {
         )
         assert.deepEqual(grant.signingKey, record.keys.signingKey)
         assert.deepEqual(calls.templates, ['nemu-pairing'])
-        assert.deepEqual(lan.sessionTokens, [TOKEN])
+        assert.deepEqual(lan.pairingTokens, [TOKEN])
         // The token only travels sealed.
         assert.equal(JSON.stringify(lan.requests).includes(TOKEN), false)
         assert.deepEqual(paths(lan), [

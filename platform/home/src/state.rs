@@ -33,7 +33,7 @@ pub struct Home {
     pub events: broadcast::Sender<DeviceEvent>,
     pub health: Arc<HealthFlags>,
     pub identity: Arc<ControllerIdentity>,
-    /// Verifies Clerk session tokens as Account proof (NEM-161). `None`
+    /// Verifies `nemu-pairing` Clerk tokens as Account proof (NEM-161). `None`
     /// without `NEMU_CLERK_ISSUER`; pairing then can't verify an Account.
     pub account_verifier: Option<Arc<crate::account_proof::AccountVerifier>>,
     pub updater: Arc<dyn UpdaterControl>,

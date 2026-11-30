@@ -456,7 +456,7 @@ async function localPairingVectors(
 
     const request = (label: string): PairRequest => ({
         // Opaque here; the Controller verifies the real Clerk token.
-        sessionToken: 'clerk-session-token/user_2abc',
+        pairingToken: 'nemu-pairing-token/user_2abc',
         signingKey: hexDecode(accessClient.signingPublic),
         encryptionKey: hexDecode(accessClient.encryptionPublic),
         label,
@@ -469,7 +469,7 @@ async function localPairingVectors(
         )
         return {
             name,
-            sessionToken: r.sessionToken,
+            pairingToken: r.pairingToken,
             label: r.label,
             ikmE: hexEncode(ikmE),
             proofMessage: hexEncode(pairProofMessage(start, r)),
@@ -504,7 +504,7 @@ async function localPairingVectors(
     const ZERO_ENCRYPTION_KEY = new Uint8Array(32)
     const weakSigning = { ...base, signingKey: IDENTITY_SIGNING_KEY }
     const weakEncryption = { ...base, encryptionKey: ZERO_ENCRYPTION_KEY }
-    const emptyToken = { ...base, sessionToken: '' }
+    const emptyToken = { ...base, pairingToken: '' }
 
     const rejectedRequests: {
         name: string
@@ -612,7 +612,7 @@ async function localPairingVectors(
             expectedError: 'weak_key',
         },
         {
-            name: 'with an empty session token',
+            name: 'with an empty pairing token',
             sealed: sealPayload(
                 encodePairRequestPayload(
                     start,
@@ -628,7 +628,7 @@ async function localPairingVectors(
                 lvCat(
                     PAIRING_START_LABEL,
                     start.nonce,
-                    utf8Encode(base.sessionToken),
+                    utf8Encode(base.pairingToken),
                     base.signingKey,
                     base.encryptionKey,
                     utf8Encode(base.label),
@@ -643,7 +643,7 @@ async function localPairingVectors(
                 lvCat(
                     PAIR_REQUEST_PAYLOAD_LABEL,
                     start.nonce,
-                    utf8Encode(base.sessionToken),
+                    utf8Encode(base.pairingToken),
                     base.signingKey,
                     base.encryptionKey,
                     utf8Encode(base.label)
