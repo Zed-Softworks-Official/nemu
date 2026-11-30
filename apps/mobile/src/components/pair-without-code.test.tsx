@@ -115,19 +115,23 @@ function setup(options: {
     return { keyStore, pairedWith, tree }
 }
 
+const GARDEN_ROOM: IdentifyResponse = {
+    registered: true,
+    controllerId: 'garden',
+    name: 'Garden Room',
+    claimable: true,
+}
+
+const STUDIO_ROOM: IdentifyResponse = {
+    registered: true,
+    controllerId: 'studio',
+    name: 'Studio',
+    claimable: true,
+}
+
 const TWO_NEW_CONTROLLERS: Network = {
-    [GARDEN]: {
-        registered: true,
-        controllerId: 'garden',
-        name: 'Garden Room',
-        claimable: true,
-    },
-    [STUDIO]: {
-        registered: true,
-        controllerId: 'studio',
-        name: 'Studio',
-        claimable: true,
-    },
+    [GARDEN]: GARDEN_ROOM,
+    [STUDIO]: STUDIO_ROOM,
 }
 
 async function openClaim() {
@@ -176,7 +180,7 @@ describe('Claiming a new Controller', () => {
     it('shows a Controller that has not registered yet as still connecting, until it has', async () => {
         const network: Network = {
             [GARDEN]: { registered: false, name: 'Garden Room' },
-            [STUDIO]: TWO_NEW_CONTROLLERS[STUDIO] as IdentifyResponse,
+            [STUDIO]: STUDIO_ROOM,
         }
         const { tree } = setup({ network })
         await render(tree([]))
@@ -187,7 +191,7 @@ describe('Claiming a new Controller', () => {
         ).toBeTruthy()
         expect(screen.queryByRole('button', { name: 'Garden Room' })).toBeNull()
 
-        network[GARDEN] = TWO_NEW_CONTROLLERS[GARDEN] as IdentifyResponse
+        network[GARDEN] = GARDEN_ROOM
         expect(
             await screen.findByRole(
                 'button',
@@ -201,10 +205,8 @@ describe('Claiming a new Controller', () => {
     it('lists a Controller once when it answers at more than one address', async () => {
         const { tree } = setup({
             network: {
-                [GARDEN]: TWO_NEW_CONTROLLERS[GARDEN] as IdentifyResponse,
-                'http://garden.local:6368': TWO_NEW_CONTROLLERS[
-                    GARDEN
-                ] as IdentifyResponse,
+                [GARDEN]: GARDEN_ROOM,
+                'http://garden.local:6368': GARDEN_ROOM,
             },
         })
         await render(tree([]))
@@ -223,9 +225,7 @@ describe('Claiming a new Controller', () => {
     it('finds a Controller at nemu.local when mDNS finds nothing', async () => {
         const { tree, pairedWith } = setup({
             network: {
-                'http://nemu.local:6368': TWO_NEW_CONTROLLERS[
-                    GARDEN
-                ] as IdentifyResponse,
+                'http://nemu.local:6368': GARDEN_ROOM,
             },
             browsed: [],
         })
@@ -251,7 +251,7 @@ describe('Claiming a new Controller', () => {
                     name: 'Garden Room',
                     claimable: true,
                 },
-                [STUDIO]: TWO_NEW_CONTROLLERS[STUDIO] as IdentifyResponse,
+                [STUDIO]: STUDIO_ROOM,
             },
             browsed: [STUDIO],
         })
@@ -320,7 +320,7 @@ describe('Claiming a new Controller', () => {
     it('asks to finish install first for a Controller that has not registered', async () => {
         const { tree } = setup({
             network: {
-                [GARDEN]: TWO_NEW_CONTROLLERS[GARDEN] as IdentifyResponse,
+                [GARDEN]: GARDEN_ROOM,
             },
             pairStep: async () => {
                 throw new ApiError(
@@ -345,7 +345,7 @@ describe('Claiming a new Controller', () => {
     it('refuses a Controller whose key does not derive its ID', async () => {
         const { tree } = setup({
             network: {
-                [GARDEN]: TWO_NEW_CONTROLLERS[GARDEN] as IdentifyResponse,
+                [GARDEN]: GARDEN_ROOM,
             },
             pairStep: async () => {
                 throw new ApiError('controller_id_mismatch', 'ID mismatch', 403)
