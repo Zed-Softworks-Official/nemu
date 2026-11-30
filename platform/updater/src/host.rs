@@ -225,7 +225,10 @@ impl FreeSpace for PosixFreeSpace {
     fn report(&self) -> Result<SpaceReport, String> {
         let bytes = std::os::unix::ffi::OsStrExt::as_bytes(self.path.as_os_str());
         let path = std::ffi::CString::new(bytes).map_err(|error| error.to_string())?;
+        // SAFETY: `statvfs` is a plain C struct of integers, so all-zero bytes are a valid value.
         let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+        // SAFETY: `path` is a NUL-terminated C string that outlives the call, and `stat` is a
+        // valid, writable `statvfs`.
         let rc = unsafe { libc::statvfs(path.as_ptr(), &mut stat) };
         if rc != 0 {
             return Err(format!(

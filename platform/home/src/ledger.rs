@@ -478,6 +478,10 @@ pub async fn get(pool: &DbPool, command_id: &str) -> Result<Option<CommandRow>, 
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::redundant_field_names,
+    reason = "diesel 2.3 QueryableByName derive expands `field: field`; fixed in diesel 2.4"
+)]
 mod tests {
     use super::*;
 

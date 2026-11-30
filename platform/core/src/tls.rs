@@ -66,11 +66,11 @@ async fn load_or_create_self_signed(
         let existing_cert = get_string(conn, KEY_TLS_CERT)?;
         let existing_key = get_string(conn, KEY_TLS_KEY)?;
         let existing_san = get_string(conn, KEY_TLS_SAN)?;
-        if let (Some(cert), Some(key)) = (existing_cert, existing_key) {
-            if existing_san.as_deref().unwrap_or("") == san_fingerprint {
-                info!("loaded persisted TLS certificate");
-                return Ok((cert, key));
-            }
+        if let (Some(cert), Some(key)) = (existing_cert, existing_key)
+            && existing_san.as_deref().unwrap_or("") == san_fingerprint
+        {
+            info!("loaded persisted TLS certificate");
+            return Ok((cert, key));
         }
 
         let (cert, key) = generate_self_signed(&extra_sans)?;
@@ -116,12 +116,11 @@ fn default_sans(extra_sans: &[String]) -> Vec<rcgen::SanType> {
         }
     }
 
-    if let Some(ip) = guess_outbound_ip() {
-        if !matches!(ip, IpAddr::V4(v) if v.is_loopback())
-            && !matches!(ip, IpAddr::V6(v) if v.is_loopback())
-        {
-            sans.push(rcgen::SanType::IpAddress(ip));
-        }
+    if let Some(ip) = guess_outbound_ip()
+        && !matches!(ip, IpAddr::V4(v) if v.is_loopback())
+        && !matches!(ip, IpAddr::V6(v) if v.is_loopback())
+    {
+        sans.push(rcgen::SanType::IpAddress(ip));
     }
 
     sans
@@ -205,10 +204,10 @@ pub fn detect_lan_ipv4(extra_sans: &[String]) -> Option<String> {
         .filter(|ip| is_rfc1918_ipv4(*ip))
         .collect();
 
-    if let Some(IpAddr::V4(ip)) = guess_outbound_ip() {
-        if is_rfc1918_ipv4(ip) {
-            candidates.push(ip);
-        }
+    if let Some(IpAddr::V4(ip)) = guess_outbound_ip()
+        && is_rfc1918_ipv4(ip)
+    {
+        candidates.push(ip);
     }
 
     candidates.sort_by_key(|ip| lan_ip_preference(*ip));

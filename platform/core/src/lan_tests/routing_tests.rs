@@ -136,7 +136,7 @@ async fn pairing_the_first_owner_publishes_a_signed_active_projection() {
     let projection = convex.latest(&owner.membership_id).unwrap();
     assert_eq!(
         projection.access_client_ids,
-        [owner.access_client_id.clone()]
+        std::slice::from_ref(&owner.access_client_id)
     );
     assert_eq!(projection.controller_id, CONTROLLER_ID);
     assert_eq!(
@@ -357,6 +357,6 @@ async fn pairing_and_revoking_access_clients_republish_who_may_use_relay() {
             .latest(&phone.membership_id)
             .unwrap()
             .access_client_ids,
-        [phone.access_client_id.clone()]
+        std::slice::from_ref(&phone.access_client_id)
     );
 }

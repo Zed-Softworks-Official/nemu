@@ -264,8 +264,7 @@ async fn a_refused_bind_leaves_the_home_unclaimed_with_its_window_open() {
         },
     )
     .await
-    .err()
-    .expect("tombstoned keys are refused");
+    .expect_err("tombstoned keys are refused");
     assert_eq!(refused_claim.code, "tombstoned_access_client");
 
     // Nothing of the claim committed: no Owner, and the window is open.

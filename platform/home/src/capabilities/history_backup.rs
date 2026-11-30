@@ -4,6 +4,11 @@
 //! receive only ciphertext. The backup key is not written into the archive and
 //! this module does not log the plaintext.
 
+#![expect(
+    clippy::redundant_field_names,
+    reason = "diesel 2.3 QueryableByName derive expands `field: field`; fixed in diesel 2.4"
+)]
+
 use std::collections::{HashMap, HashSet};
 use std::io;
 
@@ -2485,7 +2490,7 @@ mod tests {
 
     #[test]
     fn archives_from_before_tombstones_still_open() {
-        let mut document = serde_json::to_value(&HistorySnapshot::default()).unwrap();
+        let mut document = serde_json::to_value(HistorySnapshot::default()).unwrap();
         document
             .as_object_mut()
             .unwrap()
@@ -2624,8 +2629,10 @@ mod tests {
         let archive_id = Uuid::from_u128(21);
         let local_id = Uuid::from_u128(22);
         let observed_at = backup - Duration::minutes(30);
-        let mut source = HistorySnapshot::default();
-        source.snapshot_at = backup;
+        let mut source = HistorySnapshot {
+            snapshot_at: backup,
+            ..HistorySnapshot::default()
+        };
         source.capabilities.push(capability(archive_id, "power"));
         source.observations.push(observation(
             "obs-stable",
@@ -2774,8 +2781,10 @@ mod tests {
     fn restore_drops_rows_expired_at_backup_or_outside_retention_now() {
         let backup = at_backup();
         let power = Uuid::from_u128(11);
-        let mut source = HistorySnapshot::default();
-        source.snapshot_at = backup;
+        let mut source = HistorySnapshot {
+            snapshot_at: backup,
+            ..HistorySnapshot::default()
+        };
         source.capabilities.push(capability(power, "power"));
         source.observations.push(observation(
             "obs-expired-at-backup",

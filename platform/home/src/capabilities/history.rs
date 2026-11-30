@@ -219,10 +219,10 @@ impl HistoryGate {
                 HistoryAdmissionOutcome::Rejected(HistoryRejection::UntrustworthyTime)
             ) {
                 self.untrusted_since.get_or_insert(received_at);
-            } else if outcome.history == HistoryAdmissionOutcome::Eligible {
-                if let Some(onset) = self.untrusted_since.take() {
-                    self.note_loss(GapReason::UntrustedTime, GapScope::Home, onset, received_at);
-                }
+            } else if outcome.history == HistoryAdmissionOutcome::Eligible
+                && let Some(onset) = self.untrusted_since.take()
+            {
+                self.note_loss(GapReason::UntrustedTime, GapScope::Home, onset, received_at);
             }
             if outcome.history != HistoryAdmissionOutcome::Eligible {
                 continue;
@@ -665,14 +665,13 @@ pub(super) fn spawn_loop(
             apply_journal_signals(&journal, signals);
             if batch.is_empty() {
                 let below_capacity = gate.lock().expect("history gate poisoned").below_capacity();
-                if below_capacity {
-                    if let Err(error) = journal
+                if below_capacity
+                    && let Err(error) = journal
                         .lock()
                         .expect("admission journal poisoned")
                         .dismiss_provisional(GapReason::QueueLoss)
-                    {
-                        tracing::warn!(%error, "history queue-loss provisional clear failed");
-                    }
+                {
+                    tracing::warn!(%error, "history queue-loss provisional clear failed");
                 }
                 reconcile_journal(&journal, &store).await;
                 continue;
@@ -741,17 +740,16 @@ fn apply_journal_signals(journal: &Mutex<AdmissionJournal>, signals: JournalSign
             tracing::warn!(%error, "history gap finalize failed");
         }
     }
-    if let Some(onset) = signals.open_queue_pressure {
-        if let Err(error) = journal.open_provisional(GapReason::QueueLoss, GapScope::Home, onset) {
-            tracing::warn!(%error, "history queue-loss journal failed");
-        }
+    if let Some(onset) = signals.open_queue_pressure
+        && let Err(error) = journal.open_provisional(GapReason::QueueLoss, GapScope::Home, onset)
+    {
+        tracing::warn!(%error, "history queue-loss journal failed");
     }
-    if let Some(onset) = signals.open_untrusted {
-        if let Err(error) =
+    if let Some(onset) = signals.open_untrusted
+        && let Err(error) =
             journal.open_provisional(GapReason::UntrustedTime, GapScope::Home, onset)
-        {
-            tracing::warn!(%error, "history untrusted-time journal failed");
-        }
+    {
+        tracing::warn!(%error, "history untrusted-time journal failed");
     }
     if let Err(error) = journal.persist_disk_floor() {
         tracing::warn!(%error, "history disk-floor journal failed");
@@ -781,6 +779,10 @@ async fn reconcile_journal(journal: &Mutex<AdmissionJournal>, store: &HistoryRep
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::redundant_field_names,
+    reason = "diesel 2.3 QueryableByName derive expands `field: field`; fixed in diesel 2.4"
+)]
 mod tests {
     use chrono::{TimeZone, Utc};
     use uuid::Uuid;

@@ -5,6 +5,11 @@
 //! capability ids in place. Readable designation rows and History stay on the
 //! Controller. This module does not write them to Convex.
 
+#![expect(
+    clippy::redundant_field_names,
+    reason = "diesel 2.3 QueryableByName derive expands `field: field`; fixed in diesel 2.4"
+)]
+
 use chrono::{DateTime, Duration, Utc};
 use diesel::prelude::*;
 use diesel::sql_types::{Array, Bool, Nullable, Text, Timestamptz, Uuid as SqlUuid};
@@ -174,7 +179,7 @@ pub(crate) struct DesignationCommit {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DesignationOutcome {
     Unchanged,
-    Changed(DesignationCommit),
+    Changed(Box<DesignationCommit>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -258,11 +263,11 @@ pub(crate) fn decide_designation(
         physical_scope_component_id: validated.physical_scope_component_id.clone(),
     };
     let audit = designation_audit("designate", actor_user_id, "designated home meter", &opened);
-    Ok(DesignationOutcome::Changed(DesignationCommit {
+    Ok(DesignationOutcome::Changed(Box::new(DesignationCommit {
         closed,
         opened,
         audit,
-    }))
+    })))
 }
 
 fn validate_selection(
@@ -1070,7 +1075,7 @@ mod tests {
         let original = open_from(at(1), &selection(true, true, false));
         let cleared = clear_active_designation(&original, "matter", "meter-a", at(5)).unwrap();
         let different = restore_returning_identity(
-            &[cleared.closed.clone()],
+            std::slice::from_ref(&cleared.closed),
             "matter",
             "meter-b",
             &[Uuid::from_u128(9)],
@@ -1078,7 +1083,7 @@ mod tests {
         );
         assert!(different.is_none());
         let partial = restore_returning_identity(
-            &[cleared.closed.clone()],
+            std::slice::from_ref(&cleared.closed),
             "matter",
             "meter-a",
             &[Uuid::from_u128(1)],
@@ -1086,7 +1091,7 @@ mod tests {
         );
         assert!(partial.is_none());
         let restored = restore_returning_identity(
-            &[cleared.closed.clone()],
+            std::slice::from_ref(&cleared.closed),
             "matter",
             "meter-a",
             &[Uuid::from_u128(1), Uuid::from_u128(2), Uuid::from_u128(8)],
