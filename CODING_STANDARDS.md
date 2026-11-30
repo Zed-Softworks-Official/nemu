@@ -40,6 +40,16 @@ Each line names a principle, when it applies, and its skill. Read the linked ski
 
 - [Encode Lessons in Structure](.agents/skills/principle-encode-lessons-in-structure/SKILL.md): writing the same instruction a second time, or seeing a recurring correction.
 
+## Rules without a skill
+
+- **Attack the Premise**: two or more fixes that share one premise have failed. Write the premise down and test it directly before writing another fix that assumes it.
+- **Test Behavior, Not Implementation**: writing, changing, or keeping a test. Assert what the code's users can observe, so the test fails when that behavior breaks and keeps passing when only internals change.
+- **Explain the Number**: before you measure, and before you trust, report, or act on a measured number (speedup, regression, throughput, latency, eval result). Find what limits it, and rule out that it measured something other than the work you think.
+- **Prove the fix without a test**: when a failing test isn't practical, use the closest executable check instead: a targeted script, a repro command, browser automation, a snapshot comparison, a log assertion, or a focused integration check.
+- **Red for the right reason**: run a new test before the fix and confirm it fails for the intended reason. If it passes, or fails for an unrelated reason, correct the test first.
+- **Keep tests honest**: change a test or weaken an assertion only for a real behavior change, never to fit an implementation. Make a flaky bug deterministic before fixing it, and record the signal that exposes it.
+- **Report the evidence**: when you finish a fix, report the failing-before run and its failure and the passing-after run, or say why failing-before evidence couldn't be shown.
+
 ## Language and comments
 
 - [TypeScript best practices](.agents/skills/typescript-best-practices/SKILL.md): reading or editing any `.ts` or `.tsx` file.
