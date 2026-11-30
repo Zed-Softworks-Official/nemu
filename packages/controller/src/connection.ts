@@ -348,7 +348,9 @@ export class ControllerConnection {
     }
 
     async sendCommand(cmd: DeviceCommand): Promise<CommandResult> {
-        if (!this.transport) throw new Error('Not connected')
+        if (!this.transport) {
+            throw new ApiError('not_connected', 'Not connected to the Home')
+        }
         try {
             return await this.transport.sendCommand(cmd)
         } catch (err) {

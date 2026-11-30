@@ -317,6 +317,36 @@ describe('final outcomes', () => {
         expect(screen.getByText(/may or may not have happened/)).toBeTruthy()
     })
 
+    it('shows a Command that never left the phone as not sent', async () => {
+        await setup({
+            commandResult: () => {
+                throw new ApiError('not_connected', 'Not connected to the Home')
+            },
+        })
+        await turnOn()
+        await screen.findByText('Failed: on')
+        expect(
+            screen.getByText(
+                'This phone is not connected to the Home, so this was not sent.'
+            )
+        ).toBeTruthy()
+    })
+
+    it('shows a Command this phone could not seal as not sent', async () => {
+        await setup({
+            commandResult: () => {
+                throw new ApiError('not_paired', 'Pair it again at home.')
+            },
+        })
+        await turnOn()
+        await screen.findByText('Failed: on')
+        expect(
+            screen.getByText(
+                'This phone is not paired with this Home, so this was not sent.'
+            )
+        ).toBeTruthy()
+    })
+
     it('can be tried again, or dismissed', async () => {
         const results: Array<() => CommandResult> = [
             throwing('unavailable', 'no'),
