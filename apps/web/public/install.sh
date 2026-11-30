@@ -22,12 +22,10 @@
 # Inspect without running:
 #   curl -fsSL https://get.nemu.sh
 #
-# Required env (or matching --flag), prompted for on a terminal when unset:
+# Optional env (or matching --flags); unset values fall back to Nemu prod defaults:
 #   NEMU_CLERK_ISSUER     Clerk issuer (Frontend API URL, https://…), the same
 #                         value as Convex's CLERK_JWT_ISSUER_DOMAIN. Core
 #                         verifies Accounts against it when an Access Client pairs.
-#
-# Optional env (or matching --flags); unset values fall back to Nemu prod defaults:
 #   NEMU_CONVEX_SITE_URL  Convex HTTP site URL (https://….convex.site)
 #   CONVEX_URL            Alias; .convex.cloud is rewritten to .convex.site
 #   NEMU_CONTROLLER_NAME  Display name (default Home)
@@ -64,9 +62,9 @@ ED25519_SPKI_PREFIX="MCowBQYDK2VwAyEA"
 # identity key (ADR-0009), so the installer needs no shared secret.
 DEFAULT_NEMU_CONVEX_SITE_URL="https://veracious-goat-294.convex.site"
 
-# Nemu prod's Clerk issuer. No prod value is recorded yet, so the installer
-# asks for NEMU_CLERK_ISSUER until one is set here.
-DEFAULT_NEMU_CLERK_ISSUER=""
+# Nemu prod's Clerk issuer (Frontend API URL). Override via env/flags for
+# self-hosted deployments.
+DEFAULT_NEMU_CLERK_ISSUER="https://clerk.nemu.sh"
 
 # Where the claim link opens; the Controller's own address goes in its query.
 DASHBOARD_URL="https://app.nemu.sh"
@@ -135,7 +133,7 @@ resolve_convex_site_url() {
   normalize_convex_site_url "${raw}"
 }
 
-# Flag/env → existing .env → baked default → prompt on the terminal.
+# Flag/env → existing .env → baked Nemu prod default.
 resolve_clerk_issuer() {
   raw="${ARG_CLERK_ISSUER:-${NEMU_CLERK_ISSUER:-}}"
   if [ -z "${raw}" ]; then
@@ -144,15 +142,9 @@ resolve_clerk_issuer() {
   if [ -z "${raw}" ]; then
     raw="${DEFAULT_NEMU_CLERK_ISSUER}"
   fi
-  if [ -z "${raw}" ] && (: </dev/tty) 2>/dev/null; then
-    printf 'Clerk issuer (Frontend API URL, https://…): ' >/dev/tty
-    read -r raw </dev/tty || raw=""
-  fi
   raw="${raw%/}"
   case "${raw}" in
     https://?*) printf '%s\n' "${raw}" ;;
-    "") die "NEMU_CLERK_ISSUER is required: the Clerk issuer (Frontend API URL) Core verifies Accounts against.
-  curl -fsSL ${BASE_URL} | sudo NEMU_CLERK_ISSUER=https://… sh" ;;
     *) die "NEMU_CLERK_ISSUER must be an https:// URL, got: ${raw}" ;;
   esac
 }
@@ -832,6 +824,51 @@ wait_for_health() {
   return 1
 }
 
+# Advertises the Controller on the LAN as `_nemu._tcp` on its API port, through
+# the host's avahi-daemon, so the mobile app finds it by mDNS. The TXT record
+# names its controllerId; the phone still asks /api/identify and pins the
+# Controller's keys before it trusts the answer. avahi also answers for
+# <hostname>.local, so a host named `nemu` is reachable as nemu.local.
+AVAHI_SERVICE_FILE="/etc/avahi/services/nemu.service"
+advertise_mdns() {
+  if ! command -v avahi-daemon >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
+    log "Installing avahi-daemon to advertise the Controller by mDNS"
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get install -y -qq avahi-daemon || warn "Failed to install avahi-daemon"
+  fi
+  if ! command -v avahi-daemon >/dev/null 2>&1; then
+    warn "avahi-daemon is not installed: the mobile app won't find this Controller by mDNS"
+    return 0
+  fi
+  controller_id="$(curl -fsS "http://127.0.0.1:6368/api/identify" 2>/dev/null | jq -r '.controllerId // empty' 2>/dev/null || true)"
+  case "${controller_id}" in
+    *[!A-Za-z0-9_-]*) controller_id="" ;;
+  esac
+  txt=""
+  if [ -n "${controller_id}" ]; then
+    txt="
+    <txt-record>controllerId=${controller_id}</txt-record>"
+  else
+    warn "Could not read the controllerId; advertising _nemu._tcp without it"
+  fi
+  mkdir -p "$(dirname "${AVAHI_SERVICE_FILE}")"
+  cat >"${AVAHI_SERVICE_FILE}" <<EOF
+<?xml version="1.0" standalone='no'?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<!-- Written by the Nemu installer. -->
+<service-group>
+  <name replace-wildcards="yes">Nemu on %h</name>
+  <service>
+    <type>_nemu._tcp</type>
+    <port>6368</port>${txt}
+  </service>
+</service-group>
+EOF
+  # avahi-daemon picks up service files by itself; make sure it runs.
+  systemctl enable --now avahi-daemon >/dev/null 2>&1 || warn "Could not start avahi-daemon"
+  log "Advertising _nemu._tcp on port 6368 by mDNS"
+}
+
 primary_ip() {
   if command -v hostname >/dev/null 2>&1; then
     hostname -I 2>/dev/null | awk '{print $1}'
@@ -849,7 +886,7 @@ Nemu is installed.
   Install dir:  ${INSTALL_DIR}
   LAN API:      http://${host_ip:-<host-ip>}:6368
   LAN HTTPS:    https://${host_ip:-<host-ip>}:6368
-  mDNS (if set): https://nemu.local:6368
+  mDNS:         _nemu._tcp on port 6368 (https://nemu.local:6368 if the host is named nemu)
   Dashboard:    https://app.nemu.sh
 
 Release channel: ${CHANNEL} (Platform ${INSTALLED_VERSION:-unknown})
@@ -983,6 +1020,7 @@ main() {
   start_stack
   install_updater_service
   wait_for_health || true
+  advertise_mdns || true
   wait_for_updater || true
   print_next_steps
   print_claim || true

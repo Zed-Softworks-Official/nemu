@@ -16,14 +16,17 @@
 //! replayed or second request finds no run. Pairing is LAN-only.
 
 use axum::http::StatusCode;
+use diesel::Connection;
 use uuid::Uuid;
 
 use crate::account_proof::{AccountIdentity, AccountProofRefusal};
 use crate::api::error::{ApiError, ApiResult};
-use crate::api::members::{PairingAuthority, resolve_pairing_authority};
+use crate::api::members::{PairingAuthority, PairingError, resolve_pairing_authority_on};
+use crate::db::models::Member;
 use crate::pairing::approvals::{self, CreatedApproval, NewApproval};
 use crate::pairing::exchange::{
-    PairedAccessClient, bind_access_client, run_not_found, tombstoned_keys,
+    AccessClientBinding, PairedAccessClient, bind_access_client_on, grant_for, run_not_found,
+    tombstoned_keys,
 };
 use crate::pairing::tombstones::keys_tombstoned;
 use crate::relay_crypto::local_pairing::{
@@ -154,34 +157,84 @@ pub async fn pair(
     }
 
     let account = verify_account(state, &request.session_token).await?;
-    match resolve_pairing_authority(state, &account).await? {
-        PairingAuthority::FirstOwnerClaim(owner) => bind_access_client(
-            state,
-            &owner,
-            label,
-            request.signing_key,
-            request.encryption_key,
-            serde_json::json!("first_owner_claim"),
-        )
+    authorize_and_bind(
+        state,
+        account,
+        AccessClientBinding {
+            label: label.to_string(),
+            signing_key: request.signing_key,
+            encryption_key: request.encryption_key,
+        },
+    )
+    .await
+}
+
+/// What the pairing transaction did.
+enum Authorized {
+    Bound {
+        membership_id: Uuid,
+        access_client_id: Uuid,
+    },
+    ApprovalRequired(Member),
+}
+
+/// Resolves the verified Account's authority and binds the Access Client in
+/// one transaction, so a First-Owner claim or an Invitation acceptance
+/// commits only with its Access Client: a refused bind leaves the Home
+/// unclaimed with its Claim window open, or the Invitation pending. An
+/// existing Member's request writes nothing here and becomes an Access
+/// Client approval request.
+pub(crate) async fn authorize_and_bind(
+    state: &AppState,
+    account: AccountIdentity,
+    binding: AccessClientBinding,
+) -> ApiResult<PairOutcome> {
+    let conn = state
+        .db
+        .get()
         .await
-        .map(PairOutcome::Paired),
-        PairingAuthority::InvitationAccepted(member) => bind_access_client(
-            state,
-            &member,
-            label,
-            request.signing_key,
-            request.encryption_key,
-            serde_json::json!("invitation"),
-        )
+        .map_err(|error| ApiError::internal(format!("db pool error: {error}")))?;
+    let authorized = {
+        let binding = binding.clone();
+        conn.interact(move |conn| {
+            conn.transaction(|conn| -> Result<Authorized, PairingError> {
+                let (member, method) =
+                    match resolve_pairing_authority_on(conn, &account, chrono::Utc::now())? {
+                        PairingAuthority::FirstOwnerClaim(owner) => (owner, "first_owner_claim"),
+                        PairingAuthority::InvitationAccepted(member) => (member, "invitation"),
+                        PairingAuthority::ApprovalRequired(member) => {
+                            return Ok(Authorized::ApprovalRequired(member));
+                        }
+                    };
+                let access_client_id =
+                    bind_access_client_on(conn, &member, &binding, &serde_json::json!(method))?;
+                Ok(Authorized::Bound {
+                    membership_id: member.id,
+                    access_client_id,
+                })
+            })
+        })
         .await
-        .map(PairOutcome::Paired),
-        PairingAuthority::ApprovalRequired(member) => approvals::request(
+        .map_err(|error| ApiError::internal(format!("db interact error: {error}")))?
+        .map_err(ApiError::from)?
+    };
+    match authorized {
+        Authorized::Bound {
+            membership_id,
+            access_client_id,
+        } => Ok(PairOutcome::Paired(grant_for(
+            state,
+            access_client_id,
+            membership_id,
+            &binding,
+        ))),
+        Authorized::ApprovalRequired(member) => approvals::request(
             state,
             NewApproval {
                 member: &member,
-                label,
-                signing_key: request.signing_key,
-                encryption_key: request.encryption_key,
+                label: &binding.label,
+                signing_key: binding.signing_key,
+                encryption_key: binding.encryption_key,
             },
         )
         .await

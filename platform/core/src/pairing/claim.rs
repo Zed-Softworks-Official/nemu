@@ -218,7 +218,7 @@ pub async fn open_from_host(pool: &DbPool, now: DateTime<Utc>) -> Result<OpenOut
         audit::insert_on(
             conn,
             &AuditWrite {
-                kind: AuditKind::MembershipChange,
+                kind: AuditKind::ClaimWindow,
                 actor_user_id: None,
                 summary: "opened the Claim window from the host".to_string(),
                 detail: serde_json::json!({
@@ -233,11 +233,14 @@ pub async fn open_from_host(pool: &DbPool, now: DateTime<Utc>) -> Result<OpenOut
     .await
 }
 
-/// Step 1 of authority resolution: the Account becomes the first Owner if
-/// the Home has no Members and its window is open, and the window closes.
-/// The row lock makes two racing claims resolve to one Owner.
-pub async fn claim_first_owner(
-    pool: &DbPool,
+/// Step 1 of authority resolution, inside the caller's transaction: the
+/// Account becomes the first Owner if the Home has no Members and its window
+/// is open, and the window closes. The row lock makes two racing claims
+/// resolve to one Owner. The caller binds the Owner's Access Client in the
+/// same transaction, so a failed bind leaves the Home unclaimed and its
+/// window open.
+pub fn claim_first_owner_on(
+    conn: &mut Conn,
     account: &AccountIdentity,
     now: DateTime<Utc>,
 ) -> Result<ClaimOutcome, ClaimError> {
@@ -249,53 +252,55 @@ pub async fn claim_first_owner(
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .map(str::to_string);
-    interact(pool, move |conn| {
-        let row = locked_window(conn)?;
-        if member_count(conn)? > 0 {
-            return Ok(ClaimOutcome::AlreadyClaimed);
-        }
-        if !row.is_some_and(|row| row.is_open(now)) {
-            return Ok(ClaimOutcome::WindowClosed);
-        }
-        let member = diesel::insert_into(members::table)
-            .values(NewMember {
-                user_id: Some(&subject),
-                email: &email,
-                display_name: display_name.as_deref(),
-                role: "owner",
-                status: "active",
-            })
-            .get_result::<Member>(conn)?;
-        diesel::update(claim_window::table)
-            .set((
-                claim_window::claimed_at.eq(Some(now)),
-                claim_window::claimed_email.eq(Some(&email)),
-            ))
-            .execute(conn)?;
-        audit::insert_on(
-            conn,
-            &AuditWrite {
-                kind: AuditKind::MembershipChange,
-                actor_user_id: Some(subject.clone()),
-                summary: format!("claimed the Home as first Owner {email}"),
-                detail: serde_json::json!({
-                    "action": "first_owner_claim",
-                    "memberId": member.id,
-                    "email": email,
-                    "role": "owner",
-                }),
-            },
-        )?;
-        Ok(ClaimOutcome::Claimed(member))
-    })
-    .await
-    .map_err(ClaimError::Internal)
+    let row = locked_window(conn)?;
+    if member_count(conn)? > 0 {
+        return Ok(ClaimOutcome::AlreadyClaimed);
+    }
+    if !row.is_some_and(|row| row.is_open(now)) {
+        return Ok(ClaimOutcome::WindowClosed);
+    }
+    let member = diesel::insert_into(members::table)
+        .values(NewMember {
+            user_id: Some(&subject),
+            email: &email,
+            display_name: display_name.as_deref(),
+            role: "owner",
+            status: "active",
+        })
+        .get_result::<Member>(conn)?;
+    diesel::update(claim_window::table)
+        .set((
+            claim_window::claimed_at.eq(Some(now)),
+            claim_window::claimed_email.eq(Some(&email)),
+        ))
+        .execute(conn)?;
+    audit::insert_on(
+        conn,
+        &AuditWrite {
+            kind: AuditKind::ClaimWindow,
+            actor_user_id: Some(subject.clone()),
+            summary: format!("claimed the Home as first Owner {email}"),
+            detail: serde_json::json!({
+                "action": "first_owner_claim",
+                "memberId": member.id,
+                "email": email,
+                "role": "owner",
+            }),
+        },
+    )?;
+    Ok(ClaimOutcome::Claimed(member))
 }
 
 #[derive(Debug)]
 pub enum ClaimError {
     InvalidEmail(String),
-    Internal(String),
+    Database(diesel::result::Error),
+}
+
+impl From<diesel::result::Error> for ClaimError {
+    fn from(error: diesel::result::Error) -> Self {
+        Self::Database(error)
+    }
 }
 
 #[cfg(test)]

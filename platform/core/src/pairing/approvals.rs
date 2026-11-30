@@ -267,7 +267,7 @@ fn expire_due_on(
         audit::insert_on(
             conn,
             &AuditWrite {
-                kind: AuditKind::AccessClientPaired,
+                kind: AuditKind::AccessClientApproval,
                 actor_user_id: member.user_id.clone(),
                 summary: format!("approval for access client {} expired", row.label),
                 detail: audit_detail("approval_expired", &row, serde_json::json!({})),
@@ -363,7 +363,7 @@ pub async fn request(
         audit::insert_on(
             conn,
             &AuditWrite {
-                kind: AuditKind::AccessClientPaired,
+                kind: AuditKind::AccessClientApproval,
                 actor_user_id: member.user_id.clone(),
                 summary: format!("requested approval for access client {label}"),
                 detail: audit_detail("approval_requested", &row, serde_json::json!({})),
@@ -492,7 +492,7 @@ pub async fn decide(
                 audit::insert_on(
                     conn,
                     &AuditWrite {
-                        kind: AuditKind::AccessClientPaired,
+                        kind: AuditKind::AccessClientApproval,
                         actor_user_id: approver.user_id.clone(),
                         summary: format!("denied access client {}", row.label),
                         detail: audit_detail("approval_denied", &row, decided_by),
@@ -543,7 +543,7 @@ pub async fn decide(
                 audit::insert_on(
                     conn,
                     &AuditWrite {
-                        kind: AuditKind::AccessClientPaired,
+                        kind: AuditKind::AccessClientApproval,
                         actor_user_id: approver.user_id.clone(),
                         summary: format!("approved access client {}", row.label),
                         detail: audit_detail(

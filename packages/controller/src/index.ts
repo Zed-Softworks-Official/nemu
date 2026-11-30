@@ -1,6 +1,8 @@
 export type { CapabilityView } from '@nemu/protocol'
 export {
     applyAccessClientApproval,
+    approvalDecisionError,
+    formatRequestedAt,
     pendingAccessClientApprovals,
 } from './access-client-approvals.ts'
 export type {
@@ -99,6 +101,7 @@ export type {
 } from './provider.tsx'
 export {
     ControllerProvider,
+    useAccessClientApprovalDecisions,
     useAccessClientApprovals,
     useCapabilityState,
     useController,

@@ -1,3 +1,4 @@
+import { formatRequestedAt } from '@nemu/controller'
 import { FakeController } from '@nemu/controller/testing'
 import type { AccessClientApproval } from '@nemu/protocol'
 import {
@@ -7,10 +8,7 @@ import {
     waitFor,
 } from '@testing-library/react-native'
 
-import {
-    AccessClientApprovals,
-    formatRequestedAt,
-} from '~/components/access-client-approvals'
+import { AccessClientApprovals } from '~/components/access-client-approvals'
 import { HomeSessionProvider, type MobileHome } from '~/components/home-session'
 import { pairedServices } from '~/test/home-session-services'
 

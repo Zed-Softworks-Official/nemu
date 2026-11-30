@@ -320,9 +320,19 @@ export function HomeSessionProvider({
     const findControllers = useCallback(
         async (signal?: AbortSignal) => {
             const found = (await browseLan?.({ signal })) ?? []
-            return findLanControllers(lanDiscoveryCandidates(found), identify)
+            // mDNS finds nothing without the native module or a local
+            // network permission, so the Account's known Home addresses and
+            // `nemu.local` (from `lanDiscoveryCandidates`) are asked too.
+            const known = (homes ?? []).flatMap((home) => [
+                ...(home.baseUrl ? [home.baseUrl] : []),
+                ...lanUrlsFromHostnames([home.lanHostname]),
+            ])
+            return findLanControllers(
+                lanDiscoveryCandidates([...found, ...known]),
+                identify
+            )
         },
-        [browseLan, identify]
+        [browseLan, homes, identify]
     )
 
     const createPairing = useCallback(

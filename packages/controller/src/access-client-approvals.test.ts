@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import type { AccessClientApproval } from '@nemu/protocol'
+import { type AccessClientApproval, ApiError } from '@nemu/protocol'
 import {
     applyAccessClientApproval,
+    approvalDecisionError,
+    formatRequestedAt,
     pendingAccessClientApprovals,
 } from './access-client-approvals.ts'
 
@@ -77,5 +79,44 @@ describe('Access Client approvals an approver shows', () => {
             ),
             []
         )
+    })
+})
+
+describe('What an approver is told when a decision fails', () => {
+    it('names a request that is gone or already decided', () => {
+        assert.equal(
+            approvalDecisionError(
+                new ApiError('approval_not_found', 'gone', 404)
+            ),
+            'That request is gone. It may have expired.'
+        )
+        assert.equal(
+            approvalDecisionError(
+                new ApiError('approval_not_pending', 'decided', 409)
+            ),
+            'Someone already decided that request.'
+        )
+    })
+
+    it("keeps any other error's message, with a fallback", () => {
+        assert.equal(
+            approvalDecisionError(new Error('Network Error')),
+            'Network Error'
+        )
+        assert.equal(
+            approvalDecisionError('nope'),
+            'Could not decide that request. Try again.'
+        )
+    })
+})
+
+describe('When a request was made', () => {
+    it('formats a timestamp and leaves an unreadable one as it is', () => {
+        assert.notEqual(formatRequestedAt('2026-11-29T10:01:00Z'), '')
+        assert.notEqual(
+            formatRequestedAt('2026-11-29T10:01:00Z'),
+            '2026-11-29T10:01:00Z'
+        )
+        assert.equal(formatRequestedAt('not a date'), 'not a date')
     })
 })

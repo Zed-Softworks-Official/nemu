@@ -202,6 +202,29 @@ pub async fn insert_member(
     .map_err(|e| format!("db interact error: {e}"))?
 }
 
+/// Activates a pending Invitation for `user_id`, inside the caller's
+/// transaction. `None` when the row is no longer a pending Invitation: an
+/// Owner revoked it, or it was accepted, after the caller read it.
+pub fn activate_pending_member_on(
+    conn: &mut PgConnection,
+    id: Uuid,
+    user_id: &str,
+    display_name: Option<&str>,
+) -> QueryResult<Option<Member>> {
+    diesel::update(
+        members::table
+            .find(id)
+            .filter(members::status.eq("pending")),
+    )
+    .set((
+        members::user_id.eq(Some(user_id)),
+        members::status.eq("active"),
+        members::display_name.eq(display_name),
+    ))
+    .get_result::<Member>(conn)
+    .optional()
+}
+
 pub async fn activate_member(
     pool: &DbPool,
     id: Uuid,
@@ -217,13 +240,8 @@ pub async fn activate_member(
     let display_name = display_name.map(str::to_string);
     conn.interact(move |conn| {
         conn.transaction(|conn| -> Result<Member, anyhow::Error> {
-            let member = diesel::update(members::table.find(id))
-                .set((
-                    members::user_id.eq(Some(user_id)),
-                    members::status.eq("active"),
-                    members::display_name.eq(display_name),
-                ))
-                .get_result::<Member>(conn)?;
+            let member = activate_pending_member_on(conn, id, &user_id, display_name.as_deref())?
+                .ok_or_else(|| anyhow::anyhow!("the Invitation is no longer pending"))?;
             if let Some(audit) = &audit {
                 audit::insert_on(conn, audit)?;
             }

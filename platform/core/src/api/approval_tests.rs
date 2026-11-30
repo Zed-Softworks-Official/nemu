@@ -219,7 +219,7 @@ fn approval_records<'a>(records: &'a [Value], action: &str, member: Uuid) -> Vec
     records
         .iter()
         .filter(|record| {
-            record["kind"] == "access_client_paired"
+            record["kind"] == "access_client_approval"
                 && record["detail"]["action"] == action
                 && record["detail"]["memberId"] == member.to_string()
         })
@@ -332,6 +332,7 @@ async fn a_member_approves_their_new_access_client_over_lan() {
                 && record["detail"]["accessClientId"] == paired.access_client_id
         })
         .expect("a pairing record");
+    assert_eq!(pair["kind"], "access_client_paired");
     assert_eq!(
         pair["detail"]["method"]["approval"]["approverAccessClientId"],
         household.member_client.client.access_client_id

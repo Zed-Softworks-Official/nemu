@@ -601,3 +601,67 @@ async fn a_controller_without_an_account_verifier_refuses_to_pair() {
         refused(StatusCode::SERVICE_UNAVAILABLE, "account_proof_unavailable")
     );
 }
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_refused_bind_leaves_the_invitation_pending() {
+    let _home = crate::db::HOME_TABLES.lock().await;
+    let (home, invited) = home_with_invitation().await;
+    // The Owner's Access Client already holds the keys of seed 80.
+    owner_session(&home, 80).await;
+
+    assert_eq!(
+        try_pair_signed(&home, 80, &token("guest-1", "guest@example.com"))
+            .await
+            .err(),
+        refused(StatusCode::CONFLICT, "access_client_keys_in_use")
+    );
+    let invitation = crate::pairing::members::get_member(&home.state.db, invited)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(invitation.status, "pending");
+    assert_eq!(invitation.user_id, None);
+    let owner = owner_session(&home, 81).await;
+    assert!(!audit_records(&home, &owner).await.iter().any(|record| {
+        record["detail"]["action"] == "accept_invitation"
+            && record["detail"]["memberId"] == invited.to_string()
+    }));
+
+    // The Invitation was never spent: fresh keys accept it.
+    let guest = try_pair_signed(&home, 82, &token("guest-1", "guest@example.com"))
+        .await
+        .unwrap();
+    assert_eq!(guest.membership_id, invited.to_string());
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn only_a_pending_invitation_activates() {
+    use crate::pairing::members::{activate_member, delete_member, get_member};
+
+    let _home = crate::db::HOME_TABLES.lock().await;
+    let (home, invited) = home_with_invitation().await;
+    let db = &home.state.db;
+
+    // An Owner revoked the Invitation after the pairing read it.
+    delete_member(db, invited, None).await.unwrap();
+    assert!(
+        activate_member(db, invited, "guest-1", None, None)
+            .await
+            .is_err()
+    );
+    assert!(get_member(db, invited).await.unwrap().is_none());
+
+    // An active Membership is not an Invitation either.
+    let active = home
+        .member(Some("member-1"), "member@example.com", "member", "active")
+        .await;
+    assert!(
+        activate_member(db, active, "someone-else", None, None)
+            .await
+            .is_err()
+    );
+    let member = get_member(db, active).await.unwrap().unwrap();
+    assert_eq!(member.user_id.as_deref(), Some("member-1"));
+}

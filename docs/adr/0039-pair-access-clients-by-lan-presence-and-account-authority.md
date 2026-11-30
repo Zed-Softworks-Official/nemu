@@ -1,6 +1,6 @@
 # Pair Access Clients by LAN presence and Account authority
 
-Status: accepted, not yet implemented. Supersedes ADR-0037 for Local pairing; ADR-0037's CPace exchange remains for Recovery Key recovery.
+Status: accepted and implemented (NEM-159). Supersedes ADR-0037 for Local pairing; ADR-0037's CPace exchange remains for Recovery Key recovery.
 
 Local pairing needs no typed code. An Access Client pairs when a signed-in Account reaches the Controller over the Home network and holds one source of authority. The first is a **First-Owner claim** on an unclaimed Controller during its Claim window. The second is an **Invitation** for that Account. The third is an **Access Client approval** from another Access Client of the same Membership, or from an Owner. LAN presence alone never grants access. It is the Presence check, and the authority comes from the Account. We dropped the 6-digit code because typing it made setup clumsy, and the Account and Invitation model already says who may join.
 
