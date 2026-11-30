@@ -1,6 +1,6 @@
 # Read unrecognised Device types as Other
 
-Status: accepted; to be implemented in NEM-192.
+Status: accepted; implemented in NEM-192.
 
 Device type is a fixed list with an Other value: light, switch, strip, lock, cover, fan, climate, contact, occupancy, sensor, other. Each adapter maps its own protocol's vocabulary onto that list at its boundary, as ADR-0002 does for descriptors, so words like Zigbee2MQTT's `router` or `enddevice` never reach the domain or the clients. Anything a reader doesn't recognise becomes Other: in Core when it reads a stored value, and in Access Clients when they read the wire. Device type only chooses how a Device is shown, so an older client showing a generic icon for a newer type is the right outcome. This is not an ADR-0016 incompatibility, which covers requests the Controller can't perform and state a client can't interpret.
 
