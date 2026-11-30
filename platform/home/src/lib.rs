@@ -1,0 +1,45 @@
+//! The Home's domain (ADR-0038): its operations, the caller identity, and
+//! the domain errors. Every transport (`nemu-api`, `nemu-relay`,
+//! `nemu-mqtt`) calls into this crate and none of them into each other, so
+//! an operation behaves the same over LAN and Relay (ADR-0023).
+//!
+//! This crate reports only through `tracing`; the binary installs the
+//! subscriber.
+
+pub mod access;
+pub mod access_clients;
+pub mod account_proof;
+pub mod audit;
+pub mod caller;
+pub mod capabilities;
+pub mod command_publisher;
+pub mod commands;
+pub mod commissioning;
+pub mod commissioning_progress;
+pub mod config;
+pub mod crypto;
+pub mod devices;
+pub mod diagnostics;
+mod error;
+pub mod events;
+pub mod health;
+pub mod identity;
+pub mod ledger;
+pub mod members;
+pub mod pairing;
+pub mod relay_crypto;
+pub mod session;
+pub mod setup;
+mod state;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
+pub mod updater_control;
+pub mod updates;
+
+/// The schema and models, under the path domain code has always used.
+pub use nemu_db as db;
+
+pub use caller::AuthenticatedClient;
+pub use command_publisher::CommandPublisher;
+pub use error::{Error, ErrorKind, Result};
+pub use state::{DbPool, HealthFlags, Home};

@@ -8,8 +8,8 @@
 
 use chrono::Utc;
 
-use crate::pairing::claim::{self, OpenOutcome};
-use crate::state::DbPool;
+use nemu_home::DbPool;
+use nemu_home::pairing::claim::{self, OpenOutcome};
 
 const USAGE: &str = "usage: nemu-core [claim status | claim open]";
 

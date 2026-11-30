@@ -1,0 +1,131 @@
+use chrono::{DateTime, Utc};
+use diesel::prelude::*;
+use serde_json::Value as JsonValue;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Queryable, Selectable, Identifiable)]
+#[diesel(table_name = crate::schema::rooms)]
+#[diesel(check_for_backend(diesel::pg::Pg))]
+pub struct Room {
+    pub id: Uuid,
+    pub name: String,
+    pub sort_order: i32,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = crate::schema::rooms)]
+pub struct NewRoom<'a> {
+    pub name: &'a str,
+    pub sort_order: i32,
+}
+
+#[derive(Debug, AsChangeset, Default)]
+#[diesel(table_name = crate::schema::rooms)]
+pub struct UpdateRoom {
+    pub name: Option<String>,
+    pub sort_order: Option<i32>,
+}
+
+#[derive(Debug, Clone, Queryable, Selectable, Identifiable)]
+#[diesel(table_name = crate::schema::devices)]
+#[diesel(check_for_backend(diesel::pg::Pg))]
+pub struct Device {
+    pub id: Uuid,
+    pub external_id: String,
+    pub protocol: String,
+    pub friendly_name: String,
+    pub device_type: String,
+    pub model: Option<String>,
+    pub room_id: Option<Uuid>,
+    pub enabled: bool,
+    pub last_seen: Option<DateTime<Utc>>,
+    pub created_at: Option<DateTime<Utc>>,
+    pub updated_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = crate::schema::devices)]
+pub struct NewDevice<'a> {
+    pub external_id: &'a str,
+    pub protocol: &'a str,
+    pub friendly_name: &'a str,
+    pub device_type: &'a str,
+    pub model: Option<&'a str>,
+    pub enabled: bool,
+}
+
+#[derive(Debug, AsChangeset, Default)]
+#[diesel(table_name = crate::schema::devices)]
+pub struct UpdateDevice {
+    pub friendly_name: Option<String>,
+    pub device_type: Option<String>,
+    pub model: Option<Option<String>>,
+    pub room_id: Option<Option<Uuid>>,
+    pub enabled: Option<bool>,
+    pub last_seen: Option<Option<DateTime<Utc>>>,
+    pub updated_at: Option<DateTime<Utc>>,
+}
+
+/// An Access Client paired with CPace (ADR-0037).
+#[derive(Debug, Clone, Queryable, Selectable, Identifiable)]
+#[diesel(table_name = crate::schema::access_clients)]
+#[diesel(check_for_backend(diesel::pg::Pg))]
+pub struct AccessClient {
+    pub id: Uuid,
+    pub member_id: Uuid,
+    pub label: String,
+    pub signing_key: Vec<u8>,
+    pub encryption_key: Vec<u8>,
+    pub created_at: DateTime<Utc>,
+    pub last_seen_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = crate::schema::access_clients)]
+pub struct NewAccessClient<'a> {
+    pub id: Uuid,
+    pub member_id: Uuid,
+    pub label: &'a str,
+    pub signing_key: &'a [u8],
+    pub encryption_key: &'a [u8],
+}
+
+#[derive(Debug, Clone, Queryable, Selectable, Identifiable)]
+#[diesel(table_name = crate::schema::members)]
+#[diesel(check_for_backend(diesel::pg::Pg))]
+pub struct Member {
+    pub id: Uuid,
+    pub user_id: Option<String>,
+    pub email: String,
+    pub display_name: Option<String>,
+    pub role: String,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = crate::schema::members)]
+pub struct NewMember<'a> {
+    pub user_id: Option<&'a str>,
+    pub email: &'a str,
+    pub display_name: Option<&'a str>,
+    pub role: &'a str,
+    pub status: &'a str,
+}
+
+#[derive(Debug, Clone, Queryable, Selectable, Identifiable)]
+#[diesel(table_name = crate::schema::settings)]
+#[diesel(primary_key(key))]
+#[diesel(check_for_backend(diesel::pg::Pg))]
+pub struct Setting {
+    pub key: String,
+    pub value: JsonValue,
+}
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = crate::schema::settings)]
+pub struct NewSetting<'a> {
+    pub key: &'a str,
+    pub value: JsonValue,
+}
