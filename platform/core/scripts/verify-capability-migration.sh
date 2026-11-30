@@ -85,6 +85,7 @@ cargo test --locked -p nemu-home \
     -- --ignored --exact
 cargo test --locked -p nemu-home -- --ignored command_audit_diagnostic_
 cargo test --locked -p nemu-home -- --ignored devices::setup_store::tests::
+cargo test --locked -p nemu-home -- --ignored devices::registry::tests::
 cargo test --locked -p nemu-home access::tests -- --ignored
 cargo test --locked -p nemu-home commissioning::tests -- --ignored
 cargo test --locked -p nemu lan_tests::local_access_tests -- --ignored
