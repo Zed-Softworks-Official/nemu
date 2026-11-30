@@ -73,7 +73,7 @@ async fn run_relay_loop(state: RelayState) {
             }
             Err(e) => {
                 warn!(error = %e, "relay subscription failed; entering HTTP fallback");
-                reregister(&convex).await;
+                reregister(&state, &convex).await;
                 run_http_fallback(&state, &convex, &site_url).await;
             }
         }
@@ -103,8 +103,8 @@ fn spawn_capability_pushes(state: RelayState, site_url: String) {
 
 /// Registers again, after Convex stopped answering. Logs and carries on on
 /// failure; the next round tries again.
-async fn reregister(convex: &ControllerSessions) {
-    if let Err(error) = convex.register().await {
+async fn reregister(state: &RelayState, convex: &ControllerSessions) {
+    if let Err(error) = convex.register(&state.home.db).await {
         warn!(%error, "Convex re-registration failed");
     }
 }
@@ -228,7 +228,7 @@ async fn run_http_fallback(state: &RelayState, convex: &ControllerSessions, site
                 consecutive_failures = consecutive_failures.saturating_add(1);
                 warn!(error = %e, failures = consecutive_failures, "relay HTTP fallback poll failed");
                 if consecutive_failures >= 3 {
-                    reregister(convex).await;
+                    reregister(state, convex).await;
                 }
                 tokio::time::sleep(Duration::from_millis(IDLE_BACKOFF_MS)).await;
             }

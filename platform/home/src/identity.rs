@@ -201,6 +201,25 @@ pub async fn current_identity_epoch(state: &crate::Home) -> Result<u64, String> 
         .unwrap_or(INITIAL_IDENTITY_EPOCH))
 }
 
+/// The settings key holding the Controller ID Convex last accepted a
+/// registration for. The Controller is registered while it equals the
+/// current Controller ID, so re-deriving the ID (ADR-0041) unregisters it.
+pub const REGISTERED_CONTROLLER_ID_SETTING: &str = "registered_controller_id";
+
+/// Whether Convex has accepted a registration for this Controller ID.
+pub async fn is_registered(pool: &DbPool, controller_id: &str) -> Result<bool, String> {
+    Ok(read_setting(pool, REGISTERED_CONTROLLER_ID_SETTING)
+        .await?
+        .as_deref()
+        == Some(controller_id))
+}
+
+/// The LAN hostname Convex names for a Controller ID: `_` becomes `-`
+/// under the LAN zone, as `lanHostnameFor` in Convex does.
+pub fn lan_hostname_for(controller_id: &str, zone: &str) -> String {
+    format!("{}.lan.{zone}", controller_id.replace('_', "-"))
+}
+
 /// The settings key the LAN hostname is stored under once a LAN certificate
 /// is issued for it (NEM-122).
 pub const KEY_LAN_HOSTNAME: &str = "tls_lan_hostname";

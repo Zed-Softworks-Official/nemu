@@ -1,9 +1,10 @@
 //! The Claim window and the First-Owner claim (ADR-0039).
 //!
 //! An unclaimed Controller accepts its first Owner only while its Claim
-//! window is open. The window opens on first boot with no Members, again on
-//! boot after an OS-level reset has removed every Member, and from the host
-//! with `nemu-core claim open`. It closes at the first claim, or
+//! window is open. The window opens at the Controller's first registration
+//! with Convex when the Home has no Members, on boot after an OS-level reset
+//! has removed every Member, and from the host with `nemu-core claim open`.
+//! It never opens before the first registration (ADR-0041). It closes at the first claim, or
 //! [`CLAIM_WINDOW`] after it opened. The state is one `claim_window` row.
 //!
 //! Only the host sees who claimed the Home ([`ClaimStatus`]). Unauthenticated
@@ -18,6 +19,7 @@ use crate::account_proof::AccountIdentity;
 use crate::audit::{self, AuditKind, AuditWrite};
 use crate::db::models::{Member, NewMember};
 use crate::db::schema::{claim_window, members};
+use crate::identity::{REGISTERED_CONTROLLER_ID_SETTING, get_string, set_string};
 use crate::pairing::members::normalize_email;
 use crate::state::DbPool;
 
@@ -185,16 +187,50 @@ pub async fn is_claimable(pool: &DbPool, now: DateTime<Utc>) -> Result<bool, Str
     Ok(matches!(status(pool, now).await?, ClaimStatus::Open { .. }))
 }
 
-/// At boot: opens the window when the Home has no Members and its window was
-/// never opened (first boot), or was claimed by Members an OS-level reset has
-/// since removed. Returns the expiry when it opened one.
-pub async fn open_on_boot(
+fn registered_on(conn: &mut Conn, controller_id: &str) -> Result<bool, anyhow::Error> {
+    Ok(get_string(conn, REGISTERED_CONTROLLER_ID_SETTING)
+        .map_err(anyhow::Error::msg)?
+        .as_deref()
+        == Some(controller_id))
+}
+
+/// After Convex accepted a registration: the first one for this Controller
+/// ID records that it is registered and opens the window of a Home with no
+/// Members, so its 30 minutes start now. Returns the expiry when it opened
+/// one.
+pub async fn record_registration(
     pool: &DbPool,
+    controller_id: &str,
     now: DateTime<Utc>,
 ) -> Result<Option<DateTime<Utc>>, String> {
+    let controller_id = controller_id.to_string();
+    interact(pool, move |conn| {
+        locked_window(conn)?;
+        if registered_on(conn, &controller_id)? {
+            return Ok(None);
+        }
+        set_string(conn, REGISTERED_CONTROLLER_ID_SETTING, &controller_id)
+            .map_err(anyhow::Error::msg)?;
+        if member_count(conn)? > 0 {
+            return Ok(None);
+        }
+        Ok(Some(open_on(conn, now)?))
+    })
+    .await
+}
+
+/// At boot, once registered: reopens the window when the Home has no
+/// Members and its window was claimed by Members an OS-level reset has since
+/// removed, or was never opened. Returns the expiry when it opened one.
+pub async fn open_on_boot(
+    pool: &DbPool,
+    controller_id: &str,
+    now: DateTime<Utc>,
+) -> Result<Option<DateTime<Utc>>, String> {
+    let controller_id = controller_id.to_string();
     interact(pool, move |conn| {
         let row = locked_window(conn)?;
-        if member_count(conn)? > 0 {
+        if !registered_on(conn, &controller_id)? || member_count(conn)? > 0 {
             return Ok(None);
         }
         let first_boot_or_reset = row.is_none_or(|row| row.claimed_at.is_some());

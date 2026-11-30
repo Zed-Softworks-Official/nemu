@@ -79,7 +79,7 @@ pub struct CsrClock {
     last_sent: Option<Instant>,
 }
 
-pub fn spawn_tls_sync(state: RelayState, tls: SharedTls, operator_files: bool) {
+pub fn spawn_tls_sync(state: RelayState, tls: SharedTls, operator_files: bool, lan_zone: &str) {
     if operator_files {
         info!("NEMU_TLS_CERT_PATH set; skipping cloud TLS sync");
         return;
@@ -92,11 +92,15 @@ pub fn spawn_tls_sync(state: RelayState, tls: SharedTls, operator_files: bool) {
         site_url: link.site_url.trim_end_matches('/').to_string(),
         convex: link.sessions,
     };
+    let own_hostname =
+        nemu_home::identity::lan_hostname_for(&state.home.identity.controller_id, lan_zone);
     tokio::spawn(async move {
         info!("LAN TLS sync started");
         let mut clock = CsrClock::default();
         loop {
-            if let Err(error) = sync_once(&state.home.db, &transport, &tls, &mut clock).await {
+            if let Err(error) =
+                sync_once(&state.home.db, &transport, &own_hostname, &tls, &mut clock).await
+            {
                 warn!(%error, "LAN TLS sync failed");
             }
             tokio::time::sleep(POLL_INTERVAL).await;
@@ -280,12 +284,13 @@ fn install(tls: &SharedTls, config: rustls::ServerConfig) {
     }
 }
 
-/// One round: install a certificate Convex ordered for Core's waiting key,
+/// One round, for `own_hostname` only: install a certificate Convex ordered for Core's waiting key,
 /// or, when the installed one is missing, not Core's own or due for
 /// renewal, make a key and send its CSR.
 pub async fn sync_once(
     pool: &DbPool,
     transport: &impl TlsTransport,
+    own_hostname: &str,
     tls: &SharedTls,
     clock: &mut CsrClock,
 ) -> Result<SyncOutcome, String> {
@@ -296,6 +301,12 @@ pub async fn sync_once(
     let Some(status) = transport.status(fingerprint.as_deref()).await? else {
         return Ok(SyncOutcome::NoHostname);
     };
+    if status.hostname != own_hostname {
+        return Err(format!(
+            "refused LAN hostname {} from Convex: this Controller's is {own_hostname}",
+            status.hostname
+        ));
+    }
     let pending = pending_key(pool).await?;
 
     if let (Some(cert), Some((key, hostname))) = (&status.cert_pem, &pending)
@@ -494,7 +505,9 @@ mod tests {
         let mut clock = CsrClock::default();
 
         assert_eq!(
-            sync_once(&pool, &convex, &tls, &mut clock).await.unwrap(),
+            sync_once(&pool, &convex, HOSTNAME, &tls, &mut clock)
+                .await
+                .unwrap(),
             SyncOutcome::CsrSent
         );
         let (key, hostname) = pending_key(&pool).await.unwrap().unwrap();
@@ -503,7 +516,9 @@ mod tests {
 
         // Until Convex answers, the same key waits and the CSR is not resent.
         assert_eq!(
-            sync_once(&pool, &convex, &tls, &mut clock).await.unwrap(),
+            sync_once(&pool, &convex, HOSTNAME, &tls, &mut clock)
+                .await
+                .unwrap(),
             SyncOutcome::Waiting
         );
         assert_eq!(pending_key(&pool).await.unwrap().unwrap().0, key);
@@ -512,7 +527,9 @@ mod tests {
         let cert = issue_for(&key);
         convex.serve(cert.clone(), 90);
         assert_eq!(
-            sync_once(&pool, &convex, &tls, &mut clock).await.unwrap(),
+            sync_once(&pool, &convex, HOSTNAME, &tls, &mut clock)
+                .await
+                .unwrap(),
             SyncOutcome::Installed
         );
         assert_eq!(
@@ -523,7 +540,9 @@ mod tests {
         assert!(tls.read().unwrap().is_some());
 
         assert_eq!(
-            sync_once(&pool, &convex, &tls, &mut clock).await.unwrap(),
+            sync_once(&pool, &convex, HOSTNAME, &tls, &mut clock)
+                .await
+                .unwrap(),
             SyncOutcome::Current
         );
         assert_eq!(convex.csrs().len(), 1);
@@ -541,13 +560,13 @@ mod tests {
         let pool = fresh_pool().await;
         let convex = FakeConvex::new();
         let tls = shared();
-        sync_once(&pool, &convex, &tls, &mut CsrClock::default())
+        sync_once(&pool, &convex, HOSTNAME, &tls, &mut CsrClock::default())
             .await
             .unwrap();
 
         // A restarted Core has forgotten when it sent the CSR.
         assert_eq!(
-            sync_once(&pool, &convex, &tls, &mut CsrClock::default())
+            sync_once(&pool, &convex, HOSTNAME, &tls, &mut CsrClock::default())
                 .await
                 .unwrap(),
             SyncOutcome::Waiting
@@ -563,11 +582,34 @@ mod tests {
             .unwrap()
             .pending_csr_pem = None;
         assert_eq!(
-            sync_once(&pool, &convex, &tls, &mut CsrClock::default())
+            sync_once(&pool, &convex, HOSTNAME, &tls, &mut CsrClock::default())
                 .await
                 .unwrap(),
             SyncOutcome::CsrSent
         );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn a_hostname_that_is_not_this_controllers_is_refused_and_no_csr_is_sent() {
+        let _home = nemu_db::HOME_TABLES.lock().await;
+        let pool = fresh_pool().await;
+        let convex = FakeConvex::new();
+        let tls = shared();
+        let mut clock = CsrClock::default();
+
+        let refused = sync_once(
+            &pool,
+            &convex,
+            "nemu-0123456789abcdef0123456789abcdef.lan.nemu.sh",
+            &tls,
+            &mut clock,
+        )
+        .await;
+
+        assert!(refused.is_err());
+        assert!(convex.csrs().is_empty());
+        assert_eq!(pending_key(&pool).await.unwrap(), None);
     }
 
     #[tokio::test]
@@ -578,13 +620,17 @@ mod tests {
         let convex = FakeConvex::new();
         let tls = shared();
         let mut clock = CsrClock::default();
-        sync_once(&pool, &convex, &tls, &mut clock).await.unwrap();
+        sync_once(&pool, &convex, HOSTNAME, &tls, &mut clock)
+            .await
+            .unwrap();
 
         // A certificate whose key someone else holds, Convex included.
         convex.serve(issue_for(&new_key_pem().unwrap()), 90);
 
         assert_eq!(
-            sync_once(&pool, &convex, &tls, &mut clock).await.unwrap(),
+            sync_once(&pool, &convex, HOSTNAME, &tls, &mut clock)
+                .await
+                .unwrap(),
             SyncOutcome::Waiting
         );
         assert_eq!(tls::load_issued_pems(&pool).await.unwrap(), None);
@@ -599,13 +645,19 @@ mod tests {
         let convex = FakeConvex::new();
         let tls = shared();
         let mut clock = CsrClock::default();
-        sync_once(&pool, &convex, &tls, &mut clock).await.unwrap();
+        sync_once(&pool, &convex, HOSTNAME, &tls, &mut clock)
+            .await
+            .unwrap();
         let (first_key, _) = pending_key(&pool).await.unwrap().unwrap();
         convex.serve(issue_for(&first_key), 29);
-        sync_once(&pool, &convex, &tls, &mut clock).await.unwrap();
+        sync_once(&pool, &convex, HOSTNAME, &tls, &mut clock)
+            .await
+            .unwrap();
 
         assert_eq!(
-            sync_once(&pool, &convex, &tls, &mut clock).await.unwrap(),
+            sync_once(&pool, &convex, HOSTNAME, &tls, &mut clock)
+                .await
+                .unwrap(),
             SyncOutcome::CsrSent
         );
         let (renewal_key, _) = pending_key(&pool).await.unwrap().unwrap();
@@ -638,7 +690,9 @@ mod tests {
 
         // Convex no longer serves the certificate whose key it made.
         assert_eq!(
-            sync_once(&pool, &convex, &tls, &mut clock).await.unwrap(),
+            sync_once(&pool, &convex, HOSTNAME, &tls, &mut clock)
+                .await
+                .unwrap(),
             SyncOutcome::CsrSent
         );
         let (key, _) = pending_key(&pool).await.unwrap().unwrap();
