@@ -15,5 +15,6 @@ Read **Target Architecture** and **Beta Roadmap** there (the repo skill `.agents
 | [deployment/install.md](deployment/install.md) | Ubuntu Server installer (`get.nemu.sh`) |
 | [deployment/subdomain-cutover.md](deployment/subdomain-cutover.md) | `nemu.sh` / `app.nemu.sh` / `get.nemu.sh` |
 | [deployment/github-release-protections.md](deployment/github-release-protections.md) | GHCR tag and environment protections |
+| [security/crypto-review-packet.md](security/crypto-review-packet.md) | Scope, threat model, code map and evidence for the external crypto review (NEM-124) |
 
 These files are the canonical copies. The Superhuman Docs table may hold older copies.
