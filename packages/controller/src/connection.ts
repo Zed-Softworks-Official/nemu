@@ -172,6 +172,7 @@ export class ControllerConnection {
     private readonly pairingLossListeners = new Set<PairingLossListener>()
     /** Clearing refused keys, which `connect` waits for. */
     private clearingKeys: Promise<void> | null = null
+    private readonly lanBackoff = new LanBackoff()
 
     constructor(options: ControllerConnectionOptions) {
         this.options = options
@@ -299,6 +300,7 @@ export class ControllerConnection {
             this.reprobeTimer = null
         }
         this.releaseUpdates.stop()
+        this.lanBackoff.reset()
         this.teardownTransport()
         this.setStatus(statusFromMode('offline'))
     }
@@ -787,6 +789,12 @@ export class ControllerConnection {
     }
 
     private async tryLan(run: number, probe: ProbeResult): Promise<boolean> {
+        const ok = await this.attachLan(run, probe)
+        if (run === this.run) this.lanBackoff.record(ok)
+        return ok
+    }
+
+    private async attachLan(run: number, probe: ProbeResult): Promise<boolean> {
         // Without keys we can still probe health, but authenticated APIs
         // fail. Prefer LAN when reachable; the keys are checked on the first
         // real call.
@@ -842,6 +850,23 @@ export class ControllerConnection {
                 return false
             }
 
+            // With keys, check Devices before LAN replaces the current
+            // transport. On localhost those keys are often the prod house's —
+            // keep LAN so setup can re-pair instead of jumping to nemu.local
+            // over relay.
+            if (record !== null && !isLoopbackControllerUrl(probe.baseUrl)) {
+                try {
+                    await lan.getDevices()
+                } catch {
+                    lan.disconnect()
+                    return false
+                }
+                if (run !== this.run) {
+                    lan.disconnect()
+                    return false
+                }
+            }
+
             this.attachTransport(lan)
             this.rememberLanAddress(controllerId, probe.baseUrl)
             this.setStatus({
@@ -849,19 +874,6 @@ export class ControllerConnection {
                 baseUrl: probe.baseUrl,
                 controllerId: controllerId ?? null,
             })
-
-            // With keys, soft-check devices; failure drops to relay. On
-            // localhost those keys are often the prod house's — keep LAN so
-            // setup can re-pair instead of jumping to nemu.local over relay.
-            if (record !== null && !isLoopbackControllerUrl(probe.baseUrl)) {
-                try {
-                    await lan.getDevices()
-                } catch {
-                    if (run === this.run) this.teardownTransport()
-                    return false
-                }
-            }
-
             return true
         } catch {
             return false
@@ -915,7 +927,8 @@ export class ControllerConnection {
         }
     }
 
-    private async fallbackToRelayOrOffline(run = this.run): Promise<void> {
+    private async fallbackToRelayOrOffline(): Promise<void> {
+        const run = this.run
         this.teardownTransport()
         const ok = await this.tryRelay(run)
         if (!ok && run === this.run) {
@@ -1036,21 +1049,42 @@ export class ControllerConnection {
         const run = this.run
         // A client that must pair again stays offline, even on the LAN.
         if (!(await this.recoveredFromPairingLoss())) return
-        const probe = await this.discover()
+        const probe = this.lanBackoff.due() ? await this.discover() : null
         if (run !== this.run) return
-        if (!probe) {
-            // LAN is the only path this loop upgrades to, but an offline
-            // client must also notice when Relay comes back.
-            if (this.status.mode === 'offline') await this.tryRelay(run)
+        const ok = probe !== null && (await this.tryLan(run, probe))
+        // LAN is the only path this loop upgrades to, but an offline client
+        // must also notice when Relay comes back.
+        if (!ok && run === this.run && this.status.mode === 'offline') {
+            await this.tryRelay(run)
+        }
+    }
+}
+
+/**
+ * Spaces out re-probe LAN attempts after LAN refuses this client: after the
+ * nth refusal in a row, skip the next 2^n - 1 ticks, at most 31.
+ */
+class LanBackoff {
+    private refusals = 0
+    private skip = 0
+
+    due(): boolean {
+        if (this.skip === 0) return true
+        this.skip--
+        return false
+    }
+
+    record(attached: boolean): void {
+        if (attached) {
+            this.reset()
             return
         }
-        const previous = this.transport
-        const ok = await this.tryLan(run, probe)
-        if (run !== this.run) return
-        if (ok && previous && previous !== this.transport) {
-            previous.disconnect()
-        }
-        // A failed LAN check has already dropped the previous transport.
-        if (!ok && !this.transport) await this.fallbackToRelayOrOffline(run)
+        this.refusals++
+        this.skip = Math.min(2 ** this.refusals - 1, 31)
+    }
+
+    reset(): void {
+        this.refusals = 0
+        this.skip = 0
     }
 }
