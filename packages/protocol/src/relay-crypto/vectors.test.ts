@@ -17,6 +17,7 @@ import {
     verifyControllerRegistration,
     verifyControllerSession,
 } from './controller-auth.ts'
+import { deriveControllerId, isControllerId } from './controller-id.ts'
 import {
     CpaceError,
     CpaceInitiator,
@@ -155,6 +156,22 @@ function errorCode(fn: () => unknown): string {
 describe('wire vector fixture', () => {
     it('is exactly what the TypeScript builder produces', () => {
         assert.deepEqual(built, fixture)
+    })
+})
+
+describe('Controller ID (ADR-0041)', () => {
+    const v = fixture.controllerId
+
+    it('is the first 16 bytes of the hashed identity key, after nemu_', () => {
+        assert.equal(v.controllerId, 'nemu_25d5ba67a8c15121c405e90e7fdffe80')
+        assert.equal(deriveControllerId(h(v.signingPublic)), v.controllerId)
+    })
+
+    it('accepts only the derived format', () => {
+        assert.equal(isControllerId(v.controllerId), true)
+        assert.equal(isControllerId('nemu_0123456789abcdef'), false)
+        assert.equal(isControllerId(v.controllerId.toUpperCase()), false)
+        assert.equal(isControllerId(`${v.controllerId}0`), false)
     })
 })
 

@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tracing::{info, warn};
 
-use crate::crypto::generate_controller_id;
+use crate::crypto::derive_controller_id;
 use crate::crypto::{ControllerEncryptionKey, ControllerKeypair};
 use crate::db::models::{NewSetting, Setting};
 use crate::db::schema::settings;
@@ -50,15 +50,6 @@ fn load_or_create_identity_sync(
     conn: &mut PgConnection,
     default_name: &str,
 ) -> Result<ControllerIdentity, String> {
-    let controller_id = match get_string(conn, KEY_CONTROLLER_ID)? {
-        Some(id) => id,
-        None => {
-            let id = generate_controller_id();
-            set_string(conn, KEY_CONTROLLER_ID, &id)?;
-            id
-        }
-    };
-
     let name = match get_string(conn, KEY_CONTROLLER_NAME)? {
         Some(name) => name,
         None => {
@@ -73,10 +64,25 @@ fn load_or_create_identity_sync(
             let keypair = ControllerKeypair::generate();
             set_string(conn, KEY_PRIVATE_KEY, &keypair.private_key_b64)?;
             set_string(conn, KEY_PUBLIC_KEY, &keypair.public_key_b64)?;
-            info!(controller_id = %controller_id, "generated new controller keypair");
+            info!("generated new controller keypair");
             keypair
         }
     };
+
+    let controller_id = derive_controller_id(&keypair.signing_key.verifying_key().to_bytes());
+    match get_string(conn, KEY_CONTROLLER_ID)? {
+        Some(stored) if stored == controller_id => {}
+        stored => {
+            set_string(conn, KEY_CONTROLLER_ID, &controller_id)?;
+            if let Some(previous) = stored {
+                info!(
+                    previous = %previous,
+                    controller_id = %controller_id,
+                    "replaced the Controller ID with the one derived from the identity key"
+                );
+            }
+        }
+    }
 
     let encryption_key = match get_string(conn, KEY_ENCRYPTION_PRIVATE_KEY)? {
         Some(private_key_b64) => ControllerEncryptionKey::from_private_key_b64(&private_key_b64)?,
@@ -215,6 +221,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
     async fn the_controller_creates_and_keeps_its_encryption_key_beside_its_identity_key() {
+        let _home = crate::db::HOME_TABLES.lock().await;
         let pool = crate::db::test_pool();
         let first = load_or_create_identity(&pool, "Home").await.unwrap();
         let again = load_or_create_identity(&pool, "Home").await.unwrap();
@@ -236,6 +243,32 @@ mod tests {
         assert_ne!(
             first.encryption_key.public_key,
             first.keypair.signing_key.verifying_key().to_bytes()
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn an_old_random_controller_id_is_replaced_by_the_one_derived_from_the_kept_key() {
+        let _home = crate::db::HOME_TABLES.lock().await;
+        let pool = crate::db::test_pool();
+        let before = load_or_create_identity(&pool, "Home").await.unwrap();
+        let old_random_id = "nemu_0123456789abcdef";
+        write_setting(&pool, KEY_CONTROLLER_ID, old_random_id)
+            .await
+            .unwrap();
+
+        let after = load_or_create_identity(&pool, "Home").await.unwrap();
+
+        assert_eq!(after.keypair.public_key_b64, before.keypair.public_key_b64);
+        assert_eq!(
+            after.controller_id,
+            crate::crypto::derive_controller_id(
+                &after.keypair.signing_key.verifying_key().to_bytes()
+            )
+        );
+        assert_eq!(
+            read_setting(&pool, KEY_CONTROLLER_ID).await.unwrap(),
+            Some(after.controller_id)
         );
     }
 }
