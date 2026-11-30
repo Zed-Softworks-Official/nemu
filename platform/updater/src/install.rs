@@ -17,6 +17,10 @@ pub(crate) const HOURLY_CHECK_DEFAULT_SECS: u64 = 60 * 60;
 const HEALTH_GATE_SECS: u64 = 60;
 const HEALTH_GATE_LIMIT_SECS: u64 = 600;
 const GIB: u64 = 1024 * 1024 * 1024;
+/// Room kept free beyond the rollback snapshot for image pulls and the running
+/// Home. The History free-space floor exists to keep space for updates, so the
+/// snapshot may use it; it is not subtracted again here.
+const UPDATE_HEADROOM_BYTES: u64 = GIB;
 
 pub(crate) const STACK_FILES: [&str; 2] = ["docker-compose.yml", "mosquitto/mosquitto.conf"];
 pub(crate) const MATTER_TRUST_ROOT_SCRIPT: &str = "fetch-matter-roots.sh";
@@ -134,7 +138,7 @@ pub enum InstallError {
     Rejected,
     #[error("a migration names a setting the Release cannot change")]
     MigrationRefused,
-    #[error("free space after the History floor is below the snapshot size")]
+    #[error("free space is below the rollback snapshot size plus update headroom")]
     InsufficientSpace,
     #[error("the home is already in maintenance")]
     InMaintenance,
@@ -179,10 +183,7 @@ pub fn install(
     let next_pin = decode_next_pin(&manifest)?;
     let space = env.space.report().map_err(InstallError::Unavailable)?;
     let snapshot_bytes = snapshot_size(controller_dir);
-    let room = space
-        .free_bytes
-        .saturating_sub(history_floor(space.filesystem_total_bytes));
-    if room < snapshot_bytes {
+    if space.free_bytes < snapshot_bytes.saturating_add(UPDATE_HEADROOM_BYTES) {
         return Err(InstallError::InsufficientSpace);
     }
 
@@ -273,6 +274,12 @@ pub fn hourly_check(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<bool,
         Err(InstallError::NotEligible) => {
             mark_hourly_check(controller_dir, now)?;
             Ok(false)
+        }
+        Err(InstallError::InsufficientSpace) => {
+            // Space rarely frees itself within a minute; wait for the next
+            // interval instead of re-downloading the manifest every tick.
+            mark_hourly_check(controller_dir, now)?;
+            Err(InstallError::InsufficientSpace)
         }
         Err(InstallError::HealthGate) => {
             if !maintenance_mode(controller_dir) {
@@ -711,13 +718,6 @@ pub(crate) fn set_maintenance(controller_dir: &Path, held: bool) -> Result<(), I
     } else {
         Ok(())
     }
-}
-
-/// History floor from `free_space_floor` with no updater requirement yet.
-/// The snapshot has to fit in the free space that remains after this floor.
-fn history_floor(filesystem_total_bytes: u64) -> u64 {
-    let fifteen_percent = filesystem_total_bytes.saturating_mul(15) / 100;
-    fifteen_percent.max(8 * GIB)
 }
 
 #[cfg(test)]
@@ -1402,12 +1402,71 @@ devices:
         );
     }
 
+    fn seed_postgres(home: &Path, bytes: u64) {
+        let postgres = home.join("volumes/postgres");
+        fs::create_dir_all(&postgres).unwrap();
+        fs::File::create(postgres.join("base"))
+            .unwrap()
+            .set_len(bytes)
+            .unwrap();
+    }
+
     #[test]
-    fn a_release_is_refused_when_free_space_after_the_history_floor_is_too_small() {
+    fn a_small_controller_updates_when_the_snapshot_fits_in_its_free_space() {
+        // A 16 GB SD card: the History floor (8 GiB) is larger than the free
+        // space, but the floor is the room kept back for updates, so the
+        // snapshot may use it.
         let home = TempHome::new();
         seed_home(home.path());
+        seed_postgres(home.path(), 3 * GIB);
         let world = World::new(home.path());
-        world.free.store(15 * GIB, Ordering::SeqCst);
+        world.total.store(15_068_135_424, Ordering::SeqCst);
+        world.free.store(5 * GIB, Ordering::SeqCst);
+        *world.services.lock().unwrap() = running_like_release(3);
+        let host = host_for(signed_with(
+            &release_manifest(pinned_services(9), false),
+            &release_signing_key(),
+        ));
+
+        run_install(home.path(), &world, &host).expect("snapshot fits");
+        assert_eq!(
+            read_stored(home.path()).platform_version.as_deref(),
+            Some("0.4.10")
+        );
+    }
+
+    #[test]
+    fn an_hourly_check_refused_for_space_waits_for_the_next_interval() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        seed_postgres(home.path(), 3 * GIB);
+        let world = World::new(home.path());
+        world.free.store(GIB, Ordering::SeqCst);
+        world.now.store(7200, Ordering::SeqCst);
+        *world.services.lock().unwrap() = running_like_release(3);
+        let host = host_for(signed_with(
+            &release_manifest(pinned_services(9), false),
+            &release_signing_key(),
+        ));
+
+        assert_eq!(
+            run_hourly(home.path(), &world, &host),
+            Err(InstallError::InsufficientSpace)
+        );
+        assert_eq!(read_stored(home.path()).last_hourly_check, Some(7200));
+        assert_eq!(
+            read_stored(home.path()).platform_version.as_deref(),
+            Some("0.4.9")
+        );
+    }
+
+    #[test]
+    fn a_release_is_refused_when_the_snapshot_does_not_fit_in_free_space() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        seed_postgres(home.path(), 3 * GIB);
+        let world = World::new(home.path());
+        world.free.store(3 * GIB, Ordering::SeqCst);
         *world.services.lock().unwrap() = running_like_release(3);
         let host = host_for(signed_with(
             &release_manifest(pinned_services(9), false),
