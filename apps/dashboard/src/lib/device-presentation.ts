@@ -148,7 +148,7 @@ export function colorTempLabel(mireds: number): string {
     return `${kelvin}K`
 }
 
-const categoryByType: Partial<Record<DeviceType, DeviceCategory>> = {
+const categoryByType: Record<DeviceType, DeviceCategory | 'by name'> = {
     light: 'light',
     strip: 'outlet',
     switch: 'outlet',
@@ -156,10 +156,15 @@ const categoryByType: Partial<Record<DeviceType, DeviceCategory>> = {
     contact: 'sensor',
     occupancy: 'sensor',
     sensor: 'sensor',
+    lock: 'by name',
+    cover: 'by name',
+    fan: 'by name',
+    other: 'by name',
 }
 
 function getDeviceCategory(device: Device): DeviceCategory {
-    return categoryByType[device.type] ?? guessDeviceCategory(device)
+    const category = categoryByType[device.type]
+    return category === 'by name' ? guessDeviceCategory(device) : category
 }
 
 function guessDeviceCategory(device: Device): DeviceCategory {
