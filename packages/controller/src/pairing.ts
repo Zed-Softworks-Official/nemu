@@ -32,8 +32,8 @@ export type PairWithRecoveryKeyInput = {
     recoveryKey: string
     clientLabel: string
     /**
-     * The Clerk session token (template `convex`). The Controller takes the
-     * Account from it, never from the client.
+     * A Clerk token from the `nemu-pairing` template. The Controller takes
+     * the Account from it, never from the client.
      */
     sessionToken: string
     /** Refuse to pair when the Controller is not this Home. */

@@ -331,9 +331,9 @@ export default function SetupPage() {
                 lanCandidates: next.lanCandidates,
                 keyStore: dashboardKeyStore,
                 identify: (url) => identifyController(url),
-                // Local pairing (ADR-0039): the Controller proves itself
-                // against its Convex registration, this browser proves its
-                // Account with its Clerk session token. The Controller
+                // Local pairing (ADR-0039): the Controller proves itself with
+                // the key its Controller ID derives from, this browser proves
+                // its Account with a `nemu-pairing` Clerk token. The Controller
                 // decides whether this claims a new Controller, accepts an
                 // Invitation or waits for a Member's approval.
                 pairOnLan: async (url, staging, progress) => {
@@ -342,12 +342,7 @@ export default function SetupPage() {
                         ...progress,
                         controllerId: next.controllerId,
                         clientLabel,
-                        lookupController: (controllerId) =>
-                            convex.query(api.controllers.getByControllerId, {
-                                controllerId,
-                            }),
-                        sessionToken: () =>
-                            getTokenRef.current({ template: 'convex' }),
+                        getToken: (options) => getTokenRef.current(options),
                         keyStore: staging,
                     })
                 },
@@ -365,7 +360,7 @@ export default function SetupPage() {
             })
             void run.start()
         },
-        [convex, finish, label]
+        [finish, label]
     )
 
     const handleDiscover = useCallback(async () => {

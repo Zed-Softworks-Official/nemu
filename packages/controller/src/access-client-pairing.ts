@@ -3,7 +3,7 @@ import {
     APPROVAL_EXPIRED_ERROR_CODE,
     ApiError,
     CLAIM_WINDOW_CLOSED_ERROR_CODE,
-    CONTROLLER_KEY_MISMATCH_ERROR_CODE,
+    CONTROLLER_ID_MISMATCH_ERROR_CODE,
     CONTROLLER_UNREGISTERED_ERROR_CODE,
     type IdentifyResponse,
     NOT_A_MEMBER_ERROR_CODE,
@@ -16,7 +16,6 @@ import {
     stageAccessClientKeys,
 } from './access-client-keys.ts'
 import {
-    CLOUD_UNREACHABLE_ERROR_CODE,
     type LocalPairingProgress,
     SIGNED_OUT_ERROR_CODE,
 } from './local-pairing.ts'
@@ -34,10 +33,10 @@ export type PairingHome = {
 export type PairingMethod = 'lan'
 
 export type PairingFailureReason =
-    /** Convex has no registration for the Controller: finish install first. */
+    /** The Controller has not registered yet: finish install first. */
     | 'controller_unregistered'
-    /** The Controller's key is not the one Convex holds: an impostor. */
-    | 'controller_key_mismatch'
+    /** The Controller's key does not derive its Controller ID: an impostor. */
+    | 'controller_id_mismatch'
     /** The Home has no Members and its Claim window has closed. */
     | 'claim_window_closed'
     /** No Membership, Invitation or claim for this Account. */
@@ -61,7 +60,7 @@ export type PairingFailureReason =
 export type AccessClientPairingState =
     | { phase: 'idle' }
     | { phase: 'discovering' }
-    /** Checking the Controller's signed start against Convex. */
+    /** Checking the Controller's signed start against its Controller ID. */
     | { phase: 'verifyingController'; baseUrl: string; controllerName: string }
     | { phase: 'pairing'; method: PairingMethod }
     /** Waiting for another Access Client of this Membership, or an Owner. */
@@ -107,7 +106,7 @@ export type AccessClientPairing = {
 const MESSAGES: Record<PairingFailureReason, string> = {
     controller_unregistered:
         'This Controller has not finished installing. Finish install first, then try again.',
-    controller_key_mismatch:
+    controller_id_mismatch:
         'This isn’t your Home’s Controller. Something on this network is pretending to be it, so nothing was sent.',
     claim_window_closed:
         'The Claim window for this Controller has closed. Run `nemu-core claim open` on the Controller’s host, then try again.',
@@ -132,7 +131,7 @@ const MESSAGES: Record<PairingFailureReason, string> = {
 /** Error codes that map one to one onto a failure reason. */
 const REASONS: Partial<Record<string, PairingFailureReason>> = {
     [CONTROLLER_UNREGISTERED_ERROR_CODE]: 'controller_unregistered',
-    [CONTROLLER_KEY_MISMATCH_ERROR_CODE]: 'controller_key_mismatch',
+    [CONTROLLER_ID_MISMATCH_ERROR_CODE]: 'controller_id_mismatch',
     [CLAIM_WINDOW_CLOSED_ERROR_CODE]: 'claim_window_closed',
     [NOT_A_MEMBER_ERROR_CODE]: 'not_a_member',
     [APPROVAL_DENIED_ERROR_CODE]: 'approval_denied',
@@ -186,10 +185,7 @@ function lanFailure(err: unknown): AccessClientPairingState {
                 'Lost the connection to the Controller while pairing. Stay on the Home network and try again.'
             )
         }
-        if (
-            err.code === SIGNED_OUT_ERROR_CODE ||
-            err.code === CLOUD_UNREACHABLE_ERROR_CODE
-        ) {
+        if (err.code === SIGNED_OUT_ERROR_CODE) {
             return failure('unknown', err.message)
         }
     }

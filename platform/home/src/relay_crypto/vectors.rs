@@ -773,9 +773,27 @@ fn local_pairing_starts_and_requests_seal_open_and_reject() {
         signed
     );
 
+    assert_eq!(
+        crate::crypto::derive_controller_id(&signing_key),
+        start.controller_id
+    );
+
     // The Access Client checks starts; Core only needs its signatures to
-    // fail where the vectors say a signature is at fault.
+    // fail, and its ID derivation to disagree, where the vectors say so.
+    let mut id_mismatches = 0;
     for r in array(&v["rejections"]["starts"]) {
+        if s(&r["expectedError"]) == "controller_id_mismatch" {
+            let signed: SignedPairingStart = serde_json::from_value(r["signed"].clone()).unwrap();
+            let signing = super::wire::b64url_decode_32(&signed.signing_key).unwrap();
+            assert_ne!(
+                crate::crypto::derive_controller_id(&signing),
+                s(&r["controllerId"]),
+                "{}",
+                s(&r["name"])
+            );
+            id_mismatches += 1;
+            continue;
+        }
         if s(&r["expectedError"]) != "bad_signature" {
             continue;
         }
@@ -801,6 +819,7 @@ fn local_pairing_starts_and_requests_seal_open_and_reject() {
             s(&r["name"])
         );
     }
+    assert_eq!(id_mismatches, 1);
 
     for q in array(&v["requests"]) {
         let request = PairRequest {

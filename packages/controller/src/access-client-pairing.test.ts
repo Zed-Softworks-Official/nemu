@@ -1,11 +1,13 @@
-// The Access Client pairing state machine with discovery, Convex and the
-// Controller faked: LAN Controllers over real HTTP, Convex as a map of
-// registered identity keys.
+// The Access Client pairing state machine with discovery and the Controller
+// faked: LAN Controllers over real HTTP. Pairing asks Convex nothing.
 
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 import { ApiError } from '@nemu/protocol'
-import { ed25519PublicKey } from '@nemu/protocol/relay-crypto'
+import {
+    deriveControllerId,
+    ed25519PublicKey,
+} from '@nemu/protocol/relay-crypto'
 import { createMemoryAccessClientKeyStore } from './access-client-keys.ts'
 import {
     type AccessClientPairingOptions,
@@ -17,7 +19,7 @@ import {
     FakeLanController,
     type FakeLanControllerOptions,
 } from './fake-lan-controller.ts'
-import { pairLocally, type RegisteredController } from './local-pairing.ts'
+import { pairLocally } from './local-pairing.ts'
 
 const started: FakeLanController[] = []
 
@@ -31,32 +33,15 @@ async function lanController(options: FakeLanControllerOptions = {}) {
     return lan
 }
 
-/** Convex's public registry: the identity key per Controller, std base64. */
-function fakeConvex(...controllers: FakeLanController[]) {
-    const registry = new Map<string, RegisteredController>(
-        controllers.map((lan) => [
-            lan.controllerId,
-            { publicKey: Buffer.from(lan.signingKey).toString('base64') },
-        ])
-    )
-    return {
-        registry,
-        lookup: async (controllerId: string) =>
-            registry.get(controllerId) ?? null,
-    }
-}
-
 function setup(
     home: FakeLanController,
     options: {
         candidates?: string[]
-        convex?: ReturnType<typeof fakeConvex>
         overrides?: Partial<AccessClientPairingOptions>
         onAwaitingApproval?: (approvalId: string) => void
     } = {}
 ) {
     const keyStore = createMemoryAccessClientKeyStore()
-    const convex = options.convex ?? fakeConvex(home)
     const pairing = createAccessClientPairing({
         home: { controllerId: home.controllerId, name: 'Beach House' },
         lanCandidates: options.candidates ?? [home.baseUrl],
@@ -67,8 +52,7 @@ function setup(
                 ...progress,
                 controllerId: home.controllerId,
                 clientLabel: 'Kitchen phone',
-                lookupController: convex.lookup,
-                sessionToken: async () => 'user_kitchen',
+                getToken: async () => 'user_kitchen',
                 keyStore: staging,
                 pollIntervalMs: 1,
             })
@@ -94,7 +78,7 @@ function failedReason(state: AccessClientPairingState) {
 
 describe('Access Client pairing for the selected Home', () => {
     it('claims or accepts an Invitation on LAN without a code', async () => {
-        const home = await lanController({ controllerId: 'home-a' })
+        const home = await lanController()
         const { pairing, keyStore, states } = setup(home)
 
         await pairing.start()
@@ -106,7 +90,7 @@ describe('Access Client pairing for the selected Home', () => {
             'pairing',
             'paired',
         ])
-        const record = await keyStore.load('home-a')
+        const record = await keyStore.load(home.controllerId)
         assert.ok(record)
         assert.deepEqual(
             record.enrollment.controllerSigningKey,
@@ -114,20 +98,18 @@ describe('Access Client pairing for the selected Home', () => {
         )
     })
 
-    it('refuses a key mismatch before any secret is sent', async () => {
-        const home = await lanController({ controllerId: 'home-a' })
-        const convex = fakeConvex(home)
-        convex.registry.set('home-a', {
-            publicKey: Buffer.from(
+    it('refuses a Controller whose key does not derive its ID before any secret is sent', async () => {
+        const home = await lanController({
+            controllerId: deriveControllerId(
                 ed25519PublicKey(new Uint8Array(32).fill(8))
-            ).toString('base64'),
+            ),
         })
-        const { pairing, keyStore } = setup(home, { convex })
+        const { pairing, keyStore } = setup(home)
 
         await pairing.start()
 
         const state = pairing.getState()
-        assert.equal(failedReason(state), 'controller_key_mismatch')
+        assert.equal(failedReason(state), 'controller_id_mismatch')
         assert.match(
             state.phase === 'failed' ? state.message : '',
             /isn’t your Home’s Controller/
@@ -137,37 +119,20 @@ describe('Access Client pairing for the selected Home', () => {
             home.requests.some((r) => r.path.endsWith('/pair')),
             false
         )
-        assert.equal(await keyStore.load('home-a'), null)
-    })
-
-    it('refuses an unregistered Controller as controller_unregistered', async () => {
-        const home = await lanController({ controllerId: 'home-a' })
-        const { pairing, keyStore } = setup(home, { convex: fakeConvex() })
-
-        await pairing.start()
-
-        const state = pairing.getState()
-        assert.equal(failedReason(state), 'controller_unregistered')
-        assert.match(
-            state.phase === 'failed' ? state.message : '',
-            /finish install first/i
-        )
-        assert.deepEqual(home.sessionTokens, [])
-        assert.equal(await keyStore.load('home-a'), null)
+        assert.equal(await keyStore.load(home.controllerId), null)
     })
 
     it('picks this Home by controllerId among several answering Controllers', async () => {
-        const neighbour = await lanController({ controllerId: 'home-b' })
-        const home = await lanController({ controllerId: 'home-a' })
+        const neighbour = await lanController()
+        const home = await lanController()
         const { pairing, keyStore } = setup(home, {
             candidates: [neighbour.baseUrl, home.baseUrl],
-            convex: fakeConvex(neighbour, home),
         })
 
         await pairing.start()
 
         assert.equal(pairing.getState().phase, 'paired')
-        assert.ok(await keyStore.load('home-a'))
+        assert.ok(await keyStore.load(home.controllerId))
         // The neighbour answered first and was only asked who it is.
         assert.deepEqual(
             neighbour.requests.map((r) => r.path),
@@ -176,8 +141,8 @@ describe('Access Client pairing for the selected Home', () => {
     })
 
     it('reports a LAN with only another Home’s Controller as wrong_home', async () => {
-        const neighbour = await lanController({ controllerId: 'home-b' })
-        const home = await lanController({ controllerId: 'home-a' })
+        const neighbour = await lanController()
+        const home = await lanController()
         const { pairing } = setup(home, { candidates: [neighbour.baseUrl] })
 
         await pairing.start()
@@ -186,7 +151,7 @@ describe('Access Client pairing for the selected Home', () => {
     })
 
     it('asks a Member to pair at home when the Home is not on this network', async () => {
-        const home = await lanController({ controllerId: 'home-a' })
+        const home = await lanController()
         const { pairing, keyStore, states } = setup(home, {
             candidates: ['http://127.0.0.1:1'],
         })
@@ -198,12 +163,11 @@ describe('Access Client pairing for the selected Home', () => {
         const state = pairing.getState()
         assert.equal(failedReason(state), 'not_on_home_network')
         assert.match(state.phase === 'failed' ? state.message : '', /home/i)
-        assert.equal(await keyStore.load('home-a'), null)
+        assert.equal(await keyStore.load(home.controllerId), null)
     })
 
     it('waits for approval and pairs once approved', async () => {
         const home = await lanController({
-            controllerId: 'home-a',
             pairOutcome: 'awaitingApproval',
         })
         const { pairing, keyStore, states } = setup(home, {
@@ -221,7 +185,7 @@ describe('Access Client pairing for the selected Home', () => {
             'awaitingApproval',
             'paired',
         ])
-        assert.ok(await keyStore.load('home-a'))
+        assert.ok(await keyStore.load(home.controllerId))
     })
 
     for (const [decision, reason] of [
@@ -230,7 +194,6 @@ describe('Access Client pairing for the selected Home', () => {
     ] as const) {
         it(`reports an approval that is ${decision}`, async () => {
             const home = await lanController({
-                controllerId: 'home-a',
                 pairOutcome: 'awaitingApproval',
             })
             const { pairing, keyStore, states } = setup(home, {
@@ -241,7 +204,7 @@ describe('Access Client pairing for the selected Home', () => {
 
             assert.ok(phases(states).includes('awaitingApproval'))
             assert.equal(failedReason(pairing.getState()), reason)
-            assert.equal(await keyStore.load('home-a'), null)
+            assert.equal(await keyStore.load(home.controllerId), null)
         })
     }
 
@@ -252,7 +215,6 @@ describe('Access Client pairing for the selected Home', () => {
     ] as const) {
         it(`reports the Controller refusing with ${code}`, async () => {
             const home = await lanController({
-                controllerId: 'home-a',
                 pairOutcome: { refuse: code },
             })
             const { pairing, keyStore } = setup(home)
@@ -260,7 +222,7 @@ describe('Access Client pairing for the selected Home', () => {
             await pairing.start()
 
             assert.equal(failedReason(pairing.getState()), code)
-            assert.equal(await keyStore.load('home-a'), null)
+            assert.equal(await keyStore.load(home.controllerId), null)
         })
     }
 
@@ -272,7 +234,6 @@ describe('Access Client pairing for the selected Home', () => {
     ] as const) {
         it(`explains Core refusing the pair request with ${code}`, async () => {
             const home = await lanController({
-                controllerId: 'home-a',
                 pairOutcome: { refuse: code },
             })
             const { pairing, keyStore } = setup(home)
@@ -283,12 +244,12 @@ describe('Access Client pairing for the selected Home', () => {
             assert.equal(failedReason(state), 'unknown')
             assert.ok(state.phase === 'failed')
             assert.match(state.message, message)
-            assert.equal(await keyStore.load('home-a'), null)
+            assert.equal(await keyStore.load(home.controllerId), null)
         })
     }
 
     it('reports a Controller that refuses this Access Client', async () => {
-        const home = await lanController({ controllerId: 'home-a' })
+        const home = await lanController()
         const { pairing, keyStore } = setup(home, {
             overrides: {
                 pairOnLan: async () => {
@@ -304,12 +265,11 @@ describe('Access Client pairing for the selected Home', () => {
         await pairing.start()
 
         assert.equal(failedReason(pairing.getState()), 'revoked')
-        assert.equal(await keyStore.load('home-a'), null)
+        assert.equal(await keyStore.load(home.controllerId), null)
     })
 
     it('cancelling while awaiting approval discards the staged keys', async () => {
         const home = await lanController({
-            controllerId: 'home-a',
             pairOutcome: 'awaitingApproval',
         })
         let approvalId = ''
@@ -330,16 +290,15 @@ describe('Access Client pairing for the selected Home', () => {
         await run
 
         assert.equal(pairing.getState().phase, 'cancelled')
-        assert.equal(await keyStore.load('home-a'), null)
+        assert.equal(await keyStore.load(home.controllerId), null)
     })
 
     it('cancelling after the grant arrived discards the staged keys', async () => {
-        const home = await lanController({ controllerId: 'home-a' })
+        const home = await lanController()
         let release!: () => void
         const gate = new Promise<void>((resolve) => {
             release = resolve
         })
-        const convex = fakeConvex(home)
         const { pairing, keyStore } = setup(home, {
             overrides: {
                 pairOnLan: async (baseUrl, staging, progress) => {
@@ -347,8 +306,7 @@ describe('Access Client pairing for the selected Home', () => {
                         ...progress,
                         controllerId: home.controllerId,
                         clientLabel: 'Kitchen phone',
-                        lookupController: convex.lookup,
-                        sessionToken: async () => 'user_kitchen',
+                        getToken: async () => 'user_kitchen',
                         keyStore: staging,
                     })
                     await gate
@@ -365,6 +323,6 @@ describe('Access Client pairing for the selected Home', () => {
         await run
 
         assert.equal(pairing.getState().phase, 'cancelled')
-        assert.equal(await keyStore.load('home-a'), null)
+        assert.equal(await keyStore.load(home.controllerId), null)
     })
 })

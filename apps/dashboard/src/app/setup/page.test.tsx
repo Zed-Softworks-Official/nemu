@@ -40,7 +40,8 @@ vi.mock('next/navigation', () => ({
 vi.mock('@clerk/nextjs', () => ({
     useAuth: () => ({
         isSignedIn: true,
-        getToken: async () => 'clerk-session-token',
+        getToken: async (options?: { template?: string }) =>
+            `clerk-token/${options?.template}`,
     }),
 }))
 
@@ -48,7 +49,6 @@ vi.mock('@nemu/cloud', () => ({
     api: {
         controllers: {
             listMine: 'controllers.listMine',
-            getByControllerId: 'controllers.getByControllerId',
         },
         invitations: { listMine: 'invitations.listMine' },
     },
@@ -191,7 +191,9 @@ describe('SetupPage', () => {
         const [baseUrl, input] = lan.pair.mock.calls[0] ?? []
         expect(baseUrl).toBe('https://lake.lan.nemu.sh:6368')
         expect(input?.controllerId).toBe(HOME)
-        expect(await input?.sessionToken()).toBe('clerk-session-token')
+        expect(await input?.getToken({ template: 'nemu-pairing' })).toBe(
+            'clerk-token/nemu-pairing'
+        )
     })
 
     it('tells an invitee who is away from the Home network to pair at home', async () => {
@@ -265,9 +267,9 @@ describe('SetupPage', () => {
         ).toBeInTheDocument()
     })
 
-    it('says this isn’t the Home’s Controller when its key does not match', async () => {
+    it('says this isn’t the Home’s Controller when its key does not derive its ID', async () => {
         inviteToLakeHouse()
-        refuse('controller_key_mismatch')
+        refuse('controller_id_mismatch')
 
         render(<SetupPage />)
         fireEvent.click(

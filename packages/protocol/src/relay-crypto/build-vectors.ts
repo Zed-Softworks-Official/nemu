@@ -287,7 +287,9 @@ function ed25519EdgeCases() {
     }
 }
 
-const CONTROLLER_ID = 'nemu_0123456789abcdef'
+const CONTROLLER_ID = deriveControllerId(
+    hexDecode(party('controller').signingPublic)
+)
 const NOW_MS = 1_800_000_000_000
 const IDENTITY_EPOCH = 3
 
@@ -655,18 +657,11 @@ async function localPairingVectors(
         name: string,
         signedStart: Awaited<ReturnType<typeof signPairingStart>>,
         expectedError: string,
-        overrides: {
-            controllerId?: string
-            registeredSigningKey?: string | null
-        } = {}
+        controllerId = CONTROLLER_ID
     ) => ({
         name,
         signed: signedStart,
-        controllerId: overrides.controllerId ?? CONTROLLER_ID,
-        registeredSigningKey:
-            overrides.registeredSigningKey === undefined
-                ? controller.signingPublic
-                : overrides.registeredSigningKey,
+        controllerId,
         expectedError,
     })
     const impostorStart: PairingStart = {
@@ -695,7 +690,7 @@ async function localPairingVectors(
             await requestVector('pair request, ASCII label', 'Kitchen iPad'),
         ],
         rejections: {
-            /** The Access Client checks each against `controllerId` and the key Convex holds. */
+            /** The Access Client checks each against `controllerId`, which the signing key must derive. */
             starts: [
                 await startRejection(
                     'signed by another key',
@@ -703,21 +698,15 @@ async function localPairingVectors(
                     'bad_signature'
                 ),
                 await startRejection(
-                    'for a Controller Convex does not know',
-                    signed,
-                    'controller_unregistered',
-                    { registeredSigningKey: null }
-                ),
-                await startRejection(
-                    'with an identity key Convex does not hold',
+                    'signed by a key the Controller ID is not derived from',
                     await signPairingStart(signer(impostor), impostorStart),
-                    'controller_key_mismatch'
+                    'controller_id_mismatch'
                 ),
                 await startRejection(
                     'from another Controller',
                     signed,
                     'wrong_home',
-                    { controllerId: 'nemu_fedcba9876543210' }
+                    deriveControllerId(hexDecode(impostor.signingPublic))
                 ),
                 await startRejection(
                     'with the nonce changed after signing',
