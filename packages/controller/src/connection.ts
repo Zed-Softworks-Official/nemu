@@ -158,6 +158,8 @@ export class ControllerConnection {
     private reprobeTimer: ReturnType<typeof setInterval> | null = null
     private readonly options: ControllerConnectionOptions
     private started = false
+    /** Bumped by `stop()`; work begun in an earlier run attaches nothing. */
+    private run = 0
     private readonly capabilitySession = new CapabilitySession()
     /** Last LAN address that answered for each selected Home. */
     private readonly lanAddresses = new Map<string, string>()
@@ -282,17 +284,16 @@ export class ControllerConnection {
     async start(): Promise<void> {
         if (this.started) return
         this.started = true
+        const run = this.run
         await this.reprobe()
         // Stopped while probing, e.g. the person switched Homes or signed out.
-        if (!this.started) {
-            this.teardownTransport()
-            return
-        }
+        if (run !== this.run) return
         this.startReprobeLoop()
     }
 
     stop(): void {
         this.started = false
+        this.run++
         if (this.reprobeTimer) {
             clearInterval(this.reprobeTimer)
             this.reprobeTimer = null
@@ -308,15 +309,19 @@ export class ControllerConnection {
     }
 
     private async connect(): Promise<void> {
-        if (!(await this.recoveredFromPairingLoss())) {
+        const run = this.run
+        const recovered = await this.recoveredFromPairingLoss()
+        if (run !== this.run) return
+        if (!recovered) {
             this.teardownTransport()
             this.setStatus(statusFromMode('offline'))
             return
         }
         const probe = await this.discover()
+        if (run !== this.run) return
         if (probe) {
-            const ok = await this.tryLan(probe)
-            if (ok) return
+            const ok = await this.tryLan(run, probe)
+            if (ok || run !== this.run) return
             // A reachable local core beats relay to a paired prod controller.
             if (
                 isLocalDevDashboard() &&
@@ -328,8 +333,8 @@ export class ControllerConnection {
             }
         }
 
-        const relayOk = await this.tryRelay()
-        if (!relayOk) {
+        const relayOk = await this.tryRelay(run)
+        if (!relayOk && run === this.run) {
             this.teardownTransport()
             this.setStatus(statusFromMode('offline'))
         }
@@ -781,7 +786,7 @@ export class ControllerConnection {
         )
     }
 
-    private async tryLan(probe: ProbeResult): Promise<boolean> {
+    private async tryLan(run: number, probe: ProbeResult): Promise<boolean> {
         // Without keys we can still probe health, but authenticated APIs
         // fail. Prefer LAN when reachable; the keys are checked on the first
         // real call.
@@ -790,6 +795,7 @@ export class ControllerConnection {
             let controllerId = this.activeControllerId()
             try {
                 const identity = await this.connectors.identify(probe.baseUrl)
+                if (run !== this.run) return false
                 // Never send the selected Home's credential to another Home.
                 if (selected && identity.controllerId !== selected) {
                     return false
@@ -808,6 +814,7 @@ export class ControllerConnection {
             const record = controllerId
                 ? await keyStore.load(controllerId)
                 : null
+            if (run !== this.run) return false
 
             const lan = this.watchAccess(
                 this.connectors.createLanTransport({
@@ -830,6 +837,10 @@ export class ControllerConnection {
             } catch {
                 // REST-only mode is acceptable for early milestones
             }
+            if (run !== this.run) {
+                lan.disconnect()
+                return false
+            }
 
             this.attachTransport(lan)
             this.rememberLanAddress(controllerId, probe.baseUrl)
@@ -846,7 +857,7 @@ export class ControllerConnection {
                 try {
                     await lan.getDevices()
                 } catch {
-                    this.teardownTransport()
+                    if (run === this.run) this.teardownTransport()
                     return false
                 }
             }
@@ -869,7 +880,7 @@ export class ControllerConnection {
         this.lanAddresses.set(controllerId, baseUrl)
     }
 
-    private async tryRelay(): Promise<boolean> {
+    private async tryRelay(run: number): Promise<boolean> {
         const controllerId = this.activeControllerId()
 
         if (this.options.relayAllowed && !this.options.relayAllowed()) {
@@ -879,7 +890,7 @@ export class ControllerConnection {
         if (!controllerId) return false
         if (this.pairingLoss) return false
         const record = await this.keyStore.load(controllerId)
-        if (!record) return false
+        if (!record || run !== this.run) return false
 
         try {
             const created = this.connectors.createRelayTransport({
@@ -889,6 +900,10 @@ export class ControllerConnection {
             if (!created) return false
             const relay = this.watchAccess(created)
             await relay.connect()
+            if (run !== this.run) {
+                relay.disconnect()
+                return false
+            }
             this.attachTransport(relay)
             this.setStatus({
                 ...statusFromMode('relay'),
@@ -900,10 +915,10 @@ export class ControllerConnection {
         }
     }
 
-    private async fallbackToRelayOrOffline(): Promise<void> {
+    private async fallbackToRelayOrOffline(run = this.run): Promise<void> {
         this.teardownTransport()
-        const ok = await this.tryRelay()
-        if (!ok) {
+        const ok = await this.tryRelay(run)
+        if (!ok && run === this.run) {
             this.setStatus(statusFromMode('offline'))
         }
     }
@@ -1004,6 +1019,7 @@ export class ControllerConnection {
 
     private startReprobeLoop(): void {
         const interval = this.options.reprobeIntervalMs ?? 10_000
+        if (this.reprobeTimer) clearInterval(this.reprobeTimer)
         this.reprobeTimer = setInterval(() => {
             // Following an update reconnects on its own.
             if (this.releaseUpdates.current()?.phase === 'updating') return
@@ -1017,22 +1033,24 @@ export class ControllerConnection {
     }
 
     private async upgradeToLanIfPossible(): Promise<void> {
+        const run = this.run
         // A client that must pair again stays offline, even on the LAN.
         if (!(await this.recoveredFromPairingLoss())) return
         const probe = await this.discover()
-        if (!this.started) return
+        if (run !== this.run) return
         if (!probe) {
             // LAN is the only path this loop upgrades to, but an offline
             // client must also notice when Relay comes back.
-            if (this.status.mode === 'offline') await this.tryRelay()
+            if (this.status.mode === 'offline') await this.tryRelay(run)
             return
         }
         const previous = this.transport
-        const ok = await this.tryLan(probe)
+        const ok = await this.tryLan(run, probe)
+        if (run !== this.run) return
         if (ok && previous && previous !== this.transport) {
             previous.disconnect()
         }
         // A failed LAN check has already dropped the previous transport.
-        if (!ok && !this.transport) await this.fallbackToRelayOrOffline()
+        if (!ok && !this.transport) await this.fallbackToRelayOrOffline(run)
     }
 }
