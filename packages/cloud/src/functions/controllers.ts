@@ -1,5 +1,4 @@
 import { v } from 'convex/values'
-import { sessionControllerId } from '../lib/auth'
 import {
     checkNonce,
     checkRegistrationSignature,
@@ -7,7 +6,6 @@ import {
     controllerAuthError,
     controllerAuthErrorStatus,
     decodePublicKey,
-    errorCode,
     isControllerId,
     isControllerName,
     isLanIpField,
@@ -17,6 +15,8 @@ import {
 } from '../lib/controllerChallenge'
 import { leafFingerprint } from '../lib/csr'
 import { authedQuery } from '../lib/customFunctions'
+import { errorCode } from '../lib/errors'
+import { json, jsonError, readJson, withControllerSession } from '../lib/http'
 import { isRfc1918Ipv4, lanHostnameFor } from '../lib/lanHostname'
 import { currentEpoch } from '../lib/membershipRoutes'
 import { controllerFor } from '../lib/projections'
@@ -26,20 +26,8 @@ import {
     httpAction,
     internalMutation,
     internalQuery,
-    type QueryCtx,
     query,
 } from './_generated/server'
-
-function json(status: number, body: unknown): Response {
-    return new Response(JSON.stringify(body), {
-        status,
-        headers: { 'Content-Type': 'application/json' },
-    })
-}
-
-function jsonError(status: number, error: string): Response {
-    return json(status, { error })
-}
 
 /** Maps a refusal to its status and code; anything else is a 500. */
 function refusal(error: unknown, fallback: string): Response {
@@ -47,17 +35,6 @@ function refusal(error: unknown, fallback: string): Response {
     const status = code === null ? null : controllerAuthErrorStatus(code)
     if (code !== null && status !== null) return jsonError(status, code)
     return jsonError(500, fallback)
-}
-
-async function readJson(req: Request): Promise<Record<string, unknown> | null> {
-    try {
-        const body: unknown = await req.json()
-        return typeof body === 'object' && body !== null && !Array.isArray(body)
-            ? (body as Record<string, unknown>)
-            : null
-    } catch {
-        return null
-    }
 }
 
 const controllerPublicValidator = v.object({
@@ -651,60 +628,70 @@ export const sessionHttp = httpAction(async (ctx, req) => {
  * Controller reports it has installed the certificate for its own key, the
  * one whose key Convex made is revoked.
  */
-export const getTlsHttp = httpAction(async (ctx, req) => {
-    const controllerId = await sessionControllerId(ctx)
-    if (!controllerId) return jsonError(401, 'unauthorized')
-    const request = await readJson(req)
+export const getTlsHttp = httpAction(
+    withControllerSession(async (ctx, req, controllerId) => {
+        const request = await readJson(req)
 
-    const status = await ctx.runQuery(internal.controllers.getTlsStatus, {
-        controllerId,
+        const status = await ctx.runQuery(internal.controllers.getTlsStatus, {
+            controllerId,
+        })
+        if (!status) return jsonError(404, 'no_lan_hostname')
+        const installed =
+            status.certPem !== undefined &&
+            typeof request?.installedFingerprint === 'string' &&
+            request.installedFingerprint ===
+                (await leafFingerprint(status.certPem))
+        if (status.retireLegacy && installed) {
+            await ctx.scheduler.runAfter(
+                0,
+                internal.acmeActions.revokeLegacyCertificate,
+                { controllerId }
+            )
+        }
+        const { retireLegacy: _, ...body } = status
+        return json(200, body)
     })
-    if (!status) return jsonError(404, 'no_lan_hostname')
-    const installed =
-        status.certPem !== undefined &&
-        typeof request?.installedFingerprint === 'string' &&
-        request.installedFingerprint === (await leafFingerprint(status.certPem))
-    if (status.retireLegacy && installed) {
-        await ctx.scheduler.runAfter(
-            0,
-            internal.acmeActions.revokeLegacyCertificate,
-            { controllerId }
-        )
-    }
-    const { retireLegacy: _, ...body } = status
-    return json(200, body)
-})
+)
 
 /**
  * Needs a Controller session. Body: `{ csrPem }`, a PKCS #10 request for
  * the Controller's own LAN hostname, signed by the key the Controller made.
  * 202 once Convex has it; `issueForController` orders the certificate.
  */
-export const tlsCsrHttp = httpAction(async (ctx, req) => {
-    const controllerId = await sessionControllerId(ctx)
-    if (!controllerId) return jsonError(401, 'unauthorized')
+export const tlsCsrHttp = httpAction(
+    withControllerSession(async (ctx, req, controllerId) => {
+        const body = await readJson(req)
+        if (!body || typeof body.csrPem !== 'string') {
+            return jsonError(400, 'malformed')
+        }
+        const controller = await ctx.runQuery(
+            internal.controllers.getForIssue,
+            {
+                controllerId,
+            }
+        )
+        if (!controller?.lanHostname) return jsonError(409, 'no_lan_hostname')
 
-    const body = await readJson(req)
-    if (!body || typeof body.csrPem !== 'string') {
-        return jsonError(400, 'malformed')
-    }
-    const controller = await ctx.runQuery(internal.controllers.getForIssue, {
-        controllerId,
-    })
-    if (!controller?.lanHostname) return jsonError(409, 'no_lan_hostname')
+        const check = await ctx.runAction(
+            internal.acmeActions.checkControllerCsr,
+            {
+                csrPem: body.csrPem,
+                hostname: controller.lanHostname,
+            }
+        )
+        if (check !== 'ok') return jsonError(400, check)
 
-    const check = await ctx.runAction(internal.acmeActions.checkControllerCsr, {
-        csrPem: body.csrPem,
-        hostname: controller.lanHostname,
+        await ctx.runMutation(internal.controllers.saveCsr, {
+            controllerId,
+            csrPem: body.csrPem,
+        })
+        await ctx.scheduler.runAfter(
+            0,
+            internal.acmeActions.issueForController,
+            {
+                controllerId,
+            }
+        )
+        return json(202, { ok: true })
     })
-    if (check !== 'ok') return jsonError(400, check)
-
-    await ctx.runMutation(internal.controllers.saveCsr, {
-        controllerId,
-        csrPem: body.csrPem,
-    })
-    await ctx.scheduler.runAfter(0, internal.acmeActions.issueForController, {
-        controllerId,
-    })
-    return json(202, { ok: true })
-})
+)

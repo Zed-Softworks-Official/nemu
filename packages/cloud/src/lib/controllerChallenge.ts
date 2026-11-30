@@ -6,8 +6,8 @@ import {
     verifyControllerRegistration,
     verifyControllerSession,
 } from '@nemu/protocol/relay-crypto'
-import { ConvexError } from 'convex/values'
 import type { MutationCtx } from '../functions/_generated/server'
+import { codedError } from './errors'
 
 // Controller authentication (ADR-0009, NEM-134). Convex issues a fresh,
 // single-use nonce; the Controller signs it with its Ed25519 Controller
@@ -30,22 +30,8 @@ export type ControllerAuthErrorCode =
     | 'key_mismatch'
     | 'unknown_controller'
 
-export function controllerAuthError(
-    code: ControllerAuthErrorCode
-): ConvexError<{ code: ControllerAuthErrorCode }> {
-    const error = new ConvexError({ code })
-    error.message = code
-    return error
-}
-
-/** A refusal's code, or null for anything else. */
-export function errorCode(error: unknown): string | null {
-    return error instanceof ConvexError &&
-        typeof error.data === 'object' &&
-        error.data !== null &&
-        'code' in error.data
-        ? String(error.data.code)
-        : null
+export function controllerAuthError(code: ControllerAuthErrorCode) {
+    return codedError(code)
 }
 
 const CONTROLLER_AUTH_ERROR_STATUS: Record<ControllerAuthErrorCode, number> = {
