@@ -36,7 +36,7 @@ Skills live in `.agents/skills/`; `.claude/skills/` holds symlinks to them. Upst
 
 Issues live in Linear (Nemu team), via Linear MCP. See `docs/agents/issue-tracker.md`.
 
-File every **follow-up** ticket (work found during `/implement`, `/implement-spec`, a code review, or any implementation that falls outside the ticket in hand) as a sub-issue of the standing **Follow-ups** parent issue. See "Follow-up tickets" in `docs/agents/issue-tracker.md`.
+File every **follow-up** ticket (work found during `/implement`, `/implement-spec`, a code review, or any implementation that falls outside the ticket in hand) as a sub-issue of a **`{identifier} follow-ups`** parent issue for the ticket or spec that surfaced it (for example `NEM-140 follow-ups`), not under one shared umbrella. See "Follow-up tickets" in `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
