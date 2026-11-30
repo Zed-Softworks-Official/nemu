@@ -4,6 +4,7 @@ use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::account_proof::AccountIdentity;
 use crate::api::auth::AuthenticatedClient;
 use crate::api::error::{ApiError, ApiResult};
 use crate::audit::{self, AuditKind, AuditWrite};
@@ -230,6 +231,91 @@ pub async fn resolve_pairing_member(
     )
     .await
     .map_err(ApiError::internal)
+}
+
+/// Where a pairing without a Pairing code gets its authority (ADR-0039).
+#[derive(Debug)]
+pub enum PairingAuthority {
+    /// A pending Invitation for the Account's verified email, now active for
+    /// that Account. The Invitation is the Owner's approval.
+    InvitationAccepted(Member),
+}
+
+fn not_a_member() -> ApiError {
+    ApiError::forbidden(
+        "not_a_member",
+        "This Account is not a member of this Home and has no Invitation to it",
+    )
+}
+
+/// Resolves a verified Account's authority to pair a new Access Client, in
+/// the spec's order (NEM-159 "Authority resolution"). The Account comes only
+/// from a verified Clerk session token. The caller refuses tombstoned keys
+/// before calling this.
+///
+/// 1. No Members yet: a First-Owner claim if the Claim window is open.
+/// 2. An active Membership: an Access Client approval request.
+/// 3. A pending Invitation for the verified email: accept it.
+/// 4. Otherwise `not_a_member`.
+pub async fn resolve_pairing_authority(
+    state: &AppState,
+    account: &AccountIdentity,
+) -> ApiResult<PairingAuthority> {
+    let member_count = count_members(&state.db).await.map_err(ApiError::internal)?;
+    if member_count == 0 {
+        // SEAM(NEM-165): the First-Owner claim. Until the Claim window
+        // exists, it counts as closed; first-Owner setup still pairs with a
+        // Pairing code.
+        return Err(ApiError::forbidden(
+            "claim_window_closed",
+            "This Controller's Claim window has closed. Reopen it from the Controller's host.",
+        ));
+    }
+
+    let subject = account.subject.trim();
+    if let Some(member) = find_member_by_user_id(&state.db, subject)
+        .await
+        .map_err(ApiError::internal)?
+        && member.status == "active"
+    {
+        // SEAM(NEM-166): an existing Member's new Access Client becomes an
+        // approval request. Until approvals exist, it is refused like any
+        // other Account without authority; it still pairs with a Pairing code.
+        return Err(not_a_member());
+    }
+
+    let email = normalize_email(&account.email)
+        .map_err(|message| ApiError::bad_request("invalid_email", message))?;
+    let Some(invitation) = find_member_by_email(&state.db, &email)
+        .await
+        .map_err(ApiError::internal)?
+        .filter(|member| {
+            member.status == "pending" && member.user_id.as_deref().is_none_or(|id| id == subject)
+        })
+    else {
+        return Err(not_a_member());
+    };
+    let accepted = activate_member(
+        &state.db,
+        invitation.id,
+        subject,
+        account.display_name.as_deref(),
+        Some(AuditWrite {
+            kind: AuditKind::MembershipChange,
+            actor_user_id: Some(subject.to_string()),
+            summary: format!("accepted invitation for {} by pairing", invitation.email),
+            detail: serde_json::json!({
+                "action": "accept_invitation",
+                "method": "pairing",
+                "memberId": invitation.id,
+                "email": invitation.email,
+                "role": invitation.role,
+            }),
+        }),
+    )
+    .await
+    .map_err(ApiError::internal)?;
+    Ok(PairingAuthority::InvitationAccepted(accepted))
 }
 
 /// The caller's Membership, which must be active. Owners and Members both pass.

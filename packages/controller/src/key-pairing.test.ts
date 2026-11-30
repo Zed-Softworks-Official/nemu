@@ -78,6 +78,8 @@ describe('pairWithController with Access Client keys', () => {
                 'POST /api/pairing/runs/:id/confirm',
             ]
         )
+        // A Pairing code run names its secret: a bare start is a signed run.
+        assert.deepEqual(lan.requests[1]?.body, { secret: 'pairingCode' })
     })
 
     it('refuses a Controller that does not know the code, and keeps nothing', async () => {

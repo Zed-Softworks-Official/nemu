@@ -10,9 +10,6 @@
 //! fetches the JWKS from the configured issuer domain, caches it, and
 //! refreshes it when a token names an unknown `kid`. Tests inject a
 //! [`StaticJwks`] through [`AccountProofConfig`] instead of the network.
-//!
-//! Pairing adopts the verifier in NEM-163; until then only tests call it.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use std::collections::HashMap;
 use std::future::Future;

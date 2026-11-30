@@ -37,6 +37,7 @@ use crate::relay_crypto::cpace::{
 };
 use crate::relay_crypto::envelope::TOMBSTONED_ACCESS_CLIENT;
 use crate::relay_crypto::grant::{AccessGrant, issue_grant};
+use crate::relay_crypto::local_pairing::NONCE_LEN as START_NONCE_LEN;
 use crate::relay_crypto::session::{acceptable_encryption_key, acceptable_signing_key};
 use crate::state::AppState;
 
@@ -87,9 +88,22 @@ pub struct PairedAccessClient {
 }
 
 struct Run {
+    started_at: Instant,
+    flow: Flow,
+}
+
+/// What a run is for. CPace and signed runs share the TTL and the cap.
+enum Flow {
+    /// A CPace run (ADR-0037).
+    Cpace(CpaceRun),
+    /// A signed start awaiting its sealed pair request (ADR-0039). Holds the
+    /// nonce the Controller signed; the run is consumed by its one request.
+    Signed { nonce: [u8; START_NONCE_LEN] },
+}
+
+struct CpaceRun {
     sid: [u8; SID_LEN],
     secret: PairingSecret,
-    started_at: Instant,
     stage: Stage,
 }
 
@@ -127,6 +141,31 @@ impl PairingRuns {
     fn insert(&self, secret: PairingSecret) -> StartedRun {
         let mut sid = [0u8; SID_LEN];
         rand::rng().fill_bytes(&mut sid);
+        let run_id = self.insert_flow(Flow::Cpace(CpaceRun {
+            sid,
+            secret,
+            stage: Stage::Started,
+        }));
+        StartedRun { run_id, sid }
+    }
+
+    /// Starts a signed run with a fresh nonce.
+    pub(crate) fn insert_signed(&self) -> (Uuid, [u8; START_NONCE_LEN]) {
+        let mut nonce = [0u8; START_NONCE_LEN];
+        rand::rng().fill_bytes(&mut nonce);
+        (self.insert_flow(Flow::Signed { nonce }), nonce)
+    }
+
+    /// Removes a live signed run and returns its nonce. Like every step, this
+    /// consumes the run, so a sealed request can never be replayed.
+    pub(crate) fn take_signed(&self, run_id: Uuid) -> Option<[u8; START_NONCE_LEN]> {
+        match self.take(run_id)?.flow {
+            Flow::Signed { nonce } => Some(nonce),
+            Flow::Cpace(_) => None,
+        }
+    }
+
+    fn insert_flow(&self, flow: Flow) -> Uuid {
         let run_id = Uuid::new_v4();
         let now = Instant::now();
         let mut inner = self.lock();
@@ -147,13 +186,11 @@ impl PairingRuns {
         inner.runs.insert(
             run_id,
             Run {
-                sid,
-                secret,
                 started_at: now,
-                stage: Stage::Started,
+                flow,
             },
         );
-        StartedRun { run_id, sid }
+        run_id
     }
 
     /// Removes and returns a live run. Every step consumes the run it acts on,
@@ -198,14 +235,14 @@ fn invalid_code() -> ApiError {
     )
 }
 
-fn tombstoned_keys() -> ApiError {
+pub(crate) fn tombstoned_keys() -> ApiError {
     ApiError::forbidden(
         TOMBSTONED_ACCESS_CLIENT,
         "These keys belong to a revoked Access Client. Create new keys and pair again.",
     )
 }
 
-fn run_not_found() -> ApiError {
+pub(crate) fn run_not_found() -> ApiError {
     ApiError::not_found(
         "pairing_run_not_found",
         "This pairing attempt expired. Start pairing again.",
@@ -254,7 +291,11 @@ pub async fn exchange(
     claims: PairingClaims,
 ) -> ApiResult<ResponderMessage> {
     validate_claims(&claims)?;
-    let mut run = state.pairing_runs.take(run_id).ok_or_else(run_not_found)?;
+    let run = state.pairing_runs.take(run_id).ok_or_else(run_not_found)?;
+    let started_at = run.started_at;
+    let Flow::Cpace(mut run) = run.flow else {
+        return Err(run_not_found());
+    };
     if !matches!(run.stage, Stage::Started) {
         return Err(run_not_found());
     }
@@ -297,7 +338,13 @@ pub async fn exchange(
         claims,
         code_id,
     }));
-    state.pairing_runs.put_back(run_id, run);
+    state.pairing_runs.put_back(
+        run_id,
+        Run {
+            started_at,
+            flow: Flow::Cpace(run),
+        },
+    );
     Ok(reply)
 }
 
@@ -309,6 +356,9 @@ pub async fn confirm(
     tag_a: &[u8],
 ) -> ApiResult<PairedAccessClient> {
     let run = state.pairing_runs.take(run_id).ok_or_else(run_not_found)?;
+    let Flow::Cpace(run) = run.flow else {
+        return Err(run_not_found());
+    };
     let Stage::Exchanged(exchanged) = run.stage else {
         return Err(run_not_found());
     };
@@ -358,16 +408,37 @@ pub async fn confirm(
         }
     };
 
+    bind_access_client(
+        state,
+        &member,
+        claims.client_label.trim(),
+        keys.signing_key,
+        keys.encryption_key,
+        serde_json::json!(run.secret),
+    )
+    .await
+}
+
+/// Binds new Access Client keys to `member`, audits the pairing under
+/// `method`, and issues the Access grant. Every pairing path ends here.
+pub(crate) async fn bind_access_client(
+    state: &AppState,
+    member: &Member,
+    label: &str,
+    signing_key: [u8; 32],
+    encryption_key: [u8; 32],
+    method: serde_json::Value,
+) -> ApiResult<PairedAccessClient> {
     let access_client_id = Uuid::new_v4();
-    let label = claims.client_label.trim().to_string();
+    let label = label.to_string();
     insert_access_client(
         &state.db,
         AccessClientInput {
             id: access_client_id,
             member_id: member.id,
             label: label.clone(),
-            signing_key: keys.signing_key,
-            encryption_key: keys.encryption_key,
+            signing_key,
+            encryption_key,
         },
         Some(AuditWrite {
             kind: AuditKind::AccessClientPaired,
@@ -377,7 +448,7 @@ pub async fn confirm(
                 "action": "pair",
                 "label": label,
                 "accessClientId": access_client_id,
-                "method": run.secret,
+                "method": method,
             }),
         }),
     )
@@ -396,8 +467,8 @@ pub async fn confirm(
             controller_id: state.identity.controller_id.clone(),
             access_client_id: access_client_id.to_string(),
             membership_id: member.id.to_string(),
-            signing_key: keys.signing_key,
-            encryption_key: keys.encryption_key,
+            signing_key,
+            encryption_key,
             issued_at: chrono::Utc::now().timestamp().max(0) as u64,
         },
         &state.identity.keypair.signing_key,
