@@ -41,6 +41,7 @@ pub(super) async fn empty_home() -> DbPool {
         diesel::delete(access_clients::table).execute(conn)?;
         diesel::delete(members::table).execute(conn)?;
         diesel::delete(pairing_codes::table).execute(conn)?;
+        diesel::delete(crate::db::schema::claim_window::table).execute(conn)?;
         clear_tombstones(conn)?;
         // Tests that restore a Home raise the epoch; every Home starts at 1.
         diesel::delete(settings::table.find(crate::relay::handler::IDENTITY_EPOCH_SETTING))

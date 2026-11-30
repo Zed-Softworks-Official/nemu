@@ -46,6 +46,7 @@ curl -fsSL https://get.nemu.sh | sudo sh -s -- \
 
 | Variable / flag                                            | Purpose                                                            |
 | ---------------------------------------------------------- | ------------------------------------------------------------------ |
+| `NEMU_CLERK_ISSUER` / `--clerk-issuer`                     | **Required.** Clerk issuer (Frontend API URL), the same value as Convex's `CLERK_JWT_ISSUER_DOMAIN`. Core verifies Accounts against it during pairing. Prompted for on a terminal when unset; kept in `.env` on re-runs |
 | `NEMU_CONVEX_SITE_URL` / `--convex-url`                    | Override Convex HTTP site URL (default: Nemu prod); relay derives `.convex.cloud` |
 | `CONVEX_URL`                                               | Alias for the Convex deployment URL (`.cloud` → `.site`)           |
 | `NEMU_CONTROLLER_NAME` / `--controller-name`               | Display name (default `Home`)                                      |
@@ -90,6 +91,19 @@ A multi-outlet power strip appears as one smart-strip device; opening it
 lets you manage each outlet. Forgetting the strip unpairs the whole device.
 The only internet traffic Matter adds is DCL certificate attestation during
 commissioning.
+
+## Claim the Controller
+
+A new Controller has no Owner. For 30 minutes after its first boot it has an open **Claim window**: the first signed-in Account to pair from the Home network becomes its Owner, with no code. The installer prints a claim link to the Controller's own address and the time the window closes, then waits and prints which Account claimed the Home. If that isn't you, an OS-level reset undoes the claim.
+
+To reopen a window that closed before anyone claimed the Controller, or to check who claimed it:
+
+```bash
+docker compose -f /opt/nemu/docker-compose.yml exec nemu-core nemu-core claim open
+docker compose -f /opt/nemu/docker-compose.yml exec nemu-core nemu-core claim status
+```
+
+A claimed Controller refuses `claim open` and any further claim. Over the LAN, `/api/identify` says only whether the Controller is claimable, never who claimed it.
 
 Controller API: `http://<host-ip>:6368` and `https://<host-ip>:6368` on the same port (opportunistic TLS). Pair from [https://app.nemu.sh](https://app.nemu.sh). After the controller registers, the dashboard prefers `https://{controllerId}.lan.nemu.sh:6368` with a Let's Encrypt certificate (your home LAN address is published under that hostname so the browser can trust it). The controller makes that certificate's private key itself and keeps it; Nemu cloud only receives a certificate signing request and orders the certificate. Until that cert is issued, the first HTTPS visit uses a self-signed certificate — continue past the browser warning once so the dashboard can use `wss://`.
 

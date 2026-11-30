@@ -87,7 +87,7 @@ fn claims(user_id: &str, email: &str) -> Value {
 }
 
 /// A valid Clerk session token for the Account.
-fn token(user_id: &str, email: &str) -> String {
+pub(super) fn token(user_id: &str, email: &str) -> String {
     sign_token(KEY_A, &claims(user_id, email))
 }
 
@@ -199,7 +199,7 @@ async fn send(
     Ok(body)
 }
 
-async fn try_pair_signed(
+pub(super) async fn try_pair_signed(
     home: &Home,
     seed: u8,
     token: &str,
@@ -227,7 +227,7 @@ async fn try_pair_signed(
     })
 }
 
-fn refused(status: StatusCode, code: &str) -> Option<(StatusCode, String)> {
+pub(super) fn refused(status: StatusCode, code: &str) -> Option<(StatusCode, String)> {
     Some((status, code.to_string()))
 }
 
@@ -256,7 +256,7 @@ async fn owner_session(home: &Home, seed: u8) -> String {
     open_session(home, &owner).await.unwrap()
 }
 
-async fn audit_records(home: &Home, session: &str) -> Vec<Value> {
+pub(super) async fn audit_records(home: &Home, session: &str) -> Vec<Value> {
     let (status, body) = home.call("GET", "/api/audit", Some(session), None).await;
     assert_eq!(status, StatusCode::OK);
     body["records"].as_array().unwrap().clone()
@@ -556,8 +556,8 @@ async fn claims_and_existing_members_wait_for_their_own_authority() {
     let _home = crate::db::HOME_TABLES.lock().await;
     let home = Home::new().await;
 
-    // SEAM(NEM-165): with no Members, the First-Owner claim needs the Claim
-    // window, which doesn't exist yet, so it counts as closed.
+    // With no Members, the First-Owner claim needs the Claim window, which
+    // this Home never opened (claim_window_tests covers the claim itself).
     assert_eq!(
         try_pair_signed(&home, 77, &token("owner-1", "owner@example.com"))
             .await

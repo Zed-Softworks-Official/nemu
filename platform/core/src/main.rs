@@ -13,6 +13,7 @@ mod account_proof;
 mod api;
 mod audit;
 pub mod capabilities;
+mod cli;
 mod commands;
 mod commissioning;
 mod commissioning_progress;
@@ -50,6 +51,18 @@ use updater_control::SocketUpdater;
 #[tokio::main]
 async fn main() {
     dotenv().ok();
+
+    // Host subcommands (`claim status`, `claim open`) print only their result.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if !args.is_empty() {
+        let manager = Manager::new(Config::from_env().database_url, Runtime::Tokio1);
+        let pool = Pool::builder(manager)
+            .max_size(1)
+            .build()
+            .expect("failed to create database pool");
+        std::process::exit(cli::run(&pool, &args).await);
+    }
+
     init_tracing();
 
     let config = Config::from_env();
@@ -139,6 +152,17 @@ async fn main() {
             None
         }
     };
+
+    // The Claim window opens on first boot with no Members, and after an
+    // OS-level reset (ADR-0039).
+    match pairing::claim::open_on_boot(&pool, chrono::Utc::now()).await {
+        Ok(Some(expires_at)) => info!(
+            %expires_at,
+            "Claim window open: the first Account to pair on the LAN becomes the Owner"
+        ),
+        Ok(None) => {}
+        Err(error) => warn!(%error, "failed to open the Claim window"),
+    }
 
     // First-run bootstrap: mint a pairing code and print it when nobody is paired yet.
     match pairing::access_clients::count_access_clients(&pool).await {

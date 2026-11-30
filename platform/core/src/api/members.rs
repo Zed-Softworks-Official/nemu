@@ -10,6 +10,7 @@ use crate::api::error::{ApiError, ApiResult};
 use crate::audit::{self, AuditKind, AuditWrite};
 use crate::db::models::Member;
 use crate::pairing::access_clients::list_access_clients;
+use crate::pairing::claim::{self, ClaimError, ClaimOutcome};
 use crate::pairing::members::{
     activate_member, count_members, delete_member, find_member_by_email, find_member_by_user_id,
     get_member, insert_member, list_members, normalize_email,
@@ -236,9 +237,22 @@ pub async fn resolve_pairing_member(
 /// Where a pairing without a Pairing code gets its authority (ADR-0039).
 #[derive(Debug)]
 pub enum PairingAuthority {
+    /// A First-Owner claim during the Claim window: the Account is now the
+    /// Home's first Owner.
+    FirstOwnerClaim(Member),
     /// A pending Invitation for the Account's verified email, now active for
     /// that Account. The Invitation is the Owner's approval.
     InvitationAccepted(Member),
+}
+
+fn claim_window_closed() -> ApiError {
+    ApiError::forbidden(
+        "claim_window_closed",
+        format!(
+            "This Controller's Claim window has closed. Reopen it on the Controller's host with `{}`.",
+            claim::OPEN_COMMAND
+        ),
+    )
 }
 
 fn not_a_member() -> ApiError {
@@ -263,13 +277,18 @@ pub async fn resolve_pairing_authority(
 ) -> ApiResult<PairingAuthority> {
     let member_count = count_members(&state.db).await.map_err(ApiError::internal)?;
     if member_count == 0 {
-        // SEAM(NEM-165): the First-Owner claim. Until the Claim window
-        // exists, it counts as closed; first-Owner setup still pairs with a
-        // Pairing code.
-        return Err(ApiError::forbidden(
-            "claim_window_closed",
-            "This Controller's Claim window has closed. Reopen it from the Controller's host.",
-        ));
+        match claim::claim_first_owner(&state.db, account, chrono::Utc::now()).await {
+            Ok(ClaimOutcome::Claimed(owner)) => {
+                return Ok(PairingAuthority::FirstOwnerClaim(owner));
+            }
+            Ok(ClaimOutcome::WindowClosed) => return Err(claim_window_closed()),
+            // Another claim won the race; resolve as on a claimed Home.
+            Ok(ClaimOutcome::AlreadyClaimed) => {}
+            Err(ClaimError::InvalidEmail(message)) => {
+                return Err(ApiError::bad_request("invalid_email", message));
+            }
+            Err(ClaimError::Internal(error)) => return Err(ApiError::internal(error)),
+        }
     }
 
     let subject = account.subject.trim();

@@ -22,6 +22,11 @@
 # Inspect without running:
 #   curl -fsSL https://get.nemu.sh
 #
+# Required env (or matching --flag), prompted for on a terminal when unset:
+#   NEMU_CLERK_ISSUER     Clerk issuer (Frontend API URL, https://…), the same
+#                         value as Convex's CLERK_JWT_ISSUER_DOMAIN. Core
+#                         verifies Accounts against it when an Access Client pairs.
+#
 # Optional env (or matching --flags); unset values fall back to Nemu prod defaults:
 #   NEMU_CONVEX_SITE_URL  Convex HTTP site URL (https://….convex.site)
 #   CONVEX_URL            Alias; .convex.cloud is rewritten to .convex.site
@@ -59,9 +64,17 @@ ED25519_SPKI_PREFIX="MCowBQYDK2VwAyEA"
 # identity key (ADR-0009), so the installer needs no shared secret.
 DEFAULT_NEMU_CONVEX_SITE_URL="https://veracious-goat-294.convex.site"
 
+# Nemu prod's Clerk issuer. No prod value is recorded yet, so the installer
+# asks for NEMU_CLERK_ISSUER until one is set here.
+DEFAULT_NEMU_CLERK_ISSUER=""
+
+# Where the claim link opens; the Controller's own address goes in its query.
+DASHBOARD_URL="https://app.nemu.sh"
+
 FORCE=0
 ARG_CHANNEL=""
 ARG_CONVEX_URL=""
+ARG_CLERK_ISSUER=""
 ARG_CONTROLLER_NAME=""
 ARG_ZIGBEE_DEVICE=""
 
@@ -122,6 +135,28 @@ resolve_convex_site_url() {
   normalize_convex_site_url "${raw}"
 }
 
+# Flag/env → existing .env → baked default → prompt on the terminal.
+resolve_clerk_issuer() {
+  raw="${ARG_CLERK_ISSUER:-${NEMU_CLERK_ISSUER:-}}"
+  if [ -z "${raw}" ]; then
+    raw="$(read_env NEMU_CLERK_ISSUER || true)"
+  fi
+  if [ -z "${raw}" ]; then
+    raw="${DEFAULT_NEMU_CLERK_ISSUER}"
+  fi
+  if [ -z "${raw}" ] && (: </dev/tty) 2>/dev/null; then
+    printf 'Clerk issuer (Frontend API URL, https://…): ' >/dev/tty
+    read -r raw </dev/tty || raw=""
+  fi
+  raw="${raw%/}"
+  case "${raw}" in
+    https://?*) printf '%s\n' "${raw}" ;;
+    "") die "NEMU_CLERK_ISSUER is required: the Clerk issuer (Frontend API URL) Core verifies Accounts against.
+  curl -fsSL ${BASE_URL} | sudo NEMU_CLERK_ISSUER=https://… sh" ;;
+    *) die "NEMU_CLERK_ISSUER must be an https:// URL, got: ${raw}" ;;
+  esac
+}
+
 resolve_controller_name() {
   printf '%s\n' "${ARG_CONTROLLER_NAME:-${NEMU_CONTROLLER_NAME:-Home}}"
 }
@@ -145,6 +180,13 @@ parse_args() {
       --convex-url)
         shift
         ARG_CONVEX_URL="${1:-}"
+        ;;
+      --clerk-issuer=*)
+        ARG_CLERK_ISSUER="${1#--clerk-issuer=}"
+        ;;
+      --clerk-issuer)
+        shift
+        ARG_CLERK_ISSUER="${1:-}"
         ;;
       --controller-name=*)
         ARG_CONTROLLER_NAME="${1#--controller-name=}"
@@ -355,10 +397,12 @@ write_env_overrides() {
   controller_name="$2"
   zigbee_dev="$3"
   tls_san="$4"
+  clerk_issuer="$5"
 
   if [ -n "${convex_site_url}" ]; then
     upsert_env "NEMU_CONVEX_SITE_URL" "${convex_site_url}" "${ENV_FILE}"
   fi
+  upsert_env "NEMU_CLERK_ISSUER" "${clerk_issuer}" "${ENV_FILE}"
   if [ -n "${ARG_CONTROLLER_NAME:-${NEMU_CONTROLLER_NAME:-}}" ]; then
     upsert_env "NEMU_CONTROLLER_NAME" "${controller_name}" "${ENV_FILE}"
   fi
@@ -417,6 +461,7 @@ EOF
   fi
 
   convex_site_url="$(resolve_convex_site_url)"
+  clerk_issuer="$(resolve_clerk_issuer)"
   controller_name="$(resolve_controller_name)"
   tls_san="$(resolve_tls_san)"
 
@@ -427,6 +472,7 @@ POSTGRES_USER=nemu
 POSTGRES_PASSWORD=${password}
 POSTGRES_DB=nemu
 NEMU_CONVEX_SITE_URL=${convex_site_url}
+NEMU_CLERK_ISSUER=${clerk_issuer}
 NEMU_CONTROLLER_NAME=${controller_name}
 NEMU_ZIGBEE_DEVICE=${zigbee_dev:-/dev/ttyACM0}
 NEMU_TLS_SAN=${tls_san}
@@ -437,12 +483,13 @@ EOF
     log "Wrote ${ENV_FILE}"
   else
     log "Keeping existing ${ENV_FILE}"
-    write_env_overrides "${convex_site_url}" "${controller_name}" "${zigbee_dev}" "${tls_san}"
+    write_env_overrides "${convex_site_url}" "${controller_name}" "${zigbee_dev}" "${tls_san}" "${clerk_issuer}"
   fi
 
   if [ -n "${convex_site_url}" ]; then
     log "Convex site URL: ${convex_site_url}"
   fi
+  log "Clerk issuer: ${clerk_issuer}"
 }
 
 require_systemd() {
@@ -805,15 +852,100 @@ Nemu is installed.
   mDNS (if set): https://nemu.local:6368
   Dashboard:    https://app.nemu.sh
 
-Pair this controller from https://app.nemu.sh (check docker logs for a pairing code on first boot):
-  docker compose -f ${COMPOSE_FILE} logs nemu-core
-
 Release channel: ${CHANNEL} (Platform ${INSTALLED_VERSION:-unknown})
 The Updater (systemctl status nemu-updater) checks hourly and installs newer
 Releases on that channel. Owners can install, roll back, and switch channel in
 dashboard Settings.
 
 EOF
+}
+
+# `nemu-core claim status` inside the container: one line starting with
+# `claimed`, `open` or `closed`.
+claim_status() {
+  docker compose -f "${COMPOSE_FILE}" exec -T nemu-core nemu-core claim status 2>/dev/null || true
+}
+
+# The Controller's own address: its issued LAN hostname once it has one,
+# else its LAN IP.
+controller_url() {
+  host="$(curl -fsS "http://127.0.0.1:6368/api/identify" 2>/dev/null | jq -r '.lanHostname // empty' 2>/dev/null || true)"
+  if [ -z "${host}" ]; then
+    host="$(primary_ip)"
+  fi
+  printf 'https://%s:6368\n' "${host:-nemu.local}"
+}
+
+claim_link() {
+  url="$(jq -rn --arg url "$1" '$url | @uri')"
+  printf '%s/setup?controller=%s\n' "${DASHBOARD_URL}" "${url}"
+}
+
+# Prints the claim link and the window's expiry, then waits for the claim
+# and prints the claiming Account so the Owner can see who took the Home.
+print_claim() {
+  status="$(claim_status)"
+  i=0
+  while [ -z "${status}" ] && [ "$i" -lt 15 ]; do
+    sleep 2
+    status="$(claim_status)"
+    i=$((i + 1))
+  done
+  case "${status}" in
+    claimed*)
+      log "This Home is ${status}."
+      return 0
+      ;;
+    "open until "*)
+      cat <<EOF
+
+Claim this Controller as its Owner. Sign in from a phone or computer on this
+network and open:
+
+  $(claim_link "$(controller_url)")
+
+The Claim window closes at ${status#open until } (or at the first claim).
+Reopen it later with:
+  docker compose -f ${COMPOSE_FILE} exec nemu-core nemu-core claim open
+
+EOF
+      ;;
+    closed*)
+      cat <<EOF
+
+The Claim window is closed. Reopen it, then claim this Controller:
+  docker compose -f ${COMPOSE_FILE} exec nemu-core nemu-core claim open
+
+EOF
+      return 0
+      ;;
+    *)
+      warn "Could not read the Claim window. Check: docker compose -f ${COMPOSE_FILE} exec nemu-core nemu-core claim status"
+      return 1
+      ;;
+  esac
+
+  log "Waiting for the claim (Ctrl-C stops waiting; the window stays open)"
+  # Polls a little past the 30-minute window, then gives up.
+  i=0
+  while [ "$i" -lt 380 ]; do
+    i=$((i + 1))
+    sleep 5
+    status="$(claim_status)"
+    case "${status}" in
+      claimed*)
+        log "This Home is ${status}. If that isn't you, an OS-level reset undoes the claim."
+        return 0
+        ;;
+      closed*)
+        warn "The Claim window closed before anyone claimed this Controller. Reopen it with:
+  docker compose -f ${COMPOSE_FILE} exec nemu-core nemu-core claim open"
+        return 1
+        ;;
+    esac
+  done
+  warn "Stopped waiting for the claim. Check: docker compose -f ${COMPOSE_FILE} exec nemu-core nemu-core claim status"
+  return 1
 }
 
 main() {
@@ -853,6 +985,7 @@ main() {
   wait_for_health || true
   wait_for_updater || true
   print_next_steps
+  print_claim || true
 }
 
 main "$@"
