@@ -115,7 +115,7 @@ A cumulative imported-energy or exported-energy Capability. Its value is nonnega
 A direct Capability that measures an entire Home, Device, or Component. Core never creates a Scope total by adding child Components; ambiguous direct Capabilities remain separate series.
 
 **Device type**:
-A presentation category that selects an icon and default layout for a Device. Device type does not determine controls or behavior.
+A presentation category that selects an icon and default layout for a Device. Device type does not determine controls or behavior. A Device whose category Core can't name has the Device type Other.
 
 **Device state**:
 The current typed values and availability of a Device's Capabilities. Each snapshot has a State epoch and revision.
