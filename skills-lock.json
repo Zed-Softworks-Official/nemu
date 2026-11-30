@@ -1,28 +1,12 @@
 {
     "version": 2,
     "skills": {
-        "architect": {
-            "source": "cursor/plugins",
-            "ref": "main",
-            "sourceType": "github",
-            "skillPath": "pstack/skills/architect/SKILL.md",
-            "computedHash": "b2c440fa359b72e30115258c62df7c96713dcac1fee0abb9e18033901d8a9982",
-            "commit": "7a583913eb1b8d1a0ee76753d1a2cf072e7b54f9"
-        },
         "babysit-pr": {
             "source": "t3dotgg/tstack",
             "commit": "11e37a74d0a6868c121cd0910ab2b3bd9873b92a",
             "sourceType": "github",
             "skillPath": "skills/babysit-pr/SKILL.md",
             "computedHash": "b6f349b95dbf4cce64cf61608b4ed9a98ce3725afe29676e6614efc8dccb5c29"
-        },
-        "blast-radius": {
-            "source": "cursor/plugins",
-            "ref": "main",
-            "sourceType": "github",
-            "skillPath": "pstack/skills/blast-radius/SKILL.md",
-            "computedHash": "f9ec7353939c4449f2edb1cd195049f477b9ba6c0a869de75c7b440e27295f01",
-            "commit": "7a583913eb1b8d1a0ee76753d1a2cf072e7b54f9"
         },
         "code-review": {
             "source": "mattpocock/skills",
@@ -152,14 +136,6 @@
             "sourceType": "github",
             "skillPath": "skills/modernize/SKILL.md",
             "computedHash": "01aceb93a7408157fc0038bc3e84e698e163ff4330a6da9f6358487ce8af3ddd"
-        },
-        "no-comments": {
-            "source": "cursor/plugins",
-            "ref": "main",
-            "sourceType": "github",
-            "skillPath": "pstack/skills/no-comments/SKILL.md",
-            "computedHash": "1de806dd7db5b65c0d06cda8485be3bc368ae7005c5bb269098bef1fa64b686a",
-            "commit": "7a583913eb1b8d1a0ee76753d1a2cf072e7b54f9"
         },
         "principle-boundary-discipline": {
             "source": "cursor/plugins",
