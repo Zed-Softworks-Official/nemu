@@ -27,15 +27,42 @@ import type {
 } from './access-client-keys.ts'
 import { createControllerHttp } from './http.ts'
 
+/** Error code when there is no Clerk session to pair with. */
+export const SIGNED_OUT_ERROR_CODE = 'signed_out'
+
+/**
+ * The Clerk JWT template for the pair request. Its audience is one Convex
+ * never receives, so a token taken from Convex can't pair (ADR-0039).
+ */
+export const PAIRING_TOKEN_TEMPLATE = 'nemu-pairing'
+
+/**
+ * Clerk's `getToken`, asked only for the `nemu-pairing` template; `null`
+ * when signed out. The Controller takes the Account from that token, never
+ * from the client.
+ */
+export type GetPairingToken = (options: {
+    template: typeof PAIRING_TOKEN_TEMPLATE
+}) => Promise<string | null>
+
+export async function requestPairingToken(
+    getToken: GetPairingToken
+): Promise<string> {
+    const token = await getToken({ template: PAIRING_TOKEN_TEMPLATE })
+    if (!token) {
+        throw new ApiError(
+            SIGNED_OUT_ERROR_CODE,
+            'Sign in again to pair this device.'
+        )
+    }
+    return token
+}
+
 export type PairWithRecoveryKeyInput = {
     /** The offline Recovery Key (ADR-0012). It never goes over the wire. */
     recoveryKey: string
     clientLabel: string
-    /**
-     * A Clerk token from the `nemu-pairing` template. The Controller takes
-     * the Account from it, never from the client.
-     */
-    sessionToken: string
+    getToken: GetPairingToken
     /** Refuse to pair when the Controller is not this Home. */
     expectedControllerId?: string
     /** Where the new Access Client keys and Access grant are kept. */
@@ -172,6 +199,7 @@ export async function pairWithRecoveryKey(
             'This Controller belongs to a different Home'
         )
     }
+    const sessionToken = await requestPairingToken(input.getToken)
     const runPath = `/api/pairing/runs/${encodeURIComponent(run.runId)}`
     const initiator = new CpaceInitiator(
         { code: input.recoveryKey, controllerId, sid: decode(run.sid) },
@@ -184,7 +212,7 @@ export async function pairWithRecoveryKey(
             ya: b64urlEncode(initiator.message.ya),
             adA: b64urlEncode(initiator.message.adA),
             clientLabel: input.clientLabel,
-            sessionToken: input.sessionToken,
+            sessionToken,
         })
     )
     const reply = pairingExchangeResponseSchema.parse(answered)
