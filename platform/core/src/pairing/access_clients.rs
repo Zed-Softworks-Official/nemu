@@ -185,18 +185,3 @@ pub async fn delete_access_client(
     .await
     .map_err(|e| format!("db interact error: {e}"))?
 }
-
-pub async fn count_access_clients(pool: &DbPool) -> Result<i64, String> {
-    let conn = pool
-        .get()
-        .await
-        .map_err(|e| format!("db pool error: {e}"))?;
-    conn.interact(|conn| {
-        access_clients::table
-            .count()
-            .get_result::<i64>(conn)
-            .map_err(|e| format!("access client count failed: {e}"))
-    })
-    .await
-    .map_err(|e| format!("db interact error: {e}"))?
-}

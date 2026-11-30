@@ -51,7 +51,6 @@ pub fn router(state: AppState) -> Router {
         .route("/", get(landing::landing))
         .route("/api/health", get(health::health_check))
         .route("/api/identify", get(identify::identify))
-        .route("/api/pairing-code", post(pairing::create_pairing_code))
         .route("/api/pairing/runs", post(local_access::start))
         .route(
             "/api/pairing/runs/{run_id}/exchange",

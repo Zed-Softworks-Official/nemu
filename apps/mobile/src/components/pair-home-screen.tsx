@@ -1,7 +1,6 @@
 import type { AccessClientPairingState } from '@nemu/controller'
 import { styled } from 'nativewind'
-import { useState } from 'react'
-import { ActivityIndicator, TextInput, View } from 'react-native'
+import { ActivityIndicator, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 
 import {
@@ -14,19 +13,15 @@ import { colors } from '~/constants/colors'
 
 const StyledSafeAreaView = styled(SafeAreaView)
 
-const CODE_LENGTH = 6
-
 /** Guides an installation that is not paired through Access Client pairing. */
 export function PairHomeScreen() {
     const { switchHome, completePairing, pairingNotice } = useHomeSession()
     const { home, state, pairing } = useAccessClientPairing()
-    const [code, setCode] = useState('')
 
     if (!home || !pairing) return null
     const homeName = home.name
 
     const start = () => {
-        setCode('')
         void pairing.start()
     }
 
@@ -50,16 +45,7 @@ export function PairHomeScreen() {
                             {pairingNotice}
                         </Text>
                     ) : null}
-                    <PairingBody
-                        code={code}
-                        homeName={homeName}
-                        onCodeChange={(next) =>
-                            setCode(
-                                next.replace(/\D/g, '').slice(0, CODE_LENGTH)
-                            )
-                        }
-                        state={state}
-                    />
+                    <PairingBody homeName={homeName} state={state} />
                 </View>
 
                 <View className="gap-3">
@@ -70,19 +56,7 @@ export function PairHomeScreen() {
                             title="Pair this phone"
                         />
                     ) : null}
-                    {state.phase === 'awaitingCode' ? (
-                        <>
-                            <Button
-                                disabled={code.length !== CODE_LENGTH}
-                                onPress={() => void pairing.submitCode(code)}
-                                size="lg"
-                                title="Pair"
-                            />
-                        </>
-                    ) : null}
-                    {state.phase === 'discovering' ||
-                    state.phase === 'awaitingCode' ||
-                    state.phase === 'pairing' ? (
+                    {inFlight(state) ? (
                         <Button
                             onPress={() => pairing.cancel()}
                             size="lg"
@@ -108,9 +82,7 @@ export function PairHomeScreen() {
                             }
                         />
                     ) : null}
-                    {state.phase !== 'paired' &&
-                    state.phase !== 'pairing' &&
-                    state.phase !== 'discovering' ? (
+                    {state.phase !== 'paired' && !inFlight(state) ? (
                         <Button
                             onPress={switchHome}
                             size="lg"
@@ -124,14 +96,25 @@ export function PairHomeScreen() {
     )
 }
 
+function inFlight(state: AccessClientPairingState): boolean {
+    return (
+        state.phase === 'discovering' ||
+        state.phase === 'verifyingController' ||
+        state.phase === 'pairing' ||
+        state.phase === 'awaitingApproval'
+    )
+}
+
 function title(state: AccessClientPairingState, homeName: string): string {
     switch (state.phase) {
         case 'idle':
             return 'Pair this phone'
         case 'discovering':
             return `Looking for ${homeName}`
-        case 'awaitingCode':
-            return 'Enter pairing code'
+        case 'verifyingController':
+            return `Checking ${homeName}`
+        case 'awaitingApproval':
+            return 'Waiting for approval'
         case 'pairing':
             return 'Pairing…'
         case 'paired':
@@ -146,49 +129,34 @@ function title(state: AccessClientPairingState, homeName: string): string {
 function PairingBody({
     state,
     homeName,
-    code,
-    onCodeChange,
 }: {
     state: AccessClientPairingState
     homeName: string
-    code: string
-    onCodeChange: (code: string) => void
 }) {
     switch (state.phase) {
         case 'idle':
             return (
                 <Message>
                     This phone needs its own access to {homeName}. Pair it at
-                    home: on the Home network, enter the 6-digit code from the
-                    Controller. Accepting an invitation works the same way.
+                    home, on the Home network. Accepting an invitation works the
+                    same way.
                 </Message>
             )
         case 'discovering':
             return <Busy label={`Looking for ${homeName} on this network…`} />
         case 'pairing':
             return <Busy label={`Pairing with ${homeName}…`} />
-        case 'awaitingCode':
+        case 'verifyingController':
             return (
-                <View className="gap-3">
-                    <Message>
-                        Found {state.controllerName} on this network. Enter the
-                        6-digit pairing code shown by the Controller.
-                    </Message>
-                    <TextInput
-                        accessibilityLabel="Pairing code"
-                        autoComplete="one-time-code"
-                        autoFocus
-                        className="h-14 rounded-sm border border-border px-4 text-center font-sans-semibold text-2xl text-foreground tracking-[0.4em]"
-                        inputMode="numeric"
-                        keyboardType="number-pad"
-                        maxLength={CODE_LENGTH}
-                        onChangeText={onCodeChange}
-                        placeholder="000000"
-                        placeholderTextColor={colors.mutedForeground}
-                        textContentType="oneTimeCode"
-                        value={code}
-                    />
-                </View>
+                <Busy
+                    label={`Checking that ${state.controllerName} is ${homeName}…`}
+                />
+            )
+        case 'awaitingApproval':
+            return (
+                <Busy
+                    label={`Approve this phone from another device that controls ${homeName}.`}
+                />
             )
         case 'paired':
             return (

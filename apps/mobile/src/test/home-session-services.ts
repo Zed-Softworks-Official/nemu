@@ -54,9 +54,17 @@ export async function pairedServices(
                           health: { status: 'ok' },
                       }
                     : null,
+            // Whichever LAN address pairing asks, this Home answers.
+            identify: async () => {
+                if (!controller.lanReachable) {
+                    throw new Error('Network Error')
+                }
+                return controller.identity()
+            },
         },
-        pairOnLan: async (_home, _baseUrl, code, staging) => {
-            await pairFakeAccessClient(controller, staging, { code })
+        pairOnLan: async (_home, _baseUrl, staging, progress) => {
+            progress.onStep?.({ step: 'pairing' })
+            await pairFakeAccessClient(controller, staging)
         },
     }
     return { services, keyStore }

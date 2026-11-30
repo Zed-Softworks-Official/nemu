@@ -1,11 +1,12 @@
 //! Local pairing and Local sessions over HTTP (ADR-0037, ADR-0039, NEM-126).
 //! Every route here is unauthenticated: the Account's verified session token,
-//! the Pairing code, the Recovery Key or the Access Client's signing key is
-//! the proof. Bytes are base64url without padding, as on the Relay wire.
+//! the Recovery Key or the Access Client's signing key is the proof. Bytes are
+//! base64url without padding, as on the Relay wire.
 //!
 //! `POST /api/pairing/runs` with no `secret` starts a signed run (ADR-0039),
-//! answered by `/pair`. Naming a `secret` starts a CPace run, answered by
-//! `/exchange` and `/confirm`.
+//! answered by `/pair`. Naming the `recoveryKey` secret starts a CPace run,
+//! answered by `/exchange` and `/confirm`; its exchange carries the Account's
+//! session token too.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -45,10 +46,9 @@ pub struct ExchangeBody {
     pub ya: String,
     pub ad_a: String,
     pub client_label: String,
-    pub user_id: String,
-    pub email: String,
-    #[serde(default)]
-    pub display_name: Option<String>,
+    /// The Account's Clerk session token. The Account is taken from it, never
+    /// from the client.
+    pub session_token: String,
 }
 
 #[derive(Serialize)]
@@ -192,9 +192,7 @@ pub async fn exchange_keys(
         &message,
         PairingClaims {
             client_label: body.client_label,
-            user_id: body.user_id,
-            email: body.email,
-            display_name: body.display_name,
+            session_token: body.session_token,
         },
     )
     .await?;

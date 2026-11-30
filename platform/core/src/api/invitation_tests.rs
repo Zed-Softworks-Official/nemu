@@ -99,14 +99,7 @@ async fn drain(home: &Home, convex: &FakeConvex) -> usize {
 }
 
 async fn owner(home: &Home) -> super::local_access_tests::Client {
-    let code = home.pairing_code().await;
-    pair(
-        home,
-        &code,
-        71,
-        identity_body("owner-1", "owner@example.com"),
-    )
-    .await
+    pair(home, 71, identity_body("owner-1", "owner@example.com")).await
 }
 
 #[tokio::test]
@@ -171,14 +164,7 @@ async fn a_member_cannot_invite() {
     owner(&home).await;
     home.member(Some("member-1"), "member@example.com", "member", "active")
         .await;
-    let code = home.pairing_code().await;
-    let member = pair(
-        &home,
-        &code,
-        72,
-        identity_body("member-1", "member@example.com"),
-    )
-    .await;
+    let member = pair(&home, 72, identity_body("member-1", "member@example.com")).await;
     let session = open_session(&home, &member).await.unwrap();
 
     let (status, body) = home
@@ -209,14 +195,7 @@ async fn accepting_an_invitation_at_pairing_publishes_it_as_accepted() {
         .await;
     drain(&home, &convex).await;
 
-    let code = home.pairing_code().await;
-    pair(
-        &home,
-        &code,
-        73,
-        identity_body("guest-1", "guest@example.com"),
-    )
-    .await;
+    pair(&home, 73, identity_body("guest-1", "guest@example.com")).await;
 
     assert_eq!(drain(&home, &convex).await, 1);
     assert_eq!(

@@ -1,7 +1,7 @@
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use ed25519_dalek::{SigningKey, VerifyingKey};
-use rand::{Rng, RngExt};
+use rand::Rng;
 use sha2::{Digest, Sha256};
 
 pub fn sha256_hex(input: &str) -> String {
@@ -13,11 +13,6 @@ pub fn random_token() -> String {
     let mut bytes = [0u8; 32];
     rand::rng().fill_bytes(&mut bytes);
     hex::encode(bytes)
-}
-
-pub fn generate_pairing_code() -> String {
-    let n = rand::rng().random_range(0..1_000_000u32);
-    format!("{n:06}")
 }
 
 pub fn generate_controller_id() -> String {
