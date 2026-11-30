@@ -31,6 +31,9 @@ export class ApiError extends Error {
     }
 }
 
+/** The client holds no connection to the Home, so nothing was sent. */
+export const NOT_CONNECTED_ERROR_CODE = 'not_connected'
+
 export const healthResponseSchema = z.object({
     status: z.string(),
 })

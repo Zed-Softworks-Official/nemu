@@ -95,7 +95,10 @@ export class FakeRelayMailbox {
     readonly queried: string[][] = []
     readonly stored: Stored[] = []
     identityEpoch: number
-    connected: boolean
+    private online: boolean
+    private readonly connectionListeners = new Set<
+        (state: { isWebSocketConnected: boolean }) => void
+    >()
     window: ReplayWindow = EMPTY_REPLAY_WINDOW
     /** Whether the Access Client is still paired; otherwise `unknown`. */
     paired = true
@@ -136,7 +139,19 @@ export class FakeRelayMailbox {
     constructor(options: FakeRelayMailboxOptions = {}) {
         this.answer = options.answer ?? (() => undefined)
         this.identityEpoch = options.identityEpoch ?? 1
-        this.connected = options.connected ?? true
+        this.online = options.connected ?? true
+    }
+
+    /** Whether Convex's socket is up, as `connectionState()` reports it. */
+    get connected(): boolean {
+        return this.online
+    }
+
+    set connected(connected: boolean) {
+        this.online = connected
+        for (const listener of this.connectionListeners) {
+            listener({ isWebSocketConnected: connected })
+        }
     }
 
     get controllerSigningKey(): Uint8Array {
@@ -337,6 +352,12 @@ export class FakeRelayMailbox {
 
     readonly convex = {
         connectionState: () => ({ isWebSocketConnected: this.connected }),
+        subscribeToConnectionState: (
+            listener: (state: { isWebSocketConnected: boolean }) => void
+        ) => {
+            this.connectionListeners.add(listener)
+            return () => this.connectionListeners.delete(listener)
+        },
         mutation: async (ref: unknown, args: Record<string, unknown>) => {
             if (ref === FAKE_RELAY_API.acknowledge) {
                 const messageIds = args.messageIds as string[]
