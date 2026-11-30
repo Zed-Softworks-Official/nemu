@@ -162,17 +162,6 @@ async fn main() {
         history_pool,
         config.home.clone(),
     ));
-    if let Err(error) = capabilities::history_budget::resolve_data_directory(
-        &pool,
-        &capabilities.postgres_data_dir(),
-    )
-    .await
-    {
-        warn!(%error, "postgres data directory was not resolved");
-    }
-    capabilities.spawn_freshness_loop();
-    capabilities.spawn_history_loop();
-
     let home = Home {
         db: pool,
         history_query_pool,
@@ -195,6 +184,11 @@ async fn main() {
         account_verifier,
         updater: Arc::new(SocketUpdater::new(config.updater_socket.clone())),
     };
+    if let Err(error) = capabilities::history_budget::resolve_data_directory(&home).await {
+        warn!(%error, "postgres data directory was not resolved");
+    }
+    home.capabilities.spawn_freshness_loop();
+    home.capabilities.spawn_history_loop();
     retention::spawn(home.clone());
     let relay = RelayState::new(home.clone(), convex);
 

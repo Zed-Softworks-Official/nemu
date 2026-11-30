@@ -35,6 +35,7 @@ pub struct CapabilityService {
     history_store: super::history::HistoryRepository,
     history_journal_path: std::path::PathBuf,
     postgres_data_dir: Arc<super::history_budget::PostgresDataDir>,
+    admission: Arc<super::admission_journal::AdmissionStatus>,
     diagnostic_tx: mpsc::UnboundedSender<DiagnosticWrite>,
 }
 
@@ -43,19 +44,22 @@ impl CapabilityService {
         let postgres_data_dir = Arc::new(super::history_budget::PostgresDataDir::new(
             config.postgres_data_dir,
         ));
+        let admission = Arc::new(super::admission_journal::AdmissionStatus::default());
         let (diagnostic_tx, diagnostic_rx) = mpsc::unbounded_channel();
         diagnostics::spawn_writer(pool.clone(), diagnostic_rx);
         Self {
             repository: CapabilityRepository::new(pool),
             current: Arc::new(CurrentState::new(StateEpoch::new())),
             manifests: Mutex::new(HashMap::new()),
-            history: Arc::new(Mutex::new(super::history::HistoryGate::watching(
+            history: Arc::new(Mutex::new(super::history::HistoryGate::new(
                 super::history::HISTORY_QUEUE_CAPACITY,
                 Arc::clone(&postgres_data_dir),
+                Arc::clone(&admission),
             ))),
             history_store: super::history::HistoryRepository::new(history_pool),
             history_journal_path: config.history_journal_path,
             postgres_data_dir,
+            admission,
             diagnostic_tx,
         }
     }
@@ -235,11 +239,17 @@ impl CapabilityService {
             Arc::clone(&self.history),
             self.history_store.clone(),
             self.history_journal_path.clone(),
+            Arc::clone(&self.admission),
         );
     }
 
+    /// This Home's History health: open gaps, coverage, and queue pressure.
+    pub fn history_health(&self) -> super::admission_journal::HistoryHealth {
+        self.admission.health()
+    }
+
     /// Where this Home's PostgreSQL keeps its data, for History budgeting.
-    pub fn postgres_data_dir(&self) -> Arc<super::history_budget::PostgresDataDir> {
+    pub(crate) fn postgres_data_dir(&self) -> Arc<super::history_budget::PostgresDataDir> {
         Arc::clone(&self.postgres_data_dir)
     }
 
