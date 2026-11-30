@@ -4,18 +4,21 @@ import { ActivityIndicator, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 
 import {
+    type JoinKind,
     useAccessClientPairing,
     useHomeSession,
 } from '~/components/home-session'
 import { Button } from '~/components/ui/button'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
+import { clientLabel } from '~/lib/client-label'
 
 const StyledSafeAreaView = styled(SafeAreaView)
 
 /** Guides an installation that is not paired through Access Client pairing. */
 export function PairHomeScreen() {
-    const { switchHome, completePairing, pairingNotice } = useHomeSession()
+    const { switchHome, completePairing, pairingNotice, joining } =
+        useHomeSession()
     const { home, state, pairing } = useAccessClientPairing()
 
     if (!home || !pairing) return null
@@ -37,7 +40,7 @@ export function PairHomeScreen() {
                             accessibilityRole="header"
                             className="font-semibold text-3xl text-foreground"
                         >
-                            {title(state, homeName)}
+                            {title(state, homeName, joining)}
                         </Text>
                     </View>
                     {pairingNotice && state.phase === 'idle' ? (
@@ -45,7 +48,11 @@ export function PairHomeScreen() {
                             {pairingNotice}
                         </Text>
                     ) : null}
-                    <PairingBody homeName={homeName} state={state} />
+                    <PairingBody
+                        homeName={homeName}
+                        joining={joining}
+                        state={state}
+                    />
                 </View>
 
                 <View className="gap-3">
@@ -53,7 +60,7 @@ export function PairHomeScreen() {
                         <Button
                             onPress={start}
                             size="lg"
-                            title="Pair this phone"
+                            title={startTitle(joining, homeName)}
                         />
                     ) : null}
                     {inFlight(state) ? (
@@ -105,10 +112,20 @@ function inFlight(state: AccessClientPairingState): boolean {
     )
 }
 
-function title(state: AccessClientPairingState, homeName: string): string {
+function startTitle(joining: JoinKind | null, homeName: string): string {
+    if (joining === 'claim') return `Set up ${homeName}`
+    if (joining === 'invitation') return `Join ${homeName}`
+    return 'Pair this phone'
+}
+
+function title(
+    state: AccessClientPairingState,
+    homeName: string,
+    joining: JoinKind | null
+): string {
     switch (state.phase) {
         case 'idle':
-            return 'Pair this phone'
+            return startTitle(joining, homeName)
         case 'discovering':
             return `Looking for ${homeName}`
         case 'verifyingController':
@@ -118,7 +135,7 @@ function title(state: AccessClientPairingState, homeName: string): string {
         case 'pairing':
             return 'Pairing…'
         case 'paired':
-            return 'Paired'
+            return joining === 'claim' ? `${homeName} is your Home` : 'Paired'
         case 'cancelled':
             return 'Pairing cancelled'
         case 'failed':
@@ -129,17 +146,36 @@ function title(state: AccessClientPairingState, homeName: string): string {
 function PairingBody({
     state,
     homeName,
+    joining,
 }: {
     state: AccessClientPairingState
     homeName: string
+    joining: JoinKind | null
 }) {
     switch (state.phase) {
         case 'idle':
+            if (joining === 'claim') {
+                return (
+                    <Message>
+                        You become the first Owner of {homeName}. Stay on this
+                        Wi-Fi network while this phone sets it up. Only one
+                        account can claim a new Controller.
+                    </Message>
+                )
+            }
+            if (joining === 'invitation') {
+                return (
+                    <Message>
+                        You’re invited to {homeName}. Join it here, on the
+                        Home’s Wi-Fi network. Your invitation is all it needs.
+                    </Message>
+                )
+            }
             return (
                 <Message>
                     This phone needs its own access to {homeName}. Pair it at
-                    home, on the Home network. Accepting an invitation works the
-                    same way.
+                    home, on the Home network. Someone in {homeName} approves it
+                    with one tap.
                 </Message>
             )
         case 'discovering':
@@ -154,14 +190,22 @@ function PairingBody({
             )
         case 'awaitingApproval':
             return (
-                <Busy
-                    label={`Approve this phone from another device that controls ${homeName}.`}
-                />
+                <View className="gap-3">
+                    <Busy
+                        label={`Open Nemu on another phone or browser you use with ${homeName}, or ask an Owner, and approve “${clientLabel()}”.`}
+                    />
+                    <Message>
+                        This phone carries on by itself once it is approved. The
+                        request expires at {formatTime(state.expiresAt)}.
+                    </Message>
+                </View>
             )
         case 'paired':
             return (
                 <Message>
-                    This phone can now control {homeName}, at home and away.
+                    {joining === 'claim'
+                        ? `You are the Owner of ${homeName}. This phone can now control it, at home and away.`
+                        : `This phone can now control ${homeName}, at home and away.`}
                 </Message>
             )
         case 'cancelled':
@@ -174,6 +218,12 @@ function PairingBody({
         case 'failed':
             return <Message role="alert">{state.message}</Message>
     }
+}
+
+function formatTime(iso: string): string {
+    const date = new Date(iso)
+    if (Number.isNaN(date.getTime())) return 'in 5 minutes'
+    return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 }
 
 function Message({

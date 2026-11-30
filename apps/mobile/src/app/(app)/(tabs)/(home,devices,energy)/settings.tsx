@@ -2,6 +2,7 @@ import { styled } from 'nativewind'
 import { ScrollView, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 
+import { AccessClientApprovals } from '~/components/access-client-approvals'
 import { HealthSettings } from '~/components/health-settings'
 import { HomeAccessSettings } from '~/components/home-access-settings'
 import { useHomeSession } from '~/components/home-session'
@@ -38,6 +39,7 @@ export default function SettingsScreen() {
                         </View>
                         <ReleaseSettings />
                         <HealthSettings />
+                        <AccessClientApprovals />
                         <HomeAccessSettings />
                     </ScrollView>
                 </StyledSafeAreaView>
