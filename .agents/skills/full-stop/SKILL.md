@@ -6,8 +6,7 @@ description: Trigger this if the user says 'full stop', usually as "implement NE
 # Full Stop
 
 Repo-owned fork of tstack `full-stop` at
-`t3dotgg/tstack@11e37a74d0a6868c121cd0910ab2b3bd9873b92a`. It is not in
-`skills-lock.json`; re-sync by hand.
+`t3dotgg/tstack@11e37a74d0a6868c121cd0910ab2b3bd9873b92a`.
 
 Do the same work as `full-send`, but stop with the PR to `canary` ready for
 the user to merge. Never merge it.
@@ -15,16 +14,14 @@ the user to merge. Never merge it.
 Read [full-send](../full-send/SKILL.md) and follow it in full: routing,
 ticket generation without approval, implementation, review, proof, the PR,
 Linear, and babysitting. An explicit "full stop" request authorizes that
-work without a separate "full send" request. That includes full-send's
-testing permission. A "full stop" request is the permission for the test
-methods Proof needs, even when a project file says to ask first, for
-example before computer use. Use those methods directly. Its merge
-permission does not apply. The overrides below take precedence.
+work, including full-send's testing permission, without a separate "full
+send" request. Its merge permission does not apply. The overrides below take
+precedence.
 
 ## No merging
 
-You may commit, push, merge `origin/canary` in, fix conflicts, and use
-`--force-with-lease` on this task's branch. Never merge the PR, enable
+You may commit, push, merge `origin/canary` in, and fix conflicts on this
+task's branch. Never merge the PR, enable
 auto-merge, enter a merge queue, push to `canary` or `master`, bypass branch
 protection, or delegate those actions.
 
@@ -58,7 +55,6 @@ cleanup: remove the implementer worktrees and local ticket branches. Tickets
 stay In Review.
 
 In T3 Code, call `unwatch_pull_request` before the handoff or a question.
-Report the PR link, final head, verdict, proof commands and results, reviewer
-outcomes, the generated ticket breakdown and sizing choices, follow-ups
-filed, the decision log, and remaining risks. State whether the PR is still
+Report as in full-send's step 11, with the final head and verdict in place
+of the merge commit, plus remaining risks. State whether the PR is still
 open and unmerged.

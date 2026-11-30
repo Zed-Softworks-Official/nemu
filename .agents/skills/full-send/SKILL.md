@@ -6,9 +6,8 @@ description: Trigger this if the user says 'full send', usually as "implement NE
 # Full Send
 
 Repo-owned fork of tstack `full-send` at
-`t3dotgg/tstack@11e37a74d0a6868c121cd0910ab2b3bd9873b92a`. It is not in
-`skills-lock.json`; re-sync by hand. The Nemu flow below replaces upstream's
-steps: work lands on `canary` through one PR, never on `master`.
+`t3dotgg/tstack@11e37a74d0a6868c121cd0910ab2b3bd9873b92a`. The Nemu flow
+below replaces upstream's steps.
 
 If the user triggered this, it's because they are not watching this thread, and
 they want you to complete the work end-to-end autonomously. Your updates and
@@ -21,7 +20,6 @@ assume full autonomy. If they did, everything below applies.
 The user grants you permission to:
 
 - Merge the PR into `canary` once the merge gate passes.
-- Force-push the PR's own branch with `--force-with-lease` after a rebase.
 - Use the test methods that Proof needs, without asking first.
 - Create, relate, label, and move Linear issues as the steps below say.
 
@@ -48,21 +46,19 @@ one appears.
 
 ## Nemu rules at every step
 
-- Base is `origin/canary`. Branches are cut from it, PRs target it. Never
-  open, touch, or merge anything into `master`, and never a `canary` →
-  `master` promotion PR. The locked tstack skills say "main" or "default
-  branch"; read that as `canary` every time.
-- Linear follows `docs/agents/issue-tracker.md`. Tickets go In Progress when
-  their work starts and In Review when the PR opens. This workflow never marks
-  a ticket Done; Done means the work reached `master`.
+- Branches follow "Branches" in `AGENTS.md`. Never touch `master` or open a
+  `canary` → `master` promotion PR. Where a locked tstack skill says "main"
+  or "default branch", read `canary`.
+- Linear follows `docs/agents/issue-tracker.md`. This workflow never marks a
+  ticket Done.
 - You are the orchestrator. Children report follow-ups and declined findings
   to you; you file each one once, under `{spec} follow-ups` (the spec's
   identifier, or the single ticket's).
 - Children run on the session model: omit `target.model` and effort options
   on every `delegate_task` except the reviewers named below. Background
   children are always `delegate_task`, never a background native `Agent`.
-- Every commit body carries `Refs NEM-…` for its ticket. Commits are signed
-  (the `canary` ruleset requires it): keep the repo's signing config.
+- Commits carry `Refs NEM-…` per `docs/agents/issue-tracker.md` and are
+  signed (the `canary` ruleset requires it): keep the repo's signing config.
 - The **work branch** is the integration branch (steps 2–3) or the single
   ticket's branch (step 4). Review, proof, and the PR all happen on it.
 - Keep a **decision log** from step 1 on: every call you made for the user.
@@ -104,7 +100,7 @@ with the spec as the source, with these overrides:
 
 `implement-spec` is user-invoked, so read
 [`.agents/skills/implement-spec/SKILL.md`](../implement-spec/SKILL.md) and
-follow its steps 1, 2, 4, 6, and 9, with these overrides:
+follow its steps 1, 2, 4, and 6, with these overrides:
 
 - **Integration branch.** Check out a local branch named from the spec's
   `gitBranchName`, cut from `origin/canary` (reuse it if it exists). Stay on
@@ -122,7 +118,8 @@ follow its steps 1, 2, 4, 6, and 9, with these overrides:
   Notes: <notes dir, if step 2 of implement-spec wrote one>.
   Your worktree starts from integration branch <name> at <sha>; confirm it.
   Read AGENTS.md and CODING_STANDARDS.md, then every principle skill
-  CODING_STANDARDS.md lists that applies to this ticket. Build it with the
+  CODING_STANDARDS.md lists that applies to this ticket. Use the Graphify
+  MCP tools before grep to explore code. Build it with the
   tdd skill. The ticket's acceptance criteria are the agreed test seams:
   don't ask the user to confirm seams, and report any seam you chose beyond
   them. Commit on your branch with `Refs <ticket id>` in each body.
@@ -142,8 +139,10 @@ follow its steps 1, 2, 4, 6, and 9, with these overrides:
   child reports.
 - **Frontier.** After every merge, start each newly unblocked ticket (its
   step 6). Follow the child's `next` notice; do not poll it.
-- **Review.** Replace its step 7 with step 5 below. Keep every worktree and
-  ticket branch until step 10.
+- **Review.** Replace its step 7 with step 5 below.
+- **Cleanup.** Override of "Branches" in `AGENTS.md`: keep every worktree and
+  ticket branch after its merge, until step 10, so a review fix can reach
+  them.
 
 ### 4. Implement a single ticket
 
@@ -152,7 +151,9 @@ follow its steps 1, 2, 4, 6, and 9, with these overrides:
 Move the ticket to In Progress and assign it first. Work on a branch named
 from the ticket's `gitBranchName`, cut from `origin/canary`. Read
 `CODING_STANDARDS.md` and the principle skills that apply before writing
-code. Its closing `code-review` call is step 5 below.
+code. When it calls `tdd`, the ticket's acceptance criteria are the agreed
+test seams: don't ask the user to confirm seams, and log any seam you chose
+beyond them. Its closing `code-review` call is step 5 below.
 
 ### 5. Review
 
@@ -162,12 +163,15 @@ code. Its closing `code-review` call is step 5 below.
    children (`role: "review"`, `mode: "async"`) on the latest Fable at high
    effort: call `orchestrator_capabilities`, pick the newest Fable model and
    its effort option, never hardcode either. Outside T3, use two native
-   `Agent` subagents with `model: "fable"` and `effort: "high"`. Wait for both
-   before aggregating.
+   `Agent` subagents with `model: "fable"` and `effort: "high"`. Tell each
+   child to use the Graphify MCP tools before grep. Wait for both before
+   aggregating.
 2. **Fix.** Hand the whole aggregated report to one fresh implementer
    (`delegate_task` as in step 3, from the work branch tip). It fixes every
    finding it agrees with, declines the rest with a one-line reason, and
-   reports declined ones as follow-ups. Merge its branch as in step 3.
+   reports declined ones as follow-ups. If a fix calls `tdd`, the findings
+   are the agreed test seams: it doesn't ask the user to confirm seams, and
+   reports any seam it chose beyond them. Merge its branch as in step 3.
 3. **opus-loop.** Invoke the `opus-loop` skill against `origin/canary` on
    the work branch. If the request says "fable
    loop", tell opus-loop to use Fable. If it says "sol loop", invoke
@@ -198,10 +202,9 @@ Link the PR in T3 (`link_pull_request`).
 ### 8. Update Linear
 
 1. File every follow-up and declined finding so far (implementers,
-   code-review, the loop) once, as a sub-issue of `{spec} follow-ups`, per
-   "Follow-up tickets" in `docs/agents/issue-tracker.md`.
-2. Move every ticket to In Review with a comment per that doc: what shipped,
-   what was not verified, and its follow-ups as linked titles.
+   code-review, the loop) once, per "Follow-up tickets" in
+   `docs/agents/issue-tracker.md`.
+2. Move every ticket to In Review with the comment that doc asks for.
 
 Findings declined later, during step 9, are filed the same way as they come.
 
@@ -303,7 +306,7 @@ Ask only when you cannot continue alone:
 - You cannot prove the change.
 - The merge gate cannot pass, and you cannot fix that yourself.
 - The next step is outside the grant above: deleting data, touching production,
-  changing things outside the repo, closing a PR, or force-pushing any other
+  changing things outside the repo, closing a PR, or force-pushing any
   branch.
 - The goal is ambiguous in a way that changes the result.
 - Another PR makes this one obsolete.

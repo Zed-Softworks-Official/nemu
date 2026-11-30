@@ -5,8 +5,8 @@ description: Use when the user says "opus loop" or "fable loop".
 
 # opus-loop
 
-Repo-owned. Derived from tstack `sol-loop` at
-`t3dotgg/tstack@11e37a74d0a6868c121cd0910ab2b3bd9873b92a`. Re-sync by hand.
+Repo-owned fork of tstack `sol-loop` at
+`t3dotgg/tstack@11e37a74d0a6868c121cd0910ab2b3bd9873b92a`.
 
 This is a workflow for making your code changes more correct before (or
 sometimes after) filing a pull request: an Opus reviewer checks your change in
@@ -18,10 +18,10 @@ of scope creep and don't be scared to push back.
 ## Reviewer
 
 - Default: the latest Opus at high effort.
-- "fable loop": the latest Fable (Fable 5.2 or newer) at high effort.
+- "fable loop": the latest Fable at high effort.
 - A version the user names wins over both.
 
-Resolve the model at runtime. Do not hardcode an ID.
+Resolve "latest" at runtime from the models the harness lists.
 
 ## Budget
 
@@ -41,8 +41,8 @@ Run `git status --short`. Do not stash, discard, or include unrelated
 changes. Limit review to the change paths if they separate cleanly.
 Otherwise stop and ask.
 
-Find the base after `git fetch origin`. Nemu work lands on `canary`, not the
-default branch (`AGENTS.md`, "Branches"):
+Find the base after `git fetch origin`; per "Branches" in `AGENTS.md` it is
+`canary`, not the default branch:
 
 - PR: `gh pr view <n> --json baseRefName,headRefOid`. Check out the branch
   only if clean. Confirm `HEAD` is the PR head, or ahead only by this
@@ -80,10 +80,11 @@ Round 1 brief (children get no history):
 Review only. Do not edit, commit, push, comment on PRs, or start subagents.
 Repo: <abs path> Base: <sha> Intent: <intent> Out of scope: <scope> Checks: <results>
 See: git diff <base> [-- <paths>]; git status --short (read untracked).
-Read surrounding code. Find bugs, broken callers, mismatch with intent.
-Read the Privacy section of AGENTS.md. Any breach is a blocker: readable
-Home data reaching Convex, a private key leaving the Controller, Device
-identifiers, Commands, or state in cloud logs, or anything else it forbids.
+Use the Graphify MCP tools before grep for callers and impact. Read
+surrounding code. Find bugs, broken callers, mismatch with intent.
+Read the Privacy section of AGENTS.md. Any breach of it is a blocker, for
+example readable Home data reaching Convex, a private key leaving the
+Controller, or Device identifiers or state in cloud logs.
 Skip style unless it hides a bug. Hold to the smallest change. Flag code,
 tests, or guards the intent does not need. Other paths, rare cases, small
 perf, extra compat: nits.
@@ -132,8 +133,8 @@ blurb:
 
 Add `on <effort>` only if verified.
 
-Declined findings are follow-ups. Under a calling orchestrator (full-send,
-full-stop, implement-spec), hand them back to it. Otherwise file each once
+Declined findings are follow-ups. Under a calling orchestrator (full-send
+or full-stop), hand them back to it. Otherwise file each once
 under `{identifier} follow-ups` per `docs/agents/issue-tracker.md`.
 
 Report: rounds, model, what the reviewer changed, diff size before/after,
