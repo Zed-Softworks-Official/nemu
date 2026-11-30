@@ -31,12 +31,15 @@ import {
     scalarMultVfy,
 } from './cpace.ts'
 import {
+    encodeResponseHeader,
     type RequestHeader,
     type RequestKeys,
+    requestDigest,
     type SealedRequest,
+    type SealedResponse,
     sealPush,
     sealRequest,
-    sealResponse,
+    sealResponseWithNonce,
 } from './envelope.ts'
 import { type AccessGrant, issueGrant } from './grant.ts'
 import { x25519PublicKey } from './hpke.ts'
@@ -822,35 +825,65 @@ export async function buildRelayCryptoVectors() {
         header: { ...command.sealed.header, counter: 9 },
     }
 
-    const response = await sealResponse({
-        request: command.sealed,
-        keys: command.keys,
-        plaintext: utf8Encode('{"ok":true,"outcome":"accepted"}'),
-        controllerSigner: signer(controller),
-    })
+    const responseNonce = '0102030405060708090a0b0c'
+    const response = await sealResponseWithNonce(
+        {
+            request: command.sealed,
+            keys: command.keys,
+            plaintext: utf8Encode('{"ok":true,"outcome":"accepted"}'),
+            controllerSigner: signer(controller),
+        },
+        hexDecode(responseNonce)
+    )
     // The Controller's genuine answers to copies of `command` that Convex
     // rewrote: they share its `enc`, so its response key.
     const refusal = utf8Encode(
         '{"type":"commandResult","ok":false,"error":{"code":"unknown_access_client","message":"pair again"}}'
     )
-    const replyToRewritten = (request: SealedRequest) =>
-        sealResponse({
-            request,
+    const replyToRewritten = (request: SealedRequest, nonce: string) =>
+        sealResponseWithNonce(
+            {
+                request,
+                keys: command.keys,
+                plaintext: refusal,
+                controllerSigner: signer(controller),
+            },
+            hexDecode(nonce)
+        )
+    const replyToRecounted = await replyToRewritten(
+        tamperedHeader,
+        '1112131415161718191a1b1c'
+    )
+    const replyToResigned = await replyToRewritten(
+        { ...command.sealed, signature: tamper(command.sealed.signature) },
+        '2122232425262728292a2b2c'
+    )
+    const forgedResponse = await sealResponseWithNonce(
+        {
+            request: command.sealed,
             keys: command.keys,
-            plaintext: refusal,
-            controllerSigner: signer(controller),
-        })
-    const replyToRecounted = await replyToRewritten(tamperedHeader)
-    const replyToResigned = await replyToRewritten({
-        ...command.sealed,
-        signature: tamper(command.sealed.signature),
-    })
-    const forgedResponse = await sealResponse({
-        request: command.sealed,
-        keys: command.keys,
-        plaintext: utf8Encode('{"ok":true,"outcome":"accepted"}'),
-        controllerSigner: signer(impostor),
-    })
+            plaintext: utf8Encode('{"ok":true,"outcome":"accepted"}'),
+            controllerSigner: signer(impostor),
+        },
+        hexDecode('3132333435363738393a3b3c')
+    )
+    // Signed by the Controller, but too short to hold a nonce.
+    const nonceless = hexDecode('0102030405')
+    const noncelessResponse: SealedResponse = {
+        header: response.header,
+        ciphertext: b64urlEncode(nonceless),
+        signature: b64urlEncode(
+            await signer(controller).sign(
+                lvCat(
+                    encodeResponseHeader(
+                        response.header,
+                        requestDigest(command.sealed)
+                    ),
+                    nonceless
+                )
+            )
+        ),
+    }
     const pushPlaintexts = [
         {
             name: 'capability change 1',
@@ -1079,6 +1112,7 @@ export async function buildRelayCryptoVectors() {
                 name: 'command outcome',
                 request: command.name,
                 plaintext: '{"ok":true,"outcome":"accepted"}',
+                nonce: responseNonce,
                 sealed: response,
             },
         ],
@@ -1355,6 +1389,12 @@ export async function buildRelayCryptoVectors() {
                         ciphertext: tamper(response.ciphertext),
                     },
                     expectedError: 'bad_signature',
+                },
+                {
+                    name: 'too short to hold its nonce',
+                    request: command.name,
+                    sealed: noncelessResponse,
+                    expectedError: 'malformed',
                 },
                 {
                     name: 'the Controller answering a copy with another counter',

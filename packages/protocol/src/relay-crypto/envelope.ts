@@ -2,12 +2,14 @@
 // `relay_crypto::envelope`; see that module for the construction.
 
 import { sha256 } from '@noble/hashes/sha2.js'
+import { randomBytes } from '@noble/hashes/utils.js'
 import { z } from 'zod'
 
 import {
     b64urlDecode,
     b64urlDecodeLength,
     b64urlEncode,
+    concatBytes,
     lvCat,
     u64be,
     utf8Encode,
@@ -26,7 +28,7 @@ import { type Ed25519Signer, ed25519Verify } from './signing.ts'
 
 export const HPKE_INFO = utf8Encode('nemu-relay-v1')
 const REQUEST_LABEL = utf8Encode('nemu-relay-request-v1')
-const RESPONSE_LABEL = utf8Encode('nemu-relay-response-v2')
+const RESPONSE_LABEL = utf8Encode('nemu-relay-response-v3')
 const PUSH_LABEL = utf8Encode('nemu-relay-push-v1')
 const RESPONSE_KEY_LABEL = utf8Encode('nemu-relay-response-key')
 const PUSH_KEY_LABEL = utf8Encode('nemu-relay-push-key')
@@ -411,20 +413,37 @@ export function replyKeys(input: {
 // ---------------------------------------------------------------------------
 // Responses
 
-/** Seals the response to `request`, exactly as the Controller received it. */
-export async function sealResponse(input: {
+type SealResponseInput = {
     request: SealedRequest
     keys: RequestKeys
     plaintext: Uint8Array
     controllerSigner: Ed25519Signer
-}): Promise<SealedResponse> {
+}
+
+/**
+ * Seals the response to `request`, exactly as the Controller received it,
+ * under a random nonce sent in front of the ciphertext.
+ */
+export function sealResponse(
+    input: SealResponseInput
+): Promise<SealedResponse> {
+    return sealResponseWithNonce(input, randomBytes(NONCE_LENGTH))
+}
+
+/**
+ * Wire vectors only, so not exported from the package. A nonce must never
+ * repeat under one response key.
+ */
+export async function sealResponseWithNonce(
+    input: SealResponseInput,
+    nonce: Uint8Array
+): Promise<SealedResponse> {
+    if (nonce.length !== NONCE_LENGTH) throw new RelayCryptoError('malformed')
     const header = responseHeaderFor(input.request.header)
     const aad = encodeResponseHeader(header, requestDigest(input.request))
-    const ciphertext = aeadSeal(
-        input.keys.responseKey,
-        counterNonce(0),
-        aad,
-        input.plaintext
+    const ciphertext = concatBytes(
+        nonce,
+        aeadSeal(input.keys.responseKey, nonce, aad, input.plaintext)
     )
     const signature = await input.controllerSigner.sign(lvCat(aad, ciphertext))
     return {
@@ -458,7 +477,15 @@ export function openResponse(input: {
         lvCat(aad, ciphertext),
         parsed.data.signature
     )
-    return openOrThrow(input.keys.responseKey, counterNonce(0), aad, ciphertext)
+    if (ciphertext.length < NONCE_LENGTH) {
+        throw new RelayCryptoError('malformed')
+    }
+    return openOrThrow(
+        input.keys.responseKey,
+        ciphertext.subarray(0, NONCE_LENGTH),
+        aad,
+        ciphertext.subarray(NONCE_LENGTH)
+    )
 }
 
 // ---------------------------------------------------------------------------
