@@ -59,7 +59,6 @@ pub struct NewDevice<'a> {
 #[diesel(table_name = crate::schema::devices)]
 pub struct UpdateDevice {
     pub friendly_name: Option<String>,
-    pub device_type: Option<String>,
     pub model: Option<Option<String>>,
     pub room_id: Option<Option<Uuid>>,
     pub enabled: Option<bool>,
