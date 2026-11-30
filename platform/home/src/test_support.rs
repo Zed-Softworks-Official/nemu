@@ -110,6 +110,11 @@ pub fn home(pool: DbPool, controller_id: &str) -> Home {
         capabilities: Arc::new(crate::capabilities::CapabilityService::new(
             pool.clone(),
             pool,
+            crate::config::HomeConfig {
+                history_journal_path: std::env::temp_dir()
+                    .join(crate::config::HISTORY_JOURNAL_FILE),
+                postgres_data_dir: None,
+            },
         )),
         commands: Arc::new(NullPublisher),
         events: tokio::sync::broadcast::channel(8).0,

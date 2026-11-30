@@ -56,8 +56,6 @@ async fn main() {
         .join(", ");
     info!(listen = %config.listen_addr, mqtt = %format!("{}:{}", config.mqtt_host, config.mqtt_port), %bridges, "starting nemu-core");
 
-    nemu_home::config::install(config.home.clone());
-
     let manager = Manager::new(config.database_url.clone(), Runtime::Tokio1);
     let pool = Pool::builder(manager)
         .max_size(16)
@@ -72,10 +70,6 @@ async fn main() {
             .expect("db interact failed")
             .expect("db migrate/ping failed");
         info!("database migrations applied; pool ready");
-    }
-
-    if let Err(error) = capabilities::history_budget::resolve_data_directory(&pool).await {
-        warn!(%error, "postgres data directory was not resolved");
     }
 
     let identity = load_or_create_identity(&pool, &config.controller_name)
@@ -163,10 +157,21 @@ async fn main() {
         .max_size(capabilities::history_query::HISTORY_QUERY_POOL_SIZE)
         .build()
         .expect("failed to create history query pool");
-    let capabilities = Arc::new(CapabilityService::new(pool.clone(), history_pool));
+    let capabilities = Arc::new(CapabilityService::new(
+        pool.clone(),
+        history_pool,
+        config.home.clone(),
+    ));
+    if let Err(error) = capabilities::history_budget::resolve_data_directory(
+        &pool,
+        &capabilities.postgres_data_dir(),
+    )
+    .await
+    {
+        warn!(%error, "postgres data directory was not resolved");
+    }
     capabilities.spawn_freshness_loop();
     capabilities.spawn_history_loop();
-    retention::spawn(pool.clone());
 
     let home = Home {
         db: pool,
@@ -190,6 +195,7 @@ async fn main() {
         account_verifier,
         updater: Arc::new(SocketUpdater::new(config.updater_socket.clone())),
     };
+    retention::spawn(home.clone());
     let relay = RelayState::new(home.clone(), convex);
 
     spawn_mqtt_loop(home.clone(), mqtt_handle, eventloop);

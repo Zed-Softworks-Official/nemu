@@ -78,7 +78,7 @@ pub(crate) async fn show(
     auth: AuthenticatedClient,
 ) -> ApiResult<Json<HistoryBudgetView>> {
     require_owner(&state.home, &auth).await?;
-    let snapshot = history_budget::load_snapshot(&state.home.db)
+    let snapshot = history_budget::load_snapshot(&state.home)
         .await
         .map_err(Error::internal)?;
     Ok(Json(snapshot.view()))
@@ -96,7 +96,7 @@ pub(crate) async fn update(
             "History budget must fit in a signed 64-bit integer",
         )
     })?;
-    let snapshot = history_budget::load_snapshot(&state.home.db)
+    let snapshot = history_budget::load_snapshot(&state.home)
         .await
         .map_err(Error::internal)?;
     let decision = history_budget::evaluate_budget_change(

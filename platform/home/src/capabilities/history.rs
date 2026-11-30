@@ -51,11 +51,13 @@ impl HistoryBatch {
     }
 }
 
-fn default_disk_floor() -> Arc<dyn Fn() -> bool + Send + Sync> {
+fn default_disk_floor(
+    data_dir: Arc<super::history_budget::PostgresDataDir>,
+) -> Arc<dyn Fn() -> bool + Send + Sync> {
     if cfg!(test) {
         Arc::new(|| false)
     } else {
-        Arc::new(super::history_budget::live_disk_floor_breached)
+        Arc::new(move || super::history_budget::live_disk_floor_breached(&data_dir))
     }
 }
 
@@ -115,7 +117,16 @@ pub(super) fn outside_correction_window(
 }
 
 impl HistoryGate {
+    #[cfg(test)]
     pub(super) fn new(capacity: usize) -> Self {
+        Self::watching(capacity, Arc::default())
+    }
+
+    /// A gate whose disk floor reads the filesystem under `data_dir`.
+    pub(super) fn watching(
+        capacity: usize,
+        data_dir: Arc<super::history_budget::PostgresDataDir>,
+    ) -> Self {
         Self {
             capacity,
             recording_since: HashMap::new(),
@@ -126,7 +137,7 @@ impl HistoryGate {
             lanes: HashMap::new(),
             order: VecDeque::new(),
             queued: 0,
-            disk_floor_breached: default_disk_floor(),
+            disk_floor_breached: default_disk_floor(data_dir),
             pressure_since: None,
             storage_since: None,
             untrusted_since: None,
@@ -615,13 +626,16 @@ impl From<std::num::TryFromIntError> for HistoryStoreError {
     }
 }
 
-pub(super) fn spawn_loop(gate: Arc<Mutex<HistoryGate>>, store: HistoryRepository) {
+pub(super) fn spawn_loop(
+    gate: Arc<Mutex<HistoryGate>>,
+    store: HistoryRepository,
+    journal_path: std::path::PathBuf,
+) {
     tokio::spawn(async move {
-        let opened =
-            AdmissionJournal::open(&admission_journal::journal_path()).unwrap_or_else(|error| {
-                tracing::warn!(%error, "history admission journal unavailable");
-                AdmissionJournal::unpersisted_uncertain()
-            });
+        let opened = AdmissionJournal::open(&journal_path).unwrap_or_else(|error| {
+            tracing::warn!(%error, "history admission journal unavailable");
+            AdmissionJournal::unpersisted_uncertain()
+        });
         let journal = Arc::new(Mutex::new(opened));
         admission_journal::install(Arc::clone(&journal));
         reconcile_journal(&journal, &store).await;

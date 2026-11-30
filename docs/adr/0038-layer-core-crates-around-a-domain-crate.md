@@ -21,5 +21,5 @@ Library crates keep their internals crate-private, and each one exports on purpo
 - `api` and `relay` each map `DecisionBody` to `home`'s `Decision`, because `protocol` can't see `home` and `home` can't see `protocol`, so neither crate can hold the one mapping.
 - `home::Error` carries an `ErrorKind`, not an HTTP status. `api` maps the kind to a status; `relay` sends the code, message and details as before.
 - `home` doesn't re-export `db`. The Relay's replay windows and stored outcomes are queried in `home::relay_requests`, and `mqtt` names the Device row as `home::devices::Device`.
-- `home` reads its host configuration (`home::config`) from a process-wide value the binary installs at startup. A read before the install panics, so a missing install can't fall back to a default journal path.
+- `home` takes its host configuration as a plain `home::config::HomeConfig` the binary passes to `CapabilityService::new`, so each `Home` carries its own History journal path and PostgreSQL data directory. There is no process-wide install to forget, and no default journal path to fall back to.
 - The Updater keeps its package name `updater`, because the name is its binary name. The Docker build context stays the repo root.
