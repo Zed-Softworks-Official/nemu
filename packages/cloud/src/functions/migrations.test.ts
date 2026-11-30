@@ -212,6 +212,33 @@ describe('Deleting old-format Controller IDs', () => {
         expect(deleted.sort()).toEqual(['old-a', 'old-acme'])
     })
 
+    test('stops listing and keeps the old Controller when Vercel repeats a page cursor', async () => {
+        vi.stubEnv('VERCEL_TOKEN', 'token')
+        let listCalls = 0
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (_url: string, init?: RequestInit) => {
+                if (init?.method === 'DELETE') {
+                    return new Response(null, { status: 200 })
+                }
+                listCalls += 1
+                if (listCalls > 10) throw new Error('listing never ended')
+                return Response.json({
+                    records: [],
+                    pagination: { count: 0, next: 1, prev: null },
+                })
+            })
+        )
+        const t = convexTest(schema, modules)
+        await seed(t, OLD_ID)
+
+        await t.mutation(internal.migrations.deleteOldFormatControllerIds, {})
+        await t.finishAllScheduledFunctions(vi.runAllTimers)
+
+        expect(listCalls).toBe(2)
+        expect((await controllerIdsIn(t)).controllers).toEqual([OLD_ID])
+    })
+
     test('keeps an old Controller until its DNS records are gone, so a rerun retries them', async () => {
         const vercel = { failing: true }
         const deleted = stubVercel(
