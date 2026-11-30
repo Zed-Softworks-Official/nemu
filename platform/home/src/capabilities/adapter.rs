@@ -20,7 +20,7 @@ pub struct AdapterCapabilityManifest {
 }
 
 impl AdapterCapabilityManifest {
-    pub fn complete(&self) -> Result<CompleteCapabilityManifest, AdapterEnvelopeError> {
+    pub(crate) fn complete(&self) -> Result<CompleteCapabilityManifest, AdapterEnvelopeError> {
         if self.schema_version != 1 {
             return Err(AdapterEnvelopeError::UnsupportedManifest);
         }
@@ -58,10 +58,13 @@ pub struct AdapterObservation {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Admission {
     pub registered: Vec<RegisteredCapability>,
-    pub ingest: IngestResult,
+    pub(crate) ingest: IngestResult,
 }
 
-pub fn negotiate_observation_schema(supported: &[u16], reported: Option<u16>) -> Option<u16> {
+pub(crate) fn negotiate_observation_schema(
+    supported: &[u16],
+    reported: Option<u16>,
+) -> Option<u16> {
     let negotiated = supported
         .iter()
         .copied()

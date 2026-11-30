@@ -130,7 +130,7 @@ async fn mark_published<O: Outbox>(state: &Home, sequence: i64) -> Result<(), St
 /// Signs and publishes up to one batch of pending changes, oldest first.
 /// Returns how many the sink acknowledged; stops at the first failure, which
 /// leaves that change and every later one pending.
-pub async fn publish_pending<O: Outbox>(
+pub(crate) async fn publish_pending<O: Outbox>(
     state: &Home,
     sink: &impl Sink<O::Signed>,
 ) -> Result<usize, String> {

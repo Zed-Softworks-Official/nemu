@@ -45,13 +45,13 @@ use crate::relay_crypto::session::{acceptable_encryption_key, acceptable_signing
 use crate::state::Home;
 
 /// How long a run may take from start to confirmation.
-pub const RUN_TTL: Duration = Duration::from_secs(120);
+pub(crate) const RUN_TTL: Duration = Duration::from_secs(120);
 /// Runs held at once; the oldest is dropped beyond this.
 const MAX_RUNS: usize = 32;
-pub const SID_LEN: usize = 16;
+pub(crate) const SID_LEN: usize = 16;
 /// Recovery Key guesses allowed per [`RECOVERY_WINDOW`].
 pub const MAX_RECOVERY_ATTEMPTS: usize = 5;
-pub const RECOVERY_WINDOW: Duration = Duration::from_secs(60 * 60);
+pub(crate) const RECOVERY_WINDOW: Duration = Duration::from_secs(60 * 60);
 /// Settings key holding the Recovery Key. Nothing writes it yet: generating
 /// the offline Recovery Key at first-Owner setup is its own roadmap item.
 pub const RECOVERY_KEY_SETTING: &str = "recovery_key";

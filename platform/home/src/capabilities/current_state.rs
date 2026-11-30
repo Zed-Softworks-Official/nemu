@@ -262,7 +262,7 @@ impl CurrentState {
         changes
     }
 
-    pub fn mark_protocol_unavailable(
+    pub(crate) fn mark_protocol_unavailable(
         &self,
         protocol: &str,
         reason: UnavailableReason,
@@ -278,7 +278,7 @@ impl CurrentState {
         changes
     }
 
-    pub fn mark_all_unavailable(
+    pub(crate) fn mark_all_unavailable(
         &self,
         reason: UnavailableReason,
         changed_at: DateTime<Utc>,
@@ -291,7 +291,7 @@ impl CurrentState {
         changes
     }
 
-    pub fn expire_freshness(&self, now: DateTime<Utc>) -> Vec<CapabilityChange> {
+    pub(crate) fn expire_freshness(&self, now: DateTime<Utc>) -> Vec<CapabilityChange> {
         let mut inner = self.inner.write().expect("Capability state lock poisoned");
         let ids = inner
             .states
@@ -324,7 +324,7 @@ impl CurrentState {
         changes
     }
 
-    pub fn registered(&self, id: CapabilityId) -> Option<RegisteredCapability> {
+    pub(crate) fn registered(&self, id: CapabilityId) -> Option<RegisteredCapability> {
         self.inner
             .read()
             .expect("Capability state lock poisoned")
@@ -342,7 +342,7 @@ impl CurrentState {
         }
     }
 
-    pub fn subscribe(&self) -> broadcast::Receiver<CapabilityChange> {
+    pub(crate) fn subscribe(&self) -> broadcast::Receiver<CapabilityChange> {
         self.events.subscribe()
     }
 

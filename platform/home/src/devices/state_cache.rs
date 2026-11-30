@@ -25,15 +25,15 @@ impl StateCache {
         self.online.insert(device_id, online);
     }
 
-    pub fn set_online_if_unknown(&self, device_id: Uuid, online: bool) {
+    pub(crate) fn set_online_if_unknown(&self, device_id: Uuid, online: bool) {
         self.online.entry(device_id).or_insert(online);
     }
 
-    pub fn online_status(&self, device_id: Uuid) -> Option<bool> {
+    pub(crate) fn online_status(&self, device_id: Uuid) -> Option<bool> {
         self.online.get(&device_id).map(|v| *v)
     }
 
-    pub fn remove(&self, device_id: Uuid) {
+    pub(crate) fn remove(&self, device_id: Uuid) {
         self.states.remove(&device_id);
         self.online.remove(&device_id);
     }

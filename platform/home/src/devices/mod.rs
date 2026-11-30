@@ -1,9 +1,9 @@
 mod descriptor;
-pub mod limits;
+pub(crate) mod limits;
 mod protocol;
-pub mod registry;
-pub mod setup_store;
-pub mod state_cache;
+pub(crate) mod registry;
+pub(crate) mod setup_store;
+pub(crate) mod state_cache;
 
 pub use descriptor::{Z2mDefinition, Z2mDeviceDescriptor};
 pub use protocol::Protocol;

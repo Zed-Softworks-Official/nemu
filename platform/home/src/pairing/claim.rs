@@ -22,10 +22,10 @@ use crate::pairing::members::normalize_email;
 use crate::state::DbPool;
 
 /// How long a Claim window stays open.
-pub const CLAIM_WINDOW: Duration = Duration::minutes(30);
+pub(crate) const CLAIM_WINDOW: Duration = Duration::minutes(30);
 
 /// The host command that reopens the window, as Owners are told to run it.
-pub const OPEN_COMMAND: &str = "nemu-core claim open";
+pub(crate) const OPEN_COMMAND: &str = "nemu-core claim open";
 
 #[derive(Debug, Clone, Queryable, Selectable)]
 #[diesel(table_name = claim_window)]
@@ -88,7 +88,7 @@ pub enum OpenOutcome {
 
 /// What a First-Owner claim did.
 #[derive(Debug)]
-pub enum ClaimOutcome {
+pub(crate) enum ClaimOutcome {
     /// The Account is the first Owner and the window is closed.
     Claimed(Member),
     /// The Home has no Members and its window is closed or expired.
@@ -239,7 +239,7 @@ pub async fn open_from_host(pool: &DbPool, now: DateTime<Utc>) -> Result<OpenOut
 /// resolve to one Owner. The caller binds the Owner's Access Client in the
 /// same transaction, so a failed bind leaves the Home unclaimed and its
 /// window open.
-pub fn claim_first_owner_on(
+pub(crate) fn claim_first_owner_on(
     conn: &mut Conn,
     account: &AccountIdentity,
     now: DateTime<Utc>,
@@ -292,7 +292,7 @@ pub fn claim_first_owner_on(
 }
 
 #[derive(Debug)]
-pub enum ClaimError {
+pub(crate) enum ClaimError {
     InvalidEmail(String),
     Database(diesel::result::Error),
 }

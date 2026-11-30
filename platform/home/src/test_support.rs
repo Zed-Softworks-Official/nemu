@@ -20,7 +20,7 @@ use crate::updater_control::{
 /// as it would on an MQTT client with no bridge for the protocol, and
 /// cancelling a commission has nothing to cancel.
 #[derive(Debug, Default)]
-pub struct NullPublisher;
+pub(crate) struct NullPublisher;
 
 fn not_configured<T>(protocol: Protocol) -> Result<T, String> {
     Err(format!("{protocol} bridge is not configured"))
@@ -70,7 +70,7 @@ impl CommandPublisher for NullPublisher {
 /// An [`UpdaterControl`] whose socket is missing: unavailable, and never in
 /// maintenance.
 #[derive(Debug, Default)]
-pub struct MissingUpdater;
+pub(crate) struct MissingUpdater;
 
 impl UpdaterControl for MissingUpdater {
     fn status(&self) -> Result<ReleaseStatus, String> {

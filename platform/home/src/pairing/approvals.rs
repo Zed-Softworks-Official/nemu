@@ -90,11 +90,11 @@ impl ApprovalHub {
 #[serde(rename_all = "camelCase")]
 pub struct AccessClientApproval {
     pub approval_id: String,
-    pub membership_id: String,
-    pub email: String,
-    pub label: String,
-    pub created_at: String,
-    pub expires_at: String,
+    pub(crate) membership_id: String,
+    pub(crate) email: String,
+    pub(crate) label: String,
+    pub(crate) created_at: String,
+    pub(crate) expires_at: String,
     pub state: String,
 }
 
@@ -159,11 +159,11 @@ impl From<AccessClientInsertError> for ApprovalError {
 }
 
 /// A new request: the requesting Membership and the new Access Client.
-pub struct NewApproval<'a> {
-    pub member: &'a Member,
-    pub label: &'a str,
-    pub signing_key: [u8; 32],
-    pub encryption_key: [u8; 32],
+pub(crate) struct NewApproval<'a> {
+    pub(crate) member: &'a Member,
+    pub(crate) label: &'a str,
+    pub(crate) signing_key: [u8; 32],
+    pub(crate) encryption_key: [u8; 32],
 }
 
 /// The created request, for the pair response.
@@ -315,7 +315,10 @@ where
 }
 
 /// Creates a pending request for `new.member`, refusing a fourth one.
-pub async fn request(state: &Home, new: NewApproval<'_>) -> Result<CreatedApproval, ApprovalError> {
+pub(crate) async fn request(
+    state: &Home,
+    new: NewApproval<'_>,
+) -> Result<CreatedApproval, ApprovalError> {
     let member_id = new.member.id;
     let label = new.label.to_string();
     let (signing_key, encryption_key) = (new.signing_key, new.encryption_key);
@@ -410,7 +413,7 @@ pub async fn status(state: &Home, approval_id: &str) -> Result<ApprovalStatus, A
 
 /// Pending requests `approver` may decide: every Membership's for an Owner,
 /// else the approver's own Membership's.
-pub async fn list_pending(
+pub(crate) async fn list_pending(
     state: &Home,
     approver: &Member,
 ) -> Result<Vec<AccessClientApproval>, ApprovalError> {
@@ -440,7 +443,7 @@ pub async fn list_pending(
 
 /// Approves or denies a pending request. Approval binds the new Access
 /// Client and issues its Access grant in the same transaction.
-pub async fn decide(
+pub(crate) async fn decide(
     state: &Home,
     approver: &Member,
     approver_access_client_id: Uuid,
@@ -585,7 +588,7 @@ pub async fn decide(
 }
 
 /// Expires due requests and forgets decided ones past their retention.
-pub async fn sweep(state: &Home) -> Result<(), ApprovalError> {
+pub(crate) async fn sweep(state: &Home) -> Result<(), ApprovalError> {
     with_expiry(state, |conn, now| {
         diesel::delete(
             access_client_approvals::table

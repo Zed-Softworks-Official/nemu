@@ -6,15 +6,15 @@ use uuid::Uuid;
 use crate::db::schema::command_outcomes;
 use crate::state::DbPool;
 
-pub fn dispatch_ttl() -> Duration {
+pub(crate) fn dispatch_ttl() -> Duration {
     Duration::seconds(30)
 }
 
-pub fn confirmation_deadline() -> Duration {
+pub(crate) fn confirmation_deadline() -> Duration {
     Duration::seconds(30)
 }
 
-pub fn outcome_retention() -> Duration {
+pub(crate) fn outcome_retention() -> Duration {
     Duration::hours(24)
 }
 
@@ -44,7 +44,7 @@ impl CommandOutcome {
         }
     }
 
-    pub fn parse(value: &str) -> Option<Self> {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
         match value {
             "pending_dispatch" => Some(Self::PendingDispatch),
             "accepted" => Some(Self::Accepted),
@@ -70,20 +70,20 @@ struct Admission {
 #[diesel(check_for_backend(diesel::pg::Pg))]
 #[allow(dead_code)]
 pub struct CommandRow {
-    pub command_id: String,
-    pub device_id: Option<Uuid>,
-    pub payload: JsonValue,
-    pub outcome: String,
-    pub error_code: Option<String>,
-    pub dispatch_expires_at: DateTime<Utc>,
-    pub retain_until: DateTime<Utc>,
-    pub claimed_at: Option<DateTime<Utc>>,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    pub(crate) command_id: String,
+    pub(crate) device_id: Option<Uuid>,
+    pub(crate) payload: JsonValue,
+    pub(crate) outcome: String,
+    pub(crate) error_code: Option<String>,
+    pub(crate) dispatch_expires_at: DateTime<Utc>,
+    pub(crate) retain_until: DateTime<Utc>,
+    pub(crate) claimed_at: Option<DateTime<Utc>>,
+    pub(crate) created_at: DateTime<Utc>,
+    pub(crate) updated_at: DateTime<Utc>,
 }
 
 impl CommandRow {
-    pub fn outcome_kind(&self) -> Option<CommandOutcome> {
+    pub(crate) fn outcome_kind(&self) -> Option<CommandOutcome> {
         CommandOutcome::parse(&self.outcome)
     }
 }
@@ -102,7 +102,7 @@ struct NewCommand {
 }
 
 #[derive(Debug, Clone)]
-pub enum AdmitDecision {
+pub(crate) enum AdmitDecision {
     Dispatch(CommandRow),
     Stored(CommandRow),
 }
@@ -113,11 +113,11 @@ pub fn valid_command_id(command_id: &str) -> bool {
 }
 
 /// A stored Command answers a retry. Only a new id is dispatched.
-pub fn answers_retry(decision: &AdmitDecision) -> bool {
+pub(crate) fn answers_retry(decision: &AdmitDecision) -> bool {
     matches!(decision, AdmitDecision::Stored(_))
 }
 
-pub async fn admit(
+pub(crate) async fn admit(
     pool: &DbPool,
     command_id: &str,
     device_id: Option<Uuid>,
@@ -237,7 +237,7 @@ fn insert_new(
     }
 }
 
-pub async fn mark_accepted(
+pub(crate) async fn mark_accepted(
     pool: &DbPool,
     command_id: &str,
     now: DateTime<Utc>,
@@ -245,7 +245,7 @@ pub async fn mark_accepted(
     update_outcome(pool, command_id, CommandOutcome::Accepted, None, now, false).await
 }
 
-pub async fn mark_failed(
+pub(crate) async fn mark_failed(
     pool: &DbPool,
     command_id: &str,
     error_code: &str,
@@ -265,7 +265,7 @@ pub async fn mark_failed(
 /// Ends a Command its adapter reported as failed. An unrelated state report
 /// may have confirmed it while the adapter was still working, so that is
 /// corrected too. Returns whether the Command was updated.
-pub async fn fail_from_adapter(
+pub(crate) async fn fail_from_adapter(
     pool: &DbPool,
     command_id: &str,
     device_id: Uuid,
@@ -302,7 +302,7 @@ pub async fn fail_from_adapter(
 
 /// Records that MQTT publication returned. The claim stays live until the
 /// dispatch window ends so a restart does not send the Command again.
-pub async fn note_published(
+pub(crate) async fn note_published(
     pool: &DbPool,
     command_id: &str,
     claimed_until: DateTime<Utc>,
@@ -362,7 +362,7 @@ async fn update_outcome(
     Ok(())
 }
 
-pub async fn confirm_accepted(
+pub(crate) async fn confirm_accepted(
     pool: &DbPool,
     device_id: Uuid,
     now: DateTime<Utc>,
@@ -389,7 +389,7 @@ pub async fn confirm_accepted(
     Ok(())
 }
 
-pub async fn claim_pending(
+pub(crate) async fn claim_pending(
     pool: &DbPool,
     device_id: Uuid,
     now: DateTime<Utc>,

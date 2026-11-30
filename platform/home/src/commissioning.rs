@@ -45,11 +45,11 @@ pub enum Via {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommissionRequest {
-    pub code: String,
+    pub(crate) code: String,
     #[serde(default)]
-    pub wifi_ssid: Option<String>,
+    pub(crate) wifi_ssid: Option<String>,
     #[serde(default)]
-    pub wifi_password: Option<String>,
+    pub(crate) wifi_password: Option<String>,
 }
 
 /// The Controller's saved Matter Wi-Fi. The password never leaves the
@@ -57,15 +57,15 @@ pub struct CommissionRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MatterWifi {
-    pub configured: bool,
+    pub(crate) configured: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub network_name: Option<String>,
+    pub(crate) network_name: Option<String>,
 }
 
 /// The Audit log entry for one commissioning started over Relay. It names
 /// the Membership, the Access Client, and the protocol, and nothing that
 /// identifies a Device: no pairing code, network name, or Device ID.
-pub fn relay_commissioning_audit(
+pub(crate) fn relay_commissioning_audit(
     member: &Member,
     client: &AuthenticatedClient,
     protocol: Protocol,

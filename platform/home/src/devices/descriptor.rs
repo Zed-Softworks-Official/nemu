@@ -7,12 +7,12 @@ use serde_json::Value as JsonValue;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Z2mDeviceDescriptor {
-    pub ieee_address: String,
+    pub(crate) ieee_address: String,
     pub friendly_name: String,
     #[serde(rename = "type")]
-    pub device_type: String,
+    pub(crate) device_type: String,
     #[serde(default)]
-    pub model_id: Option<String>,
+    pub(crate) model_id: Option<String>,
     #[serde(default)]
     pub definition: Option<Z2mDefinition>,
 }
@@ -22,7 +22,7 @@ pub struct Z2mDefinition {
     #[serde(default)]
     pub model: Option<String>,
     #[serde(default)]
-    pub description: Option<String>,
+    pub(crate) description: Option<String>,
     #[serde(default)]
-    pub exposes: Option<Vec<JsonValue>>,
+    pub(crate) exposes: Option<Vec<JsonValue>>,
 }

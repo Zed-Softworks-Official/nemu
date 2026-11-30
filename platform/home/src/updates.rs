@@ -11,7 +11,7 @@ use crate::updater_control::{self, ForwardError, ReleaseStatus};
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApplyUpdateResponse {
-    pub started: bool,
+    pub(crate) started: bool,
 }
 
 /// Reads Release status for any active Owner or Member.

@@ -32,7 +32,7 @@ pub async fn check_db(state: &Home) -> bool {
 /// Which summary a caller may see (ADR-0006).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum HealthView {
+pub(crate) enum HealthView {
     /// Service and Device availability plus Controller details.
     Owner,
     /// Service and Device availability only.
@@ -50,51 +50,51 @@ impl From<MembershipRole> for HealthView {
 
 /// Everything the Controller knows about its own health at one moment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HealthReadings {
-    pub mqtt: bool,
-    pub zigbee: bool,
-    pub matter: bool,
-    pub database: bool,
-    pub relay_connected: bool,
-    pub devices_online: usize,
-    pub devices_total: usize,
+pub(crate) struct HealthReadings {
+    pub(crate) mqtt: bool,
+    pub(crate) zigbee: bool,
+    pub(crate) matter: bool,
+    pub(crate) database: bool,
+    pub(crate) relay_connected: bool,
+    pub(crate) devices_online: usize,
+    pub(crate) devices_total: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HealthSummary {
-    pub view: HealthView,
-    pub status: &'static str,
-    pub services: ServiceAvailability,
-    pub devices: DeviceAvailability,
+    pub(crate) view: HealthView,
+    pub(crate) status: &'static str,
+    pub(crate) services: ServiceAvailability,
+    pub(crate) devices: DeviceAvailability,
     /// Owner view only.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub controller: Option<ControllerDetails>,
+    pub(crate) controller: Option<ControllerDetails>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct ServiceAvailability {
-    pub mqtt: bool,
-    pub zigbee: bool,
-    pub matter: bool,
+pub(crate) struct ServiceAvailability {
+    pub(crate) mqtt: bool,
+    pub(crate) zigbee: bool,
+    pub(crate) matter: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct DeviceAvailability {
-    pub online: usize,
-    pub total: usize,
+pub(crate) struct DeviceAvailability {
+    pub(crate) online: usize,
+    pub(crate) total: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ControllerDetails {
-    pub database: bool,
-    pub relay_connected: bool,
+pub(crate) struct ControllerDetails {
+    pub(crate) database: bool,
+    pub(crate) relay_connected: bool,
 }
 
 /// Shapes the readings for one view. A Member never sees database or Relay
 /// details.
-pub fn summarize(view: HealthView, readings: HealthReadings) -> HealthSummary {
+pub(crate) fn summarize(view: HealthView, readings: HealthReadings) -> HealthSummary {
     HealthSummary {
         view,
         status: overall_status(readings.database, readings.mqtt),

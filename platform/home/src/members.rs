@@ -17,13 +17,13 @@ use crate::state::Home;
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct MemberResource {
-    pub id: String,
-    pub user_id: Option<String>,
-    pub email: String,
-    pub display_name: Option<String>,
-    pub role: String,
-    pub status: String,
-    pub created_at: String,
+    pub(crate) id: String,
+    pub(crate) user_id: Option<String>,
+    pub(crate) email: String,
+    pub(crate) display_name: Option<String>,
+    pub(crate) role: String,
+    pub(crate) status: String,
+    pub(crate) created_at: String,
 }
 
 impl From<&Member> for MemberResource {
@@ -155,7 +155,7 @@ pub async fn remove_member(
 
 /// Where a pairing without a Pairing code gets its authority (ADR-0039).
 #[derive(Debug)]
-pub enum PairingAuthority {
+pub(crate) enum PairingAuthority {
     /// A First-Owner claim during the Claim window: the Account is now the
     /// Home's first Owner.
     FirstOwnerClaim(Member),
@@ -187,7 +187,7 @@ fn not_a_member() -> Error {
 /// Why a pairing transaction ended without binding anything. Either one
 /// rolls back everything the transaction wrote.
 #[derive(Debug)]
-pub enum PairingError {
+pub(crate) enum PairingError {
     Refused(Error),
     Database(diesel::result::Error),
 }
@@ -224,7 +224,7 @@ impl From<PairingError> for Error {
 /// 2. An active Membership: an Access Client approval request.
 /// 3. A pending Invitation for the verified email: accept it.
 /// 4. Otherwise `not_a_member`.
-pub fn resolve_pairing_authority_on(
+pub(crate) fn resolve_pairing_authority_on(
     conn: &mut diesel::PgConnection,
     account: &AccountIdentity,
     now: chrono::DateTime<chrono::Utc>,

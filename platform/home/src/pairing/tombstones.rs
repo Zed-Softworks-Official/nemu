@@ -39,7 +39,7 @@ pub struct ArchivedAccessClientTombstone {
 /// `Tombstoned` wins over a live row, so a tombstone restored from a backup
 /// refuses the client even before the restore removes its row. An ID that
 /// is not a UUID is `Unknown`.
-pub fn access_client_status_on(
+pub(crate) fn access_client_status_on(
     conn: &mut PgConnection,
     access_client_id: &str,
 ) -> QueryResult<AccessClientStatus> {
@@ -88,7 +88,7 @@ pub async fn access_client_status(
 }
 
 /// Whether either public key belongs to a tombstoned Access Client.
-pub fn keys_tombstoned_on(
+pub(crate) fn keys_tombstoned_on(
     conn: &mut PgConnection,
     signing_key: &[u8],
     encryption_key: &[u8],
@@ -103,7 +103,7 @@ pub fn keys_tombstoned_on(
     .get_result(conn)
 }
 
-pub async fn keys_tombstoned(
+pub(crate) async fn keys_tombstoned(
     pool: &DbPool,
     signing_key: [u8; 32],
     encryption_key: [u8; 32],
@@ -118,7 +118,7 @@ pub async fn keys_tombstoned(
         .map_err(|e| format!("tombstone lookup failed: {e}"))
 }
 
-pub fn load_tombstones_on(
+pub(crate) fn load_tombstones_on(
     conn: &mut PgConnection,
 ) -> QueryResult<Vec<ArchivedAccessClientTombstone>> {
     access_client_tombstones::table

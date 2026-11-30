@@ -44,7 +44,7 @@ pub struct AccountIdentity {
 
 /// Why a token was refused. The `Display` form is a stable wire code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum AccountProofRefusal {
+pub(crate) enum AccountProofRefusal {
     #[error("malformed")]
     Malformed,
     #[error("unsupported_algorithm")]
@@ -77,9 +77,9 @@ pub enum AccountProofRefusal {
 pub struct Jwk {
     pub kid: String,
     /// Big-endian modulus.
-    pub n: Vec<u8>,
+    pub(crate) n: Vec<u8>,
     /// Big-endian public exponent.
-    pub e: Vec<u8>,
+    pub(crate) e: Vec<u8>,
 }
 
 #[derive(Deserialize)]
@@ -126,13 +126,13 @@ pub trait JwksSource: Send + Sync {
 }
 
 /// Clerk's JWKS at `{issuer}/.well-known/jwks.json`.
-pub struct HttpJwks {
+pub(crate) struct HttpJwks {
     client: reqwest::Client,
     url: String,
 }
 
 impl HttpJwks {
-    pub fn new(issuer: &str) -> Result<Self, String> {
+    pub(crate) fn new(issuer: &str) -> Result<Self, String> {
         let url = reqwest::Url::parse(issuer)
             .map_err(|_| "Clerk issuer must be a valid https URL".to_string())?;
         if url.scheme() != "https" || url.host_str().is_none_or(str::is_empty) {
@@ -188,11 +188,13 @@ impl StaticJwks {
         }
     }
 
-    pub fn set(&self, keys: Vec<Jwk>) {
+    #[cfg(test)]
+    pub(crate) fn set(&self, keys: Vec<Jwk>) {
         *self.keys.lock().expect("jwks lock") = keys;
     }
 
-    pub fn fetches(&self) -> usize {
+    #[cfg(test)]
+    pub(crate) fn fetches(&self) -> usize {
         self.fetches.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
@@ -289,7 +291,7 @@ impl AccountVerifier {
     }
 
     /// Verifies `token` at the current time.
-    pub async fn verify(&self, token: &str) -> Result<AccountIdentity, AccountProofRefusal> {
+    pub(crate) async fn verify(&self, token: &str) -> Result<AccountIdentity, AccountProofRefusal> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|d| d.as_secs())
@@ -298,7 +300,7 @@ impl AccountVerifier {
     }
 
     /// Verifies `token` as of `now`, seconds since the Unix epoch.
-    pub async fn verify_at(
+    pub(crate) async fn verify_at(
         &self,
         token: &str,
         now: u64,

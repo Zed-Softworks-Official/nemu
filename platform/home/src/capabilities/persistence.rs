@@ -24,18 +24,18 @@ struct NewCapabilityIdentity<'a> {
 }
 
 #[derive(Clone)]
-pub struct CapabilityRepository {
+pub(crate) struct CapabilityRepository {
     pool: DbPool,
 }
 
 impl CapabilityRepository {
-    pub fn new(pool: DbPool) -> Self {
+    pub(crate) fn new(pool: DbPool) -> Self {
         Self { pool }
     }
 
     /// Reconciles one complete Device manifest atomically. Only an exact match
     /// across every trustworthy identity field can resurrect a tombstoned ID.
-    pub async fn reconcile_complete_manifest(
+    pub(crate) async fn reconcile_complete_manifest(
         &self,
         manifest: CompleteCapabilityManifest,
         received_at: DateTime<Utc>,
@@ -46,7 +46,7 @@ impl CapabilityRepository {
             .await?
     }
 
-    pub async fn tombstone_device(
+    pub(crate) async fn tombstone_device(
         &self,
         device: DeviceIdentity,
         removed_at: DateTime<Utc>,

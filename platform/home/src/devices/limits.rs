@@ -17,30 +17,30 @@ const MAX_PLAUSIBLE_MIREDS: i64 = 1000;
 const ACCESS_SET: u64 = 0b010;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ValueRange {
-    pub min: i64,
-    pub max: i64,
+pub(crate) struct ValueRange {
+    pub(crate) min: i64,
+    pub(crate) max: i64,
 }
 
 /// Matches `@nemu/protocol` `deviceLimitsSchema`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DeviceLimits {
+pub(crate) struct DeviceLimits {
     /// In the Device's native steps, 0-254 for most.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub brightness: Option<ValueRange>,
+    pub(crate) brightness: Option<ValueRange>,
     /// In mireds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub color_temp: Option<ValueRange>,
+    pub(crate) color_temp: Option<ValueRange>,
 }
 
 impl DeviceLimits {
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         *self == Self::default()
     }
 }
 
-pub fn limits_from_descriptor(descriptor: &Z2mDeviceDescriptor) -> DeviceLimits {
+pub(crate) fn limits_from_descriptor(descriptor: &Z2mDeviceDescriptor) -> DeviceLimits {
     let Some(exposes) = descriptor
         .definition
         .as_ref()

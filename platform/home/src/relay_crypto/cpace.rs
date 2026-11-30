@@ -21,13 +21,13 @@ use subtle::ConstantTimeEq;
 
 use super::wire::{lv_cat, lv_split, prepend_len_size};
 
-pub const DSI: &[u8] = b"CPaceRistretto255";
+pub(crate) const DSI: &[u8] = b"CPaceRistretto255";
 const DSI_ISK: &[u8] = b"CPaceRistretto255_ISK";
 /// SHA-512 input block size.
 const S_IN_BYTES: usize = 128;
 
 /// Channel identifier label; changes with any incompatible pairing change.
-pub const PAIRING_LABEL: &[u8] = b"nemu-pairing-v1";
+pub(crate) const PAIRING_LABEL: &[u8] = b"nemu-pairing-v1";
 const ACCESS_CLIENT_AD_LABEL: &[u8] = b"access-client";
 const CONTROLLER_AD_LABEL: &[u8] = b"controller";
 
@@ -48,33 +48,33 @@ pub enum CpaceError {
 // ---------------------------------------------------------------------------
 // Draft functions (section 7 and 8.3), exposed for the draft's test vectors.
 
-pub fn generator_string(prs: &[u8], ci: &[u8], sid: &[u8]) -> Vec<u8> {
+pub(crate) fn generator_string(prs: &[u8], ci: &[u8], sid: &[u8]) -> Vec<u8> {
     let len_zpad = S_IN_BYTES.saturating_sub(prepend_len_size(prs) + prepend_len_size(DSI) + 1);
     let zpad = vec![0u8; len_zpad];
     lv_cat(&[DSI, prs, &zpad, ci, sid])
 }
 
-pub fn calculate_generator(prs: &[u8], ci: &[u8], sid: &[u8]) -> RistrettoPoint {
+pub(crate) fn calculate_generator(prs: &[u8], ci: &[u8], sid: &[u8]) -> RistrettoPoint {
     let hash: [u8; 64] = Sha512::digest(generator_string(prs, ci, sid)).into();
     RistrettoPoint::from_uniform_bytes(&hash)
 }
 
 /// Draft section 8.3 `sample_scalar`: 32 random bytes with the bits above
 /// `group_size_bits` (252) cleared.
-pub fn sample_scalar() -> [u8; 32] {
+pub(crate) fn sample_scalar() -> [u8; 32] {
     let mut bytes = [0u8; 32];
     rand::rng().fill_bytes(&mut bytes);
     bytes[31] &= 0x0f;
     bytes
 }
 
-pub fn scalar_mult(y: &[u8; 32], g: &RistrettoPoint) -> [u8; 32] {
+pub(crate) fn scalar_mult(y: &[u8; 32], g: &RistrettoPoint) -> [u8; 32] {
     (Scalar::from_bytes_mod_order(*y) * g).compress().to_bytes()
 }
 
 /// Returns `None` where the draft returns `G.I`: an encoding that fails to
 /// decode, or a product that is the identity.
-pub fn scalar_mult_vfy(y: &[u8; 32], x: &[u8]) -> Option<[u8; 32]> {
+pub(crate) fn scalar_mult_vfy(y: &[u8; 32], x: &[u8]) -> Option<[u8; 32]> {
     let point = CompressedRistretto::from_slice(x).ok()?.decompress()?;
     let k = Scalar::from_bytes_mod_order(*y) * point;
     if k.is_identity() {
@@ -83,13 +83,13 @@ pub fn scalar_mult_vfy(y: &[u8; 32], x: &[u8]) -> Option<[u8; 32]> {
     Some(k.compress().to_bytes())
 }
 
-pub fn transcript_ir(ya: &[u8], ad_a: &[u8], yb: &[u8], ad_b: &[u8]) -> Vec<u8> {
+pub(crate) fn transcript_ir(ya: &[u8], ad_a: &[u8], yb: &[u8], ad_b: &[u8]) -> Vec<u8> {
     let mut out = lv_cat(&[ya, ad_a]);
     out.extend(lv_cat(&[yb, ad_b]));
     out
 }
 
-pub fn isk_ir(
+pub(crate) fn isk_ir(
     sid: &[u8],
     k: &[u8; 32],
     ya: &[u8],
@@ -103,7 +103,7 @@ pub fn isk_ir(
     hasher.finalize().into()
 }
 
-pub fn sid_output_ir(ya: &[u8], ad_a: &[u8], yb: &[u8], ad_b: &[u8]) -> [u8; 64] {
+pub(crate) fn sid_output_ir(ya: &[u8], ad_a: &[u8], yb: &[u8], ad_b: &[u8]) -> [u8; 64] {
     let mut hasher = Sha512::new();
     hasher.update(b"CPaceSidOutput");
     hasher.update(transcript_ir(ya, ad_a, yb, ad_b));
@@ -112,7 +112,7 @@ pub fn sid_output_ir(ya: &[u8], ad_a: &[u8], yb: &[u8], ad_b: &[u8]) -> [u8; 64]
 
 /// Draft section 10.4: `MAC(H(b"CPaceMac" || sid || ISK), lv_cat(Y, AD))`
 /// with HMAC-SHA-512.
-pub fn confirmation_tag(sid: &[u8], isk: &[u8; 64], y: &[u8], ad: &[u8]) -> [u8; 64] {
+pub(crate) fn confirmation_tag(sid: &[u8], isk: &[u8; 64], y: &[u8], ad: &[u8]) -> [u8; 64] {
     let mut hasher = Sha512::new();
     hasher.update(b"CPaceMac");
     hasher.update(sid);
@@ -154,7 +154,7 @@ pub struct PartyKeys {
     pub encryption_key: [u8; 32],
 }
 
-pub fn access_client_associated_data(keys: &PartyKeys) -> Vec<u8> {
+pub(crate) fn access_client_associated_data(keys: &PartyKeys) -> Vec<u8> {
     lv_cat(&[
         ACCESS_CLIENT_AD_LABEL,
         &keys.signing_key,
@@ -162,7 +162,7 @@ pub fn access_client_associated_data(keys: &PartyKeys) -> Vec<u8> {
     ])
 }
 
-pub fn controller_associated_data(keys: &PartyKeys) -> Vec<u8> {
+pub(crate) fn controller_associated_data(keys: &PartyKeys) -> Vec<u8> {
     lv_cat(&[CONTROLLER_AD_LABEL, &keys.signing_key, &keys.encryption_key])
 }
 
@@ -205,7 +205,7 @@ pub struct Initiator {
 pub struct InitiatorOutcome {
     /// The Access Client's confirmation tag, sent to the Controller.
     pub tag_a: [u8; 64],
-    pub isk: [u8; 64],
+    pub(crate) isk: [u8; 64],
     /// The Controller keys to pin, authenticated by the shared secret.
     pub controller_keys: PartyKeys,
 }
@@ -216,7 +216,7 @@ impl Initiator {
     }
 
     /// Deterministic variant for wire vectors.
-    pub fn start_with_scalar(
+    pub(crate) fn start_with_scalar(
         ctx: &PairingContext<'_>,
         own: &PartyKeys,
         scalar: [u8; 32],
@@ -257,21 +257,21 @@ impl Initiator {
 }
 
 /// The Controller's side of a pairing run, waiting for the Access Client's tag.
-pub struct Responder {
+pub(crate) struct Responder {
     expected_tag_a: [u8; 64],
     isk: [u8; 64],
     access_client_keys: PartyKeys,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResponderOutcome {
-    pub isk: [u8; 64],
+pub(crate) struct ResponderOutcome {
+    pub(crate) isk: [u8; 64],
     /// The Access Client keys to bind into an Access grant.
-    pub access_client_keys: PartyKeys,
+    pub(crate) access_client_keys: PartyKeys,
 }
 
 impl Responder {
-    pub fn respond(
+    pub(crate) fn respond(
         ctx: &PairingContext<'_>,
         own: &PartyKeys,
         msg: &InitiatorMessage,
@@ -280,7 +280,7 @@ impl Responder {
     }
 
     /// Deterministic variant for wire vectors.
-    pub fn respond_with_scalar(
+    pub(crate) fn respond_with_scalar(
         ctx: &PairingContext<'_>,
         own: &PartyKeys,
         msg: &InitiatorMessage,
@@ -304,7 +304,7 @@ impl Responder {
         Ok((responder, reply))
     }
 
-    pub fn confirm(self, tag_a: &[u8]) -> Result<ResponderOutcome, CpaceError> {
+    pub(crate) fn confirm(self, tag_a: &[u8]) -> Result<ResponderOutcome, CpaceError> {
         if tag_a.len() != 64 || !bool::from(self.expected_tag_a.ct_eq(tag_a)) {
             return Err(CpaceError::ConfirmationFailed);
         }

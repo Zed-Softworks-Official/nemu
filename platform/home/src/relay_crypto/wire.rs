@@ -9,7 +9,7 @@ pub const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
 /// Appends `data` prefixed with its LEB128-encoded length
 /// (draft-irtf-cfrg-cpace `prepend_len`).
-pub fn prepend_len(out: &mut Vec<u8>, data: &[u8]) {
+pub(crate) fn prepend_len(out: &mut Vec<u8>, data: &[u8]) {
     let mut len = data.len();
     loop {
         if len < 128 {
@@ -26,7 +26,7 @@ pub fn prepend_len(out: &mut Vec<u8>, data: &[u8]) {
 }
 
 /// Length of `prepend_len(data)` without building it.
-pub fn prepend_len_size(data: &[u8]) -> usize {
+pub(crate) fn prepend_len_size(data: &[u8]) -> usize {
     let mut len = data.len();
     let mut size = 1;
     while len >= 128 {
@@ -37,7 +37,7 @@ pub fn prepend_len_size(data: &[u8]) -> usize {
 }
 
 /// draft-irtf-cfrg-cpace `lv_cat`.
-pub fn lv_cat(parts: &[&[u8]]) -> Vec<u8> {
+pub(crate) fn lv_cat(parts: &[&[u8]]) -> Vec<u8> {
     let mut out = Vec::new();
     for part in parts {
         prepend_len(&mut out, part);
@@ -47,7 +47,7 @@ pub fn lv_cat(parts: &[&[u8]]) -> Vec<u8> {
 
 /// Splits an `lv_cat` encoding back into its parts. Returns `None` for a
 /// truncated or oversized length prefix.
-pub fn lv_split(mut data: &[u8]) -> Option<Vec<&[u8]>> {
+pub(crate) fn lv_split(mut data: &[u8]) -> Option<Vec<&[u8]>> {
     let mut parts = Vec::new();
     while !data.is_empty() {
         let mut len: usize = 0;
@@ -75,7 +75,7 @@ pub fn lv_split(mut data: &[u8]) -> Option<Vec<&[u8]>> {
     Some(parts)
 }
 
-pub fn u64_be(value: u64) -> [u8; 8] {
+pub(crate) fn u64_be(value: u64) -> [u8; 8] {
     value.to_be_bytes()
 }
 
@@ -92,7 +92,7 @@ pub fn b64url_decode_32(text: &str) -> Option<[u8; 32]> {
     b64url_decode(text)?.try_into().ok()
 }
 
-pub fn b64url_decode_64(text: &str) -> Option<[u8; 64]> {
+pub(crate) fn b64url_decode_64(text: &str) -> Option<[u8; 64]> {
     b64url_decode(text)?.try_into().ok()
 }
 

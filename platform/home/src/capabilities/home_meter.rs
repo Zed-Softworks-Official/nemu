@@ -19,14 +19,14 @@ use crate::pairing::members::find_member_by_user_id;
 use crate::state::Home;
 
 /// Closing a period touches only this column.
-pub fn close_period_sql() -> &'static str {
+pub(crate) fn close_period_sql() -> &'static str {
     "UPDATE home_meter_designation_periods \
      SET effective_until = $1 \
      WHERE id = $2 AND effective_until IS NULL"
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DesignationAccess {
+pub(crate) enum DesignationAccess {
     Read,
     Write,
 }
@@ -44,7 +44,7 @@ pub enum DesignationReject {
 }
 
 impl DesignationReject {
-    pub fn code(self) -> &'static str {
+    pub(crate) fn code(self) -> &'static str {
         match self {
             Self::Unauthenticated => "unauthenticated",
             Self::Forbidden => "owner_required",
@@ -57,7 +57,7 @@ impl DesignationReject {
         }
     }
 
-    pub fn message(self) -> &'static str {
+    pub(crate) fn message(self) -> &'static str {
         match self {
             Self::Empty => "A Home meter designation selects at least one Capability",
             Self::UnknownCapability => "Designated Capability is not a trustworthy identity",
@@ -74,26 +74,26 @@ impl DesignationReject {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CapabilityCandidate {
-    pub id: Uuid,
-    pub kind: CapabilityKind,
-    pub protocol: String,
-    pub device_external_id: String,
-    pub component_path: Vec<String>,
-    pub physical_scope_kind: String,
-    pub physical_scope_component_id: String,
-    pub tombstoned: bool,
+pub(crate) struct CapabilityCandidate {
+    pub(crate) id: Uuid,
+    pub(crate) kind: CapabilityKind,
+    pub(crate) protocol: String,
+    pub(crate) device_external_id: String,
+    pub(crate) component_path: Vec<String>,
+    pub(crate) physical_scope_kind: String,
+    pub(crate) physical_scope_component_id: String,
+    pub(crate) tombstoned: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct DesignationSelection {
     #[serde(default)]
-    pub power_capability_id: Option<Uuid>,
+    pub(crate) power_capability_id: Option<Uuid>,
     #[serde(default)]
-    pub imported_energy_capability_id: Option<Uuid>,
+    pub(crate) imported_energy_capability_id: Option<Uuid>,
     #[serde(default)]
-    pub exported_energy_capability_id: Option<Uuid>,
+    pub(crate) exported_energy_capability_id: Option<Uuid>,
 }
 
 impl DesignationSelection {
@@ -115,21 +115,21 @@ impl DesignationSelection {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesignationPeriod {
-    pub id: Uuid,
-    pub effective_from: DateTime<Utc>,
-    pub effective_until: Option<DateTime<Utc>>,
-    pub power_capability_id: Option<Uuid>,
-    pub imported_energy_capability_id: Option<Uuid>,
-    pub exported_energy_capability_id: Option<Uuid>,
-    pub protocol: String,
-    pub device_external_id: String,
-    pub component_path: Vec<String>,
-    pub physical_scope_kind: String,
-    pub physical_scope_component_id: String,
+    pub(crate) id: Uuid,
+    pub(crate) effective_from: DateTime<Utc>,
+    pub(crate) effective_until: Option<DateTime<Utc>>,
+    pub(crate) power_capability_id: Option<Uuid>,
+    pub(crate) imported_energy_capability_id: Option<Uuid>,
+    pub(crate) exported_energy_capability_id: Option<Uuid>,
+    pub(crate) protocol: String,
+    pub(crate) device_external_id: String,
+    pub(crate) component_path: Vec<String>,
+    pub(crate) physical_scope_kind: String,
+    pub(crate) physical_scope_component_id: String,
 }
 
 impl DesignationPeriod {
-    pub fn capability_ids(&self) -> Vec<Uuid> {
+    pub(crate) fn capability_ids(&self) -> Vec<Uuid> {
         [
             self.power_capability_id,
             self.imported_energy_capability_id,
@@ -165,34 +165,34 @@ struct ValidatedDesignation {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DesignationCommit {
-    pub closed: Option<DesignationPeriod>,
-    pub opened: DesignationPeriod,
-    pub audit: AuditWrite,
+pub(crate) struct DesignationCommit {
+    pub(crate) closed: Option<DesignationPeriod>,
+    pub(crate) opened: DesignationPeriod,
+    pub(crate) audit: AuditWrite,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DesignationOutcome {
+pub(crate) enum DesignationOutcome {
     Unchanged,
     Changed(DesignationCommit),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RemovalClear {
-    pub closed: DesignationPeriod,
-    pub keeps_observations: bool,
-    pub keeps_rollups: bool,
-    pub keeps_closed_periods: bool,
-    pub audit: AuditWrite,
+pub(crate) struct RemovalClear {
+    pub(crate) closed: DesignationPeriod,
+    pub(crate) keeps_observations: bool,
+    pub(crate) keeps_rollups: bool,
+    pub(crate) keeps_closed_periods: bool,
+    pub(crate) audit: AuditWrite,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct IdentityRestore {
-    pub opened: DesignationPeriod,
-    pub audit: AuditWrite,
+pub(crate) struct IdentityRestore {
+    pub(crate) opened: DesignationPeriod,
+    pub(crate) audit: AuditWrite,
 }
 
-pub fn authorize(
+pub(crate) fn authorize(
     role: &str,
     status: &str,
     access: DesignationAccess,
@@ -214,7 +214,8 @@ pub fn authorize(
     }
 }
 
-pub fn audit_if_changed(
+#[cfg(test)]
+pub(crate) fn audit_if_changed(
     outcome: &Result<DesignationOutcome, DesignationReject>,
 ) -> Option<&AuditWrite> {
     match outcome {
@@ -223,7 +224,7 @@ pub fn audit_if_changed(
     }
 }
 
-pub fn decide_designation(
+pub(crate) fn decide_designation(
     role: &str,
     status: &str,
     selection: &DesignationSelection,
@@ -319,7 +320,7 @@ fn validate_selection(
 
 /// Device removal closes the active designation for that Device. Observations,
 /// rollups, and already closed periods stay.
-pub fn clear_active_designation(
+pub(crate) fn clear_active_designation(
     open: &DesignationPeriod,
     protocol: &str,
     external_id: &str,
@@ -350,7 +351,7 @@ pub fn clear_active_designation(
 
 /// The same returning Capability ids can open a new period. A different meter
 /// stays undesignated. An open designation is left alone.
-pub fn restore_returning_identity(
+pub(crate) fn restore_returning_identity(
     periods: &[DesignationPeriod],
     protocol: &str,
     external_id: &str,

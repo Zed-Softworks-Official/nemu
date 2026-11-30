@@ -12,11 +12,11 @@ use crate::state::Home;
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccessClientResource {
-    pub id: String,
-    pub label: String,
-    pub created_at: String,
-    pub last_seen_at: Option<String>,
-    pub user_id: Option<String>,
+    pub(crate) id: String,
+    pub(crate) label: String,
+    pub(crate) created_at: String,
+    pub(crate) last_seen_at: Option<String>,
+    pub(crate) user_id: Option<String>,
 }
 
 /// Every Access Client of the Home, newest first.

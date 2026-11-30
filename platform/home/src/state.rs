@@ -48,11 +48,11 @@ pub struct Home {
 
 #[derive(Debug, Default)]
 pub struct HealthFlags {
-    pub mqtt_connected: AtomicBool,
-    pub zigbee_online: AtomicBool,
-    pub matter_online: AtomicBool,
+    pub(crate) mqtt_connected: AtomicBool,
+    pub(crate) zigbee_online: AtomicBool,
+    pub(crate) matter_online: AtomicBool,
     /// The Relay subscription is live.
-    pub relay_connected: AtomicBool,
+    pub(crate) relay_connected: AtomicBool,
 }
 
 impl HealthFlags {
@@ -83,7 +83,7 @@ impl HealthFlags {
         self.relay_connected.store(connected, Ordering::Relaxed);
     }
 
-    pub fn relay(&self) -> bool {
+    pub(crate) fn relay(&self) -> bool {
         self.relay_connected.load(Ordering::Relaxed)
     }
 }

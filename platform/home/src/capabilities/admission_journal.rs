@@ -15,7 +15,7 @@ const JOURNAL_HEADER: &str = "NEMU_HISTORY_JOURNAL 1";
 /// Recording-loss reasons stored on History gaps. `disk_floor` is included for
 /// NEM-26; this ticket finalizes the other three.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum GapReason {
+pub(crate) enum GapReason {
     UntrustedTime,
     StorageFailure,
     QueueLoss,
@@ -26,7 +26,7 @@ pub enum GapReason {
 }
 
 impl GapReason {
-    pub fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::UntrustedTime => "untrusted_time",
             Self::StorageFailure => "storage_failure",
@@ -36,7 +36,7 @@ impl GapReason {
         }
     }
 
-    pub fn parse(value: &str) -> Option<Self> {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
         match value {
             "untrusted_time" => Some(Self::UntrustedTime),
             "storage_failure" => Some(Self::StorageFailure),
@@ -50,7 +50,7 @@ impl GapReason {
 
 /// `Home` is stored as a null capability scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum GapScope {
+pub(crate) enum GapScope {
     Home,
     Capability(CapabilityId),
 }
@@ -81,17 +81,17 @@ impl GapScope {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum GapAccounting {
+pub(crate) enum GapAccounting {
     Certain,
     Uncertain,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GapInterval {
-    pub reason: GapReason,
-    pub scope: GapScope,
-    pub onset: DateTime<Utc>,
-    pub until: Option<DateTime<Utc>>,
+pub(crate) struct GapInterval {
+    pub(crate) reason: GapReason,
+    pub(crate) scope: GapScope,
+    pub(crate) onset: DateTime<Utc>,
+    pub(crate) until: Option<DateTime<Utc>>,
 }
 
 impl Serialize for GapInterval {
@@ -109,24 +109,25 @@ impl Serialize for GapInterval {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FinalizedGap {
-    pub reason: GapReason,
-    pub scope: GapScope,
-    pub onset: DateTime<Utc>,
-    pub until: DateTime<Utc>,
+pub(crate) struct FinalizedGap {
+    pub(crate) reason: GapReason,
+    pub(crate) scope: GapScope,
+    pub(crate) onset: DateTime<Utc>,
+    pub(crate) until: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct QueueSnapshot {
-    pub queued: usize,
-    pub inflight: usize,
-    pub capacity: usize,
-    pub pressured: bool,
+pub(crate) struct QueueSnapshot {
+    pub(crate) queued: usize,
+    pub(crate) inflight: usize,
+    pub(crate) capacity: usize,
+    pub(crate) pressured: bool,
 }
 
 impl QueueSnapshot {
-    pub fn idle() -> Self {
+    #[cfg(test)]
+    pub(crate) fn idle() -> Self {
         Self {
             queued: 0,
             inflight: 0,
@@ -138,7 +139,7 @@ impl QueueSnapshot {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum HealthStatus {
+pub(crate) enum HealthStatus {
     Ok,
     Degraded,
 }
@@ -146,11 +147,11 @@ pub enum HealthStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryHealth {
-    pub status: HealthStatus,
-    pub gap_accounting: GapAccounting,
-    pub loss_warning: bool,
-    pub queue: QueueSnapshot,
-    pub gaps: Vec<GapInterval>,
+    pub(crate) status: HealthStatus,
+    pub(crate) gap_accounting: GapAccounting,
+    pub(crate) loss_warning: bool,
+    pub(crate) queue: QueueSnapshot,
+    pub(crate) gaps: Vec<GapInterval>,
 }
 
 impl HistoryHealth {
@@ -164,25 +165,25 @@ impl HistoryHealth {
         }
     }
 
-    pub fn member_projection(&self) -> MemberHistoryProjection {
+    pub(crate) fn member_projection(&self) -> MemberHistoryProjection {
         project_member_history(self)
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MemberReason {
+pub(crate) enum MemberReason {
     Gap,
     Coverage,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MemberHistoryProjection {
-    pub reasons: Vec<MemberReason>,
+pub(crate) struct MemberHistoryProjection {
+    pub(crate) reasons: Vec<MemberReason>,
 }
 
 /// Member-facing view of History health. Operational reason codes, queue state,
 /// onset, and disk detail stay on the Owner health type.
-pub fn project_member_history(health: &HistoryHealth) -> MemberHistoryProjection {
+pub(crate) fn project_member_history(health: &HistoryHealth) -> MemberHistoryProjection {
     let mut reasons = Vec::new();
     if !health.gaps.is_empty() {
         reasons.push(MemberReason::Gap);
@@ -194,14 +195,13 @@ pub fn project_member_history(health: &HistoryHealth) -> MemberHistoryProjection
 }
 
 #[derive(Debug, Error)]
-pub enum JournalError {
+pub(crate) enum JournalError {
     #[error("admission journal write failed: {0}")]
     Io(String),
-    #[error("history gap reconcile failed: {0}")]
-    Database(String),
 }
 
-pub trait GapRecorder {
+#[cfg(test)]
+pub(crate) trait GapRecorder {
     fn upsert_gap(&mut self, gap: &FinalizedGap) -> Result<(), JournalError>;
 }
 
@@ -301,7 +301,8 @@ pub struct AdmissionJournal {
 }
 
 impl AdmissionJournal {
-    pub fn open_in_memory() -> Result<Self, JournalError> {
+    #[cfg(test)]
+    pub(crate) fn open_in_memory() -> Result<Self, JournalError> {
         Ok(Self::empty(JournalStore::Memory(String::new())))
     }
 
@@ -313,11 +314,11 @@ impl AdmissionJournal {
         }
     }
 
-    pub fn open(path: &Path) -> Result<Self, JournalError> {
+    pub(crate) fn open(path: &Path) -> Result<Self, JournalError> {
         Self::open_at(path, Utc::now())
     }
 
-    pub fn open_at(path: &Path, opened_at: DateTime<Utc>) -> Result<Self, JournalError> {
+    pub(crate) fn open_at(path: &Path, opened_at: DateTime<Utc>) -> Result<Self, JournalError> {
         let store = JournalStore::File(path.to_path_buf());
         let mut journal = Self::load(store)?;
         journal.finalize_provisionals(opened_at);
@@ -377,7 +378,7 @@ impl AdmissionJournal {
         }
     }
 
-    pub fn open_provisional(
+    pub(crate) fn open_provisional(
         &mut self,
         reason: GapReason,
         scope: GapScope,
@@ -409,7 +410,7 @@ impl AdmissionJournal {
 
     /// Removes queue-pressure and storage-failure provisionals. A successful
     /// drain does not create a gap and does not lift a disk-floor suspension.
-    pub fn clear_provisional(&mut self) -> Result<(), JournalError> {
+    pub(crate) fn clear_provisional(&mut self) -> Result<(), JournalError> {
         self.dismiss_reasons(&[GapReason::QueueLoss, GapReason::StorageFailure])
     }
 
@@ -429,7 +430,7 @@ impl AdmissionJournal {
         self.commit(snapshot)
     }
 
-    pub fn finalize(
+    pub(crate) fn finalize(
         &mut self,
         reason: GapReason,
         scope: GapScope,
@@ -458,7 +459,11 @@ impl AdmissionJournal {
         self.commit(snapshot)
     }
 
-    pub fn reconcile<R: GapRecorder>(&mut self, recorder: &mut R) -> Result<(), JournalError> {
+    #[cfg(test)]
+    pub(crate) fn reconcile<R: GapRecorder>(
+        &mut self,
+        recorder: &mut R,
+    ) -> Result<(), JournalError> {
         let gaps = self.finalized();
         if gaps.is_empty() {
             return Ok(());
@@ -491,11 +496,13 @@ impl AdmissionJournal {
         self.commit(snapshot)
     }
 
-    pub fn fail_next_write(&mut self) {
+    #[cfg(test)]
+    pub(crate) fn fail_next_write(&mut self) {
         self.fail_next_write = true;
     }
 
-    pub fn provisional(&self) -> Vec<GapInterval> {
+    #[cfg(test)]
+    pub(crate) fn provisional(&self) -> Vec<GapInterval> {
         self.records
             .iter()
             .copied()
@@ -504,7 +511,7 @@ impl AdmissionJournal {
             .collect()
     }
 
-    pub fn finalized(&self) -> Vec<FinalizedGap> {
+    pub(crate) fn finalized(&self) -> Vec<FinalizedGap> {
         self.records
             .iter()
             .copied()
@@ -525,16 +532,17 @@ impl AdmissionJournal {
             .collect()
     }
 
-    pub fn gap_accounting(&self) -> GapAccounting {
+    #[cfg(test)]
+    pub(crate) fn gap_accounting(&self) -> GapAccounting {
         self.accounting
     }
 
-    pub fn loss_warning(&self) -> bool {
+    pub(crate) fn loss_warning(&self) -> bool {
         self.records.iter().any(|record| !record.is_finalized())
             || self.accounting == GapAccounting::Uncertain
     }
 
-    pub fn health(&self, queue: QueueSnapshot) -> HistoryHealth {
+    pub(crate) fn health(&self, queue: QueueSnapshot) -> HistoryHealth {
         let loss_warning = self.loss_warning();
         HistoryHealth {
             status: if loss_warning {
@@ -549,11 +557,12 @@ impl AdmissionJournal {
         }
     }
 
-    pub fn pending_disk_floor(&self) -> Option<DateTime<Utc>> {
+    #[cfg(test)]
+    pub(crate) fn pending_disk_floor(&self) -> Option<DateTime<Utc>> {
         self.pending_disk_floor
     }
 
-    pub fn persist_disk_floor(&mut self) -> Result<(), JournalError> {
+    pub(crate) fn persist_disk_floor(&mut self) -> Result<(), JournalError> {
         let Some(onset) = self.pending_disk_floor.take() else {
             return Ok(());
         };
@@ -864,7 +873,7 @@ static QUEUE: Mutex<QueueSnapshot> = Mutex::new(QueueSnapshot {
 /// The note stays in memory. The History flush loop persists the provisional
 /// gap, so this function does not fsync and does not run on the Command path's
 /// critical section beyond a mutex store.
-pub fn note_disk_floor(onset: DateTime<Utc>) {
+pub(crate) fn note_disk_floor(onset: DateTime<Utc>) {
     if let Some(journal) = INSTALLED
         .lock()
         .expect("admission journal install poisoned")

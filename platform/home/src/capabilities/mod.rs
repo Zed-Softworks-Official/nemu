@@ -1,6 +1,6 @@
 mod adapter;
 pub mod admission_journal;
-pub mod contributor_breakdown;
+pub(crate) mod contributor_breakdown;
 mod current_state;
 mod gauge_rollup;
 mod history;
@@ -17,11 +17,11 @@ mod types;
 
 pub use adapter::{
     AdapterCapabilityManifest, AdapterEnvelopeError, AdapterObservation, AdapterObservationReport,
-    Admission, negotiate_observation_schema, registration_message, resolve_adapter_report,
+    Admission, registration_message, resolve_adapter_report,
 };
 
 pub use current_state::CurrentState;
-pub use persistence::{CapabilityRepository, CapabilityStoreError};
+pub(crate) use persistence::{CapabilityRepository, CapabilityStoreError};
 pub use service::{CapabilityService, CapabilityServiceError};
 pub use types::*;
 

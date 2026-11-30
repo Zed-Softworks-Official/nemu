@@ -15,54 +15,54 @@ use crate::db::schema::{gauge_rollups, power_rollups};
 /// Closed UTC interval. Buckets use a positive duration. Breaks may be a single instant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ClosedInterval {
-    pub start: DateTime<Utc>,
-    pub end: DateTime<Utc>,
+    pub(crate) start: DateTime<Utc>,
+    pub(crate) end: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct GaugeObservation {
-    pub observed_at: DateTime<Utc>,
-    pub value: i64,
-    pub scale: u8,
+    pub(crate) observed_at: DateTime<Utc>,
+    pub(crate) value: i64,
+    pub(crate) scale: u8,
 }
 
 /// Caller-supplied observations, break intervals, freshness, and UTC buckets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct RollupInput {
-    pub observations: Vec<GaugeObservation>,
-    pub breaks: Vec<ClosedInterval>,
-    pub freshness: Duration,
-    pub buckets: Vec<ClosedInterval>,
+    pub(crate) observations: Vec<GaugeObservation>,
+    pub(crate) breaks: Vec<ClosedInterval>,
+    pub(crate) freshness: Duration,
+    pub(crate) buckets: Vec<ClosedInterval>,
 }
 
 /// Union of valid trapezoid time divided by the bucket's actual elapsed duration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Coverage {
-    pub covered_ns: i64,
-    pub elapsed_ns: i64,
+    pub(crate) covered_ns: i64,
+    pub(crate) elapsed_ns: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PowerRollup {
-    pub bucket: ClosedInterval,
-    pub scale: u8,
-    pub mean: Option<i64>,
-    pub observed_min: Option<i64>,
-    pub observed_max: Option<i64>,
-    pub estimated_import: i64,
-    pub estimated_export: i64,
-    pub coverage: Coverage,
-    pub gap_ns: i64,
+    pub(crate) bucket: ClosedInterval,
+    pub(crate) scale: u8,
+    pub(crate) mean: Option<i64>,
+    pub(crate) observed_min: Option<i64>,
+    pub(crate) observed_max: Option<i64>,
+    pub(crate) estimated_import: i64,
+    pub(crate) estimated_export: i64,
+    pub(crate) coverage: Coverage,
+    pub(crate) gap_ns: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct GaugeRollup {
-    pub bucket: ClosedInterval,
-    pub scale: u8,
-    pub mean: Option<i64>,
-    pub observed_min: Option<i64>,
-    pub observed_max: Option<i64>,
-    pub coverage: Coverage,
+    pub(crate) bucket: ClosedInterval,
+    pub(crate) scale: u8,
+    pub(crate) mean: Option<i64>,
+    pub(crate) observed_min: Option<i64>,
+    pub(crate) observed_max: Option<i64>,
+    pub(crate) coverage: Coverage,
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]

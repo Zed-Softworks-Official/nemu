@@ -128,7 +128,7 @@ pub async fn find_access_client(
     .map_err(|e| format!("db interact error: {e}"))?
 }
 
-pub async fn touch_access_client(pool: &DbPool, id: Uuid) -> Result<(), String> {
+pub(crate) async fn touch_access_client(pool: &DbPool, id: Uuid) -> Result<(), String> {
     let conn = pool
         .get()
         .await
@@ -144,7 +144,9 @@ pub async fn touch_access_client(pool: &DbPool, id: Uuid) -> Result<(), String> 
     .map_err(|e| format!("db interact error: {e}"))?
 }
 
-pub async fn list_access_clients(pool: &DbPool) -> Result<Vec<(AccessClient, Member)>, String> {
+pub(crate) async fn list_access_clients(
+    pool: &DbPool,
+) -> Result<Vec<(AccessClient, Member)>, String> {
     let conn = pool
         .get()
         .await
@@ -161,7 +163,7 @@ pub async fn list_access_clients(pool: &DbPool) -> Result<Vec<(AccessClient, Mem
     .map_err(|e| format!("db interact error: {e}"))?
 }
 
-pub async fn delete_access_client(
+pub(crate) async fn delete_access_client(
     pool: &DbPool,
     id: Uuid,
     audit: Option<AuditWrite>,

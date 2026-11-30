@@ -43,7 +43,7 @@ const NONCE_LEN: usize = 24;
 const KEY_DOMAIN: &[u8] = b"nemu-history-backup-v1";
 
 #[derive(Debug, Error, PartialEq, Eq)]
-pub enum BackupError {
+pub(crate) enum BackupError {
     #[error("authentication required")]
     Unauthenticated,
     #[error("only the owner can back up or restore History")]
@@ -56,30 +56,6 @@ pub enum BackupError {
     ResumeBeforeSnapshot,
     #[error("history backup could not be stored")]
     Store,
-}
-
-impl BackupError {
-    pub fn code(&self) -> &'static str {
-        match self {
-            Self::Unauthenticated => "unauthenticated",
-            Self::Forbidden => "owner_required",
-            Self::Corrupt | Self::Rejected | Self::ResumeBeforeSnapshot => {
-                "history_backup_rejected"
-            }
-            Self::Store => "history_backup_failed",
-        }
-    }
-
-    pub fn message(&self) -> &'static str {
-        match self {
-            Self::Unauthenticated => "Authentication required",
-            Self::Forbidden => "Only the home owner can back up or restore History",
-            Self::Corrupt | Self::Rejected | Self::ResumeBeforeSnapshot => {
-                "History backup was rejected"
-            }
-            Self::Store => "History backup failed",
-        }
-    }
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -128,10 +104,11 @@ impl From<BackupError> for BackupClientError {
 }
 
 /// Key that stays on the Controller. Debug output does not reveal the bytes.
-pub struct BackupKey([u8; 32]);
+pub(crate) struct BackupKey([u8; 32]);
 
 impl BackupKey {
-    pub fn from_bytes(bytes: [u8; 32]) -> Self {
+    #[cfg(test)]
+    pub(crate) fn from_bytes(bytes: [u8; 32]) -> Self {
         Self(bytes)
     }
 
@@ -154,7 +131,7 @@ impl Drop for BackupKey {
 }
 
 /// Domain-separated from Access Client recovery. The secret itself is not the archive key.
-pub fn backup_key_from_controller_secret(secret: &[u8]) -> BackupKey {
+pub(crate) fn backup_key_from_controller_secret(secret: &[u8]) -> BackupKey {
     let mut hasher = Sha256::new();
     hasher.update(KEY_DOMAIN);
     hasher.update(secret);
@@ -174,7 +151,7 @@ fn history_backup_key(identity: &ControllerIdentity) -> Result<BackupKey, Backup
 }
 
 /// Active owners may export and restore. Members and inactive callers may not.
-pub fn authorize_history_backup(role: &str, status: &str) -> Result<(), BackupError> {
+pub(crate) fn authorize_history_backup(role: &str, status: &str) -> Result<(), BackupError> {
     if role.is_empty() || status.is_empty() {
         return Err(BackupError::Unauthenticated);
     }
@@ -185,13 +162,15 @@ pub fn authorize_history_backup(role: &str, status: &str) -> Result<(), BackupEr
 }
 
 /// Member-facing label for any History gap, including restore downtime.
+#[cfg(test)]
 #[derive(Debug, Serialize)]
-pub struct MemberHistoryGap {
-    pub kind: &'static str,
-    pub safe_reason: &'static str,
+pub(crate) struct MemberHistoryGap {
+    pub(crate) kind: &'static str,
+    pub(crate) safe_reason: &'static str,
 }
 
-pub fn member_history_gap(reason: GapReason) -> MemberHistoryGap {
+#[cfg(test)]
+pub(crate) fn member_history_gap(reason: GapReason) -> MemberHistoryGap {
     let _ = reason;
     MemberHistoryGap {
         kind: "history",
@@ -200,165 +179,165 @@ pub fn member_history_gap(reason: GapReason) -> MemberHistoryGap {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ArchivedCapability {
-    pub id: Uuid,
-    pub protocol: String,
-    pub device_external_id: String,
-    pub component_path: Vec<String>,
-    pub kind: String,
-    pub physical_scope_kind: String,
-    pub physical_scope_component_id: String,
-    pub tombstoned_at: Option<DateTime<Utc>>,
+pub(crate) struct ArchivedCapability {
+    pub(crate) id: Uuid,
+    pub(crate) protocol: String,
+    pub(crate) device_external_id: String,
+    pub(crate) component_path: Vec<String>,
+    pub(crate) kind: String,
+    pub(crate) physical_scope_kind: String,
+    pub(crate) physical_scope_component_id: String,
+    pub(crate) tombstoned_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ArchivedObservation {
-    pub observation_id: String,
-    pub capability_id: Uuid,
-    pub kind: String,
-    pub unit: String,
-    pub value: i64,
-    pub scale: u8,
-    pub constraint_revision_id: String,
-    pub schema_version: u16,
-    pub time_trust: String,
-    pub observed_at: DateTime<Utc>,
-    pub received_at: DateTime<Utc>,
-    pub reset: Option<bool>,
+pub(crate) struct ArchivedObservation {
+    pub(crate) observation_id: String,
+    pub(crate) capability_id: Uuid,
+    pub(crate) kind: String,
+    pub(crate) unit: String,
+    pub(crate) value: i64,
+    pub(crate) scale: u8,
+    pub(crate) constraint_revision_id: String,
+    pub(crate) schema_version: u16,
+    pub(crate) time_trust: String,
+    pub(crate) observed_at: DateTime<Utc>,
+    pub(crate) received_at: DateTime<Utc>,
+    pub(crate) reset: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct ArchivedObservationKey {
-    pub observation_id: String,
-    pub capability_id: Uuid,
+pub(crate) struct ArchivedObservationKey {
+    pub(crate) observation_id: String,
+    pub(crate) capability_id: Uuid,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ArchivedPowerRollup {
-    pub capability_id: Uuid,
-    pub kind: String,
-    pub resolution: String,
-    pub bucket_start: DateTime<Utc>,
-    pub bucket_end: DateTime<Utc>,
-    pub scale: u8,
-    pub mean_value: Option<i64>,
-    pub observed_min: Option<i64>,
-    pub observed_max: Option<i64>,
-    pub estimated_import: i64,
-    pub estimated_export: i64,
-    pub coverage_ns: i64,
-    pub gap_ns: i64,
+pub(crate) struct ArchivedPowerRollup {
+    pub(crate) capability_id: Uuid,
+    pub(crate) kind: String,
+    pub(crate) resolution: String,
+    pub(crate) bucket_start: DateTime<Utc>,
+    pub(crate) bucket_end: DateTime<Utc>,
+    pub(crate) scale: u8,
+    pub(crate) mean_value: Option<i64>,
+    pub(crate) observed_min: Option<i64>,
+    pub(crate) observed_max: Option<i64>,
+    pub(crate) estimated_import: i64,
+    pub(crate) estimated_export: i64,
+    pub(crate) coverage_ns: i64,
+    pub(crate) gap_ns: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ArchivedGaugeRollup {
-    pub capability_id: Uuid,
-    pub kind: String,
-    pub resolution: String,
-    pub bucket_start: DateTime<Utc>,
-    pub bucket_end: DateTime<Utc>,
-    pub scale: u8,
-    pub mean_value: Option<i64>,
-    pub observed_min: Option<i64>,
-    pub observed_max: Option<i64>,
-    pub coverage_ns: i64,
+pub(crate) struct ArchivedGaugeRollup {
+    pub(crate) capability_id: Uuid,
+    pub(crate) kind: String,
+    pub(crate) resolution: String,
+    pub(crate) bucket_start: DateTime<Utc>,
+    pub(crate) bucket_end: DateTime<Utc>,
+    pub(crate) scale: u8,
+    pub(crate) mean_value: Option<i64>,
+    pub(crate) observed_min: Option<i64>,
+    pub(crate) observed_max: Option<i64>,
+    pub(crate) coverage_ns: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ArchivedEnergyRollup {
-    pub capability_id: Uuid,
-    pub kind: String,
-    pub resolution: String,
-    pub bucket_start: DateTime<Utc>,
-    pub bucket_end: DateTime<Utc>,
-    pub first_observed_at: DateTime<Utc>,
-    pub first_value: i64,
-    pub last_observed_at: DateTime<Utc>,
-    pub last_value: i64,
-    pub measured_energy: i64,
-    pub coverage_numerator: i64,
-    pub coverage_denominator: i64,
-    pub allocation: String,
-    pub provenance: String,
+pub(crate) struct ArchivedEnergyRollup {
+    pub(crate) capability_id: Uuid,
+    pub(crate) kind: String,
+    pub(crate) resolution: String,
+    pub(crate) bucket_start: DateTime<Utc>,
+    pub(crate) bucket_end: DateTime<Utc>,
+    pub(crate) first_observed_at: DateTime<Utc>,
+    pub(crate) first_value: i64,
+    pub(crate) last_observed_at: DateTime<Utc>,
+    pub(crate) last_value: i64,
+    pub(crate) measured_energy: i64,
+    pub(crate) coverage_numerator: i64,
+    pub(crate) coverage_denominator: i64,
+    pub(crate) allocation: String,
+    pub(crate) provenance: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ArchivedGap {
-    pub capability_id: Option<Uuid>,
-    pub reason: String,
-    pub onset: DateTime<Utc>,
-    pub until: Option<DateTime<Utc>>,
+pub(crate) struct ArchivedGap {
+    pub(crate) capability_id: Option<Uuid>,
+    pub(crate) reason: String,
+    pub(crate) onset: DateTime<Utc>,
+    pub(crate) until: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ArchivedRecordingBound {
-    pub capability_id: Uuid,
-    pub recording_since: DateTime<Utc>,
+pub(crate) struct ArchivedRecordingBound {
+    pub(crate) capability_id: Uuid,
+    pub(crate) recording_since: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ArchivedMeterEpoch {
-    pub capability_id: Uuid,
-    pub started_at: DateTime<Utc>,
-    pub ended_at: Option<DateTime<Utc>>,
-    pub reason: String,
+pub(crate) struct ArchivedMeterEpoch {
+    pub(crate) capability_id: Uuid,
+    pub(crate) started_at: DateTime<Utc>,
+    pub(crate) ended_at: Option<DateTime<Utc>>,
+    pub(crate) reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ArchivedConstraintRevision {
-    pub capability_id: Uuid,
-    pub revision: ConstraintRevision,
+pub(crate) struct ArchivedConstraintRevision {
+    pub(crate) capability_id: Uuid,
+    pub(crate) revision: ConstraintRevision,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ArchivedTimezonePeriod {
-    pub timezone: String,
-    pub effective_from: DateTime<Utc>,
-    pub effective_until: Option<DateTime<Utc>>,
+pub(crate) struct ArchivedTimezonePeriod {
+    pub(crate) timezone: String,
+    pub(crate) effective_from: DateTime<Utc>,
+    pub(crate) effective_until: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ArchivedDesignation {
-    pub id: Uuid,
-    pub effective_from: DateTime<Utc>,
-    pub effective_until: Option<DateTime<Utc>>,
-    pub power_capability_id: Option<Uuid>,
-    pub imported_energy_capability_id: Option<Uuid>,
-    pub exported_energy_capability_id: Option<Uuid>,
-    pub protocol: String,
-    pub device_external_id: String,
-    pub component_path: Vec<String>,
-    pub physical_scope_kind: String,
-    pub physical_scope_component_id: String,
+pub(crate) struct ArchivedDesignation {
+    pub(crate) id: Uuid,
+    pub(crate) effective_from: DateTime<Utc>,
+    pub(crate) effective_until: Option<DateTime<Utc>>,
+    pub(crate) power_capability_id: Option<Uuid>,
+    pub(crate) imported_energy_capability_id: Option<Uuid>,
+    pub(crate) exported_energy_capability_id: Option<Uuid>,
+    pub(crate) protocol: String,
+    pub(crate) device_external_id: String,
+    pub(crate) component_path: Vec<String>,
+    pub(crate) physical_scope_kind: String,
+    pub(crate) physical_scope_component_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ArchivedBudget {
-    pub budget_bytes: i64,
-    pub updated_at: DateTime<Utc>,
+pub(crate) struct ArchivedBudget {
+    pub(crate) budget_bytes: i64,
+    pub(crate) updated_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HistorySnapshot {
-    pub snapshot_at: DateTime<Utc>,
-    pub capabilities: Vec<ArchivedCapability>,
-    pub observations: Vec<ArchivedObservation>,
-    pub observation_keys: Vec<ArchivedObservationKey>,
-    pub power_rollups: Vec<ArchivedPowerRollup>,
-    pub gauge_rollups: Vec<ArchivedGaugeRollup>,
-    pub energy_rollups: Vec<ArchivedEnergyRollup>,
-    pub gaps: Vec<ArchivedGap>,
-    pub recording_bounds: Vec<ArchivedRecordingBound>,
-    pub meter_epochs: Vec<ArchivedMeterEpoch>,
-    pub constraint_revisions: Vec<ArchivedConstraintRevision>,
-    pub timezone_periods: Vec<ArchivedTimezonePeriod>,
-    pub designation_periods: Vec<ArchivedDesignation>,
-    pub budget: Option<ArchivedBudget>,
+pub(crate) struct HistorySnapshot {
+    pub(crate) snapshot_at: DateTime<Utc>,
+    pub(crate) capabilities: Vec<ArchivedCapability>,
+    pub(crate) observations: Vec<ArchivedObservation>,
+    pub(crate) observation_keys: Vec<ArchivedObservationKey>,
+    pub(crate) power_rollups: Vec<ArchivedPowerRollup>,
+    pub(crate) gauge_rollups: Vec<ArchivedGaugeRollup>,
+    pub(crate) energy_rollups: Vec<ArchivedEnergyRollup>,
+    pub(crate) gaps: Vec<ArchivedGap>,
+    pub(crate) recording_bounds: Vec<ArchivedRecordingBound>,
+    pub(crate) meter_epochs: Vec<ArchivedMeterEpoch>,
+    pub(crate) constraint_revisions: Vec<ArchivedConstraintRevision>,
+    pub(crate) timezone_periods: Vec<ArchivedTimezonePeriod>,
+    pub(crate) designation_periods: Vec<ArchivedDesignation>,
+    pub(crate) budget: Option<ArchivedBudget>,
     /// Access Client tombstones ride in the only Home backup that exists
     /// today, so a restore never brings a revoked Access Client back. They
     /// are never filtered by retention. Absent in older archives.
     #[serde(default)]
-    pub access_client_tombstones: Vec<ArchivedAccessClientTombstone>,
+    pub(crate) access_client_tombstones: Vec<ArchivedAccessClientTombstone>,
 }
 
 impl Default for HistorySnapshot {
@@ -389,9 +368,9 @@ struct ArchiveDocument {
     snapshot: HistorySnapshot,
 }
 
-pub struct RestoredHistory {
-    pub snapshot: HistorySnapshot,
-    pub audit: AuditWrite,
+pub(crate) struct RestoredHistory {
+    pub(crate) snapshot: HistorySnapshot,
+    pub(crate) audit: AuditWrite,
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -529,7 +508,7 @@ fn keys_covering(
     keys
 }
 
-pub fn export_history(
+pub(crate) fn export_history(
     role: &str,
     status: &str,
     source: &HistorySnapshot,
@@ -541,7 +520,7 @@ pub fn export_history(
     seal_archive(&retained, key)
 }
 
-pub fn import_history(
+pub(crate) fn import_history(
     role: &str,
     status: &str,
     current: &HistorySnapshot,

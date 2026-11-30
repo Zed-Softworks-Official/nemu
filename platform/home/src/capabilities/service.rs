@@ -126,7 +126,7 @@ impl CapabilityService {
         Ok(registered)
     }
 
-    pub async fn reconcile_manifest(
+    pub(crate) async fn reconcile_manifest(
         &self,
         manifest: CompleteCapabilityManifest,
         received_at: DateTime<Utc>,
@@ -158,18 +158,7 @@ impl CapabilityService {
         Ok(())
     }
 
-    /// Deserializes a report directly into the boundary type. Callers never
-    /// pass observations through an untyped JSON value inside Core.
-    pub fn ingest_json(
-        &self,
-        payload: &str,
-        received_at: DateTime<Utc>,
-    ) -> Result<IngestResult, CapabilityServiceError> {
-        let report = serde_json::from_str::<CapabilityReport>(payload)?;
-        self.ingest_report(report, received_at)
-    }
-
-    pub fn constraint_revisions(
+    pub(crate) fn constraint_revisions(
         &self,
         id: super::CapabilityId,
     ) -> Option<Vec<super::ConstraintRevision>> {
@@ -178,7 +167,7 @@ impl CapabilityService {
             .map(|registered| registered.declaration.constraint_revisions)
     }
 
-    pub fn ingest_report(
+    pub(crate) fn ingest_report(
         &self,
         report: CapabilityReport,
         received_at: DateTime<Utc>,

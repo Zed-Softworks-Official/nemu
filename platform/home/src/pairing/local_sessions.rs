@@ -30,9 +30,9 @@ use crate::state::Home;
 
 /// How long a Local session lasts. The Access Client renews it with a new
 /// challenge before then.
-pub const LOCAL_SESSION_TTL: Duration = Duration::from_secs(10 * 60);
+pub(crate) const LOCAL_SESSION_TTL: Duration = Duration::from_secs(10 * 60);
 /// How long a challenge nonce may wait for its signature.
-pub const CHALLENGE_TTL: Duration = Duration::from_secs(60);
+pub(crate) const CHALLENGE_TTL: Duration = Duration::from_secs(60);
 const MAX_CHALLENGES: usize = 256;
 
 struct Session {
@@ -143,7 +143,7 @@ impl LocalSessions {
 
     /// Ends every Local session of an Access Client, and tells open
     /// WebSockets it authorized to close.
-    pub fn drop_access_client(&self, access_client_id: Uuid) {
+    pub(crate) fn drop_access_client(&self, access_client_id: Uuid) {
         self.lock()
             .sessions
             .retain(|_, session| session.access_client_id != access_client_id);
@@ -163,7 +163,7 @@ fn refused(code: &str, message: &str) -> Error {
 /// A tombstoned Access Client, over LAN. Its keys never work again. Unsigned
 /// on an ordinary request: the client opens a new Local session, whose
 /// refusal is signed.
-pub fn revoked() -> Error {
+pub(crate) fn revoked() -> Error {
     refused(
         TOMBSTONED_ACCESS_CLIENT,
         "This Access Client was revoked. Create new keys and pair again at home.",

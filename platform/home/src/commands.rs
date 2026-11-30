@@ -59,7 +59,7 @@ impl CommandError {
     }
 }
 
-pub fn device_available(present: bool, online: Option<bool>) -> bool {
+pub(crate) fn device_available(present: bool, online: Option<bool>) -> bool {
     present && online == Some(true)
 }
 
@@ -99,7 +99,7 @@ fn stored_result(row: CommandRow) -> Result<CommandOutcome, CommandError> {
 /// returns the stored outcome and does not publish again.
 /// New Commands are not admitted while the Updater holds maintenance.
 /// A Command still inside its retention window is a retry, not a new admission.
-pub fn admit_new_command(
+pub(crate) fn admit_new_command(
     maintenance_mode: bool,
     retained_command: bool,
 ) -> Result<(), CommandError> {

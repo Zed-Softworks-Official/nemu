@@ -12,7 +12,7 @@ use crate::relay_crypto::replay::ReplayWindow;
 use crate::state::DbPool;
 
 /// How long a write's outcome answers a retry.
-pub fn outcome_retention() -> Duration {
+pub(crate) fn outcome_retention() -> Duration {
     Duration::hours(24)
 }
 

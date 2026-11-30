@@ -16,8 +16,8 @@ const HPKE_SUITE_ID: &[u8] = b"HPKE\x00\x20\x00\x01\x00\x03";
 const VERSION_LABEL: &[u8] = b"HPKE-v1";
 const MODE_BASE: u8 = 0x00;
 
-pub const KEY_LEN: usize = 32;
-pub const NONCE_LEN: usize = 12;
+pub(crate) const KEY_LEN: usize = 32;
+pub(crate) const NONCE_LEN: usize = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum HpkeError {
@@ -59,7 +59,7 @@ pub fn public_key(secret_key: &[u8; 32]) -> [u8; 32] {
 }
 
 /// RFC 9180 section 7.1.3 `DeriveKeyPair` for X25519.
-pub fn derive_key_pair(ikm: &[u8]) -> ([u8; 32], [u8; 32]) {
+pub(crate) fn derive_key_pair(ikm: &[u8]) -> ([u8; 32], [u8; 32]) {
     let dkp_prk = labeled_extract(KEM_SUITE_ID, b"", b"dkp_prk", ikm);
     let mut secret_key = [0u8; 32];
     labeled_expand(KEM_SUITE_ID, &dkp_prk, b"sk", b"", &mut secret_key);
@@ -157,14 +157,14 @@ impl Context {
     }
 
     /// The sequence number only advances when the ciphertext opens.
-    pub fn open(&mut self, aad: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>, HpkeError> {
+    pub(crate) fn open(&mut self, aad: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>, HpkeError> {
         let plaintext = aead_open(&self.key, &self.nonce(), aad, ciphertext)?;
         self.seq += 1;
         Ok(plaintext)
     }
 
     /// RFC 9180 section 5.3 secret export.
-    pub fn export(&self, exporter_context: &[u8], out: &mut [u8]) {
+    pub(crate) fn export(&self, exporter_context: &[u8], out: &mut [u8]) {
         labeled_expand(
             HPKE_SUITE_ID,
             &self.exporter_secret,
@@ -176,7 +176,7 @@ impl Context {
 }
 
 /// `SetupBaseS` with a random ephemeral key.
-pub fn setup_base_sender(
+pub(crate) fn setup_base_sender(
     recipient_public_key: &[u8; 32],
     info: &[u8],
 ) -> Result<([u8; 32], Context), HpkeError> {
@@ -201,7 +201,7 @@ pub fn setup_base_sender_with_ikm(
 }
 
 /// `SetupBaseR`.
-pub fn setup_base_receiver(
+pub(crate) fn setup_base_receiver(
     enc: &[u8; 32],
     recipient_secret_key: &[u8; 32],
     info: &[u8],
@@ -215,7 +215,7 @@ pub fn setup_base_receiver(
 }
 
 /// ChaCha20-Poly1305 with an explicit nonce, for keys exported from a context.
-pub fn aead_seal(
+pub(crate) fn aead_seal(
     key: &[u8; KEY_LEN],
     nonce: &[u8; NONCE_LEN],
     aad: &[u8],
@@ -232,7 +232,7 @@ pub fn aead_seal(
         .expect("ChaCha20-Poly1305 encryption cannot fail for in-range lengths")
 }
 
-pub fn aead_open(
+pub(crate) fn aead_open(
     key: &[u8; KEY_LEN],
     nonce: &[u8; NONCE_LEN],
     aad: &[u8],

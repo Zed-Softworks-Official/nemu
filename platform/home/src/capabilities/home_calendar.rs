@@ -10,18 +10,18 @@ use thiserror::Error;
 /// UTC bounds of one local day or month, tagged with the timezone that defined it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct CalendarBucket {
-    pub timezone: String,
-    pub start: DateTime<Utc>,
-    pub end: DateTime<Utc>,
-    pub partial: bool,
+    pub(crate) timezone: String,
+    pub(crate) start: DateTime<Utc>,
+    pub(crate) end: DateTime<Utc>,
+    pub(crate) partial: bool,
 }
 
 /// One prospective Home timezone. Bounds are UTC instants, half-open.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TimezonePeriod {
-    pub timezone: String,
-    pub effective_from: DateTime<Utc>,
-    pub effective_until: Option<DateTime<Utc>>,
+pub(crate) struct TimezonePeriod {
+    pub(crate) timezone: String,
+    pub(crate) effective_from: DateTime<Utc>,
+    pub(crate) effective_until: Option<DateTime<Utc>>,
 }
 
 /// Closing the open period and opening the next one at a future midnight.
@@ -29,8 +29,8 @@ pub struct TimezonePeriod {
 #[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct TimezoneChange {
-    pub closed: TimezonePeriod,
-    pub opened: TimezonePeriod,
+    pub(crate) closed: TimezonePeriod,
+    pub(crate) opened: TimezonePeriod,
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]

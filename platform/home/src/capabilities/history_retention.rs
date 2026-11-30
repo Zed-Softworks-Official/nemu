@@ -72,8 +72,8 @@ pub(super) enum RetainFor {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct RetentionTier {
-    pub resolution: Resolution,
-    pub retain: RetainFor,
+    pub(crate) resolution: Resolution,
+    pub(crate) retain: RetainFor,
 }
 
 const POWER_TIERS: [RetentionTier; 5] = [
@@ -187,51 +187,51 @@ pub(super) fn observation_is_correctable(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct TimeSpan {
-    pub start: DateTime<Utc>,
-    pub end: DateTime<Utc>,
+    pub(crate) start: DateTime<Utc>,
+    pub(crate) end: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct RollupBucket {
-    pub resolution: Resolution,
-    pub start: DateTime<Utc>,
-    pub end: DateTime<Utc>,
+    pub(crate) resolution: Resolution,
+    pub(crate) start: DateTime<Utc>,
+    pub(crate) end: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct SeriesPoint {
-    pub observed_at: DateTime<Utc>,
-    pub value: i64,
-    pub scale: u8,
-    pub reset: bool,
+    pub(crate) observed_at: DateTime<Utc>,
+    pub(crate) value: i64,
+    pub(crate) scale: u8,
+    pub(crate) reset: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct AcceptedObservation {
-    pub observed_at: DateTime<Utc>,
-    pub received_at: DateTime<Utc>,
+    pub(crate) observed_at: DateTime<Utc>,
+    pub(crate) received_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct SeriesRecompute {
-    pub capability_id: Uuid,
-    pub kind: CapabilityKind,
-    pub points: Vec<SeriesPoint>,
-    pub accepted: Vec<AcceptedObservation>,
-    pub counter_resolution: i64,
-    pub freshness: Duration,
-    pub breaks: Vec<TimeSpan>,
-    pub history_gaps: Vec<TimeSpan>,
-    pub unavailable: Vec<TimeSpan>,
-    pub uncertain_identity: Vec<TimeSpan>,
+    pub(crate) capability_id: Uuid,
+    pub(crate) kind: CapabilityKind,
+    pub(crate) points: Vec<SeriesPoint>,
+    pub(crate) accepted: Vec<AcceptedObservation>,
+    pub(crate) counter_resolution: i64,
+    pub(crate) freshness: Duration,
+    pub(crate) breaks: Vec<TimeSpan>,
+    pub(crate) history_gaps: Vec<TimeSpan>,
+    pub(crate) unavailable: Vec<TimeSpan>,
+    pub(crate) uncertain_identity: Vec<TimeSpan>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct RecomputedRollups {
-    pub power: Vec<(Resolution, PowerRollup)>,
-    pub gauge: Vec<(Resolution, GaugeRollup)>,
-    pub energy: Vec<(Resolution, EnergyCounterRollup)>,
-    pub epochs: Vec<MeterEpoch>,
+    pub(crate) power: Vec<(Resolution, PowerRollup)>,
+    pub(crate) gauge: Vec<(Resolution, GaugeRollup)>,
+    pub(crate) energy: Vec<(Resolution, EnergyCounterRollup)>,
+    pub(crate) epochs: Vec<MeterEpoch>,
 }
 
 impl RecomputedRollups {
@@ -572,10 +572,10 @@ fn floor_minutes(at: DateTime<Utc>, step: u32) -> DateTime<Utc> {
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct BucketUpsert {
-    pub capability_id: Uuid,
-    pub resolution: Resolution,
-    pub bucket_start: DateTime<Utc>,
-    pub value: i64,
+    pub(crate) capability_id: Uuid,
+    pub(crate) resolution: Resolution,
+    pub(crate) bucket_start: DateTime<Utc>,
+    pub(crate) value: i64,
 }
 
 /// In-memory stand-in for the existing `ON CONFLICT` rollup upserts.
@@ -619,13 +619,13 @@ impl RetentionStep {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Checkpoint {
-    pub capability_id: Uuid,
-    pub kind: CapabilityKind,
-    pub step: RetentionStep,
-    pub resolution: Resolution,
-    pub range_start: DateTime<Utc>,
-    pub range_end: DateTime<Utc>,
-    pub verified: bool,
+    pub(crate) capability_id: Uuid,
+    pub(crate) kind: CapabilityKind,
+    pub(crate) step: RetentionStep,
+    pub(crate) resolution: Resolution,
+    pub(crate) range_start: DateTime<Utc>,
+    pub(crate) range_end: DateTime<Utc>,
+    pub(crate) verified: bool,
 }
 
 #[cfg(test)]
@@ -699,12 +699,12 @@ fn verified_rollup_covers(
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct HistoryRange {
-    pub capability_id: Uuid,
-    pub kind: CapabilityKind,
-    pub resolution: Resolution,
-    pub start: DateTime<Utc>,
-    pub end: DateTime<Utc>,
-    pub bytes: u64,
+    pub(crate) capability_id: Uuid,
+    pub(crate) kind: CapabilityKind,
+    pub(crate) resolution: Resolution,
+    pub(crate) start: DateTime<Utc>,
+    pub(crate) end: DateTime<Utc>,
+    pub(crate) bytes: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -749,13 +749,13 @@ pub(super) fn diagnostic_partitions_to_prune(
 }
 
 pub(super) struct CleanupInput<'a> {
-    pub now: DateTime<Utc>,
-    pub usage_bytes: u64,
-    pub budget_bytes: u64,
-    pub already_running: bool,
-    pub diagnostic_partitions: &'a [DiagnosticPartition],
-    pub ranges: &'a [HistoryRange],
-    pub checkpoints: &'a [Checkpoint],
+    pub(crate) now: DateTime<Utc>,
+    pub(crate) usage_bytes: u64,
+    pub(crate) budget_bytes: u64,
+    pub(crate) already_running: bool,
+    pub(crate) diagnostic_partitions: &'a [DiagnosticPartition],
+    pub(crate) ranges: &'a [HistoryRange],
+    pub(crate) checkpoints: &'a [Checkpoint],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -796,12 +796,12 @@ pub(super) fn plan_cleanup(input: &CleanupInput<'_>) -> Vec<CleanupAction> {
 /// Inputs the running sweep loads after diagnostic partitions have already been pruned.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct SweepSnapshot {
-    pub now: DateTime<Utc>,
-    pub usage_bytes: u64,
-    pub budget_bytes: u64,
-    pub already_running: bool,
-    pub ranges: Vec<HistoryRange>,
-    pub checkpoints: Vec<Checkpoint>,
+    pub(crate) now: DateTime<Utc>,
+    pub(crate) usage_bytes: u64,
+    pub(crate) budget_bytes: u64,
+    pub(crate) already_running: bool,
+    pub(crate) ranges: Vec<HistoryRange>,
+    pub(crate) checkpoints: Vec<Checkpoint>,
 }
 
 pub(super) fn planned_drops(snapshot: &SweepSnapshot) -> Vec<HistoryRange> {
@@ -1269,16 +1269,16 @@ fn overlapping_finer_remains(
 
 #[derive(Debug, Clone)]
 pub(super) struct WrittenObservation {
-    pub capability_id: Uuid,
-    pub kind: CapabilityKind,
-    pub value: i64,
-    pub scale: u8,
-    pub observed_at: DateTime<Utc>,
-    pub received_at: DateTime<Utc>,
-    pub reset: bool,
-    pub resolution: i64,
-    pub freshness: Duration,
-    pub newly_inserted: bool,
+    pub(crate) capability_id: Uuid,
+    pub(crate) kind: CapabilityKind,
+    pub(crate) value: i64,
+    pub(crate) scale: u8,
+    pub(crate) observed_at: DateTime<Utc>,
+    pub(crate) received_at: DateTime<Utc>,
+    pub(crate) reset: bool,
+    pub(crate) resolution: i64,
+    pub(crate) freshness: Duration,
+    pub(crate) newly_inserted: bool,
 }
 
 pub(super) fn after_observation_write(

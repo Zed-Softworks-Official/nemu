@@ -49,7 +49,7 @@ impl Error {
         Self::new(ErrorKind::BadRequest, code, message)
     }
 
-    pub fn forbidden(code: impl Into<String>, message: impl Into<String>) -> Self {
+    pub(crate) fn forbidden(code: impl Into<String>, message: impl Into<String>) -> Self {
         Self::new(ErrorKind::Forbidden, code, message)
     }
 

@@ -4,18 +4,18 @@
 //! the 64 counters ending at it. A counter is accepted once; anything older
 //! than the window is refused. Counters start at 1.
 
-pub const REPLAY_WINDOW_SIZE: u64 = 64;
+pub(crate) const REPLAY_WINDOW_SIZE: u64 = 64;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ReplayWindow {
     /// Highest accepted counter, or 0 when nothing has been accepted.
     pub highest: u64,
     /// Bit `i` is set when counter `highest - i` has been accepted.
-    pub seen: u64,
+    pub(crate) seen: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum ReplayRejection {
+pub(crate) enum ReplayRejection {
     #[error("replayed")]
     Replayed,
     #[error("outside_window")]
@@ -26,7 +26,7 @@ impl ReplayWindow {
     /// Returns the window after accepting `counter`, or why it is refused.
     /// The window itself never changes, so a caller commits the result only
     /// once the rest of its checks pass.
-    pub fn accept(&self, counter: u64) -> Result<ReplayWindow, ReplayRejection> {
+    pub(crate) fn accept(&self, counter: u64) -> Result<ReplayWindow, ReplayRejection> {
         if counter == 0 {
             return Err(ReplayRejection::OutsideWindow);
         }

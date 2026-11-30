@@ -44,7 +44,7 @@ pub enum SetupError {
 }
 
 impl SetupError {
-    pub fn code(&self) -> &'static str {
+    pub(crate) fn code(&self) -> &'static str {
         match self {
             Self::Unauthenticated => "unauthorized",
             Self::Forbidden => "inactive_membership",
@@ -64,7 +64,7 @@ impl SetupError {
         }
     }
 
-    pub fn message(&self) -> String {
+    pub(crate) fn message(&self) -> String {
         match self {
             Self::Unauthenticated => "Pair this Access Client with a Membership first".into(),
             Self::Forbidden => "This Membership is not active".into(),
@@ -109,7 +109,7 @@ impl SetupError {
 
     /// Structured context for clients. No setup error carries any today;
     /// LAN and Relay both forward it when one does.
-    pub fn details(&self) -> Option<serde_json::Value> {
+    pub(crate) fn details(&self) -> Option<serde_json::Value> {
         None
     }
 }
@@ -123,7 +123,7 @@ impl From<SetupError> for Error {
 /// Device, Room, and Component names share the 255-character column limit.
 const MAX_NAME_CHARS: usize = 255;
 
-pub fn parse_name(raw: &str) -> Result<String, SetupError> {
+pub(crate) fn parse_name(raw: &str) -> Result<String, SetupError> {
     let name = raw.trim();
     if name.is_empty() || name.chars().count() > MAX_NAME_CHARS {
         return Err(SetupError::InvalidName);
@@ -131,12 +131,12 @@ pub fn parse_name(raw: &str) -> Result<String, SetupError> {
     Ok(name.to_string())
 }
 
-pub fn parse_id(raw: &str) -> Result<Uuid, SetupError> {
+pub(crate) fn parse_id(raw: &str) -> Result<Uuid, SetupError> {
     Uuid::parse_str(raw.trim()).map_err(|_| SetupError::InvalidId)
 }
 
 /// `None` or an empty string means "no Room".
-pub fn parse_room_target(raw: Option<&str>) -> Result<Option<Uuid>, SetupError> {
+pub(crate) fn parse_room_target(raw: Option<&str>) -> Result<Option<Uuid>, SetupError> {
     match raw.map(str::trim) {
         None | Some("") => Ok(None),
         Some(id) => Uuid::parse_str(id)
@@ -145,7 +145,7 @@ pub fn parse_room_target(raw: Option<&str>) -> Result<Option<Uuid>, SetupError> 
     }
 }
 
-pub fn parse_component_id(raw: &str) -> Result<String, SetupError> {
+pub(crate) fn parse_component_id(raw: &str) -> Result<String, SetupError> {
     let id = raw.trim();
     if id.is_empty() || id.chars().count() > MAX_NAME_CHARS {
         return Err(SetupError::InvalidComponent);
@@ -155,7 +155,7 @@ pub fn parse_component_id(raw: &str) -> Result<String, SetupError> {
 
 /// The Room to delete and where its contents go. The destination is required:
 /// a Room ID, or `None` for No Room. It cannot be the Room itself.
-pub fn parse_room_deletion(
+pub(crate) fn parse_room_deletion(
     room_id: &str,
     destination: Option<&str>,
 ) -> Result<(Uuid, Option<Uuid>), SetupError> {
@@ -168,7 +168,7 @@ pub fn parse_room_deletion(
 }
 
 /// The one Audit log entry for a Room deletion.
-pub fn room_deletion_audit(actor_user_id: Option<String>, moved: &RoomMove) -> AuditWrite {
+pub(crate) fn room_deletion_audit(actor_user_id: Option<String>, moved: &RoomMove) -> AuditWrite {
     let destination = moved
         .destination
         .map_or_else(|| "No Room".to_string(), |id| format!("room {id}"));
@@ -341,7 +341,7 @@ async fn ensure_component_exposed(
 }
 
 /// Whether any Capability of `device` belongs to the Component `component_id`.
-pub fn device_exposes_component<'a>(
+pub(crate) fn device_exposes_component<'a>(
     scopes: impl IntoIterator<Item = (&'a DeviceIdentity, &'a PhysicalScope)>,
     device: &DeviceIdentity,
     component_id: &str,
@@ -518,7 +518,7 @@ where
 }
 
 /// The adapter already finished removing this Device.
-pub fn remove_already_gone(error: &str) -> bool {
+pub(crate) fn remove_already_gone(error: &str) -> bool {
     let lower = error.to_ascii_lowercase();
     lower.contains("not found")
         || lower.contains("already removed")

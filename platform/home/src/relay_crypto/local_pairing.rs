@@ -45,18 +45,18 @@ use super::hpke;
 use super::session::{acceptable_encryption_key, acceptable_signing_key};
 use super::wire::{b64url_decode, b64url_decode_32, b64url_encode, lv_cat, lv_split};
 
-pub const START_LABEL: &[u8] = b"nemu-pairing-start-v1";
+pub(crate) const START_LABEL: &[u8] = b"nemu-pairing-start-v1";
 pub const REQUEST_INFO: &[u8] = b"nemu-pair-request-v1";
-pub const PAYLOAD_LABEL: &[u8] = b"nemu-pair-request-payload-v1";
-pub const PROOF_LABEL: &[u8] = b"nemu-pair-proof-v1";
+pub(crate) const PAYLOAD_LABEL: &[u8] = b"nemu-pair-request-payload-v1";
+pub(crate) const PROOF_LABEL: &[u8] = b"nemu-pair-proof-v1";
 
 /// A run's nonce is this many bytes.
 pub const NONCE_LEN: usize = 32;
 const MAX_ID_BYTES: usize = 256;
 /// An Access Client label, as UTF-8.
-pub const MAX_LABEL_BYTES: usize = 256;
+pub(crate) const MAX_LABEL_BYTES: usize = 256;
 /// A Clerk session token, as UTF-8.
-pub const MAX_SESSION_TOKEN_BYTES: usize = 16_384;
+pub(crate) const MAX_SESSION_TOKEN_BYTES: usize = 16_384;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum PairRequestRejection {
@@ -92,12 +92,12 @@ pub struct PairingStart<'a> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SignedPairingStart {
-    pub run_id: String,
-    pub controller_id: String,
-    pub nonce: String,
-    pub signing_key: String,
-    pub encryption_key: String,
-    pub signature: String,
+    pub(crate) run_id: String,
+    pub(crate) controller_id: String,
+    pub(crate) nonce: String,
+    pub(crate) signing_key: String,
+    pub(crate) encryption_key: String,
+    pub(crate) signature: String,
 }
 
 /// `POST /api/pairing/runs/{runId}/pair`, base64url bytes.
@@ -138,7 +138,7 @@ pub fn start_message(start: &PairingStart<'_>) -> Vec<u8> {
     ])
 }
 
-pub fn sign_start(key: &SigningKey, start: &PairingStart<'_>) -> SignedPairingStart {
+pub(crate) fn sign_start(key: &SigningKey, start: &PairingStart<'_>) -> SignedPairingStart {
     let signature = key.sign(&start_message(start)).to_bytes();
     SignedPairingStart {
         run_id: start.run_id.to_string(),
@@ -210,7 +210,7 @@ pub fn seal_with_ikm(
 /// Opens an untrusted request against the run this Controller started and
 /// checks the Access Client's proof. The checks run in a fixed order, as the
 /// TypeScript twin's do: shape, run, decryption, payload, nonce, keys, proof.
-pub fn open(
+pub(crate) fn open(
     sealed: &SealedPairRequest,
     start: &PairingStart<'_>,
     controller_encryption_secret: &[u8; 32],

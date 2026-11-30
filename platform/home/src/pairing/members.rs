@@ -10,7 +10,7 @@ use crate::db::schema::members;
 use crate::error::Error;
 use crate::state::DbPool;
 
-pub fn normalize_email(email: &str) -> Result<String, String> {
+pub(crate) fn normalize_email(email: &str) -> Result<String, String> {
     let email = email.trim().to_lowercase();
     if !email.contains('@') || email.len() < 3 || email.starts_with('@') || email.ends_with('@') {
         return Err("email is invalid".to_string());
@@ -21,14 +21,14 @@ pub fn normalize_email(email: &str) -> Result<String, String> {
 /// The role an active Membership holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-pub enum MembershipRole {
+pub(crate) enum MembershipRole {
     Owner,
     Member,
 }
 
 /// Why a caller does not act as an active Membership.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MembershipRefusal {
+pub(crate) enum MembershipRefusal {
     /// The Access Client has no Membership.
     Unauthenticated,
     /// The Membership is inactive, or its role is unknown.
@@ -54,7 +54,7 @@ impl From<MembershipRefusal> for Error {
 
 /// The active role behind a stored role and status. Everything every active
 /// Owner and Member may do is authorized by this succeeding.
-pub fn active_role(role: &str, status: &str) -> Result<MembershipRole, MembershipRefusal> {
+pub(crate) fn active_role(role: &str, status: &str) -> Result<MembershipRole, MembershipRefusal> {
     match (role, status) {
         ("", _) => Err(MembershipRefusal::Unauthenticated),
         ("owner", "active") => Ok(MembershipRole::Owner),
@@ -64,7 +64,7 @@ pub fn active_role(role: &str, status: &str) -> Result<MembershipRole, Membershi
 }
 
 /// The calling Access Client's Membership and role, when it is active.
-pub async fn active_membership(
+pub(crate) async fn active_membership(
     pool: &DbPool,
     auth: &AuthenticatedClient,
 ) -> Result<(Member, MembershipRole), MembershipRefusal> {
@@ -94,7 +94,7 @@ pub async fn count_members(pool: &DbPool) -> Result<i64, String> {
     .map_err(|e| format!("db interact error: {e}"))?
 }
 
-pub async fn list_members(pool: &DbPool) -> Result<Vec<Member>, String> {
+pub(crate) async fn list_members(pool: &DbPool) -> Result<Vec<Member>, String> {
     let conn = pool
         .get()
         .await
@@ -205,7 +205,7 @@ pub async fn insert_member(
 /// Activates a pending Invitation for `user_id`, inside the caller's
 /// transaction. `None` when the row is no longer a pending Invitation: an
 /// Owner revoked it, or it was accepted, after the caller read it.
-pub fn activate_pending_member_on(
+pub(crate) fn activate_pending_member_on(
     conn: &mut PgConnection,
     id: Uuid,
     user_id: &str,

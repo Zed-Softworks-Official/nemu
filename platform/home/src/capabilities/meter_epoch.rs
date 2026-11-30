@@ -12,30 +12,30 @@ use uuid::Uuid;
 /// Caller-supplied closed time bound. `end` is exclusive of any later interval that merely touches it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ClosedInterval {
-    pub start: DateTime<Utc>,
-    pub end: DateTime<Utc>,
+    pub(crate) start: DateTime<Utc>,
+    pub(crate) end: DateTime<Utc>,
 }
 
 /// Absolute cumulative counter sample. Values are imported or exported energy, not consumption deltas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct CounterObservation {
-    pub observed_at: DateTime<Utc>,
-    pub value: i64,
-    pub reset: bool,
-    pub identity_changed: bool,
+    pub(crate) observed_at: DateTime<Utc>,
+    pub(crate) value: i64,
+    pub(crate) reset: bool,
+    pub(crate) identity_changed: bool,
 }
 
 /// One Capability series. A different `capability_id` is a different series and starts its own epoch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct MeasuredEnergyQuery {
-    pub capability_id: Uuid,
-    pub resolution: i64,
-    pub observations: Vec<CounterObservation>,
-    pub history_gaps: Vec<ClosedInterval>,
-    pub unavailable: Vec<ClosedInterval>,
-    pub uncertain_identity: Vec<ClosedInterval>,
+    pub(crate) capability_id: Uuid,
+    pub(crate) resolution: i64,
+    pub(crate) observations: Vec<CounterObservation>,
+    pub(crate) history_gaps: Vec<ClosedInterval>,
+    pub(crate) unavailable: Vec<ClosedInterval>,
+    pub(crate) uncertain_identity: Vec<ClosedInterval>,
     /// Core State-epoch instants. They are ignored and never start a Meter epoch.
-    pub state_epoch_changes: Vec<DateTime<Utc>>,
+    pub(crate) state_epoch_changes: Vec<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,10 +59,10 @@ impl MeterEpochReason {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct MeterEpoch {
-    pub capability_id: Uuid,
-    pub started_at: DateTime<Utc>,
-    pub ended_at: Option<DateTime<Utc>>,
-    pub reason: MeterEpochReason,
+    pub(crate) capability_id: Uuid,
+    pub(crate) started_at: DateTime<Utc>,
+    pub(crate) ended_at: Option<DateTime<Utc>>,
+    pub(crate) reason: MeterEpochReason,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,37 +95,37 @@ impl EnergyProvenance {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ObservationEndpoint {
-    pub observed_at: DateTime<Utc>,
-    pub value: i64,
+    pub(crate) observed_at: DateTime<Utc>,
+    pub(crate) value: i64,
 }
 
 /// Endpoints of one within-epoch step. `measured` is the nonnegative fixed-point delta.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct CounterSegment {
-    pub start: ObservationEndpoint,
-    pub end: ObservationEndpoint,
-    pub measured: i64,
+    pub(crate) start: ObservationEndpoint,
+    pub(crate) end: ObservationEndpoint,
+    pub(crate) measured: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct EnergyCounterRollup {
-    pub capability_id: Uuid,
-    pub bucket: ClosedInterval,
-    pub first: ObservationEndpoint,
-    pub last: ObservationEndpoint,
-    pub measured_energy: i64,
-    pub coverage_numerator: i64,
-    pub coverage_denominator: i64,
-    pub allocation: BoundaryAllocation,
-    pub provenance: EnergyProvenance,
-    pub segments: Vec<CounterSegment>,
+    pub(crate) capability_id: Uuid,
+    pub(crate) bucket: ClosedInterval,
+    pub(crate) first: ObservationEndpoint,
+    pub(crate) last: ObservationEndpoint,
+    pub(crate) measured_energy: i64,
+    pub(crate) coverage_numerator: i64,
+    pub(crate) coverage_denominator: i64,
+    pub(crate) allocation: BoundaryAllocation,
+    pub(crate) provenance: EnergyProvenance,
+    pub(crate) segments: Vec<CounterSegment>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct MeasuredEnergy {
-    pub epochs: Vec<MeterEpoch>,
-    pub segments: Vec<CounterSegment>,
-    pub rollups: Vec<EnergyCounterRollup>,
+    pub(crate) epochs: Vec<MeterEpoch>,
+    pub(crate) segments: Vec<CounterSegment>,
+    pub(crate) rollups: Vec<EnergyCounterRollup>,
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]

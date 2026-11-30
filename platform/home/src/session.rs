@@ -14,7 +14,7 @@ use crate::state::Home;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionResource {
-    pub role: MembershipRole,
+    pub(crate) role: MembershipRole,
 }
 
 /// Reports the calling Access Client's Membership role.

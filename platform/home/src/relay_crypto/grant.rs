@@ -12,13 +12,13 @@ use super::wire::{
     MAX_SAFE_INTEGER, b64url_decode, b64url_decode_32, b64url_decode_64, b64url_encode,
 };
 
-pub const GRANT_TYPE: &str = "nemu-access-grant+jwt";
+pub(crate) const GRANT_TYPE: &str = "nemu-access-grant+jwt";
 /// The exact protected header every grant carries.
 const PROTECTED_HEADER: &str = r#"{"alg":"EdDSA","typ":"nemu-access-grant+jwt"}"#;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessGrant {
-    pub controller_id: String,
+    pub(crate) controller_id: String,
     pub access_client_id: String,
     pub membership_id: String,
     /// The Access Client's Ed25519 public key.
@@ -26,7 +26,7 @@ pub struct AccessGrant {
     /// The Access Client's X25519 public key.
     pub encryption_key: [u8; 32],
     /// Issue time, seconds since the Unix epoch.
-    pub issued_at: u64,
+    pub(crate) issued_at: u64,
 }
 
 /// JSON claim set, in serialization order.
@@ -59,7 +59,7 @@ pub enum GrantRejection {
     WrongController,
 }
 
-pub fn issue_grant(grant: &AccessGrant, controller_signing_key: &SigningKey) -> String {
+pub(crate) fn issue_grant(grant: &AccessGrant, controller_signing_key: &SigningKey) -> String {
     let claims = Claims {
         controller_id: grant.controller_id.clone(),
         access_client_id: grant.access_client_id.clone(),

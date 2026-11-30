@@ -7,12 +7,12 @@ use uuid::Uuid;
 use crate::db::schema::diagnostic_events;
 use crate::state::DbPool;
 
-pub const MAX_BYTES: u64 = 256 * 1024 * 1024;
+pub(crate) const MAX_BYTES: u64 = 256 * 1024 * 1024;
 /// Free space kept for Commands, updates, and Controller operation.
 /// Diagnostic partitions are removed to restore it. History is not.
-pub const FREE_SPACE_FLOOR: u64 = 1024 * 1024 * 1024;
+pub(crate) const FREE_SPACE_FLOOR: u64 = 1024 * 1024 * 1024;
 
-pub fn max_age() -> Duration {
+pub(crate) fn max_age() -> Duration {
     Duration::hours(48)
 }
 
@@ -26,7 +26,7 @@ pub enum DiagnosticKind {
 }
 
 impl DiagnosticKind {
-    pub fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::AdapterEvent => "adapter_event",
             Self::InvalidValue => "invalid_value",
@@ -46,10 +46,10 @@ pub struct DiagnosticWrite {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DiagnosticPartition {
-    pub name: String,
-    pub range_end: DateTime<Utc>,
-    pub bytes: u64,
+pub(crate) struct DiagnosticPartition {
+    pub(crate) name: String,
+    pub(crate) range_end: DateTime<Utc>,
+    pub(crate) bytes: u64,
 }
 
 #[derive(Insertable)]
@@ -61,7 +61,7 @@ struct NewDiagnostic {
     payload: JsonValue,
 }
 
-pub fn partition_name_allowed(name: &str) -> bool {
+pub(crate) fn partition_name_allowed(name: &str) -> bool {
     let Some(stamp) = name.strip_prefix("diagnostic_events_") else {
         return false;
     };
@@ -70,7 +70,7 @@ pub fn partition_name_allowed(name: &str) -> bool {
 
 /// Drops the oldest Diagnostic partitions that are past 48 hours or that push
 /// the log over its byte cap. Callers prune these before product History.
-pub fn partitions_to_drop(
+pub(crate) fn partitions_to_drop(
     mut partitions: Vec<DiagnosticPartition>,
     oldest_end: DateTime<Utc>,
     max_bytes: u64,
@@ -97,7 +97,7 @@ pub fn partitions_to_drop(
 /// Drops the oldest Diagnostic partitions until `bytes_needed` is covered.
 /// The newest partition stays so the log can keep accepting rows. Product
 /// History names are refused.
-pub fn partitions_to_free(
+pub(crate) fn partitions_to_free(
     mut partitions: Vec<DiagnosticPartition>,
     bytes_needed: u64,
 ) -> Vec<String> {
@@ -122,7 +122,7 @@ pub fn partitions_to_free(
     dropped
 }
 
-pub fn free_space_shortfall() -> u64 {
+pub(crate) fn free_space_shortfall() -> u64 {
     match filesystem_free_bytes() {
         Ok(free) if free < FREE_SPACE_FLOOR => FREE_SPACE_FLOOR - free,
         _ => 0,
@@ -143,7 +143,7 @@ fn filesystem_free_bytes() -> Result<u64, String> {
         .saturating_mul(u64::try_from(stat.f_frsize).unwrap_or(0)))
 }
 
-pub fn spawn_writer(pool: DbPool, mut incoming: mpsc::UnboundedReceiver<DiagnosticWrite>) {
+pub(crate) fn spawn_writer(pool: DbPool, mut incoming: mpsc::UnboundedReceiver<DiagnosticWrite>) {
     tokio::spawn(async move {
         while let Some(write) = incoming.recv().await {
             if let Err(error) = record(&pool, write).await {

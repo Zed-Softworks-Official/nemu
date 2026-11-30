@@ -4,18 +4,18 @@ use ed25519_dalek::{SigningKey, VerifyingKey};
 use rand::Rng;
 use sha2::{Digest, Sha256};
 
-pub fn sha256_hex(input: &str) -> String {
+pub(crate) fn sha256_hex(input: &str) -> String {
     let digest = Sha256::digest(input.as_bytes());
     hex::encode(digest)
 }
 
-pub fn random_token() -> String {
+pub(crate) fn random_token() -> String {
     let mut bytes = [0u8; 32];
     rand::rng().fill_bytes(&mut bytes);
     hex::encode(bytes)
 }
 
-pub fn generate_controller_id() -> String {
+pub(crate) fn generate_controller_id() -> String {
     format!("nemu_{}", &random_token()[..16])
 }
 
@@ -23,7 +23,7 @@ pub fn generate_controller_id() -> String {
 pub struct ControllerKeypair {
     pub signing_key: SigningKey,
     pub public_key_b64: String,
-    pub private_key_b64: String,
+    pub(crate) private_key_b64: String,
 }
 
 impl std::fmt::Debug for ControllerKeypair {
@@ -41,7 +41,7 @@ impl ControllerKeypair {
         Self::from_signing_key(signing_key)
     }
 
-    pub fn from_private_key_b64(private_key_b64: &str) -> Result<Self, String> {
+    pub(crate) fn from_private_key_b64(private_key_b64: &str) -> Result<Self, String> {
         let bytes = BASE64
             .decode(private_key_b64)
             .map_err(|e| format!("invalid private key encoding: {e}"))?;
@@ -85,14 +85,14 @@ impl ControllerEncryptionKey {
         Self::from_secret_key(secret_key)
     }
 
-    pub fn from_secret_key(secret_key: [u8; 32]) -> Self {
+    pub(crate) fn from_secret_key(secret_key: [u8; 32]) -> Self {
         Self {
             public_key: crate::relay_crypto::hpke::public_key(&secret_key),
             secret_key,
         }
     }
 
-    pub fn from_private_key_b64(private_key_b64: &str) -> Result<Self, String> {
+    pub(crate) fn from_private_key_b64(private_key_b64: &str) -> Result<Self, String> {
         let bytes = BASE64
             .decode(private_key_b64)
             .map_err(|e| format!("invalid encryption key encoding: {e}"))?;
@@ -102,11 +102,11 @@ impl ControllerEncryptionKey {
         Ok(Self::from_secret_key(secret_key))
     }
 
-    pub fn private_key_b64(&self) -> String {
+    pub(crate) fn private_key_b64(&self) -> String {
         BASE64.encode(self.secret_key)
     }
 
-    pub fn public_key_b64(&self) -> String {
+    pub(crate) fn public_key_b64(&self) -> String {
         BASE64.encode(self.public_key)
     }
 }

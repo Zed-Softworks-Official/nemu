@@ -28,7 +28,7 @@ use super::wire::{
     u64_be,
 };
 
-pub const HPKE_INFO: &[u8] = b"nemu-relay-v1";
+pub(crate) const HPKE_INFO: &[u8] = b"nemu-relay-v1";
 const REQUEST_LABEL: &[u8] = b"nemu-relay-request-v1";
 const RESPONSE_LABEL: &[u8] = b"nemu-relay-response-v2";
 const PUSH_LABEL: &[u8] = b"nemu-relay-push-v1";
@@ -96,18 +96,18 @@ pub struct RequestHeader {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct ResponseHeader {
-    pub controller_id: String,
-    pub identity_epoch: u64,
-    pub access_client_id: String,
-    pub request_id: String,
+pub(crate) struct ResponseHeader {
+    pub(crate) controller_id: String,
+    pub(crate) identity_epoch: u64,
+    pub(crate) access_client_id: String,
+    pub(crate) request_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PushHeader {
-    pub controller_id: String,
-    pub identity_epoch: u64,
+    pub(crate) controller_id: String,
+    pub(crate) identity_epoch: u64,
     pub access_client_id: String,
     /// The request that registered the watch.
     pub request_id: String,
@@ -119,7 +119,7 @@ fn valid_id(id: &str) -> bool {
 }
 
 impl RequestHeader {
-    pub fn encode(&self) -> Vec<u8> {
+    pub(crate) fn encode(&self) -> Vec<u8> {
         lv_cat(&[
             REQUEST_LABEL,
             self.controller_id.as_bytes(),
@@ -141,7 +141,7 @@ impl RequestHeader {
     }
 
     /// The header of the response to this request.
-    pub fn response_header(&self) -> ResponseHeader {
+    pub(crate) fn response_header(&self) -> ResponseHeader {
         ResponseHeader {
             controller_id: self.controller_id.clone(),
             identity_epoch: self.identity_epoch,
@@ -151,7 +151,7 @@ impl RequestHeader {
     }
 
     /// The header of push `counter` on the watch this request registered.
-    pub fn push_header(&self, counter: u64) -> PushHeader {
+    pub(crate) fn push_header(&self, counter: u64) -> PushHeader {
         PushHeader {
             controller_id: self.controller_id.clone(),
             identity_epoch: self.identity_epoch,
@@ -165,7 +165,7 @@ impl RequestHeader {
 impl ResponseHeader {
     /// The bytes a response binds: this header and the digest of the exact
     /// request it answers ([`request_digest`]).
-    pub fn encode(&self, request_digest: &[u8; 32]) -> Vec<u8> {
+    pub(crate) fn encode(&self, request_digest: &[u8; 32]) -> Vec<u8> {
         lv_cat(&[
             RESPONSE_LABEL,
             self.controller_id.as_bytes(),
@@ -178,7 +178,7 @@ impl ResponseHeader {
 }
 
 impl PushHeader {
-    pub fn encode(&self) -> Vec<u8> {
+    pub(crate) fn encode(&self) -> Vec<u8> {
         lv_cat(&[
             PUSH_LABEL,
             self.controller_id.as_bytes(),
@@ -205,26 +205,26 @@ pub struct SealedRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SealedResponse {
-    pub header: ResponseHeader,
-    pub ciphertext: String,
+    pub(crate) header: ResponseHeader,
+    pub(crate) ciphertext: String,
     /// base64url Ed25519 signature by the Controller.
-    pub signature: String,
+    pub(crate) signature: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SealedPush {
     pub header: PushHeader,
-    pub ciphertext: String,
-    pub signature: String,
+    pub(crate) ciphertext: String,
+    pub(crate) signature: String,
 }
 
 /// Keys exported from a request's HPKE context. Both sides hold them: the
 /// Access Client from sealing, the Controller from opening.
 #[derive(Clone, PartialEq, Eq)]
 pub struct RequestKeys {
-    pub response_key: [u8; 32],
-    pub push_key: [u8; 32],
+    pub(crate) response_key: [u8; 32],
+    pub(crate) push_key: [u8; 32],
 }
 
 impl std::fmt::Debug for RequestKeys {
@@ -281,7 +281,7 @@ pub fn seal_request(
 
 /// Seals a request with the HPKE ephemeral key derived from `ikm_e`, for wire
 /// vectors.
-pub fn seal_request_with_ikm(
+pub(crate) fn seal_request_with_ikm(
     header: RequestHeader,
     plaintext: &[u8],
     controller_encryption_key: &[u8; 32],
@@ -388,7 +388,7 @@ pub fn open_request(
 
 /// SHA-256 of `lv_cat(header, enc, ciphertext, signature)`: the request
 /// exactly as sent. A response binds it, so it answers that request only.
-pub fn request_digest(sealed: &SealedRequest) -> Result<[u8; 32], RelayRejection> {
+pub(crate) fn request_digest(sealed: &SealedRequest) -> Result<[u8; 32], RelayRejection> {
     let enc = b64url_decode_32(&sealed.enc).ok_or(RelayRejection::Malformed)?;
     let ciphertext = b64url_decode(&sealed.ciphertext).ok_or(RelayRejection::Malformed)?;
     let signature = b64url_decode_64(&sealed.signature).ok_or(RelayRejection::Malformed)?;

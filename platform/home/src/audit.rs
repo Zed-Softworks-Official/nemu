@@ -5,7 +5,7 @@ use serde_json::Value as JsonValue;
 use crate::db::schema::audit_records;
 use crate::state::DbPool;
 
-pub fn retention() -> Duration {
+pub(crate) fn retention() -> Duration {
     Duration::days(365)
 }
 
@@ -39,7 +39,7 @@ pub enum AuditKind {
 }
 
 impl AuditKind {
-    pub fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::MembershipChange => "membership_change",
             Self::AccessClientPaired => "access_client_paired",
@@ -87,7 +87,7 @@ struct NewAudit<'a> {
     detail: &'a JsonValue,
 }
 
-pub fn authorize_read(role: &str, status: &str) -> Result<(), &'static str> {
+pub(crate) fn authorize_read(role: &str, status: &str) -> Result<(), &'static str> {
     if role == "owner" && status == "active" {
         Ok(())
     } else {
@@ -95,7 +95,7 @@ pub fn authorize_read(role: &str, status: &str) -> Result<(), &'static str> {
     }
 }
 
-pub fn insert_on(
+pub(crate) fn insert_on(
     conn: &mut PgConnection,
     event: &AuditWrite,
 ) -> Result<AuditRow, diesel::result::Error> {
@@ -110,7 +110,7 @@ pub fn insert_on(
         .get_result(conn)
 }
 
-pub async fn record(pool: &DbPool, event: AuditWrite) -> Result<AuditRow, String> {
+pub(crate) async fn record(pool: &DbPool, event: AuditWrite) -> Result<AuditRow, String> {
     let conn = pool.get().await.map_err(|error| error.to_string())?;
     let kind = event.kind.as_str().to_string();
     conn.interact(move |conn| {

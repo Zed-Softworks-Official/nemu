@@ -10,12 +10,12 @@ use serde::Serialize;
 use crate::db::schema::history_budget as budget_settings;
 use crate::state::DbPool;
 
-pub const GIB: u64 = 1024 * 1024 * 1024;
+pub(crate) const GIB: u64 = 1024 * 1024 * 1024;
 
 /// Relations whose `pg_total_relation_size` counts as History. Absent names are ignored.
 /// Indexes and partitions are included by `pg_total_relation_size` on each parent.
 /// Future rollup, Meter-epoch, and designation tables are queried when present.
-pub const HISTORY_RELATIONS: &[&str] = &[
+pub(crate) const HISTORY_RELATIONS: &[&str] = &[
     "capability_observations",
     "capability_observation_keys",
     "capability_recording_bounds",
@@ -29,7 +29,7 @@ pub const HISTORY_RELATIONS: &[&str] = &[
     "energy_counter_rollups",
 ];
 
-pub const HISTORY_USAGE_SQL: &str =
+pub(crate) const HISTORY_USAGE_SQL: &str =
     "SELECT c.relname AS name, pg_total_relation_size(c.oid)::bigint AS bytes
 FROM pg_class c
 JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -58,35 +58,35 @@ pub enum ResolutionTier {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TierBytes {
-    pub tier: ResolutionTier,
-    pub bytes: u64,
+    pub(crate) tier: ResolutionTier,
+    pub(crate) bytes: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryBudgetView {
-    pub usage_bytes: u64,
-    pub budget_bytes: u64,
-    pub default_budget_bytes: u64,
-    pub floor_bytes: u64,
-    pub free_bytes: u64,
-    pub floor_breached: bool,
-    pub proposed_deletion: bool,
-    pub likely_resolution_loss: Vec<ResolutionTier>,
-    pub restores_deleted_history: bool,
+    pub(crate) usage_bytes: u64,
+    pub(crate) budget_bytes: u64,
+    pub(crate) default_budget_bytes: u64,
+    pub(crate) floor_bytes: u64,
+    pub(crate) free_bytes: u64,
+    pub(crate) floor_breached: bool,
+    pub(crate) proposed_deletion: bool,
+    pub(crate) likely_resolution_loss: Vec<ResolutionTier>,
+    pub(crate) restores_deleted_history: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcceptedBudgetChange {
     pub write_audit: bool,
-    pub view_fields: BudgetChangeFields,
+    pub(crate) view_fields: BudgetChangeFields,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BudgetChangeFields {
-    pub proposed_deletion: bool,
-    pub likely_resolution_loss: Vec<ResolutionTier>,
-    pub restores_deleted_history: bool,
+pub(crate) struct BudgetChangeFields {
+    pub(crate) proposed_deletion: bool,
+    pub(crate) likely_resolution_loss: Vec<ResolutionTier>,
+    pub(crate) restores_deleted_history: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -105,17 +105,17 @@ const RETENTION_ORDER: [ResolutionTier; 7] = [
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct FilesystemStats {
-    pub total_bytes: u64,
-    pub free_bytes: u64,
+pub(crate) struct FilesystemStats {
+    pub(crate) total_bytes: u64,
+    pub(crate) free_bytes: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BudgetSnapshot {
     pub usage_bytes: u64,
     pub tier_bytes: Vec<TierBytes>,
-    pub filesystem_total_bytes: u64,
-    pub free_bytes: u64,
+    pub(crate) filesystem_total_bytes: u64,
+    pub(crate) free_bytes: u64,
     pub configured_budget_bytes: Option<u64>,
 }
 
@@ -137,32 +137,33 @@ impl BudgetSnapshot {
     }
 }
 
-pub fn counts_toward_history_usage(name: &str) -> bool {
+pub(crate) fn counts_toward_history_usage(name: &str) -> bool {
     HISTORY_RELATIONS.contains(&name)
 }
 
-pub fn default_budget_bytes(filesystem_total_bytes: u64) -> u64 {
+pub(crate) fn default_budget_bytes(filesystem_total_bytes: u64) -> u64 {
     filesystem_total_bytes.saturating_div(10).min(2 * GIB)
 }
 
 /// Hard free-space floor. `updater_required_bytes` defaults to 0 until an updater reports a requirement.
-pub fn free_space_floor(filesystem_total_bytes: u64, updater_required_bytes: u64) -> u64 {
+pub(crate) fn free_space_floor(filesystem_total_bytes: u64, updater_required_bytes: u64) -> u64 {
     let fifteen_percent = filesystem_total_bytes.saturating_mul(15) / 100;
     fifteen_percent.max(8 * GIB).max(updater_required_bytes)
 }
 
-pub fn admission_blocked(free_bytes: u64, floor_bytes: u64) -> bool {
+pub(crate) fn admission_blocked(free_bytes: u64, floor_bytes: u64) -> bool {
     free_bytes <= floor_bytes
 }
 
-pub fn history_usage_bytes(relations: &[(&str, u64)]) -> u64 {
+pub(crate) fn history_usage_bytes(relations: &[(&str, u64)]) -> u64 {
     relations
         .iter()
         .filter(|(name, _)| counts_toward_history_usage(name))
         .fold(0, |total, (_, bytes)| total.saturating_add(*bytes))
 }
 
-pub fn sum_present_relation_sizes(
+#[cfg(test)]
+pub(crate) fn sum_present_relation_sizes(
     names: &[&str],
     mut size_of: impl FnMut(&str) -> Result<Option<u64>, String>,
 ) -> Result<u64, String> {
@@ -178,7 +179,10 @@ pub fn sum_present_relation_sizes(
     Ok(total)
 }
 
-pub fn project_resolution_loss(bytes_to_free: u64, tiers: &[TierBytes]) -> Vec<ResolutionTier> {
+pub(crate) fn project_resolution_loss(
+    bytes_to_free: u64,
+    tiers: &[TierBytes],
+) -> Vec<ResolutionTier> {
     if bytes_to_free == 0 {
         return Vec::new();
     }
@@ -204,7 +208,11 @@ pub fn project_resolution_loss(bytes_to_free: u64, tiers: &[TierBytes]) -> Vec<R
     loss
 }
 
-pub fn confirmation_required(current_budget: u64, proposed_budget: u64, usage_bytes: u64) -> bool {
+pub(crate) fn confirmation_required(
+    current_budget: u64,
+    proposed_budget: u64,
+    usage_bytes: u64,
+) -> bool {
     proposed_budget < current_budget && proposed_budget < usage_bytes
 }
 
@@ -232,7 +240,7 @@ pub fn evaluate_budget_change(
     })
 }
 
-pub fn history_budget_view(
+pub(crate) fn history_budget_view(
     filesystem_total_bytes: u64,
     free_bytes: u64,
     usage_bytes: u64,
@@ -259,7 +267,7 @@ pub fn history_budget_view(
     }
 }
 
-pub fn read_filesystem_stats(path: &std::path::Path) -> Result<FilesystemStats, String> {
+pub(crate) fn read_filesystem_stats(path: &std::path::Path) -> Result<FilesystemStats, String> {
     let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
         .map_err(|error| error.to_string())?;
     let mut stat = unsafe { std::mem::zeroed::<libc::statvfs>() };
@@ -283,7 +291,7 @@ static INSTALLED_DATA_DIR: std::sync::Mutex<Option<std::path::PathBuf>> =
 
 /// Remembers the PostgreSQL data directory resolved once from the existing pool.
 /// `NEMU_POSTGRES_DATA_DIR` still wins for both the live floor check and the budget API.
-pub fn install_postgres_data_dir(path: std::path::PathBuf) {
+pub(crate) fn install_postgres_data_dir(path: std::path::PathBuf) {
     if path.as_os_str().is_empty() {
         return;
     }
@@ -292,14 +300,14 @@ pub fn install_postgres_data_dir(path: std::path::PathBuf) {
         .expect("postgres data directory lock poisoned") = Some(path);
 }
 
-pub fn installed_postgres_data_dir() -> Option<std::path::PathBuf> {
+pub(crate) fn installed_postgres_data_dir() -> Option<std::path::PathBuf> {
     INSTALLED_DATA_DIR
         .lock()
         .expect("postgres data directory lock poisoned")
         .clone()
 }
 
-pub fn select_filesystem_path(
+pub(crate) fn select_filesystem_path(
     env_dir: Option<&std::ffi::OsStr>,
     installed: Option<&std::path::Path>,
     queried: Option<&str>,
@@ -319,7 +327,7 @@ pub fn select_filesystem_path(
     std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
 }
 
-pub fn filesystem_path(postgres_data_directory: Option<&str>) -> std::path::PathBuf {
+pub(crate) fn filesystem_path(postgres_data_directory: Option<&str>) -> std::path::PathBuf {
     let configured = crate::config::postgres_data_dir();
     let installed = installed_postgres_data_dir();
     select_filesystem_path(
@@ -330,7 +338,7 @@ pub fn filesystem_path(postgres_data_directory: Option<&str>) -> std::path::Path
 }
 
 /// A failed measurement does not block admission.
-pub fn disk_floor_from_stats(measurement: Result<FilesystemStats, String>) -> bool {
+pub(crate) fn disk_floor_from_stats(measurement: Result<FilesystemStats, String>) -> bool {
     match measurement {
         Ok(stats) => admission_blocked(stats.free_bytes, free_space_floor(stats.total_bytes, 0)),
         Err(error) => {
@@ -340,7 +348,7 @@ pub fn disk_floor_from_stats(measurement: Result<FilesystemStats, String>) -> bo
     }
 }
 
-pub fn live_disk_floor_breached() -> bool {
+pub(crate) fn live_disk_floor_breached() -> bool {
     disk_floor_from_stats(read_filesystem_stats(&filesystem_path(None)))
 }
 

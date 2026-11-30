@@ -113,30 +113,30 @@ pub struct ErrorBody {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceResource {
-    pub id: String,
+    pub(crate) id: String,
     pub name: String,
     #[serde(rename = "type")]
-    pub device_type: String,
-    pub protocol: String,
+    pub(crate) device_type: String,
+    pub(crate) protocol: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
+    pub(crate) model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub room_id: Option<String>,
-    pub online: bool,
+    pub(crate) room_id: Option<String>,
+    pub(crate) online: bool,
     #[serde(rename = "externalId")]
-    pub external_id: String,
+    pub(crate) external_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub state: Option<JsonValue>,
+    pub(crate) state: Option<JsonValue>,
     /// Components assigned to a Room other than the Device's, by Component ID.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub component_rooms: BTreeMap<String, String>,
+    pub(crate) component_rooms: BTreeMap<String, String>,
     /// The Device's own value limits. Absent when it reports none.
     #[serde(default, skip_serializing_if = "DeviceLimits::is_empty")]
-    pub limits: DeviceLimits,
+    pub(crate) limits: DeviceLimits,
 }
 
 impl DeviceResource {
-    pub fn from_device(
+    pub(crate) fn from_device(
         device: &crate::db::models::Device,
         online: bool,
         state: Option<JsonValue>,
@@ -160,10 +160,10 @@ impl DeviceResource {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RoomResource {
-    pub id: String,
+    pub(crate) id: String,
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub sort_order: Option<i32>,
+    pub(crate) sort_order: Option<i32>,
 }
 
 #[cfg(test)]

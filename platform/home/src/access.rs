@@ -21,13 +21,13 @@ use crate::state::Home;
 
 /// The caller's Membership as the Controller sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CallerMembership<'a> {
-    pub role: &'a str,
-    pub status: &'a str,
+pub(crate) struct CallerMembership<'a> {
+    pub(crate) role: &'a str,
+    pub(crate) status: &'a str,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AccessExitError {
+pub(crate) enum AccessExitError {
     /// The Access Client is not linked to any Membership.
     Unauthenticated,
     /// The Membership exists but is not active.
@@ -37,7 +37,7 @@ pub enum AccessExitError {
 }
 
 impl AccessExitError {
-    pub fn into_error(self) -> Error {
+    pub(crate) fn into_error(self) -> Error {
         match self {
             Self::Unauthenticated => Error::new(
                 ErrorKind::Unauthorized,
@@ -55,7 +55,7 @@ impl AccessExitError {
 }
 
 /// Any active Membership may leave, except the last Owner.
-pub fn authorize_leave_home(
+pub(crate) fn authorize_leave_home(
     caller: Option<CallerMembership<'_>>,
     owner_count: usize,
 ) -> Result<(), AccessExitError> {

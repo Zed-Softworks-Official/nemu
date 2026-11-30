@@ -75,7 +75,7 @@ impl DeviceRegistry {
     }
 
     /// Assign a Component to a Room, or clear it to inherit the Device's Room.
-    pub async fn set_component_room(
+    pub(crate) async fn set_component_room(
         &self,
         pool: &DbPool,
         device_id: Uuid,
@@ -423,7 +423,7 @@ impl DeviceRegistry {
         Ok(removed)
     }
 
-    pub async fn update_device(
+    pub(crate) async fn update_device(
         &self,
         pool: &DbPool,
         id: Uuid,
@@ -542,7 +542,7 @@ fn infer_device_type(desc: &Z2mDeviceDescriptor) -> String {
 
 /// Diff helpers used by unit tests.
 #[cfg(test)]
-pub fn ieee_set_from_descriptors(descriptors: &[Z2mDeviceDescriptor]) -> HashSet<String> {
+pub(crate) fn ieee_set_from_descriptors(descriptors: &[Z2mDeviceDescriptor]) -> HashSet<String> {
     descriptors
         .iter()
         .filter(|d| !d.device_type.eq_ignore_ascii_case("Coordinator"))
@@ -551,7 +551,10 @@ pub fn ieee_set_from_descriptors(descriptors: &[Z2mDeviceDescriptor]) -> HashSet
 }
 
 #[cfg(test)]
-pub fn devices_to_remove(existing_ieee: &HashSet<String>, seen: &HashSet<String>) -> Vec<String> {
+pub(crate) fn devices_to_remove(
+    existing_ieee: &HashSet<String>,
+    seen: &HashSet<String>,
+) -> Vec<String> {
     existing_ieee
         .iter()
         .filter(|ieee| !seen.contains(*ieee))

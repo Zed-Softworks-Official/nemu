@@ -11,58 +11,58 @@ use uuid::Uuid;
 use super::{CapabilityAccuracy, ConstraintRevision};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BreakdownQuantity {
+pub(crate) enum BreakdownQuantity {
     InstantaneousPower,
     ImportedEnergy,
     ExportedEnergy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SeriesProvenance {
+pub(crate) enum SeriesProvenance {
     Measured,
     Estimated,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BreakdownScope {
-    pub device_key: String,
+pub(crate) struct BreakdownScope {
+    pub(crate) device_key: String,
     /// Empty for a Device meter. A non-empty path is that Device's Component.
-    pub component_path: Vec<String>,
+    pub(crate) component_path: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MeterAccuracy {
-    pub absolute_error: i64,
-    pub relative_error_ppm: u32,
-    pub resolution: i64,
-    pub scale: u8,
+pub(crate) struct MeterAccuracy {
+    pub(crate) absolute_error: i64,
+    pub(crate) relative_error_ppm: u32,
+    pub(crate) resolution: i64,
+    pub(crate) scale: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AlignedBucket {
-    pub start: DateTime<Utc>,
-    pub end: DateTime<Utc>,
+pub(crate) struct AlignedBucket {
+    pub(crate) start: DateTime<Utc>,
+    pub(crate) end: DateTime<Utc>,
     /// Unknown stays absent. Callers must not substitute zero.
-    pub value: Option<i64>,
-    pub scale: u8,
+    pub(crate) value: Option<i64>,
+    pub(crate) scale: u8,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BreakdownMeter {
-    pub capability_id: Uuid,
-    pub label: String,
-    pub scope: BreakdownScope,
-    pub quantity: BreakdownQuantity,
-    pub provenance: SeriesProvenance,
-    pub covered_ns: i64,
-    pub elapsed_ns: i64,
-    pub history_gaps: bool,
-    pub accuracy: Option<MeterAccuracy>,
-    pub buckets: Vec<AlignedBucket>,
+pub(crate) struct BreakdownMeter {
+    pub(crate) capability_id: Uuid,
+    pub(crate) label: String,
+    pub(crate) scope: BreakdownScope,
+    pub(crate) quantity: BreakdownQuantity,
+    pub(crate) provenance: SeriesProvenance,
+    pub(crate) covered_ns: i64,
+    pub(crate) elapsed_ns: i64,
+    pub(crate) history_gaps: bool,
+    pub(crate) accuracy: Option<MeterAccuracy>,
+    pub(crate) buckets: Vec<AlignedBucket>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HomeMeterScope {
+pub(crate) enum HomeMeterScope {
     Home,
     Device {
         device_key: String,
@@ -76,25 +76,25 @@ pub enum HomeMeterScope {
 /// Device keys a tested adapter profile has proved are disjoint.
 /// Beta does not accept an Owner-authored topology in place of this profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DisjointDeviceProfile {
-    pub device_keys: Vec<String>,
+pub(crate) struct DisjointDeviceProfile {
+    pub(crate) device_keys: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct BreakdownInput {
-    pub quantity: BreakdownQuantity,
-    pub home_scope: HomeMeterScope,
-    pub designation_boundary: bool,
+pub(crate) struct BreakdownInput {
+    pub(crate) quantity: BreakdownQuantity,
+    pub(crate) home_scope: HomeMeterScope,
+    pub(crate) designation_boundary: bool,
     /// Every Home-meter Capability that supplied the denominator.
-    pub home_capability_ids: Vec<Uuid>,
-    pub home: BreakdownMeter,
-    pub contributors: Vec<BreakdownMeter>,
-    pub disjoint_devices: Option<DisjointDeviceProfile>,
+    pub(crate) home_capability_ids: Vec<Uuid>,
+    pub(crate) home: BreakdownMeter,
+    pub(crate) contributors: Vec<BreakdownMeter>,
+    pub(crate) disjoint_devices: Option<DisjointDeviceProfile>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub enum BreakdownStatus {
+pub(crate) enum BreakdownStatus {
     RankingsOnly,
     Attributed,
     WithinMeterTolerance,
@@ -103,43 +103,43 @@ pub enum BreakdownStatus {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct RankedContributor {
-    pub capability_id: Uuid,
-    pub label: String,
-    pub rank: Option<u32>,
-    pub value: Option<i64>,
-    pub scale: u8,
+pub(crate) struct RankedContributor {
+    pub(crate) capability_id: Uuid,
+    pub(crate) label: String,
+    pub(crate) rank: Option<u32>,
+    pub(crate) value: Option<i64>,
+    pub(crate) scale: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub percentage_basis_points: Option<i64>,
+    pub(crate) percentage_basis_points: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct UnattributedShare {
-    pub value: i64,
-    pub scale: u8,
+pub(crate) struct UnattributedShare {
+    pub(crate) value: i64,
+    pub(crate) scale: u8,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub percentage_basis_points: Option<i64>,
-    pub within_meter_tolerance: bool,
+    pub(crate) percentage_basis_points: Option<i64>,
+    pub(crate) within_meter_tolerance: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ContributorBreakdown {
-    pub consuming: Vec<RankedContributor>,
-    pub producing: Vec<RankedContributor>,
+pub(crate) struct ContributorBreakdown {
+    pub(crate) consuming: Vec<RankedContributor>,
+    pub(crate) producing: Vec<RankedContributor>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub unattributed: Option<UnattributedShare>,
-    pub status: BreakdownStatus,
+    pub(crate) unattributed: Option<UnattributedShare>,
+    pub(crate) status: BreakdownStatus,
 }
 
-pub fn device_key(protocol: &str, external_id: &str) -> String {
+pub(crate) fn device_key(protocol: &str, external_id: &str) -> String {
     format!("{protocol}\u{1}{external_id}")
 }
 
 /// Accuracy from every constraint revision that overlaps the window.
 /// One revision without accuracy makes the meter unusable for percentages.
-pub fn accuracy_for_window(
+pub(crate) fn accuracy_for_window(
     revisions: &[ConstraintRevision],
     start: DateTime<Utc>,
     end: DateTime<Utc>,
@@ -163,7 +163,7 @@ pub fn accuracy_for_window(
 
 /// The largest absolute error, relative error, and resolution among meters
 /// that must share one tolerance. Scales are normalized upward.
-pub fn conservative_accuracy(parts: &[MeterAccuracy]) -> Option<MeterAccuracy> {
+pub(crate) fn conservative_accuracy(parts: &[MeterAccuracy]) -> Option<MeterAccuracy> {
     if parts.is_empty() {
         return None;
     }
@@ -190,7 +190,7 @@ pub fn conservative_accuracy(parts: &[MeterAccuracy]) -> Option<MeterAccuracy> {
     })
 }
 
-pub fn calculate_contributor_breakdown(input: &BreakdownInput) -> ContributorBreakdown {
+pub(crate) fn calculate_contributor_breakdown(input: &BreakdownInput) -> ContributorBreakdown {
     let selected = select_contributors(input);
     let additive = selected.additive && input.quantity != BreakdownQuantity::InstantaneousPower;
     let proved =

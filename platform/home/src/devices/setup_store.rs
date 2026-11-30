@@ -14,7 +14,7 @@ use crate::db::models::Device;
 use crate::db::schema::{component_rooms, device_tombstones, devices, rooms};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RoomDeletion {
+pub(crate) enum RoomDeletion {
     Deleted(RoomMove),
     NotFound,
     /// The destination is the Room being deleted.
@@ -25,31 +25,31 @@ pub enum RoomDeletion {
 
 /// What a Room deletion moved, and where.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RoomMove {
-    pub room_id: Uuid,
-    pub room_name: String,
+pub(crate) struct RoomMove {
+    pub(crate) room_id: Uuid,
+    pub(crate) room_name: String,
     /// `None` is No Room.
-    pub destination: Option<Uuid>,
-    pub devices_moved: usize,
-    pub components_moved: usize,
+    pub(crate) destination: Option<Uuid>,
+    pub(crate) devices_moved: usize,
+    pub(crate) components_moved: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Queryable, Selectable)]
 #[diesel(table_name = device_tombstones)]
 #[diesel(check_for_backend(diesel::pg::Pg))]
-pub struct DeviceTombstone {
-    pub device_id: Uuid,
-    pub protocol: String,
-    pub external_id: String,
-    pub friendly_name: String,
-    pub device_type: String,
-    pub model: Option<String>,
-    pub room_id: Option<Uuid>,
-    pub component_rooms: serde_json::Value,
-    pub removed_at: DateTime<Utc>,
+pub(crate) struct DeviceTombstone {
+    pub(crate) device_id: Uuid,
+    pub(crate) protocol: String,
+    pub(crate) external_id: String,
+    pub(crate) friendly_name: String,
+    pub(crate) device_type: String,
+    pub(crate) model: Option<String>,
+    pub(crate) room_id: Option<Uuid>,
+    pub(crate) component_rooms: serde_json::Value,
+    pub(crate) removed_at: DateTime<Utc>,
 }
 
-pub fn room_exists(conn: &mut PgConnection, room_id: Uuid) -> QueryResult<bool> {
+pub(crate) fn room_exists(conn: &mut PgConnection, room_id: Uuid) -> QueryResult<bool> {
     diesel::select(diesel::dsl::exists(
         rooms::table.filter(rooms::id.eq(room_id)),
     ))
@@ -57,7 +57,7 @@ pub fn room_exists(conn: &mut PgConnection, room_id: Uuid) -> QueryResult<bool> 
 }
 
 /// `None` clears the assignment so the Component inherits its Device's Room.
-pub fn set_component_room(
+pub(crate) fn set_component_room(
     conn: &mut PgConnection,
     device_id: Uuid,
     component_id: &str,
@@ -87,7 +87,7 @@ pub fn set_component_room(
 }
 
 /// Component Room assignments for every Device, keyed by Device ID.
-pub fn load_component_rooms(
+pub(crate) fn load_component_rooms(
     conn: &mut PgConnection,
 ) -> QueryResult<BTreeMap<Uuid, BTreeMap<String, Uuid>>> {
     let rows = component_rooms::table
@@ -109,7 +109,7 @@ pub fn load_component_rooms(
 
 /// Ends the Device's active identity and keeps its identity and metadata as
 /// a Device tombstone. Returns the tombstone, or `None` when no such Device.
-pub fn tombstone_and_delete_device(
+pub(crate) fn tombstone_and_delete_device(
     conn: &mut PgConnection,
     device_id: Uuid,
     removed_at: DateTime<Utc>,
@@ -167,7 +167,7 @@ pub fn tombstone_and_delete_device(
 ///
 /// `component_rooms.room_id` is not nullable, so a Component moving to No Room
 /// loses its explicit assignment and follows its Device's Room again.
-pub fn delete_room_moving_contents(
+pub(crate) fn delete_room_moving_contents(
     conn: &mut PgConnection,
     room_id: Uuid,
     destination: Option<Uuid>,

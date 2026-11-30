@@ -29,7 +29,7 @@ pub enum InvitationState {
 }
 
 impl InvitationState {
-    pub fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             InvitationState::Pending => "pending",
             InvitationState::Revoked => "revoked",
@@ -37,7 +37,7 @@ impl InvitationState {
         }
     }
 
-    pub fn parse(value: &str) -> Option<Self> {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
         match value {
             "pending" => Some(InvitationState::Pending),
             "revoked" => Some(InvitationState::Revoked),
@@ -51,7 +51,7 @@ impl InvitationState {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InvitationProjection {
     /// The Home, named by its Controller.
-    pub controller_id: String,
+    pub(crate) controller_id: String,
     pub identity_epoch: u64,
     /// The pending Member's ID.
     pub invitation_id: String,
@@ -65,9 +65,9 @@ pub struct InvitationProjection {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SignedInvitationProjection {
-    pub projection: InvitationProjection,
+    pub(crate) projection: InvitationProjection,
     /// Ed25519 over [`InvitationProjection::encode`], base64url.
-    pub signature: String,
+    pub(crate) signature: String,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -85,7 +85,7 @@ fn normalized_email(email: &str) -> bool {
 
 impl InvitationProjection {
     /// The bytes the Controller signs.
-    pub fn encode(&self) -> Vec<u8> {
+    pub(crate) fn encode(&self) -> Vec<u8> {
         lv_cat(&[
             INVITATION_LABEL,
             self.controller_id.as_bytes(),
@@ -106,7 +106,7 @@ impl InvitationProjection {
     }
 }
 
-pub fn sign_invitation(
+pub(crate) fn sign_invitation(
     projection: InvitationProjection,
     controller_signing_key: &SigningKey,
 ) -> Result<SignedInvitationProjection, ProjectionRejection> {

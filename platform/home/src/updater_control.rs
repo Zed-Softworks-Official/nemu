@@ -32,7 +32,7 @@ pub struct ReleaseStatus {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum ForwardError {
+pub(crate) enum ForwardError {
     Refused,
     /// The channel no longer serves the Release the Owner confirmed.
     ReleaseChanged,
@@ -63,7 +63,7 @@ pub const UPDATER_UNAVAILABLE: &str =
 /// Forwards a status read to the Updater for any active Owner or Member.
 /// Installing, rolling back and switching channel stay Owner-only.
 /// An inactive Membership is refused. A status read is not an audited update.
-pub fn forward_release_status(
+pub(crate) fn forward_release_status(
     role: &str,
     member_status: &str,
     updater: &dyn UpdaterControl,
@@ -75,7 +75,7 @@ pub fn forward_release_status(
 /// Refuses an install when the channel no longer serves `confirmed`. This also
 /// covers an Updater that ignores the version it is sent. Clients that predate
 /// confirming a version send none.
-pub fn check_confirmed_release(
+pub(crate) fn check_confirmed_release(
     role: &str,
     member_status: &str,
     confirmed: Option<&str>,
@@ -93,7 +93,7 @@ pub fn check_confirmed_release(
 }
 
 /// Forwards an install to the Updater for an active Owner. A Member is refused.
-pub fn forward_install(
+pub(crate) fn forward_install(
     role: &str,
     member_status: &str,
     confirmed: Option<&str>,
@@ -106,7 +106,7 @@ pub fn forward_install(
 }
 
 /// Forwards a rollback to the Updater for an active Owner. A Member is refused.
-pub fn forward_rollback(
+pub(crate) fn forward_rollback(
     role: &str,
     member_status: &str,
     updater: &dyn UpdaterControl,
@@ -117,7 +117,7 @@ pub fn forward_rollback(
 
 /// Forwards a channel change to the Updater for an active Owner.
 /// A Member is refused. The caller records the Audit entry.
-pub fn forward_switch_channel(
+pub(crate) fn forward_switch_channel(
     role: &str,
     member_status: &str,
     channel: &str,
@@ -130,7 +130,10 @@ pub fn forward_switch_channel(
 }
 
 /// The Audit record for an Owner channel change. The kind is the existing update kind.
-pub fn switch_channel_audit(actor_user_id: Option<String>, channel: &str) -> audit::AuditWrite {
+pub(crate) fn switch_channel_audit(
+    actor_user_id: Option<String>,
+    channel: &str,
+) -> audit::AuditWrite {
     audit::AuditWrite {
         kind: audit::AuditKind::Update,
         actor_user_id,
@@ -143,7 +146,10 @@ pub fn switch_channel_audit(actor_user_id: Option<String>, channel: &str) -> aud
 }
 
 /// The Audit record for an Owner install. The kind is the existing update kind.
-pub fn install_audit(actor_user_id: Option<String>, confirmed: Option<&str>) -> audit::AuditWrite {
+pub(crate) fn install_audit(
+    actor_user_id: Option<String>,
+    confirmed: Option<&str>,
+) -> audit::AuditWrite {
     audit::AuditWrite {
         kind: audit::AuditKind::Update,
         actor_user_id,
@@ -158,7 +164,7 @@ pub fn install_audit(actor_user_id: Option<String>, confirmed: Option<&str>) -> 
 }
 
 /// The Audit record for an Owner rollback. The kind is the existing update kind.
-pub fn rollback_audit(actor_user_id: Option<String>) -> audit::AuditWrite {
+pub(crate) fn rollback_audit(actor_user_id: Option<String>) -> audit::AuditWrite {
     audit::AuditWrite {
         kind: audit::AuditKind::Update,
         actor_user_id,

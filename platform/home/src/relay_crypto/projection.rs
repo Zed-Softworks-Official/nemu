@@ -22,7 +22,7 @@ const PROJECTION_LABEL: &[u8] = b"nemu-membership-routing-v2";
 const MAX_ID_BYTES: usize = 256;
 /// The most Access Clients one projection names. Core names the newest ones
 /// when a Membership has more; the rest cannot use Relay.
-pub const MAX_ROUTED_ACCESS_CLIENTS: usize = 64;
+pub(crate) const MAX_ROUTED_ACCESS_CLIENTS: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -32,7 +32,7 @@ pub enum MembershipRoutingState {
 }
 
 impl MembershipRoutingState {
-    pub fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             MembershipRoutingState::Active => "active",
             MembershipRoutingState::Ended => "ended",
@@ -59,9 +59,9 @@ pub struct MembershipProjection {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SignedMembershipProjection {
-    pub projection: MembershipProjection,
+    pub(crate) projection: MembershipProjection,
     /// Ed25519 over [`MembershipProjection::encode`], base64url.
-    pub signature: String,
+    pub(crate) signature: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -80,7 +80,7 @@ fn valid_id(id: &str) -> bool {
 
 impl MembershipProjection {
     /// The bytes the Controller signs.
-    pub fn encode(&self) -> Vec<u8> {
+    pub(crate) fn encode(&self) -> Vec<u8> {
         lv_cat(&[
             PROJECTION_LABEL,
             self.controller_id.as_bytes(),
@@ -111,7 +111,7 @@ impl MembershipProjection {
     }
 }
 
-pub fn sign_projection(
+pub(crate) fn sign_projection(
     projection: MembershipProjection,
     controller_signing_key: &SigningKey,
 ) -> Result<SignedMembershipProjection, ProjectionRejection> {

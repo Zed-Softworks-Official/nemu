@@ -37,31 +37,29 @@ use super::history_retention::{self, Resolution as RetainedResolution};
 use super::home_calendar::{self, TimezonePeriod};
 
 /// Hard cap for one series. Callers cannot raise it.
-pub const ABSOLUTE_POINT_CAP: u32 = 1_000;
+pub(crate) const ABSOLUTE_POINT_CAP: u32 = 1_000;
 /// Scope pages never split a series. A page holds at most this many series.
-pub const SERIES_PAGE_LIMIT: usize = 20;
+pub(crate) const SERIES_PAGE_LIMIT: usize = 20;
 /// Cursors expire a few minutes after the snapshot is materialized.
-pub const HISTORY_CURSOR_TTL_SECONDS: i64 = 300;
+pub(crate) const HISTORY_CURSOR_TTL_SECONDS: i64 = 300;
 /// Live cursors stay in Core memory and are capped.
-pub const MAX_LIVE_HISTORY_CURSORS: usize = 32;
+pub(crate) const MAX_LIVE_HISTORY_CURSORS: usize = 32;
 /// Small pool reserved for History reads.
 pub const HISTORY_QUERY_POOL_SIZE: usize = 2;
 /// At most one in-flight query per dedicated connection.
 pub const HISTORY_QUERY_CONCURRENCY: usize = 2;
-/// Applied with `SET LOCAL` so it ends with the query transaction.
-pub const HISTORY_QUERY_STATEMENT_TIMEOUT: &str = "3s";
 
 const BUCKET_SCAN_LIMIT: usize = 20_000;
 
-pub fn history_query_timeout_sql() -> &'static str {
+pub(crate) fn history_query_timeout_sql() -> &'static str {
     "SET LOCAL statement_timeout = '3s'"
 }
 
-pub fn history_query_isolation_sql() -> &'static str {
+pub(crate) fn history_query_isolation_sql() -> &'static str {
     "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"
 }
 
-pub fn history_snapshot_id_sql() -> &'static str {
+pub(crate) fn history_snapshot_id_sql() -> &'static str {
     "SELECT pg_current_snapshot()::text AS snapshot"
 }
 
@@ -102,13 +100,16 @@ impl HistoryQueryError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HistoryRole {
+pub(crate) enum HistoryRole {
     Owner,
     Member,
 }
 
 /// Active owners and members may read. Anonymous and inactive callers may not.
-pub fn authorize_history_read(role: &str, status: &str) -> Result<HistoryRole, HistoryQueryError> {
+pub(crate) fn authorize_history_read(
+    role: &str,
+    status: &str,
+) -> Result<HistoryRole, HistoryQueryError> {
     if status != "active" {
         return Err(if role.is_empty() {
             HistoryQueryError::Unauthenticated
@@ -126,7 +127,7 @@ pub fn authorize_history_read(role: &str, status: &str) -> Result<HistoryRole, H
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum QueryResolution {
+pub(crate) enum QueryResolution {
     Raw,
     OneMinute,
     FiveMinute,
@@ -164,7 +165,7 @@ impl QueryResolution {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum HistoryMetric {
+pub(crate) enum HistoryMetric {
     Power,
     ImportedEnergy,
     ExportedEnergy,
@@ -173,7 +174,7 @@ pub enum HistoryMetric {
 }
 
 impl HistoryMetric {
-    pub fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Power => "power",
             Self::ImportedEnergy => "importedEnergy",
@@ -190,7 +191,7 @@ impl HistoryMetric {
     rename_all = "camelCase",
     rename_all_fields = "camelCase"
 )]
-pub enum HistoryScope {
+pub(crate) enum HistoryScope {
     Capability {
         capability_id: Uuid,
     },
@@ -215,17 +216,17 @@ pub enum HistoryQueryRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryQueryBody {
-    pub scope: HistoryScope,
-    pub metric: HistoryMetric,
-    pub start: DateTime<Utc>,
-    pub end: DateTime<Utc>,
-    pub resolution: QueryResolution,
-    pub freshness_limit_ms: u64,
-    pub max_points: u32,
+    pub(crate) scope: HistoryScope,
+    pub(crate) metric: HistoryMetric,
+    pub(crate) start: DateTime<Utc>,
+    pub(crate) end: DateTime<Utc>,
+    pub(crate) resolution: QueryResolution,
+    pub(crate) freshness_limit_ms: u64,
+    pub(crate) max_points: u32,
     /// Home queries rank downstream contributors when this is set. Other scopes
     /// ignore it. The result stays on this query; there is no second request.
     #[serde(default)]
-    pub breakdown: bool,
+    pub(crate) breakdown: bool,
 }
 
 impl<'de> Deserialize<'de> for HistoryQueryRequest {
@@ -248,14 +249,14 @@ impl<'de> Deserialize<'de> for HistoryQueryRequest {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub enum Provenance {
+pub(crate) enum Provenance {
     Measured,
     Estimated,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub enum IntervalKind {
+pub(crate) enum IntervalKind {
     History,
     Missing,
     Stale,
@@ -265,72 +266,72 @@ pub enum IntervalKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Coverage {
-    pub covered_ns: i64,
-    pub elapsed_ns: i64,
+pub(crate) struct Coverage {
+    pub(crate) covered_ns: i64,
+    pub(crate) elapsed_ns: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct HistoryInterval {
-    pub kind: IntervalKind,
-    pub start: DateTime<Utc>,
-    pub end: DateTime<Utc>,
+pub(crate) struct HistoryInterval {
+    pub(crate) kind: IntervalKind,
+    pub(crate) start: DateTime<Utc>,
+    pub(crate) end: DateTime<Utc>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
+    pub(crate) reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct HistoryPoint {
-    pub start: DateTime<Utc>,
-    pub end: DateTime<Utc>,
-    pub value: i64,
-    pub scale: u8,
-    pub provenance: Provenance,
-    pub coverage: Coverage,
+pub(crate) struct HistoryPoint {
+    pub(crate) start: DateTime<Utc>,
+    pub(crate) end: DateTime<Utc>,
+    pub(crate) value: i64,
+    pub(crate) scale: u8,
+    pub(crate) provenance: Provenance,
+    pub(crate) coverage: Coverage,
     /// A response bucket that contains a Home-meter designation boundary.
     #[serde(default, skip_serializing_if = "skip_false")]
-    pub partial: bool,
+    pub(crate) partial: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct HistorySeries {
-    pub capability_id: Uuid,
-    pub label: String,
-    pub resolution: QueryResolution,
-    pub source_resolution: QueryResolution,
-    pub provenance: Provenance,
-    pub coverage: Coverage,
-    pub recording_since: DateTime<Utc>,
-    pub available_since: Option<DateTime<Utc>>,
-    pub meter_epoch_boundaries: Vec<DateTime<Utc>>,
+pub(crate) struct HistorySeries {
+    pub(crate) capability_id: Uuid,
+    pub(crate) label: String,
+    pub(crate) resolution: QueryResolution,
+    pub(crate) source_resolution: QueryResolution,
+    pub(crate) provenance: Provenance,
+    pub(crate) coverage: Coverage,
+    pub(crate) recording_since: DateTime<Utc>,
+    pub(crate) available_since: Option<DateTime<Utc>>,
+    pub(crate) meter_epoch_boundaries: Vec<DateTime<Utc>>,
     /// Every Home-meter designation boundary in the query window.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub designation_boundaries: Vec<DateTime<Utc>>,
-    pub gaps: Vec<HistoryInterval>,
-    pub missing: Vec<HistoryInterval>,
-    pub points: Vec<HistoryPoint>,
+    pub(crate) designation_boundaries: Vec<DateTime<Utc>>,
+    pub(crate) gaps: Vec<HistoryInterval>,
+    pub(crate) missing: Vec<HistoryInterval>,
+    pub(crate) points: Vec<HistoryPoint>,
 }
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryQueryResponse {
-    pub as_of: DateTime<Utc>,
-    pub series: Vec<HistorySeries>,
-    pub reasons: Vec<String>,
+    pub(crate) as_of: DateTime<Utc>,
+    pub(crate) series: Vec<HistorySeries>,
+    pub(crate) reasons: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub health: Option<HistoryHealth>,
+    pub(crate) health: Option<HistoryHealth>,
     /// True until the last scope page. Clients must not aggregate across scopes
     /// while this is true.
-    pub incomplete: bool,
+    pub(crate) incomplete: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub next_cursor: Option<String>,
+    pub(crate) next_cursor: Option<String>,
     /// Omitted unless the caller asked for a Home breakdown. Percentages and
     /// Unattributed are present only when the calculation proved them.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub breakdown: Option<ContributorBreakdown>,
+    pub(crate) breakdown: Option<ContributorBreakdown>,
 }
 
 #[derive(Debug, Serialize)]
@@ -345,12 +346,12 @@ pub enum HistoryQueryOutcome {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryQueryRestart {
-    pub reason: RestartReason,
+    pub(crate) reason: RestartReason,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum RestartReason {
+pub(crate) enum RestartReason {
     CursorExpired,
     CursorUnknown,
 }
@@ -410,24 +411,24 @@ struct AssembleInput {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ResolutionChoice {
-    pub resolution: QueryResolution,
-    pub source_resolution: QueryResolution,
-    pub point_limit: u32,
+pub(crate) struct ResolutionChoice {
+    pub(crate) resolution: QueryResolution,
+    pub(crate) source_resolution: QueryResolution,
+    pub(crate) point_limit: u32,
 }
 
-pub struct ResolutionInput<'a> {
-    pub kind: CapabilityKind,
-    pub requested: QueryResolution,
-    pub start: DateTime<Utc>,
-    pub end: DateTime<Utc>,
-    pub max_points: u32,
-    pub raw_points: u32,
-    pub periods: &'a [TimezonePeriod],
+pub(crate) struct ResolutionInput<'a> {
+    pub(crate) kind: CapabilityKind,
+    pub(crate) requested: QueryResolution,
+    pub(crate) start: DateTime<Utc>,
+    pub(crate) end: DateTime<Utc>,
+    pub(crate) max_points: u32,
+    pub(crate) raw_points: u32,
+    pub(crate) periods: &'a [TimezonePeriod],
 }
 
 /// Finest retained resolution that is not finer than requested and fits the point cap.
-pub fn select_resolution(
+pub(crate) fn select_resolution(
     input: &ResolutionInput<'_>,
 ) -> Result<ResolutionChoice, HistoryQueryError> {
     let point_limit = effective_point_limit(input.max_points)?;
@@ -464,7 +465,7 @@ pub fn select_resolution(
     })
 }
 
-pub fn effective_point_limit(max_points: u32) -> Result<u32, HistoryQueryError> {
+pub(crate) fn effective_point_limit(max_points: u32) -> Result<u32, HistoryQueryError> {
     if max_points == 0 {
         return Err(HistoryQueryError::InvalidQuery);
     }
@@ -732,7 +733,7 @@ pub(crate) enum StoredEnergy {
     },
 }
 
-pub fn metric_reads_kind(metric: HistoryMetric, kind: CapabilityKind) -> bool {
+pub(crate) fn metric_reads_kind(metric: HistoryMetric, kind: CapabilityKind) -> bool {
     match metric {
         HistoryMetric::Power => kind == CapabilityKind::Power,
         HistoryMetric::Voltage => kind == CapabilityKind::Voltage,
@@ -747,14 +748,14 @@ pub fn metric_reads_kind(metric: HistoryMetric, kind: CapabilityKind) -> bool {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CapabilityRef {
-    pub id: Uuid,
-    pub kind: CapabilityKind,
-    pub scope_kind: String,
-    pub component_path: Vec<String>,
+pub(crate) struct CapabilityRef {
+    pub(crate) id: Uuid,
+    pub(crate) kind: CapabilityKind,
+    pub(crate) scope_kind: String,
+    pub(crate) component_path: Vec<String>,
 }
 
-pub fn capability_in_scope(scope: &HistoryScope, row: &CapabilityRef) -> bool {
+pub(crate) fn capability_in_scope(scope: &HistoryScope, row: &CapabilityRef) -> bool {
     match scope {
         HistoryScope::Capability { capability_id } => row.id == *capability_id,
         HistoryScope::Device { .. } => row.scope_kind == "device" && row.component_path.is_empty(),
@@ -765,7 +766,7 @@ pub fn capability_in_scope(scope: &HistoryScope, row: &CapabilityRef) -> bool {
     }
 }
 
-pub fn series_label(metric: HistoryMetric, id: Uuid, path: &[String]) -> String {
+pub(crate) fn series_label(metric: HistoryMetric, id: Uuid, path: &[String]) -> String {
     if path.is_empty() {
         format!("{} {id}", metric.as_str())
     } else {

@@ -13,7 +13,7 @@ impl Protocol {
         }
     }
 
-    pub fn parse(value: &str) -> Option<Self> {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
         match value {
             "zigbee" => Some(Protocol::Zigbee),
             "matter" => Some(Protocol::Matter),

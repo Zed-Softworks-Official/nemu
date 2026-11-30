@@ -12,11 +12,11 @@ use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 
 use super::wire::lv_cat;
 
-pub const LOCAL_SESSION_LABEL: &[u8] = b"nemu-local-session-v1";
+pub(crate) const LOCAL_SESSION_LABEL: &[u8] = b"nemu-local-session-v1";
 /// The Controller's nonces, and the Access Client's refusal nonces, are this
 /// many bytes.
 pub const NONCE_LEN: usize = 32;
-pub const LAN_REFUSAL_LABEL: &[u8] = b"nemu-lan-refusal-v1";
+pub(crate) const LAN_REFUSAL_LABEL: &[u8] = b"nemu-lan-refusal-v1";
 
 /// A Controller's refusal of a Local session that tells the Access Client to
 /// drop its keys and pair again. The Controller signs it over the client's
@@ -42,7 +42,7 @@ pub fn refusal_message(refusal: &LanRefusal<'_>) -> Vec<u8> {
     ])
 }
 
-pub fn sign_refusal(key: &SigningKey, refusal: &LanRefusal<'_>) -> [u8; 64] {
+pub(crate) fn sign_refusal(key: &SigningKey, refusal: &LanRefusal<'_>) -> [u8; 64] {
     key.sign(&refusal_message(refusal)).to_bytes()
 }
 
@@ -54,13 +54,13 @@ pub struct LocalSessionChallenge<'a> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum SessionRejection {
+pub(crate) enum SessionRejection {
     #[error("bad_signature")]
     BadSignature,
 }
 
 /// The bytes the Access Client signs.
-pub fn challenge_message(challenge: &LocalSessionChallenge<'_>) -> Vec<u8> {
+pub(crate) fn challenge_message(challenge: &LocalSessionChallenge<'_>) -> Vec<u8> {
     lv_cat(&[
         LOCAL_SESSION_LABEL,
         challenge.controller_id.as_bytes(),
@@ -76,7 +76,7 @@ pub fn sign_challenge(key: &SigningKey, challenge: &LocalSessionChallenge<'_>) -
 }
 
 /// Strict Ed25519 verification against a key Core already accepted.
-pub fn verify_challenge(
+pub(crate) fn verify_challenge(
     signing_key: &[u8; 32],
     challenge: &LocalSessionChallenge<'_>,
     signature: &[u8],
@@ -96,7 +96,7 @@ pub fn verify_challenge(
 /// in the prime-order subgroup (not of small order, no torsion part). The
 /// TypeScript twin is `signing.ts`'s `acceptableSigningKey`; with it, both
 /// sides' strict verifiers accept exactly the same signatures.
-pub fn acceptable_signing_key(key: &[u8; 32]) -> bool {
+pub(crate) fn acceptable_signing_key(key: &[u8; 32]) -> bool {
     CompressedEdwardsY(*key).decompress().is_some_and(|point| {
         point.compress().to_bytes() == *key && !point.is_small_order() && point.is_torsion_free()
     })
@@ -104,7 +104,7 @@ pub fn acceptable_signing_key(key: &[u8; 32]) -> bool {
 
 /// An X25519 public key Core will bind: not of small order, so a shared
 /// secret with it is never predictable.
-pub fn acceptable_encryption_key(key: &[u8; 32]) -> bool {
+pub(crate) fn acceptable_encryption_key(key: &[u8; 32]) -> bool {
     MontgomeryPoint(*key)
         .to_edwards(0)
         .is_some_and(|point| !point.is_small_order())

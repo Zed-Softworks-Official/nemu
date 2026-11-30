@@ -82,9 +82,9 @@ pub(super) struct HistoryGate {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct RejectedInterval {
-    pub capability_id: Uuid,
-    pub start: DateTime<Utc>,
-    pub end: DateTime<Utc>,
+    pub(crate) capability_id: Uuid,
+    pub(crate) start: DateTime<Utc>,
+    pub(crate) end: DateTime<Utc>,
 }
 
 struct PendingFinalization {

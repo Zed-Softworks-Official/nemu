@@ -98,7 +98,7 @@ fn load_or_create_identity_sync(
 }
 
 #[allow(dead_code)]
-pub async fn update_controller_name(pool: &DbPool, name: &str) -> Result<(), String> {
+pub(crate) async fn update_controller_name(pool: &DbPool, name: &str) -> Result<(), String> {
     let conn = pool
         .get()
         .await

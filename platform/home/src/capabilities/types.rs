@@ -40,7 +40,8 @@ impl StateEpoch {
         Self::default()
     }
 
-    pub fn from_uuid(value: Uuid) -> Self {
+    #[cfg(test)]
+    pub(crate) fn from_uuid(value: Uuid) -> Self {
         Self(value)
     }
 }
@@ -72,7 +73,7 @@ impl CapabilityKind {
         }
     }
 
-    pub fn parse(value: &str) -> Result<Self, CapabilityValidationError> {
+    pub(crate) fn parse(value: &str) -> Result<Self, CapabilityValidationError> {
         match value {
             "power" => Ok(Self::Power),
             "importedEnergy" => Ok(Self::ImportedEnergy),
@@ -83,7 +84,7 @@ impl CapabilityKind {
         }
     }
 
-    pub fn canonical_unit(self) -> CanonicalUnit {
+    pub(crate) fn canonical_unit(self) -> CanonicalUnit {
         match self {
             Self::Power => CanonicalUnit::Watts,
             Self::ImportedEnergy | Self::ExportedEnergy => CanonicalUnit::WattHours,
@@ -106,7 +107,7 @@ pub enum CanonicalUnit {
 }
 
 impl CanonicalUnit {
-    pub fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Watts => "W",
             Self::WattHours => "Wh",
@@ -171,7 +172,7 @@ impl DeviceIdentity {
         Ok(identity)
     }
 
-    pub fn validate(&self) -> Result<(), CapabilityValidationError> {
+    pub(crate) fn validate(&self) -> Result<(), CapabilityValidationError> {
         validate_identifier_with_limit("protocol", &self.protocol, 16)?;
         validate_identifier("Device external ID", &self.external_id)
     }
@@ -188,7 +189,7 @@ pub struct CapabilityIdentity {
 }
 
 impl CapabilityIdentity {
-    pub fn validate(&self) -> Result<(), CapabilityValidationError> {
+    pub(crate) fn validate(&self) -> Result<(), CapabilityValidationError> {
         self.device.validate()?;
         if self.component_path.len() > MAX_COMPONENT_DEPTH {
             return Err(CapabilityValidationError::ComponentPathTooDeep);
@@ -307,7 +308,7 @@ impl ConstraintRevision {
         Ok(())
     }
 
-    pub fn freshness_deadline(&self, observed_at: DateTime<Utc>) -> DateTime<Utc> {
+    pub(crate) fn freshness_deadline(&self, observed_at: DateTime<Utc>) -> DateTime<Utc> {
         observed_at + Duration::milliseconds(self.freshness_ms as i64)
     }
 }
@@ -322,7 +323,7 @@ pub struct CapabilityDeclaration {
 }
 
 impl CapabilityDeclaration {
-    pub fn validate(&self) -> Result<(), CapabilityValidationError> {
+    pub(crate) fn validate(&self) -> Result<(), CapabilityValidationError> {
         self.identity.validate()?;
         if self.unit != self.identity.kind.canonical_unit() {
             return Err(CapabilityValidationError::UnitDoesNotMatchKind);
@@ -361,7 +362,10 @@ impl CapabilityDeclaration {
         Ok(())
     }
 
-    pub fn validate_value(&self, value: &NumericValue) -> Result<(), CapabilityValidationError> {
+    pub(crate) fn validate_value(
+        &self,
+        value: &NumericValue,
+    ) -> Result<(), CapabilityValidationError> {
         let revision = self
             .constraint_revisions
             .iter()
@@ -383,7 +387,7 @@ impl CapabilityDeclaration {
         Ok(())
     }
 
-    pub fn constraint(&self, revision_id: &str) -> Option<&ConstraintRevision> {
+    pub(crate) fn constraint(&self, revision_id: &str) -> Option<&ConstraintRevision> {
         self.constraint_revisions
             .iter()
             .find(|revision| revision.revision_id == revision_id)
@@ -399,7 +403,7 @@ pub struct RegisteredCapability {
 
 impl RegisteredCapability {
     #[cfg(test)]
-    pub fn for_test(
+    pub(crate) fn for_test(
         id: CapabilityId,
         protocol: &str,
         external_id: &str,
@@ -443,13 +447,13 @@ impl RegisteredCapability {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CompleteCapabilityManifest {
-    pub device: DeviceIdentity,
-    pub capabilities: Vec<CapabilityDeclaration>,
+pub(crate) struct CompleteCapabilityManifest {
+    pub(crate) device: DeviceIdentity,
+    pub(crate) capabilities: Vec<CapabilityDeclaration>,
 }
 
 impl CompleteCapabilityManifest {
-    pub fn validate(&self) -> Result<(), CapabilityValidationError> {
+    pub(crate) fn validate(&self) -> Result<(), CapabilityValidationError> {
         self.device.validate()?;
         let mut identities = HashSet::new();
         for capability in &self.capabilities {
@@ -482,7 +486,7 @@ impl NumericValue {
         self.scale
     }
 
-    pub fn constraint_revision_id(&self) -> &str {
+    pub(crate) fn constraint_revision_id(&self) -> &str {
         &self.constraint_revision_id
     }
 
@@ -495,7 +499,7 @@ impl NumericValue {
     }
 
     #[cfg(test)]
-    pub fn for_test(value: i64, scale: u8, constraint_revision_id: &str) -> Self {
+    pub(crate) fn for_test(value: i64, scale: u8, constraint_revision_id: &str) -> Self {
         Self {
             value,
             scale,
@@ -512,7 +516,7 @@ pub enum TimeTrust {
 }
 
 impl TimeTrust {
-    pub fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Trustworthy => "trustworthy",
             Self::Untrustworthy => "untrustworthy",
@@ -529,29 +533,29 @@ pub enum CapabilityReading {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CapabilityObservation {
-    pub capability_id: CapabilityId,
-    pub kind: CapabilityKind,
-    pub reading: CapabilityReading,
+pub(crate) struct CapabilityObservation {
+    pub(crate) capability_id: CapabilityId,
+    pub(crate) kind: CapabilityKind,
+    pub(crate) reading: CapabilityReading,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reset: Option<bool>,
+    pub(crate) reset: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CapabilityReport {
     #[serde(default)]
-    pub schema_version: Option<u16>,
+    pub(crate) schema_version: Option<u16>,
     #[serde(default)]
     pub observation_id: Option<String>,
     #[serde(default)]
     pub observed_at: Option<DateTime<Utc>>,
-    pub time_trust: TimeTrust,
-    pub observations: Vec<CapabilityObservation>,
+    pub(crate) time_trust: TimeTrust,
+    pub(crate) observations: Vec<CapabilityObservation>,
 }
 
 impl CapabilityReport {
-    pub fn validate(&self) -> Result<(), CapabilityReportValidationError> {
+    pub(crate) fn validate(&self) -> Result<(), CapabilityReportValidationError> {
         if let Some(observation_id) = &self.observation_id {
             validate_identifier("observation ID", observation_id)
                 .map_err(|_| CapabilityReportValidationError::InvalidObservationId)?;
@@ -603,33 +607,33 @@ pub enum Availability {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CapabilityState {
-    pub capability_id: CapabilityId,
-    pub device: DeviceIdentity,
-    pub physical_scope: PhysicalScope,
+    pub(crate) capability_id: CapabilityId,
+    pub(crate) device: DeviceIdentity,
+    pub(crate) physical_scope: PhysicalScope,
     pub kind: CapabilityKind,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value: Option<NumericValue>,
     pub availability: Availability,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub observed_at: Option<DateTime<Utc>>,
+    pub(crate) observed_at: Option<DateTime<Utc>>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub received_at: Option<DateTime<Utc>>,
-    pub revision: u64,
+    pub(crate) received_at: Option<DateTime<Utc>>,
+    pub(crate) revision: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CapabilityChange {
-    pub epoch: StateEpoch,
-    pub revision: u64,
-    pub state: CapabilityState,
+    pub(crate) epoch: StateEpoch,
+    pub(crate) revision: u64,
+    pub(crate) state: CapabilityState,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CapabilitySnapshot {
-    pub epoch: StateEpoch,
-    pub revision: u64,
+    pub(crate) epoch: StateEpoch,
+    pub(crate) revision: u64,
     pub capabilities: Vec<CapabilityState>,
 }
 
@@ -674,13 +678,13 @@ pub enum HistoryAdmissionOutcome {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ObservationOutcome {
-    pub capability_id: CapabilityId,
+    pub(crate) capability_id: CapabilityId,
     pub current: CurrentStateDisposition,
     pub history: HistoryAdmissionOutcome,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ObservationDiagnostic {
+pub(crate) enum ObservationDiagnostic {
     InvalidValue,
     IncompatibleReport,
     RateRejection,
@@ -688,7 +692,7 @@ pub enum ObservationDiagnostic {
 }
 
 impl ObservationOutcome {
-    pub fn diagnostics(&self) -> Vec<ObservationDiagnostic> {
+    pub(crate) fn diagnostics(&self) -> Vec<ObservationDiagnostic> {
         let mut kinds = Vec::new();
         if self.current == CurrentStateDisposition::InvalidValue {
             kinds.push(ObservationDiagnostic::InvalidValue);
@@ -712,7 +716,7 @@ impl ObservationOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IngestResult {
     pub outcomes: Vec<ObservationOutcome>,
-    pub changes: Vec<CapabilityChange>,
+    pub(crate) changes: Vec<CapabilityChange>,
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
