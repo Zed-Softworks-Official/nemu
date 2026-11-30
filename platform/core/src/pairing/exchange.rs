@@ -3,16 +3,17 @@
 //! A pairing run is three requests on the home network:
 //!
 //! 1. [`start_run`]: the Controller picks a fresh `sid`.
-//! 2. [`exchange`]: the Access Client sends `Ya` and its public keys; the
-//!    Controller answers with `Yb`, its public keys and its confirmation tag.
-//!    This step takes one guess from the Pairing code.
+//! 2. [`exchange`]: the Access Client sends `Ya`, its public keys and the
+//!    Account's Clerk session token; the Controller verifies the token, then
+//!    answers with `Yb`, its public keys and its confirmation tag. This step
+//!    takes one guess from the Recovery Key.
 //! 3. [`confirm`]: the Access Client sends its confirmation tag. Only then
-//!    does the Controller spend the code, resolve the Membership and issue an
-//!    Access grant.
+//!    does the Controller check that the verified Account is an active Owner
+//!    and issue an Access grant.
 //!
-//! The same run covers a new Access Client, accepting an Invitation
-//! (ADR-0020) and first-Owner bootstrap, all keyed by the Pairing code, and
-//! Recovery Key Owner authorization (ADR-0012), keyed by the Recovery Key.
+//! CPace now serves only Recovery Key Owner authorization (ADR-0012). The
+//! verified token names the Account, so recovery can't claim an arbitrary
+//! one. Every other pairing is a signed run (ADR-0039, [`super::signed`]).
 //! Runs live in Controller memory only.
 
 use std::collections::{HashMap, VecDeque};
@@ -23,14 +24,14 @@ use axum::http::StatusCode;
 use rand::Rng;
 use uuid::Uuid;
 
+use crate::account_proof::AccountIdentity;
 use crate::api::error::{ApiError, ApiResult};
-use crate::api::members::resolve_pairing_member;
 use crate::audit::{AuditKind, AuditWrite};
 use crate::db::models::Member;
 use crate::pairing::access_clients::{
     AccessClientInput, AccessClientInsertError, insert_access_client,
 };
-use crate::pairing::codes::{begin_pairing_attempt, consume_pairing_code_by_id};
+use crate::pairing::signed::verify_account;
 use crate::pairing::tombstones::keys_tombstoned;
 use crate::relay_crypto::cpace::{
     InitiatorMessage, PairingContext, PartyKeys, Responder, ResponderMessage,
@@ -53,24 +54,21 @@ pub const RECOVERY_WINDOW: Duration = Duration::from_secs(60 * 60);
 /// the offline Recovery Key at first-Owner setup is its own roadmap item.
 pub const RECOVERY_KEY_SETTING: &str = "recovery_key";
 
-/// The secret a run is keyed by.
+/// The secret a CPace run is keyed by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PairingSecret {
-    /// The short one-time Pairing code.
-    PairingCode,
     /// The offline Recovery Key: authorizes a new Owner Access Client only.
     RecoveryKey,
 }
 
-/// What the Access Client says about itself. The Pairing code is what
-/// authorizes it; these only pick the Membership, as `POST /api/pair` does.
+/// What the Access Client sends with its CPace message. The Account is never
+/// taken from the client: only the session token, which the Controller
+/// verifies.
 #[derive(Debug, Clone)]
 pub struct PairingClaims {
     pub client_label: String,
-    pub user_id: String,
-    pub email: String,
-    pub display_name: Option<String>,
+    pub session_token: String,
 }
 
 #[derive(Debug, Clone)]
@@ -114,9 +112,9 @@ enum Stage {
 
 struct Exchanged {
     responder: Responder,
-    claims: PairingClaims,
-    /// The Pairing code this run guessed against.
-    code_id: Option<Uuid>,
+    client_label: String,
+    /// The Account the verified session token names.
+    account: AccountIdentity,
 }
 
 #[derive(Default)]
@@ -227,11 +225,13 @@ impl PairingRuns {
     }
 }
 
-fn invalid_code() -> ApiError {
+/// The Recovery Key didn't match. CPace can't tell a wrong key from an
+/// impostor Controller, so neither side learns more than this.
+fn recovery_refused() -> ApiError {
     ApiError::new(
         StatusCode::UNAUTHORIZED,
-        "invalid_code",
-        "Pairing code is invalid or expired",
+        "invalid_recovery_key",
+        "The Recovery Key is wrong",
     )
 }
 
@@ -273,17 +273,19 @@ fn validate_claims(claims: &PairingClaims) -> ApiResult<()> {
             "clientLabel is required",
         ));
     }
-    if claims.user_id.trim().is_empty() {
-        return Err(ApiError::bad_request("invalid_user", "userId is required"));
-    }
-    if claims.email.trim().is_empty() {
-        return Err(ApiError::bad_request("invalid_email", "email is required"));
+    if claims.session_token.trim().is_empty() {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "invalid_account_proof",
+            "sessionToken is required. Sign in again.",
+        ));
     }
     Ok(())
 }
 
-/// Step 2: answer the Access Client's CPace message. Takes one guess from the
-/// secret the run is keyed by.
+/// Step 2: verify the Account's session token, then answer the Access
+/// Client's CPace message. Takes one guess from the secret the run is keyed
+/// by, and only for a verified Account.
 pub async fn exchange(
     state: &AppState,
     run_id: Uuid,
@@ -300,14 +302,10 @@ pub async fn exchange(
         return Err(run_not_found());
     }
 
-    let (secret, code_id) = match run.secret {
-        PairingSecret::PairingCode => {
-            let attempt = begin_pairing_attempt(&state.db)
-                .await
-                .map_err(ApiError::internal)?
-                .ok_or_else(invalid_code)?;
-            (attempt.code, Some(attempt.code_id))
-        }
+    // Verified before a guess is spent, so a caller without a valid token
+    // can't use up the Recovery Key's attempts.
+    let account = verify_account(state, &claims.session_token).await?;
+    let secret = match run.secret {
         PairingSecret::RecoveryKey => {
             let recovery_key = crate::identity::read_setting(&state.db, RECOVERY_KEY_SETTING)
                 .await
@@ -322,7 +320,7 @@ pub async fn exchange(
                     "Too many Recovery Key attempts. Try again later.",
                 ));
             }
-            (recovery_key, None)
+            recovery_key
         }
     };
 
@@ -335,8 +333,8 @@ pub async fn exchange(
         .map_err(|error| ApiError::bad_request("invalid_pairing_message", error.to_string()))?;
     run.stage = Stage::Exchanged(Box::new(Exchanged {
         responder,
-        claims,
-        code_id,
+        client_label: claims.client_label,
+        account,
     }));
     state.pairing_runs.put_back(
         run_id,
@@ -364,10 +362,10 @@ pub async fn confirm(
     };
     let Exchanged {
         responder,
-        claims,
-        code_id,
+        client_label,
+        account,
     } = *exchanged;
-    let outcome = responder.confirm(tag_a).map_err(|_| invalid_code())?;
+    let outcome = responder.confirm(tag_a).map_err(|_| recovery_refused())?;
     let keys = outcome.access_client_keys;
     if !acceptable_signing_key(&keys.signing_key)
         || !acceptable_encryption_key(&keys.encryption_key)
@@ -377,7 +375,7 @@ pub async fn confirm(
             "The Access Client's public keys are not usable",
         ));
     }
-    // Refused before the code is spent, so the same code still pairs fresh keys.
+    // Refused before the Recovery Key attempts are reset.
     if keys_tombstoned(&state.db, keys.signing_key, keys.encryption_key)
         .await
         .map_err(ApiError::internal)?
@@ -386,32 +384,16 @@ pub async fn confirm(
     }
 
     let member = match run.secret {
-        PairingSecret::PairingCode => {
-            let code_id = code_id.ok_or_else(invalid_code)?;
-            if !consume_pairing_code_by_id(&state.db, code_id)
-                .await
-                .map_err(ApiError::internal)?
-            {
-                return Err(invalid_code());
-            }
-            resolve_pairing_member(
-                state,
-                &claims.user_id,
-                &claims.email,
-                claims.display_name.as_deref(),
-            )
-            .await?
-        }
         PairingSecret::RecoveryKey => {
             state.pairing_runs.clear_recovery_attempts();
-            recovering_owner(state, &claims.user_id).await?
+            recovering_owner(state, &account.subject).await?
         }
     };
 
     bind_access_client(
         state,
         &member,
-        claims.client_label.trim(),
+        client_label.trim(),
         keys.signing_key,
         keys.encryption_key,
         serde_json::json!(run.secret),
@@ -483,7 +465,7 @@ pub(crate) async fn bind_access_client(
 }
 
 /// Recovery authorizes a new Access Client for an Owner who lost every other
-/// one, so the claimed Account must already hold an active Owner Membership.
+/// one, so the verified Account must already hold an active Owner Membership.
 async fn recovering_owner(state: &AppState, user_id: &str) -> ApiResult<Member> {
     let member = crate::pairing::members::find_member_by_user_id(&state.db, user_id.trim())
         .await

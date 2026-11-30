@@ -7,7 +7,7 @@
 //! byte layout here must change both sides and regenerate the vectors.
 //!
 //! - [`cpace`]: CPace (draft-irtf-cfrg-cpace-21, ristretto255 + SHA-512),
-//!   keyed by the Pairing code, with both sides' public keys in the associated
+//!   keyed by the Recovery Key, with both sides' public keys in the associated
 //!   data and key confirmation in both directions.
 //! - [`hpke`]: HPKE base mode (RFC 9180) with DHKEM(X25519, HKDF-SHA256),
 //!   HKDF-SHA256 and ChaCha20-Poly1305.

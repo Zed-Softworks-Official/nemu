@@ -67,29 +67,6 @@ pub struct UpdateDevice {
     pub updated_at: Option<DateTime<Utc>>,
 }
 
-#[derive(Debug, Clone, Queryable, Selectable, Identifiable)]
-#[diesel(table_name = crate::db::schema::pairing_codes)]
-#[diesel(check_for_backend(diesel::pg::Pg))]
-pub struct PairingCode {
-    pub id: Uuid,
-    pub code_hash: String,
-    pub expires_at: DateTime<Utc>,
-    pub consumed: bool,
-    pub created_at: DateTime<Utc>,
-    /// The code itself, which CPace needs. `None` on rows from before NEM-126.
-    pub code: Option<String>,
-    /// Pairing runs and failed `POST /api/pair` guesses made against it.
-    pub attempts: i32,
-}
-
-#[derive(Debug, Insertable)]
-#[diesel(table_name = crate::db::schema::pairing_codes)]
-pub struct NewPairingCode<'a> {
-    pub code_hash: &'a str,
-    pub expires_at: DateTime<Utc>,
-    pub code: Option<&'a str>,
-}
-
 /// An Access Client paired with CPace (ADR-0037).
 #[derive(Debug, Clone, Queryable, Selectable, Identifiable)]
 #[diesel(table_name = crate::db::schema::access_clients)]

@@ -42,7 +42,6 @@ use config::Config;
 use devices::{DeviceRegistry, StateCache};
 use identity::load_or_create_identity;
 use mqtt::{create_client, spawn_mqtt_loop};
-use pairing::codes::mint_pairing_code;
 use relay::client::spawn_relay_loop;
 use state::{AppState, HealthFlags};
 use updater_control::SocketUpdater;
@@ -139,21 +138,6 @@ async fn main() {
             None
         }
     };
-
-    // First-run bootstrap: mint a pairing code and print it when nobody is paired yet.
-    match pairing::access_clients::count_access_clients(&pool).await {
-        Ok(0) => match mint_pairing_code(&pool).await {
-            Ok(code) => {
-                info!("================================================");
-                info!("No paired clients yet. Pairing code: {}", code.code);
-                info!("Expires at: {}", code.expires_at);
-                info!("================================================");
-            }
-            Err(e) => warn!(error = %e, "failed to mint bootstrap pairing code"),
-        },
-        Ok(_) => {}
-        Err(e) => warn!(error = %e, "failed to count access clients"),
-    }
 
     let registry = Arc::new(DeviceRegistry::new());
     if let Err(e) = registry.load_from_db(&pool).await {
