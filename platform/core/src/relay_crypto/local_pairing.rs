@@ -1,0 +1,283 @@
+//! Local pairing without a Pairing code (ADR-0039, NEM-159).
+//!
+//! The TypeScript twin is `@nemu/protocol/relay-crypto`'s `local-pairing.ts`;
+//! both are checked against the shared wire vectors.
+//!
+//! 1. **Start.** The Controller answers a new run with a signed start: the
+//!    run ID, a fresh 32-byte nonce, its `controllerId`, its Ed25519 identity
+//!    key and its X25519 encryption key, signed by the identity key over
+//!
+//!    ```text
+//!    start = lv_cat("nemu-pairing-start-v1", runId, controllerId, nonce,
+//!                   identityKey, encryptionKey)
+//!    ```
+//!
+//!    The Access Client requires the identity key to equal the one Convex
+//!    holds for that `controllerId` before it sends anything secret.
+//!
+//! 2. **Pair.** The Access Client HPKE-seals its pair request to the
+//!    Controller's encryption key ([`hpke`]'s suite, info
+//!    `"nemu-pair-request-v1"`, and `start` as associated data, so the
+//!    ciphertext opens only for this run of this Controller). The plaintext
+//!    is
+//!
+//!    ```text
+//!    lv_cat("nemu-pair-request-payload-v1", nonce, sessionToken,
+//!           signingKey, encryptionKey, label, proof)
+//!    ```
+//!
+//!    where `proof` is the Access Client's Ed25519 signature, by the new
+//!    `signingKey`, over
+//!
+//!    ```text
+//!    lv_cat("nemu-pair-proof-v1", start, signingKey, encryptionKey, label,
+//!           sessionToken)
+//!    ```
+//!
+//! Each label names one message and nothing else signs or seals under it.
+//! The Controller takes the Account from the Clerk session token, which it
+//! verifies itself; this module only opens and checks the envelope.
+
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use serde::{Deserialize, Serialize};
+
+use super::hpke;
+use super::session::{acceptable_encryption_key, acceptable_signing_key};
+use super::wire::{b64url_decode, b64url_decode_32, b64url_encode, lv_cat, lv_split};
+
+pub const START_LABEL: &[u8] = b"nemu-pairing-start-v1";
+pub const REQUEST_INFO: &[u8] = b"nemu-pair-request-v1";
+pub const PAYLOAD_LABEL: &[u8] = b"nemu-pair-request-payload-v1";
+pub const PROOF_LABEL: &[u8] = b"nemu-pair-proof-v1";
+
+/// A run's nonce is this many bytes.
+pub const NONCE_LEN: usize = 32;
+const MAX_ID_BYTES: usize = 256;
+/// An Access Client label, as UTF-8.
+pub const MAX_LABEL_BYTES: usize = 256;
+/// A Clerk session token, as UTF-8.
+pub const MAX_SESSION_TOKEN_BYTES: usize = 16_384;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum PairRequestRejection {
+    #[error("malformed")]
+    Malformed,
+    /// The request belongs to another run.
+    #[error("wrong_run")]
+    WrongRun,
+    /// The request did not open under this run's key and transcript.
+    #[error("decrypt_failed")]
+    DecryptFailed,
+    /// The Access Client sent a key Core never binds.
+    #[error("weak_key")]
+    WeakKey,
+    /// The Access Client's proof did not verify.
+    #[error("bad_signature")]
+    BadSignature,
+}
+
+/// One pairing run, as the Controller started it.
+#[derive(Debug, Clone, Copy)]
+pub struct PairingStart<'a> {
+    pub run_id: &'a str,
+    pub controller_id: &'a str,
+    pub nonce: &'a [u8; NONCE_LEN],
+    /// The Controller's Ed25519 identity key.
+    pub signing_key: &'a [u8; 32],
+    /// The Controller's X25519 encryption key.
+    pub encryption_key: &'a [u8; 32],
+}
+
+/// `POST /api/pairing/runs`: the Controller's signed start, base64url bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SignedPairingStart {
+    pub run_id: String,
+    pub controller_id: String,
+    pub nonce: String,
+    pub signing_key: String,
+    pub encryption_key: String,
+    pub signature: String,
+}
+
+/// `POST /api/pairing/runs/{runId}/pair`, base64url bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SealedPairRequest {
+    pub run_id: String,
+    pub enc: String,
+    pub ciphertext: String,
+}
+
+/// What the Access Client asks the Controller to bind.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairRequest {
+    /// The Clerk session token. Unverified here.
+    pub session_token: String,
+    pub signing_key: [u8; 32],
+    pub encryption_key: [u8; 32],
+    pub label: String,
+}
+
+impl PairRequest {
+    fn in_bounds(&self) -> bool {
+        (1..=MAX_SESSION_TOKEN_BYTES).contains(&self.session_token.len())
+            && (1..=MAX_LABEL_BYTES).contains(&self.label.len())
+    }
+}
+
+/// The start transcript: what the Controller signs, and the request's AAD.
+pub fn start_message(start: &PairingStart<'_>) -> Vec<u8> {
+    lv_cat(&[
+        START_LABEL,
+        start.run_id.as_bytes(),
+        start.controller_id.as_bytes(),
+        start.nonce,
+        start.signing_key,
+        start.encryption_key,
+    ])
+}
+
+pub fn sign_start(key: &SigningKey, start: &PairingStart<'_>) -> SignedPairingStart {
+    let signature = key.sign(&start_message(start)).to_bytes();
+    SignedPairingStart {
+        run_id: start.run_id.to_string(),
+        controller_id: start.controller_id.to_string(),
+        nonce: b64url_encode(start.nonce),
+        signing_key: b64url_encode(start.signing_key),
+        encryption_key: b64url_encode(start.encryption_key),
+        signature: b64url_encode(&signature),
+    }
+}
+
+/// The bytes the Access Client signs with its new key.
+pub fn proof_message(start: &PairingStart<'_>, request: &PairRequest) -> Vec<u8> {
+    lv_cat(&[
+        PROOF_LABEL,
+        &start_message(start),
+        &request.signing_key,
+        &request.encryption_key,
+        request.label.as_bytes(),
+        request.session_token.as_bytes(),
+    ])
+}
+
+/// The plaintext the Access Client seals.
+pub fn encode_payload(
+    start: &PairingStart<'_>,
+    request: &PairRequest,
+    proof: &[u8; 64],
+) -> Vec<u8> {
+    lv_cat(&[
+        PAYLOAD_LABEL,
+        start.nonce,
+        request.session_token.as_bytes(),
+        &request.signing_key,
+        &request.encryption_key,
+        request.label.as_bytes(),
+        proof,
+    ])
+}
+
+/// The Access Client's side, with the HPKE ephemeral key derived from
+/// `ikm_e`. Core never pairs as a client; the wire vectors use it.
+pub fn seal_with_ikm(
+    start: &PairingStart<'_>,
+    request: &PairRequest,
+    access_client_key: &SigningKey,
+    ikm_e: &[u8],
+) -> Result<SealedPairRequest, PairRequestRejection> {
+    if !request.in_bounds() {
+        return Err(PairRequestRejection::Malformed);
+    }
+    let proof = access_client_key
+        .sign(&proof_message(start, request))
+        .to_bytes();
+    let (enc, mut ctx) =
+        hpke::setup_base_sender_with_ikm(start.encryption_key, REQUEST_INFO, ikm_e)
+            .map_err(|_| PairRequestRejection::Malformed)?;
+    let ciphertext = ctx.seal(
+        &start_message(start),
+        &encode_payload(start, request, &proof),
+    );
+    Ok(SealedPairRequest {
+        run_id: start.run_id.to_string(),
+        enc: b64url_encode(&enc),
+        ciphertext: b64url_encode(&ciphertext),
+    })
+}
+
+/// Opens an untrusted request against the run this Controller started and
+/// checks the Access Client's proof. The checks run in a fixed order, as the
+/// TypeScript twin's do: shape, run, decryption, payload, nonce, keys, proof.
+pub fn open(
+    sealed: &SealedPairRequest,
+    start: &PairingStart<'_>,
+    controller_encryption_secret: &[u8; 32],
+) -> Result<PairRequest, PairRequestRejection> {
+    if !(1..=MAX_ID_BYTES).contains(&sealed.run_id.len()) {
+        return Err(PairRequestRejection::Malformed);
+    }
+    if sealed.run_id != start.run_id {
+        return Err(PairRequestRejection::WrongRun);
+    }
+    let enc = b64url_decode_32(&sealed.enc).ok_or(PairRequestRejection::Malformed)?;
+    let ciphertext = b64url_decode(&sealed.ciphertext).ok_or(PairRequestRejection::Malformed)?;
+    let payload = hpke::setup_base_receiver(&enc, controller_encryption_secret, REQUEST_INFO)
+        .and_then(|mut ctx| ctx.open(&start_message(start), &ciphertext))
+        .map_err(|_| PairRequestRejection::DecryptFailed)?;
+
+    let parts = lv_split(&payload).ok_or(PairRequestRejection::Malformed)?;
+    let [
+        label,
+        nonce,
+        token,
+        signing_key,
+        encryption_key,
+        name,
+        proof,
+    ] = parts[..]
+    else {
+        return Err(PairRequestRejection::Malformed);
+    };
+    if label != PAYLOAD_LABEL || nonce.len() != NONCE_LEN {
+        return Err(PairRequestRejection::Malformed);
+    }
+    let (Ok(signing_key), Ok(encryption_key), Ok(proof)) = (
+        <[u8; 32]>::try_from(signing_key),
+        <[u8; 32]>::try_from(encryption_key),
+        <[u8; 64]>::try_from(proof),
+    ) else {
+        return Err(PairRequestRejection::Malformed);
+    };
+    let (Ok(session_token), Ok(label)) = (std::str::from_utf8(token), std::str::from_utf8(name))
+    else {
+        return Err(PairRequestRejection::Malformed);
+    };
+    let request = PairRequest {
+        session_token: session_token.to_string(),
+        signing_key,
+        encryption_key,
+        label: label.to_string(),
+    };
+    if !request.in_bounds() {
+        return Err(PairRequestRejection::Malformed);
+    }
+    if nonce != start.nonce {
+        return Err(PairRequestRejection::WrongRun);
+    }
+    if !acceptable_signing_key(&request.signing_key)
+        || !acceptable_encryption_key(&request.encryption_key)
+    {
+        return Err(PairRequestRejection::WeakKey);
+    }
+    let verifying = VerifyingKey::from_bytes(&request.signing_key)
+        .map_err(|_| PairRequestRejection::WeakKey)?;
+    verifying
+        .verify_strict(
+            &proof_message(start, &request),
+            &Signature::from_bytes(&proof),
+        )
+        .map_err(|_| PairRequestRejection::BadSignature)?;
+    Ok(request)
+}

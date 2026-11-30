@@ -3,9 +3,15 @@ title = "nemu"
 [extend]
 useDefault = true
 
-[allowlist]
+[[allowlists]]
 description = "The former public installer registration secret. Removed in NEM-134; still in git history."
 regexTarget = "match"
 regexes = [
     '''43a1d23942fd0757c14aff37da23c95525aaf48ec51deb6935c4ce79b8c56ac6''',
+]
+
+[[allowlists]]
+description = "The shared Relay crypto wire vectors: public test keys, and secrets derived from fixed public seeds by build-vectors.ts."
+paths = [
+    '''^packages/protocol/testdata/relay-crypto/vectors\.json$''',
 ]

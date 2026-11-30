@@ -14,6 +14,8 @@
 //! - [`envelope`]: sealed Relay requests, responses and pushes.
 //! - [`grant`]: Access grants as EdDSA JWS.
 //! - [`invitation`]: signed Invitation projections.
+//! - [`local_pairing`]: the signed pairing start and the sealed pair request
+//!   of pairing without a Pairing code (ADR-0039).
 //! - [`projection`]: signed Membership routing projections.
 //! - [`controller_auth`]: the Controller's signed challenges to Convex.
 //! - [`replay`]: the 64-entry sliding counter window.
@@ -30,6 +32,7 @@ pub mod envelope;
 pub mod grant;
 pub mod hpke;
 pub mod invitation;
+pub mod local_pairing;
 pub mod projection;
 pub mod replay;
 pub mod session;

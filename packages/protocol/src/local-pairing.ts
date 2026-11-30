@@ -1,0 +1,163 @@
+// Local pairing without a Pairing code (ADR-0039, NEM-159): the HTTP and
+// Relay shapes around the signed start and the sealed pair request. The
+// bytes those carry, and the transcripts both sides sign, are defined and
+// documented in `relay-crypto/local-pairing.ts`.
+//
+// Flow on the LAN:
+//   POST /api/pairing/runs                 -> SignedPairingStart
+//   POST /api/pairing/runs/{runId}/pair    SealedPairRequest -> PairResponse
+//   GET  /api/pairing/approvals/{id}       -> AccessClientApprovalStatus
+// Approvers list and decide over LAN or Relay.
+
+import { z } from 'zod'
+
+import { pairingConfirmResponseSchema } from './api.ts'
+
+export {
+    type SealedPairRequest,
+    type SignedPairingStart,
+    sealedPairRequestSchema,
+    signedPairingStartSchema,
+} from './relay-crypto/local-pairing.ts'
+
+/** Why a pairing without a Pairing code failed. */
+export const CONTROLLER_UNREGISTERED_ERROR_CODE = 'controller_unregistered'
+export const CONTROLLER_KEY_MISMATCH_ERROR_CODE = 'controller_key_mismatch'
+export const CLAIM_WINDOW_CLOSED_ERROR_CODE = 'claim_window_closed'
+export const NOT_A_MEMBER_ERROR_CODE = 'not_a_member'
+export const APPROVAL_DENIED_ERROR_CODE = 'approval_denied'
+export const APPROVAL_EXPIRED_ERROR_CODE = 'approval_expired'
+export const TOO_MANY_PENDING_APPROVALS_ERROR_CODE =
+    'too_many_pending_approvals'
+
+export const LOCAL_PAIRING_ERROR_CODES = [
+    /** Convex has no registration for the Controller: finish install first. */
+    CONTROLLER_UNREGISTERED_ERROR_CODE,
+    /** The Controller's key is not the one Convex holds: not your Home. */
+    CONTROLLER_KEY_MISMATCH_ERROR_CODE,
+    /** The Home has no Members and its Claim window has closed. */
+    CLAIM_WINDOW_CLOSED_ERROR_CODE,
+    /** No Membership, no pending Invitation and no claim for this Account. */
+    NOT_A_MEMBER_ERROR_CODE,
+    /** An approver denied this Access Client. */
+    APPROVAL_DENIED_ERROR_CODE,
+    /** Nobody decided within the approval window. */
+    APPROVAL_EXPIRED_ERROR_CODE,
+    /** The Membership already has the most pending approval requests. */
+    TOO_MANY_PENDING_APPROVALS_ERROR_CODE,
+] as const
+
+export const localPairingErrorCodeSchema = z.enum(LOCAL_PAIRING_ERROR_CODES)
+export type LocalPairingErrorCode = z.infer<typeof localPairingErrorCodeSchema>
+
+export function isLocalPairingErrorCode(
+    value: unknown
+): value is LocalPairingErrorCode {
+    return localPairingErrorCodeSchema.safeParse(value).success
+}
+
+/** The Access grant a successful pairing returns. */
+export const pairingGrantSchema = pairingConfirmResponseSchema
+export type PairingGrant = z.infer<typeof pairingGrantSchema>
+
+/** Answer to a sealed pair request. */
+export const pairResponseSchema = z.discriminatedUnion('outcome', [
+    /** A First-Owner claim or an accepted Invitation. */
+    pairingGrantSchema.extend({ outcome: z.literal('paired') }),
+    /** An existing Member's new Access Client: wait on `approvalId`. */
+    z.object({
+        outcome: z.literal('awaitingApproval'),
+        approvalId: z.string().min(1),
+        expiresAt: z.string(),
+    }),
+])
+export type PairResponse = z.infer<typeof pairResponseSchema>
+
+export const accessClientApprovalStateSchema = z.enum([
+    'pending',
+    'approved',
+    'denied',
+    'expired',
+])
+export type AccessClientApprovalState = z.infer<
+    typeof accessClientApprovalStateSchema
+>
+
+/** An approval request, as approvers see it. */
+export const accessClientApprovalSchema = z.object({
+    approvalId: z.string().min(1),
+    membershipId: z.string().min(1),
+    /** The Account's email, so an Owner sees whose device it is. */
+    email: z.string(),
+    /** The new Access Client's label. */
+    label: z.string(),
+    createdAt: z.string(),
+    expiresAt: z.string(),
+    state: accessClientApprovalStateSchema,
+})
+export type AccessClientApproval = z.infer<typeof accessClientApprovalSchema>
+
+/**
+ * `GET /api/pairing/approvals/{approvalId}`: what the waiting Access Client
+ * sees. Approved carries its Access grant.
+ */
+export const accessClientApprovalStatusSchema = z.discriminatedUnion('state', [
+    z.object({ state: z.literal('pending'), expiresAt: z.string() }),
+    pairingGrantSchema.extend({ state: z.literal('approved') }),
+    z.object({ state: z.literal('denied') }),
+    z.object({ state: z.literal('expired') }),
+])
+export type AccessClientApprovalStatus = z.infer<
+    typeof accessClientApprovalStatusSchema
+>
+
+/**
+ * `GET /api/access-client-approvals`: pending requests the caller may
+ * decide. An Owner's list covers every Membership.
+ */
+export const accessClientApprovalsResponseSchema = z.object({
+    approvals: z.array(accessClientApprovalSchema),
+})
+export type AccessClientApprovalsResponse = z.infer<
+    typeof accessClientApprovalsResponseSchema
+>
+
+export const accessClientApprovalDecisionSchema = z.enum(['approve', 'deny'])
+export type AccessClientApprovalDecision = z.infer<
+    typeof accessClientApprovalDecisionSchema
+>
+
+/** `POST /api/access-client-approvals/{approvalId}`. */
+export const decideAccessClientApprovalRequestSchema = z.object({
+    decision: accessClientApprovalDecisionSchema,
+})
+export type DecideAccessClientApprovalRequest = z.infer<
+    typeof decideAccessClientApprovalRequestSchema
+>
+
+/** The decided request. */
+export const decideAccessClientApprovalResponseSchema = z.object({
+    approval: accessClientApprovalSchema,
+})
+export type DecideAccessClientApprovalResponse = z.infer<
+    typeof decideAccessClientApprovalResponseSchema
+>
+
+/** The same list and decisions over Relay. */
+export const accessClientApprovalRelayRequestSchemas = [
+    z.object({ type: z.literal('listAccessClientApprovals') }),
+    z.object({
+        type: z.literal('decideAccessClientApproval'),
+        approvalId: z.string().min(1),
+        decision: accessClientApprovalDecisionSchema,
+    }),
+] as const
+
+export const accessClientApprovalRelayReplySchemas = [
+    accessClientApprovalsResponseSchema.extend({
+        type: z.literal('accessClientApprovals'),
+    }),
+    decideAccessClientApprovalResponseSchema.extend({
+        type: z.literal('accessClientApproval'),
+    }),
+] as const
