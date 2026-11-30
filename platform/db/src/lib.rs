@@ -33,6 +33,15 @@ pub fn test_pool() -> DbPool {
     Pool::builder(manager).max_size(2).build().unwrap()
 }
 
+/// A pool whose every connection attempt fails, for a database that is down.
+#[cfg(any(test, feature = "test-support"))]
+pub fn unreachable_pool() -> DbPool {
+    use deadpool_diesel::postgres::{Manager, Pool, Runtime};
+
+    let manager = Manager::new("postgres://nobody@127.0.0.1:1/none", Runtime::Tokio1);
+    Pool::builder(manager).max_size(1).build().unwrap()
+}
+
 /// Held by tests that own the Membership and Access Client tables while they
 /// run, because rules like the last-Owner check count every row in the Home.
 #[cfg(any(test, feature = "test-support"))]
