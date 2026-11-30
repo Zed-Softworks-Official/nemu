@@ -34,6 +34,9 @@ pub struct AppState {
     /// `None` without `NEMU_CONVEX_SITE_URL`.
     pub convex: Option<Arc<crate::registration::ControllerSessions>>,
     pub lan_ip: Option<String>,
+    /// Verifies Clerk session tokens as Account proof (NEM-161). `None`
+    /// without `NEMU_CLERK_ISSUER`; pairing then can't verify an Account.
+    pub account_verifier: Option<Arc<crate::account_proof::AccountVerifier>>,
     pub updater: Arc<dyn UpdaterControl>,
     /// Live capability watches over Relay (NEM-132). Memory only.
     pub capability_watches: Arc<crate::relay::watches::CapabilityWatches>,

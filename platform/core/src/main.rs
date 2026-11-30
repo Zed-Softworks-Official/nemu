@@ -9,6 +9,7 @@ use tracing_subscriber::EnvFilter;
 
 const MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations");
 
+mod account_proof;
 mod api;
 mod audit;
 pub mod capabilities;
@@ -125,6 +126,20 @@ async fn main() {
         }
     };
 
+    let account_verifier = match &config.clerk_issuer {
+        Some(issuer) => match account_proof::AccountProofConfig::clerk(issuer) {
+            Ok(proof) => Some(Arc::new(account_proof::AccountVerifier::new(proof))),
+            Err(error) => {
+                warn!(%error, "NEMU_CLERK_ISSUER is unusable; pairing can't verify Accounts");
+                None
+            }
+        },
+        None => {
+            warn!("NEMU_CLERK_ISSUER unset; pairing can't verify Accounts");
+            None
+        }
+    };
+
     // First-run bootstrap: mint a pairing code and print it when nobody is paired yet.
     match pairing::access_clients::count_access_clients(&pool).await {
         Ok(0) => match mint_pairing_code(&pool).await {
@@ -186,6 +201,7 @@ async fn main() {
         capability_watches: Arc::default(),
         pairing_runs: Arc::default(),
         local_sessions: Arc::default(),
+        account_verifier,
         updater: Arc::new(SocketUpdater::new(config.updater_socket.clone())),
     };
 

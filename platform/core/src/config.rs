@@ -57,6 +57,9 @@ pub struct Config {
     pub mqtt_client_id: String,
     pub bridges: Vec<BridgeConfig>,
     pub convex_site_url: Option<String>,
+    /// Clerk's issuer (Frontend API URL) for verifying Account proofs during
+    /// pairing (NEM-161). The same value as Convex's `CLERK_JWT_ISSUER_DOMAIN`.
+    pub clerk_issuer: Option<String>,
     pub controller_name: String,
     pub tls_enabled: bool,
     pub tls_cert_path: Option<String>,
@@ -98,6 +101,10 @@ impl Config {
             bridges: bridges_from_env(),
             convex_site_url: env::var("NEMU_CONVEX_SITE_URL")
                 .ok()
+                .filter(|s| !s.is_empty()),
+            clerk_issuer: env::var("NEMU_CLERK_ISSUER")
+                .ok()
+                .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty()),
             controller_name: env::var("NEMU_CONTROLLER_NAME")
                 .unwrap_or_else(|_| "Home".to_string()),

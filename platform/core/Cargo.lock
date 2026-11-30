@@ -1619,6 +1619,7 @@ dependencies = [
  "rand 0.10.2",
  "rcgen",
  "reqwest",
+ "ring",
  "rumqttc",
  "rustls",
  "rustls-pemfile",
