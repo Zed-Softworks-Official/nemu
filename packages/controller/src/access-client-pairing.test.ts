@@ -114,7 +114,7 @@ describe('Access Client pairing for the selected Home', () => {
             state.phase === 'failed' ? state.message : '',
             /isn’t your Home’s Controller/
         )
-        assert.deepEqual(home.sessionTokens, [])
+        assert.deepEqual(home.pairingTokens, [])
         assert.equal(
             home.requests.some((r) => r.path.endsWith('/pair')),
             false
@@ -336,7 +336,7 @@ describe('Access Client pairing for the selected Home', () => {
         })
 
         const run = pairing.start()
-        while (home.sessionTokens.length === 0) {
+        while (home.pairingTokens.length === 0) {
             await new Promise((resolve) => setTimeout(resolve, 1))
         }
         pairing.cancel()

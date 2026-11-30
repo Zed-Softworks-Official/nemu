@@ -827,7 +827,7 @@ fn local_pairing_starts_and_requests_seal_open_and_reject() {
 
     for q in array(&v["requests"]) {
         let request = PairRequest {
-            session_token: s(&q["sessionToken"]).to_string(),
+            pairing_token: s(&q["pairingToken"]).to_string(),
             signing_key: keys.access_client.signing_public,
             encryption_key: keys.access_client.encryption_public,
             label: s(&q["label"]).to_string(),

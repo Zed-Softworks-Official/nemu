@@ -696,7 +696,7 @@ describe('local pairing (ADR-0039)', () => {
 
     for (const q of v.requests) {
         const request = {
-            sessionToken: q.sessionToken,
+            pairingToken: q.pairingToken,
             signingKey: h(accessClient.signingPublic),
             encryptionKey: h(accessClient.encryptionPublic),
             label: q.label,

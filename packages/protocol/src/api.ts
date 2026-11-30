@@ -233,8 +233,8 @@ export const pairingExchangeRequestSchema = z.object({
     ya: z.string(),
     adA: z.string(),
     clientLabel: z.string(),
-    /** The Clerk session token. The Controller takes the Account from it. */
-    sessionToken: z.string().min(1),
+    /** The `nemu-pairing` token. The Controller takes the Account from it. */
+    pairingToken: z.string().min(1),
 })
 export type PairingExchangeRequest = z.infer<
     typeof pairingExchangeRequestSchema

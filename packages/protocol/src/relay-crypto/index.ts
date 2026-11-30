@@ -108,7 +108,7 @@ export {
     LocalPairingError,
     type LocalPairingErrorCode as LocalPairingRejection,
     MAX_PAIRING_LABEL_BYTES,
-    MAX_SESSION_TOKEN_BYTES,
+    MAX_PAIRING_TOKEN_BYTES,
     openPairRequest,
     PAIR_PROOF_LABEL,
     PAIR_REQUEST_INFO,
