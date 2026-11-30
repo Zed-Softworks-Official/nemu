@@ -1,6 +1,5 @@
 pub mod access_clients;
 pub mod claim;
-pub mod codes;
 pub mod exchange;
 pub mod invitations;
 pub mod local_sessions;

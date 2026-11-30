@@ -104,7 +104,7 @@ fn account_proof_unavailable() -> ApiError {
     )
 }
 
-async fn verify_account(state: &AppState, token: &str) -> ApiResult<AccountIdentity> {
+pub(crate) async fn verify_account(state: &AppState, token: &str) -> ApiResult<AccountIdentity> {
     let verifier = state
         .account_verifier
         .as_ref()

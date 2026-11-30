@@ -6,8 +6,8 @@ import {
     type ControllerConnectors,
     ControllerProvider,
     createAccessClientPairing,
-    discoverController,
     identifyController,
+    type LocalPairingProgress,
     lanDiscoveryCandidates,
     lanUrlsFromHostnames,
     type PairAgainReason,
@@ -45,15 +45,16 @@ export type HomeSessionServices = {
     /** Override Controller network access (tests only). */
     connectors?: Partial<ControllerConnectors>
     /**
-     * CPace pairing on the home network (`pairWithController` with
-     * `keyStore: staging`). It also accepts an Invitation, or makes the
-     * first Owner of a new Controller.
+     * Local pairing on the home network (`pairLocally` with `keyStore:
+     * staging` and `progress`). The Controller decides whether this pairs a
+     * Member's new phone (after an approval), accepts an Invitation or makes
+     * the first Owner of a new Controller.
      */
     pairOnLan: (
         home: MobileHome,
         baseUrl: string,
-        code: string,
-        staging: AccessClientKeyStore
+        staging: AccessClientKeyStore,
+        progress: LocalPairingProgress
     ) => Promise<void>
 }
 
@@ -219,16 +220,12 @@ export function HomeSessionProvider({
                 home,
                 lanCandidates: lanCandidatesForHome(home),
                 keyStore: accessClientKeyStore,
-                discover: (candidates) =>
-                    connectors?.discover
-                        ? connectors.discover(candidates, null)
-                        : discoverController(candidates, null),
                 identify: (baseUrl) =>
                     connectors?.identify
                         ? connectors.identify(baseUrl)
                         : identifyController(baseUrl),
-                pairOnLan: (baseUrl, code, staging) =>
-                    services.pairOnLan(home, baseUrl, code, staging),
+                pairOnLan: (baseUrl, staging, progress) =>
+                    services.pairOnLan(home, baseUrl, staging, progress),
             }),
         [accessClientKeyStore, connectors, services]
     )

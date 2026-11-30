@@ -202,38 +202,6 @@ pub async fn remove_member(
     }
 }
 
-/// The Membership a pairing binds to: the first Owner when the Home has no
-/// Members yet, else the caller's existing Membership or the Invitation it
-/// accepts (ADR-0020).
-pub async fn resolve_pairing_member(
-    state: &AppState,
-    user_id: &str,
-    email: &str,
-    display_name: Option<&str>,
-) -> ApiResult<Member> {
-    let member_count = count_members(&state.db).await.map_err(ApiError::internal)?;
-    if member_count > 0 {
-        return resolve_or_activate_member(state, user_id, email, display_name).await;
-    }
-    let email = normalize_email(email)
-        .map_err(|message| ApiError::bad_request("invalid_email", message))?;
-    let user_id = user_id.trim();
-    if user_id.is_empty() {
-        return Err(ApiError::bad_request("invalid_user", "userId is required"));
-    }
-    insert_member(
-        &state.db,
-        Some(user_id),
-        &email,
-        display_name.map(str::trim).filter(|name| !name.is_empty()),
-        "owner",
-        "active",
-        Some(bootstrap_audit(user_id, &email)),
-    )
-    .await
-    .map_err(ApiError::internal)
-}
-
 /// Where a pairing without a Pairing code gets its authority (ADR-0039).
 #[derive(Debug)]
 pub enum PairingAuthority {
@@ -369,15 +337,6 @@ pub async fn require_owner(state: &AppState, auth: &AuthenticatedClient) -> ApiR
     Ok(member)
 }
 
-fn bootstrap_audit(user_id: &str, email: &str) -> AuditWrite {
-    AuditWrite {
-        kind: AuditKind::MembershipChange,
-        actor_user_id: Some(user_id.to_string()),
-        summary: format!("bootstrapped owner {email}"),
-        detail: serde_json::json!({ "action": "bootstrap", "email": email, "role": "owner" }),
-    }
-}
-
 async fn member_for_client(
     state: &AppState,
     auth: &AuthenticatedClient,
@@ -388,63 +347,4 @@ async fn member_for_client(
             .map_err(ApiError::internal);
     }
     Ok(None)
-}
-
-async fn resolve_or_activate_member(
-    state: &AppState,
-    user_id: &str,
-    email: &str,
-    display_name: Option<&str>,
-) -> ApiResult<Member> {
-    let email = normalize_email(email)
-        .map_err(|message| ApiError::bad_request("invalid_email", message))?;
-    let user_id = user_id.trim();
-
-    if let Some(member) = find_member_by_user_id(&state.db, user_id)
-        .await
-        .map_err(ApiError::internal)?
-    {
-        return Ok(member);
-    }
-
-    let Some(member) = find_member_by_email(&state.db, &email)
-        .await
-        .map_err(ApiError::internal)?
-    else {
-        return Err(ApiError::forbidden(
-            "not_a_member",
-            "This Google account is not a member of this home",
-        ));
-    };
-
-    if member.status == "pending" || member.user_id.is_none() {
-        let activated = activate_member(
-            &state.db,
-            member.id,
-            user_id,
-            display_name.map(str::trim).filter(|name| !name.is_empty()),
-            Some(AuditWrite {
-                kind: AuditKind::MembershipChange,
-                actor_user_id: Some(user_id.to_string()),
-                summary: format!("activated member {}", member.email),
-                detail: serde_json::json!({
-                    "action": "activate",
-                    "memberId": member.id,
-                    "email": member.email,
-                }),
-            }),
-        )
-        .await
-        .map_err(ApiError::internal)?;
-        return Ok(activated);
-    }
-
-    if member.user_id.as_deref() != Some(user_id) {
-        return Err(ApiError::forbidden(
-            "not_a_member",
-            "This Google account is not a member of this home",
-        ));
-    }
-
-    Ok(member)
 }

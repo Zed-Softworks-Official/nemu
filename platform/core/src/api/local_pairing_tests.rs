@@ -91,6 +91,13 @@ pub(super) fn token(user_id: &str, email: &str) -> String {
     sign_token(KEY_A, &claims(user_id, email))
 }
 
+/// A correctly signed Clerk session token for the Account that has expired.
+pub(super) fn expired_token(user_id: &str, email: &str) -> String {
+    let mut claims = claims(user_id, email);
+    claims["exp"] = json!(now() - 120);
+    sign_token(KEY_A, &claims)
+}
+
 /// The Controller's signed start, checked as the Access Client checks it.
 struct Started {
     run_id: String,
@@ -243,16 +250,9 @@ async fn home_with_invitation() -> (Home, uuid::Uuid) {
     (home, invited)
 }
 
-/// A Local session for the Owner, paired with a Pairing code.
+/// A Local session for the Owner.
 async fn owner_session(home: &Home, seed: u8) -> String {
-    let code = home.pairing_code().await;
-    let owner = pair(
-        home,
-        &code,
-        seed,
-        identity_body("owner-1", "owner@example.com"),
-    )
-    .await;
+    let owner = pair(home, seed, identity_body("owner-1", "owner@example.com")).await;
     open_session(home, &owner).await.unwrap()
 }
 
@@ -531,7 +531,7 @@ async fn forged_proofs_reused_nonces_and_replays_are_refused() {
             "POST",
             "/api/pairing/runs",
             None,
-            Some(json!({ "secret": "pairingCode" })),
+            Some(json!({ "secret": "recoveryKey" })),
         )
         .await;
     let cpace_run = cpace["runId"].as_str().unwrap();

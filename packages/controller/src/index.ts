@@ -58,6 +58,20 @@ export {
 } from './discovery.ts'
 export type { ControllerHttpOptions, LocalSessionAuth } from './http.ts'
 export { createControllerHttp, toApiError } from './http.ts'
+export type {
+    LocalPairingProgress,
+    LocalPairingStep,
+    PairLocallyInput,
+    PairLocallyResult,
+    RegisteredController,
+} from './local-pairing.ts'
+export {
+    CLOUD_UNREACHABLE_ERROR_CODE,
+    decodeRegisteredKey,
+    PAIRING_CANCELLED_ERROR_CODE,
+    pairLocally,
+    SIGNED_OUT_ERROR_CODE,
+} from './local-pairing.ts'
 export type { LocalSessionOptions } from './local-session.ts'
 export { LocalSession, NOT_PAIRED_ERROR_CODE } from './local-session.ts'
 export type {
