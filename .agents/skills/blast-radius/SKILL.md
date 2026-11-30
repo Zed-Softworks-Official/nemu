@@ -7,8 +7,7 @@ disable-model-invocation: true
 # Blast radius
 
 Repo-owned fork of pstack `blast-radius` at
-`cursor/plugins@7a583913eb1b8d1a0ee76753d1a2cf072e7b54f9`. It is not in
-`skills-lock.json`; re-sync by hand.
+`cursor/plugins@7a583913eb1b8d1a0ee76753d1a2cf072e7b54f9`.
 
 Find what a change breaks somewhere else, before it ships. Use for "blast radius of X", "what could this break", or reviewing a small diff you don't trust yet.
 
