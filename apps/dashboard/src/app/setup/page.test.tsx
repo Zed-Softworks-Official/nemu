@@ -10,6 +10,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import SetupPage from './page'
 
 const HOME = 'nemu_25d5ba67a8c15121c405e90e7fdffe80'
+const FOUND_ON_LAN = 'https://192.168.1.60:6368'
 
 const keys = vi.hoisted(() => ({ supported: true }))
 const router = vi.hoisted(() => ({
@@ -348,6 +349,37 @@ describe('SetupPage', () => {
             )
         ).toBeInTheDocument()
     })
+
+    it('shows a Controller found on the LAN as still connecting until it registers', async () => {
+        lan.identify.mockResolvedValueOnce({
+            registered: false,
+            name: 'New Controller',
+        })
+        lan.identify.mockResolvedValue({
+            registered: true,
+            controllerId: HOME,
+            name: 'New Controller',
+            claimable: true,
+        })
+        render(<SetupPage />)
+
+        fireEvent.click(
+            await screen.findByRole('button', { name: 'Find controller' })
+        )
+
+        expect(
+            await screen.findByText(/still connecting to Nemu cloud/)
+        ).toBeInTheDocument()
+        fireEvent.click(
+            await screen.findByRole(
+                'button',
+                { name: 'Claim controller' },
+                { timeout: 5_000 }
+            )
+        )
+        await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/'))
+        expect(lan.pair.mock.calls[0]?.[0]).toBe(FOUND_ON_LAN)
+    }, 10_000)
 
     it('names the host command when the Claim window has closed', async () => {
         window.history.replaceState(

@@ -48,7 +48,7 @@ type Claim =
     | { kind: 'connecting'; baseUrl: string; name: string }
     | { kind: 'ready'; baseUrl: string; identity: RegisteredIdentity }
 
-/** How soon to ask again while the claim link's Controller is connecting. */
+/** How soon to ask again while the Controller is still connecting. */
 const CONNECTING_POLL_MS = 3_000
 
 const CONVEX_PAIR_TIMEOUT_MS = 15_000
@@ -379,9 +379,12 @@ export default function SetupPage() {
             }
             const identity = await identifyController(probe.baseUrl)
             if (!identity.registered) {
-                throw new Error(
-                    `${identity.name} is still connecting to Nemu cloud. Try again in a moment.`
-                )
+                setClaim({
+                    kind: 'connecting',
+                    baseUrl: probe.baseUrl,
+                    name: identity.name,
+                })
+                return
             }
             startPairing({
                 controllerId: identity.controllerId,
