@@ -5,6 +5,7 @@ import { networkInterfaces } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { promisify } from 'node:util'
+import mqtt from 'mqtt'
 import {
     DEVICE_FIXTURES,
     type DeviceKind,
@@ -78,8 +79,9 @@ export async function startBroker(runDir: string): Promise<Broker> {
             stdio: ['ignore', 'pipe', 'pipe'],
         })
         logTo(child, join(runDir, 'mosquitto.log'))
-        await waitForPort(port)
-        return { url: `mqtt://127.0.0.1:${port}`, stop: () => stopChild(child) }
+        const url = `mqtt://127.0.0.1:${port}`
+        await waitForBroker(url)
+        return { url, stop: () => stopChild(child) }
     }
     const name = `nemu-matter-harness-${process.pid}-${port}`
     await exec('docker', [
@@ -95,31 +97,45 @@ export async function startBroker(runDir: string): Promise<Broker> {
         '-c',
         '/mosquitto-no-auth.conf',
     ])
-    await waitForPort(port)
+    const url = `mqtt://127.0.0.1:${port}`
+    await waitForBroker(url)
     return {
-        url: `mqtt://127.0.0.1:${port}`,
+        url,
         stop: async () => {
             await exec('docker', ['rm', '--force', name]).catch(() => {})
         },
     }
 }
 
-async function waitForPort(port: number, timeoutMs = 20_000): Promise<void> {
-    const { connect } = await import('node:net')
+/**
+ * Resolves once the broker answers an MQTT CONNECT. An accepted TCP connection
+ * is not enough: Docker's userland proxy accepts on the published port before
+ * Mosquitto listens in the container, then resets the connection.
+ */
+export async function waitForBroker(
+    url: string,
+    timeoutMs = 20_000
+): Promise<void> {
     const deadline = Date.now() + timeoutMs
     while (Date.now() < deadline) {
-        const open = await new Promise<boolean>((resolve) => {
-            const socket = connect(port, '127.0.0.1')
-            socket.once('connect', () => {
-                socket.destroy()
-                resolve(true)
-            })
-            socket.once('error', () => resolve(false))
-        })
-        if (open) return
-        await new Promise((resolve) => setTimeout(resolve, 200))
+        try {
+            // allowRetries false: a close before CONNACK rejects instead of hanging.
+            const client = await mqtt.connectAsync(
+                url,
+                {
+                    clientId: `nemu-matter-harness-probe-${process.pid}`,
+                    connectTimeout: 1_000,
+                    reconnectPeriod: 0,
+                },
+                false
+            )
+            await client.endAsync(true)
+            return
+        } catch {
+            await new Promise((resolve) => setTimeout(resolve, 200))
+        }
     }
-    throw new Error(`nothing listening on 127.0.0.1:${port}`)
+    throw new Error(`no MQTT broker answering at ${url}`)
 }
 
 export interface AdapterOptions {
