@@ -12,7 +12,7 @@ use crate::db::models::Member;
 use crate::pairing::access_clients::list_access_clients;
 use crate::pairing::claim::{self, ClaimError, ClaimOutcome};
 use crate::pairing::members::{
-    activate_member, count_members, delete_member, find_member_by_email, find_member_by_user_id,
+    activate_pending_member_on, delete_member, find_member_by_email, find_member_by_user_id,
     get_member, insert_member, list_members, normalize_email,
 };
 use crate::state::AppState;
@@ -233,39 +233,71 @@ fn not_a_member() -> ApiError {
     )
 }
 
+/// Why a pairing transaction ended without binding anything. Either one
+/// rolls back everything the transaction wrote.
+#[derive(Debug)]
+pub enum PairingError {
+    Refused(ApiError),
+    Database(diesel::result::Error),
+}
+
+impl From<diesel::result::Error> for PairingError {
+    fn from(error: diesel::result::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+impl From<ApiError> for PairingError {
+    fn from(error: ApiError) -> Self {
+        Self::Refused(error)
+    }
+}
+
+impl From<PairingError> for ApiError {
+    fn from(error: PairingError) -> Self {
+        match error {
+            PairingError::Refused(error) => error,
+            PairingError::Database(error) => ApiError::internal(error.to_string()),
+        }
+    }
+}
+
 /// Resolves a verified Account's authority to pair a new Access Client, in
-/// the spec's order (NEM-159 "Authority resolution"). The Account comes only
-/// from a verified Clerk session token. The caller refuses tombstoned keys
-/// before calling this.
+/// the spec's order (NEM-159 "Authority resolution"), inside the caller's
+/// transaction. The caller binds the Access Client in that same
+/// transaction, so a claim or an accepted Invitation is undone when the
+/// bind fails. The Account comes only from a verified Clerk session token.
+/// The caller refuses tombstoned keys before calling this.
 ///
 /// 1. No Members yet: a First-Owner claim if the Claim window is open.
 /// 2. An active Membership: an Access Client approval request.
 /// 3. A pending Invitation for the verified email: accept it.
 /// 4. Otherwise `not_a_member`.
-pub async fn resolve_pairing_authority(
-    state: &AppState,
+pub fn resolve_pairing_authority_on(
+    conn: &mut diesel::PgConnection,
     account: &AccountIdentity,
-) -> ApiResult<PairingAuthority> {
-    let member_count = count_members(&state.db).await.map_err(ApiError::internal)?;
-    if member_count == 0 {
-        match claim::claim_first_owner(&state.db, account, chrono::Utc::now()).await {
-            Ok(ClaimOutcome::Claimed(owner)) => {
-                return Ok(PairingAuthority::FirstOwnerClaim(owner));
-            }
-            Ok(ClaimOutcome::WindowClosed) => return Err(claim_window_closed()),
-            // Another claim won the race; resolve as on a claimed Home.
-            Ok(ClaimOutcome::AlreadyClaimed) => {}
-            Err(ClaimError::InvalidEmail(message)) => {
-                return Err(ApiError::bad_request("invalid_email", message));
-            }
-            Err(ClaimError::Internal(error)) => return Err(ApiError::internal(error)),
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<PairingAuthority, PairingError> {
+    use crate::db::schema::members;
+    use diesel::prelude::*;
+
+    match claim::claim_first_owner_on(conn, account, now) {
+        Ok(ClaimOutcome::Claimed(owner)) => return Ok(PairingAuthority::FirstOwnerClaim(owner)),
+        Ok(ClaimOutcome::WindowClosed) => return Err(claim_window_closed().into()),
+        // The Home has Members (perhaps from a claim that just won the
+        // race); resolve as on a claimed Home.
+        Ok(ClaimOutcome::AlreadyClaimed) => {}
+        Err(ClaimError::InvalidEmail(message)) => {
+            return Err(ApiError::bad_request("invalid_email", message).into());
         }
+        Err(ClaimError::Database(error)) => return Err(error.into()),
     }
 
     let subject = account.subject.trim();
-    if let Some(member) = find_member_by_user_id(&state.db, subject)
-        .await
-        .map_err(ApiError::internal)?
+    if let Some(member) = members::table
+        .filter(members::user_id.eq(subject))
+        .first::<Member>(conn)
+        .optional()?
         && member.status == "active"
     {
         return Ok(PairingAuthority::ApprovalRequired(member));
@@ -273,21 +305,30 @@ pub async fn resolve_pairing_authority(
 
     let email = normalize_email(&account.email)
         .map_err(|message| ApiError::bad_request("invalid_email", message))?;
-    let Some(invitation) = find_member_by_email(&state.db, &email)
-        .await
-        .map_err(ApiError::internal)?
+    let Some(invitation) = members::table
+        .filter(members::email.eq(&email))
+        .first::<Member>(conn)
+        .optional()?
         .filter(|member| {
             member.status == "pending" && member.user_id.as_deref().is_none_or(|id| id == subject)
         })
     else {
-        return Err(not_a_member());
+        return Err(not_a_member().into());
     };
-    let accepted = activate_member(
-        &state.db,
+    // Only a still-pending Invitation activates: an Owner may have revoked
+    // it since the read above.
+    let Some(accepted) = activate_pending_member_on(
+        conn,
         invitation.id,
         subject,
         account.display_name.as_deref(),
-        Some(AuditWrite {
+    )?
+    else {
+        return Err(not_a_member().into());
+    };
+    audit::insert_on(
+        conn,
+        &AuditWrite {
             kind: AuditKind::MembershipChange,
             actor_user_id: Some(subject.to_string()),
             summary: format!("accepted invitation for {} by pairing", invitation.email),
@@ -298,10 +339,8 @@ pub async fn resolve_pairing_authority(
                 "email": invitation.email,
                 "role": invitation.role,
             }),
-        }),
-    )
-    .await
-    .map_err(ApiError::internal)?;
+        },
+    )?;
     Ok(PairingAuthority::InvitationAccepted(accepted))
 }
 

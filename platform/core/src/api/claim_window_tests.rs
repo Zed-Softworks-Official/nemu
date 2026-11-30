@@ -218,3 +218,70 @@ async fn a_reset_that_removes_every_member_reopens_the_window_on_boot() {
     );
     assert_eq!(identify(&home).await["claimable"], true);
 }
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_refused_bind_leaves_the_home_unclaimed_with_its_window_open() {
+    use diesel::prelude::*;
+
+    use crate::account_proof::AccountIdentity;
+    use crate::pairing::exchange::AccessClientBinding;
+    use crate::pairing::signed::authorize_and_bind;
+
+    let _home = crate::db::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    open_from_host(&home, Utc::now()).await;
+
+    // A revocation of these keys commits after `pair` checked them, so the
+    // bind inside the claim's transaction finds their tombstone.
+    let (_, keys) = super::local_access_tests::new_keys(95);
+    let conn = home.state.db.get().await.unwrap();
+    conn.interact(move |conn| {
+        diesel::insert_into(crate::db::schema::access_client_tombstones::table)
+            .values((
+                crate::db::schema::access_client_tombstones::access_client_id
+                    .eq(uuid::Uuid::new_v4()),
+                crate::db::schema::access_client_tombstones::signing_key
+                    .eq(keys.signing_key.to_vec()),
+                crate::db::schema::access_client_tombstones::encryption_key
+                    .eq(keys.encryption_key.to_vec()),
+            ))
+            .execute(conn)
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    let refused_claim = authorize_and_bind(
+        &home.state,
+        AccountIdentity {
+            subject: "owner-1".into(),
+            email: "owner@example.com".into(),
+            display_name: None,
+        },
+        AccessClientBinding {
+            label: "new phone".into(),
+            signing_key: keys.signing_key,
+            encryption_key: keys.encryption_key,
+        },
+    )
+    .await
+    .err()
+    .expect("tombstoned keys are refused");
+    assert_eq!(refused_claim.code, "tombstoned_access_client");
+
+    // Nothing of the claim committed: no Owner, and the window is open.
+    assert!(status_line(&home).await.starts_with("open until "));
+    assert_eq!(identify(&home).await["claimable"], true);
+    assert_eq!(
+        crate::pairing::members::count_members(&home.state.db)
+            .await
+            .unwrap(),
+        0
+    );
+
+    // The same Account claims the Home with fresh keys.
+    try_pair_signed(&home, 96, &token("owner-1", "owner@example.com"))
+        .await
+        .expect("the claim pairs");
+    assert_eq!(status_line(&home).await, "claimed by owner@example.com");
+}

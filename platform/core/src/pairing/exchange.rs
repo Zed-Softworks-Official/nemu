@@ -21,15 +21,17 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
+use diesel::prelude::*;
 use rand::Rng;
 use uuid::Uuid;
 
 use crate::account_proof::AccountIdentity;
 use crate::api::error::{ApiError, ApiResult};
-use crate::audit::{AuditKind, AuditWrite};
+use crate::api::members::PairingError;
+use crate::audit::{self, AuditKind, AuditWrite};
 use crate::db::models::Member;
 use crate::pairing::access_clients::{
-    AccessClientInput, AccessClientInsertError, insert_access_client,
+    AccessClientInput, AccessClientInsertError, insert_access_client_on, insert_error,
 };
 use crate::pairing::signed::verify_account;
 use crate::pairing::tombstones::keys_tombstoned;
@@ -401,8 +403,98 @@ pub async fn confirm(
     .await
 }
 
-/// Binds new Access Client keys to `member`, audits the pairing under
-/// `method`, and issues the Access grant. Every pairing path ends here.
+/// The keys an Access Client pairs with, and its label.
+#[derive(Debug, Clone)]
+pub(crate) struct AccessClientBinding {
+    pub label: String,
+    pub signing_key: [u8; 32],
+    pub encryption_key: [u8; 32],
+}
+
+fn keys_in_use() -> ApiError {
+    ApiError::conflict(
+        "access_client_keys_in_use",
+        "These keys already belong to an Access Client. Create new keys and pair again.",
+    )
+}
+
+fn bind_refused(error: AccessClientInsertError) -> ApiError {
+    match error {
+        AccessClientInsertError::KeysInUse => keys_in_use(),
+        AccessClientInsertError::Tombstoned => tombstoned_keys(),
+        AccessClientInsertError::Internal(message) => ApiError::internal(message),
+    }
+}
+
+/// Binds new Access Client keys to `member` and audits the pairing under
+/// `method`, inside the caller's transaction. Returns the new Access
+/// Client's ID; the caller issues the grant ([`grant_for`]) once the
+/// transaction commits. A refusal is an error, so the caller's transaction
+/// rolls back whatever it wrote before the bind.
+pub(crate) fn bind_access_client_on(
+    conn: &mut PgConnection,
+    member: &Member,
+    binding: &AccessClientBinding,
+    method: &serde_json::Value,
+) -> Result<Uuid, ApiError> {
+    let access_client_id = Uuid::new_v4();
+    insert_access_client_on(
+        conn,
+        &AccessClientInput {
+            id: access_client_id,
+            member_id: member.id,
+            label: binding.label.clone(),
+            signing_key: binding.signing_key,
+            encryption_key: binding.encryption_key,
+        },
+    )
+    .map_err(|error| bind_refused(insert_error(error)))?;
+    audit::insert_on(
+        conn,
+        &AuditWrite {
+            kind: AuditKind::AccessClientPaired,
+            actor_user_id: member.user_id.clone(),
+            summary: format!("paired access client {}", binding.label),
+            detail: serde_json::json!({
+                "action": "pair",
+                "label": binding.label,
+                "accessClientId": access_client_id,
+                "method": method,
+            }),
+        },
+    )
+    .map_err(|error| ApiError::internal(error.to_string()))?;
+    Ok(access_client_id)
+}
+
+/// The Access grant for an Access Client bound to `membership_id`.
+pub(crate) fn grant_for(
+    state: &AppState,
+    access_client_id: Uuid,
+    membership_id: Uuid,
+    binding: &AccessClientBinding,
+) -> PairedAccessClient {
+    let grant = issue_grant(
+        &AccessGrant {
+            controller_id: state.identity.controller_id.clone(),
+            access_client_id: access_client_id.to_string(),
+            membership_id: membership_id.to_string(),
+            signing_key: binding.signing_key,
+            encryption_key: binding.encryption_key,
+            issued_at: chrono::Utc::now().timestamp().max(0) as u64,
+        },
+        &state.identity.keypair.signing_key,
+    );
+    PairedAccessClient {
+        controller_id: state.identity.controller_id.clone(),
+        access_client_id,
+        membership_id,
+        grant,
+    }
+}
+
+/// Binds new Access Client keys to an existing `member` in a transaction of
+/// its own, audits the pairing under `method`, and issues the Access grant.
 pub(crate) async fn bind_access_client(
     state: &AppState,
     member: &Member,
@@ -411,57 +503,29 @@ pub(crate) async fn bind_access_client(
     encryption_key: [u8; 32],
     method: serde_json::Value,
 ) -> ApiResult<PairedAccessClient> {
-    let access_client_id = Uuid::new_v4();
-    let label = label.to_string();
-    insert_access_client(
-        &state.db,
-        AccessClientInput {
-            id: access_client_id,
-            member_id: member.id,
-            label: label.clone(),
-            signing_key,
-            encryption_key,
-        },
-        Some(AuditWrite {
-            kind: AuditKind::AccessClientPaired,
-            actor_user_id: member.user_id.clone(),
-            summary: format!("paired access client {label}"),
-            detail: serde_json::json!({
-                "action": "pair",
-                "label": label,
-                "accessClientId": access_client_id,
-                "method": method,
-            }),
-        }),
-    )
-    .await
-    .map_err(|error| match error {
-        AccessClientInsertError::KeysInUse => ApiError::conflict(
-            "access_client_keys_in_use",
-            "These keys already belong to an Access Client. Create new keys and pair again.",
-        ),
-        AccessClientInsertError::Tombstoned => tombstoned_keys(),
-        AccessClientInsertError::Internal(message) => ApiError::internal(message),
-    })?;
-
-    let grant = issue_grant(
-        &AccessGrant {
-            controller_id: state.identity.controller_id.clone(),
-            access_client_id: access_client_id.to_string(),
-            membership_id: member.id.to_string(),
-            signing_key,
-            encryption_key,
-            issued_at: chrono::Utc::now().timestamp().max(0) as u64,
-        },
-        &state.identity.keypair.signing_key,
-    );
-
-    Ok(PairedAccessClient {
-        controller_id: state.identity.controller_id.clone(),
-        access_client_id,
-        membership_id: member.id,
-        grant,
-    })
+    let binding = AccessClientBinding {
+        label: label.to_string(),
+        signing_key,
+        encryption_key,
+    };
+    let conn = state
+        .db
+        .get()
+        .await
+        .map_err(|error| ApiError::internal(format!("db pool error: {error}")))?;
+    let bound = {
+        let member = member.clone();
+        let binding = binding.clone();
+        conn.interact(move |conn| {
+            conn.transaction(|conn| -> Result<Uuid, PairingError> {
+                Ok(bind_access_client_on(conn, &member, &binding, &method)?)
+            })
+        })
+        .await
+        .map_err(|error| ApiError::internal(format!("db interact error: {error}")))?
+        .map_err(ApiError::from)?
+    };
+    Ok(grant_for(state, bound, member.id, &binding))
 }
 
 /// Recovery authorizes a new Access Client for an Owner who lost every other
