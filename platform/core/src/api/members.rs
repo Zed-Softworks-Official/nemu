@@ -239,6 +239,9 @@ pub enum PairingAuthority {
     /// A pending Invitation for the Account's verified email, now active for
     /// that Account. The Invitation is the Owner's approval.
     InvitationAccepted(Member),
+    /// The Account's active Membership: its new Access Client waits for an
+    /// Access Client approval.
+    ApprovalRequired(Member),
 }
 
 fn not_a_member() -> ApiError {
@@ -278,10 +281,7 @@ pub async fn resolve_pairing_authority(
         .map_err(ApiError::internal)?
         && member.status == "active"
     {
-        // SEAM(NEM-166): an existing Member's new Access Client becomes an
-        // approval request. Until approvals exist, it is refused like any
-        // other Account without authority; it still pairs with a Pairing code.
-        return Err(not_a_member());
+        return Ok(PairingAuthority::ApprovalRequired(member));
     }
 
     let email = normalize_email(&account.email)

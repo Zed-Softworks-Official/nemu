@@ -1,4 +1,5 @@
 pub mod access;
+pub mod approvals;
 pub mod audit;
 pub mod auth;
 pub mod devices;
@@ -20,6 +21,8 @@ pub mod updates;
 pub mod ws;
 pub mod zigbee;
 
+#[cfg(test)]
+mod approval_tests;
 #[cfg(test)]
 mod invitation_tests;
 #[cfg(test)]

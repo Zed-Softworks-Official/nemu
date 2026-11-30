@@ -89,6 +89,7 @@ pub(crate) fn app_state(pool: DbPool) -> AppState {
         capability_watches: Arc::default(),
         pairing_runs: Arc::default(),
         local_sessions: Arc::default(),
+        approvals: Arc::default(),
         account_verifier: Some(Arc::new(super::local_pairing_tests::test_account_verifier())),
     }
 }

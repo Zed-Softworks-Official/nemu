@@ -8,6 +8,9 @@ use serde_json::{Value as JsonValue, json};
 use uuid::Uuid;
 
 use crate::api::access::{leave_home, revoke_current};
+use crate::api::approvals::{
+    DecisionBody, decide_access_client_approval, list_access_client_approvals,
+};
 use crate::api::auth::AuthenticatedClient;
 use crate::api::error::ApiError;
 use crate::api::members::{invite_member, list_household_members, remove_member};
@@ -47,6 +50,16 @@ pub(crate) enum RelayAction {
     RevokeAccessClient {
         #[serde(rename = "accessClientId")]
         access_client_id: String,
+    },
+    /// Access Client approval (ADR-0039): approvers list and decide over
+    /// Relay. Pairing itself is LAN-only.
+    #[serde(rename = "listAccessClientApprovals")]
+    ListAccessClientApprovals,
+    #[serde(rename = "decideAccessClientApproval")]
+    DecideAccessClientApproval {
+        #[serde(rename = "approvalId")]
+        approval_id: String,
+        decision: DecisionBody,
     },
     #[serde(rename = "revokeCurrent")]
     RevokeCurrent,
@@ -163,6 +176,7 @@ impl RelayAction {
                 | RelayAction::GetRooms
                 | RelayAction::ListMembers
                 | RelayAction::ListAccessClients
+                | RelayAction::ListAccessClientApprovals
                 | RelayAction::GetCapabilitySnapshot
                 | RelayAction::WatchCapabilityChanges { .. }
                 | RelayAction::HistoryQuery { .. }
@@ -305,6 +319,17 @@ pub(crate) async fn dispatch(
         RelayAction::RevokeAccessClient { access_client_id } => {
             done_outcome(revoke_household_access_client(state, auth, &access_client_id).await)
         }
+        RelayAction::ListAccessClientApprovals => typed_outcome(
+            list_access_client_approvals(state, auth).await,
+            |approvals| json!({ "type": "accessClientApprovals", "approvals": approvals }),
+        ),
+        RelayAction::DecideAccessClientApproval {
+            approval_id,
+            decision,
+        } => typed_outcome(
+            decide_access_client_approval(state, auth, &approval_id, decision.into()).await,
+            |approval| json!({ "type": "accessClientApproval", "approval": approval }),
+        ),
         RelayAction::RevokeCurrent => done_outcome(revoke_current(state, auth).await),
         RelayAction::LeaveHome => done_outcome(leave_home(state, auth).await),
         RelayAction::GetCapabilitySnapshot => {

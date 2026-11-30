@@ -125,6 +125,12 @@ pub enum PairResponse {
         membership_id: String,
         grant: String,
     },
+    /// An existing Member's new Access Client waits on `approval_id`.
+    #[serde(rename_all = "camelCase")]
+    AwaitingApproval {
+        approval_id: String,
+        expires_at: String,
+    },
 }
 
 /// `POST /api/pairing/runs`: a signed start, or a CPace run when the body
@@ -161,6 +167,10 @@ pub async fn pair(
             access_client_id: paired.access_client_id.to_string(),
             membership_id: paired.membership_id.to_string(),
             grant: paired.grant,
+        })),
+        PairOutcome::AwaitingApproval(created) => Ok(Json(PairResponse::AwaitingApproval {
+            approval_id: created.approval_id,
+            expires_at: created.expires_at.to_rfc3339(),
         })),
     }
 }

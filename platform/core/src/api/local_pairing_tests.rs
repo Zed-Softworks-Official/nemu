@@ -87,17 +87,17 @@ fn claims(user_id: &str, email: &str) -> Value {
 }
 
 /// A valid Clerk session token for the Account.
-fn token(user_id: &str, email: &str) -> String {
+pub(super) fn token(user_id: &str, email: &str) -> String {
     sign_token(KEY_A, &claims(user_id, email))
 }
 
 /// The Controller's signed start, checked as the Access Client checks it.
-struct Started {
-    run_id: String,
-    controller_id: String,
-    nonce: [u8; NONCE_LEN],
-    signing_key: [u8; 32],
-    encryption_key: [u8; 32],
+pub(super) struct Started {
+    pub(super) run_id: String,
+    pub(super) controller_id: String,
+    pub(super) nonce: [u8; NONCE_LEN],
+    pub(super) signing_key: [u8; 32],
+    pub(super) encryption_key: [u8; 32],
 }
 
 impl Started {
@@ -112,7 +112,7 @@ impl Started {
     }
 }
 
-async fn start(home: &Home) -> Started {
+pub(super) async fn start(home: &Home) -> Started {
     let (status, body) = home.call("POST", "/api/pairing/runs", None, None).await;
     assert_eq!(status, StatusCode::CREATED);
     let field = |name: &str| body[name].as_str().unwrap().to_string();
@@ -167,7 +167,7 @@ fn request(keys: &PartyKeys, token: &str) -> PairRequest {
     }
 }
 
-fn seal(
+pub(super) fn seal(
     started: &Started,
     signing: &SigningKey,
     keys: &PartyKeys,
@@ -177,7 +177,7 @@ fn seal(
 }
 
 /// Posts a sealed request; on refusal, the status and error code.
-async fn send(
+pub(super) async fn send(
     home: &Home,
     run_id: &str,
     sealed: &SealedPairRequest,
@@ -227,7 +227,7 @@ async fn try_pair_signed(
     })
 }
 
-fn refused(status: StatusCode, code: &str) -> Option<(StatusCode, String)> {
+pub(super) fn refused(status: StatusCode, code: &str) -> Option<(StatusCode, String)> {
     Some((status, code.to_string()))
 }
 
@@ -256,7 +256,7 @@ async fn owner_session(home: &Home, seed: u8) -> String {
     open_session(home, &owner).await.unwrap()
 }
 
-async fn audit_records(home: &Home, session: &str) -> Vec<Value> {
+pub(super) async fn audit_records(home: &Home, session: &str) -> Vec<Value> {
     let (status, body) = home.call("GET", "/api/audit", Some(session), None).await;
     assert_eq!(status, StatusCode::OK);
     body["records"].as_array().unwrap().clone()
@@ -565,16 +565,26 @@ async fn claims_and_existing_members_wait_for_their_own_authority() {
         refused(StatusCode::FORBIDDEN, "claim_window_closed")
     );
 
-    // SEAM(NEM-166): an existing Member's new Access Client needs approval,
-    // which doesn't exist yet, so it is refused.
+    // An existing Member's new Access Client waits for an Access Client
+    // approval (`approval_tests`) and gets no grant yet.
     home.member(Some("owner-1"), "owner@example.com", "owner", "active")
         .await;
-    assert_eq!(
-        try_pair_signed(&home, 78, &token("owner-1", "owner@example.com"))
-            .await
-            .err(),
-        refused(StatusCode::FORBIDDEN, "not_a_member")
-    );
+    let (signing, keys) = new_keys(78);
+    let started = start(&home).await;
+    let waiting = send(
+        &home,
+        &started.run_id,
+        &seal(
+            &started,
+            &signing,
+            &keys,
+            &token("owner-1", "owner@example.com"),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(waiting["outcome"], "awaitingApproval");
+    assert!(waiting.get("grant").is_none());
 }
 
 #[tokio::test]

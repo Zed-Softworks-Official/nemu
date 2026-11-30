@@ -201,12 +201,14 @@ async fn main() {
         capability_watches: Arc::default(),
         pairing_runs: Arc::default(),
         local_sessions: Arc::default(),
+        approvals: Arc::default(),
         account_verifier,
         updater: Arc::new(SocketUpdater::new(config.updater_socket.clone())),
     };
 
     spawn_mqtt_loop(state.clone(), eventloop);
     spawn_relay_loop(state.clone());
+    pairing::approvals::spawn_expiry_loop(state.clone());
 
     let initial_tls = if config.tls_enabled {
         match tls::load_server_config(

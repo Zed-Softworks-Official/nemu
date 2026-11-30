@@ -44,6 +44,9 @@ pub struct AppState {
     pub pairing_runs: Arc<crate::pairing::exchange::PairingRuns>,
     /// Local sessions and their challenges. Memory only.
     pub local_sessions: Arc<crate::pairing::local_sessions::LocalSessions>,
+    /// Live Access Client approval events and their clock (NEM-166). The
+    /// requests themselves are in PostgreSQL.
+    pub approvals: Arc<crate::pairing::approvals::ApprovalHub>,
 }
 
 #[derive(Debug, Default)]

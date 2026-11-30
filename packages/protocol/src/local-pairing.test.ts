@@ -5,6 +5,7 @@ import {
     accessClientApprovalStatusSchema,
     accessClientApprovalsResponseSchema,
     decideAccessClientApprovalRequestSchema,
+    deviceEventSchema,
     isLocalPairingErrorCode,
     LOCAL_PAIRING_ERROR_CODES,
     pairResponseSchema,
@@ -128,6 +129,18 @@ describe('Local pairing without a Pairing code (ADR-0039)', () => {
         assert.equal(
             decideAccessClientApprovalRequestSchema.safeParse({
                 decision: 'maybe',
+            }).success,
+            false
+        )
+    })
+
+    it('announces approval requests on the live event transport', () => {
+        const event = { type: 'accessClientApproval', approval }
+        assert.deepEqual(deviceEventSchema.parse(event), event)
+        assert.equal(
+            deviceEventSchema.safeParse({
+                type: 'accessClientApproval',
+                approval: { ...approval, state: 'unknown' },
             }).success,
             false
         )

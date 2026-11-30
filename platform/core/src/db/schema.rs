@@ -1,6 +1,27 @@
 // @generated automatically by Diesel CLI.
 
 diesel::table! {
+    access_client_approvals (id) {
+        id -> Uuid,
+        #[max_length = 64]
+        approval_id -> Varchar,
+        member_id -> Uuid,
+        #[max_length = 255]
+        label -> Varchar,
+        signing_key -> Bytea,
+        encryption_key -> Bytea,
+        #[max_length = 16]
+        status -> Varchar,
+        created_at -> Timestamptz,
+        expires_at -> Timestamptz,
+        decided_at -> Nullable<Timestamptz>,
+        decided_by_access_client_id -> Nullable<Uuid>,
+        access_client_id -> Nullable<Uuid>,
+        access_grant -> Nullable<Text>,
+    }
+}
+
+diesel::table! {
     access_client_tombstones (access_client_id) {
         access_client_id -> Uuid,
         signing_key -> Bytea,
@@ -429,6 +450,7 @@ diesel::table! {
     }
 }
 
+diesel::joinable!(access_client_approvals -> members (member_id));
 diesel::joinable!(access_clients -> members (member_id));
 diesel::joinable!(capability_constraint_revisions -> capability_identities (capability_id));
 diesel::joinable!(capability_observation_keys -> capability_identities (capability_id));
@@ -450,6 +472,7 @@ diesel::joinable!(relay_outcomes -> access_clients (access_client_id));
 diesel::joinable!(relay_replay_windows -> access_clients (access_client_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
+    access_client_approvals,
     access_client_tombstones,
     access_clients,
     audit_records,

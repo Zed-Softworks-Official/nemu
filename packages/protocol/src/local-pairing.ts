@@ -143,6 +143,20 @@ export type DecideAccessClientApprovalResponse = z.infer<
     typeof decideAccessClientApprovalResponseSchema
 >
 
+/**
+ * Live event on the LAN WebSocket (`/ws`) when a request is created,
+ * decided or expires. Core sends it only to eligible approvers: Owners, and
+ * the Access Clients of the requesting Membership. Over Relay, approvers
+ * poll `listAccessClientApprovals`.
+ */
+export const accessClientApprovalEventSchema = z.object({
+    type: z.literal('accessClientApproval'),
+    approval: accessClientApprovalSchema,
+})
+export type AccessClientApprovalEvent = z.infer<
+    typeof accessClientApprovalEventSchema
+>
+
 /** The same list and decisions over Relay. */
 export const accessClientApprovalRelayRequestSchemas = [
     z.object({ type: z.literal('listAccessClientApprovals') }),
