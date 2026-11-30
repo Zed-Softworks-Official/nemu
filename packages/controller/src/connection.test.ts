@@ -131,6 +131,25 @@ describe('ControllerConnection for a selected Home', () => {
         assert.equal(home.connectedTransports().length, 0)
     })
 
+    it('reports a Command sent while offline as not sent', async () => {
+        const home = new FakeController({
+            controllerId: 'home-a',
+            lanReachable: false,
+        })
+        const connection = connect({
+            controllerId: 'home-a',
+            accessClientKeyStore: fakeAccessClientKeyStore(),
+            connectors: fakeControllerConnectors(home),
+        })
+        await connection.start()
+
+        await assert.rejects(
+            connection.sendCommand({ deviceId: 'lamp', payload: {} }),
+            (err) => err instanceof ApiError && err.code === 'not_connected'
+        )
+        assert.equal(home.commands.length, 0)
+    })
+
     it('waits for relayAllowed before using Relay', async () => {
         const home = new FakeController({
             controllerId: 'home-a',

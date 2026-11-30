@@ -1,4 +1,4 @@
-import type { CommandResult } from '@nemu/protocol'
+import { type CommandResult, NOT_PAIRED_ERROR_CODE } from '@nemu/protocol'
 
 export type CommandFinalFailure = 'rejected' | 'failed' | 'unconfirmed'
 
@@ -24,6 +24,10 @@ const FAILED_MESSAGES: Record<string, string> = {
     dispatch_expired: 'The Controller could not send this in time.',
     mqtt_error: 'The Controller could not reach the Device’s network.',
     relay_disconnected: 'This phone lost the Relay, so this was not sent.',
+    not_connected:
+        'This phone is not connected to the Home, so this was not sent.',
+    [NOT_PAIRED_ERROR_CODE]:
+        'This phone is not paired with this Home, so this was not sent.',
 }
 const FAILED_DEFAULT = 'The Device or its network reported an error.'
 
