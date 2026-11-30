@@ -2,6 +2,7 @@
 //! Zigbee2MQTT and meter translation, and ingest into `nemu-home`. Raw
 //! bridge payloads are normalized here; the domain never sees them.
 
+mod bridge_devices;
 mod config;
 mod connection;
 mod meters;

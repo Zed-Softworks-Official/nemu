@@ -51,11 +51,13 @@ impl HistoryBatch {
     }
 }
 
-fn default_disk_floor() -> Arc<dyn Fn() -> bool + Send + Sync> {
+fn default_disk_floor(
+    data_dir: Arc<super::history_budget::PostgresDataDir>,
+) -> Arc<dyn Fn() -> bool + Send + Sync> {
     if cfg!(test) {
         Arc::new(|| false)
     } else {
-        Arc::new(super::history_budget::live_disk_floor_breached)
+        Arc::new(move || super::history_budget::live_disk_floor_breached(&data_dir))
     }
 }
 
@@ -78,6 +80,7 @@ pub(super) struct HistoryGate {
     untrusted_since: Option<DateTime<Utc>>,
     pending_finalizations: Vec<PendingFinalization>,
     pending_rejected: Vec<RejectedInterval>,
+    status: Arc<admission_journal::AdmissionStatus>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,7 +118,19 @@ pub(super) fn outside_correction_window(
 }
 
 impl HistoryGate {
-    pub(super) fn new(capacity: usize) -> Self {
+    #[cfg(test)]
+    pub(super) fn with_capacity(capacity: usize) -> Self {
+        Self::new(capacity, Arc::default(), Arc::default())
+    }
+
+    /// A gate that stops admission when the filesystem under `data_dir` drops
+    /// below the disk floor, and reports its queue and disk-floor stops to
+    /// `status`.
+    pub(super) fn new(
+        capacity: usize,
+        data_dir: Arc<super::history_budget::PostgresDataDir>,
+        status: Arc<admission_journal::AdmissionStatus>,
+    ) -> Self {
         Self {
             capacity,
             recording_since: HashMap::new(),
@@ -126,12 +141,13 @@ impl HistoryGate {
             lanes: HashMap::new(),
             order: VecDeque::new(),
             queued: 0,
-            disk_floor_breached: default_disk_floor(),
+            disk_floor_breached: default_disk_floor(data_dir),
             pressure_since: None,
             storage_since: None,
             untrusted_since: None,
             pending_finalizations: Vec::new(),
             pending_rejected: Vec::new(),
+            status,
         }
     }
 
@@ -185,7 +201,7 @@ impl HistoryGate {
                 }
             }
             if stopped {
-                crate::capabilities::admission_journal::note_disk_floor(received_at);
+                self.status.note_disk_floor(received_at);
             }
             return;
         }
@@ -459,7 +475,7 @@ impl HistoryGate {
     }
 
     fn publish_queue(&self) {
-        admission_journal::publish_queue(admission_journal::QueueSnapshot {
+        self.status.publish_queue(admission_journal::QueueSnapshot {
             queued: self.queued,
             inflight: self.inflight.len(),
             capacity: self.capacity,
@@ -615,15 +631,19 @@ impl From<std::num::TryFromIntError> for HistoryStoreError {
     }
 }
 
-pub(super) fn spawn_loop(gate: Arc<Mutex<HistoryGate>>, store: HistoryRepository) {
+pub(super) fn spawn_loop(
+    gate: Arc<Mutex<HistoryGate>>,
+    store: HistoryRepository,
+    journal_path: std::path::PathBuf,
+    status: Arc<admission_journal::AdmissionStatus>,
+) {
     tokio::spawn(async move {
-        let opened =
-            AdmissionJournal::open(&admission_journal::journal_path()).unwrap_or_else(|error| {
-                tracing::warn!(%error, "history admission journal unavailable");
-                AdmissionJournal::unpersisted_uncertain()
-            });
+        let opened = AdmissionJournal::open(&journal_path).unwrap_or_else(|error| {
+            tracing::warn!(%error, "history admission journal unavailable");
+            AdmissionJournal::unpersisted_uncertain()
+        });
         let journal = Arc::new(Mutex::new(opened));
-        admission_journal::install(Arc::clone(&journal));
+        status.install(Arc::clone(&journal));
         reconcile_journal(&journal, &store).await;
 
         let mut interval = tokio::time::interval(StdDuration::from_millis(200));
@@ -841,7 +861,7 @@ mod tests {
             }],
             changes: Vec::new(),
         };
-        let mut gate = HistoryGate::new(8);
+        let mut gate = HistoryGate::with_capacity(8);
         gate.admit(&mut result, &report, at(20), |capability_id| {
             state.registered(capability_id)
         });
@@ -859,7 +879,7 @@ mod tests {
         let state = CurrentState::new(StateEpoch::from_uuid(Uuid::from_u128(9)));
         let device = registered.declaration.identity.device.clone();
         state.reconcile_manifest(&device, vec![registered], at(0));
-        let mut gate = HistoryGate::new(8);
+        let mut gate = HistoryGate::with_capacity(8);
         let received_at = at(10) + Duration::hours(48) + Duration::seconds(1);
         let result = admit(
             &mut gate,
@@ -882,7 +902,7 @@ mod tests {
         let state = CurrentState::new(StateEpoch::from_uuid(Uuid::from_u128(9)));
         let device = registered.declaration.identity.device.clone();
         state.reconcile_manifest(&device, vec![registered], at(0));
-        let mut gate = HistoryGate::new(8);
+        let mut gate = HistoryGate::with_capacity(8);
         let first = admit(
             &mut gate,
             &state,
@@ -917,7 +937,7 @@ mod tests {
         let state = CurrentState::new(StateEpoch::from_uuid(Uuid::from_u128(9)));
         let device = registered.declaration.identity.device.clone();
         state.reconcile_manifest(&device, vec![registered], at(0));
-        let mut gate = HistoryGate::new(8);
+        let mut gate = HistoryGate::with_capacity(8);
         let first = admit(
             &mut gate,
             &state,
@@ -957,7 +977,7 @@ mod tests {
         let device = power_capability.declaration.identity.device.clone();
         let state = CurrentState::new(StateEpoch::from_uuid(Uuid::from_u128(9)));
         state.reconcile_manifest(&device, vec![power_capability, energy_capability], at(0));
-        let mut gate = HistoryGate::new(1);
+        let mut gate = HistoryGate::with_capacity(1);
         assert_eq!(
             admit(
                 &mut gate,
@@ -1020,7 +1040,7 @@ mod tests {
         let device = power_capability.declaration.identity.device.clone();
         let state = CurrentState::new(StateEpoch::from_uuid(Uuid::from_u128(9)));
         state.reconcile_manifest(&device, vec![power_capability, energy_capability], at(0));
-        let mut gate = HistoryGate::new(1);
+        let mut gate = HistoryGate::with_capacity(1);
         admit(
             &mut gate,
             &state,
@@ -1060,7 +1080,7 @@ mod tests {
         state.reconcile_manifest(&device, vec![registered], at(0));
         let mut reading = report("obs-1", 10, id, CapabilityKind::Power, 80, None);
         reading.time_trust = TimeTrust::Untrustworthy;
-        let mut gate = HistoryGate::new(8);
+        let mut gate = HistoryGate::with_capacity(8);
         let ingested = admit(&mut gate, &state, reading, at(12));
         assert_eq!(
             ingested.outcomes[0].current,
@@ -1084,7 +1104,7 @@ mod tests {
         state.reconcile_manifest(&device, vec![registered], at(0));
         let mut reading = report("obs-1", 10, id, CapabilityKind::Power, 80, None);
         reading.time_trust = TimeTrust::Untrustworthy;
-        let mut gate = HistoryGate::new(8);
+        let mut gate = HistoryGate::with_capacity(8);
         admit(&mut gate, &state, reading, at(12));
         let signals = gate.take_journal_signals();
         assert_eq!(signals.open_untrusted, Some(at(12)));
@@ -1114,7 +1134,7 @@ mod tests {
         let device = power_capability.declaration.identity.device.clone();
         let state = CurrentState::new(StateEpoch::from_uuid(Uuid::from_u128(9)));
         state.reconcile_manifest(&device, vec![power_capability, energy_capability], at(0));
-        let mut gate = HistoryGate::new(8);
+        let mut gate = HistoryGate::with_capacity(8);
         admit(
             &mut gate,
             &state,
@@ -1157,7 +1177,7 @@ mod tests {
         let state = CurrentState::new(StateEpoch::from_uuid(Uuid::from_u128(9)));
         let device = registered.declaration.identity.device.clone();
         state.reconcile_manifest(&device, vec![registered], at(0));
-        let mut gate = HistoryGate::new(8);
+        let mut gate = HistoryGate::with_capacity(8);
         admit(
             &mut gate,
             &state,
@@ -1179,7 +1199,7 @@ mod tests {
         let state = CurrentState::new(StateEpoch::from_uuid(Uuid::from_u128(9)));
         let device = registered.declaration.identity.device.clone();
         state.reconcile_manifest(&device, vec![registered], at(0));
-        let mut gate = HistoryGate::new(8);
+        let mut gate = HistoryGate::with_capacity(8);
         admit(
             &mut gate,
             &state,
@@ -1232,7 +1252,7 @@ mod tests {
         let state = CurrentState::new(StateEpoch::from_uuid(Uuid::from_u128(9)));
         let device = registered.declaration.identity.device.clone();
         state.reconcile_manifest(&device, vec![registered], at(0));
-        let mut gate = HistoryGate::new(1);
+        let mut gate = HistoryGate::with_capacity(1);
         admit(
             &mut gate,
             &state,
@@ -1298,7 +1318,7 @@ mod tests {
     #[test]
     fn unknown_capability_does_not_start_recording() {
         let id = CapabilityId::from_uuid(Uuid::from_u128(10));
-        let mut gate = HistoryGate::new(4);
+        let mut gate = HistoryGate::with_capacity(4);
         let reading = report("obs-1", 10, id, CapabilityKind::Power, 5, None);
         let mut result = IngestResult {
             outcomes: vec![super::super::ObservationOutcome {
@@ -1321,9 +1341,8 @@ mod tests {
         let state = CurrentState::new(StateEpoch::from_uuid(Uuid::from_u128(9)));
         let device = registered.declaration.identity.device.clone();
         state.reconcile_manifest(&device, vec![registered], at(0));
-        let mut gate = HistoryGate::new(8);
+        let mut gate = HistoryGate::with_capacity(8);
         gate.set_disk_floor_breached(|| true);
-        crate::capabilities::admission_journal::clear_disk_floor_for_test();
         let report = report("floor-1", 10, id, CapabilityKind::Power, 5, None);
         let mut result = IngestResult {
             outcomes: vec![
@@ -1354,10 +1373,7 @@ mod tests {
             HistoryAdmissionOutcome::Rejected(HistoryRejection::Late)
         );
         assert_eq!(gate.queued, 0);
-        assert_eq!(
-            crate::capabilities::admission_journal::disk_floor_onsets_for_test(),
-            vec![at(20)]
-        );
+        assert_eq!(gate.status.disk_floor_onsets(), vec![at(20)]);
     }
 
     fn isolated_pool() -> DbPool {
@@ -1393,7 +1409,7 @@ mod tests {
         let id = registered[0].id;
         let state = CurrentState::new(StateEpoch::from_uuid(Uuid::from_u128(11)));
         state.reconcile_manifest(&device, registered, at(1));
-        let mut gate = HistoryGate::new(8);
+        let mut gate = HistoryGate::with_capacity(8);
         admit(
             &mut gate,
             &state,

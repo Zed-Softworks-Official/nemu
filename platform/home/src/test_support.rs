@@ -97,6 +97,17 @@ impl UpdaterControl for MissingUpdater {
     }
 }
 
+/// A History journal path no other test Home in this process shares.
+fn test_journal_path() -> std::path::PathBuf {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    std::env::temp_dir().join(format!(
+        "nemu-test-{}-{n}-{}",
+        std::process::id(),
+        crate::config::HISTORY_JOURNAL_FILE
+    ))
+}
+
 /// A [`Home`] over `pool` with the doubles above, a fresh Controller
 /// identity named `controller_id`, and no Account verifier.
 pub fn home(pool: DbPool, controller_id: &str) -> Home {
@@ -110,6 +121,10 @@ pub fn home(pool: DbPool, controller_id: &str) -> Home {
         capabilities: Arc::new(crate::capabilities::CapabilityService::new(
             pool.clone(),
             pool,
+            crate::config::HomeConfig {
+                history_journal_path: test_journal_path(),
+                postgres_data_dir: None,
+            },
         )),
         commands: Arc::new(NullPublisher),
         events: tokio::sync::broadcast::channel(8).0,
@@ -159,6 +174,19 @@ pub async fn clear_memberships(pool: &DbPool) {
         diesel::sql_query("TRUNCATE access_client_tombstones").execute(conn)?;
         diesel::delete(settings::table.find(crate::identity::IDENTITY_EPOCH_SETTING))
             .execute(conn)?;
+        Ok(())
+    })
+    .await;
+}
+
+/// Empties the Home's Rooms, with the component placements that pin them.
+pub async fn clear_rooms(pool: &DbPool) {
+    use crate::db::schema::{component_rooms, rooms};
+    use diesel::prelude::*;
+
+    on_test_database(pool, |conn| {
+        diesel::delete(component_rooms::table).execute(conn)?;
+        diesel::delete(rooms::table).execute(conn)?;
         Ok(())
     })
     .await;

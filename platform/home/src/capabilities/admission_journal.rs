@@ -116,25 +116,13 @@ pub(crate) struct FinalizedGap {
     pub(crate) until: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct QueueSnapshot {
     pub(crate) queued: usize,
     pub(crate) inflight: usize,
     pub(crate) capacity: usize,
     pub(crate) pressured: bool,
-}
-
-impl QueueSnapshot {
-    #[cfg(test)]
-    pub(crate) fn idle() -> Self {
-        Self {
-            queued: 0,
-            inflight: 0,
-            capacity: 0,
-            pressured: false,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -859,119 +847,96 @@ fn write_fsynced(path: &Path, contents: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-static INSTALLED: Mutex<Option<Arc<Mutex<AdmissionJournal>>>> = Mutex::new(None);
-static PENDING_DISK_FLOOR: Mutex<Option<DateTime<Utc>>> = Mutex::new(None);
-static QUEUE: Mutex<QueueSnapshot> = Mutex::new(QueueSnapshot {
-    queued: 0,
-    inflight: 0,
-    capacity: 0,
-    pressured: false,
-});
-
-/// Records a disk-floor admission stop for NEM-26.
-///
-/// The note stays in memory. The History flush loop persists the provisional
-/// gap, so this function does not fsync and does not run on the Command path's
-/// critical section beyond a mutex store.
-pub(crate) fn note_disk_floor(onset: DateTime<Utc>) {
-    if let Some(journal) = INSTALLED
-        .lock()
-        .expect("admission journal install poisoned")
-        .clone()
-    {
-        journal
-            .lock()
-            .expect("admission journal poisoned")
-            .remember_disk_floor(onset);
-        return;
-    }
-    let mut pending = PENDING_DISK_FLOOR.lock().expect("disk floor note poisoned");
-    *pending = Some(match *pending {
-        Some(existing) if existing <= onset => existing,
-        _ => onset,
-    });
+/// One Home's History admission health: the journal its flush loop opened, a
+/// disk-floor stop noted before that journal opened, and the latest queue
+/// snapshot. The gate and the flush loop write it; health readers read it.
+#[derive(Default)]
+pub(crate) struct AdmissionStatus {
+    journal: Mutex<Option<Arc<Mutex<AdmissionJournal>>>>,
+    pending_disk_floor: Mutex<Option<DateTime<Utc>>>,
+    queue: Mutex<QueueSnapshot>,
 }
 
-#[cfg(test)]
-pub(crate) fn clear_disk_floor_for_test() {
-    *PENDING_DISK_FLOOR.lock().expect("disk floor note poisoned") = None;
-    if let Some(journal) = INSTALLED
-        .lock()
-        .expect("admission journal install poisoned")
-        .clone()
-    {
-        journal
+impl AdmissionStatus {
+    fn installed(&self) -> Option<Arc<Mutex<AdmissionJournal>>> {
+        self.journal
             .lock()
-            .expect("admission journal poisoned")
-            .pending_disk_floor = None;
+            .expect("admission journal install poisoned")
+            .clone()
     }
-}
 
-#[cfg(test)]
-pub(crate) fn disk_floor_onsets_for_test() -> Vec<DateTime<Utc>> {
-    if let Some(journal) = INSTALLED
-        .lock()
-        .expect("admission journal install poisoned")
-        .clone()
-    {
-        return journal
-            .lock()
-            .expect("admission journal poisoned")
+    /// Records a disk-floor admission stop for NEM-26.
+    ///
+    /// The note stays in memory. The History flush loop persists the
+    /// provisional gap, so this does not fsync and does not run on the Command
+    /// path's critical section beyond a mutex store.
+    pub(crate) fn note_disk_floor(&self, onset: DateTime<Utc>) {
+        if let Some(journal) = self.installed() {
+            journal
+                .lock()
+                .expect("admission journal poisoned")
+                .remember_disk_floor(onset);
+            return;
+        }
+        let mut pending = self
             .pending_disk_floor
-            .into_iter()
-            .collect();
+            .lock()
+            .expect("disk floor note poisoned");
+        *pending = Some(match *pending {
+            Some(existing) if existing <= onset => existing,
+            _ => onset,
+        });
     }
-    PENDING_DISK_FLOOR
-        .lock()
-        .expect("disk floor note poisoned")
-        .into_iter()
-        .collect()
-}
 
-pub(crate) fn install(journal: Arc<Mutex<AdmissionJournal>>) {
-    if let Some(onset) = PENDING_DISK_FLOOR
-        .lock()
-        .expect("disk floor note poisoned")
-        .take()
-    {
+    #[cfg(test)]
+    pub(crate) fn disk_floor_onsets(&self) -> Vec<DateTime<Utc>> {
+        if let Some(journal) = self.installed() {
+            return journal
+                .lock()
+                .expect("admission journal poisoned")
+                .pending_disk_floor
+                .into_iter()
+                .collect();
+        }
+        self.pending_disk_floor
+            .lock()
+            .expect("disk floor note poisoned")
+            .into_iter()
+            .collect()
+    }
+
+    pub(crate) fn install(&self, journal: Arc<Mutex<AdmissionJournal>>) {
+        if let Some(onset) = self
+            .pending_disk_floor
+            .lock()
+            .expect("disk floor note poisoned")
+            .take()
+        {
+            journal
+                .lock()
+                .expect("admission journal poisoned")
+                .remember_disk_floor(onset);
+        }
+        *self
+            .journal
+            .lock()
+            .expect("admission journal install poisoned") = Some(journal);
+    }
+
+    pub(crate) fn publish_queue(&self, snapshot: QueueSnapshot) {
+        *self.queue.lock().expect("history queue snapshot poisoned") = snapshot;
+    }
+
+    pub(crate) fn health(&self) -> HistoryHealth {
+        let queue = *self.queue.lock().expect("history queue snapshot poisoned");
+        let Some(journal) = self.installed() else {
+            return HistoryHealth::healthy(queue);
+        };
         journal
             .lock()
             .expect("admission journal poisoned")
-            .remember_disk_floor(onset);
+            .health(queue)
     }
-    *INSTALLED
-        .lock()
-        .expect("admission journal install poisoned") = Some(journal);
-}
-
-#[cfg(test)]
-fn clear_install() {
-    *INSTALLED
-        .lock()
-        .expect("admission journal install poisoned") = None;
-}
-
-pub(crate) fn publish_queue(snapshot: QueueSnapshot) {
-    *QUEUE.lock().expect("history queue snapshot poisoned") = snapshot;
-}
-
-pub fn current_health() -> HistoryHealth {
-    let queue = *QUEUE.lock().expect("history queue snapshot poisoned");
-    let Some(journal) = INSTALLED
-        .lock()
-        .expect("admission journal install poisoned")
-        .clone()
-    else {
-        return HistoryHealth::healthy(queue);
-    };
-    journal
-        .lock()
-        .expect("admission journal poisoned")
-        .health(queue)
-}
-
-pub(crate) fn journal_path() -> PathBuf {
-    crate::config::history_journal_path().to_path_buf()
 }
 
 pub(crate) fn upsert_history_gap(
@@ -1372,7 +1337,7 @@ mod tests {
             status: HealthStatus::Ok,
             gap_accounting: GapAccounting::Certain,
             loss_warning: false,
-            queue: QueueSnapshot::idle(),
+            queue: QueueSnapshot::default(),
             gaps: Vec::new(),
         };
         assert!(healthy.member_projection().reasons.is_empty());
@@ -1404,8 +1369,9 @@ mod tests {
     #[test]
     fn note_disk_floor_records_an_in_memory_request() {
         let journal = Arc::new(Mutex::new(AdmissionJournal::open_in_memory().unwrap()));
-        super::install(Arc::clone(&journal));
-        note_disk_floor(at(40));
+        let status = AdmissionStatus::default();
+        status.install(Arc::clone(&journal));
+        status.note_disk_floor(at(40));
         {
             let journal = journal.lock().expect("journal");
             assert_eq!(journal.pending_disk_floor(), Some(at(40)));
@@ -1422,7 +1388,6 @@ mod tests {
         assert_eq!(journal.provisional()[0].reason, GapReason::DiskFloor);
         assert_eq!(journal.provisional()[0].scope, GapScope::Home);
         assert_eq!(journal.provisional()[0].onset, at(40));
-        super::clear_install();
     }
 
     #[test]

@@ -10,10 +10,8 @@ use uuid::Uuid;
 
 use crate::db::models::{Device, NewDevice, UpdateDevice};
 use crate::db::schema::devices;
-use crate::devices::Protocol;
-use crate::devices::Z2mDeviceDescriptor;
-use crate::devices::limits::{DeviceLimits, limits_from_descriptor};
 use crate::devices::setup_store;
+use crate::devices::{DeviceDescriptor, DeviceLimits, Protocol};
 use crate::diagnostics::{self, DiagnosticKind, DiagnosticWrite};
 use crate::events::{DeviceEvent, DeviceResource};
 use crate::state::{DbPool, Home};
@@ -181,7 +179,7 @@ impl DeviceRegistry {
         self: &Arc<Self>,
         state: &Home,
         protocol: Protocol,
-        descriptors: &[Z2mDeviceDescriptor],
+        descriptors: &[DeviceDescriptor],
     ) -> Result<(), String> {
         let pool = &state.db;
         let now = Utc::now();
@@ -190,24 +188,13 @@ impl DeviceRegistry {
         let mut upserted = Vec::new();
 
         for desc in descriptors {
-            // Skip the coordinator — not a controllable end device.
-            if desc.device_type.eq_ignore_ascii_case("Coordinator") {
-                continue;
-            }
-
-            seen_external.insert(desc.ieee_address.clone());
-            let model = desc
-                .definition
-                .as_ref()
-                .and_then(|d| d.model.clone())
-                .or_else(|| desc.model_id.clone());
-            let device_type = infer_device_type(desc);
+            seen_external.insert(desc.external_id.clone());
 
             let conn = pool.get().await.map_err(|e| e.to_string())?;
-            let external = desc.ieee_address.clone();
+            let external = desc.external_id.clone();
             let friendly = desc.friendly_name.clone();
-            let dtype = device_type.clone();
-            let model_owned = model.clone();
+            let dtype = desc.device_type.clone();
+            let model_owned = desc.model.clone();
 
             let device = conn
                 .interact(move |conn| {
@@ -235,7 +222,7 @@ impl DeviceRegistry {
                 .map_err(|e| e.to_string())?
                 .map_err(|e| e.to_string())?;
 
-            upserted.push((device, limits_from_descriptor(desc)));
+            upserted.push((device, desc.limits));
         }
 
         for (device, limits) in upserted {
@@ -498,115 +485,9 @@ fn should_apply_bridge_removals(existing_count: usize, seen_count: usize) -> boo
     true
 }
 
-fn infer_device_type(desc: &Z2mDeviceDescriptor) -> String {
-    if let Some(def) = &desc.definition {
-        if let Some(exposes) = &def.exposes {
-            for expose in exposes {
-                if let Some(e_type) = expose.get("type").and_then(|v| v.as_str()) {
-                    if e_type == "light" {
-                        return "light".to_string();
-                    }
-                    if e_type == "switch" {
-                        return "switch".to_string();
-                    }
-                    if e_type == "strip" {
-                        return "strip".to_string();
-                    }
-                    if e_type == "lock" {
-                        return "lock".to_string();
-                    }
-                    if e_type == "cover" {
-                        return "cover".to_string();
-                    }
-                    if e_type == "fan" {
-                        return "fan".to_string();
-                    }
-                    if e_type == "climate" {
-                        return "climate".to_string();
-                    }
-                }
-                if expose.get("property").and_then(|v| v.as_str()) == Some("contact") {
-                    return "contact".to_string();
-                }
-                if expose.get("property").and_then(|v| v.as_str()) == Some("occupancy") {
-                    return "occupancy".to_string();
-                }
-                if expose.get("property").and_then(|v| v.as_str()) == Some("temperature") {
-                    return "sensor".to_string();
-                }
-            }
-        }
-    }
-    desc.device_type.to_lowercase()
-}
-
-/// Diff helpers used by unit tests.
-#[cfg(test)]
-pub(crate) fn ieee_set_from_descriptors(descriptors: &[Z2mDeviceDescriptor]) -> HashSet<String> {
-    descriptors
-        .iter()
-        .filter(|d| !d.device_type.eq_ignore_ascii_case("Coordinator"))
-        .map(|d| d.ieee_address.clone())
-        .collect()
-}
-
-#[cfg(test)]
-pub(crate) fn devices_to_remove(
-    existing_ieee: &HashSet<String>,
-    seen: &HashSet<String>,
-) -> Vec<String> {
-    existing_ieee
-        .iter()
-        .filter(|ieee| !seen.contains(*ieee))
-        .cloned()
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::devices::Z2mDeviceDescriptor;
-
-    #[test]
-    fn removes_devices_missing_from_bridge() {
-        let existing: HashSet<_> = ["0xaaa".into(), "0xbbb".into(), "0xccc".into()].into();
-        let descriptors = vec![
-            Z2mDeviceDescriptor {
-                ieee_address: "0xaaa".into(),
-                friendly_name: "A".into(),
-                device_type: "Router".into(),
-                model_id: None,
-                definition: None,
-            },
-            Z2mDeviceDescriptor {
-                ieee_address: "0x0000000000000000".into(),
-                friendly_name: "Coordinator".into(),
-                device_type: "Coordinator".into(),
-                model_id: None,
-                definition: None,
-            },
-        ];
-        let seen = ieee_set_from_descriptors(&descriptors);
-        let mut removed = devices_to_remove(&existing, &seen);
-        removed.sort();
-        assert_eq!(removed, vec!["0xbbb".to_string(), "0xccc".to_string()]);
-    }
-
-    #[test]
-    fn infer_light_from_exposes() {
-        let desc = Z2mDeviceDescriptor {
-            ieee_address: "0x1".into(),
-            friendly_name: "Lamp".into(),
-            device_type: "Router".into(),
-            model_id: Some("ABC".into()),
-            definition: Some(crate::devices::Z2mDefinition {
-                model: Some("ABC".into()),
-                description: None,
-                exposes: Some(vec![json!({ "type": "light", "features": [] })]),
-            }),
-        };
-        assert_eq!(infer_device_type(&desc), "light");
-    }
 
     #[test]
     fn skips_removals_when_bridge_list_looks_incomplete() {

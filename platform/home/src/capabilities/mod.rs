@@ -26,9 +26,15 @@ pub use service::{CapabilityService, CapabilityServiceError};
 pub use types::*;
 
 pub async fn sweep_history_budget(
-    pool: &crate::state::DbPool,
+    home: &crate::Home,
     now: chrono::DateTime<chrono::Utc>,
     already_running: bool,
 ) -> Result<bool, String> {
-    history_retention::sweep_budget(pool, now, already_running).await
+    history_retention::sweep_budget(
+        &home.db,
+        home.capabilities.postgres_data_dir(),
+        now,
+        already_running,
+    )
+    .await
 }

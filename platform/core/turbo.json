@@ -15,30 +15,29 @@
         "fmt:rust": {
             "inputs": [
                 "$TURBO_DEFAULT$",
-                "../api/**",
-                "../db/**",
-                "../home/**",
-                "../mqtt/**",
-                "../protocol/**",
-                "../relay/**",
-                "../Cargo.toml",
-                "../Cargo.lock",
-                "../rust-toolchain.toml"
+                "../**",
+                "!../updater/**",
+                "!../matter-adapter/**",
+                "!../matter-harness/**",
+                "!../**/target/**",
+                "!../**/node_modules/**",
+                "!../**/.turbo/**",
+                "!../**/.env*"
             ],
             "outputs": []
         },
         "clippy": {
             "inputs": [
                 "$TURBO_DEFAULT$",
-                "../api/**",
-                "../db/**",
-                "../home/**",
-                "../mqtt/**",
-                "../protocol/**",
-                "../relay/**",
-                "../Cargo.toml",
-                "../Cargo.lock",
-                "../rust-toolchain.toml"
+                "../**",
+                "!../updater/src/**",
+                "!../matter-adapter/**",
+                "!../matter-harness/**",
+                "!../**/target/**",
+                "!../**/node_modules/**",
+                "!../**/.turbo/**",
+                "!../**/.env*",
+                "../../.github/workflows/publish-release.yml"
             ],
             "outputs": []
         }

@@ -8,8 +8,6 @@ pub(crate) enum Z2mError {
     InvalidPayload(String),
 }
 
-pub(crate) use nemu_home::devices::Z2mDeviceDescriptor;
-
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct Z2mBridgeEvent {
     #[serde(rename = "type")]
@@ -113,10 +111,6 @@ pub(crate) fn parse_bridge_state(payload: &str) -> Result<bool, Z2mError> {
             "unexpected bridge state: {trimmed}"
         ))),
     }
-}
-
-pub(crate) fn parse_devices_payload(payload: &str) -> Result<Vec<Z2mDeviceDescriptor>, Z2mError> {
-    serde_json::from_str(payload).map_err(|e| Z2mError::InvalidPayload(e.to_string()))
 }
 
 pub(crate) fn parse_bridge_event(payload: &str) -> Result<Z2mBridgeEvent, Z2mError> {
@@ -313,30 +307,6 @@ mod tests {
     fn parses_bridge_state_variants() {
         assert_eq!(parse_bridge_state("online").unwrap(), true);
         assert_eq!(parse_bridge_state(r#"{"state":"offline"}"#).unwrap(), false);
-    }
-
-    #[test]
-    fn parses_devices_fixture() {
-        let payload = r#"[
-            {
-                "ieee_address": "0x00124b0012345678",
-                "type": "Router",
-                "friendly_name": "Kitchen Light",
-                "definition": { "model": "TRADFRI bulb E26", "exposes": [{"type":"light"}] }
-            },
-            {
-                "ieee_address": "0x0000000000000000",
-                "type": "Coordinator",
-                "friendly_name": "Coordinator"
-            }
-        ]"#;
-        let devices = parse_devices_payload(payload).unwrap();
-        assert_eq!(devices.len(), 2);
-        assert_eq!(devices[0].friendly_name, "Kitchen Light");
-        assert_eq!(
-            devices[0].definition.as_ref().unwrap().model.as_deref(),
-            Some("TRADFRI bulb E26")
-        );
     }
 
     #[test]

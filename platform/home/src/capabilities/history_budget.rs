@@ -286,55 +286,57 @@ pub(crate) fn read_filesystem_stats(path: &std::path::Path) -> Result<Filesystem
     })
 }
 
-static INSTALLED_DATA_DIR: std::sync::Mutex<Option<std::path::PathBuf>> =
-    std::sync::Mutex::new(None);
-
-/// Remembers the PostgreSQL data directory resolved once from the existing pool.
-/// `NEMU_POSTGRES_DATA_DIR` still wins for both the live floor check and the budget API.
-pub(crate) fn install_postgres_data_dir(path: std::path::PathBuf) {
-    if path.as_os_str().is_empty() {
-        return;
-    }
-    *INSTALLED_DATA_DIR
-        .lock()
-        .expect("postgres data directory lock poisoned") = Some(path);
+/// Where PostgreSQL keeps its data: the host's configured directory, else
+/// the one PostgreSQL reported once on the existing pool. The live floor
+/// check and the budget API both read it.
+#[derive(Debug, Default)]
+pub(crate) struct PostgresDataDir {
+    configured: Option<std::path::PathBuf>,
+    reported: std::sync::OnceLock<std::path::PathBuf>,
 }
 
-pub(crate) fn installed_postgres_data_dir() -> Option<std::path::PathBuf> {
-    INSTALLED_DATA_DIR
-        .lock()
-        .expect("postgres data directory lock poisoned")
-        .clone()
-}
+impl PostgresDataDir {
+    pub(crate) fn new(configured: Option<std::path::PathBuf>) -> Self {
+        Self {
+            configured: configured.filter(|path| !path.as_os_str().is_empty()),
+            reported: std::sync::OnceLock::new(),
+        }
+    }
 
-pub(crate) fn select_filesystem_path(
-    env_dir: Option<&std::ffi::OsStr>,
-    installed: Option<&std::path::Path>,
-    queried: Option<&str>,
-) -> std::path::PathBuf {
-    if let Some(configured) = env_dir.filter(|value| !value.is_empty()) {
-        return std::path::PathBuf::from(configured);
+    fn is_known(&self) -> bool {
+        self.configured.is_some() || self.reported.get().is_some()
     }
-    if let Some(installed) = installed {
-        return installed.to_path_buf();
-    }
-    if let Some(directory) = queried
-        .map(std::path::PathBuf::from)
-        .filter(|path| path.is_dir())
-    {
-        return directory;
-    }
-    std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
-}
 
-pub(crate) fn filesystem_path(postgres_data_directory: Option<&str>) -> std::path::PathBuf {
-    let configured = crate::config::postgres_data_dir();
-    let installed = installed_postgres_data_dir();
-    select_filesystem_path(
-        configured.map(std::path::Path::as_os_str),
-        installed.as_deref(),
-        postgres_data_directory,
-    )
+    fn remember(&self, path: std::path::PathBuf) {
+        if path.as_os_str().is_empty() {
+            return;
+        }
+        let _ = self.reported.set(path);
+    }
+
+    /// Asks PostgreSQL for its data directory, unless it is already known.
+    fn learn(&self, conn: &mut PgConnection) -> QueryResult<()> {
+        if self.is_known() {
+            return Ok(());
+        }
+        if let Some(row) = diesel::sql_query(DATA_DIRECTORY_SQL)
+            .get_result::<SettingRow>(conn)
+            .optional()?
+        {
+            self.remember(std::path::PathBuf::from(row.setting));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn filesystem_path(&self) -> std::path::PathBuf {
+        self.configured
+            .as_ref()
+            .or(self.reported.get())
+            .cloned()
+            .unwrap_or_else(|| {
+                std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
+            })
+    }
 }
 
 /// A failed measurement does not block admission.
@@ -348,38 +350,28 @@ pub(crate) fn disk_floor_from_stats(measurement: Result<FilesystemStats, String>
     }
 }
 
-pub(crate) fn live_disk_floor_breached() -> bool {
-    disk_floor_from_stats(read_filesystem_stats(&filesystem_path(None)))
+pub(crate) fn live_disk_floor_breached(data_dir: &PostgresDataDir) -> bool {
+    disk_floor_from_stats(read_filesystem_stats(&data_dir.filesystem_path()))
 }
 
-/// Reads `data_directory` once on the pool the caller already holds. Admission
-/// never calls this.
-pub async fn resolve_data_directory(pool: &DbPool) -> Result<(), String> {
-    if crate::config::postgres_data_dir().is_some() {
+/// Reads `data_directory` once on the Home's control pool. Admission never
+/// calls this.
+pub async fn resolve_data_directory(home: &crate::Home) -> Result<(), String> {
+    let data_dir = home.capabilities.postgres_data_dir();
+    if data_dir.is_known() {
         return Ok(());
     }
-    if installed_postgres_data_dir().is_some() {
-        return Ok(());
-    }
-    let conn = pool.get().await.map_err(|error| error.to_string())?;
-    let directory = conn
-        .interact(|conn| {
-            diesel::sql_query(DATA_DIRECTORY_SQL)
-                .get_result::<SettingRow>(conn)
-                .optional()
-        })
+    let conn = home.db.get().await.map_err(|error| error.to_string())?;
+    conn.interact(move |conn| data_dir.learn(conn))
         .await
         .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string())?;
-    if let Some(row) = directory {
-        install_postgres_data_dir(std::path::PathBuf::from(row.setting));
-    }
-    Ok(())
+        .map_err(|error| error.to_string())
 }
 
-pub async fn load_snapshot(pool: &DbPool) -> Result<BudgetSnapshot, String> {
-    let conn = pool.get().await.map_err(|error| error.to_string())?;
-    conn.interact(load_snapshot_sync)
+pub async fn load_snapshot(home: &crate::Home) -> Result<BudgetSnapshot, String> {
+    let data_dir = home.capabilities.postgres_data_dir();
+    let conn = home.db.get().await.map_err(|error| error.to_string())?;
+    conn.interact(move |conn| load_snapshot_sync(conn, &data_dir))
         .await
         .map_err(|error| error.to_string())?
 }
@@ -405,7 +397,10 @@ pub async fn store_budget(
     .map_err(|error| error.to_string())
 }
 
-fn load_snapshot_sync(conn: &mut PgConnection) -> Result<BudgetSnapshot, String> {
+fn load_snapshot_sync(
+    conn: &mut PgConnection,
+    data_dir: &PostgresDataDir,
+) -> Result<BudgetSnapshot, String> {
     let configured_budget_bytes = configured_budget(conn)?;
     let usage_rows = relation_sizes(conn, HISTORY_RELATIONS)?;
     let reported: Vec<(&str, u64)> = usage_rows
@@ -413,7 +408,7 @@ fn load_snapshot_sync(conn: &mut PgConnection) -> Result<BudgetSnapshot, String>
         .map(|(name, bytes)| (name.as_str(), *bytes))
         .collect();
     let diagnostic_bytes = diagnostic_relation_bytes(conn)?;
-    let filesystem = postgres_filesystem(conn)?;
+    let filesystem = postgres_filesystem(conn, data_dir)?;
     Ok(BudgetSnapshot {
         usage_bytes: history_usage_bytes(&reported),
         tier_bytes: vec![TierBytes {
@@ -477,17 +472,14 @@ fn diagnostic_relation_bytes(conn: &mut PgConnection) -> Result<u64, String> {
     Ok(u64::try_from(row.bytes).unwrap_or(0))
 }
 
-fn postgres_filesystem(conn: &mut PgConnection) -> Result<FilesystemStats, String> {
-    if installed_postgres_data_dir().is_none() && crate::config::postgres_data_dir().is_none() {
-        let directory = diesel::sql_query(DATA_DIRECTORY_SQL)
-            .get_result::<SettingRow>(conn)
-            .ok()
-            .map(|row| row.setting);
-        if let Some(directory) = directory {
-            install_postgres_data_dir(std::path::PathBuf::from(directory));
-        }
+fn postgres_filesystem(
+    conn: &mut PgConnection,
+    data_dir: &PostgresDataDir,
+) -> Result<FilesystemStats, String> {
+    if let Err(error) = data_dir.learn(conn) {
+        tracing::debug!(%error, "postgres data directory query failed");
     }
-    read_filesystem_stats(&filesystem_path(None))
+    read_filesystem_stats(&data_dir.filesystem_path())
 }
 
 #[derive(QueryableByName)]
@@ -730,21 +722,7 @@ mod tests {
     }
 
     #[test]
-    fn live_floor_and_budget_read_the_same_data_directory() {
-        let installed = std::path::Path::new("/var/lib/postgresql/16/main");
-        let queried = "/tmp/other-filesystem";
-        assert_eq!(
-            select_filesystem_path(None, Some(installed), Some(queried)),
-            installed
-        );
-        assert_eq!(
-            select_filesystem_path(
-                Some(std::ffi::OsStr::new("/env/pgdata")),
-                Some(installed),
-                Some(queried),
-            ),
-            std::path::PathBuf::from("/env/pgdata")
-        );
+    fn a_full_filesystem_breaches_the_floor_and_an_unmeasured_one_does_not() {
         assert!(disk_floor_from_stats(Ok(FilesystemStats {
             total_bytes: 100 * GIB,
             free_bytes: 0,
@@ -752,5 +730,26 @@ mod tests {
         assert!(!disk_floor_from_stats(Err(
             "failed to read filesystem space".into()
         )));
+    }
+
+    #[test]
+    fn a_configured_data_directory_wins_over_the_one_postgres_reports() {
+        let configured = PostgresDataDir::new(Some("/env/pgdata".into()));
+        configured.remember("/var/lib/postgresql/16/main".into());
+        assert_eq!(
+            configured.filesystem_path(),
+            std::path::PathBuf::from("/env/pgdata")
+        );
+    }
+
+    #[test]
+    fn an_empty_reported_data_directory_does_not_hide_a_later_one() {
+        let reported = PostgresDataDir::new(None);
+        reported.remember("".into());
+        reported.remember("/var/lib/postgresql/16/main".into());
+        assert_eq!(
+            reported.filesystem_path(),
+            std::path::PathBuf::from("/var/lib/postgresql/16/main")
+        );
     }
 }
