@@ -224,22 +224,5 @@ mod tests {
                 .iter()
                 .any(|row| row.summary.starts_with(&marker) && row.kind == "membership_change")
         );
-
-        #[derive(QueryableByName)]
-        struct CountRow {
-            #[diesel(sql_type = diesel::sql_types::BigInt)]
-            count: i64,
-        }
-        let conn = pool.get().await.unwrap();
-        let events = conn
-            .interact(|conn| {
-                diesel::sql_query("SELECT COUNT(*) AS count FROM device_events WHERE kind IN ('command', 'audit')")
-                    .get_result::<CountRow>(conn)
-                    .map(|row| row.count)
-            })
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(events, 0);
     }
 }

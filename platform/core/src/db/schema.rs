@@ -140,17 +140,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    device_events (id) {
-        id -> Int8,
-        device_id -> Nullable<Uuid>,
-        #[max_length = 50]
-        kind -> Varchar,
-        payload -> Jsonb,
-        created_at -> Timestamptz,
-    }
-}
-
-diesel::table! {
     device_tombstones (device_id) {
         device_id -> Uuid,
         #[max_length = 16]
@@ -437,7 +426,6 @@ diesel::joinable!(capability_recording_bounds -> capability_identities (capabili
 diesel::joinable!(command_outcomes -> devices (device_id));
 diesel::joinable!(component_rooms -> devices (device_id));
 diesel::joinable!(component_rooms -> rooms (room_id));
-diesel::joinable!(device_events -> devices (device_id));
 diesel::joinable!(devices -> rooms (room_id));
 diesel::joinable!(energy_counter_rollups -> capability_identities (capability_id));
 diesel::joinable!(gauge_rollups -> capability_identities (capability_id));
@@ -460,7 +448,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     capability_recording_bounds,
     command_outcomes,
     component_rooms,
-    device_events,
     device_tombstones,
     devices,
     diagnostic_events,
