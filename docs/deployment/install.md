@@ -66,7 +66,7 @@ Under `/opt/nemu`:
 - `updater/` — the Updater wrapper, installed Updater binaries, the pinned release-signing key, and the installed Release (`installed-release.json`)
 - `run/updater.sock` — the Updater control socket
 
-Outside `/opt/nemu`, it installs `nemu-updater.service` (systemd). Docker Engine and the Compose plugin are installed from Docker’s official Ubuntu apt repository if missing, and `jq` and `openssl` from Ubuntu’s.
+Outside `/opt/nemu`, it installs `nemu-updater.service` (systemd) and `/etc/avahi/services/nemu.service`, which advertises the Controller by mDNS as `_nemu._tcp` on port 6368 with its `controllerId` in a TXT record. The mobile app browses for it to find a Controller to claim or pair with, then identifies it over `/api/identify`. The installer installs and enables `avahi-daemon` if it is missing; avahi also answers for `<hostname>.local`, so a host named `nemu` is reachable as `nemu.local`. Docker Engine and the Compose plugin are installed from Docker’s official Ubuntu apt repository if missing, and `jq` and `openssl` from Ubuntu’s.
 
 Before anything from a Release runs, the installer downloads the channel manifest from `https://get.nemu.sh/releases/<channel>.json` and verifies its ed25519 signature with OpenSSL against the release key. That key is pinned in the script, or the Home's own pin on a re-run. The Updater checks it again before laying the Release down.
 

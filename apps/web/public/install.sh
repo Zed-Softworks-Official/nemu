@@ -824,6 +824,51 @@ wait_for_health() {
   return 1
 }
 
+# Advertises the Controller on the LAN as `_nemu._tcp` on its API port, through
+# the host's avahi-daemon, so the mobile app finds it by mDNS. The TXT record
+# names its controllerId; the phone still asks /api/identify and pins the
+# Controller's keys before it trusts the answer. avahi also answers for
+# <hostname>.local, so a host named `nemu` is reachable as nemu.local.
+AVAHI_SERVICE_FILE="/etc/avahi/services/nemu.service"
+advertise_mdns() {
+  if ! command -v avahi-daemon >/dev/null 2>&1 && command -v apt-get >/dev/null 2>&1; then
+    log "Installing avahi-daemon to advertise the Controller by mDNS"
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get install -y -qq avahi-daemon || warn "Failed to install avahi-daemon"
+  fi
+  if ! command -v avahi-daemon >/dev/null 2>&1; then
+    warn "avahi-daemon is not installed: the mobile app won't find this Controller by mDNS"
+    return 0
+  fi
+  controller_id="$(curl -fsS "http://127.0.0.1:6368/api/identify" 2>/dev/null | jq -r '.controllerId // empty' 2>/dev/null || true)"
+  case "${controller_id}" in
+    *[!A-Za-z0-9_-]*) controller_id="" ;;
+  esac
+  txt=""
+  if [ -n "${controller_id}" ]; then
+    txt="
+    <txt-record>controllerId=${controller_id}</txt-record>"
+  else
+    warn "Could not read the controllerId; advertising _nemu._tcp without it"
+  fi
+  mkdir -p "$(dirname "${AVAHI_SERVICE_FILE}")"
+  cat >"${AVAHI_SERVICE_FILE}" <<EOF
+<?xml version="1.0" standalone='no'?>
+<!DOCTYPE service-group SYSTEM "avahi-service.dtd">
+<!-- Written by the Nemu installer. -->
+<service-group>
+  <name replace-wildcards="yes">Nemu on %h</name>
+  <service>
+    <type>_nemu._tcp</type>
+    <port>6368</port>${txt}
+  </service>
+</service-group>
+EOF
+  # avahi-daemon picks up service files by itself; make sure it runs.
+  systemctl enable --now avahi-daemon >/dev/null 2>&1 || warn "Could not start avahi-daemon"
+  log "Advertising _nemu._tcp on port 6368 by mDNS"
+}
+
 primary_ip() {
   if command -v hostname >/dev/null 2>&1; then
     hostname -I 2>/dev/null | awk '{print $1}'
@@ -841,7 +886,7 @@ Nemu is installed.
   Install dir:  ${INSTALL_DIR}
   LAN API:      http://${host_ip:-<host-ip>}:6368
   LAN HTTPS:    https://${host_ip:-<host-ip>}:6368
-  mDNS (if set): https://nemu.local:6368
+  mDNS:         _nemu._tcp on port 6368 (https://nemu.local:6368 if the host is named nemu)
   Dashboard:    https://app.nemu.sh
 
 Release channel: ${CHANNEL} (Platform ${INSTALLED_VERSION:-unknown})
@@ -975,6 +1020,7 @@ main() {
   start_stack
   install_updater_service
   wait_for_health || true
+  advertise_mdns || true
   wait_for_updater || true
   print_next_steps
   print_claim || true

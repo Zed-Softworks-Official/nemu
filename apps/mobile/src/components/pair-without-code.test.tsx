@@ -184,6 +184,57 @@ describe('Claiming a new Controller', () => {
         ).toBeNull()
     })
 
+    it('finds a Controller at nemu.local when mDNS finds nothing', async () => {
+        const { tree, pairedWith } = setup({
+            network: {
+                'http://nemu.local:6368': TWO_NEW_CONTROLLERS[
+                    GARDEN
+                ] as IdentifyResponse,
+            },
+            browsed: [],
+        })
+        await render(tree([]))
+        await openClaim()
+
+        await fireEvent.press(
+            await screen.findByRole('button', { name: 'Garden Room' })
+        )
+        await fireEvent.press(
+            screen.getByRole('button', { name: 'Set up Garden Room' })
+        )
+        await screen.findByText('Garden Room is your Home')
+        expect(pairedWith[0]?.baseUrl).toBe('http://nemu.local:6368')
+    })
+
+    it("also asks at the issued hostnames of the Account's Homes", async () => {
+        const { tree } = setup({
+            network: {
+                'https://garden.lan.nemu.sh:6368': {
+                    controllerId: 'garden',
+                    name: 'Garden Room',
+                    claimable: true,
+                },
+                [STUDIO]: TWO_NEW_CONTROLLERS[STUDIO] as IdentifyResponse,
+            },
+            browsed: [STUDIO],
+        })
+        await render(
+            tree([
+                {
+                    controllerId: 'garden',
+                    name: 'Garden Room',
+                    lanHostname: 'garden.lan.nemu.sh',
+                },
+            ])
+        )
+        await openClaim()
+
+        expect(
+            await screen.findByRole('button', { name: 'Garden Room' })
+        ).toBeTruthy()
+        expect(screen.getByRole('button', { name: 'Studio' })).toBeTruthy()
+    })
+
     it('says when no Controller answers, and can search again', async () => {
         const { tree } = setup({ network: TWO_NEW_CONTROLLERS, browsed: [] })
         await render(tree([]))
