@@ -25,6 +25,7 @@ type Setup = FakeRelayMailboxOptions & {
     enrollment?: { identityEpoch?: number }
     pair?: boolean
     counterStart?: number
+    connectTimeoutMs?: number
 }
 
 async function relayWith(setup: Setup = {}) {
@@ -38,6 +39,7 @@ async function relayWith(setup: Setup = {}) {
         counter: createMemoryRelayCounter(setup.counterStart ?? 0),
         pollIntervalMs: 1,
         commandTimeoutMs: setup.commandTimeoutMs ?? 2_000,
+        connectTimeoutMs: setup.connectTimeoutMs ?? 2_000,
         ...(setup.membershipRefreshMs === undefined
             ? {}
             : { membershipRefreshMs: setup.membershipRefreshMs }),
@@ -711,6 +713,77 @@ describe('ControllerConnection over Relay', () => {
         try {
             assert.equal(connection.getStatus().mode, 'offline')
             assert.deepEqual(mailbox.wire, [])
+        } finally {
+            connection.stop()
+        }
+    })
+})
+
+describe('Relay without a network', () => {
+    it('refuses to connect while Convex is unreachable', async () => {
+        const { mailbox, relay } = await relayWith({
+            connected: false,
+            connectTimeoutMs: 10,
+        })
+        try {
+            await assert.rejects(relay.connect(), {
+                code: 'relay_disconnected',
+            })
+            assert.deepEqual(mailbox.wire, [])
+            assert.deepEqual(mailbox.watches, [])
+        } finally {
+            relay.disconnect()
+        }
+    })
+
+    it('connects once Convex reaches the network', async () => {
+        const { mailbox, relay } = await relayWith({ connected: false })
+        const connecting = relay.connect()
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        mailbox.connected = true
+        await connecting
+        relay.disconnect()
+    })
+
+    it('keeps a phone in airplane mode offline until the network returns', async () => {
+        const mailbox = new FakeRelayMailbox({ connected: false })
+        await mailbox.pair()
+        const connection = new ControllerConnection({
+            reprobeIntervalMs: 5,
+            controllerId: FAKE_HOME_ID,
+            accessClientKeyStore: mailbox.keyStore,
+            connectors: {
+                discover: async () => null,
+                createRelayTransport: ({ controllerId }) =>
+                    new RelayTransport({
+                        convex: mailbox.convex,
+                        api: FAKE_RELAY_API,
+                        controllerId,
+                        keyStore: mailbox.keyStore,
+                        counter: createMemoryRelayCounter(0),
+                        pollIntervalMs: 1,
+                        connectTimeoutMs: 1,
+                    }),
+            },
+        })
+        const modes: string[] = []
+        connection.subscribeStatus((status) => modes.push(status.mode))
+        try {
+            await connection.start()
+            await new Promise((resolve) => setTimeout(resolve, 50))
+            assert.equal(connection.getStatus().mode, 'offline')
+            assert.ok(!modes.includes('relay'), modes.join(' '))
+            await assert.rejects(
+                connection.sendCommand({
+                    deviceId: 'lamp',
+                    payload: { state: 'ON' },
+                }),
+                { code: 'not_connected' }
+            )
+
+            mailbox.connected = true
+            await new Promise((resolve) => setTimeout(resolve, 30))
+            assert.equal(connection.getStatus().mode, 'relay')
         } finally {
             connection.stop()
         }
