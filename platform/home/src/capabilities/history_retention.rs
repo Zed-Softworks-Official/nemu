@@ -1796,7 +1796,7 @@ mod tests {
         let observed = at(1_700_000_000);
         let reading = report("late-kept", observed, id, CapabilityKind::Power, 5);
         let original = reading.observed_at;
-        let mut gate = super::super::history::HistoryGate::new(8);
+        let mut gate = super::super::history::HistoryGate::with_capacity(8);
         let state = registered_state(id, CapabilityKind::Power);
         let inside = admit(
             &mut gate,
@@ -1815,7 +1815,7 @@ mod tests {
         let rejected_id = CapabilityId::from_uuid(Uuid::from_u128(22));
         let rejected_reading = report("late-old", observed, rejected_id, CapabilityKind::Power, 5);
         let received = observed + Duration::hours(48) + Duration::seconds(1);
-        let mut gate = super::super::history::HistoryGate::new(8);
+        let mut gate = super::super::history::HistoryGate::with_capacity(8);
         let rejected_state = registered_state(rejected_id, CapabilityKind::Power);
         let rejected = admit(
             &mut gate,

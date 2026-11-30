@@ -10,8 +10,7 @@ RUN apt-get update \
 # workspace in platform/ (ADR-0038). Cargo loads every workspace member, so
 # the Updater's manifest and sources come along even though only `nemu` is
 # built. rust-toolchain.toml stays out: it would make rustup download clippy
-# and rustfmt on every build. The base image tag pins the toolchain instead,
-# and must match that file's channel.
+# and rustfmt on every build. The base image tag pins the toolchain instead.
 WORKDIR /src
 
 COPY platform/Cargo.toml platform/Cargo.lock platform/

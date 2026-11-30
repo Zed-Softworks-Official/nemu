@@ -21,7 +21,8 @@
                 "!../matter-harness/**",
                 "!../**/target/**",
                 "!../**/node_modules/**",
-                "!../**/.turbo/**"
+                "!../**/.turbo/**",
+                "!../**/.env*"
             ],
             "outputs": []
         },
@@ -34,7 +35,9 @@
                 "!../matter-harness/**",
                 "!../**/target/**",
                 "!../**/node_modules/**",
-                "!../**/.turbo/**"
+                "!../**/.turbo/**",
+                "!../**/.env*",
+                "../../.github/workflows/publish-release.yml"
             ],
             "outputs": []
         }

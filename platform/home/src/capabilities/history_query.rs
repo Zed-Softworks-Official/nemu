@@ -28,7 +28,7 @@ use crate::pairing::members::find_member_by_user_id;
 use crate::state::Home;
 
 use super::CapabilityKind;
-use super::admission_journal::{self, GapReason, HistoryHealth, MemberReason};
+use super::admission_journal::{GapReason, HistoryHealth, MemberReason};
 use super::contributor_breakdown::{
     self, AlignedBucket, BreakdownInput, BreakdownMeter, BreakdownQuantity, BreakdownScope,
     ContributorBreakdown, HomeMeterScope, SeriesProvenance,
@@ -1146,7 +1146,7 @@ pub async fn query_for_client(
                 );
                 contributor_breakdown::calculate_contributor_breakdown(&input)
             });
-            let health = admission_journal::current_health();
+            let health = state.capabilities.history_health();
             let now = Utc::now();
             let mut cursors = state
                 .history_cursors

@@ -97,6 +97,17 @@ impl UpdaterControl for MissingUpdater {
     }
 }
 
+/// A History journal path no other test Home in this process shares.
+fn test_journal_path() -> std::path::PathBuf {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    std::env::temp_dir().join(format!(
+        "nemu-test-{}-{n}-{}",
+        std::process::id(),
+        crate::config::HISTORY_JOURNAL_FILE
+    ))
+}
+
 /// A [`Home`] over `pool` with the doubles above, a fresh Controller
 /// identity named `controller_id`, and no Account verifier.
 pub fn home(pool: DbPool, controller_id: &str) -> Home {
@@ -111,8 +122,7 @@ pub fn home(pool: DbPool, controller_id: &str) -> Home {
             pool.clone(),
             pool,
             crate::config::HomeConfig {
-                history_journal_path: std::env::temp_dir()
-                    .join(crate::config::HISTORY_JOURNAL_FILE),
+                history_journal_path: test_journal_path(),
                 postgres_data_dir: None,
             },
         )),
