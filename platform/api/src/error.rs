@@ -6,56 +6,10 @@ use serde::Serialize;
 use nemu_home::events::ErrorBody;
 use nemu_home::{Error, ErrorKind};
 
+/// A domain [`Error`] on its way out as an HTTP response: the status comes
+/// from its [`ErrorKind`], the JSON body from its code, message and details.
 #[derive(Debug)]
-pub struct ApiError {
-    pub status: StatusCode,
-    pub code: String,
-    pub message: String,
-    /// Structured context a client can act on, such as the Devices that
-    /// keep a Room from being deleted.
-    /// Boxed so `ApiResult` stays small.
-    pub details: Option<Box<serde_json::Value>>,
-}
-
-impl ApiError {
-    pub fn new(status: StatusCode, code: impl Into<String>, message: impl Into<String>) -> Self {
-        Self {
-            status,
-            code: code.into(),
-            message: message.into(),
-            details: None,
-        }
-    }
-
-    pub fn with_details(mut self, details: Option<serde_json::Value>) -> Self {
-        self.details = details.map(Box::new);
-        self
-    }
-
-    pub fn not_found(code: impl Into<String>, message: impl Into<String>) -> Self {
-        Self::new(StatusCode::NOT_FOUND, code, message)
-    }
-
-    pub fn bad_request(code: impl Into<String>, message: impl Into<String>) -> Self {
-        Self::new(StatusCode::BAD_REQUEST, code, message)
-    }
-
-    pub fn forbidden(code: impl Into<String>, message: impl Into<String>) -> Self {
-        Self::new(StatusCode::FORBIDDEN, code, message)
-    }
-
-    pub fn conflict(code: impl Into<String>, message: impl Into<String>) -> Self {
-        Self::new(StatusCode::CONFLICT, code, message)
-    }
-
-    pub fn internal(message: impl Into<String>) -> Self {
-        Self::new(StatusCode::INTERNAL_SERVER_ERROR, "internal_error", message)
-    }
-
-    pub fn service_unavailable(code: impl Into<String>, message: impl Into<String>) -> Self {
-        Self::new(StatusCode::SERVICE_UNAVAILABLE, code, message)
-    }
-}
+pub struct ApiError(Error);
 
 #[derive(Serialize)]
 struct ErrorEnvelope {
@@ -64,14 +18,20 @@ struct ErrorEnvelope {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
+        let Error {
+            kind,
+            code,
+            message,
+            details,
+        } = self.0;
         let body = Json(ErrorEnvelope {
             error: ErrorBody {
-                code: self.code,
-                message: self.message,
-                details: self.details.map(|details| *details),
+                code,
+                message,
+                details: details.map(|details| *details),
             },
         });
-        (self.status, body).into_response()
+        (status_of(kind), body).into_response()
     }
 }
 
@@ -91,12 +51,7 @@ pub fn status_of(kind: ErrorKind) -> StatusCode {
 
 impl From<Error> for ApiError {
     fn from(error: Error) -> Self {
-        Self {
-            status: status_of(error.kind),
-            code: error.code,
-            message: error.message,
-            details: error.details,
-        }
+        Self(error)
     }
 }
 
@@ -118,3 +73,47 @@ through_domain_error!(
 );
 
 pub(crate) type ApiResult<T> = Result<T, ApiError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn answer(error: Error) -> (StatusCode, String) {
+        let response = ApiError::from(error).into_response();
+        let status = response.status();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        (status, String::from_utf8(body.to_vec()).unwrap())
+    }
+
+    #[tokio::test]
+    async fn a_domain_error_answers_with_its_kinds_status_and_its_body() {
+        assert_eq!(
+            answer(Error::not_found("room_not_found", "No such Room")).await,
+            (
+                StatusCode::NOT_FOUND,
+                r#"{"error":{"code":"room_not_found","message":"No such Room"}}"#.to_string()
+            )
+        );
+        assert_eq!(
+            answer(
+                Error::conflict("room_not_empty", "Move its Devices first")
+                    .with_details(Some(serde_json::json!({ "devices": ["d1"] })))
+            )
+            .await,
+            (
+                StatusCode::CONFLICT,
+                r#"{"error":{"code":"room_not_empty","message":"Move its Devices first","details":{"devices":["d1"]}}}"#
+                    .to_string()
+            )
+        );
+        assert_eq!(
+            answer(Error::internal("boom")).await,
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                r#"{"error":{"code":"internal_error","message":"boom"}}"#.to_string()
+            )
+        );
+    }
+}

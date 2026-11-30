@@ -15,8 +15,9 @@ use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::error::{ApiError, ApiResult};
+use crate::error::ApiResult;
 use crate::state::ApiState;
+use nemu_home::Error;
 use nemu_home::pairing::exchange::{self, PairingClaims, PairingSecret};
 use nemu_home::pairing::local_sessions::open_local_session;
 use nemu_home::pairing::signed::{self, PairOutcome};
@@ -98,8 +99,8 @@ pub(crate) struct OpenSessionResponse {
     pub expires_in_seconds: u64,
 }
 
-fn malformed(field: &str) -> ApiError {
-    ApiError::bad_request(
+fn malformed(field: &str) -> Error {
+    Error::bad_request(
         "invalid_pairing_message",
         format!("{field} is not valid base64url"),
     )
@@ -107,10 +108,11 @@ fn malformed(field: &str) -> ApiError {
 
 fn run_id(raw: &str) -> ApiResult<Uuid> {
     Uuid::parse_str(raw).map_err(|_| {
-        ApiError::not_found(
+        Error::not_found(
             "pairing_run_not_found",
             "This pairing attempt expired. Start pairing again.",
         )
+        .into()
     })
 }
 
@@ -233,7 +235,7 @@ pub(crate) async fn open(
     Json(body): Json<OpenSessionBody>,
 ) -> ApiResult<(StatusCode, Json<OpenSessionResponse>)> {
     let bad = || {
-        ApiError::bad_request(
+        Error::bad_request(
             "invalid_request",
             "nonce, signature and clientNonce must be base64url",
         )

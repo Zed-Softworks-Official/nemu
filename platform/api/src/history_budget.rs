@@ -7,6 +7,7 @@ use serde::Deserialize;
 
 use crate::error::{ApiError, ApiResult};
 use crate::state::ApiState;
+use nemu_home::Error;
 use nemu_home::audit::{AuditKind, AuditWrite};
 use nemu_home::caller::AuthenticatedClient;
 use nemu_home::capabilities::history_budget::{
@@ -79,7 +80,7 @@ pub(crate) async fn show(
     require_owner(&state.home, &auth).await?;
     let snapshot = history_budget::load_snapshot(&state.home.db)
         .await
-        .map_err(ApiError::internal)?;
+        .map_err(Error::internal)?;
     Ok(Json(snapshot.view()))
 }
 
@@ -90,14 +91,14 @@ pub(crate) async fn update(
 ) -> Result<Json<HistoryBudgetView>, UpdateError> {
     require_owner(&state.home, &auth).await?;
     let stored = i64::try_from(body.budget_bytes).map_err(|_| {
-        ApiError::bad_request(
+        Error::bad_request(
             "invalid_budget",
             "History budget must fit in a signed 64-bit integer",
         )
     })?;
     let snapshot = history_budget::load_snapshot(&state.home.db)
         .await
-        .map_err(ApiError::internal)?;
+        .map_err(Error::internal)?;
     let decision = history_budget::evaluate_budget_change(
         snapshot.effective_budget_bytes(),
         body.budget_bytes,
@@ -115,7 +116,7 @@ pub(crate) async fn update(
     );
     history_budget::store_budget(&state.home.db, stored, Utc::now(), audit)
         .await
-        .map_err(ApiError::internal)?;
+        .map_err(Error::internal)?;
     let mut snapshot = snapshot;
     snapshot.configured_budget_bytes = Some(body.budget_bytes);
     Ok(Json(snapshot.view()))

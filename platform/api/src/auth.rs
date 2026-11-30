@@ -1,12 +1,13 @@
 use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::http::{HeaderMap, Uri};
 
 use nemu_home::caller::AuthenticatedClient;
 use nemu_home::pairing::local_sessions;
 
 use crate::error::ApiError;
 use crate::state::ApiState;
+use nemu_home::{Error, ErrorKind};
 
 /// The `Authorization` scheme for a Local session.
 pub(crate) const LOCAL_SESSION_SCHEME: &str = "NemuSession";
@@ -33,8 +34,8 @@ impl FromRequestParts<ApiState> for AuthenticatedClient {
     }
 }
 
-fn unauthorized(code: &str, message: &str) -> ApiError {
-    ApiError::new(StatusCode::UNAUTHORIZED, code, message)
+fn unauthorized(code: &str, message: &str) -> Error {
+    Error::new(ErrorKind::Unauthorized, code, message)
 }
 
 /// Authenticates a LAN request by its Local session.
@@ -51,7 +52,8 @@ pub(crate) async fn authenticate(
         return Err(unauthorized(
             BEARER_TOKEN_RETIRED,
             "Bearer tokens no longer work. Pair this device again at home.",
-        ));
+        )
+        .into());
     }
     let session = extract_local_session(headers)
         .or_else(|| extract_query(uri, LOCAL_SESSION_QUERY))

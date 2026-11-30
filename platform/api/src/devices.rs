@@ -5,8 +5,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use uuid::Uuid;
 
-use crate::error::{ApiError, ApiResult};
+use crate::error::ApiResult;
 use crate::state::ApiState;
+use nemu_home::Error;
 use nemu_home::caller::AuthenticatedClient;
 use nemu_home::commands::{COMMAND_ID_HEADER, CommandError, execute_set, require_command_id};
 use nemu_home::events::DeviceResource;
@@ -57,7 +58,7 @@ pub(crate) async fn list_devices(
 ) -> ApiResult<Json<DevicesResponse>> {
     let devices = if let Some(room) = &query.room {
         let room_id = Uuid::parse_str(room)
-            .map_err(|_| ApiError::bad_request("invalid_room", "room query must be a UUID"))?;
+            .map_err(|_| Error::bad_request("invalid_room", "room query must be a UUID"))?;
         state.home.registry.list_by_room(room_id).await
     } else {
         state.home.registry.list().await
@@ -82,7 +83,7 @@ pub(crate) async fn get_device(
         .registry
         .get(device_id)
         .await
-        .ok_or_else(|| ApiError::not_found("device_not_found", "device not found"))?;
+        .ok_or_else(|| Error::not_found("device_not_found", "device not found"))?;
     Ok(Json(
         state.home.registry.to_resource(&state.home, &device).await,
     ))
@@ -183,19 +184,20 @@ pub(crate) struct StatusOk {
 }
 
 fn parse_device_id(id: &str) -> ApiResult<Uuid> {
-    Uuid::parse_str(id).map_err(|_| ApiError::bad_request("invalid_id", "device id must be a UUID"))
+    Ok(Uuid::parse_str(id)
+        .map_err(|_| Error::bad_request("invalid_id", "device id must be a UUID"))?)
 }
 
-fn command_to_api(err: CommandError) -> ApiError {
+fn command_to_api(err: CommandError) -> Error {
     match err {
-        CommandError::DeviceNotFound => ApiError::not_found(err.code(), err.to_string()),
+        CommandError::DeviceNotFound => Error::not_found(err.code(), err.to_string()),
         CommandError::Unavailable
         | CommandError::Unconfirmed
         | CommandError::Failed(_)
-        | CommandError::Maintenance => ApiError::conflict(err.code(), err.to_string()),
-        CommandError::Mqtt(msg) => ApiError::service_unavailable("mqtt_error", msg),
-        CommandError::InvalidId => ApiError::bad_request(err.code(), err.to_string()),
-        CommandError::Store(msg) => ApiError::internal(msg),
+        | CommandError::Maintenance => Error::conflict(err.code(), err.to_string()),
+        CommandError::Mqtt(msg) => Error::service_unavailable("mqtt_error", msg),
+        CommandError::InvalidId => Error::bad_request(err.code(), err.to_string()),
+        CommandError::Store(msg) => Error::internal(msg),
     }
 }
 

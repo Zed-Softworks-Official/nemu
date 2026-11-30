@@ -10,8 +10,9 @@ use nemu_home::updates::{
     switch_release_channel,
 };
 
-use crate::error::{ApiError, ApiResult};
+use crate::error::ApiResult;
 use crate::state::ApiState;
+use nemu_home::Error;
 
 pub(crate) async fn status(
     State(state): State<ApiState>,
@@ -34,7 +35,9 @@ fn parse_confirmed_release(body: &[u8]) -> ApiResult<Option<String>> {
     }
     serde_json::from_slice::<ApplyUpdateRequest>(body)
         .map(|request| request.platform_version)
-        .map_err(|_| ApiError::bad_request("invalid_request", "The install request is not valid"))
+        .map_err(|_| {
+            Error::bad_request("invalid_request", "The install request is not valid").into()
+        })
 }
 
 pub(crate) async fn apply(

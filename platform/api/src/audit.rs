@@ -3,7 +3,9 @@ use axum::extract::State;
 use serde::Serialize;
 use serde_json::Value as JsonValue;
 
-use crate::error::{ApiError, ApiResult};
+use nemu_home::Error;
+
+use crate::error::ApiResult;
 use crate::state::ApiState;
 use nemu_home::audit::{self, AuditRow};
 use nemu_home::caller::AuthenticatedClient;
@@ -45,7 +47,7 @@ pub(crate) async fn list_audit(
     require_owner(&state.home, &auth).await?;
     let records = audit::list_recent(&state.home.db, 200)
         .await
-        .map_err(ApiError::internal)?;
+        .map_err(Error::internal)?;
     Ok(Json(AuditResponse {
         records: records.into_iter().map(AuditRecordResponse::from).collect(),
     }))
