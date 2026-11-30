@@ -30,6 +30,7 @@ const CONTROLLER_ID: &str = "nemu_00000000cafef00d";
 async fn empty_home() -> DbPool {
     let pool = test_support::test_pool();
     test_support::clear_memberships(&pool).await;
+    test_support::clear_rooms(&pool).await;
     pool
 }
 
