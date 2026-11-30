@@ -429,8 +429,7 @@ pub fn spawn_mqtt_loop(home: Home, mqtt: MqttHandle, mut eventloop: rumqttc::Eve
     let state = MqttState { home, mqtt };
     tokio::spawn(async move {
         let mut backoff_ms: u64 = 500;
-        let mut was_online = BridgeOnlineFlags::default();
-        let mut zigbee_journal = match read_setting(&state.db, ZIGBEE_METER_JOURNAL).await {
+        let zigbee_journal = match read_setting(&state.db, ZIGBEE_METER_JOURNAL).await {
             Ok(Some(raw)) => ZigbeeJournal::parse(&raw),
             Ok(None) => ZigbeeJournal::default(),
             Err(error) => {
@@ -438,8 +437,12 @@ pub fn spawn_mqtt_loop(home: Home, mqtt: MqttHandle, mut eventloop: rumqttc::Eve
                 ZigbeeJournal::default()
             }
         };
-        let mut adapter_manifests: HashMap<String, AdapterCapabilityManifest> = HashMap::new();
-        let mut adapter_reports: HashMap<String, AdapterObservationReport> = HashMap::new();
+        let mut loop_state = LoopState {
+            was_online: BridgeOnlineFlags::default(),
+            zigbee_journal,
+            adapter_manifests: HashMap::new(),
+            adapter_reports: HashMap::new(),
+        };
 
         loop {
             match eventloop.poll().await {
@@ -459,17 +462,9 @@ pub fn spawn_mqtt_loop(home: Home, mqtt: MqttHandle, mut eventloop: rumqttc::Eve
                 Ok(Event::Incoming(Incoming::Publish(publish))) => {
                     let topic = publish.topic.clone();
                     let payload = String::from_utf8_lossy(&publish.payload).to_string();
-                    if let Err(e) = handle_publish(
-                        &state,
-                        &topic,
-                        &payload,
-                        publish.retain,
-                        &mut was_online,
-                        &mut zigbee_journal,
-                        &mut adapter_manifests,
-                        &mut adapter_reports,
-                    )
-                    .await
+                    if let Err(e) =
+                        handle_publish(&state, &topic, &payload, publish.retain, &mut loop_state)
+                            .await
                     {
                         if state
                             .mqtt
@@ -521,16 +516,27 @@ async fn resolve_topic_device(
     }
 }
 
+/// What the MQTT loop remembers between messages, for as long as Core runs.
+struct LoopState {
+    was_online: BridgeOnlineFlags,
+    zigbee_journal: ZigbeeJournal,
+    adapter_manifests: HashMap<String, AdapterCapabilityManifest>,
+    adapter_reports: HashMap<String, AdapterObservationReport>,
+}
+
 async fn handle_publish(
     state: &MqttState,
     topic: &str,
     payload: &str,
     retained: bool,
-    was_online: &mut BridgeOnlineFlags,
-    zigbee_journal: &mut ZigbeeJournal,
-    adapter_manifests: &mut HashMap<String, AdapterCapabilityManifest>,
-    adapter_reports: &mut HashMap<String, AdapterObservationReport>,
+    loop_state: &mut LoopState,
 ) -> Result<(), String> {
+    let LoopState {
+        was_online,
+        zigbee_journal,
+        adapter_manifests,
+        adapter_reports,
+    } = loop_state;
     let Some(bridge) = state.mqtt.bridge_for_topic(topic).cloned() else {
         return Ok(());
     };
@@ -961,14 +967,13 @@ async fn handle_capability_observations(
     };
     let key = format!("{}:{}", protocol.as_str(), device.external_id);
     adapter_reports.insert(key.clone(), report.clone());
-    if adapter_manifests.contains_key(&key) {
-        if let Err(error) =
+    if adapter_manifests.contains_key(&key)
+        && let Err(error) =
             state
                 .capabilities
                 .ingest_registered_report(&identity, &report, Utc::now())
-        {
-            warn!(error = %error, "failed to ingest Capability observations");
-        }
+    {
+        warn!(error = %error, "failed to ingest Capability observations");
     }
     Ok(())
 }
