@@ -229,10 +229,15 @@ mod tests {
     use super::*;
     use crate::db::models::{NewDevice, NewRoom, Room};
 
-    fn connection() -> PgConnection {
-        let url = std::env::var("CAPABILITY_TEST_DATABASE_URL")
-            .expect("CAPABILITY_TEST_DATABASE_URL must name the isolated test database");
-        PgConnection::establish(&url).expect("connect to the isolated test database")
+    /// Runs `test` on a connection to the isolated test database.
+    async fn on_test_database(test: impl FnOnce(&mut PgConnection) + Send + 'static) {
+        let conn = nemu_db::test_pool()
+            .get()
+            .await
+            .expect("connect to the isolated test database");
+        if let Err(deadpool_diesel::InteractError::Panic(panic)) = conn.interact(test).await {
+            std::panic::resume_unwind(panic);
+        }
     }
 
     fn insert_room(conn: &mut PgConnection, name: &str) -> Uuid {
@@ -268,73 +273,71 @@ mod tests {
             .unwrap()
     }
 
-    #[test]
+    #[tokio::test]
     #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-    fn removing_a_device_keeps_a_device_tombstone() {
-        let mut conn = connection();
-        let room = insert_room(&mut conn, "Study");
-        let other_room = insert_room(&mut conn, "Hall");
-        let device = insert_device(&mut conn, Some(room));
-        set_component_room(&mut conn, device.id, "l2", Some(other_room)).unwrap();
-        let removed_at = Utc::now();
+    async fn removing_a_device_keeps_a_device_tombstone() {
+        on_test_database(|conn| {
+            let room = insert_room(conn, "Study");
+            let other_room = insert_room(conn, "Hall");
+            let device = insert_device(conn, Some(room));
+            set_component_room(conn, device.id, "l2", Some(other_room)).unwrap();
+            let removed_at = Utc::now();
 
-        let tombstone = tombstone_and_delete_device(&mut conn, device.id, removed_at)
-            .unwrap()
-            .expect("tombstone");
-
-        let remaining = devices::table
-            .filter(devices::id.eq(device.id))
-            .count()
-            .get_result::<i64>(&mut conn)
-            .unwrap();
-        assert_eq!(remaining, 0, "the active Device is gone");
-        let stored = device_tombstones::table
-            .filter(device_tombstones::device_id.eq(device.id))
-            .select(DeviceTombstone::as_select())
-            .get_result::<DeviceTombstone>(&mut conn)
-            .unwrap();
-        assert_eq!(stored.external_id, device.external_id);
-        assert_eq!(stored.protocol, "zigbee");
-        assert_eq!(stored.friendly_name, "Desk lamp");
-        assert_eq!(stored.model.as_deref(), Some("LED1623G12"));
-        assert_eq!(stored.room_id, Some(room));
-        assert_eq!(
-            stored.component_rooms,
-            serde_json::json!({ "l2": other_room.to_string() })
-        );
-        assert_eq!(tombstone.device_id, device.id);
-        assert!(
-            !load_component_rooms(&mut conn)
+            let tombstone = tombstone_and_delete_device(conn, device.id, removed_at)
                 .unwrap()
-                .contains_key(&device.id),
-            "Component assignments end with the active Device"
-        );
-        assert_eq!(
-            tombstone_and_delete_device(&mut conn, device.id, removed_at).unwrap(),
-            None
-        );
+                .expect("tombstone");
+
+            let remaining = devices::table
+                .filter(devices::id.eq(device.id))
+                .count()
+                .get_result::<i64>(conn)
+                .unwrap();
+            assert_eq!(remaining, 0, "the active Device is gone");
+            let stored = device_tombstones::table
+                .filter(device_tombstones::device_id.eq(device.id))
+                .select(DeviceTombstone::as_select())
+                .get_result::<DeviceTombstone>(conn)
+                .unwrap();
+            assert_eq!(stored.external_id, device.external_id);
+            assert_eq!(stored.protocol, "zigbee");
+            assert_eq!(stored.friendly_name, "Desk lamp");
+            assert_eq!(stored.model.as_deref(), Some("LED1623G12"));
+            assert_eq!(stored.room_id, Some(room));
+            assert_eq!(
+                stored.component_rooms,
+                serde_json::json!({ "l2": other_room.to_string() })
+            );
+            assert_eq!(tombstone.device_id, device.id);
+            assert!(
+                !load_component_rooms(conn).unwrap().contains_key(&device.id),
+                "Component assignments end with the active Device"
+            );
+            assert_eq!(
+                tombstone_and_delete_device(conn, device.id, removed_at).unwrap(),
+                None
+            );
+        })
+        .await;
     }
 
-    #[test]
+    #[tokio::test]
     #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-    fn component_room_assignments_override_and_clear() {
-        let mut conn = connection();
-        let room = insert_room(&mut conn, "Lounge");
-        let device = insert_device(&mut conn, None);
+    async fn component_room_assignments_override_and_clear() {
+        on_test_database(|conn| {
+            let room = insert_room(conn, "Lounge");
+            let device = insert_device(conn, None);
 
-        set_component_room(&mut conn, device.id, "outlet-1", Some(room)).unwrap();
-        assert_eq!(
-            load_component_rooms(&mut conn).unwrap().get(&device.id),
-            Some(&BTreeMap::from([("outlet-1".to_string(), room)]))
-        );
-        set_component_room(&mut conn, device.id, "outlet-1", None).unwrap();
-        assert!(
-            !load_component_rooms(&mut conn)
-                .unwrap()
-                .contains_key(&device.id)
-        );
-        assert!(room_exists(&mut conn, room).unwrap());
-        assert!(!room_exists(&mut conn, Uuid::new_v4()).unwrap());
+            set_component_room(conn, device.id, "outlet-1", Some(room)).unwrap();
+            assert_eq!(
+                load_component_rooms(conn).unwrap().get(&device.id),
+                Some(&BTreeMap::from([("outlet-1".to_string(), room)]))
+            );
+            set_component_room(conn, device.id, "outlet-1", None).unwrap();
+            assert!(!load_component_rooms(conn).unwrap().contains_key(&device.id));
+            assert!(room_exists(conn, room).unwrap());
+            assert!(!room_exists(conn, Uuid::new_v4()).unwrap());
+        })
+        .await;
     }
 
     fn room_deletion_audits(conn: &mut PgConnection, room_id: Uuid) -> Vec<serde_json::Value> {
@@ -361,116 +364,120 @@ mod tests {
         crate::setup::room_deletion_audit(Some("user-1".into()), moved)
     }
 
-    #[test]
+    #[tokio::test]
     #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-    fn deleting_a_room_moves_its_devices_and_components_to_another_room() {
-        let mut conn = connection();
-        let room = insert_room(&mut conn, "Garage");
-        let destination = insert_room(&mut conn, "Hall");
-        let elsewhere = insert_room(&mut conn, "Study");
-        let lamp = insert_device(&mut conn, Some(room));
-        let fan = insert_device(&mut conn, Some(room));
-        let strip = insert_device(&mut conn, Some(elsewhere));
-        set_component_room(&mut conn, strip.id, "l1", Some(room)).unwrap();
-        set_component_room(&mut conn, strip.id, "l2", Some(elsewhere)).unwrap();
+    async fn deleting_a_room_moves_its_devices_and_components_to_another_room() {
+        on_test_database(|conn| {
+            let room = insert_room(conn, "Garage");
+            let destination = insert_room(conn, "Hall");
+            let elsewhere = insert_room(conn, "Study");
+            let lamp = insert_device(conn, Some(room));
+            let fan = insert_device(conn, Some(room));
+            let strip = insert_device(conn, Some(elsewhere));
+            set_component_room(conn, strip.id, "l1", Some(room)).unwrap();
+            set_component_room(conn, strip.id, "l2", Some(elsewhere)).unwrap();
 
-        let deletion =
-            delete_room_moving_contents(&mut conn, room, Some(destination), audit_for).unwrap();
+            let deletion =
+                delete_room_moving_contents(conn, room, Some(destination), audit_for).unwrap();
 
-        assert_eq!(
-            deletion,
-            RoomDeletion::Deleted(RoomMove {
-                room_id: room,
-                room_name: "Garage".into(),
-                destination: Some(destination),
-                devices_moved: 2,
-                components_moved: 1,
-            })
-        );
-        assert!(!room_exists(&mut conn, room).unwrap(), "the Room is gone");
-        assert_eq!(device_room(&mut conn, lamp.id), Some(destination));
-        assert_eq!(device_room(&mut conn, fan.id), Some(destination));
-        assert_eq!(device_room(&mut conn, strip.id), Some(elsewhere));
-        assert_eq!(
-            load_component_rooms(&mut conn).unwrap().get(&strip.id),
-            Some(&BTreeMap::from([
-                ("l1".to_string(), destination),
-                ("l2".to_string(), elsewhere),
-            ]))
-        );
-        let audits = room_deletion_audits(&mut conn, room);
-        assert_eq!(audits.len(), 1, "exactly one Audit log entry");
-        assert_eq!(
-            audits[0]["destinationRoomId"],
-            serde_json::json!(destination)
-        );
-        assert_eq!(audits[0]["devicesMoved"], 2);
-        assert_eq!(audits[0]["componentsMoved"], 1);
+            assert_eq!(
+                deletion,
+                RoomDeletion::Deleted(RoomMove {
+                    room_id: room,
+                    room_name: "Garage".into(),
+                    destination: Some(destination),
+                    devices_moved: 2,
+                    components_moved: 1,
+                })
+            );
+            assert!(!room_exists(conn, room).unwrap(), "the Room is gone");
+            assert_eq!(device_room(conn, lamp.id), Some(destination));
+            assert_eq!(device_room(conn, fan.id), Some(destination));
+            assert_eq!(device_room(conn, strip.id), Some(elsewhere));
+            assert_eq!(
+                load_component_rooms(conn).unwrap().get(&strip.id),
+                Some(&BTreeMap::from([
+                    ("l1".to_string(), destination),
+                    ("l2".to_string(), elsewhere),
+                ]))
+            );
+            let audits = room_deletion_audits(conn, room);
+            assert_eq!(audits.len(), 1, "exactly one Audit log entry");
+            assert_eq!(
+                audits[0]["destinationRoomId"],
+                serde_json::json!(destination)
+            );
+            assert_eq!(audits[0]["devicesMoved"], 2);
+            assert_eq!(audits[0]["componentsMoved"], 1);
+        })
+        .await;
     }
 
-    #[test]
+    #[tokio::test]
     #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-    fn deleting_a_room_to_no_room_unassigns_its_devices_and_components() {
-        let mut conn = connection();
-        let room = insert_room(&mut conn, "Attic");
-        let elsewhere = insert_room(&mut conn, "Porch");
-        let lamp = insert_device(&mut conn, Some(room));
-        let strip = insert_device(&mut conn, Some(elsewhere));
-        set_component_room(&mut conn, strip.id, "l1", Some(room)).unwrap();
+    async fn deleting_a_room_to_no_room_unassigns_its_devices_and_components() {
+        on_test_database(|conn| {
+            let room = insert_room(conn, "Attic");
+            let elsewhere = insert_room(conn, "Porch");
+            let lamp = insert_device(conn, Some(room));
+            let strip = insert_device(conn, Some(elsewhere));
+            set_component_room(conn, strip.id, "l1", Some(room)).unwrap();
 
-        let deletion = delete_room_moving_contents(&mut conn, room, None, audit_for).unwrap();
+            let deletion = delete_room_moving_contents(conn, room, None, audit_for).unwrap();
 
-        assert!(matches!(
-            deletion,
-            RoomDeletion::Deleted(RoomMove {
-                destination: None,
-                devices_moved: 1,
-                components_moved: 1,
-                ..
-            })
-        ));
-        assert!(!room_exists(&mut conn, room).unwrap());
-        assert_eq!(device_room(&mut conn, lamp.id), None);
-        assert!(
-            !load_component_rooms(&mut conn)
-                .unwrap()
-                .contains_key(&strip.id),
-            "the Component follows its Device's Room again"
-        );
-        let audits = room_deletion_audits(&mut conn, room);
-        assert_eq!(audits.len(), 1);
-        assert_eq!(audits[0]["destinationRoomId"], serde_json::Value::Null);
+            assert!(matches!(
+                deletion,
+                RoomDeletion::Deleted(RoomMove {
+                    destination: None,
+                    devices_moved: 1,
+                    components_moved: 1,
+                    ..
+                })
+            ));
+            assert!(!room_exists(conn, room).unwrap());
+            assert_eq!(device_room(conn, lamp.id), None);
+            assert!(
+                !load_component_rooms(conn).unwrap().contains_key(&strip.id),
+                "the Component follows its Device's Room again"
+            );
+            let audits = room_deletion_audits(conn, room);
+            assert_eq!(audits.len(), 1);
+            assert_eq!(audits[0]["destinationRoomId"], serde_json::Value::Null);
+        })
+        .await;
     }
 
-    #[test]
+    #[tokio::test]
     #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-    fn deleting_a_room_to_an_invalid_destination_changes_nothing() {
-        let mut conn = connection();
-        let room = insert_room(&mut conn, "Cellar");
-        let elsewhere = insert_room(&mut conn, "Loft");
-        let lamp = insert_device(&mut conn, Some(room));
-        let strip = insert_device(&mut conn, Some(elsewhere));
-        set_component_room(&mut conn, strip.id, "l1", Some(room)).unwrap();
+    async fn deleting_a_room_to_an_invalid_destination_changes_nothing() {
+        on_test_database(|conn| {
+            let room = insert_room(conn, "Cellar");
+            let elsewhere = insert_room(conn, "Loft");
+            let lamp = insert_device(conn, Some(room));
+            let strip = insert_device(conn, Some(elsewhere));
+            set_component_room(conn, strip.id, "l1", Some(room)).unwrap();
 
-        assert_eq!(
-            delete_room_moving_contents(&mut conn, room, Some(room), audit_for).unwrap(),
-            RoomDeletion::DestinationIsRoom
-        );
-        assert_eq!(
-            delete_room_moving_contents(&mut conn, room, Some(Uuid::new_v4()), audit_for).unwrap(),
-            RoomDeletion::DestinationNotFound
-        );
+            assert_eq!(
+                delete_room_moving_contents(conn, room, Some(room), audit_for).unwrap(),
+                RoomDeletion::DestinationIsRoom
+            );
+            assert_eq!(
+                delete_room_moving_contents(conn, room, Some(Uuid::new_v4()), audit_for).unwrap(),
+                RoomDeletion::DestinationNotFound
+            );
 
-        assert!(room_exists(&mut conn, room).unwrap(), "the Room remains");
-        assert_eq!(device_room(&mut conn, lamp.id), Some(room));
-        assert_eq!(
-            load_component_rooms(&mut conn).unwrap().get(&strip.id),
-            Some(&BTreeMap::from([("l1".to_string(), room)]))
-        );
-        assert!(room_deletion_audits(&mut conn, room).is_empty());
-        assert_eq!(
-            delete_room_moving_contents(&mut conn, Uuid::new_v4(), None, audit_for).unwrap(),
-            RoomDeletion::NotFound
-        );
+            assert!(room_exists(conn, room).unwrap(), "the Room remains");
+            assert_eq!(device_room(conn, lamp.id), Some(room));
+            assert_eq!(
+                load_component_rooms(conn).unwrap().get(&strip.id),
+                Some(&BTreeMap::from([("l1".to_string(), room)]))
+            );
+            assert!(room_deletion_audits(conn, room).is_empty());
+            assert_eq!(
+                delete_room_moving_contents(conn, Uuid::new_v4(), None, audit_for).unwrap(),
+                RoomDeletion::NotFound
+            );
+        })
+        .await;
     }
 }
