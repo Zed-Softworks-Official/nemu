@@ -36,7 +36,6 @@ export function ClaimControllerScreen(props: { onBack: () => void }) {
         void round
         const abort = new AbortController()
         let poll: ReturnType<typeof setTimeout> | undefined
-        setSearch({ phase: 'searching' })
         findControllers(abort.signal).then(
             (controllers) => {
                 if (abort.signal.aborted) return
