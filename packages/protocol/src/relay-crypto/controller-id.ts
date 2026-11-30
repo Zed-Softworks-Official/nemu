@@ -1,7 +1,6 @@
 // The Controller ID is derived from the Controller's first Ed25519 identity
-// key (ADR-0041), so no other key can hold it. Core's `crypto` and
-// `identity` modules are the Rust twins; both are pinned by the
-// `controllerId` wire vector, with the LAN hostname named for the ID.
+// key (ADR-0041), so no other key can hold it. Core's `crypto` module is the
+// Rust twin; both are pinned by the `controllerId` wire vector.
 
 import { sha256 } from '@noble/hashes/sha2.js'
 
@@ -20,9 +19,4 @@ export function deriveControllerId(signingPublicKey: Uint8Array): string {
 
 export function isControllerId(value: unknown): value is string {
     return typeof value === 'string' && CONTROLLER_ID_PATTERN.test(value)
-}
-
-/** The LAN hostname for a Controller ID: `_` becomes `-` under the LAN zone. */
-export function lanHostnameFor(controllerId: string, zone: string): string {
-    return `${controllerId.replaceAll('_', '-')}.lan.${zone}`
 }

@@ -20,7 +20,7 @@ import {
     signControllerRegistration,
     signControllerSession,
 } from './controller-auth.ts'
-import { deriveControllerId, lanHostnameFor } from './controller-id.ts'
+import { deriveControllerId } from './controller-id.ts'
 import {
     CpaceInitiator,
     CpaceResponder,
@@ -1082,9 +1082,9 @@ export async function buildRelayCryptoVectors() {
         keys: { controller, accessClient, impostor },
         controllerId: {
             signingPublic: controller.signingPublic,
-            controllerId: CONTROLLER_ID,
-            lanZone: 'nemu.sh',
-            lanHostname: lanHostnameFor(CONTROLLER_ID, 'nemu.sh'),
+            controllerId: deriveControllerId(
+                hexDecode(controller.signingPublic)
+            ),
         },
         ed25519: ed25519EdgeCases(),
         pairing: pairingVectors(controller, accessClient),

@@ -75,9 +75,6 @@ fn load_or_create_identity_sync(
         stored => {
             set_string(conn, KEY_CONTROLLER_ID, &controller_id)?;
             if let Some(previous) = stored {
-                diesel::delete(settings::table.find(KEY_LAN_HOSTNAME))
-                    .execute(conn)
-                    .map_err(|e| format!("settings write failed: {e}"))?;
                 info!(
                     previous = %previous,
                     controller_id = %controller_id,
@@ -285,43 +282,26 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
     async fn an_old_random_controller_id_is_replaced_by_the_one_derived_from_the_kept_key() {
-        use base64::Engine;
         let _home = crate::db::HOME_TABLES.lock().await;
         let pool = crate::db::test_pool();
-        let kept = load_or_create_identity(&pool, "Home").await.unwrap();
-        // The `controller` signing key of the shared relay-crypto vectors.
-        let vector_key = base64::engine::general_purpose::STANDARD.encode(
-            hex::decode("3acff3161e1e1581410cf9fb3ec8f0cf75488c5e4df1b5a9d36fe6ed98b5d88d")
-                .unwrap(),
-        );
-        write_setting(&pool, KEY_PRIVATE_KEY, &vector_key)
-            .await
-            .unwrap();
+        let before = load_or_create_identity(&pool, "Home").await.unwrap();
         let old_random_id = "nemu_0123456789abcdef";
         write_setting(&pool, KEY_CONTROLLER_ID, old_random_id)
-            .await
-            .unwrap();
-        let old_hostname = lan_hostname_for(old_random_id, "nemu.sh");
-        write_setting(&pool, KEY_LAN_HOSTNAME, &old_hostname)
             .await
             .unwrap();
 
         let after = load_or_create_identity(&pool, "Home").await.unwrap();
 
-        assert_eq!(after.controller_id, "nemu_25d5ba67a8c15121c405e90e7fdffe80");
+        assert_eq!(after.keypair.public_key_b64, before.keypair.public_key_b64);
         assert_eq!(
-            hex::encode(after.keypair.signing_key.to_bytes()),
-            "3acff3161e1e1581410cf9fb3ec8f0cf75488c5e4df1b5a9d36fe6ed98b5d88d"
+            after.controller_id,
+            crate::crypto::derive_controller_id(
+                &after.keypair.signing_key.verifying_key().to_bytes()
+            )
         );
         assert_eq!(
             read_setting(&pool, KEY_CONTROLLER_ID).await.unwrap(),
             Some(after.controller_id)
         );
-        assert_eq!(current_lan_hostname(&pool).await, None);
-
-        write_setting(&pool, KEY_PRIVATE_KEY, &kept.keypair.private_key_b64)
-            .await
-            .unwrap();
-        load_or_create_identity(&pool, "Home").await.unwrap();
     }
 }
