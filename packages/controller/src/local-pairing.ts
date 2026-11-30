@@ -27,19 +27,15 @@ import type {
     AccessClientKeys,
 } from './access-client-keys.ts'
 import { createControllerHttp } from './http.ts'
-import { verifiedEnrollment, WRONG_HOME_ERROR_CODE } from './pairing.ts'
+import {
+    type GetPairingToken,
+    requestPairingToken,
+    verifiedEnrollment,
+    WRONG_HOME_ERROR_CODE,
+} from './pairing.ts'
 
 /** Error code when pairing was cancelled before it finished. */
 export const PAIRING_CANCELLED_ERROR_CODE = 'pairing_cancelled'
-
-/** Error code when there is no Clerk session token to pair with. */
-export const SIGNED_OUT_ERROR_CODE = 'signed_out'
-
-/**
- * The Clerk JWT template for the pair request. Its audience is one Convex
- * never receives, so a token taken from Convex can't pair (ADR-0039).
- */
-export const PAIRING_TOKEN_TEMPLATE = 'nemu-pairing'
 
 /** Where a local pairing run has got to. */
 export type LocalPairingStep =
@@ -61,13 +57,8 @@ export type PairLocallyInput = LocalPairingProgress & {
     /** The Controller the client chose: from its Invitation, Membership or a claim. */
     controllerId: string
     clientLabel: string
-    /**
-     * Clerk's `getToken`. Asked only for the `nemu-pairing` template, and
-     * only after the Controller is verified; `null` when signed out.
-     */
-    getToken: (options: {
-        template: typeof PAIRING_TOKEN_TEMPLATE
-    }) => Promise<string | null>
+    /** Asked only after the Controller is verified. */
+    getToken: GetPairingToken
     /** Where the new Access Client keys and Access grant are kept. */
     keyStore: AccessClientKeyStore
     /** How often to ask about a pending approval. Default 2 s. */
@@ -178,16 +169,8 @@ export async function pairLocally(
     }
 
     input.onStep?.({ step: 'pairing' })
-    const sessionToken = await input.getToken({
-        template: PAIRING_TOKEN_TEMPLATE,
-    })
+    const sessionToken = await requestPairingToken(input.getToken)
     throwIfAborted(signal)
-    if (!sessionToken) {
-        throw new ApiError(
-            SIGNED_OUT_ERROR_CODE,
-            'Sign in again to pair this device.'
-        )
-    }
     const keys = await input.keyStore.generate()
     const sealed = await sealPairRequest({
         start,
