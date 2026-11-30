@@ -27,7 +27,6 @@ import {
     httpAction,
     internalMutation,
     internalQuery,
-    query,
 } from './_generated/server'
 
 /** Maps a refusal to its status and code; anything else is a 500. */
@@ -37,14 +36,6 @@ function refusal(error: unknown, fallback: string): Response {
     if (code !== null && status !== null) return jsonError(status, code)
     return jsonError(500, fallback)
 }
-
-const controllerPublicValidator = v.object({
-    controllerId: v.string(),
-    name: v.string(),
-    publicKey: v.string(),
-    registeredAt: v.number(),
-    lanHostname: v.optional(v.string()),
-})
 
 /** Marks a checked nonce used; false when it already was. */
 export const spendChallenge = internalMutation({
@@ -472,27 +463,6 @@ export const listMine = authedQuery({
             }
         }
         return results
-    },
-})
-
-export const getByControllerId = query({
-    args: { controllerId: v.string() },
-    returns: v.union(controllerPublicValidator, v.null()),
-    handler: async (ctx, args) => {
-        const controller = await ctx.db
-            .query('controllers')
-            .withIndex('by_controller_id', (q) =>
-                q.eq('controllerId', args.controllerId)
-            )
-            .unique()
-        if (!controller) return null
-        return {
-            controllerId: controller.controllerId,
-            name: controller.name,
-            publicKey: controller.publicKey,
-            registeredAt: controller.registeredAt,
-            lanHostname: controller.lanHostname,
-        }
     },
 })
 

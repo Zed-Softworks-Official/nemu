@@ -30,8 +30,7 @@ async function pairedHome(now?: () => number) {
     const { enrollment } = await pairLocally(home.baseUrl, {
         controllerId: home.controllerId,
         clientLabel: 'Kitchen phone',
-        lookupController: async () => home.registration(),
-        sessionToken: async () => 'user_1',
+        getToken: async () => 'user_1',
         keyStore,
     })
     controller.requests.length = 0

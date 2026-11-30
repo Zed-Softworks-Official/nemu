@@ -317,7 +317,7 @@ describe('Claiming a new Controller', () => {
         expect(await keyStore.load('garden')).toBeNull()
     })
 
-    it('asks to finish install first for a Controller Nemu cloud does not know', async () => {
+    it('asks to finish install first for a Controller that has not registered', async () => {
         const { tree } = setup({
             network: {
                 [GARDEN]: TWO_NEW_CONTROLLERS[GARDEN] as IdentifyResponse,
@@ -342,17 +342,13 @@ describe('Claiming a new Controller', () => {
         expect(await screen.findByText(/Finish install first/)).toBeTruthy()
     })
 
-    it('refuses a Controller whose key does not match its registration', async () => {
+    it('refuses a Controller whose key does not derive its ID', async () => {
         const { tree } = setup({
             network: {
                 [GARDEN]: TWO_NEW_CONTROLLERS[GARDEN] as IdentifyResponse,
             },
             pairStep: async () => {
-                throw new ApiError(
-                    'controller_key_mismatch',
-                    'key mismatch',
-                    403
-                )
+                throw new ApiError('controller_id_mismatch', 'ID mismatch', 403)
             },
         })
         await render(tree([]))
