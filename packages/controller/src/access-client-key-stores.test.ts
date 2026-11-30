@@ -422,8 +422,7 @@ describe('Platform key stores with local pairing and Local sessions', () => {
             const { enrollment } = await pairLocally(home.baseUrl, {
                 controllerId: home.controllerId,
                 clientLabel: platform,
-                lookupController: async () => home.registration(),
-                sessionToken: async () => 'user_1',
+                getToken: async () => 'user_1',
                 keyStore,
             })
 

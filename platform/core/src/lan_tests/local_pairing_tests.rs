@@ -19,9 +19,7 @@ use serde_json::{Value, json};
 use super::local_access_tests::{
     CONTROLLER_ID, Client, Home, identity_body, new_keys, open_session, pair,
 };
-use nemu_home::account_proof::{
-    AccountProofConfig, AccountVerifier, CONVEX_AUDIENCE, StaticJwks, parse_jwks,
-};
+use nemu_home::account_proof::{AccountProofConfig, AccountVerifier, StaticJwks, parse_jwks};
 use nemu_home::relay_crypto::cpace::PartyKeys;
 use nemu_home::relay_crypto::grant::verify_grant;
 use nemu_home::relay_crypto::hpke;
@@ -44,7 +42,6 @@ pub(crate) fn test_account_verifier() -> AccountVerifier {
         .collect();
     AccountVerifier::new(AccountProofConfig {
         issuer: ISSUER.to_string(),
-        audience: CONVEX_AUDIENCE.to_string(),
         jwks: Arc::new(StaticJwks::new(keys)),
     })
 }
@@ -75,7 +72,7 @@ fn sign_token(der: &[u8], claims: &Value) -> String {
 fn claims(user_id: &str, email: &str) -> Value {
     json!({
         "iss": ISSUER,
-        "aud": "convex",
+        "aud": "nemu-pairing",
         "sub": user_id,
         "email": email,
         "email_verified": true,
@@ -385,6 +382,30 @@ async fn a_token_for_another_account_cannot_accept_the_invitation() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_nemu_pairing_token_pairs_and_a_convex_token_is_refused() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (home, invited) = home_with_invitation().await;
+
+    // The token Convex receives on every call can't pair (ADR-0039).
+    let mut convex = claims("guest-1", "guest@example.com");
+    convex["aud"] = json!("convex");
+    assert_eq!(
+        try_pair_signed(&home, 71, &sign_token(KEY_A, &convex))
+            .await
+            .err(),
+        refused(StatusCode::UNAUTHORIZED, "invalid_account_proof")
+    );
+
+    let mut pairing = claims("guest-1", "guest@example.com");
+    pairing["aud"] = json!("nemu-pairing");
+    let guest = try_pair_signed(&home, 72, &sign_token(KEY_A, &pairing))
+        .await
+        .unwrap();
+    assert_eq!(guest.membership_id, invited.to_string());
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn expired_forged_and_unverified_tokens_are_refused() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let (home, _) = home_with_invitation().await;
@@ -402,7 +423,7 @@ async fn expired_forged_and_unverified_tokens_are_refused() {
     let forged = sign_token(KEY_B, &claims("guest-1", "guest@example.com"));
     assert_eq!(try_pair_signed(&home, 67, &forged).await.err(), invalid);
     let mut other_audience = claims("guest-1", "guest@example.com");
-    other_audience["aud"] = json!("not-convex");
+    other_audience["aud"] = json!("not-nemu-pairing");
     assert_eq!(
         try_pair_signed(&home, 68, &sign_token(KEY_A, &other_audience))
             .await

@@ -653,10 +653,7 @@ describe('local pairing (ADR-0039)', () => {
         signingKey: h(v.start.signingKey),
         encryptionKey: h(v.start.encryptionKey),
     }
-    const expected = {
-        controllerId: start.controllerId,
-        registeredSigningKey: h(controller.signingPublic),
-    }
+    const expected = { controllerId: start.controllerId }
 
     it('signs the start transcript', async () => {
         assert.equal(hexEncode(pairingStartMessage(start)), v.start.message)
@@ -668,7 +665,7 @@ describe('local pairing (ADR-0039)', () => {
         assert.equal(hexEncode(h(v.start.signature)), v.start.signature)
     })
 
-    it('verifies the start against the key Convex holds', () => {
+    it('verifies a start whose signing key derives the Controller ID', () => {
         assert.deepEqual(verifyPairingStart(v.start.signed, expected), start)
     })
 
@@ -678,10 +675,6 @@ describe('local pairing (ADR-0039)', () => {
                 errorCode(() =>
                     verifyPairingStart(r.signed, {
                         controllerId: r.controllerId,
-                        registeredSigningKey:
-                            r.registeredSigningKey === null
-                                ? null
-                                : h(r.registeredSigningKey),
                     })
                 ),
                 r.expectedError

@@ -9,8 +9,8 @@
 //        start = lv_cat("nemu-pairing-start-v1", runId, controllerId, nonce,
 //                       identityKey, encryptionKey)
 //
-//    The Access Client requires the identity key to equal the one Convex
-//    holds for that `controllerId`, then verifies the signature (strict
+//    The Access Client requires the identity key to derive that
+//    `controllerId` (ADR-0041), then verifies the signature (strict
 //    Ed25519). Nothing secret leaves the client before both checks pass.
 //
 // 2. Pair. The Access Client HPKE-seals its pair request to the Controller's
@@ -44,6 +44,7 @@ import {
     utf8Decode,
     utf8Encode,
 } from './bytes.ts'
+import { deriveControllerId } from './controller-id.ts'
 import {
     acceptableEncryptionKey,
     HpkeError,
@@ -76,10 +77,8 @@ export type LocalPairingErrorCode =
     | 'malformed'
     /** The start names another Controller than the one the client chose. */
     | 'wrong_home'
-    /** Convex has no registration for the Controller. */
-    | 'controller_unregistered'
-    /** The Controller's identity key is not the one Convex holds. */
-    | 'controller_key_mismatch'
+    /** The start's signing key does not derive the expected Controller ID. */
+    | 'controller_id_mismatch'
     /** A signature did not verify. */
     | 'bad_signature'
     /** The request belongs to another run. */
@@ -158,16 +157,12 @@ export async function signPairingStart(
 export type PairingStartExpectation = {
     /** The Controller the client chose: from its Invitation, Membership or a claim. */
     controllerId: string
-    /**
-     * The identity key Convex's `controllers.getByControllerId` returned for
-     * it, or `null` when Convex has no record of the Controller.
-     */
-    registeredSigningKey: Uint8Array | null
 }
 
 /**
- * Checks an untrusted start against the Controller the client chose and the
- * key Convex holds for it, then the signature. Throws `LocalPairingError`.
+ * Checks an untrusted start against the Controller the client chose, whose ID
+ * its signing key must derive (ADR-0041), then the signature. Throws
+ * `LocalPairingError`.
  */
 export function verifyPairingStart(
     signed: unknown,
@@ -191,11 +186,8 @@ export function verifyPairingStart(
     if (wire.controllerId !== expected.controllerId) {
         throw new LocalPairingError('wrong_home')
     }
-    if (expected.registeredSigningKey === null) {
-        throw new LocalPairingError('controller_unregistered')
-    }
-    if (!equalBytes(signingKey, expected.registeredSigningKey)) {
-        throw new LocalPairingError('controller_key_mismatch')
+    if (deriveControllerId(signingKey) !== expected.controllerId) {
+        throw new LocalPairingError('controller_id_mismatch')
     }
     if (!acceptableEncryptionKey(encryptionKey)) {
         throw new LocalPairingError('malformed')

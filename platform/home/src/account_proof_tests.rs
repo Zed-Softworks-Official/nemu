@@ -24,7 +24,7 @@ fn jwk(kid: &str) -> Jwk {
 fn claims() -> Value {
     json!({
         "iss": ISSUER,
-        "aud": "convex",
+        "aud": "nemu-pairing",
         "sub": "user_2abc",
         "email": "ada@example.com",
         "email_verified": true,
@@ -64,7 +64,6 @@ fn token(claims: &Value) -> String {
 fn verifier_with(jwks: Arc<StaticJwks>) -> AccountVerifier {
     AccountVerifier::new(AccountProofConfig {
         issuer: ISSUER.to_string(),
-        audience: CONVEX_AUDIENCE.to_string(),
         jwks,
     })
 }
@@ -99,9 +98,9 @@ async fn the_display_name_is_optional() {
 }
 
 #[tokio::test]
-async fn an_audience_array_containing_convex_is_accepted() {
+async fn an_audience_array_containing_nemu_pairing_is_accepted() {
     let mut claims = claims();
-    claims["aud"] = json!(["other", "convex"]);
+    claims["aud"] = json!(["other", "nemu-pairing"]);
     assert!(verifier().verify_at(&token(&claims), NOW).await.is_ok());
 }
 
@@ -129,7 +128,7 @@ async fn a_token_not_yet_valid_is_refused() {
 #[tokio::test]
 async fn the_wrong_audience_is_refused() {
     let mut claims = claims();
-    claims["aud"] = json!("not-convex");
+    claims["aud"] = json!("convex");
     assert_eq!(refusal(&claims).await, AccountProofRefusal::WrongAudience);
     claims.as_object_mut().unwrap().remove("aud");
     assert_eq!(refusal(&claims).await, AccountProofRefusal::WrongAudience);
@@ -263,7 +262,6 @@ async fn an_unreachable_jwks_is_refused_and_retried() {
     }
     let verifier = AccountVerifier::new(AccountProofConfig {
         issuer: ISSUER.to_string(),
-        audience: CONVEX_AUDIENCE.to_string(),
         jwks: Arc::new(Down),
     });
     let refusal = verifier
@@ -300,5 +298,4 @@ fn the_clerk_config_requires_https() {
     assert!(AccountProofConfig::clerk("not a url").is_err());
     let config = AccountProofConfig::clerk("https://clerk.nemu.test/").unwrap();
     assert_eq!(config.issuer, ISSUER);
-    assert_eq!(config.audience, "convex");
 }

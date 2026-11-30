@@ -70,12 +70,10 @@ export type {
     LocalPairingStep,
     PairLocallyInput,
     PairLocallyResult,
-    RegisteredController,
 } from './local-pairing.ts'
 export {
-    CLOUD_UNREACHABLE_ERROR_CODE,
-    decodeRegisteredKey,
     PAIRING_CANCELLED_ERROR_CODE,
+    PAIRING_TOKEN_TEMPLATE,
     pairLocally,
     SIGNED_OUT_ERROR_CODE,
 } from './local-pairing.ts'

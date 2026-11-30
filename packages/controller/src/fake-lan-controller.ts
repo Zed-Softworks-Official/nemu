@@ -11,6 +11,7 @@ import {
     b64urlDecode,
     b64urlEncode,
     CpaceResponder,
+    deriveControllerId,
     ed25519PublicKey,
     ed25519Signer,
     issueGrant,
@@ -38,6 +39,7 @@ type PairedClient = {
 }
 
 export type FakeLanControllerOptions = {
+    /** Claim this ID instead of the one its key derives. */
     controllerId?: string
     /** The Recovery Key this Controller's CPace runs are keyed by. */
     recoveryKey?: string
@@ -111,11 +113,11 @@ export class FakeLanController {
     private firstRefusalSignature: string | null = null
 
     constructor(options: FakeLanControllerOptions = {}) {
-        this.controllerId =
-            options.controllerId ?? 'nemu_000000000000000000000000feedbeef'
         this.recoveryKey = options.recoveryKey ?? 'fake-recovery-key'
         this.pairOutcome = options.pairOutcome ?? 'paired'
         this.signingKey = ed25519PublicKey(this.signingSecret)
+        this.controllerId =
+            options.controllerId ?? deriveControllerId(this.signingKey)
         this.encryptionKey = x25519PublicKey(this.encryptionSecret)
         this.advertised = options.advertisedKeys ?? {
             signingKey: this.signingKey,
@@ -204,14 +206,6 @@ export class FakeLanController {
                 error: { code, message: code, details: { refusalSignature } },
             },
         }
-    }
-
-    /**
-     * Its record in Convex (`controllers.getByControllerId`): the identity
-     * key, standard base64 as Convex stores it.
-     */
-    registration(): { publicKey: string } {
-        return { publicKey: Buffer.from(this.signingKey).toString('base64') }
     }
 
     /** Decides a pending approval request, or lets it expire. */

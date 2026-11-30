@@ -1,10 +1,11 @@
-// `pairLocally` against a LAN Controller over real HTTP, with Convex faked:
-// the signed start is checked against the registered key before anything
-// secret is made or sent (ADR-0039).
+// `pairLocally` against a LAN Controller over real HTTP: the signed start's
+// key must derive the Controller ID before anything secret is made or sent
+// (ADR-0039, ADR-0041). No Convex is involved.
 
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 import {
+    deriveControllerId,
     ed25519PublicKey,
     verifyGrant,
     x25519PublicKey,
@@ -18,7 +19,6 @@ import {
     type FakeLanControllerOptions,
 } from './fake-lan-controller.ts'
 import {
-    decodeRegisteredKey,
     type LocalPairingStep,
     type PairLocallyInput,
     pairLocally,
@@ -38,17 +38,12 @@ async function home(options: FakeLanControllerOptions = {}) {
     return controller
 }
 
-/** Convex stores the identity key as standard base64, padded. */
-function convexKey(key: Uint8Array): string {
-    return Buffer.from(key).toString('base64')
-}
-
 function input(
     lan: FakeLanController,
     overrides: Partial<PairLocallyInput> = {}
 ) {
     const generated: AccessClientKeyStore = createMemoryAccessClientKeyStore()
-    const calls = { lookups: [] as string[], tokens: 0, keys: 0 }
+    const calls = { templates: [] as string[], keys: 0 }
     const steps: LocalPairingStep[] = []
     const keyStore: AccessClientKeyStore = {
         ...generated,
@@ -64,12 +59,8 @@ function input(
         controllerId: lan.controllerId,
         clientLabel: 'Kitchen phone',
         keyStore,
-        lookupController: async (controllerId) => {
-            calls.lookups.push(controllerId)
-            return { publicKey: convexKey(lan.signingKey) }
-        },
-        sessionToken: async () => {
-            calls.tokens += 1
+        getToken: async ({ template }) => {
+            calls.templates.push(template)
             return TOKEN
         },
         pollIntervalMs: 1,
@@ -86,7 +77,7 @@ const paths = (lan: FakeLanController) =>
     )
 
 describe('pairLocally', () => {
-    it('pairs, pinning the keys of the start it verified against Convex', async () => {
+    it('pairs with a nemu-pairing token, pinning the keys of the start it verified', async () => {
         const lan = await home()
         const { value, calls, steps, keyStore } = input(lan)
 
@@ -103,7 +94,7 @@ describe('pairLocally', () => {
             lan.signingKey
         )
         assert.deepEqual(grant.signingKey, record.keys.signingKey)
-        assert.deepEqual(calls.lookups, [lan.controllerId])
+        assert.deepEqual(calls.templates, ['nemu-pairing'])
         assert.deepEqual(lan.sessionTokens, [TOKEN])
         // The token only travels sealed.
         assert.equal(JSON.stringify(lan.requests).includes(TOKEN), false)
@@ -117,76 +108,50 @@ describe('pairLocally', () => {
         )
     })
 
-    it('reads the registered key in either base64 alphabet', () => {
-        const key = new Uint8Array(32).map((_, i) => 250 - i)
-        const standard = Buffer.from(key).toString('base64')
-        assert.match(standard, /[+/=]/)
-        assert.deepEqual(decodeRegisteredKey(standard), key)
-        assert.deepEqual(
-            decodeRegisteredKey(Buffer.from(key).toString('base64url')),
-            key
-        )
-        assert.equal(decodeRegisteredKey('not a key'), null)
-    })
-
-    it('refuses a key mismatch before any secret is made or sent', async () => {
-        const lan = await home()
+    it('refuses a key that does not derive the Controller ID before any secret is made or sent', async () => {
         const other = ed25519PublicKey(new Uint8Array(32).fill(7))
-        const { value, calls, keyStore } = input(lan, {
-            lookupController: async () => ({ publicKey: convexKey(other) }),
-        })
+        const lan = await home({ controllerId: deriveControllerId(other) })
+        const { value, calls, keyStore } = input(lan)
 
         await assert.rejects(pairLocally(lan.baseUrl, value), {
-            code: 'controller_key_mismatch',
+            code: 'controller_id_mismatch',
         })
-        assert.equal(calls.tokens, 0)
+        assert.deepEqual(calls.templates, [])
         assert.equal(calls.keys, 0)
         assert.deepEqual(paths(lan), ['POST /api/pairing/runs'])
         assert.equal(await keyStore.load(lan.controllerId), null)
     })
 
-    it('refuses a Controller showing the registered key without holding it', async () => {
+    it('refuses a Controller showing the real key without holding it', async () => {
         // An impostor replays the real Controller's public key, but can only
         // sign with its own.
         const real = ed25519PublicKey(new Uint8Array(32).fill(5))
         const lan = await home({
+            controllerId: deriveControllerId(real),
             advertisedKeys: {
                 signingKey: real,
                 encryptionKey: x25519PublicKey(new Uint8Array(32).fill(6)),
             },
         })
-        const { value, calls } = input(lan, {
-            lookupController: async () => ({ publicKey: convexKey(real) }),
-        })
+        const { value, calls } = input(lan)
 
         await assert.rejects(pairLocally(lan.baseUrl, value), {
-            code: 'controller_key_mismatch',
+            code: 'controller_id_mismatch',
         })
-        assert.equal(calls.tokens, 0)
-        assert.deepEqual(paths(lan), ['POST /api/pairing/runs'])
-    })
-
-    it('refuses an unregistered Controller as controller_unregistered', async () => {
-        const lan = await home()
-        const { value, calls } = input(lan, {
-            lookupController: async () => null,
-        })
-
-        await assert.rejects(pairLocally(lan.baseUrl, value), {
-            code: 'controller_unregistered',
-        })
-        assert.equal(calls.tokens, 0)
+        assert.deepEqual(calls.templates, [])
         assert.deepEqual(paths(lan), ['POST /api/pairing/runs'])
     })
 
     it('refuses a start from another Home', async () => {
         const lan = await home()
-        const { value, calls } = input(lan, { controllerId: 'nemu_other' })
+        const { value, calls } = input(lan, {
+            controllerId: deriveControllerId(new Uint8Array(32).fill(9)),
+        })
 
         await assert.rejects(pairLocally(lan.baseUrl, value), {
             code: 'wrong_home',
         })
-        assert.equal(calls.tokens, 0)
+        assert.deepEqual(calls.templates, [])
     })
 
     it('passes on the Controller refusing the Account', async () => {
