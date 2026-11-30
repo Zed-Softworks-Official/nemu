@@ -19,7 +19,7 @@ use crate::account_proof::AccountIdentity;
 use crate::audit::{self, AuditKind, AuditWrite};
 use crate::db::models::{Member, NewMember};
 use crate::db::schema::{claim_window, members};
-use crate::identity::{self, REGISTERED_CONTROLLER_ID_SETTING, set_string};
+use crate::identity::{REGISTERED_CONTROLLER_ID_SETTING, get_string, set_string};
 use crate::pairing::members::normalize_email;
 use crate::state::DbPool;
 
@@ -190,7 +190,10 @@ pub async fn is_claimable(pool: &DbPool, now: DateTime<Utc>) -> Result<bool, Str
 }
 
 fn registered_on(conn: &mut Conn, controller_id: &str) -> Result<bool, anyhow::Error> {
-    identity::registered_on(conn, controller_id).map_err(anyhow::Error::msg)
+    Ok(get_string(conn, REGISTERED_CONTROLLER_ID_SETTING)
+        .map_err(anyhow::Error::msg)?
+        .as_deref()
+        == Some(controller_id))
 }
 
 /// After Convex accepted a registration: the first one for this Controller

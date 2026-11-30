@@ -376,19 +376,3 @@ async fn the_claim_window_opens_at_first_registration_and_runs_30_minutes_from_i
         .await
         .expect("a claim in the window pairs");
 }
-
-#[tokio::test]
-#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn the_host_cannot_open_the_claim_window_before_the_first_registration() {
-    let _home = nemu_db::HOME_TABLES.lock().await;
-    let home = Home::unregistered().await;
-
-    let outcome = claim::open_from_host(&home.state.db, CONTROLLER_ID, Utc::now())
-        .await
-        .unwrap();
-
-    assert_eq!(outcome, OpenOutcome::Unregistered);
-    assert_eq!(open_line(&outcome).1, 1);
-    assert!(status_line(&home).await.starts_with("closed: "));
-    assert_eq!(identify(&home).await["registered"], false);
-}

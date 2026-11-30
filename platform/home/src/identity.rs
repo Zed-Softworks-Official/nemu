@@ -208,24 +208,10 @@ pub const REGISTERED_CONTROLLER_ID_SETTING: &str = "registered_controller_id";
 
 /// Whether Convex has accepted a registration for this Controller ID.
 pub async fn is_registered(pool: &DbPool, controller_id: &str) -> Result<bool, String> {
-    let controller_id = controller_id.to_string();
-    let conn = pool
-        .get()
-        .await
-        .map_err(|error| format!("db pool error: {error}"))?;
-    conn.interact(move |conn| registered_on(conn, &controller_id))
-        .await
-        .map_err(|error| format!("db interact error: {error}"))?
-}
-
-pub fn registered_on(conn: &mut PgConnection, controller_id: &str) -> Result<bool, String> {
-    Ok(get_string(conn, REGISTERED_CONTROLLER_ID_SETTING)?.as_deref() == Some(controller_id))
-}
-
-/// The Controller ID the server last derived and stored, for host commands
-/// that run without loading the identity key.
-pub async fn stored_controller_id(pool: &DbPool) -> Result<Option<String>, String> {
-    read_setting(pool, KEY_CONTROLLER_ID).await
+    Ok(read_setting(pool, REGISTERED_CONTROLLER_ID_SETTING)
+        .await?
+        .as_deref()
+        == Some(controller_id))
 }
 
 /// The LAN hostname Convex names for a Controller ID: `_` becomes `-`

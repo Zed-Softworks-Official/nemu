@@ -227,16 +227,6 @@ impl ControllerSessions {
     /// window of a Home with no Members (ADR-0041).
     pub async fn register(&self, db: &DbPool) -> Result<(), String> {
         self.register_with_convex().await?;
-        self.record_accepted(db).await.map(|_| ())
-    }
-
-    /// Records in the Home a registration Convex has accepted, so a
-    /// recording that failed can be retried without registering again.
-    /// `false` while Convex has accepted none.
-    pub async fn record_accepted(&self, db: &DbPool) -> Result<bool, String> {
-        if !self.accepted.load(Ordering::Acquire) {
-            return Ok(false);
-        }
         if let Some(expires_at) = nemu_home::pairing::claim::record_registration(
             db,
             &self.identity.controller_id,
@@ -249,7 +239,7 @@ impl ControllerSessions {
                 "Claim window open: the first Account to pair on the LAN becomes the Owner"
             );
         }
-        Ok(true)
+        Ok(())
     }
 
     /// Signs a fresh nonce with the identity key, registers with Convex,
@@ -545,8 +535,7 @@ mod tests {
     #[tokio::test]
     async fn a_session_close_to_expiry_is_renewed() {
         let fake = FakeConvex::with_ttl(RENEW_BEFORE_MS - 1);
-        let keypair = ControllerKeypair::generate();
-        let core = sessions(&fake, keypair.clone());
+        let core = sessions(&fake, ControllerKeypair::generate());
         core.register_with_convex().await.unwrap();
 
         let renewed = core.token().await.unwrap();
@@ -557,8 +546,7 @@ mod tests {
     #[tokio::test]
     async fn an_invalidated_session_is_replaced_by_a_new_signed_challenge() {
         let fake = FakeConvex::with_ttl(60 * 60 * 1000);
-        let keypair = ControllerKeypair::generate();
-        let core = sessions(&fake, keypair.clone());
+        let core = sessions(&fake, ControllerKeypair::generate());
         core.register_with_convex().await.unwrap();
 
         core.invalidate().await;
@@ -572,72 +560,17 @@ mod tests {
     #[tokio::test]
     async fn a_key_the_controller_id_is_not_derived_from_cannot_register_it() {
         let fake = FakeConvex::with_ttl(60 * 60 * 1000);
-        let owner = ControllerKeypair::generate();
-        let impostor = sessions_as(&fake, id_of(&owner), ControllerKeypair::generate());
+        sessions(&fake, ControllerKeypair::generate())
+            .register_with_convex()
+            .await
+            .unwrap();
+        let impostor = sessions(&fake, ControllerKeypair::generate());
 
         assert_eq!(
             impostor.register_with_convex().await.unwrap_err(),
-            "controller_id_mismatch"
+            "key_mismatch"
         );
-        assert_eq!(impostor.token().await.unwrap_err(), "unknown_controller");
-    }
-
-    #[tokio::test]
-    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-    async fn the_first_registration_records_the_controller_and_opens_its_claim_window() {
-        let _home = HOME_TABLES.lock().await;
-        let pool = test_pool();
-        clear_memberships(&pool).await;
-        let keypair = ControllerKeypair::generate();
-        let core = sessions(&FakeConvex::with_ttl(60 * 60 * 1000), keypair.clone());
-        assert!(!is_registered(&pool, &id_of(&keypair)).await.unwrap());
-
-        core.register(&pool).await.unwrap();
-
-        assert!(is_registered(&pool, &id_of(&keypair)).await.unwrap());
-        assert!(
-            claim::is_claimable(&pool, chrono::Utc::now())
-                .await
-                .unwrap()
-        );
-    }
-
-    #[tokio::test]
-    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-    async fn a_registration_convex_accepted_but_core_failed_to_record_is_recorded_on_retry() {
-        let _home = HOME_TABLES.lock().await;
-        let pool = test_pool();
-        clear_memberships(&pool).await;
-        let unreachable = unreachable_pool();
-        let fake = FakeConvex::with_ttl(60 * 60 * 1000);
-        let keypair = ControllerKeypair::generate();
-        let core = sessions(&fake, keypair.clone());
-        assert!(core.register(&unreachable).await.is_err());
-
-        assert!(core.record_accepted(&pool).await.unwrap());
-
-        assert!(is_registered(&pool, &id_of(&keypair)).await.unwrap());
-        assert!(
-            claim::is_claimable(&pool, chrono::Utc::now())
-                .await
-                .unwrap()
-        );
-        assert_eq!(
-            fake.state.lock().unwrap().issued,
-            1,
-            "recording needs no second registration"
-        );
-    }
-
-    #[tokio::test]
-    async fn nothing_is_recorded_before_convex_accepts_a_registration() {
-        let core = sessions(
-            &FakeConvex::with_ttl(60 * 60 * 1000),
-            ControllerKeypair::generate(),
-        );
-        let unreachable = unreachable_pool();
-
-        assert!(!core.record_accepted(&unreachable).await.unwrap());
+        assert_eq!(impostor.token().await.unwrap_err(), "bad_signature");
     }
 
     #[test]
