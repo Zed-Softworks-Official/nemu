@@ -62,7 +62,11 @@ async function listRecords(): Promise<VercelRecord[]> {
         }
         const body = (await response.json()) as RecordsPage
         records.push(...(body.records ?? []))
-        until = body.pagination?.next ?? null
+        const next = body.pagination?.next ?? null
+        if (next !== null && next === until) {
+            throw new Error('Vercel list records repeated a page cursor')
+        }
+        until = next
     } while (until !== null)
     return records
 }
