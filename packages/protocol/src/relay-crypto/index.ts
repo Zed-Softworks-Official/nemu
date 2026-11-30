@@ -30,6 +30,11 @@ export {
     verifyControllerSession,
 } from './controller-auth.ts'
 export {
+    CONTROLLER_ID_LABEL,
+    deriveControllerId,
+    isControllerId,
+} from './controller-id.ts'
+export {
     accessClientAssociatedData,
     CpaceError,
     type CpaceErrorCode,

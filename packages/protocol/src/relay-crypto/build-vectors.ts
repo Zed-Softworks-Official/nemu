@@ -20,6 +20,7 @@ import {
     signControllerRegistration,
     signControllerSession,
 } from './controller-auth.ts'
+import { deriveControllerId } from './controller-id.ts'
 import {
     CpaceInitiator,
     CpaceResponder,
@@ -1090,6 +1091,12 @@ export async function buildRelayCryptoVectors() {
         hpkeRfc9180: HPKE_RFC9180,
         cpaceDraft: CPACE_DRAFT,
         keys: { controller, accessClient, impostor },
+        controllerId: {
+            signingPublic: controller.signingPublic,
+            controllerId: deriveControllerId(
+                hexDecode(controller.signingPublic)
+            ),
+        },
         ed25519: ed25519EdgeCases(),
         pairing: pairingVectors(controller, accessClient),
         /** Pairing without a Pairing code (ADR-0039, NEM-160). */

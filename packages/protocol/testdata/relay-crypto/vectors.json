@@ -108,6 +108,10 @@
             "encryptionPublic": "17ba35ca4e37384b8ff279603e8eb99c77f1442054be42948ae553fdd7d6950a"
         }
     },
+    "controllerId": {
+        "signingPublic": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
+        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80"
+    },
     "ed25519": {
         "weakSigningKeys": [
             {
