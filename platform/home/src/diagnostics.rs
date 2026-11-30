@@ -1,3 +1,8 @@
+#![expect(
+    clippy::redundant_field_names,
+    reason = "diesel 2.3 QueryableByName derive expands `field: field`; fixed in diesel 2.4"
+)]
+
 use chrono::{DateTime, Duration, TimeZone, Timelike, Utc};
 use diesel::prelude::*;
 use serde_json::Value as JsonValue;
@@ -131,16 +136,7 @@ pub(crate) fn free_space_shortfall() -> u64 {
 
 fn filesystem_free_bytes() -> Result<u64, String> {
     let path = std::env::current_dir().map_err(|error| error.to_string())?;
-    let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
-        .map_err(|error| error.to_string())?;
-    let mut stat = unsafe { std::mem::zeroed::<libc::statvfs>() };
-    let rc = unsafe { libc::statvfs(path.as_ptr(), &mut stat) };
-    if rc != 0 {
-        return Err("failed to read free disk space".to_string());
-    }
-    Ok(u64::try_from(stat.f_bavail)
-        .unwrap_or(0)
-        .saturating_mul(u64::try_from(stat.f_frsize).unwrap_or(0)))
+    crate::capabilities::history_budget::read_filesystem_stats(&path).map(|stats| stats.free_bytes)
 }
 
 pub(crate) fn spawn_writer(pool: DbPool, mut incoming: mpsc::UnboundedReceiver<DiagnosticWrite>) {

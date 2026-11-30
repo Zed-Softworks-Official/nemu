@@ -803,7 +803,7 @@ mod tests {
         }
     }
 
-    fn ranked<'a>(rows: &'a [RankedContributor], id: u128) -> &'a RankedContributor {
+    fn ranked(rows: &[RankedContributor], id: u128) -> &RankedContributor {
         rows.iter()
             .find(|row| row.capability_id == Uuid::from_u128(id))
             .unwrap_or_else(|| panic!("missing contributor {id}"))

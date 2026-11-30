@@ -13,6 +13,11 @@
 //! series and cursors stay on the Controller; this module does not write them
 //! to Convex.
 
+#![expect(
+    clippy::redundant_field_names,
+    reason = "diesel 2.3 QueryableByName derive expands `field: field`; fixed in diesel 2.4"
+)]
+
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use chrono::{DateTime, Duration, Utc};
@@ -235,12 +240,12 @@ impl<'de> Deserialize<'de> for HistoryQueryRequest {
         D: Deserializer<'de>,
     {
         let value = serde_json::Value::deserialize(deserializer)?;
-        if let Some(cursor) = value.get("cursor").and_then(|cursor| cursor.as_str()) {
-            if !cursor.is_empty() {
-                return Ok(Self::Continuation {
-                    cursor: cursor.to_string(),
-                });
-            }
+        if let Some(cursor) = value.get("cursor").and_then(|cursor| cursor.as_str())
+            && !cursor.is_empty()
+        {
+            return Ok(Self::Continuation {
+                cursor: cursor.to_string(),
+            });
         }
         let body = serde_json::from_value(value).map_err(de::Error::custom)?;
         Ok(Self::Query(body))
@@ -338,7 +343,7 @@ pub struct HistoryQueryResponse {
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum HistoryQueryOutcome {
     #[serde(rename = "historyQueryResult")]
-    Page(HistoryQueryResponse),
+    Page(Box<HistoryQueryResponse>),
     #[serde(rename = "historyQueryRestart")]
     Restart(HistoryQueryRestart),
 }
@@ -627,7 +632,7 @@ fn calendar_buckets(
     Ok(buckets)
 }
 
-fn timezone_at<'a>(periods: &'a [TimezonePeriod], instant: DateTime<Utc>) -> &'a str {
+fn timezone_at(periods: &[TimezonePeriod], instant: DateTime<Utc>) -> &str {
     periods
         .iter()
         .rev()
@@ -1087,10 +1092,10 @@ fn validate_request(request: &HistoryQueryBody) -> Result<Duration, HistoryQuery
     if request.end <= request.start || request.freshness_limit_ms == 0 {
         return Err(HistoryQueryError::InvalidQuery);
     }
-    if let HistoryScope::Component { component_path, .. } = &request.scope {
-        if component_path.is_empty() {
-            return Err(HistoryQueryError::InvalidQuery);
-        }
+    if let HistoryScope::Component { component_path, .. } = &request.scope
+        && component_path.is_empty()
+    {
+        return Err(HistoryQueryError::InvalidQuery);
     }
     effective_point_limit(request.max_points)?;
     Ok(Duration::milliseconds(
@@ -1190,7 +1195,7 @@ fn finish_response(
             }
         }
         let series_have_gaps = series.iter().any(|row| !row.gaps.is_empty());
-        return Ok(HistoryQueryOutcome::Page(cursors.open_page(
+        return Ok(HistoryQueryOutcome::Page(Box::new(cursors.open_page(
             now,
             MaterializedHistory {
                 role,
@@ -1206,7 +1211,7 @@ fn finish_response(
                 },
                 breakdown,
             },
-        )));
+        ))));
     }
     let reveal = role == HistoryRole::Owner;
     let mut series = Vec::with_capacity(loaded.series.len());
@@ -1236,7 +1241,7 @@ fn finish_response(
         })?);
     }
     let series_have_gaps = series.iter().any(|row| !row.gaps.is_empty());
-    Ok(HistoryQueryOutcome::Page(cursors.open_page(
+    Ok(HistoryQueryOutcome::Page(Box::new(cursors.open_page(
         now,
         MaterializedHistory {
             role,
@@ -1252,7 +1257,7 @@ fn finish_response(
             },
             breakdown: None,
         },
-    )))
+    ))))
 }
 
 enum QueryLoadError {
@@ -1402,10 +1407,11 @@ fn designation_boundary_instants(periods: &[HomePeriodSlice], range: Span) -> Ve
         if range.start <= period.effective_from && period.effective_from <= range.end {
             bounds.push(period.effective_from);
         }
-        if let Some(until) = period.effective_until {
-            if range.start <= until && until <= range.end {
-                bounds.push(until);
-            }
+        if let Some(until) = period.effective_until
+            && range.start <= until
+            && until <= range.end
+        {
+            bounds.push(until);
         }
     }
     bounds.sort();
@@ -1845,8 +1851,7 @@ fn load_home_series(
             slice.kind,
             request.metric,
             plan.resolution,
-            span.start,
-            span.end,
+            span,
             plan.point_limit,
         )?;
         for sample in loaded {
@@ -2004,8 +2009,10 @@ fn load_breakdown_input(
             kind,
             request.metric,
             home.series[0].resolution,
-            request.start,
-            request.end,
+            Span {
+                start: request.start,
+                end: request.end,
+            },
             request.max_points.min(ABSOLUTE_POINT_CAP),
         )?;
         for observation in observations {
@@ -2185,9 +2192,8 @@ fn samples_on_buckets(samples: &[RollupSample], buckets: &[Span]) -> Vec<Aligned
                 .filter(|sample| sample.start == bucket.start && sample.end == bucket.end)
                 .collect();
             let scale = matched.first().map(|sample| sample.scale).unwrap_or(0);
-            let value = if matched.is_empty() {
-                None
-            } else if matched.iter().any(|sample| sample.value.is_none()) {
+            let value = if matched.is_empty() || matched.iter().any(|sample| sample.value.is_none())
+            {
                 None
             } else if matched.len() == 1 || matched.iter().all(|sample| sample.sum_values) {
                 let sum = matched.iter().fold(0i128, |total, sample| {
@@ -2344,8 +2350,10 @@ fn load_query(
                     row.kind,
                     request.metric,
                     plan.resolution,
-                    request.start,
-                    request.end,
+                    Span {
+                        start: request.start,
+                        end: request.end,
+                    },
                     plan.point_limit,
                 )?;
                 let mut quality = load_gaps(conn, row.id, request.start, request.end)?;
@@ -2690,8 +2698,7 @@ fn load_points(
     kind: CapabilityKind,
     metric: HistoryMetric,
     resolution: QueryResolution,
-    start: DateTime<Utc>,
-    end: DateTime<Utc>,
+    Span { start, end }: Span,
     point_limit: u32,
 ) -> Result<(Vec<RollupSample>, Vec<ObservationSample>), diesel::result::Error> {
     if resolution == QueryResolution::Raw {
@@ -2857,11 +2864,8 @@ fn load_energy(
         .collect())
 }
 
-fn append_rejected_intervals(
-    quality: &mut Vec<InputInterval>,
-    rejected: &[(DateTime<Utc>, DateTime<Utc>)],
-) {
-    for (start, end) in rejected {
+fn append_rejected_intervals(quality: &mut Vec<InputInterval>, rejected: &[Span]) {
+    for Span { start, end } in rejected {
         if end <= start {
             continue;
         }
@@ -2893,7 +2897,7 @@ fn load_rejected_intervals(
     capability_id: Uuid,
     start: DateTime<Utc>,
     end: DateTime<Utc>,
-) -> Result<Vec<(DateTime<Utc>, DateTime<Utc>)>, diesel::result::Error> {
+) -> Result<Vec<Span>, diesel::result::Error> {
     let rows = diesel::sql_query(
         "SELECT started_at, ended_at
          FROM history_missing_intervals
@@ -2906,7 +2910,10 @@ fn load_rejected_intervals(
     .load::<RejectedIntervalRow>(conn)?;
     Ok(rows
         .into_iter()
-        .map(|row| (row.started_at, row.ended_at))
+        .map(|row| Span {
+            start: row.started_at,
+            end: row.ended_at,
+        })
         .collect())
 }
 
@@ -3001,9 +3008,7 @@ impl HistoryCursorStore {
         now: DateTime<Utc>,
         mut materialized: MaterializedHistory,
     ) -> HistoryQueryResponse {
-        materialized
-            .series
-            .sort_by(|left, right| left.capability_id.cmp(&right.capability_id));
+        materialized.series.sort_by_key(|left| left.capability_id);
         let mut pages: VecDeque<Vec<HistorySeries>> = materialized
             .series
             .chunks(SERIES_PAGE_LIMIT)
@@ -3081,7 +3086,7 @@ impl HistoryCursorStore {
         if !incomplete {
             self.cursors.remove(cursor);
         }
-        HistoryQueryOutcome::Page(response)
+        HistoryQueryOutcome::Page(Box::new(response))
     }
 
     #[cfg(test)]
@@ -3455,10 +3460,10 @@ mod tests {
                 reason: None,
             },
         ];
-        let rejected = (
-            start + Duration::minutes(30),
-            start + Duration::minutes(30) + Duration::microseconds(1),
-        );
+        let rejected = super::Span {
+            start: start + Duration::minutes(30),
+            end: start + Duration::minutes(30) + Duration::microseconds(1),
+        };
         super::append_rejected_intervals(&mut input.quality, &[rejected]);
         super::append_rejected_intervals(&mut input.quality, &[rejected]);
         let series = super::assemble_series(input).unwrap();
