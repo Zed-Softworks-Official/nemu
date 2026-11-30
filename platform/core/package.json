@@ -4,7 +4,7 @@
     "scripts": {
         "build:rust": "cargo build --workspace --exclude updater",
         "fmt:rust": "bash scripts/fmt-rust.sh",
-        "clippy": "cargo clippy --workspace --exclude updater --all-targets --locked -- -D clippy::correctness -D clippy::suspicious -W clippy::undocumented_unsafe_blocks && pnpm run check:layers && pnpm run check:toolchain",
+        "clippy": "cargo clippy --workspace --exclude updater --all-targets --features nemu-home/test-support --locked -- -D warnings -D clippy::correctness -D clippy::suspicious -D clippy::undocumented_unsafe_blocks && pnpm run check:layers && pnpm run check:toolchain",
         "check:layers": "bash scripts/check-crate-layers.test.sh && bash scripts/check-crate-layers.sh",
         "check:toolchain": "bash scripts/check-toolchain-pin.test.sh && bash scripts/check-toolchain-pin.sh",
         "dev": "bash scripts/dev.sh",
