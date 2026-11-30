@@ -4,9 +4,14 @@
 //! header as associated data, and the Access Client signs
 //! `lv_cat(header, enc, ciphertext)` with Ed25519. The response key and the
 //! push key are exported from the request's HPKE context. The Controller
-//! seals the response under the response key (nonce counter 0) and each push
-//! under the push key (nonce counter = push counter), and signs
-//! `lv_cat(header, ciphertext)`.
+//! seals the response under the response key with a fresh random nonce, sent
+//! in front of the ciphertext, and each push under the push key (nonce
+//! counter = push counter), and signs `lv_cat(header, ciphertext)`.
+//!
+//! The response nonce is random because one request can get several replies
+//! under one response key: its answer, then a refusal each time Convex
+//! delivers it again. A fixed nonce would let those refusals, whose text
+//! Convex can guess, give away the answer.
 //!
 //! A response header also binds the SHA-256 of the whole request as the
 //! Controller received it (header, `enc`, ciphertext and signature). The
@@ -30,7 +35,7 @@ use super::wire::{
 
 pub(crate) const HPKE_INFO: &[u8] = b"nemu-relay-v1";
 const REQUEST_LABEL: &[u8] = b"nemu-relay-request-v1";
-const RESPONSE_LABEL: &[u8] = b"nemu-relay-response-v2";
+const RESPONSE_LABEL: &[u8] = b"nemu-relay-response-v3";
 const PUSH_LABEL: &[u8] = b"nemu-relay-push-v1";
 const RESPONSE_KEY_LABEL: &[u8] = b"nemu-relay-response-key";
 const PUSH_KEY_LABEL: &[u8] = b"nemu-relay-push-key";
@@ -420,16 +425,32 @@ pub fn reply_keys(
 // ---------------------------------------------------------------------------
 // Responses
 
-/// Seals the response to `request`, exactly as the Controller received it.
+/// Seals the response to `request`, exactly as the Controller received it,
+/// under a random nonce.
 pub fn seal_response(
     request: &SealedRequest,
     keys: &RequestKeys,
     plaintext: &[u8],
     controller_signing_key: &SigningKey,
 ) -> Result<SealedResponse, RelayRejection> {
+    let mut nonce = [0u8; hpke::NONCE_LEN];
+    rand::Rng::fill_bytes(&mut rand::rng(), &mut nonce);
+    seal_response_with_nonce(request, keys, plaintext, controller_signing_key, &nonce)
+}
+
+/// Seals a response under a given nonce, for wire vectors. A nonce must
+/// never repeat under one response key.
+pub(crate) fn seal_response_with_nonce(
+    request: &SealedRequest,
+    keys: &RequestKeys,
+    plaintext: &[u8],
+    controller_signing_key: &SigningKey,
+    nonce: &[u8; hpke::NONCE_LEN],
+) -> Result<SealedResponse, RelayRejection> {
     let header = request.header.response_header();
     let aad = header.encode(&request_digest(request)?);
-    let ciphertext = hpke::aead_seal(&keys.response_key, &counter_nonce(0), &aad, plaintext);
+    let mut ciphertext = nonce.to_vec();
+    ciphertext.extend(hpke::aead_seal(&keys.response_key, nonce, &aad, plaintext));
     let signature = controller_signing_key.sign(&lv_cat(&[&aad, &ciphertext]));
     Ok(SealedResponse {
         header,
@@ -457,7 +478,10 @@ pub fn open_response(
         &lv_cat(&[&aad, &ciphertext]),
         &sealed.signature,
     )?;
-    hpke::aead_open(&keys.response_key, &counter_nonce(0), &aad, &ciphertext)
+    let (nonce, body) = ciphertext
+        .split_first_chunk::<{ hpke::NONCE_LEN }>()
+        .ok_or(RelayRejection::Malformed)?;
+    hpke::aead_open(&keys.response_key, nonce, &aad, body)
         .map_err(|_| RelayRejection::DecryptFailed)
 }
 
@@ -675,6 +699,34 @@ mod tests {
                 open_response(&response, &sealed, &keys, &pinned).unwrap_err(),
                 RelayRejection::BadSignature
             );
+        }
+    }
+
+    /// Convex redelivers a request the Controller already answered and gets
+    /// a refusal whose text it can guess. Both replies come from the same
+    /// `enc`, so the refusal must not give away the answer's keystream.
+    #[test]
+    fn a_refusal_of_a_redelivered_request_does_not_reveal_its_answer() {
+        let f = fixture();
+        let controller_public = hpke::public_key(&f.controller_secret);
+        let (sealed, keys) =
+            seal_request(header(), b"x", &controller_public, &f.client_signing).unwrap();
+        let answer = b"{\"devices\":[{\"name\":\"Front door\",\"locked\":false}]}";
+        let refusal = &[b'r'; 64][..answer.len()];
+        let reply_keys = reply_keys(&sealed, &f.controller_secret).unwrap();
+        let answered = seal_response(&sealed, &keys, answer, &f.controller_signing).unwrap();
+        let refused = seal_response(&sealed, &reply_keys, refusal, &f.controller_signing).unwrap();
+
+        let answered = b64url_decode(&answered.ciphertext).unwrap();
+        let refused = b64url_decode(&refused.ciphertext).unwrap();
+        for offset in 0..=answered.len() - answer.len() {
+            let recovered: Vec<u8> = answered[offset..]
+                .iter()
+                .zip(&refused[offset..])
+                .zip(refusal)
+                .map(|((a, r), known)| a ^ r ^ known)
+                .collect();
+            assert_ne!(recovered, answer, "keystream reused at offset {offset}");
         }
     }
 

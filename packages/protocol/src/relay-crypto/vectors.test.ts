@@ -44,6 +44,7 @@ import {
     sealPush,
     sealRequest,
     sealResponse,
+    sealResponseWithNonce,
 } from './envelope.ts'
 import { GrantError, issueGrant, verifyGrant } from './grant.ts'
 import {
@@ -401,12 +402,15 @@ describe('sealed responses', () => {
     for (const v of fixture.responses) {
         it(`seals and opens: ${v.name}`, async () => {
             const request = requestByName(v.request)
-            const sealed = await sealResponse({
-                request: request.sealed as SealedRequest,
-                keys: request.keys,
-                plaintext: utf8Encode(v.plaintext),
-                controllerSigner,
-            })
+            const sealed = await sealResponseWithNonce(
+                {
+                    request: request.sealed as SealedRequest,
+                    keys: request.keys,
+                    plaintext: utf8Encode(v.plaintext),
+                    controllerSigner,
+                },
+                h(v.nonce)
+            )
             assert.deepEqual(sealed, v.sealed)
             const plaintext = openResponse({
                 sealed: v.sealed,
@@ -417,6 +421,29 @@ describe('sealed responses', () => {
             assert.equal(utf8Decode(plaintext), v.plaintext)
         })
     }
+
+    it('never seals two replies to one request alike', async () => {
+        const request = requestByName(fixture.responses[0]?.request ?? '')
+        const reply = (plaintext: string) =>
+            sealResponse({
+                request: request.sealed as SealedRequest,
+                keys: request.keys,
+                plaintext: utf8Encode(plaintext),
+                controllerSigner,
+            })
+        const first = await reply('{"ok":true}')
+        const second = await reply('{"ok":true}')
+        assert.notEqual(first.ciphertext, second.ciphertext)
+        for (const sealed of [first, second]) {
+            const plaintext = openResponse({
+                sealed,
+                request: request.sealed as SealedRequest,
+                keys: request.keys,
+                controllerSigningKey: h(controller.signingPublic),
+            })
+            assert.equal(utf8Decode(plaintext), '{"ok":true}')
+        }
+    })
 
     for (const r of fixture.rejections.responses) {
         it(`the Access Client rejects a response ${r.name}`, () => {

@@ -620,6 +620,7 @@
             "name": "command outcome",
             "request": "command",
             "plaintext": "{\"ok\":true,\"outcome\":\"accepted\"}",
+            "nonce": "0102030405060708090a0b0c",
             "sealed": {
                 "header": {
                     "controllerId": "nemu_0123456789abcdef",
@@ -627,8 +628,8 @@
                     "accessClientId": "ac_7f3a",
                     "requestId": "req_0001"
                 },
-                "ciphertext": "PYHWZ48S572fnEEli5zA31LbQesM_bDHG81eDT4r1RiWrB2fa6ctYx6bUMU6ImPu",
-                "signature": "bVu5EW3EcCvGldoIjViaXNhAfe8tP8xWHnX9n5rfTlTwIDHcasZd3NKp7KMqcASmYPFW7cZ4oRh_1uDBf_IvBw"
+                "ciphertext": "AQIDBAUGBwgJCgsMhej8p0HRr1jN-z9mrgYD2L9xrL2CPRQMn7gVsRa03nIkjlPm_WI5kTf0vMnrsxkI",
+                "signature": "6IFlColtQfDMpj8BWjQBpqzPOYZSi7NYXi8juExih9E30jUCoGx3ezwOD0gcEyInTRVE4HUAe4seoYSbMXRNBA"
             }
         }
     ],
@@ -1182,8 +1183,8 @@
                         "accessClientId": "ac_7f3a",
                         "requestId": "req_0001"
                     },
-                    "ciphertext": "PYHWZ48S572fnEEli5zA31LbQesM_bDHG81eDT4r1RiWrB2fa6ctYx6bUMU6ImPu",
-                    "signature": "55O96UeoAFUlpEYd9TpVYrdAdlfTALk82fiPavRVw2UMHXVUvoke_NZ1d3_fMkNlaIVarmrqF1P5eBy_ACoNCw"
+                    "ciphertext": "MTIzNDU2Nzg5Ojs8fhEkIRTtTqOFeFj6YQwOC8Ejdd6InnYNWr6zyVhLoCXsLlImI7q6Hsgm5Qa1UR1U",
+                    "signature": "KQSQqKfPZ-9-aV8V6cxWXsH9ezOocbuYYAWgZ4Zea3MO7VRLYCoMKT98xXd2SKgX7gl89b0_D35FN_9XkUpfDw"
                 },
                 "expectedError": "bad_signature"
             },
@@ -1197,8 +1198,8 @@
                         "accessClientId": "ac_7f3a",
                         "requestId": "req_9999"
                     },
-                    "ciphertext": "PYHWZ48S572fnEEli5zA31LbQesM_bDHG81eDT4r1RiWrB2fa6ctYx6bUMU6ImPu",
-                    "signature": "bVu5EW3EcCvGldoIjViaXNhAfe8tP8xWHnX9n5rfTlTwIDHcasZd3NKp7KMqcASmYPFW7cZ4oRh_1uDBf_IvBw"
+                    "ciphertext": "AQIDBAUGBwgJCgsMhej8p0HRr1jN-z9mrgYD2L9xrL2CPRQMn7gVsRa03nIkjlPm_WI5kTf0vMnrsxkI",
+                    "signature": "6IFlColtQfDMpj8BWjQBpqzPOYZSi7NYXi8juExih9E30jUCoGx3ezwOD0gcEyInTRVE4HUAe4seoYSbMXRNBA"
                 },
                 "expectedError": "mismatched_header"
             },
@@ -1212,10 +1213,25 @@
                         "accessClientId": "ac_7f3a",
                         "requestId": "req_0001"
                     },
-                    "ciphertext": "PYHWZ48S572fnEEli5zA31LbQesM_bDHG81eDT4r1RiWrB2fa6ctYx6bUMU6ImAu",
-                    "signature": "bVu5EW3EcCvGldoIjViaXNhAfe8tP8xWHnX9n5rfTlTwIDHcasZd3NKp7KMqcASmYPFW7cZ4oRh_1uDBf_IvBw"
+                    "ciphertext": "AQIDBAUGBwgJCgsMhej8p0HRr1jN-z9mrgYD2L9xrL2CPRQMn7gVsRa03nIkjlPm_WI5kTf0vMnrsxAI",
+                    "signature": "6IFlColtQfDMpj8BWjQBpqzPOYZSi7NYXi8juExih9E30jUCoGx3ezwOD0gcEyInTRVE4HUAe4seoYSbMXRNBA"
                 },
                 "expectedError": "bad_signature"
+            },
+            {
+                "name": "too short to hold its nonce",
+                "request": "command",
+                "sealed": {
+                    "header": {
+                        "controllerId": "nemu_0123456789abcdef",
+                        "identityEpoch": 3,
+                        "accessClientId": "ac_7f3a",
+                        "requestId": "req_0001"
+                    },
+                    "ciphertext": "AQIDBAU",
+                    "signature": "qdi3PuBPJAYSCRLKP7xU7pzdSXDVxaKMZeKal6cqYCNQ947EjcoeSgB5LO7oRvjL0d-0wtqFEa44ldst122MCQ"
+                },
+                "expectedError": "malformed"
             },
             {
                 "name": "the Controller answering a copy with another counter",
@@ -1227,8 +1243,8 @@
                         "accessClientId": "ac_7f3a",
                         "requestId": "req_0001"
                     },
-                    "ciphertext": "PYHNdd1NsfXImgJqiYja2G_TV7xaq_OIWsdFW2EplgmGohfQiqb_qTvirDUTASoMaUmiJWMDN_7buKkEWBCt-RjPzqBkyi4HW5MfWx-1STKhyVoFfOfnGH8lmqFwt4CsGKicipjsjveJdxPQm7X1MqKuHw",
-                    "signature": "09tPkCrC0GFTA3YONPOO4gMvoQfF1-SUP3ewJGSHpXX_iQ4F0phR3_BjF0BVrRqJY1EualtWiB4m6klQxYH5Dw"
+                    "ciphertext": "ERITFBUWFxgZGhscUH0gqfV5YFwjqvamVt1sI9A1QuhZMolh2dYA7jYl5r4PJYusMA0bCuV7yFmeUJpJU88vheuVmISUM0aNeZ8mhCTabMWyapjTQHi54VRPQrfE2-I2-bZCH4CnU43Gzu8C48CJ9oNTugqmjh9chYBGBQo4oA",
+                    "signature": "9FI5dvfklRzVcEtMRYwGSF1MzxahqMyU45h-14Hogbf7O19Ghx4iZofRceSDSQtUyqk4lHKMGTO8oeD2k9tdDQ"
                 },
                 "expectedError": "bad_signature"
             },
@@ -1242,8 +1258,8 @@
                         "accessClientId": "ac_7f3a",
                         "requestId": "req_0001"
                     },
-                    "ciphertext": "PYHNdd1NsfXImgJqiYja2G_TV7xaq_OIWsdFW2EplgmGohfQiqb_qTvirDUTASoMaUmiJWMDN_7buKkEWBCt-RjPzqBkyi4HW5MfWx-1STKhyVoFfOfnGH8lmqFwt4CsGKicNRJvOCjv4Porf_Z3xoCJBw",
-                    "signature": "z5kRxtk2dcUSBhvQdeH715-ijLamu9hqqQQwPstGMNM_BPLgpeqC3pmX78Piot58-PAR65ZtMG0l6RGXNkenBw"
+                    "ciphertext": "ISIjJCUmJygpKissxpuhFbX3H4cx1BoaqHleSlwVVEm0DpTmMLtOlMJuP-RKySxRpXUoEnCP4VR5IiKruMI5CraXp8jsiOYBODaImABkCqgeE8BMkuFSoLQ_wYQN9zn3RI8zDbKKY39PMI2KsOKWwbfUJaM4XNzxNDl1Vj4mRg",
+                    "signature": "VJ6zUNBuIVJJ-4nKvXGtaAmif-CoJvZR_QSxUpu3UxJi3ZO_t_GiYur7RoHZ8IE4HO2-6vNyLQmcUlzdmZp3Aw"
                 },
                 "expectedError": "bad_signature"
             }

@@ -367,11 +367,13 @@ fn responses_seal_open_and_reject() {
         let (request, _, request_keys) = find_request(&vectors, s(&v["request"]));
         let request: SealedRequest = serde_json::from_value(request["sealed"].clone()).unwrap();
         let expected: SealedResponse = serde_json::from_value(v["sealed"].clone()).unwrap();
-        let sealed = envelope::seal_response(
+        let nonce: [u8; hpke::NONCE_LEN] = hex::decode(s(&v["nonce"])).unwrap().try_into().unwrap();
+        let sealed = envelope::seal_response_with_nonce(
             &request,
             &request_keys,
             s(&v["plaintext"]).as_bytes(),
             &keys.controller.signing,
+            &nonce,
         )
         .unwrap();
         assert_eq!(sealed, expected);
