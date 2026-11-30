@@ -1,5 +1,7 @@
 use chrono::Utc;
+use diesel::dsl::case_when;
 use diesel::prelude::*;
+use diesel::sql_types::Bool;
 use diesel::upsert::excluded;
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -11,7 +13,7 @@ use uuid::Uuid;
 use crate::db::models::{Device, NewDevice, UpdateDevice};
 use crate::db::schema::devices;
 use crate::devices::setup_store;
-use crate::devices::{DeviceDescriptor, DeviceLimits, Protocol};
+use crate::devices::{DeviceDescriptor, DeviceLimits, DeviceType, Protocol};
 use crate::diagnostics::{self, DiagnosticKind, DiagnosticWrite};
 use crate::events::{DeviceEvent, DeviceResource};
 use crate::state::{DbPool, Home};
@@ -193,7 +195,7 @@ impl DeviceRegistry {
             let conn = pool.get().await.map_err(|e| e.to_string())?;
             let external = desc.external_id.clone();
             let friendly = desc.friendly_name.clone();
-            let dtype = desc.device_type.as_str();
+            let device_type = desc.device_type.as_str();
             let model_owned = desc.model.clone();
 
             let device = conn
@@ -203,7 +205,7 @@ impl DeviceRegistry {
                             external_id: &external,
                             protocol: protocol.as_str(),
                             friendly_name: &friendly,
-                            device_type: dtype,
+                            device_type,
                             model: model_owned.as_deref(),
                             enabled: true,
                         })
@@ -288,14 +290,15 @@ impl DeviceRegistry {
         protocol: Protocol,
         external_id: &str,
         friendly_name: &str,
-        device_type: crate::devices::DeviceType,
+        device_type: Option<DeviceType>,
         model: Option<&str>,
     ) -> Result<Device, String> {
         let pool = &state.db;
         let now = Utc::now();
         let external_owned = external_id.to_string();
         let name_owned = friendly_name.to_string();
-        let type_owned = device_type.as_str();
+        let keeps_stored_type = device_type.is_none();
+        let device_type = device_type.unwrap_or(DeviceType::Other).as_str();
         let model_owned = model.map(str::to_string);
 
         let conn = pool.get().await.map_err(|e| e.to_string())?;
@@ -306,7 +309,7 @@ impl DeviceRegistry {
                         external_id: &external_owned,
                         protocol: protocol.as_str(),
                         friendly_name: &name_owned,
-                        device_type: type_owned,
+                        device_type,
                         model: model_owned.as_deref(),
                         enabled: true,
                     })
@@ -314,7 +317,11 @@ impl DeviceRegistry {
                     .do_update()
                     .set((
                         devices::friendly_name.eq(excluded(devices::friendly_name)),
-                        devices::device_type.eq(excluded(devices::device_type)),
+                        devices::device_type.eq(case_when(
+                            keeps_stored_type.into_sql::<Bool>(),
+                            devices::device_type,
+                        )
+                        .otherwise(excluded(devices::device_type))),
                         devices::model.eq(excluded(devices::model)),
                         devices::updated_at.eq(now),
                     ))
@@ -497,5 +504,40 @@ mod tests {
         assert!(should_apply_bridge_removals(1, 1));
         assert!(should_apply_bridge_removals(0, 0));
         assert!(should_apply_bridge_removals(2, 1));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn a_join_that_names_no_device_type_keeps_the_known_one() {
+        let home =
+            crate::test_support::home(crate::test_support::test_pool(), "nemu_00000000feedbeef");
+        let external_id = |n: u8| {
+            format!(
+                "0x{}{n:02x}",
+                &uuid::Uuid::new_v4().simple().to_string()[..14]
+            )
+        };
+        let known = external_id(1);
+        let join = |external_id: String, device_type: Option<DeviceType>| {
+            let home = &home;
+            async move {
+                home.registry
+                    .upsert_from_join(
+                        home,
+                        Protocol::Zigbee,
+                        &external_id,
+                        "Desk lamp",
+                        device_type,
+                        None,
+                    )
+                    .await
+                    .unwrap()
+                    .device_type
+            }
+        };
+
+        assert_eq!(join(known.clone(), Some(DeviceType::Light)).await, "light");
+        assert_eq!(join(known, None).await, "light");
+        assert_eq!(join(external_id(2), None).await, "other");
     }
 }
