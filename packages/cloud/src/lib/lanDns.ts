@@ -42,19 +42,29 @@ function namesMatch(recordName: string, expected: string): boolean {
     return normalized === expected || normalized === `${expected}.${z}`
 }
 
+type RecordsPage = {
+    records?: VercelRecord[]
+    pagination?: { next: number | null }
+}
+
 async function listRecords(): Promise<VercelRecord[]> {
     const domain = zone()
-    const team = teamQuery()
-    const qs = team ? `${team}&limit=100` : '?limit=100'
-    const response = await fetch(
-        `https://api.vercel.com/v4/domains/${encodeURIComponent(domain)}/records${qs}`,
-        { headers: authHeaders() }
-    )
-    if (!response.ok) {
-        throw new Error(`Vercel list records failed (${response.status})`)
-    }
-    const body = (await response.json()) as { records?: VercelRecord[] }
-    return body.records ?? []
+    const records: VercelRecord[] = []
+    let until: number | null = null
+    do {
+        const page = until === null ? '' : `&until=${until}`
+        const response = await fetch(
+            `https://api.vercel.com/v5/domains/${encodeURIComponent(domain)}/records?limit=100${page}${teamQuery('&')}`,
+            { headers: authHeaders() }
+        )
+        if (!response.ok) {
+            throw new Error(`Vercel list records failed (${response.status})`)
+        }
+        const body = (await response.json()) as RecordsPage
+        records.push(...(body.records ?? []))
+        until = body.pagination?.next ?? null
+    } while (until !== null)
+    return records
 }
 
 async function createRecord(
