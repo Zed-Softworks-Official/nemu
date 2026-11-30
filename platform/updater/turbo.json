@@ -4,6 +4,24 @@
     "tasks": {
         "build": {
             "cache": false
+        },
+        "fmt:rust": {
+            "inputs": [
+                "$TURBO_DEFAULT$",
+                "../Cargo.toml",
+                "../Cargo.lock",
+                "../rust-toolchain.toml"
+            ],
+            "outputs": []
+        },
+        "clippy": {
+            "inputs": [
+                "$TURBO_DEFAULT$",
+                "../Cargo.toml",
+                "../Cargo.lock",
+                "../rust-toolchain.toml"
+            ],
+            "outputs": []
         }
     }
 }
