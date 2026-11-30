@@ -27,7 +27,10 @@ async fn status_line(home: &Home) -> String {
 }
 
 async fn open_from_host(home: &Home, at: chrono::DateTime<Utc>) -> chrono::DateTime<Utc> {
-    match claim::open_from_host(&home.state.db, at).await.unwrap() {
+    match claim::open_from_host(&home.state.db, CONTROLLER_ID, at)
+        .await
+        .unwrap()
+    {
         OpenOutcome::Opened { expires_at } => expires_at,
         other => panic!("expected the window to open, got {other:?}"),
     }
@@ -78,7 +81,7 @@ async fn the_first_account_on_the_lan_claims_the_home_while_its_window_is_open()
             .err(),
         refused(StatusCode::FORBIDDEN, "not_a_member")
     );
-    let reopened = claim::open_from_host(&home.state.db, Utc::now())
+    let reopened = claim::open_from_host(&home.state.db, CONTROLLER_ID, Utc::now())
         .await
         .unwrap();
     assert_eq!(
@@ -372,4 +375,20 @@ async fn the_claim_window_opens_at_first_registration_and_runs_30_minutes_from_i
     try_pair_signed(&home, 96, &token("owner-1", "owner@example.com"))
         .await
         .expect("a claim in the window pairs");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn the_host_cannot_open_the_claim_window_before_the_first_registration() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = Home::unregistered().await;
+
+    let outcome = claim::open_from_host(&home.state.db, CONTROLLER_ID, Utc::now())
+        .await
+        .unwrap();
+
+    assert_eq!(outcome, OpenOutcome::Unregistered);
+    assert_eq!(open_line(&outcome).1, 1);
+    assert!(status_line(&home).await.starts_with("closed: "));
+    assert_eq!(identify(&home).await["registered"], false);
 }

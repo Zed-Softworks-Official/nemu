@@ -2,6 +2,7 @@ import {
     type AccessClientKeyStore,
     createSecretAccessClientKeyStore,
 } from '@nemu/controller'
+import { isControllerId } from '@nemu/protocol/relay-crypto'
 import * as SecureStore from 'expo-secure-store'
 
 import type { MobileHome } from '~/components/home-session'
@@ -122,5 +123,32 @@ export function createSecureHomeListStore(accountId: string): HomeListStore {
         set(homes) {
             SecureStore.setItem(key, JSON.stringify(homes))
         },
+    }
+}
+
+/**
+ * Homes cached from before ADR-0041 name Controller IDs their Controllers
+ * have since re-derived. Deletes their keys and drops them from the cached
+ * Home list and the active Home, so the phone pairs again. The secure store
+ * can't list its keys, so the cached Home list is the index: call this
+ * before the list is replaced from the cloud. It rewrites the list before
+ * it first awaits.
+ */
+export async function forgetOldControllerIds(accountId: string): Promise<void> {
+    const homeList = createSecureHomeListStore(accountId)
+    const homes = homeList.get() ?? []
+    const activeHome = createSecureActiveHomeStore(accountId)
+    const active = activeHome.get()
+    const oldIds = new Set(
+        [...homes.map((home) => home.controllerId), active].filter(
+            (id): id is string => id !== null && !isControllerId(id)
+        )
+    )
+    if (oldIds.size === 0) return
+    homeList.set(homes.filter((home) => !oldIds.has(home.controllerId)))
+    if (active !== null && oldIds.has(active)) activeHome.clear()
+    const keyStore = createSecureAccessClientKeyStore(accountId)
+    for (const controllerId of oldIds) {
+        await keyStore.clear(controllerId)
     }
 }

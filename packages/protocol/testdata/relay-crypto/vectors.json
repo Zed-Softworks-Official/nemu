@@ -110,7 +110,9 @@
     },
     "controllerId": {
         "signingPublic": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
-        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80"
+        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
+        "lanZone": "nemu.sh",
+        "lanHostname": "nemu-25d5ba67a8c15121c405e90e7fdffe80.lan.nemu.sh"
     },
     "ed25519": {
         "weakSigningKeys": [

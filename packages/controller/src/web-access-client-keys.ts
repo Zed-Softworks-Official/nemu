@@ -24,6 +24,8 @@ export type AccessClientKeyDatabase = {
     get(controllerId: string): Promise<unknown>
     put(controllerId: string, value: unknown): Promise<void>
     delete(controllerId: string): Promise<void>
+    /** Every Controller ID a record is kept under. */
+    keys(): Promise<string[]>
 }
 
 /** The slice of `navigator.storage` the store uses. */
@@ -122,6 +124,8 @@ export function openIndexedDbKeyDatabase(
         delete: async (controllerId) => {
             await run('readwrite', (store) => store.delete(controllerId))
         },
+        keys: async () =>
+            (await run('readonly', (store) => store.getAllKeys())).map(String),
     }
 }
 
@@ -237,16 +241,32 @@ export function createWebAccessClientKeyStore(
         }
     }
 
+    // Records for IDs from before ADR-0041 belong to Controllers that have
+    // since re-derived their ID: delete them, once, before first use.
+    let forgotten: Promise<void> | null = null
+    const forgetOldControllerIds = () => {
+        forgotten ??= (async () => {
+            try {
+                const ids = await db().keys()
+                for (const id of ids) {
+                    if (id !== SUPPORT_CHECK_ID && !isControllerId(id)) {
+                        await db().delete(id)
+                    }
+                }
+            } catch {
+                // Best effort: the next page load tries again.
+            }
+        })()
+        return forgotten
+    }
+
     const readRecord = async (
         controllerId: string
     ): Promise<StoredWebRecord | null> => {
+        await forgetOldControllerIds()
         const value = await db().get(controllerId)
-        if (
-            !isControllerId(controllerId) ||
-            legacyStoredBytesSchema.safeParse(value).success
-        ) {
-            // Keys page script could read, or keys for an ID from before
-            // ADR-0041: never use them, pair again.
+        if (legacyStoredBytesSchema.safeParse(value).success) {
+            // Keys page script could read: never use them, pair again.
             await db().delete(controllerId)
             return null
         }
@@ -352,6 +372,7 @@ export function createWebAccessClientKeyStore(
             }
         },
         async clear(controllerId) {
+            await forgetOldControllerIds()
             await db().delete(controllerId)
         },
     }
