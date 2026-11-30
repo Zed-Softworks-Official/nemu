@@ -1,12 +1,13 @@
 //! Account proof for local pairing (ADR-0039, NEM-161).
 //!
-//! An Access Client proves which Account it pairs for with its Clerk session
-//! token: the same `convex` template token the clients already send to
-//! Convex. Core verifies it itself, so it takes the Account identity from the
-//! token and never from client-sent fields.
+//! An Access Client proves which Account it pairs for with a Clerk token from
+//! the `nemu-pairing` template. Convex never receives that audience, so a
+//! token taken from Convex can't pair. Core verifies the token itself, so it
+//! takes the Account identity from the token and never from client-sent
+//! fields.
 //!
 //! [`AccountVerifier`] checks the RS256 signature against Clerk's JWKS, the
-//! issuer, the `convex` audience, expiry, the subject and the email. It
+//! issuer, the `nemu-pairing` audience, expiry, the subject and the email. It
 //! fetches the JWKS from the configured issuer domain, caches it, and
 //! refreshes it when a token names an unknown `kid`. Tests inject a
 //! [`StaticJwks`] through [`AccountProofConfig`] instead of the network.
@@ -23,8 +24,9 @@ use tokio::sync::Mutex;
 
 use crate::relay_crypto::wire::b64url_decode;
 
-/// The audience of the Clerk JWT template the clients use for Convex.
-pub const CONVEX_AUDIENCE: &str = "convex";
+/// The audience of the Clerk JWT template the clients pair with. Core accepts
+/// no other.
+pub const PAIRING_AUDIENCE: &str = "nemu-pairing";
 /// Allowed clock difference for `exp` and `nbf`, in seconds.
 const CLOCK_LEEWAY_SECS: u64 = 30;
 /// An unknown `kid` refetches the JWKS at most this often, so tokens with
@@ -215,16 +217,14 @@ pub struct AccountProofConfig {
     /// Clerk's issuer (Frontend API URL), the same value Convex's
     /// `CLERK_JWT_ISSUER_DOMAIN` holds.
     pub issuer: String,
-    pub audience: String,
     pub jwks: Arc<dyn JwksSource>,
 }
 
 impl AccountProofConfig {
-    /// Clerk's JWKS over HTTPS from the issuer, for the `convex` audience.
+    /// Clerk's JWKS over HTTPS from the issuer.
     pub fn clerk(issuer: &str) -> Result<Self, String> {
         Ok(Self {
             issuer: normalize_issuer(issuer),
-            audience: CONVEX_AUDIENCE.to_string(),
             jwks: Arc::new(HttpJwks::new(issuer)?),
         })
     }
@@ -240,7 +240,6 @@ struct JwksCache {
 /// Verifies Clerk session tokens. Cheap to share behind an `Arc`.
 pub struct AccountVerifier {
     issuer: String,
-    audience: String,
     jwks: Arc<dyn JwksSource>,
     cache: Mutex<JwksCache>,
 }
@@ -284,7 +283,6 @@ impl AccountVerifier {
     pub fn new(config: AccountProofConfig) -> Self {
         Self {
             issuer: normalize_issuer(&config.issuer),
-            audience: config.audience,
             jwks: config.jwks,
             cache: Mutex::default(),
         }
@@ -346,7 +344,7 @@ impl AccountVerifier {
         if !claims
             .aud
             .as_ref()
-            .is_some_and(|aud| aud.contains(&self.audience))
+            .is_some_and(|aud| aud.contains(PAIRING_AUDIENCE))
         {
             return Err(R::WrongAudience);
         }

@@ -90,7 +90,7 @@ The git hooks also need `gitleaks` and Bash 4 or later. Dockerfile changes need 
 	cp .env.example .env
 	```
 
-2. Set the Clerk keys in `.env`.
+2. Set the Clerk keys in `.env`. Your Clerk instance needs the `convex` and `nemu-pairing` JWT templates; see [Clerk JWT templates](docs/deployment/subdomain-cutover.md#clerk-jwt-templates).
 
 3. Create a Convex development deployment.
 
