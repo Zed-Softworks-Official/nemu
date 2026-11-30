@@ -32,6 +32,14 @@ These are hard rules. A design or fix that needs to break one is the wrong desig
 
 Skills live in `.agents/skills/`; `.claude/skills/` holds symlinks to them. Upstream skills are pinned in `skills-lock.json`; update them with `npx skills update -p -y`, and restore them on a fresh clone with `npx skills experimental_install -a claude-code`. Don't hand-edit upstream skills, since an update overwrites them. Repo-specific behavior goes in `AGENTS.md`, `docs/agents/`, or a repo-owned skill (`graphify`) that isn't in the lock.
 
+### Workflow
+
+Plan with `grill-with-docs`, then write the spec with `to-spec`; both stay interactive. Hand the spec over with "implement NEM-XX full send" (`full-send`: take it to a merged PR on `canary`) or "implement NEM-XX full stop" (`full-stop`: stop when the PR is ready for a human merge). Both review the branch with `code-review`, then `opus-loop`.
+
+### Coding standards
+
+Before writing or reviewing code, read [`CODING_STANDARDS.md`](CODING_STANDARDS.md) and every principle skill it lists that applies to the change.
+
 ### Issue tracker
 
 Issues live in Linear (Nemu team), via Linear MCP. See `docs/agents/issue-tracker.md`.
