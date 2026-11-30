@@ -61,6 +61,7 @@ function setup(options: {
     const keyStore: AccessClientKeyStore = createMemoryAccessClientKeyStore()
     const controllers = new Map<string, FakeController>()
     for (const [baseUrl, identity] of Object.entries(options.network)) {
+        if (!identity.registered) continue
         controllers.set(
             identity.controllerId,
             new FakeController({
@@ -115,8 +116,18 @@ function setup(options: {
 }
 
 const TWO_NEW_CONTROLLERS: Network = {
-    [GARDEN]: { controllerId: 'garden', name: 'Garden Room', claimable: true },
-    [STUDIO]: { controllerId: 'studio', name: 'Studio', claimable: true },
+    [GARDEN]: {
+        registered: true,
+        controllerId: 'garden',
+        name: 'Garden Room',
+        claimable: true,
+    },
+    [STUDIO]: {
+        registered: true,
+        controllerId: 'studio',
+        name: 'Studio',
+        claimable: true,
+    },
 }
 
 async function openClaim() {
@@ -161,6 +172,31 @@ describe('Claiming a new Controller', () => {
         await fireEvent.press(screen.getByRole('button', { name: 'Continue' }))
         await screen.findByText(/Controlling Studio via/)
     })
+
+    it('shows a Controller that has not registered yet as still connecting, until it has', async () => {
+        const network: Network = {
+            [GARDEN]: { registered: false, name: 'Garden Room' },
+            [STUDIO]: TWO_NEW_CONTROLLERS[STUDIO] as IdentifyResponse,
+        }
+        const { tree } = setup({ network })
+        await render(tree([]))
+        await openClaim()
+
+        expect(
+            await screen.findByText('Still connecting to Nemu cloud…')
+        ).toBeTruthy()
+        expect(screen.queryByRole('button', { name: 'Garden Room' })).toBeNull()
+
+        network[GARDEN] = TWO_NEW_CONTROLLERS[GARDEN] as IdentifyResponse
+        expect(
+            await screen.findByRole(
+                'button',
+                { name: 'Garden Room' },
+                { timeout: 8_000 }
+            )
+        ).toBeTruthy()
+        expect(screen.queryByText('Still connecting to Nemu cloud…')).toBeNull()
+    }, 10_000)
 
     it('lists a Controller once when it answers at more than one address', async () => {
         const { tree } = setup({
@@ -210,6 +246,7 @@ describe('Claiming a new Controller', () => {
         const { tree } = setup({
             network: {
                 'https://garden.lan.nemu.sh:6368': {
+                    registered: true,
                     controllerId: 'garden',
                     name: 'Garden Room',
                     claimable: true,
@@ -252,6 +289,7 @@ describe('Claiming a new Controller', () => {
         const { tree, keyStore } = setup({
             network: {
                 [GARDEN]: {
+                    registered: true,
                     controllerId: 'garden',
                     name: 'Garden Room',
                     claimable: false,
@@ -337,6 +375,7 @@ describe('Joining by Invitation', () => {
         const { tree, pairedWith } = setup({
             network: {
                 'https://lake.lan.nemu.sh:6368': {
+                    registered: true,
                     controllerId: 'lake',
                     name: 'Lake House',
                 },
@@ -389,7 +428,11 @@ describe('A Member pairing a new phone', () => {
     it('finds its Home at an address mDNS found', async () => {
         const { tree, pairedWith } = setup({
             network: {
-                [LAKE_AT]: { controllerId: 'lake', name: 'Lake House' },
+                [LAKE_AT]: {
+                    registered: true,
+                    controllerId: 'lake',
+                    name: 'Lake House',
+                },
             },
         })
         await startPairing(tree)
@@ -402,7 +445,11 @@ describe('A Member pairing a new phone', () => {
         let approve: () => void = () => {}
         const { tree, keyStore } = setup({
             network: {
-                [LAKE_AT]: { controllerId: 'lake', name: 'Lake House' },
+                [LAKE_AT]: {
+                    registered: true,
+                    controllerId: 'lake',
+                    name: 'Lake House',
+                },
             },
             pairStep: (progress) => {
                 progress.onStep?.({
@@ -436,7 +483,11 @@ describe('A Member pairing a new phone', () => {
     ] as const)('says when the request ends as %s', async (code, message) => {
         const { tree, keyStore } = setup({
             network: {
-                [LAKE_AT]: { controllerId: 'lake', name: 'Lake House' },
+                [LAKE_AT]: {
+                    registered: true,
+                    controllerId: 'lake',
+                    name: 'Lake House',
+                },
             },
             pairStep: async (progress) => {
                 progress.onStep?.({

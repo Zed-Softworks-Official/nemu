@@ -11,6 +11,10 @@ import {
     fakeAccessClientKeyStore,
     fakeControllerConnectors,
 } from './testing.ts'
+
+const HOME_A = `nemu_${'a'.repeat(32)}`
+const HOME_B = `nemu_${'b'.repeat(32)}`
+
 import type { ControllerTransport } from './transports/types.ts'
 
 const connections: ControllerConnection[] = []
@@ -33,7 +37,7 @@ afterEach(() => {
 describe('ControllerConnection for a selected Home', () => {
     it('reaches an authorized LAN session with that Home credential', async () => {
         const home = new FakeController({
-            controllerId: 'home-a',
+            controllerId: HOME_A,
             baseUrl: 'https://a.lan.nemu.sh:6368',
             acceptedAccessClients: ['client-a'],
             devices: [
@@ -47,11 +51,11 @@ describe('ControllerConnection for a selected Home', () => {
             ],
         })
         const accessClientKeyStore = fakeAccessClientKeyStore({
-            'home-a': 'client-a',
-            'home-b': 'client-b',
+            [HOME_A]: 'client-a',
+            [HOME_B]: 'client-b',
         })
         const connection = connect({
-            controllerId: 'home-a',
+            controllerId: HOME_A,
             accessClientKeyStore,
             lanCandidates: [home.baseUrl],
             connectors: fakeControllerConnectors(home),
@@ -60,7 +64,7 @@ describe('ControllerConnection for a selected Home', () => {
         await connection.start()
 
         assert.equal(connection.getStatus().mode, 'lan')
-        assert.equal(connection.getStatus().controllerId, 'home-a')
+        assert.equal(connection.getStatus().controllerId, HOME_A)
         const devices = await connection.getDevices()
         assert.deepEqual(
             devices.map((device) => device.id),
@@ -72,18 +76,18 @@ describe('ControllerConnection for a selected Home', () => {
 
     it('does not attach to a LAN Controller from another Home', async () => {
         const selected = new FakeController({
-            controllerId: 'home-a',
+            controllerId: HOME_A,
             lanReachable: false,
             acceptedAccessClients: ['client-a'],
         })
         const neighbour = new FakeController({
-            controllerId: 'home-b',
+            controllerId: HOME_B,
             baseUrl: 'http://nemu.local:6368',
         })
         const connection = connect({
-            controllerId: 'home-a',
+            controllerId: HOME_A,
             accessClientKeyStore: fakeAccessClientKeyStore({
-                'home-a': 'client-a',
+                [HOME_A]: 'client-a',
             }),
             lanCandidates: ['http://nemu.local:6368'],
             connectors: fakeControllerConnectors(selected, neighbour),
@@ -92,21 +96,21 @@ describe('ControllerConnection for a selected Home', () => {
         await connection.start()
 
         assert.equal(connection.getStatus().mode, 'relay')
-        assert.equal(connection.getStatus().controllerId, 'home-a')
+        assert.equal(connection.getStatus().controllerId, HOME_A)
         assert.equal(neighbour.connectedTransports().length, 0)
         assert.deepEqual(neighbour.presentedAccessClientIds, [])
     })
 
     it('falls back to Relay with the selected Home credential', async () => {
         const home = new FakeController({
-            controllerId: 'home-a',
+            controllerId: HOME_A,
             lanReachable: false,
             acceptedAccessClients: ['client-a'],
         })
         const connection = connect({
-            controllerId: 'home-a',
+            controllerId: HOME_A,
             accessClientKeyStore: fakeAccessClientKeyStore({
-                'home-a': 'client-a',
+                [HOME_A]: 'client-a',
             }),
             connectors: fakeControllerConnectors(home),
         })
@@ -121,11 +125,11 @@ describe('ControllerConnection for a selected Home', () => {
 
     it('stays offline without a credential when LAN is unreachable', async () => {
         const home = new FakeController({
-            controllerId: 'home-a',
+            controllerId: HOME_A,
             lanReachable: false,
         })
         const connection = connect({
-            controllerId: 'home-a',
+            controllerId: HOME_A,
             accessClientKeyStore: fakeAccessClientKeyStore(),
             connectors: fakeControllerConnectors(home),
         })
@@ -138,11 +142,11 @@ describe('ControllerConnection for a selected Home', () => {
 
     it('reports a Command sent while offline as not sent', async () => {
         const home = new FakeController({
-            controllerId: 'home-a',
+            controllerId: HOME_A,
             lanReachable: false,
         })
         const connection = connect({
-            controllerId: 'home-a',
+            controllerId: HOME_A,
             accessClientKeyStore: fakeAccessClientKeyStore(),
             connectors: fakeControllerConnectors(home),
         })
@@ -158,15 +162,15 @@ describe('ControllerConnection for a selected Home', () => {
 
     it('waits for relayAllowed before using Relay', async () => {
         const home = new FakeController({
-            controllerId: 'home-a',
+            controllerId: HOME_A,
             lanReachable: false,
             acceptedAccessClients: ['client-a'],
         })
         let allowed = false
         const connection = connect({
-            controllerId: 'home-a',
+            controllerId: HOME_A,
             accessClientKeyStore: fakeAccessClientKeyStore({
-                'home-a': 'client-a',
+                [HOME_A]: 'client-a',
             }),
             relayAllowed: () => allowed,
             connectors: fakeControllerConnectors(home),
@@ -195,7 +199,7 @@ describe('ControllerConnection for a selected Home', () => {
 
     it('keeps the connection when the Controller refuses a Command', async () => {
         const home = new FakeController({
-            controllerId: 'home-a',
+            controllerId: HOME_A,
             acceptedAccessClients: ['client-a'],
         })
         home.commandResult = () => {
@@ -213,7 +217,7 @@ describe('ControllerConnection for a selected Home', () => {
 
     it('drops LAN when a Command fails to reach the Controller', async () => {
         const home = new FakeController({
-            controllerId: 'home-a',
+            controllerId: HOME_A,
             acceptedAccessClients: ['client-a'],
         })
         home.commandResult = () => {
@@ -231,7 +235,7 @@ describe('ControllerConnection for a selected Home', () => {
 
     it('stays offline on the LAN once it must pair again', async () => {
         const home = new FakeController({
-            controllerId: 'home-a',
+            controllerId: HOME_A,
             lanReachable: false,
             acceptedAccessClients: ['client-a'],
         })
@@ -255,7 +259,7 @@ describe('ControllerConnection for a selected Home', () => {
 
     it('notices Relay coming back while offline', async () => {
         const home = new FakeController({
-            controllerId: 'home-a',
+            controllerId: HOME_A,
             lanReachable: false,
             relayReachable: false,
             acceptedAccessClients: ['client-a'],
@@ -272,7 +276,7 @@ describe('ControllerConnection for a selected Home', () => {
 
     it('leaves nothing running when stopped during the first probe', async () => {
         const home = new FakeController({
-            controllerId: 'home-a',
+            controllerId: HOME_A,
             acceptedAccessClients: ['client-a'],
         })
         const connection = lanSession(home, 5)
@@ -300,7 +304,7 @@ describe('ControllerConnection for the remembered Home', () => {
             },
             configurable: true,
         })
-        setRememberedControllerId('home-a')
+        setRememberedControllerId(HOME_A)
     })
     afterEach(() => {
         Reflect.deleteProperty(globalThis, 'window')
@@ -309,15 +313,15 @@ describe('ControllerConnection for the remembered Home', () => {
 
     function awayFromHome(neighbourIdentifies: boolean) {
         const remembered = new FakeController({
-            controllerId: 'home-a',
+            controllerId: HOME_A,
             lanReachable: false,
             acceptedAccessClients: ['client-a'],
         })
         const neighbour = new FakeController({
-            controllerId: 'home-b',
+            controllerId: HOME_B,
             baseUrl: 'http://nemu.local:6368',
         })
-        const keyStore = fakeAccessClientKeyStore({ 'home-a': 'client-a' })
+        const keyStore = fakeAccessClientKeyStore({ [HOME_A]: 'client-a' })
         const fake = fakeControllerConnectors(remembered, neighbour)
         const connection = connect({
             accessClientKeyStore: keyStore,
@@ -340,21 +344,21 @@ describe('ControllerConnection for the remembered Home', () => {
         await connection.start()
 
         assert.equal(connection.getStatus().mode, 'relay')
-        assert.equal(connection.getStatus().controllerId, 'home-a')
+        assert.equal(connection.getStatus().controllerId, HOME_A)
         assert.deepEqual(neighbour.connectedTransports(), [])
         assert.deepEqual(neighbour.presentedAccessClientIds, [])
-        assert.ok(await keyStore.load('home-a'), 'Home A keeps its keys')
+        assert.ok(await keyStore.load(HOME_A), 'Home A keeps its keys')
     })
 
     it('keeps its keys for its own Home when another Home answers on this network', async () => {
         const { connection, neighbour, keyStore } = awayFromHome(true)
 
         await connection.start()
-        assert.equal(connection.getStatus().controllerId, 'home-b')
+        assert.equal(connection.getStatus().controllerId, HOME_B)
         await connection.getDevices().catch(() => {})
 
         assert.ok(!neighbour.presentedAccessClientIds.includes('client-a'))
-        assert.ok(await keyStore.load('home-a'), 'Home A keeps its keys')
+        assert.ok(await keyStore.load(HOME_A), 'Home A keeps its keys')
     })
 })
 
@@ -449,7 +453,7 @@ function slowSession(home: FakeController) {
 
 function relayHome(): FakeController {
     return new FakeController({
-        controllerId: 'home-a',
+        controllerId: HOME_A,
         lanReachable: false,
         acceptedAccessClients: ['client-a'],
     })
@@ -558,7 +562,7 @@ describe('Falling back from LAN while another attempt runs', () => {
 
     async function lanDropsCommand() {
         const home = new FakeController({
-            controllerId: 'home-a',
+            controllerId: HOME_A,
             acceptedAccessClients: ['client-a'],
         })
         const { connection, steps } = slowSession(home)
@@ -738,7 +742,7 @@ describe('Leaving a Home and Access Client revocation', () => {
 
         function home(): FakeController {
             return new FakeController({
-                controllerId: 'home-a',
+                controllerId: HOME_A,
                 lanReachable: mode === 'lan',
                 // This Membership's phone and browser, and another Member.
                 acceptedAccessClients: ['phone', 'browser'],
@@ -799,14 +803,14 @@ describe('Access Client approvals', () => {
 
     function approver(mode: 'lan' | 'relay') {
         const home = new FakeController({
-            controllerId: 'home-a',
+            controllerId: HOME_A,
             lanReachable: mode === 'lan',
             acceptedAccessClients: ['phone'],
         })
         const connection = connect({
             controllerId: home.controllerId,
             accessClientKeyStore: fakeAccessClientKeyStore({
-                'home-a': 'phone',
+                [HOME_A]: 'phone',
             }),
             lanCandidates: [home.baseUrl],
             connectors: fakeControllerConnectors(home),

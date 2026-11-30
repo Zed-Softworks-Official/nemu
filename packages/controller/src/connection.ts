@@ -809,7 +809,7 @@ export class ControllerConnection {
             const identity = await this.connectors
                 .identify(probe.baseUrl)
                 .catch(() => null)
-            if (!identity || signal.aborted) return false
+            if (!identity?.registered || signal.aborted) return false
             const { controllerId } = identity
             // Never send the selected Home's credential to another Home.
             if (selected && controllerId !== selected) return false

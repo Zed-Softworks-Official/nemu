@@ -15,6 +15,11 @@ type Search =
     | { phase: 'searching' }
     | { phase: 'found'; controllers: LanController[] }
 
+type RegisteredController = Extract<LanController, { kind: 'registered' }>
+
+/** How soon to look again while a Controller is still connecting. */
+const CONNECTING_POLL_MS = 3_000
+
 /**
  * First-Owner claim (ADR-0039): lists every Controller that answers on
  * this network by name, and the person picks the one to set up. The
@@ -30,11 +35,17 @@ export function ClaimControllerScreen(props: { onBack: () => void }) {
         // is dropped.
         void round
         const abort = new AbortController()
+        let poll: ReturnType<typeof setTimeout> | undefined
         setSearch({ phase: 'searching' })
         findControllers(abort.signal).then(
             (controllers) => {
-                if (!abort.signal.aborted) {
-                    setSearch({ phase: 'found', controllers })
+                if (abort.signal.aborted) return
+                setSearch({ phase: 'found', controllers })
+                if (controllers.some((c) => c.kind === 'connecting')) {
+                    poll = setTimeout(
+                        () => setRound((n) => n + 1),
+                        CONNECTING_POLL_MS
+                    )
                 }
             },
             () => {
@@ -43,12 +54,15 @@ export function ClaimControllerScreen(props: { onBack: () => void }) {
                 }
             }
         )
-        return () => abort.abort()
+        return () => {
+            abort.abort()
+            clearTimeout(poll)
+        }
     }, [findControllers, round])
 
     const searchAgain = useCallback(() => setRound((n) => n + 1), [])
 
-    const claim = (controller: LanController) =>
+    const claim = (controller: RegisteredController) =>
         joinHome(
             {
                 controllerId: controller.controllerId,
@@ -103,7 +117,7 @@ function Results({
     claim,
 }: {
     search: Search
-    claim: (controller: LanController) => void
+    claim: (controller: RegisteredController) => void
 }) {
     if (search.phase === 'searching') {
         return (
@@ -138,31 +152,57 @@ function Results({
                     More than one Controller answered. Choose yours by name.
                 </Text>
             ) : null}
-            {search.controllers.map((controller) => (
-                <Pressable
-                    accessibilityHint="Sets up this Controller as your Home"
-                    accessibilityLabel={controller.name}
-                    accessibilityRole="button"
-                    className="flex-row items-center justify-between gap-4 rounded-sm border border-border p-4 active:bg-muted"
-                    key={controller.controllerId}
-                    onPress={() => claim(controller)}
-                >
-                    <View className="min-w-0 flex-1 gap-0.5">
-                        <Text
-                            className="font-medium text-foreground text-lg"
-                            numberOfLines={1}
-                        >
-                            {controller.name}
-                        </Text>
-                        <Text className="text-muted-foreground text-sm">
-                            {controller.claimable
-                                ? 'Ready to set up'
-                                : 'Already set up, or its Claim window has closed'}
-                        </Text>
+            {search.controllers.map((controller) =>
+                controller.kind === 'connecting' ? (
+                    <View
+                        className="flex-row items-center justify-between gap-4 rounded-sm border border-border p-4"
+                        key={controller.baseUrl}
+                    >
+                        <View className="min-w-0 flex-1 gap-0.5">
+                            <Text
+                                className="font-medium text-foreground text-lg"
+                                numberOfLines={1}
+                            >
+                                {controller.name}
+                            </Text>
+                            <Text
+                                accessibilityLiveRegion="polite"
+                                className="text-muted-foreground text-sm"
+                            >
+                                Still connecting to Nemu cloud…
+                            </Text>
+                        </View>
+                        <ActivityIndicator color={colors.primary} />
                     </View>
-                    <ChevronRight color={colors.mutedForeground} size={20} />
-                </Pressable>
-            ))}
+                ) : (
+                    <Pressable
+                        accessibilityHint="Sets up this Controller as your Home"
+                        accessibilityLabel={controller.name}
+                        accessibilityRole="button"
+                        className="flex-row items-center justify-between gap-4 rounded-sm border border-border p-4 active:bg-muted"
+                        key={controller.controllerId}
+                        onPress={() => claim(controller)}
+                    >
+                        <View className="min-w-0 flex-1 gap-0.5">
+                            <Text
+                                className="font-medium text-foreground text-lg"
+                                numberOfLines={1}
+                            >
+                                {controller.name}
+                            </Text>
+                            <Text className="text-muted-foreground text-sm">
+                                {controller.claimable
+                                    ? 'Ready to set up'
+                                    : 'Already set up, or its Claim window has closed'}
+                            </Text>
+                        </View>
+                        <ChevronRight
+                            color={colors.mutedForeground}
+                            size={20}
+                        />
+                    </Pressable>
+                )
+            )}
         </ScrollView>
     )
 }

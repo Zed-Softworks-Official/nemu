@@ -239,7 +239,11 @@ export class FakeController {
     }
 
     identity(): IdentifyResponse {
-        return { controllerId: this.controllerId, name: this.name }
+        return {
+            registered: true,
+            controllerId: this.controllerId,
+            name: this.name,
+        }
     }
 
     accepts(accessClientId: string | null): boolean {

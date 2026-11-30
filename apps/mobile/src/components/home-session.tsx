@@ -46,13 +46,17 @@ export type MobileHome = {
 export type JoinKind = 'claim' | 'invitation'
 
 /** A Controller that answered on this network, by its own identity. */
-export type LanController = {
-    controllerId: string
-    name: string
-    baseUrl: string
-    /** Whether it accepts a First-Owner claim now. */
-    claimable: boolean
-}
+export type LanController =
+    | {
+          kind: 'registered'
+          controllerId: string
+          name: string
+          baseUrl: string
+          /** Whether it accepts a First-Owner claim now. */
+          claimable: boolean
+      }
+    /** Not registered with Nemu cloud yet, so it shows no ID (ADR-0041). */
+    | { kind: 'connecting'; name: string; baseUrl: string }
 
 /**
  * Everything the Home session needs from the platform and the cloud.
@@ -137,7 +141,8 @@ export function lanCandidatesForHome(
 /**
  * Asks every address who it is and keeps one entry per `controllerId`, so
  * the person picks a Controller by its identity, never by whichever
- * address answered first (ADR-0008).
+ * address answered first (ADR-0008). A Controller still connecting has no
+ * ID yet, so it is listed once per address.
  */
 export async function findLanControllers(
     candidates: string[],
@@ -149,13 +154,31 @@ export async function findLanControllers(
     const controllers: LanController[] = []
     for (const [index, answer] of answers.entries()) {
         if (answer.status !== 'fulfilled') continue
-        const { controllerId, name, claimable } = answer.value
-        if (controllers.some((c) => c.controllerId === controllerId)) continue
+        const identity = answer.value
+        const baseUrl = (candidates[index] ?? '').replace(/\/$/, '')
+        if (!identity.registered) {
+            controllers.push({
+                kind: 'connecting',
+                name: identity.name,
+                baseUrl,
+            })
+            continue
+        }
+        const { controllerId } = identity
+        if (
+            controllers.some(
+                (c) =>
+                    c.kind === 'registered' && c.controllerId === controllerId
+            )
+        ) {
+            continue
+        }
         controllers.push({
+            kind: 'registered',
             controllerId,
-            name,
-            baseUrl: (candidates[index] ?? '').replace(/\/$/, ''),
-            claimable: claimable === true,
+            name: identity.name,
+            baseUrl,
+            claimable: identity.claimable === true,
         })
     }
     return controllers
