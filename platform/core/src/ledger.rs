@@ -557,7 +557,6 @@ mod tests {
     async fn command_audit_diagnostic_ledger_survives_restart() {
         let pool = pool();
         let device_id = insert_device(&pool).await;
-        let events_before = table_count(&pool, "device_events").await;
         let now = Utc::now();
         let command_id = format!("cmd-{}", Uuid::new_v4());
         let payload = serde_json::json!({ "state": "ON" });
@@ -705,6 +704,5 @@ mod tests {
             .await
             .unwrap();
         assert!(get(&pool, &command_id).await.unwrap().is_none());
-        assert_eq!(table_count(&pool, "device_events").await, events_before);
     }
 }

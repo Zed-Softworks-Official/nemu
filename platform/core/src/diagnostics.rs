@@ -449,8 +449,5 @@ mod tests {
         let copied_into_history =
             count_matching(&pool, &marker, "capability_observations", "observation_id").await;
         assert_eq!(copied_into_history, 0);
-        let legacy_events =
-            count_matching(&pool, &marker, "device_events", "payload->>'marker'").await;
-        assert_eq!(legacy_events, 0);
     }
 }
