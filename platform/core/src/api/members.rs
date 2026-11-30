@@ -4,13 +4,15 @@ use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::account_proof::AccountIdentity;
 use crate::api::auth::AuthenticatedClient;
 use crate::api::error::{ApiError, ApiResult};
 use crate::audit::{self, AuditKind, AuditWrite};
 use crate::db::models::Member;
 use crate::pairing::access_clients::list_access_clients;
+use crate::pairing::claim::{self, ClaimError, ClaimOutcome};
 use crate::pairing::members::{
-    activate_member, count_members, delete_member, find_member_by_email, find_member_by_user_id,
+    activate_pending_member_on, delete_member, find_member_by_email, find_member_by_user_id,
     get_member, insert_member, list_members, normalize_email,
 };
 use crate::state::AppState;
@@ -200,36 +202,146 @@ pub async fn remove_member(
     }
 }
 
-/// The Membership a pairing binds to: the first Owner when the Home has no
-/// Members yet, else the caller's existing Membership or the Invitation it
-/// accepts (ADR-0020).
-pub async fn resolve_pairing_member(
-    state: &AppState,
-    user_id: &str,
-    email: &str,
-    display_name: Option<&str>,
-) -> ApiResult<Member> {
-    let member_count = count_members(&state.db).await.map_err(ApiError::internal)?;
-    if member_count > 0 {
-        return resolve_or_activate_member(state, user_id, email, display_name).await;
-    }
-    let email = normalize_email(email)
-        .map_err(|message| ApiError::bad_request("invalid_email", message))?;
-    let user_id = user_id.trim();
-    if user_id.is_empty() {
-        return Err(ApiError::bad_request("invalid_user", "userId is required"));
-    }
-    insert_member(
-        &state.db,
-        Some(user_id),
-        &email,
-        display_name.map(str::trim).filter(|name| !name.is_empty()),
-        "owner",
-        "active",
-        Some(bootstrap_audit(user_id, &email)),
+/// Where a pairing without a Pairing code gets its authority (ADR-0039).
+#[derive(Debug)]
+pub enum PairingAuthority {
+    /// A First-Owner claim during the Claim window: the Account is now the
+    /// Home's first Owner.
+    FirstOwnerClaim(Member),
+    /// A pending Invitation for the Account's verified email, now active for
+    /// that Account. The Invitation is the Owner's approval.
+    InvitationAccepted(Member),
+    /// The Account's active Membership: its new Access Client waits for an
+    /// Access Client approval.
+    ApprovalRequired(Member),
+}
+
+fn claim_window_closed() -> ApiError {
+    ApiError::forbidden(
+        "claim_window_closed",
+        format!(
+            "This Controller's Claim window has closed. Reopen it on the Controller's host with `{}`.",
+            claim::OPEN_COMMAND
+        ),
     )
-    .await
-    .map_err(ApiError::internal)
+}
+
+fn not_a_member() -> ApiError {
+    ApiError::forbidden(
+        "not_a_member",
+        "This Account is not a member of this Home and has no Invitation to it",
+    )
+}
+
+/// Why a pairing transaction ended without binding anything. Either one
+/// rolls back everything the transaction wrote.
+#[derive(Debug)]
+pub enum PairingError {
+    Refused(ApiError),
+    Database(diesel::result::Error),
+}
+
+impl From<diesel::result::Error> for PairingError {
+    fn from(error: diesel::result::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
+impl From<ApiError> for PairingError {
+    fn from(error: ApiError) -> Self {
+        Self::Refused(error)
+    }
+}
+
+impl From<PairingError> for ApiError {
+    fn from(error: PairingError) -> Self {
+        match error {
+            PairingError::Refused(error) => error,
+            PairingError::Database(error) => ApiError::internal(error.to_string()),
+        }
+    }
+}
+
+/// Resolves a verified Account's authority to pair a new Access Client, in
+/// the spec's order (NEM-159 "Authority resolution"), inside the caller's
+/// transaction. The caller binds the Access Client in that same
+/// transaction, so a claim or an accepted Invitation is undone when the
+/// bind fails. The Account comes only from a verified Clerk session token.
+/// The caller refuses tombstoned keys before calling this.
+///
+/// 1. No Members yet: a First-Owner claim if the Claim window is open.
+/// 2. An active Membership: an Access Client approval request.
+/// 3. A pending Invitation for the verified email: accept it.
+/// 4. Otherwise `not_a_member`.
+pub fn resolve_pairing_authority_on(
+    conn: &mut diesel::PgConnection,
+    account: &AccountIdentity,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Result<PairingAuthority, PairingError> {
+    use crate::db::schema::members;
+    use diesel::prelude::*;
+
+    match claim::claim_first_owner_on(conn, account, now) {
+        Ok(ClaimOutcome::Claimed(owner)) => return Ok(PairingAuthority::FirstOwnerClaim(owner)),
+        Ok(ClaimOutcome::WindowClosed) => return Err(claim_window_closed().into()),
+        // The Home has Members (perhaps from a claim that just won the
+        // race); resolve as on a claimed Home.
+        Ok(ClaimOutcome::AlreadyClaimed) => {}
+        Err(ClaimError::InvalidEmail(message)) => {
+            return Err(ApiError::bad_request("invalid_email", message).into());
+        }
+        Err(ClaimError::Database(error)) => return Err(error.into()),
+    }
+
+    let subject = account.subject.trim();
+    if let Some(member) = members::table
+        .filter(members::user_id.eq(subject))
+        .first::<Member>(conn)
+        .optional()?
+        && member.status == "active"
+    {
+        return Ok(PairingAuthority::ApprovalRequired(member));
+    }
+
+    let email = normalize_email(&account.email)
+        .map_err(|message| ApiError::bad_request("invalid_email", message))?;
+    let Some(invitation) = members::table
+        .filter(members::email.eq(&email))
+        .first::<Member>(conn)
+        .optional()?
+        .filter(|member| {
+            member.status == "pending" && member.user_id.as_deref().is_none_or(|id| id == subject)
+        })
+    else {
+        return Err(not_a_member().into());
+    };
+    // Only a still-pending Invitation activates: an Owner may have revoked
+    // it since the read above.
+    let Some(accepted) = activate_pending_member_on(
+        conn,
+        invitation.id,
+        subject,
+        account.display_name.as_deref(),
+    )?
+    else {
+        return Err(not_a_member().into());
+    };
+    audit::insert_on(
+        conn,
+        &AuditWrite {
+            kind: AuditKind::MembershipChange,
+            actor_user_id: Some(subject.to_string()),
+            summary: format!("accepted invitation for {} by pairing", invitation.email),
+            detail: serde_json::json!({
+                "action": "accept_invitation",
+                "method": "pairing",
+                "memberId": invitation.id,
+                "email": invitation.email,
+                "role": invitation.role,
+            }),
+        },
+    )?;
+    Ok(PairingAuthority::InvitationAccepted(accepted))
 }
 
 /// The caller's Membership, which must be active. Owners and Members both pass.
@@ -264,15 +376,6 @@ pub async fn require_owner(state: &AppState, auth: &AuthenticatedClient) -> ApiR
     Ok(member)
 }
 
-fn bootstrap_audit(user_id: &str, email: &str) -> AuditWrite {
-    AuditWrite {
-        kind: AuditKind::MembershipChange,
-        actor_user_id: Some(user_id.to_string()),
-        summary: format!("bootstrapped owner {email}"),
-        detail: serde_json::json!({ "action": "bootstrap", "email": email, "role": "owner" }),
-    }
-}
-
 async fn member_for_client(
     state: &AppState,
     auth: &AuthenticatedClient,
@@ -283,63 +386,4 @@ async fn member_for_client(
             .map_err(ApiError::internal);
     }
     Ok(None)
-}
-
-async fn resolve_or_activate_member(
-    state: &AppState,
-    user_id: &str,
-    email: &str,
-    display_name: Option<&str>,
-) -> ApiResult<Member> {
-    let email = normalize_email(email)
-        .map_err(|message| ApiError::bad_request("invalid_email", message))?;
-    let user_id = user_id.trim();
-
-    if let Some(member) = find_member_by_user_id(&state.db, user_id)
-        .await
-        .map_err(ApiError::internal)?
-    {
-        return Ok(member);
-    }
-
-    let Some(member) = find_member_by_email(&state.db, &email)
-        .await
-        .map_err(ApiError::internal)?
-    else {
-        return Err(ApiError::forbidden(
-            "not_a_member",
-            "This Google account is not a member of this home",
-        ));
-    };
-
-    if member.status == "pending" || member.user_id.is_none() {
-        let activated = activate_member(
-            &state.db,
-            member.id,
-            user_id,
-            display_name.map(str::trim).filter(|name| !name.is_empty()),
-            Some(AuditWrite {
-                kind: AuditKind::MembershipChange,
-                actor_user_id: Some(user_id.to_string()),
-                summary: format!("activated member {}", member.email),
-                detail: serde_json::json!({
-                    "action": "activate",
-                    "memberId": member.id,
-                    "email": member.email,
-                }),
-            }),
-        )
-        .await
-        .map_err(ApiError::internal)?;
-        return Ok(activated);
-    }
-
-    if member.user_id.as_deref() != Some(user_id) {
-        return Err(ApiError::forbidden(
-            "not_a_member",
-            "This Google account is not a member of this home",
-        ));
-    }
-
-    Ok(member)
 }

@@ -57,6 +57,16 @@ import {
     verifyInvitationProjection,
 } from './invitation.ts'
 import {
+    LocalPairingError,
+    openPairRequest,
+    type PairingStart,
+    pairingStartMessage,
+    pairProofMessage,
+    sealPairRequest,
+    signPairingStart,
+    verifyPairingStart,
+} from './local-pairing.ts'
+import {
     ProjectionError,
     signMembershipProjection,
     supersedesProjection,
@@ -131,7 +141,8 @@ function errorCode(fn: () => unknown): string {
             error instanceof RelayCryptoError ||
             error instanceof GrantError ||
             error instanceof ProjectionError ||
-            error instanceof CpaceError
+            error instanceof CpaceError ||
+            error instanceof LocalPairingError
         ) {
             return error.code
         }
@@ -587,6 +598,99 @@ describe('Ed25519 and X25519 edge cases, refused as Core refuses them', () => {
             false
         )
     })
+})
+
+describe('local pairing (ADR-0039)', () => {
+    const v = fixture.localPairing
+    const start: PairingStart = {
+        runId: v.start.runId,
+        controllerId: v.start.controllerId,
+        nonce: h(v.start.nonce),
+        signingKey: h(v.start.signingKey),
+        encryptionKey: h(v.start.encryptionKey),
+    }
+    const expected = {
+        controllerId: start.controllerId,
+        registeredSigningKey: h(controller.signingPublic),
+    }
+
+    it('signs the start transcript', async () => {
+        assert.equal(hexEncode(pairingStartMessage(start)), v.start.message)
+        const signed = await signPairingStart(
+            ed25519Signer(h(controller.signingSecret)),
+            start
+        )
+        assert.deepEqual(signed, v.start.signed)
+        assert.equal(hexEncode(h(v.start.signature)), v.start.signature)
+    })
+
+    it('verifies the start against the key Convex holds', () => {
+        assert.deepEqual(verifyPairingStart(v.start.signed, expected), start)
+    })
+
+    for (const r of v.rejections.starts) {
+        it(`the Access Client refuses a start ${r.name}`, () => {
+            assert.equal(
+                errorCode(() =>
+                    verifyPairingStart(r.signed, {
+                        controllerId: r.controllerId,
+                        registeredSigningKey:
+                            r.registeredSigningKey === null
+                                ? null
+                                : h(r.registeredSigningKey),
+                    })
+                ),
+                r.expectedError
+            )
+        })
+    }
+
+    for (const q of v.requests) {
+        const request = {
+            sessionToken: q.sessionToken,
+            signingKey: h(accessClient.signingPublic),
+            encryptionKey: h(accessClient.encryptionPublic),
+            label: q.label,
+        }
+        it(`seals and opens: ${q.name}`, async () => {
+            assert.equal(
+                hexEncode(pairProofMessage(start, request)),
+                q.proofMessage
+            )
+            const sealed = await sealPairRequest({
+                start,
+                request,
+                accessClientSigner: ed25519Signer(
+                    h(accessClient.signingSecret)
+                ),
+                ikmE: h(q.ikmE),
+            })
+            assert.deepEqual(sealed, q.sealed)
+            assert.deepEqual(
+                openPairRequest(
+                    q.sealed,
+                    start,
+                    h(controller.encryptionSecret)
+                ),
+                request
+            )
+        })
+    }
+
+    for (const r of v.rejections.requests) {
+        it(`the Controller rejects a pair request ${r.name}`, () => {
+            assert.equal(
+                errorCode(() =>
+                    openPairRequest(
+                        r.sealed,
+                        start,
+                        h(controller.encryptionSecret)
+                    )
+                ),
+                r.expectedError
+            )
+        })
+    }
 })
 
 describe('LAN pair-again refusals', () => {

@@ -13,6 +13,7 @@ import {
     concatBytes,
     hexDecode,
     hexEncode,
+    lvCat,
     utf8Encode,
 } from './bytes.ts'
 import {
@@ -43,6 +44,19 @@ import {
     type InvitationProjection,
     signInvitationProjection,
 } from './invitation.ts'
+import {
+    encodePairRequestPayload,
+    PAIR_REQUEST_PAYLOAD_LABEL,
+    PAIRING_START_LABEL,
+    type PairingStart,
+    type PairRequest,
+    pairingStartMessage,
+    pairProofMessage,
+    type SealedPairRequest,
+    sealPairRequest,
+    sealPairRequestPayload,
+    signPairingStart,
+} from './local-pairing.ts'
 import {
     type MembershipProjection,
     signMembershipProjection,
@@ -409,6 +423,338 @@ function pairingVectors(controller: Party, accessClient: Party) {
     }
 }
 
+async function localPairingVectors(
+    controller: Party,
+    accessClient: Party,
+    impostor: Party
+) {
+    const start: PairingStart = {
+        runId: 'run_0001',
+        controllerId: CONTROLLER_ID,
+        nonce: seed('local-pairing/nonce'),
+        signingKey: hexDecode(controller.signingPublic),
+        encryptionKey: hexDecode(controller.encryptionPublic),
+    }
+    const otherRun: PairingStart = {
+        ...start,
+        nonce: seed('local-pairing/other-nonce'),
+    }
+    const signed = await signPairingStart(signer(controller), start)
+    const startJson = (s: PairingStart) => ({
+        runId: s.runId,
+        controllerId: s.controllerId,
+        nonce: hexEncode(s.nonce),
+        signingKey: hexEncode(s.signingKey),
+        encryptionKey: hexEncode(s.encryptionKey),
+    })
+
+    const request = (label: string): PairRequest => ({
+        // Opaque here; the Controller verifies the real Clerk token.
+        sessionToken: 'clerk-session-token/user_2abc',
+        signingKey: hexDecode(accessClient.signingPublic),
+        encryptionKey: hexDecode(accessClient.encryptionPublic),
+        label,
+    })
+    const requestVector = async (name: string, label: string) => {
+        const r = request(label)
+        const ikmE = seed(`local-pairing/ikm/${name}`)
+        const proof = await signer(accessClient).sign(
+            pairProofMessage(start, r)
+        )
+        return {
+            name,
+            sessionToken: r.sessionToken,
+            label: r.label,
+            ikmE: hexEncode(ikmE),
+            proofMessage: hexEncode(pairProofMessage(start, r)),
+            proof: hexEncode(proof),
+            payload: hexEncode(encodePairRequestPayload(start, r, proof)),
+            sealed: await sealPairRequest({
+                start,
+                request: r,
+                accessClientSigner: signer(accessClient),
+                ikmE,
+            }),
+        }
+    }
+
+    const base = request('Phone')
+    const ikm = seed('local-pairing/ikm/rejection')
+    const sealPayload = (payload: Uint8Array, s: PairingStart = start) =>
+        sealPairRequestPayload(s, payload, ikm)
+    const proofFor = async (
+        r: PairRequest,
+        s: PairingStart = start,
+        p: Party = accessClient
+    ) => await signer(p).sign(pairProofMessage(s, r))
+    const genuine = sealPayload(
+        encodePairRequestPayload(start, base, await proofFor(base))
+    )
+    const tampered = (sealed: SealedPairRequest): SealedPairRequest => ({
+        ...sealed,
+        ciphertext: tamper(sealed.ciphertext),
+    })
+    const IDENTITY_SIGNING_KEY = hexDecode(`01${'00'.repeat(31)}`)
+    const ZERO_ENCRYPTION_KEY = new Uint8Array(32)
+    const weakSigning = { ...base, signingKey: IDENTITY_SIGNING_KEY }
+    const weakEncryption = { ...base, encryptionKey: ZERO_ENCRYPTION_KEY }
+    const emptyToken = { ...base, sessionToken: '' }
+
+    const rejectedRequests: {
+        name: string
+        sealed: SealedPairRequest
+        expectedError: string
+    }[] = [
+        {
+            name: 'sealed to another Controller key',
+            sealed: sealPayload(
+                encodePairRequestPayload(start, base, await proofFor(base)),
+                {
+                    ...start,
+                    encryptionKey: hexDecode(impostor.encryptionPublic),
+                }
+            ),
+            expectedError: 'decrypt_failed',
+        },
+        {
+            name: 'naming another run',
+            sealed: { ...genuine, runId: 'run_0002' },
+            expectedError: 'wrong_run',
+        },
+        {
+            name: 'sealed under another run’s transcript',
+            sealed: sealPayload(
+                encodePairRequestPayload(
+                    otherRun,
+                    base,
+                    await proofFor(base, otherRun)
+                ),
+                otherRun
+            ),
+            expectedError: 'decrypt_failed',
+        },
+        {
+            name: 'carrying another run’s nonce',
+            sealed: sealPayload(
+                encodePairRequestPayload(otherRun, base, await proofFor(base))
+            ),
+            expectedError: 'wrong_run',
+        },
+        {
+            name: 'with the ciphertext tampered',
+            sealed: tampered(genuine),
+            expectedError: 'decrypt_failed',
+        },
+        {
+            name: 'with an enc of the wrong length',
+            sealed: { ...genuine, enc: genuine.enc.slice(0, 22) },
+            expectedError: 'malformed',
+        },
+        {
+            name: 'with a proof by another key',
+            sealed: sealPayload(
+                encodePairRequestPayload(
+                    start,
+                    base,
+                    await proofFor(base, start, impostor)
+                )
+            ),
+            expectedError: 'bad_signature',
+        },
+        {
+            name: 'with a proof over another label',
+            sealed: sealPayload(
+                encodePairRequestPayload(
+                    start,
+                    base,
+                    await proofFor({ ...base, label: 'Tablet' })
+                )
+            ),
+            expectedError: 'bad_signature',
+        },
+        {
+            name: 'with a proof from another run',
+            sealed: sealPayload(
+                encodePairRequestPayload(
+                    start,
+                    base,
+                    await proofFor(base, otherRun)
+                )
+            ),
+            expectedError: 'bad_signature',
+        },
+        {
+            name: 'with a small-order signing key',
+            sealed: sealPayload(
+                encodePairRequestPayload(
+                    start,
+                    weakSigning,
+                    await proofFor(base)
+                )
+            ),
+            expectedError: 'weak_key',
+        },
+        {
+            name: 'with a zero encryption key',
+            sealed: sealPayload(
+                encodePairRequestPayload(
+                    start,
+                    weakEncryption,
+                    await proofFor(weakEncryption)
+                )
+            ),
+            expectedError: 'weak_key',
+        },
+        {
+            name: 'with an empty session token',
+            sealed: sealPayload(
+                encodePairRequestPayload(
+                    start,
+                    emptyToken,
+                    await proofFor(emptyToken)
+                )
+            ),
+            expectedError: 'malformed',
+        },
+        {
+            name: 'with another message’s payload label',
+            sealed: sealPayload(
+                lvCat(
+                    PAIRING_START_LABEL,
+                    start.nonce,
+                    utf8Encode(base.sessionToken),
+                    base.signingKey,
+                    base.encryptionKey,
+                    utf8Encode(base.label),
+                    await proofFor(base)
+                )
+            ),
+            expectedError: 'malformed',
+        },
+        {
+            name: 'with the proof missing',
+            sealed: sealPayload(
+                lvCat(
+                    PAIR_REQUEST_PAYLOAD_LABEL,
+                    start.nonce,
+                    utf8Encode(base.sessionToken),
+                    base.signingKey,
+                    base.encryptionKey,
+                    utf8Encode(base.label)
+                )
+            ),
+            expectedError: 'malformed',
+        },
+    ]
+
+    const startRejection = async (
+        name: string,
+        signedStart: Awaited<ReturnType<typeof signPairingStart>>,
+        expectedError: string,
+        overrides: {
+            controllerId?: string
+            registeredSigningKey?: string | null
+        } = {}
+    ) => ({
+        name,
+        signed: signedStart,
+        controllerId: overrides.controllerId ?? CONTROLLER_ID,
+        registeredSigningKey:
+            overrides.registeredSigningKey === undefined
+                ? controller.signingPublic
+                : overrides.registeredSigningKey,
+        expectedError,
+    })
+    const impostorStart: PairingStart = {
+        ...start,
+        signingKey: hexDecode(impostor.signingPublic),
+        encryptionKey: hexDecode(impostor.encryptionPublic),
+    }
+    const resigned = await signPairingStart(signer(controller), {
+        ...start,
+        encryptionKey: ZERO_ENCRYPTION_KEY,
+    })
+
+    return {
+        /** Signed by `keys.controller`. */
+        start: {
+            ...startJson(start),
+            message: hexEncode(pairingStartMessage(start)),
+            signature: hexEncode(
+                await signer(controller).sign(pairingStartMessage(start))
+            ),
+            signed,
+        },
+        /** Proofs by `keys.accessClient`, sealed to `keys.controller`. */
+        requests: [
+            await requestVector('pair request', 'Alex’s iPhone'),
+            await requestVector('pair request, ASCII label', 'Kitchen iPad'),
+        ],
+        rejections: {
+            /** The Access Client checks each against `controllerId` and the key Convex holds. */
+            starts: [
+                await startRejection(
+                    'signed by another key',
+                    await signPairingStart(signer(impostor), start),
+                    'bad_signature'
+                ),
+                await startRejection(
+                    'for a Controller Convex does not know',
+                    signed,
+                    'controller_unregistered',
+                    { registeredSigningKey: null }
+                ),
+                await startRejection(
+                    'with an identity key Convex does not hold',
+                    await signPairingStart(signer(impostor), impostorStart),
+                    'controller_key_mismatch'
+                ),
+                await startRejection(
+                    'from another Controller',
+                    signed,
+                    'wrong_home',
+                    { controllerId: 'nemu_fedcba9876543210' }
+                ),
+                await startRejection(
+                    'with the nonce changed after signing',
+                    { ...signed, nonce: b64urlEncode(otherRun.nonce) },
+                    'bad_signature'
+                ),
+                await startRejection(
+                    'with the encryption key substituted',
+                    {
+                        ...signed,
+                        encryptionKey: b64urlEncode(
+                            hexDecode(impostor.encryptionPublic)
+                        ),
+                    },
+                    'bad_signature'
+                ),
+                await startRejection(
+                    'with the run ID changed after signing',
+                    { ...signed, runId: 'run_0002' },
+                    'bad_signature'
+                ),
+                await startRejection(
+                    'with a zero encryption key',
+                    resigned,
+                    'malformed'
+                ),
+                await startRejection(
+                    'with a short nonce',
+                    {
+                        ...signed,
+                        nonce: b64urlEncode(start.nonce.slice(0, 16)),
+                    },
+                    'malformed'
+                ),
+            ],
+            /** The Controller opens each against `start`. */
+            requests: rejectedRequests,
+        },
+    }
+}
+
 function header(overrides: Partial<RequestHeader> = {}): RequestHeader {
     return {
         controllerId: CONTROLLER_ID,
@@ -713,6 +1059,12 @@ export async function buildRelayCryptoVectors() {
         keys: { controller, accessClient, impostor },
         ed25519: ed25519EdgeCases(),
         pairing: pairingVectors(controller, accessClient),
+        /** Pairing without a Pairing code (ADR-0039, NEM-160). */
+        localPairing: await localPairingVectors(
+            controller,
+            accessClient,
+            impostor
+        ),
         requests: [command, watch, toImpostor].map((v) => ({
             name: v.name,
             plaintext: v.plaintext,

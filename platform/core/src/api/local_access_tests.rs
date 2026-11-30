@@ -1,6 +1,12 @@
-//! Seam 2 (NEM-63 spec): Core's HTTP router in-process. Pairing with CPace,
-//! Local sessions, revocation, and the refusal of retired bearer tokens. The Access Client side runs on Core's own CPace and
-//! signing code, which the shared wire vectors tie to the TypeScript client.
+//! Seam 2 (NEM-63 spec): Core's HTTP router in-process. Recovery Key pairing
+//! with CPace, Local sessions, revocation, and the refusal of retired bearer
+//! tokens and Pairing codes. The Access Client side runs on Core's own CPace
+//! and signing code, which the shared wire vectors tie to the TypeScript
+//! client.
+//!
+//! Most tests need an Access Client but not a particular way of pairing it,
+//! so [`pair`] binds one straight to a Membership. Pairing itself is tested
+//! here (Recovery Key) and in `local_pairing_tests` (signed runs).
 //!
 //! These tests need the isolated test PostgreSQL
 //! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
@@ -16,11 +22,13 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use crate::crypto::{ControllerEncryptionKey, ControllerKeypair};
-use crate::db::schema::{access_clients, members, pairing_codes, settings};
+use crate::db::models::Member;
+use crate::db::schema::{access_clients, members, settings};
 use crate::identity::ControllerIdentity;
-use crate::pairing::codes::{MAX_PAIRING_ATTEMPTS, mint_pairing_code};
-use crate::pairing::exchange::RECOVERY_KEY_SETTING;
-use crate::pairing::members::insert_member;
+use crate::pairing::exchange::{MAX_RECOVERY_ATTEMPTS, RECOVERY_KEY_SETTING, bind_access_client};
+use crate::pairing::members::{
+    activate_member, count_members, find_member_by_email, find_member_by_user_id, insert_member,
+};
 use crate::relay_crypto::cpace::{
     CpaceError, Initiator, PairingContext, PartyKeys, ResponderMessage,
 };
@@ -40,7 +48,7 @@ pub(super) async fn empty_home() -> DbPool {
     conn.interact(|conn| {
         diesel::delete(access_clients::table).execute(conn)?;
         diesel::delete(members::table).execute(conn)?;
-        diesel::delete(pairing_codes::table).execute(conn)?;
+        diesel::delete(crate::db::schema::claim_window::table).execute(conn)?;
         clear_tombstones(conn)?;
         // Tests that restore a Home raise the epoch; every Home starts at 1.
         diesel::delete(settings::table.find(crate::relay::handler::IDENTITY_EPOCH_SETTING))
@@ -89,6 +97,8 @@ pub(crate) fn app_state(pool: DbPool) -> AppState {
         capability_watches: Arc::default(),
         pairing_runs: Arc::default(),
         local_sessions: Arc::default(),
+        approvals: Arc::default(),
+        account_verifier: Some(Arc::new(super::local_pairing_tests::test_account_verifier())),
     }
 }
 
@@ -102,6 +112,15 @@ impl Home {
         let state = app_state(empty_home().await);
         let app = crate::api::router::router(state.clone());
         Self { state, app }
+    }
+
+    /// The same Home, serving its (changed) state.
+    pub(super) fn rebuilt(self) -> Self {
+        let app = crate::api::router::router(self.state.clone());
+        Self {
+            state: self.state,
+            app,
+        }
     }
 
     pub(super) async fn call(
@@ -130,13 +149,11 @@ impl Home {
         let body = if bytes.is_empty() {
             Value::Null
         } else {
-            serde_json::from_slice(&bytes).unwrap()
+            // Axum's own rejections, such as unknown fields, are plain text.
+            serde_json::from_slice(&bytes)
+                .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()))
         };
         (status, body)
-    }
-
-    pub(super) async fn pairing_code(&self) -> String {
-        mint_pairing_code(&self.state.db).await.unwrap().code
     }
 
     pub(super) async fn member(
@@ -168,15 +185,15 @@ impl Home {
 
 /// An Access Client: its keys, and what pairing gave it.
 pub(super) struct Client {
-    signing: SigningKey,
-    keys: PartyKeys,
+    pub(super) signing: SigningKey,
+    pub(super) keys: PartyKeys,
     pub(super) access_client_id: String,
     pub(super) membership_id: String,
-    grant: String,
-    pinned: PartyKeys,
+    pub(super) grant: String,
+    pub(super) pinned: PartyKeys,
 }
 
-fn new_keys(seed: u8) -> (SigningKey, PartyKeys) {
+pub(super) fn new_keys(seed: u8) -> (SigningKey, PartyKeys) {
     let signing = SigningKey::from_bytes(&[seed; 32]);
     let keys = PartyKeys {
         signing_key: signing.verifying_key().to_bytes(),
@@ -185,8 +202,18 @@ fn new_keys(seed: u8) -> (SigningKey, PartyKeys) {
     (signing, keys)
 }
 
+/// The Account a fixture Access Client pairs for.
 pub(super) fn identity_body(user_id: &str, email: &str) -> Value {
     json!({ "clientLabel": "phone", "userId": user_id, "email": email })
+}
+
+/// A Recovery Key exchange's fields besides the CPace message: the label and
+/// the Account's verified session token.
+fn recovery_body(user_id: &str, email: &str) -> Value {
+    json!({
+        "clientLabel": "phone",
+        "sessionToken": super::local_pairing_tests::token(user_id, email),
+    })
 }
 
 /// Why a pairing attempt stopped.
@@ -282,17 +309,69 @@ async fn try_pair_with(
     })
 }
 
-async fn try_pair(
-    home: &Home,
-    code: &str,
-    seed: u8,
-    identity: Value,
-) -> Result<Client, PairFailure> {
-    try_pair_with(home, code, "pairingCode", seed, identity).await
+/// The Membership a fixture Access Client binds to: the first Owner of an
+/// empty Home, the Account's existing Membership, or the pending Invitation
+/// for its email. Anything else is `not_a_member`.
+async fn fixture_member(home: &Home, user_id: &str, email: &str) -> Result<Member, PairFailure> {
+    let db = &home.state.db;
+    if count_members(db).await.unwrap() == 0 {
+        return Ok(
+            insert_member(db, Some(user_id), email, None, "owner", "active", None)
+                .await
+                .unwrap(),
+        );
+    }
+    if let Some(member) = find_member_by_user_id(db, user_id).await.unwrap() {
+        return Ok(member);
+    }
+    match find_member_by_email(db, &email.to_lowercase())
+        .await
+        .unwrap()
+    {
+        Some(member) if member.status == "pending" => {
+            Ok(activate_member(db, member.id, user_id, None, None)
+                .await
+                .unwrap())
+        }
+        _ => Err(PairFailure::Refused(
+            StatusCode::FORBIDDEN,
+            "not_a_member".into(),
+        )),
+    }
 }
 
-pub(super) async fn pair(home: &Home, code: &str, seed: u8, identity: Value) -> Client {
-    try_pair(home, code, seed, identity).await.unwrap()
+/// Binds the keys of `seed` to the Account in `identity` without a pairing
+/// run, as every pairing path ends.
+async fn try_pair(home: &Home, seed: u8, identity: Value) -> Result<Client, PairFailure> {
+    let (signing, keys) = new_keys(seed);
+    let member = fixture_member(
+        home,
+        identity["userId"].as_str().unwrap(),
+        identity["email"].as_str().unwrap(),
+    )
+    .await?;
+    let paired = bind_access_client(
+        &home.state,
+        &member,
+        identity["clientLabel"].as_str().unwrap(),
+        keys.signing_key,
+        keys.encryption_key,
+        json!("fixture"),
+    )
+    .await
+    .map_err(|error| PairFailure::Refused(error.status, error.code))?;
+    Ok(Client {
+        signing,
+        keys,
+        access_client_id: paired.access_client_id.to_string(),
+        membership_id: paired.membership_id.to_string(),
+        grant: paired.grant,
+        pinned: home.controller_keys(),
+    })
+}
+
+pub(super) async fn pair(home: &Home, seed: u8, identity: Value) -> Client {
+    try_pair(home, seed, identity).await.unwrap()
 }
 
 pub(super) async fn open_session(
@@ -349,35 +428,44 @@ fn code_of(response: &(StatusCode, Value)) -> (StatusCode, &str) {
     )
 }
 
-fn wrong(code: &str) -> String {
-    format!("{:06}", (code.parse::<u32>().unwrap() + 1) % 1_000_000)
-}
-
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn the_first_owner_pairs_with_cpace_and_gets_a_local_session() {
+async fn the_first_owner_gets_a_grant_and_a_local_session() {
     let _home = crate::db::HOME_TABLES.lock().await;
     let home = Home::new().await;
-    let code = home.pairing_code().await;
 
-    // Clients start a Pairing code run with no body at all.
+    // With no body the run is a signed start (ADR-0039) and carries no CPace
+    // `sid`. Only the Recovery Key still starts a CPace run.
     let (status, run) = home.call("POST", "/api/pairing/runs", None, None).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert!(run.get("sid").is_none());
+    assert!(run.get("signature").is_some());
+    let (status, run) = home
+        .call(
+            "POST",
+            "/api/pairing/runs",
+            None,
+            Some(json!({ "secret": "recoveryKey" })),
+        )
+        .await;
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(
         b64url_decode(run["sid"].as_str().unwrap()).unwrap().len(),
         16
     );
+    let (status, _) = home
+        .call(
+            "POST",
+            "/api/pairing/runs",
+            None,
+            Some(json!({ "secret": "pairingCode" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    let owner = pair(
-        &home,
-        &code,
-        1,
-        identity_body("owner-1", "owner@example.com"),
-    )
-    .await;
+    let owner = pair(&home, 1, identity_body("owner-1", "owner@example.com")).await;
 
-    // The client pinned the real Controller keys, and the grant binds its own.
-    assert_eq!(owner.pinned, home.controller_keys());
+    // The grant binds the Access Client's own keys.
     let grant = verify_grant(&owner.grant, CONTROLLER_ID, &owner.pinned.signing_key).unwrap();
     assert_eq!(grant.access_client_id, owner.access_client_id);
     assert_eq!(grant.membership_id, owner.membership_id);
@@ -404,124 +492,36 @@ async fn the_first_owner_pairs_with_cpace_and_gets_a_local_session() {
         .call("GET", &format!("/api/session?session={token}"), None, None)
         .await;
     assert_eq!(status, StatusCode::OK);
-
-    // The code is spent.
-    assert_eq!(
-        try_pair(
-            &home,
-            &code,
-            2,
-            identity_body("owner-1", "owner@example.com")
-        )
-        .await
-        .err(),
-        Some(PairFailure::Refused(
-            StatusCode::UNAUTHORIZED,
-            "invalid_code".into()
-        ))
-    );
 }
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn a_wrong_code_fails_on_the_client_and_the_code_runs_out_of_guesses() {
+async fn the_bearer_pairing_and_pairing_code_routes_are_gone() {
     let _home = crate::db::HOME_TABLES.lock().await;
     let home = Home::new().await;
-    let code = home.pairing_code().await;
+    let legacy = json!({ "code": "123456", "clientLabel": "old phone", "userId": "owner-1", "email": "owner@example.com" });
+    let (status, body) = home.call("POST", "/api/pair", None, Some(legacy)).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.get("clientToken").is_none());
 
-    for _ in 0..MAX_PAIRING_ATTEMPTS {
-        assert_eq!(
-            try_pair(
-                &home,
-                &wrong(&code),
-                3,
-                identity_body("owner-1", "owner@example.com")
-            )
-            .await
-            .err(),
-            Some(PairFailure::Client(CpaceError::ConfirmationFailed))
-        );
-    }
-    // Every run took a guess, so even the right code is now refused.
-    assert_eq!(
-        try_pair(
-            &home,
-            &code,
-            3,
-            identity_body("owner-1", "owner@example.com")
-        )
-        .await
-        .err(),
-        Some(PairFailure::Refused(
-            StatusCode::UNAUTHORIZED,
-            "invalid_code".into()
-        ))
-    );
-    // A fresh code works.
-    let code = home.pairing_code().await;
-    pair(
-        &home,
-        &code,
-        3,
-        identity_body("owner-1", "owner@example.com"),
-    )
-    .await;
+    // No Pairing code is minted, before or after the first Access Client.
+    let (status, body) = home.call("POST", "/api/pairing-code", None, None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.get("code").is_none());
+    let owner = pair(&home, 9, identity_body("owner-1", "owner@example.com")).await;
+    let session = open_session(&home, &owner).await.unwrap();
+    let (status, body) = home
+        .call("POST", "/api/pairing-code", Some(&session), None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.get("code").is_none());
 }
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn the_bearer_pairing_route_is_gone_and_spends_nothing() {
+async fn unknown_runs_are_refused() {
     let _home = crate::db::HOME_TABLES.lock().await;
     let home = Home::new().await;
-    let code = home.pairing_code().await;
-    let legacy = json!({ "code": code, "clientLabel": "old phone", "userId": "owner-1", "email": "owner@example.com" });
-    for _ in 0..=MAX_PAIRING_ATTEMPTS {
-        let (status, body) = home
-            .call("POST", "/api/pair", None, Some(legacy.clone()))
-            .await;
-        assert_eq!(status, StatusCode::NOT_FOUND);
-        assert!(body.get("clientToken").is_none());
-    }
-    // The code was never spent, so a CPace Access Client still pairs with it.
-    pair(
-        &home,
-        &code,
-        9,
-        identity_body("owner-1", "owner@example.com"),
-    )
-    .await;
-}
-
-#[tokio::test]
-#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn expired_codes_and_runs_are_refused() {
-    let _home = crate::db::HOME_TABLES.lock().await;
-    let home = Home::new().await;
-    let code = home.pairing_code().await;
-    let conn = home.state.db.get().await.unwrap();
-    conn.interact(|conn| {
-        diesel::update(pairing_codes::table)
-            .set(pairing_codes::expires_at.eq(chrono::Utc::now() - chrono::Duration::seconds(1)))
-            .execute(conn)
-    })
-    .await
-    .unwrap()
-    .unwrap();
-    assert_eq!(
-        try_pair(
-            &home,
-            &code,
-            4,
-            identity_body("owner-1", "owner@example.com")
-        )
-        .await
-        .err(),
-        Some(PairFailure::Refused(
-            StatusCode::UNAUTHORIZED,
-            "invalid_code".into()
-        ))
-    );
-
     let response = home
         .call(
             "POST",
@@ -538,48 +538,6 @@ async fn expired_codes_and_runs_are_refused() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn accepting_an_invitation_pairs_through_the_same_exchange() {
-    let _home = crate::db::HOME_TABLES.lock().await;
-    let home = Home::new().await;
-    home.member(Some("owner-1"), "owner@example.com", "owner", "active")
-        .await;
-    let invited = home
-        .member(None, "guest@example.com", "member", "pending")
-        .await;
-
-    let code = home.pairing_code().await;
-    let guest = pair(
-        &home,
-        &code,
-        5,
-        identity_body("guest-1", "Guest@Example.com"),
-    )
-    .await;
-    assert_eq!(guest.membership_id, invited.to_string());
-    let session = open_session(&home, &guest).await.unwrap();
-    let (_, body) = home.call("GET", "/api/session", Some(&session), None).await;
-    assert_eq!(body, json!({ "role": "member" }));
-
-    // An Account with no Membership or Invitation cannot pair.
-    let code = home.pairing_code().await;
-    assert_eq!(
-        try_pair(
-            &home,
-            &code,
-            6,
-            identity_body("stranger", "stranger@example.com")
-        )
-        .await
-        .err(),
-        Some(PairFailure::Refused(
-            StatusCode::FORBIDDEN,
-            "not_a_member".into()
-        ))
-    );
-}
-
-#[tokio::test]
-#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn the_role_is_looked_up_on_every_request() {
     let _home = crate::db::HOME_TABLES.lock().await;
     let home = Home::new().await;
@@ -587,14 +545,7 @@ async fn the_role_is_looked_up_on_every_request() {
         .await;
     home.member(Some("member-1"), "member@example.com", "member", "active")
         .await;
-    let code = home.pairing_code().await;
-    let client = pair(
-        &home,
-        &code,
-        7,
-        identity_body("member-1", "member@example.com"),
-    )
-    .await;
+    let client = pair(&home, 7, identity_body("member-1", "member@example.com")).await;
     let session = open_session(&home, &client).await.unwrap();
 
     assert_eq!(
@@ -640,14 +591,7 @@ async fn the_role_is_looked_up_on_every_request() {
 async fn local_sessions_refuse_bad_signatures_reused_nonces_and_unknown_clients() {
     let _home = crate::db::HOME_TABLES.lock().await;
     let home = Home::new().await;
-    let code = home.pairing_code().await;
-    let client = pair(
-        &home,
-        &code,
-        8,
-        identity_body("owner-1", "owner@example.com"),
-    )
-    .await;
+    let client = pair(&home, 8, identity_body("owner-1", "owner@example.com")).await;
 
     let (_, challenge) = home
         .call("POST", "/api/local-sessions/challenge", None, None)
@@ -728,14 +672,7 @@ async fn local_sessions_refuse_bad_signatures_reused_nonces_and_unknown_clients(
 async fn pair_again_refusals_are_signed_over_the_clients_nonce() {
     let _home = crate::db::HOME_TABLES.lock().await;
     let home = Home::new().await;
-    let code = home.pairing_code().await;
-    let client = pair(
-        &home,
-        &code,
-        8,
-        identity_body("owner-1", "owner@example.com"),
-    )
-    .await;
+    let client = pair(&home, 8, identity_body("owner-1", "owner@example.com")).await;
     let pinned = ed25519_dalek::VerifyingKey::from_bytes(&client.pinned.signing_key).unwrap();
     let verifies = |body: &Value, access_client_id: &str, nonce: &[u8; 32]| {
         let Some(signature) = body["error"]["details"]["refusalSignature"].as_str() else {
@@ -818,14 +755,7 @@ async fn pair_again_refusals_are_signed_over_the_clients_nonce() {
 
     // A refusal that is no reason to pair again is not signed.
     let (impostor, _) = new_keys(9);
-    let code = home.pairing_code().await;
-    let other = pair(
-        &home,
-        &code,
-        10,
-        identity_body("owner-1", "owner@example.com"),
-    )
-    .await;
+    let other = pair(&home, 10, identity_body("owner-1", "owner@example.com")).await;
     let body = refused(other.access_client_id.clone(), impostor, [4u8; 32]).await;
     assert_eq!(body["error"]["code"], "bad_signature");
     assert!(body["error"]["details"].is_null(), "{body}");
@@ -855,32 +785,11 @@ async fn pair_again_refusals_are_signed_over_the_clients_nonce() {
 async fn revoking_an_access_client_ends_its_local_sessions_at_once() {
     let _home = crate::db::HOME_TABLES.lock().await;
     let home = Home::new().await;
-    let code = home.pairing_code().await;
-    let owner = pair(
-        &home,
-        &code,
-        10,
-        identity_body("owner-1", "owner@example.com"),
-    )
-    .await;
+    let owner = pair(&home, 10, identity_body("owner-1", "owner@example.com")).await;
     home.member(Some("member-1"), "member@example.com", "member", "active")
         .await;
-    let code = home.pairing_code().await;
-    let phone = pair(
-        &home,
-        &code,
-        11,
-        identity_body("member-1", "member@example.com"),
-    )
-    .await;
-    let code = home.pairing_code().await;
-    let tablet = pair(
-        &home,
-        &code,
-        12,
-        identity_body("member-1", "member@example.com"),
-    )
-    .await;
+    let phone = pair(&home, 11, identity_body("member-1", "member@example.com")).await;
+    let tablet = pair(&home, 12, identity_body("member-1", "member@example.com")).await;
     let owner_session = open_session(&home, &owner).await.unwrap();
     let phone_session = open_session(&home, &phone).await.unwrap();
     let tablet_session = open_session(&home, &tablet).await.unwrap();
@@ -955,22 +864,8 @@ async fn leaving_a_home_ends_every_access_client_of_the_membership() {
         .await;
     home.member(Some("member-1"), "member@example.com", "member", "active")
         .await;
-    let code = home.pairing_code().await;
-    let phone = pair(
-        &home,
-        &code,
-        13,
-        identity_body("member-1", "member@example.com"),
-    )
-    .await;
-    let code = home.pairing_code().await;
-    let tablet = pair(
-        &home,
-        &code,
-        14,
-        identity_body("member-1", "member@example.com"),
-    )
-    .await;
+    let phone = pair(&home, 13, identity_body("member-1", "member@example.com")).await;
+    let tablet = pair(&home, 14, identity_body("member-1", "member@example.com")).await;
     let phone_session = open_session(&home, &phone).await.unwrap();
     let tablet_session = open_session(&home, &tablet).await.unwrap();
 
@@ -992,58 +887,16 @@ async fn leaving_a_home_ends_every_access_client_of_the_membership() {
 async fn keys_already_bound_cannot_pair_again() {
     let _home = crate::db::HOME_TABLES.lock().await;
     let home = Home::new().await;
-    let code = home.pairing_code().await;
-    pair(
-        &home,
-        &code,
-        15,
-        identity_body("owner-1", "owner@example.com"),
-    )
-    .await;
-    let code = home.pairing_code().await;
+    pair(&home, 15, identity_body("owner-1", "owner@example.com")).await;
     assert_eq!(
-        try_pair(
-            &home,
-            &code,
-            15,
-            identity_body("owner-1", "owner@example.com")
-        )
-        .await
-        .err(),
+        try_pair(&home, 15, identity_body("owner-1", "owner@example.com"))
+            .await
+            .err(),
         Some(PairFailure::Refused(
             StatusCode::CONFLICT,
             "access_client_keys_in_use".into()
         ))
     );
-}
-
-#[tokio::test]
-#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn pairing_codes_are_open_only_until_the_first_access_client() {
-    let _home = crate::db::HOME_TABLES.lock().await;
-    let home = Home::new().await;
-    let (status, _) = home.call("POST", "/api/pairing-code", None, None).await;
-    assert_eq!(status, StatusCode::OK);
-
-    let code = home.pairing_code().await;
-    let owner = pair(
-        &home,
-        &code,
-        16,
-        identity_body("owner-1", "owner@example.com"),
-    )
-    .await;
-    let response = home.call("POST", "/api/pairing-code", None, None).await;
-    assert_eq!(
-        code_of(&response),
-        (StatusCode::UNAUTHORIZED, "unauthorized")
-    );
-    let session = open_session(&home, &owner).await.unwrap();
-    let (status, body) = home
-        .call("POST", "/api/pairing-code", Some(&session), None)
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["code"].as_str().unwrap().len(), 6);
 }
 
 /// What an alpha Access Client still holds: a bearer token from `/api/pair`.
@@ -1054,14 +907,7 @@ const RETIRED_TOKEN: &str = "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a6978879
 async fn bearer_tokens_are_refused_with_a_pair_again_error() {
     let _home = crate::db::HOME_TABLES.lock().await;
     let home = Home::new().await;
-    let code = home.pairing_code().await;
-    let owner = pair(
-        &home,
-        &code,
-        17,
-        identity_body("owner-1", "owner@example.com"),
-    )
-    .await;
+    let owner = pair(&home, 17, identity_body("owner-1", "owner@example.com")).await;
     let bearer = format!("Bearer {RETIRED_TOKEN}");
 
     for path in ["/api/session", "/api/devices", "/api/access-clients"] {
@@ -1080,16 +926,9 @@ async fn bearer_tokens_are_refused_with_a_pair_again_error() {
             "{path}?token="
         );
     }
-    // The WebSocket and the Owner-only pairing code refuse it too.
+    // The WebSocket refuses it too.
     let response = home
         .call("GET", &format!("/ws?token={RETIRED_TOKEN}"), None, None)
-        .await;
-    assert_eq!(
-        code_of(&response),
-        (StatusCode::UNAUTHORIZED, "bearer_token_retired")
-    );
-    let response = home
-        .call("POST", "/api/pairing-code", Some(&bearer), None)
         .await;
     assert_eq!(
         code_of(&response),
@@ -1149,14 +988,7 @@ async fn first_owner_bootstrap_is_only_pairing() {
     // pairing now bootstraps the first Owner itself.
     let _home = crate::db::HOME_TABLES.lock().await;
     let home = Home::new().await;
-    let code = home.pairing_code().await;
-    let owner = pair(
-        &home,
-        &code,
-        18,
-        identity_body("owner-1", "owner@example.com"),
-    )
-    .await;
+    let owner = pair(&home, 18, identity_body("owner-1", "owner@example.com")).await;
     let session = open_session(&home, &owner).await.unwrap();
     let (status, _) = home
         .call(
@@ -1182,14 +1014,7 @@ async fn nothing_in_a_relay_envelope_authenticates_as_an_access_client() {
 
     let _home = crate::db::HOME_TABLES.lock().await;
     let home = Home::new().await;
-    let code = home.pairing_code().await;
-    let phone = pair(
-        &home,
-        &code,
-        19,
-        identity_body("owner-1", "owner@example.com"),
-    )
-    .await;
+    let phone = pair(&home, 19, identity_body("owner-1", "owner@example.com")).await;
     let header = RequestHeader {
         controller_id: CONTROLLER_ID.to_string(),
         identity_epoch: 1,
@@ -1303,17 +1128,13 @@ async fn the_recovery_key_authorizes_only_a_new_owner_access_client() {
     home.member(Some("member-1"), "member@example.com", "member", "active")
         .await;
     let recovery_key = "ABCD-EFGH-JKLM-NPQR";
+    let recover =
+        |seed: u8, body: Value| try_pair_with(&home, recovery_key, "recoveryKey", seed, body);
 
     assert_eq!(
-        try_pair_with(
-            &home,
-            recovery_key,
-            "recoveryKey",
-            18,
-            identity_body("owner-1", "owner@example.com")
-        )
-        .await
-        .err(),
+        recover(18, recovery_body("owner-1", "owner@example.com"))
+            .await
+            .err(),
         Some(PairFailure::Refused(
             StatusCode::CONFLICT,
             "recovery_unavailable".into()
@@ -1323,50 +1144,108 @@ async fn the_recovery_key_authorizes_only_a_new_owner_access_client() {
         .await
         .unwrap();
 
-    // A Pairing code is not the Recovery Key.
-    let code = home.pairing_code().await;
-    assert_eq!(
-        try_pair_with(
-            &home,
-            &code,
-            "recoveryKey",
-            18,
-            identity_body("owner-1", "owner@example.com")
-        )
+    // The Account is the verified token's, never one the client names. A
+    // missing, empty, forged or expired token is refused, and takes no
+    // Recovery Key guess, however often it is tried.
+    let unproven = Some(PairFailure::Refused(
+        StatusCode::UNAUTHORIZED,
+        "invalid_account_proof".into(),
+    ));
+    let owner_token = super::local_pairing_tests::token("owner-1", "owner@example.com");
+    let forged = format!("{}x", &owner_token[..owner_token.len() - 1]);
+    for _ in 0..=MAX_RECOVERY_ATTEMPTS {
+        for token in ["", "not-a-jwt", forged.as_str()] {
+            let body = json!({ "clientLabel": "phone", "sessionToken": token });
+            assert_eq!(recover(19, body).await.err(), unproven);
+        }
+    }
+    let expired = super::local_pairing_tests::expired_token("owner-1", "owner@example.com");
+    let body = json!({ "clientLabel": "phone", "sessionToken": expired });
+    assert_eq!(recover(19, body).await.err(), unproven);
+    assert!(matches!(
+        recover(19, json!({ "clientLabel": "phone" })).await.err(),
+        Some(PairFailure::Refused(StatusCode::UNPROCESSABLE_ENTITY, _))
+    ));
+    let claimed = json!({
+        "clientLabel": "phone",
+        "sessionToken": super::local_pairing_tests::token("member-1", "member@example.com"),
+        "userId": "owner-1",
+        "email": "owner@example.com",
+    });
+    assert!(matches!(
+        recover(19, claimed).await.err(),
+        Some(PairFailure::Refused(StatusCode::UNPROCESSABLE_ENTITY, _))
+    ));
+
+    // A verified Account that is not an active Owner is refused.
+    for (user_id, email) in [
+        ("member-1", "member@example.com"),
+        ("stranger", "stranger@example.com"),
+    ] {
+        assert_eq!(
+            recover(19, recovery_body(user_id, email)).await.err(),
+            Some(PairFailure::Refused(
+                StatusCode::FORBIDDEN,
+                "owner_required".into()
+            ))
+        );
+    }
+
+    let owner = recover(20, recovery_body("owner-1", "owner@example.com"))
         .await
-        .err(),
-        Some(PairFailure::Client(CpaceError::ConfirmationFailed))
-    );
-    assert_eq!(
-        try_pair_with(
-            &home,
-            recovery_key,
-            "recoveryKey",
-            19,
-            identity_body("member-1", "member@example.com")
-        )
-        .await
-        .err(),
-        Some(PairFailure::Refused(
-            StatusCode::FORBIDDEN,
-            "owner_required".into()
-        ))
-    );
-    let owner = try_pair_with(
-        &home,
-        recovery_key,
-        "recoveryKey",
-        20,
-        identity_body("owner-1", "owner@example.com"),
-    )
-    .await
-    .unwrap();
+        .unwrap();
+    // The client pinned the real Controller keys from the CPace exchange.
+    assert_eq!(owner.pinned, home.controller_keys());
     let session = open_session(&home, &owner).await.unwrap();
     assert_eq!(
         home.call("GET", "/api/session", Some(&session), None)
             .await
             .1,
         json!({ "role": "owner" })
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_wrong_recovery_key_fails_on_the_client_and_runs_out_of_guesses() {
+    let _home = crate::db::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    home.member(Some("owner-1"), "owner@example.com", "owner", "active")
+        .await;
+    let recovery_key = "ABCD-EFGH-JKLM-NPQR";
+    crate::identity::write_setting(&home.state.db, RECOVERY_KEY_SETTING, recovery_key)
+        .await
+        .unwrap();
+
+    for _ in 0..MAX_RECOVERY_ATTEMPTS {
+        assert_eq!(
+            try_pair_with(
+                &home,
+                "WXYZ-WXYZ-WXYZ-WXYZ",
+                "recoveryKey",
+                3,
+                recovery_body("owner-1", "owner@example.com")
+            )
+            .await
+            .err(),
+            Some(PairFailure::Client(CpaceError::ConfirmationFailed))
+        );
+    }
+    // Every run took a guess, so even the right key is now refused.
+    assert_eq!(
+        try_pair_with(
+            &home,
+            recovery_key,
+            "recoveryKey",
+            3,
+            recovery_body("owner-1", "owner@example.com")
+        )
+        .await
+        .err(),
+        Some(PairFailure::Refused(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too_many_attempts".into()
+        ))
     );
 }
 
@@ -1384,18 +1263,17 @@ async fn status_of(home: &Home, access_client_id: &str) -> AccessClientStatus {
         .unwrap()
 }
 
-/// Pairing again with the keys of `seed` is refused, and the code it tried
-/// still pairs fresh keys (`fresh_seed`).
+/// Pairing again with the keys of `seed` is refused, and fresh keys
+/// (`fresh_seed`) still pair.
 async fn assert_keys_refused(home: &Home, seed: u8, fresh_seed: u8, identity: Value) {
-    let code = home.pairing_code().await;
     assert_eq!(
-        try_pair(home, &code, seed, identity.clone()).await.err(),
+        try_pair(home, seed, identity.clone()).await.err(),
         Some(PairFailure::Refused(
             StatusCode::FORBIDDEN,
             "tombstoned_access_client".into()
         ))
     );
-    pair(home, &code, fresh_seed, identity).await;
+    pair(home, fresh_seed, identity).await;
 }
 
 #[tokio::test]
@@ -1403,22 +1281,8 @@ async fn assert_keys_refused(home: &Home, seed: u8, fresh_seed: u8, identity: Va
 async fn revoking_an_access_client_tombstones_its_id_and_keys() {
     let _home = crate::db::HOME_TABLES.lock().await;
     let home = Home::new().await;
-    let code = home.pairing_code().await;
-    let owner = pair(
-        &home,
-        &code,
-        40,
-        identity_body("owner-1", "owner@example.com"),
-    )
-    .await;
-    let code = home.pairing_code().await;
-    let phone = pair(
-        &home,
-        &code,
-        41,
-        identity_body("owner-1", "owner@example.com"),
-    )
-    .await;
+    let owner = pair(&home, 40, identity_body("owner-1", "owner@example.com")).await;
+    let phone = pair(&home, 41, identity_body("owner-1", "owner@example.com")).await;
     let owner_session = open_session(&home, &owner).await.unwrap();
     assert!(matches!(
         status_of(&home, &phone.access_client_id).await,
@@ -1466,14 +1330,7 @@ async fn revoking_an_access_client_tombstones_its_id_and_keys() {
 async fn revoking_the_current_access_client_tombstones_it() {
     let _home = crate::db::HOME_TABLES.lock().await;
     let home = Home::new().await;
-    let code = home.pairing_code().await;
-    let phone = pair(
-        &home,
-        &code,
-        43,
-        identity_body("owner-1", "owner@example.com"),
-    )
-    .await;
+    let phone = pair(&home, 43, identity_body("owner-1", "owner@example.com")).await;
     let session = open_session(&home, &phone).await.unwrap();
     let (status, _) = home
         .call(
@@ -1500,14 +1357,7 @@ async fn revoking_over_relay_drops_local_sessions_at_once() {
 
     let _home = crate::db::HOME_TABLES.lock().await;
     let home = Home::new().await;
-    let code = home.pairing_code().await;
-    let phone = pair(
-        &home,
-        &code,
-        45,
-        identity_body("owner-1", "owner@example.com"),
-    )
-    .await;
+    let phone = pair(&home, 45, identity_body("owner-1", "owner@example.com")).await;
     let session = open_session(&home, &phone).await.unwrap();
     let token = session.strip_prefix("NemuSession ").unwrap().to_string();
     let id = uuid::Uuid::parse_str(&phone.access_client_id).unwrap();
@@ -1538,22 +1388,8 @@ async fn leaving_a_home_tombstones_every_access_client_of_the_membership() {
         .await;
     home.member(Some("member-1"), "member@example.com", "member", "active")
         .await;
-    let code = home.pairing_code().await;
-    let phone = pair(
-        &home,
-        &code,
-        46,
-        identity_body("member-1", "member@example.com"),
-    )
-    .await;
-    let code = home.pairing_code().await;
-    let tablet = pair(
-        &home,
-        &code,
-        47,
-        identity_body("member-1", "member@example.com"),
-    )
-    .await;
+    let phone = pair(&home, 46, identity_body("member-1", "member@example.com")).await;
+    let tablet = pair(&home, 47, identity_body("member-1", "member@example.com")).await;
     let session = open_session(&home, &phone).await.unwrap();
     let tablet_token = open_session(&home, &tablet).await.unwrap();
 
@@ -1587,25 +1423,11 @@ async fn leaving_a_home_tombstones_every_access_client_of_the_membership() {
 async fn removing_a_member_tombstones_its_access_clients() {
     let _home = crate::db::HOME_TABLES.lock().await;
     let home = Home::new().await;
-    let code = home.pairing_code().await;
-    let owner = pair(
-        &home,
-        &code,
-        49,
-        identity_body("owner-1", "owner@example.com"),
-    )
-    .await;
+    let owner = pair(&home, 49, identity_body("owner-1", "owner@example.com")).await;
     let member = home
         .member(Some("member-1"), "member@example.com", "member", "active")
         .await;
-    let code = home.pairing_code().await;
-    let phone = pair(
-        &home,
-        &code,
-        50,
-        identity_body("member-1", "member@example.com"),
-    )
-    .await;
+    let phone = pair(&home, 50, identity_body("member-1", "member@example.com")).await;
     let phone_session = open_session(&home, &phone).await.unwrap();
     let owner_session = open_session(&home, &owner).await.unwrap();
 
@@ -1631,14 +1453,7 @@ async fn removing_a_member_tombstones_its_access_clients() {
 async fn tombstones_are_never_deleted_or_changed() {
     let _home = crate::db::HOME_TABLES.lock().await;
     let home = Home::new().await;
-    let code = home.pairing_code().await;
-    let phone = pair(
-        &home,
-        &code,
-        51,
-        identity_body("owner-1", "owner@example.com"),
-    )
-    .await;
+    let phone = pair(&home, 51, identity_body("owner-1", "owner@example.com")).await;
     let session = open_session(&home, &phone).await.unwrap();
     home.call(
         "DELETE",
@@ -1672,14 +1487,7 @@ async fn tombstones_are_never_deleted_or_changed() {
 async fn restoring_tombstones_never_brings_a_revoked_access_client_back() {
     let _home = crate::db::HOME_TABLES.lock().await;
     let home = Home::new().await;
-    let code = home.pairing_code().await;
-    let phone = pair(
-        &home,
-        &code,
-        52,
-        identity_body("owner-1", "owner@example.com"),
-    )
-    .await;
+    let phone = pair(&home, 52, identity_body("owner-1", "owner@example.com")).await;
     // The backup's Home had revoked these keys; this Home still holds them.
     let restored = ArchivedAccessClientTombstone {
         access_client_id: uuid::Uuid::new_v4(),

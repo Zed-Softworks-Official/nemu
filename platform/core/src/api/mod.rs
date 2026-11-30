@@ -1,4 +1,5 @@
 pub mod access;
+pub mod approvals;
 pub mod audit;
 pub mod auth;
 pub mod devices;
@@ -21,8 +22,14 @@ pub mod ws;
 pub mod zigbee;
 
 #[cfg(test)]
+mod approval_tests;
+#[cfg(test)]
+mod claim_window_tests;
+#[cfg(test)]
 mod invitation_tests;
 #[cfg(test)]
 mod local_access_tests;
+#[cfg(test)]
+mod local_pairing_tests;
 #[cfg(test)]
 mod routing_tests;

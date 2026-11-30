@@ -1,5 +1,7 @@
-// A LAN Controller for transport tests: CPace pairing, Access grants and
-// Local sessions over real HTTP, on the protocol package's crypto core.
+// A LAN Controller for transport tests: local pairing (signed start, sealed
+// pair request, Access Client approval), CPace pairing with the Recovery
+// Key, Access grants and Local sessions over real HTTP, on the protocol
+// package's crypto core.
 // Core implements the same routes; the shared wire vectors tie the two
 // crypto implementations together.
 
@@ -12,7 +14,10 @@ import {
     ed25519PublicKey,
     ed25519Signer,
     issueGrant,
+    openPairRequest,
+    type PairingStart,
     signLanRefusal,
+    signPairingStart,
     verifyLocalSessionChallenge,
     x25519PublicKey,
 } from '@nemu/protocol/relay-crypto'
@@ -34,10 +39,25 @@ type PairedClient = {
 
 export type FakeLanControllerOptions = {
     controllerId?: string
-    /** The Pairing code this Controller pairs with. */
-    code?: string
+    /** The Recovery Key this Controller's CPace runs are keyed by. */
+    recoveryKey?: string
     /** Answer pairing with these keys instead of the ones it signs with. */
     advertisedKeys?: { signingKey: Uint8Array; encryptionKey: Uint8Array }
+    /**
+     * How a sealed pair request resolves: an Access grant (a claim or an
+     * Invitation), an approval request (a Member's new Access Client), or
+     * an error code such as `not_a_member`.
+     */
+    pairOutcome?: 'paired' | 'awaitingApproval' | { refuse: string }
+}
+
+/** An approval request this Controller holds for a waiting Access Client. */
+type FakeApproval = {
+    state: 'pending' | 'approved' | 'denied' | 'expired'
+    signingKey: Uint8Array
+    encryptionKey: Uint8Array
+    userId: string
+    expiresAt: string
 }
 
 /**
@@ -69,7 +89,7 @@ export class FakeLanController {
     route: (request: Request) => Reply | undefined = () => undefined
     baseUrl = ''
 
-    private readonly code: string
+    private readonly recoveryKey: string
     private readonly advertised: {
         signingKey: Uint8Array
         encryptionKey: Uint8Array
@@ -80,6 +100,11 @@ export class FakeLanController {
         { sid: Uint8Array; responder?: CpaceResponder; userId?: string }
     >()
     private readonly clients = new Map<string, PairedClient>()
+    private readonly starts = new Map<string, PairingStart>()
+    private readonly approvals = new Map<string, FakeApproval>()
+    /** Every session token a sealed pair request carried, in order. */
+    readonly sessionTokens: string[] = []
+    pairOutcome: NonNullable<FakeLanControllerOptions['pairOutcome']>
     private readonly challenges = new Set<string>()
     private readonly sessions = new Map<string, string>()
     refusals: FakeRefusalSigning = 'signed'
@@ -87,7 +112,8 @@ export class FakeLanController {
 
     constructor(options: FakeLanControllerOptions = {}) {
         this.controllerId = options.controllerId ?? 'nemu_00000000feedbeef'
-        this.code = options.code ?? '135790'
+        this.recoveryKey = options.recoveryKey ?? 'fake-recovery-key'
+        this.pairOutcome = options.pairOutcome ?? 'paired'
         this.signingKey = ed25519PublicKey(this.signingSecret)
         this.encryptionKey = x25519PublicKey(this.encryptionSecret)
         this.advertised = options.advertisedKeys ?? {
@@ -179,6 +205,152 @@ export class FakeLanController {
         }
     }
 
+    /**
+     * Its record in Convex (`controllers.getByControllerId`): the identity
+     * key, standard base64 as Convex stores it.
+     */
+    registration(): { publicKey: string } {
+        return { publicKey: Buffer.from(this.signingKey).toString('base64') }
+    }
+
+    /** Decides a pending approval request, or lets it expire. */
+    decide(approvalId: string, state: 'approved' | 'denied' | 'expired'): void {
+        const approval = this.approvals.get(approvalId)
+        if (!approval) throw new Error(`no approval ${approvalId}`)
+        approval.state = state
+    }
+
+    /** IDs of the approval requests still pending, oldest first. */
+    pendingApprovals(): string[] {
+        return [...this.approvals]
+            .filter(([, approval]) => approval.state === 'pending')
+            .map(([id]) => id)
+    }
+
+    private async grantFor(
+        keys: { signingKey: Uint8Array; encryptionKey: Uint8Array },
+        userId: string
+    ) {
+        const accessClientId = crypto.randomUUID()
+        const membershipId = `mem_${userId}`
+        this.clients.set(accessClientId, { ...keys, userId })
+        const grant = await issueGrant(
+            {
+                controllerId: this.controllerId,
+                accessClientId,
+                membershipId,
+                signingKey: keys.signingKey,
+                encryptionKey: keys.encryptionKey,
+                issuedAt: Math.floor(Date.now() / 1000),
+            },
+            ed25519Signer(this.signingSecret)
+        )
+        return {
+            controllerId: this.controllerId,
+            accessClientId,
+            membershipId,
+            grant,
+        }
+    }
+
+    private async localPairing(request: Request): Promise<Reply | undefined> {
+        const { method, path, body } = request
+        if (
+            method === 'POST' &&
+            path === '/api/pairing/runs' &&
+            body?.secret === undefined
+        ) {
+            const start: PairingStart = {
+                runId: crypto.randomUUID(),
+                controllerId: this.controllerId,
+                nonce: crypto.getRandomValues(new Uint8Array(32)),
+                signingKey: this.advertised.signingKey,
+                encryptionKey: this.advertised.encryptionKey,
+            }
+            this.starts.set(start.runId, start)
+            return {
+                status: 201,
+                body: await signPairingStart(
+                    ed25519Signer(this.signingSecret),
+                    start
+                ),
+            }
+        }
+        const pair = path.match(/^\/api\/pairing\/runs\/([^/]+)\/pair$/)
+        if (method === 'POST' && pair) {
+            const start = this.starts.get(pair[1] ?? '')
+            if (!start) return error(404, 'pairing_run_not_found')
+            this.starts.delete(start.runId)
+            let opened: ReturnType<typeof openPairRequest>
+            try {
+                opened = openPairRequest(body, start, this.encryptionSecret)
+            } catch {
+                return error(400, 'invalid_pair_request')
+            }
+            this.sessionTokens.push(opened.sessionToken)
+            // The fake takes the token itself as the Account; Core verifies
+            // it with Clerk.
+            const userId = opened.sessionToken
+            const keys = {
+                signingKey: opened.signingKey,
+                encryptionKey: opened.encryptionKey,
+            }
+            const outcome = this.pairOutcome
+            if (typeof outcome === 'object') return error(403, outcome.refuse)
+            if (outcome === 'paired') {
+                return {
+                    status: 200,
+                    body: {
+                        outcome: 'paired',
+                        ...(await this.grantFor(keys, userId)),
+                    },
+                }
+            }
+            const approvalId = crypto.randomUUID()
+            const expiresAt = new Date(Date.now() + 300_000).toISOString()
+            this.approvals.set(approvalId, {
+                state: 'pending',
+                ...keys,
+                userId,
+                expiresAt,
+            })
+            return {
+                status: 202,
+                body: { outcome: 'awaitingApproval', approvalId, expiresAt },
+            }
+        }
+        const status = path.match(/^\/api\/pairing\/approvals\/([^/]+)$/)
+        if (method === 'GET' && status) {
+            const approval = this.approvals.get(status[1] ?? '')
+            if (!approval) return error(404, 'approval_not_found')
+            if (approval.state === 'pending') {
+                return {
+                    status: 200,
+                    body: { state: 'pending', expiresAt: approval.expiresAt },
+                }
+            }
+            if (approval.state !== 'approved') {
+                return { status: 200, body: { state: approval.state } }
+            }
+            // The grant is collected once, as Core hands it over once.
+            this.approvals.delete(status[1] ?? '')
+            return {
+                status: 200,
+                body: {
+                    state: 'approved',
+                    ...(await this.grantFor(
+                        {
+                            signingKey: approval.signingKey,
+                            encryptionKey: approval.encryptionKey,
+                        },
+                        approval.userId
+                    )),
+                },
+            }
+        }
+        return undefined
+    }
+
     /** Revokes an Access Client and ends its Local sessions. */
     revoke(accessClientId: string): void {
         this.clients.delete(accessClientId)
@@ -196,6 +368,8 @@ export class FakeLanController {
 
     private async handle(request: Request): Promise<Reply> {
         const { method, path, body } = request
+        const local = await this.localPairing(request)
+        if (local) return local
         if (method === 'GET' && path === '/api/identify') {
             return {
                 status: 200,
@@ -203,6 +377,10 @@ export class FakeLanController {
             }
         }
         if (method === 'POST' && path === '/api/pairing/runs') {
+            // Recovery Key is the only CPace secret left.
+            if (body?.secret !== 'recoveryKey') {
+                return error(400, 'bad_request')
+            }
             const runId = crypto.randomUUID()
             const sid = crypto.getRandomValues(new Uint8Array(16))
             this.runs.set(runId, { sid })
@@ -222,16 +400,22 @@ export class FakeLanController {
             const run = this.runs.get(step[1] ?? '')
             if (!run) return error(404, 'pairing_run_not_found')
             if (step[2] === 'exchange') {
+                // As Core, which takes the Account from the token alone.
+                const fields = Object.keys(body).sort().join(',')
+                if (fields !== 'adA,clientLabel,sessionToken,ya') {
+                    return error(400, 'bad_request')
+                }
                 run.responder = new CpaceResponder(
                     {
-                        code: this.code,
+                        code: this.recoveryKey,
                         controllerId: this.controllerId,
                         sid: run.sid,
                     },
                     this.advertised,
                     { ya: bytes(body.ya), adA: bytes(body.adA) }
                 )
-                run.userId = String(body.userId)
+                // The fake takes the token itself as the Account.
+                run.userId = String(body.sessionToken)
                 const { yb, adB, tagB } = run.responder.message
                 return {
                     status: 200,
@@ -248,7 +432,7 @@ export class FakeLanController {
             try {
                 keys = run.responder.confirm(bytes(body.tagA)).accessClientKeys
             } catch {
-                return error(401, 'invalid_code')
+                return error(401, 'invalid_recovery_key')
             }
             const accessClientId = crypto.randomUUID()
             const membershipId = `mem_${run.userId}`

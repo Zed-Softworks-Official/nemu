@@ -64,8 +64,18 @@ _Avoid_: LAN token, session token
 A short-lived authorization Convex gives a Controller after the Controller signs a challenge with its Controller identity key.
 _Avoid_: controller JWT, registration secret
 
-**Pairing code**:
-The short one-time code that proves, during local pairing, that an Access Client and a Controller are talking to each other and not to an impostor.
+**Local pairing**:
+An Access Client receiving its Access grant from the Controller over the Home network. It requires a signed-in Account and one source of authority: a First-Owner claim, an Invitation, or an Access Client approval. No typed code is involved.
+_Avoid_: Pairing code, code pairing
+
+**Claim window**:
+The period after install or an OS-level reset during which an unclaimed Controller accepts a First-Owner claim.
+
+**First-Owner claim**:
+A signed-in Account on the Home network taking ownership of an unclaimed Controller during its Claim window.
+
+**Access Client approval**:
+An existing Access Client of the same Membership, or an Owner, allowing a new Access Client to pair. Accepting an Invitation needs no approval, because the Invitation is the Owner's approval.
 
 **Invitation**:
 An Owner's request to add an Account to a Home. An Invitation identifies the Account but grants no access until the Account accepts it from the Home network.
@@ -213,7 +223,7 @@ A bounded Controller-local record of raw protocol payloads used for troubleshoot
 The short-lived cloud path used when an Access Client cannot reach a Controller over the home network. Relay envelopes are encrypted end to end and contain no durable home model or history.
 
 **Presence check**:
-An operation that requires the Access Client to reach the Controller over the Home network as proof of being in the Home. Accepting an Invitation, Recovery Key recovery, and deleting a Home are the only Presence checks; every other authorized operation works the same over Relay, except that Matter pairing codes and Wi-Fi credentials stay on the Home network until Relay envelopes are encrypted end to end (NEM-63).
+An operation that requires the Access Client to reach the Controller over the Home network as proof of being in the Home. A First-Owner claim, Local pairing of a new Access Client (including accepting an Invitation), Recovery Key recovery, and deleting a Home are the only Presence checks; every other authorized operation works the same over Relay, except that Matter pairing codes and Wi-Fi credentials stay on the Home network until Relay envelopes are encrypted end to end (NEM-63).
 
 **Release channel**:
 The stream of Releases assigned to a Home. Stable is the default; an Owner can move a Home to Canary, and the Home installs that channel's Release only when it is newer than the installed Release.

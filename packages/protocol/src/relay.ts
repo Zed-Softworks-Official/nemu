@@ -37,6 +37,10 @@ import {
     homeMeterDesignationResultSchema,
     importHistoryBackupMessageSchema,
 } from './history.ts'
+import {
+    accessClientApprovalRelayReplySchemas,
+    accessClientApprovalRelayRequestSchemas,
+} from './local-pairing.ts'
 
 const relayCommandMessageSchema = z.object({
     type: z.literal('command'),
@@ -123,6 +127,8 @@ export const relayRequestMessageSchema = z.union([
     }),
     /** Access Client revocation: only the calling Access Client loses access. */
     z.object({ type: z.literal('revokeCurrent') }),
+    /** Access Client approval (ADR-0039): list and decide over Relay. */
+    ...accessClientApprovalRelayRequestSchemas,
     /** Leaving a Home: ends the caller's own Membership. */
     z.object({ type: z.literal('leaveHome') }),
     z.object({ type: z.literal('getCapabilitySnapshot') }),
@@ -180,6 +186,7 @@ export const relayReplyMessageSchema = z.union([
         type: z.literal('accessClients'),
         accessClients: z.array(accessClientSchema),
     }),
+    ...accessClientApprovalRelayReplySchemas,
     capabilitySnapshotEventSchema,
     capabilityChangeEventSchema,
     z.object({ type: z.literal('capabilityWatchAck') }),

@@ -9,9 +9,11 @@ use tracing_subscriber::EnvFilter;
 
 const MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations");
 
+mod account_proof;
 mod api;
 mod audit;
 pub mod capabilities;
+mod cli;
 mod commands;
 mod commissioning;
 mod commissioning_progress;
@@ -41,7 +43,6 @@ use config::Config;
 use devices::{DeviceRegistry, StateCache};
 use identity::load_or_create_identity;
 use mqtt::{create_client, spawn_mqtt_loop};
-use pairing::codes::mint_pairing_code;
 use relay::client::spawn_relay_loop;
 use state::{AppState, HealthFlags};
 use updater_control::SocketUpdater;
@@ -49,6 +50,18 @@ use updater_control::SocketUpdater;
 #[tokio::main]
 async fn main() {
     dotenv().ok();
+
+    // Host subcommands (`claim status`, `claim open`) print only their result.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if !args.is_empty() {
+        let manager = Manager::new(Config::from_env().database_url, Runtime::Tokio1);
+        let pool = Pool::builder(manager)
+            .max_size(1)
+            .build()
+            .expect("failed to create database pool");
+        std::process::exit(cli::run(&pool, &args).await);
+    }
+
     init_tracing();
 
     let config = Config::from_env();
@@ -125,19 +138,29 @@ async fn main() {
         }
     };
 
-    // First-run bootstrap: mint a pairing code and print it when nobody is paired yet.
-    match pairing::access_clients::count_access_clients(&pool).await {
-        Ok(0) => match mint_pairing_code(&pool).await {
-            Ok(code) => {
-                info!("================================================");
-                info!("No paired clients yet. Pairing code: {}", code.code);
-                info!("Expires at: {}", code.expires_at);
-                info!("================================================");
+    let account_verifier = match &config.clerk_issuer {
+        Some(issuer) => match account_proof::AccountProofConfig::clerk(issuer) {
+            Ok(proof) => Some(Arc::new(account_proof::AccountVerifier::new(proof))),
+            Err(error) => {
+                warn!(%error, "NEMU_CLERK_ISSUER is unusable; pairing can't verify Accounts");
+                None
             }
-            Err(e) => warn!(error = %e, "failed to mint bootstrap pairing code"),
         },
-        Ok(_) => {}
-        Err(e) => warn!(error = %e, "failed to count access clients"),
+        None => {
+            warn!("NEMU_CLERK_ISSUER unset; pairing can't verify Accounts");
+            None
+        }
+    };
+
+    // The Claim window opens on first boot with no Members, and after an
+    // OS-level reset (ADR-0039).
+    match pairing::claim::open_on_boot(&pool, chrono::Utc::now()).await {
+        Ok(Some(expires_at)) => info!(
+            %expires_at,
+            "Claim window open: the first Account to pair on the LAN becomes the Owner"
+        ),
+        Ok(None) => {}
+        Err(error) => warn!(%error, "failed to open the Claim window"),
     }
 
     let registry = Arc::new(DeviceRegistry::new());
@@ -186,11 +209,14 @@ async fn main() {
         capability_watches: Arc::default(),
         pairing_runs: Arc::default(),
         local_sessions: Arc::default(),
+        approvals: Arc::default(),
+        account_verifier,
         updater: Arc::new(SocketUpdater::new(config.updater_socket.clone())),
     };
 
     spawn_mqtt_loop(state.clone(), eventloop);
     spawn_relay_loop(state.clone());
+    pairing::approvals::spawn_expiry_loop(state.clone());
 
     let initial_tls = if config.tls_enabled {
         match tls::load_server_config(

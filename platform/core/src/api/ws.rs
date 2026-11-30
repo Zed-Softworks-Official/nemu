@@ -7,10 +7,12 @@ use tracing::{debug, warn};
 use uuid::Uuid;
 
 use crate::api::auth::AuthenticatedClient;
+use crate::api::members::require_active_member;
 use crate::capabilities::history_query::{self, HistoryQueryError};
 use crate::capabilities::home_meter::{self, DesignationClientError};
 use crate::commands::execute_set;
 use crate::events::{ClientWsMessage, DeviceEvent};
+use crate::pairing::approvals::AccessClientApproval;
 use crate::pairing::tombstones::access_client_status;
 use crate::relay_crypto::envelope::AccessClientStatus;
 use crate::state::AppState;
@@ -28,6 +30,7 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthenticatedCl
     let mut events = state.events.subscribe();
     let mut capability_events = state.capabilities.subscribe();
     let mut revocations = state.local_sessions.revocations();
+    let mut approvals = state.approvals.subscribe();
     let access_client = auth.access_client_id;
     let mut watching_revocations = true;
 
@@ -110,6 +113,30 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthenticatedCl
                     Err(RecvError::Closed) => break,
                 }
             }
+            approval = approvals.recv() => {
+                match approval {
+                    Ok(approval) => {
+                        if approval_visible(&state, &auth, &approval).await
+                            && let Err(e) = send_json(
+                                &mut sender,
+                                serde_json::json!({
+                                    "type": "accessClientApproval",
+                                    "approval": approval,
+                                }),
+                            )
+                            .await
+                        {
+                            debug!(error = %e, "ws approval send failed");
+                            break;
+                        }
+                    }
+                    // Missed events are still in the approval list.
+                    Err(RecvError::Lagged(skipped)) => {
+                        debug!(skipped, "ws approval consumer lagged");
+                    }
+                    Err(RecvError::Closed) => break,
+                }
+            }
             revoked = revocations.recv(), if watching_revocations => {
                 // A revoked Access Client's socket closes with its sessions.
                 let ended = match revoked {
@@ -150,6 +177,18 @@ async fn handle_socket(socket: WebSocket, state: AppState, auth: AuthenticatedCl
             }
         }
     }
+}
+
+/// Approval events reach only eligible approvers: Owners, and the Access
+/// Clients of the requesting Membership. The role is read per event.
+async fn approval_visible(
+    state: &AppState,
+    auth: &AuthenticatedClient,
+    approval: &AccessClientApproval,
+) -> bool {
+    require_active_member(state, auth)
+        .await
+        .is_ok_and(|member| approval.eligible(&member))
 }
 
 async fn handle_client_text(

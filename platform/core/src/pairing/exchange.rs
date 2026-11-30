@@ -3,16 +3,17 @@
 //! A pairing run is three requests on the home network:
 //!
 //! 1. [`start_run`]: the Controller picks a fresh `sid`.
-//! 2. [`exchange`]: the Access Client sends `Ya` and its public keys; the
-//!    Controller answers with `Yb`, its public keys and its confirmation tag.
-//!    This step takes one guess from the Pairing code.
+//! 2. [`exchange`]: the Access Client sends `Ya`, its public keys and the
+//!    Account's Clerk session token; the Controller verifies the token, then
+//!    answers with `Yb`, its public keys and its confirmation tag. This step
+//!    takes one guess from the Recovery Key.
 //! 3. [`confirm`]: the Access Client sends its confirmation tag. Only then
-//!    does the Controller spend the code, resolve the Membership and issue an
-//!    Access grant.
+//!    does the Controller check that the verified Account is an active Owner
+//!    and issue an Access grant.
 //!
-//! The same run covers a new Access Client, accepting an Invitation
-//! (ADR-0020) and first-Owner bootstrap, all keyed by the Pairing code, and
-//! Recovery Key Owner authorization (ADR-0012), keyed by the Recovery Key.
+//! CPace now serves only Recovery Key Owner authorization (ADR-0012). The
+//! verified token names the Account, so recovery can't claim an arbitrary
+//! one. Every other pairing is a signed run (ADR-0039, [`super::signed`]).
 //! Runs live in Controller memory only.
 
 use std::collections::{HashMap, VecDeque};
@@ -20,23 +21,26 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use axum::http::StatusCode;
+use diesel::prelude::*;
 use rand::Rng;
 use uuid::Uuid;
 
+use crate::account_proof::AccountIdentity;
 use crate::api::error::{ApiError, ApiResult};
-use crate::api::members::resolve_pairing_member;
-use crate::audit::{AuditKind, AuditWrite};
+use crate::api::members::PairingError;
+use crate::audit::{self, AuditKind, AuditWrite};
 use crate::db::models::Member;
 use crate::pairing::access_clients::{
-    AccessClientInput, AccessClientInsertError, insert_access_client,
+    AccessClientInput, AccessClientInsertError, insert_access_client_on, insert_error,
 };
-use crate::pairing::codes::{begin_pairing_attempt, consume_pairing_code_by_id};
+use crate::pairing::signed::verify_account;
 use crate::pairing::tombstones::keys_tombstoned;
 use crate::relay_crypto::cpace::{
     InitiatorMessage, PairingContext, PartyKeys, Responder, ResponderMessage,
 };
 use crate::relay_crypto::envelope::TOMBSTONED_ACCESS_CLIENT;
 use crate::relay_crypto::grant::{AccessGrant, issue_grant};
+use crate::relay_crypto::local_pairing::NONCE_LEN as START_NONCE_LEN;
 use crate::relay_crypto::session::{acceptable_encryption_key, acceptable_signing_key};
 use crate::state::AppState;
 
@@ -52,24 +56,21 @@ pub const RECOVERY_WINDOW: Duration = Duration::from_secs(60 * 60);
 /// the offline Recovery Key at first-Owner setup is its own roadmap item.
 pub const RECOVERY_KEY_SETTING: &str = "recovery_key";
 
-/// The secret a run is keyed by.
+/// The secret a CPace run is keyed by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PairingSecret {
-    /// The short one-time Pairing code.
-    PairingCode,
     /// The offline Recovery Key: authorizes a new Owner Access Client only.
     RecoveryKey,
 }
 
-/// What the Access Client says about itself. The Pairing code is what
-/// authorizes it; these only pick the Membership, as `POST /api/pair` does.
+/// What the Access Client sends with its CPace message. The Account is never
+/// taken from the client: only the session token, which the Controller
+/// verifies.
 #[derive(Debug, Clone)]
 pub struct PairingClaims {
     pub client_label: String,
-    pub user_id: String,
-    pub email: String,
-    pub display_name: Option<String>,
+    pub session_token: String,
 }
 
 #[derive(Debug, Clone)]
@@ -87,9 +88,22 @@ pub struct PairedAccessClient {
 }
 
 struct Run {
+    started_at: Instant,
+    flow: Flow,
+}
+
+/// What a run is for. CPace and signed runs share the TTL and the cap.
+enum Flow {
+    /// A CPace run (ADR-0037).
+    Cpace(CpaceRun),
+    /// A signed start awaiting its sealed pair request (ADR-0039). Holds the
+    /// nonce the Controller signed; the run is consumed by its one request.
+    Signed { nonce: [u8; START_NONCE_LEN] },
+}
+
+struct CpaceRun {
     sid: [u8; SID_LEN],
     secret: PairingSecret,
-    started_at: Instant,
     stage: Stage,
 }
 
@@ -100,9 +114,9 @@ enum Stage {
 
 struct Exchanged {
     responder: Responder,
-    claims: PairingClaims,
-    /// The Pairing code this run guessed against.
-    code_id: Option<Uuid>,
+    client_label: String,
+    /// The Account the verified session token names.
+    account: AccountIdentity,
 }
 
 #[derive(Default)]
@@ -127,6 +141,31 @@ impl PairingRuns {
     fn insert(&self, secret: PairingSecret) -> StartedRun {
         let mut sid = [0u8; SID_LEN];
         rand::rng().fill_bytes(&mut sid);
+        let run_id = self.insert_flow(Flow::Cpace(CpaceRun {
+            sid,
+            secret,
+            stage: Stage::Started,
+        }));
+        StartedRun { run_id, sid }
+    }
+
+    /// Starts a signed run with a fresh nonce.
+    pub(crate) fn insert_signed(&self) -> (Uuid, [u8; START_NONCE_LEN]) {
+        let mut nonce = [0u8; START_NONCE_LEN];
+        rand::rng().fill_bytes(&mut nonce);
+        (self.insert_flow(Flow::Signed { nonce }), nonce)
+    }
+
+    /// Removes a live signed run and returns its nonce. Like every step, this
+    /// consumes the run, so a sealed request can never be replayed.
+    pub(crate) fn take_signed(&self, run_id: Uuid) -> Option<[u8; START_NONCE_LEN]> {
+        match self.take(run_id)?.flow {
+            Flow::Signed { nonce } => Some(nonce),
+            Flow::Cpace(_) => None,
+        }
+    }
+
+    fn insert_flow(&self, flow: Flow) -> Uuid {
         let run_id = Uuid::new_v4();
         let now = Instant::now();
         let mut inner = self.lock();
@@ -147,13 +186,11 @@ impl PairingRuns {
         inner.runs.insert(
             run_id,
             Run {
-                sid,
-                secret,
                 started_at: now,
-                stage: Stage::Started,
+                flow,
             },
         );
-        StartedRun { run_id, sid }
+        run_id
     }
 
     /// Removes and returns a live run. Every step consumes the run it acts on,
@@ -190,22 +227,24 @@ impl PairingRuns {
     }
 }
 
-fn invalid_code() -> ApiError {
+/// The Recovery Key didn't match. CPace can't tell a wrong key from an
+/// impostor Controller, so neither side learns more than this.
+fn recovery_refused() -> ApiError {
     ApiError::new(
         StatusCode::UNAUTHORIZED,
-        "invalid_code",
-        "Pairing code is invalid or expired",
+        "invalid_recovery_key",
+        "The Recovery Key is wrong",
     )
 }
 
-fn tombstoned_keys() -> ApiError {
+pub(crate) fn tombstoned_keys() -> ApiError {
     ApiError::forbidden(
         TOMBSTONED_ACCESS_CLIENT,
         "These keys belong to a revoked Access Client. Create new keys and pair again.",
     )
 }
 
-fn run_not_found() -> ApiError {
+pub(crate) fn run_not_found() -> ApiError {
     ApiError::not_found(
         "pairing_run_not_found",
         "This pairing attempt expired. Start pairing again.",
@@ -236,17 +275,19 @@ fn validate_claims(claims: &PairingClaims) -> ApiResult<()> {
             "clientLabel is required",
         ));
     }
-    if claims.user_id.trim().is_empty() {
-        return Err(ApiError::bad_request("invalid_user", "userId is required"));
-    }
-    if claims.email.trim().is_empty() {
-        return Err(ApiError::bad_request("invalid_email", "email is required"));
+    if claims.session_token.trim().is_empty() {
+        return Err(ApiError::new(
+            StatusCode::UNAUTHORIZED,
+            "invalid_account_proof",
+            "sessionToken is required. Sign in again.",
+        ));
     }
     Ok(())
 }
 
-/// Step 2: answer the Access Client's CPace message. Takes one guess from the
-/// secret the run is keyed by.
+/// Step 2: verify the Account's session token, then answer the Access
+/// Client's CPace message. Takes one guess from the secret the run is keyed
+/// by, and only for a verified Account.
 pub async fn exchange(
     state: &AppState,
     run_id: Uuid,
@@ -254,19 +295,19 @@ pub async fn exchange(
     claims: PairingClaims,
 ) -> ApiResult<ResponderMessage> {
     validate_claims(&claims)?;
-    let mut run = state.pairing_runs.take(run_id).ok_or_else(run_not_found)?;
+    let run = state.pairing_runs.take(run_id).ok_or_else(run_not_found)?;
+    let started_at = run.started_at;
+    let Flow::Cpace(mut run) = run.flow else {
+        return Err(run_not_found());
+    };
     if !matches!(run.stage, Stage::Started) {
         return Err(run_not_found());
     }
 
-    let (secret, code_id) = match run.secret {
-        PairingSecret::PairingCode => {
-            let attempt = begin_pairing_attempt(&state.db)
-                .await
-                .map_err(ApiError::internal)?
-                .ok_or_else(invalid_code)?;
-            (attempt.code, Some(attempt.code_id))
-        }
+    // Verified before a guess is spent, so a caller without a valid token
+    // can't use up the Recovery Key's attempts.
+    let account = verify_account(state, &claims.session_token).await?;
+    let secret = match run.secret {
         PairingSecret::RecoveryKey => {
             let recovery_key = crate::identity::read_setting(&state.db, RECOVERY_KEY_SETTING)
                 .await
@@ -281,7 +322,7 @@ pub async fn exchange(
                     "Too many Recovery Key attempts. Try again later.",
                 ));
             }
-            (recovery_key, None)
+            recovery_key
         }
     };
 
@@ -294,10 +335,16 @@ pub async fn exchange(
         .map_err(|error| ApiError::bad_request("invalid_pairing_message", error.to_string()))?;
     run.stage = Stage::Exchanged(Box::new(Exchanged {
         responder,
-        claims,
-        code_id,
+        client_label: claims.client_label,
+        account,
     }));
-    state.pairing_runs.put_back(run_id, run);
+    state.pairing_runs.put_back(
+        run_id,
+        Run {
+            started_at,
+            flow: Flow::Cpace(run),
+        },
+    );
     Ok(reply)
 }
 
@@ -309,15 +356,18 @@ pub async fn confirm(
     tag_a: &[u8],
 ) -> ApiResult<PairedAccessClient> {
     let run = state.pairing_runs.take(run_id).ok_or_else(run_not_found)?;
+    let Flow::Cpace(run) = run.flow else {
+        return Err(run_not_found());
+    };
     let Stage::Exchanged(exchanged) = run.stage else {
         return Err(run_not_found());
     };
     let Exchanged {
         responder,
-        claims,
-        code_id,
+        client_label,
+        account,
     } = *exchanged;
-    let outcome = responder.confirm(tag_a).map_err(|_| invalid_code())?;
+    let outcome = responder.confirm(tag_a).map_err(|_| recovery_refused())?;
     let keys = outcome.access_client_keys;
     if !acceptable_signing_key(&keys.signing_key)
         || !acceptable_encryption_key(&keys.encryption_key)
@@ -327,7 +377,7 @@ pub async fn confirm(
             "The Access Client's public keys are not usable",
         ));
     }
-    // Refused before the code is spent, so the same code still pairs fresh keys.
+    // Refused before the Recovery Key attempts are reset.
     if keys_tombstoned(&state.db, keys.signing_key, keys.encryption_key)
         .await
         .map_err(ApiError::internal)?
@@ -336,83 +386,150 @@ pub async fn confirm(
     }
 
     let member = match run.secret {
-        PairingSecret::PairingCode => {
-            let code_id = code_id.ok_or_else(invalid_code)?;
-            if !consume_pairing_code_by_id(&state.db, code_id)
-                .await
-                .map_err(ApiError::internal)?
-            {
-                return Err(invalid_code());
-            }
-            resolve_pairing_member(
-                state,
-                &claims.user_id,
-                &claims.email,
-                claims.display_name.as_deref(),
-            )
-            .await?
-        }
         PairingSecret::RecoveryKey => {
             state.pairing_runs.clear_recovery_attempts();
-            recovering_owner(state, &claims.user_id).await?
+            recovering_owner(state, &account.subject).await?
         }
     };
 
-    let access_client_id = Uuid::new_v4();
-    let label = claims.client_label.trim().to_string();
-    insert_access_client(
-        &state.db,
-        AccessClientInput {
-            id: access_client_id,
-            member_id: member.id,
-            label: label.clone(),
-            signing_key: keys.signing_key,
-            encryption_key: keys.encryption_key,
-        },
-        Some(AuditWrite {
-            kind: AuditKind::AccessClientPaired,
-            actor_user_id: member.user_id.clone(),
-            summary: format!("paired access client {label}"),
-            detail: serde_json::json!({
-                "action": "pair",
-                "label": label,
-                "accessClientId": access_client_id,
-                "method": run.secret,
-            }),
-        }),
+    bind_access_client(
+        state,
+        &member,
+        client_label.trim(),
+        keys.signing_key,
+        keys.encryption_key,
+        serde_json::json!(run.secret),
     )
     .await
-    .map_err(|error| match error {
-        AccessClientInsertError::KeysInUse => ApiError::conflict(
-            "access_client_keys_in_use",
-            "These keys already belong to an Access Client. Create new keys and pair again.",
-        ),
+}
+
+/// The keys an Access Client pairs with, and its label.
+#[derive(Debug, Clone)]
+pub(crate) struct AccessClientBinding {
+    pub label: String,
+    pub signing_key: [u8; 32],
+    pub encryption_key: [u8; 32],
+}
+
+fn keys_in_use() -> ApiError {
+    ApiError::conflict(
+        "access_client_keys_in_use",
+        "These keys already belong to an Access Client. Create new keys and pair again.",
+    )
+}
+
+fn bind_refused(error: AccessClientInsertError) -> ApiError {
+    match error {
+        AccessClientInsertError::KeysInUse => keys_in_use(),
         AccessClientInsertError::Tombstoned => tombstoned_keys(),
         AccessClientInsertError::Internal(message) => ApiError::internal(message),
-    })?;
+    }
+}
 
+/// Binds new Access Client keys to `member` and audits the pairing under
+/// `method`, inside the caller's transaction. Returns the new Access
+/// Client's ID; the caller issues the grant ([`grant_for`]) once the
+/// transaction commits. A refusal is an error, so the caller's transaction
+/// rolls back whatever it wrote before the bind.
+pub(crate) fn bind_access_client_on(
+    conn: &mut PgConnection,
+    member: &Member,
+    binding: &AccessClientBinding,
+    method: &serde_json::Value,
+) -> Result<Uuid, ApiError> {
+    let access_client_id = Uuid::new_v4();
+    insert_access_client_on(
+        conn,
+        &AccessClientInput {
+            id: access_client_id,
+            member_id: member.id,
+            label: binding.label.clone(),
+            signing_key: binding.signing_key,
+            encryption_key: binding.encryption_key,
+        },
+    )
+    .map_err(|error| bind_refused(insert_error(error)))?;
+    audit::insert_on(
+        conn,
+        &AuditWrite {
+            kind: AuditKind::AccessClientPaired,
+            actor_user_id: member.user_id.clone(),
+            summary: format!("paired access client {}", binding.label),
+            detail: serde_json::json!({
+                "action": "pair",
+                "label": binding.label,
+                "accessClientId": access_client_id,
+                "method": method,
+            }),
+        },
+    )
+    .map_err(|error| ApiError::internal(error.to_string()))?;
+    Ok(access_client_id)
+}
+
+/// The Access grant for an Access Client bound to `membership_id`.
+pub(crate) fn grant_for(
+    state: &AppState,
+    access_client_id: Uuid,
+    membership_id: Uuid,
+    binding: &AccessClientBinding,
+) -> PairedAccessClient {
     let grant = issue_grant(
         &AccessGrant {
             controller_id: state.identity.controller_id.clone(),
             access_client_id: access_client_id.to_string(),
-            membership_id: member.id.to_string(),
-            signing_key: keys.signing_key,
-            encryption_key: keys.encryption_key,
+            membership_id: membership_id.to_string(),
+            signing_key: binding.signing_key,
+            encryption_key: binding.encryption_key,
             issued_at: chrono::Utc::now().timestamp().max(0) as u64,
         },
         &state.identity.keypair.signing_key,
     );
-
-    Ok(PairedAccessClient {
+    PairedAccessClient {
         controller_id: state.identity.controller_id.clone(),
         access_client_id,
-        membership_id: member.id,
+        membership_id,
         grant,
-    })
+    }
+}
+
+/// Binds new Access Client keys to an existing `member` in a transaction of
+/// its own, audits the pairing under `method`, and issues the Access grant.
+pub(crate) async fn bind_access_client(
+    state: &AppState,
+    member: &Member,
+    label: &str,
+    signing_key: [u8; 32],
+    encryption_key: [u8; 32],
+    method: serde_json::Value,
+) -> ApiResult<PairedAccessClient> {
+    let binding = AccessClientBinding {
+        label: label.to_string(),
+        signing_key,
+        encryption_key,
+    };
+    let conn = state
+        .db
+        .get()
+        .await
+        .map_err(|error| ApiError::internal(format!("db pool error: {error}")))?;
+    let bound = {
+        let member = member.clone();
+        let binding = binding.clone();
+        conn.interact(move |conn| {
+            conn.transaction(|conn| -> Result<Uuid, PairingError> {
+                Ok(bind_access_client_on(conn, &member, &binding, &method)?)
+            })
+        })
+        .await
+        .map_err(|error| ApiError::internal(format!("db interact error: {error}")))?
+        .map_err(ApiError::from)?
+    };
+    Ok(grant_for(state, bound, member.id, &binding))
 }
 
 /// Recovery authorizes a new Access Client for an Owner who lost every other
-/// one, so the claimed Account must already hold an active Owner Membership.
+/// one, so the verified Account must already hold an active Owner Membership.
 async fn recovering_owner(state: &AppState, user_id: &str) -> ApiResult<Member> {
     let member = crate::pairing::members::find_member_by_user_id(&state.db, user_id.trim())
         .await

@@ -46,6 +46,7 @@ curl -fsSL https://get.nemu.sh | sudo sh -s -- \
 
 | Variable / flag                                            | Purpose                                                            |
 | ---------------------------------------------------------- | ------------------------------------------------------------------ |
+| `NEMU_CLERK_ISSUER` / `--clerk-issuer`                     | Override the Clerk issuer (Frontend API URL, default: Nemu prod `https://clerk.nemu.sh`), the same value as Convex's `CLERK_JWT_ISSUER_DOMAIN`. Core verifies Accounts against it during pairing. Kept in `.env` on re-runs |
 | `NEMU_CONVEX_SITE_URL` / `--convex-url`                    | Override Convex HTTP site URL (default: Nemu prod); relay derives `.convex.cloud` |
 | `CONVEX_URL`                                               | Alias for the Convex deployment URL (`.cloud` → `.site`)           |
 | `NEMU_CONTROLLER_NAME` / `--controller-name`               | Display name (default `Home`)                                      |
@@ -65,7 +66,7 @@ Under `/opt/nemu`:
 - `updater/` — the Updater wrapper, installed Updater binaries, the pinned release-signing key, and the installed Release (`installed-release.json`)
 - `run/updater.sock` — the Updater control socket
 
-Outside `/opt/nemu`, it installs `nemu-updater.service` (systemd). Docker Engine and the Compose plugin are installed from Docker’s official Ubuntu apt repository if missing, and `jq` and `openssl` from Ubuntu’s.
+Outside `/opt/nemu`, it installs `nemu-updater.service` (systemd) and `/etc/avahi/services/nemu.service`, which advertises the Controller by mDNS as `_nemu._tcp` on port 6368 with its `controllerId` in a TXT record. The mobile app browses for it to find a Controller to claim or pair with, then identifies it over `/api/identify`. The installer installs and enables `avahi-daemon` if it is missing; avahi also answers for `<hostname>.local`, so a host named `nemu` is reachable as `nemu.local`. Docker Engine and the Compose plugin are installed from Docker’s official Ubuntu apt repository if missing, and `jq` and `openssl` from Ubuntu’s.
 
 Before anything from a Release runs, the installer downloads the channel manifest from `https://get.nemu.sh/releases/<channel>.json` and verifies its ed25519 signature with OpenSSL against the release key. That key is pinned in the script, or the Home's own pin on a re-run. The Updater checks it again before laying the Release down.
 
@@ -90,6 +91,19 @@ A multi-outlet power strip appears as one smart-strip device; opening it
 lets you manage each outlet. Forgetting the strip unpairs the whole device.
 The only internet traffic Matter adds is DCL certificate attestation during
 commissioning.
+
+## Claim the Controller
+
+A new Controller has no Owner. For 30 minutes after its first boot it has an open **Claim window**: the first signed-in Account to pair from the Home network becomes its Owner, with no code. The installer prints a claim link to the Controller's own address and the time the window closes, then waits and prints which Account claimed the Home. If that isn't you, an OS-level reset undoes the claim.
+
+To reopen a window that closed before anyone claimed the Controller, or to check who claimed it:
+
+```bash
+docker compose -f /opt/nemu/docker-compose.yml exec nemu-core nemu-core claim open
+docker compose -f /opt/nemu/docker-compose.yml exec nemu-core nemu-core claim status
+```
+
+A claimed Controller refuses `claim open` and any further claim. Over the LAN, `/api/identify` says only whether the Controller is claimable, never who claimed it.
 
 Controller API: `http://<host-ip>:6368` and `https://<host-ip>:6368` on the same port (opportunistic TLS). Pair from [https://app.nemu.sh](https://app.nemu.sh). After the controller registers, the dashboard prefers `https://{controllerId}.lan.nemu.sh:6368` with a Let's Encrypt certificate (your home LAN address is published under that hostname so the browser can trust it). The controller makes that certificate's private key itself and keeps it; Nemu cloud only receives a certificate signing request and orders the certificate. Until that cert is issued, the first HTTPS visit uses a self-signed certificate — continue past the browser warning once so the dashboard can use `wss://`.
 

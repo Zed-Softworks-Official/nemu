@@ -7,13 +7,15 @@
 //! byte layout here must change both sides and regenerate the vectors.
 //!
 //! - [`cpace`]: CPace (draft-irtf-cfrg-cpace-21, ristretto255 + SHA-512),
-//!   keyed by the Pairing code, with both sides' public keys in the associated
+//!   keyed by the Recovery Key, with both sides' public keys in the associated
 //!   data and key confirmation in both directions.
 //! - [`hpke`]: HPKE base mode (RFC 9180) with DHKEM(X25519, HKDF-SHA256),
 //!   HKDF-SHA256 and ChaCha20-Poly1305.
 //! - [`envelope`]: sealed Relay requests, responses and pushes.
 //! - [`grant`]: Access grants as EdDSA JWS.
 //! - [`invitation`]: signed Invitation projections.
+//! - [`local_pairing`]: the signed pairing start and the sealed pair request
+//!   of pairing without a Pairing code (ADR-0039).
 //! - [`projection`]: signed Membership routing projections.
 //! - [`controller_auth`]: the Controller's signed challenges to Convex.
 //! - [`replay`]: the 64-entry sliding counter window.
@@ -30,6 +32,7 @@ pub mod envelope;
 pub mod grant;
 pub mod hpke;
 pub mod invitation;
+pub mod local_pairing;
 pub mod projection;
 pub mod replay;
 pub mod session;

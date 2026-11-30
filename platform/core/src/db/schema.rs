@@ -1,6 +1,27 @@
 // @generated automatically by Diesel CLI.
 
 diesel::table! {
+    access_client_approvals (id) {
+        id -> Uuid,
+        #[max_length = 64]
+        approval_id -> Varchar,
+        member_id -> Uuid,
+        #[max_length = 255]
+        label -> Varchar,
+        signing_key -> Bytea,
+        encryption_key -> Bytea,
+        #[max_length = 16]
+        status -> Varchar,
+        created_at -> Timestamptz,
+        expires_at -> Timestamptz,
+        decided_at -> Nullable<Timestamptz>,
+        decided_by_access_client_id -> Nullable<Uuid>,
+        access_client_id -> Nullable<Uuid>,
+        access_grant -> Nullable<Text>,
+    }
+}
+
+diesel::table! {
     access_client_tombstones (access_client_id) {
         access_client_id -> Uuid,
         signing_key -> Bytea,
@@ -109,6 +130,17 @@ diesel::table! {
     capability_recording_bounds (capability_id) {
         capability_id -> Uuid,
         recording_since -> Timestamptz,
+    }
+}
+
+diesel::table! {
+    claim_window (id) {
+        id -> Bool,
+        opened_at -> Timestamptz,
+        expires_at -> Timestamptz,
+        claimed_at -> Nullable<Timestamptz>,
+        #[max_length = 255]
+        claimed_email -> Nullable<Varchar>,
     }
 }
 
@@ -351,20 +383,6 @@ diesel::table! {
 }
 
 diesel::table! {
-    pairing_codes (id) {
-        id -> Uuid,
-        #[max_length = 128]
-        code_hash -> Varchar,
-        expires_at -> Timestamptz,
-        consumed -> Bool,
-        created_at -> Timestamptz,
-        #[max_length = 16]
-        code -> Nullable<Varchar>,
-        attempts -> Int4,
-    }
-}
-
-diesel::table! {
     power_rollups (capability_id, bucket_start) {
         capability_id -> Uuid,
         bucket_start -> Timestamptz,
@@ -418,6 +436,7 @@ diesel::table! {
     }
 }
 
+diesel::joinable!(access_client_approvals -> members (member_id));
 diesel::joinable!(access_clients -> members (member_id));
 diesel::joinable!(capability_constraint_revisions -> capability_identities (capability_id));
 diesel::joinable!(capability_observation_keys -> capability_identities (capability_id));
@@ -438,6 +457,7 @@ diesel::joinable!(relay_outcomes -> access_clients (access_client_id));
 diesel::joinable!(relay_replay_windows -> access_clients (access_client_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
+    access_client_approvals,
     access_client_tombstones,
     access_clients,
     audit_records,
@@ -446,6 +466,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     capability_observation_keys,
     capability_observations,
     capability_recording_bounds,
+    claim_window,
     command_outcomes,
     component_rooms,
     device_tombstones,
@@ -463,7 +484,6 @@ diesel::allow_tables_to_appear_in_same_query!(
     members,
     membership_routing_outbox,
     meter_epochs,
-    pairing_codes,
     power_rollups,
     relay_outcomes,
     relay_replay_windows,

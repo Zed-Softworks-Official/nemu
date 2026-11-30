@@ -1,9 +1,11 @@
 pub mod access_clients;
-pub mod codes;
+pub mod approvals;
+pub mod claim;
 pub mod exchange;
 pub mod invitations;
 pub mod local_sessions;
 pub mod members;
 pub mod outbox;
 pub mod routing;
+pub mod signed;
 pub mod tombstones;

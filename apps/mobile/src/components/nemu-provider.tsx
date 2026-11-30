@@ -1,4 +1,4 @@
-import { useAuth, useUser } from '@clerk/expo'
+import { useAuth } from '@clerk/expo'
 import {
     api,
     ConvexProviderWithClerk,
@@ -6,8 +6,7 @@ import {
     useConvexAuth,
     useQuery,
 } from '@nemu/cloud'
-import { pairWithController, type RelayApi } from '@nemu/controller'
-import * as Device from 'expo-device'
+import { pairLocally, type RelayApi } from '@nemu/controller'
 import { useEffect, useMemo, useRef } from 'react'
 
 import {
@@ -16,6 +15,8 @@ import {
     type MobileHome,
 } from '~/components/home-session'
 import { env } from '~/env'
+import { clientLabel } from '~/lib/client-label'
+import { browseMdns } from '~/lib/mdns-browser'
 import {
     createSecureAccessClientKeyStore,
     createSecureActiveHomeStore,
@@ -33,10 +34,6 @@ const relayApi: RelayApi = {
     responses: api.relay.responses,
     acknowledge: api.relay.acknowledge,
     membership: api.relay.membership,
-}
-
-function clientLabel(): string {
-    return Device.deviceName ?? Device.modelName ?? 'Nemu mobile'
 }
 
 export function NemuProvider(props: { children: React.ReactNode }) {
@@ -61,10 +58,10 @@ function AccountHomeSession(props: { children: React.ReactNode }) {
 function AccountHomes(props: { accountId: string; children: React.ReactNode }) {
     const { accountId } = props
     const { isAuthenticated } = useConvexAuth()
-    const { user } = useUser()
-    // Read at pairing time. A changed user object must not restart pairing.
-    const userRef = useRef(user)
-    userRef.current = user
+    const { getToken } = useAuth()
+    // Read at pairing time. A changed token getter must not restart pairing.
+    const getTokenRef = useRef(getToken)
+    getTokenRef.current = getToken
 
     const homeListStore = useMemo(
         () => createSecureHomeListStore(accountId),
@@ -95,24 +92,23 @@ function AccountHomes(props: { accountId: string; children: React.ReactNode }) {
         () => ({
             accessClientKeyStore: createSecureAccessClientKeyStore(accountId),
             activeHomeStore: createSecureActiveHomeStore(accountId),
-            // CPace on the Pairing code (ADR-0037). The Controller decides
-            // whether this pairs a Member's new phone, accepts an Invitation
-            // or makes the first Owner.
-            pairOnLan: async (home, baseUrl, code, staging) => {
-                const current = userRef.current
-                const email = current?.primaryEmailAddress?.emailAddress
-                if (!current || !email) {
-                    throw new Error(
-                        'This account did not share an email address, so it cannot be paired.'
-                    )
-                }
-                await pairWithController(baseUrl, {
-                    code,
+            browseLan: browseMdns,
+            // Local pairing (ADR-0039): the Controller proves itself against
+            // its Convex registration, this phone proves its Account with its
+            // Clerk session token. The Controller decides whether this pairs
+            // a Member's new phone, accepts an Invitation or makes the first
+            // Owner.
+            pairOnLan: async (home, baseUrl, staging, progress) => {
+                await pairLocally(baseUrl, {
+                    ...progress,
+                    controllerId: home.controllerId,
                     clientLabel: clientLabel(),
-                    userId: current.id,
-                    email,
-                    displayName: current.fullName ?? undefined,
-                    expectedControllerId: home.controllerId,
+                    lookupController: (controllerId) =>
+                        convex.query(api.controllers.getByControllerId, {
+                            controllerId,
+                        }),
+                    sessionToken: () =>
+                        getTokenRef.current({ template: 'convex' }),
                     keyStore: staging,
                 })
             },

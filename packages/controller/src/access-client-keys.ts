@@ -41,7 +41,7 @@ export type AccessClientKeys = {
     signer: Ed25519Signer
 }
 
-/** What pairing with one Home gave this Access Client (ADR-0037). */
+/** What pairing with one Home gave this Access Client (ADR-0037, ADR-0039). */
 export type AccessClientEnrollment = {
     controllerId: string
     accessClientId: string
@@ -49,8 +49,10 @@ export type AccessClientEnrollment = {
     /** The Controller-signed Access grant (EdDSA JWS). */
     grant: string
     /**
-     * The Controller's keys, pinned from the CPace exchange. Clients never
-     * take them from Convex.
+     * The Controller's keys, pinned from what the Controller itself sent:
+     * the signed start of a local pairing (ADR-0039) or a CPace exchange.
+     * Convex's registered key is only the check a signed start must pass,
+     * never the source of a pin.
      */
     controllerSigningKey: Uint8Array
     controllerEncryptionKey: Uint8Array

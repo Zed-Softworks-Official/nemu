@@ -11,7 +11,8 @@
             "icon": "./assets/expo.icon",
             "bundleIdentifier": "dev.zedsoftworks.nemu",
             "infoPlist": {
-                "NSLocalNetworkUsageDescription": "Nemu connects directly to your Home's Controller on this network."
+                "NSLocalNetworkUsageDescription": "Nemu finds and connects directly to your Home's Controller on this network.",
+                "NSBonjourServices": ["_nemu._tcp"]
             }
         },
         "android": {

@@ -7,7 +7,7 @@
 //! 2. B -> A: `Yb`, `ADb` (the Controller's keys) and B's confirmation tag `Tb`
 //! 3. A -> B: A's confirmation tag `Ta`
 //!
-//! The PRS is the Pairing code. The channel identifier binds the run to the
+//! The PRS is the Recovery Key. The channel identifier binds the run to the
 //! Controller ID and the protocol version; `sid` is a fresh nonce both sides
 //! know before the run. Key confirmation follows the draft's section 10.4.
 
@@ -39,7 +39,7 @@ pub enum CpaceError {
     InvalidPoint,
     #[error("invalid_associated_data")]
     InvalidAssociatedData,
-    /// The peer's confirmation tag is wrong: a wrong Pairing code, a changed
+    /// The peer's confirmation tag is wrong: a wrong Recovery Key, a changed
     /// transcript, or a different channel.
     #[error("confirmation_failed")]
     ConfirmationFailed,
@@ -130,7 +130,7 @@ pub fn confirmation_tag(sid: &[u8], isk: &[u8; 64], y: &[u8], ad: &[u8]) -> [u8;
 /// Inputs both sides know before pairing starts.
 #[derive(Debug, Clone, Copy)]
 pub struct PairingContext<'a> {
-    /// The Pairing code, as the digits the Owner sees.
+    /// The shared secret: the Recovery Key as the Owner types it.
     pub code: &'a str,
     pub controller_id: &'a str,
     /// A fresh per-attempt nonce, chosen by the Controller.
@@ -206,7 +206,7 @@ pub struct InitiatorOutcome {
     /// The Access Client's confirmation tag, sent to the Controller.
     pub tag_a: [u8; 64],
     pub isk: [u8; 64],
-    /// The Controller keys to pin, authenticated by the Pairing code.
+    /// The Controller keys to pin, authenticated by the shared secret.
     pub controller_keys: PartyKeys,
 }
 

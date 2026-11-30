@@ -17,6 +17,7 @@ export const listMine = authedQuery({
             controllerId: v.string(),
             invitationId: v.string(),
             homeName: v.string(),
+            lanHostname: v.optional(v.string()),
         })
     ),
     handler: async (ctx) => {

@@ -1,5 +1,6 @@
-// Seam 3 (NEM-63 spec): `pairWithController` with Access Client keys, against
-// a LAN Controller that runs CPace over plain HTTP.
+// Seam 3 (NEM-63 spec): `pairWithRecoveryKey` with Access Client keys,
+// against a LAN Controller that runs CPace over plain HTTP. The Recovery Key
+// is the only pairing secret left (ADR-0039).
 
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
@@ -11,9 +12,10 @@ import {
 } from '@nemu/protocol/relay-crypto'
 import { createMemoryAccessClientKeyStore } from './access-client-keys.ts'
 import { FakeLanController } from './fake-lan-controller.ts'
-import { pairWithController } from './pairing.ts'
+import { pairWithRecoveryKey } from './pairing.ts'
 
-const CODE = '135790'
+const RECOVERY_KEY = 'test-recovery-key'
+const TOKEN = 'user_owner'
 
 let controller: FakeLanController | undefined
 
@@ -25,24 +27,26 @@ afterEach(() => {
 async function home(
     options: ConstructorParameters<typeof FakeLanController>[0] = {}
 ) {
-    controller = await new FakeLanController({ code: CODE, ...options }).start()
+    controller = await new FakeLanController({
+        recoveryKey: RECOVERY_KEY,
+        ...options,
+    }).start()
     return controller
 }
 
 const identity = {
     clientLabel: 'Kitchen phone',
-    userId: 'user_1',
-    email: 'owner@example.com',
+    sessionToken: TOKEN,
+    recoveryKey: RECOVERY_KEY,
 }
 
-describe('pairWithController with Access Client keys', () => {
+describe('pairWithRecoveryKey with Access Client keys', () => {
     it('pairs with CPace and keeps the keys, the grant and the pinned Controller keys', async () => {
         const lan = await home()
         const keyStore = createMemoryAccessClientKeyStore()
 
-        const result = await pairWithController(lan.baseUrl, {
+        const result = await pairWithRecoveryKey(lan.baseUrl, {
             ...identity,
-            code: CODE,
             keyStore,
         })
 
@@ -64,8 +68,8 @@ describe('pairWithController with Access Client keys', () => {
         assert.deepEqual(grant.signingKey, record.keys.signingKey)
         assert.deepEqual(grant.encryptionKey, record.keys.encryptionKey)
 
-        // The code never goes over the wire, and nothing asks for a bearer token.
-        assert.equal(JSON.stringify(lan.requests).includes(CODE), false)
+        // The key never goes over the wire, and nothing asks for a bearer token.
+        assert.equal(JSON.stringify(lan.requests).includes(RECOVERY_KEY), false)
         assert.deepEqual(
             lan.requests.map(
                 (r) =>
@@ -78,19 +82,28 @@ describe('pairWithController with Access Client keys', () => {
                 'POST /api/pairing/runs/:id/confirm',
             ]
         )
+        // A CPace run names its secret: a bare start is a signed run.
+        assert.deepEqual(lan.requests[1]?.body, { secret: 'recoveryKey' })
+        // The Account comes from the session token alone.
+        assert.deepEqual(Object.keys(lan.requests[2]?.body ?? {}).sort(), [
+            'adA',
+            'clientLabel',
+            'sessionToken',
+            'ya',
+        ])
+        assert.equal(lan.requests[2]?.body?.sessionToken, TOKEN)
     })
 
-    it('refuses a Controller that does not know the code, and keeps nothing', async () => {
-        const lan = await home({ code: '000000' })
+    it('refuses a Controller that does not know the key, and keeps nothing', async () => {
+        const lan = await home({ recoveryKey: 'another-recovery-key' })
         const keyStore = createMemoryAccessClientKeyStore()
 
         await assert.rejects(
-            pairWithController(lan.baseUrl, {
+            pairWithRecoveryKey(lan.baseUrl, {
                 ...identity,
-                code: CODE,
                 keyStore,
             }),
-            { code: 'invalid_code' }
+            { code: 'invalid_recovery_key' }
         )
         assert.equal(await keyStore.load(lan.controllerId), null)
         // It never sends its confirmation tag to a Controller it could not verify.
@@ -114,9 +127,8 @@ describe('pairWithController with Access Client keys', () => {
         const keyStore = createMemoryAccessClientKeyStore()
 
         await assert.rejects(
-            pairWithController(lan.baseUrl, {
+            pairWithRecoveryKey(lan.baseUrl, {
                 ...identity,
-                code: CODE,
                 keyStore,
             }),
             { code: 'invalid_grant' }
@@ -154,12 +166,11 @@ describe('pairWithController with Access Client keys', () => {
             const lan = await home({ advertisedKeys: weak })
             const keyStore = createMemoryAccessClientKeyStore()
             await assert.rejects(
-                pairWithController(lan.baseUrl, {
+                pairWithRecoveryKey(lan.baseUrl, {
                     ...identity,
-                    code: CODE,
                     keyStore,
                 }),
-                { code: 'invalid_code' }
+                { code: 'invalid_recovery_key' }
             )
             assert.equal(await keyStore.load(lan.controllerId), null)
             assert.ok(
@@ -172,9 +183,8 @@ describe('pairWithController with Access Client keys', () => {
     it('refuses a Controller of another Home before pairing', async () => {
         const lan = await home()
         await assert.rejects(
-            pairWithController(lan.baseUrl, {
+            pairWithRecoveryKey(lan.baseUrl, {
                 ...identity,
-                code: CODE,
                 keyStore: createMemoryAccessClientKeyStore(),
                 expectedControllerId: 'nemu_another_home',
             }),
@@ -184,21 +194,5 @@ describe('pairWithController with Access Client keys', () => {
             lan.requests.map((r) => r.path),
             ['/api/identify']
         )
-    })
-
-    it('keys a Recovery Key run by the Recovery Key', async () => {
-        const recoveryKey = 'ABCD-EFGH-JKLM-NPQR'
-        const lan = await home({ code: recoveryKey })
-        const keyStore = createMemoryAccessClientKeyStore()
-
-        await pairWithController(lan.baseUrl, {
-            ...identity,
-            code: recoveryKey,
-            secret: 'recoveryKey',
-            keyStore,
-        })
-
-        assert.deepEqual(lan.requests[1]?.body, { secret: 'recoveryKey' })
-        assert.ok(await keyStore.load(lan.controllerId))
     })
 })

@@ -23,6 +23,7 @@ libc = "0.2"
 hyper-util = { version = "0.1", features = ["http1", "server-auto", "tokio"] }
 rand = "0.10.2"
 rcgen = "0.14"
+ring = "0.17.14"
 reqwest = { version = "0.13.4", default-features = false, features = ["json", "rustls"] }
 rumqttc = "0.25.1"
 rustls = "0.23"
