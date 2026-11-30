@@ -7,7 +7,6 @@ import {
     useQuery,
 } from '@nemu/cloud'
 import { pairLocally, type RelayApi } from '@nemu/controller'
-import * as Device from 'expo-device'
 import { useEffect, useMemo, useRef } from 'react'
 
 import {
@@ -16,6 +15,8 @@ import {
     type MobileHome,
 } from '~/components/home-session'
 import { env } from '~/env'
+import { clientLabel } from '~/lib/client-label'
+import { browseMdns } from '~/lib/mdns-browser'
 import {
     createSecureAccessClientKeyStore,
     createSecureActiveHomeStore,
@@ -33,10 +34,6 @@ const relayApi: RelayApi = {
     responses: api.relay.responses,
     acknowledge: api.relay.acknowledge,
     membership: api.relay.membership,
-}
-
-function clientLabel(): string {
-    return Device.deviceName ?? Device.modelName ?? 'Nemu mobile'
 }
 
 export function NemuProvider(props: { children: React.ReactNode }) {
@@ -95,6 +92,7 @@ function AccountHomes(props: { accountId: string; children: React.ReactNode }) {
         () => ({
             accessClientKeyStore: createSecureAccessClientKeyStore(accountId),
             activeHomeStore: createSecureActiveHomeStore(accountId),
+            browseLan: browseMdns,
             // Local pairing (ADR-0039): the Controller proves itself against
             // its Convex registration, this phone proves its Account with its
             // Clerk session token. The Controller decides whether this pairs
