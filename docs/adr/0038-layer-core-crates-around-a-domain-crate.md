@@ -1,6 +1,6 @@
 # Layer Core crates around a domain crate
 
-Status: accepted, not yet implemented.
+Status: accepted and implemented on the NEM-136 integration branch.
 
 Core moves from one crate to a Cargo workspace rooted at `platform/` (it also contains the Updater; the Matter adapter stays outside it until ADR-0036 replaces it). The split follows dependency direction, not folders. A domain crate, `home`, owns the Home's operations, the caller identity, and the domain errors. The transports (`api` for HTTP and WebSocket, `relay`, `mqtt`) depend on `home` and never on each other. `protocol` holds the wire types WebSocket and Relay share. `db` owns the schema and migrations. `core` is the binary: it reads configuration, owns LAN TLS and the Updater socket client, and wires everything together. This makes the compiler enforce the boundaries that ADR-0002 and ADR-0023 describe. It also means editing a transport doesn't rebuild the domain.
 
@@ -13,3 +13,11 @@ Core moves from one crate to a Cargo workspace rooted at `platform/` (it also co
 ## Consequences
 
 Library crates keep their internals crate-private, and each one exports on purpose what transports need. They report through `tracing` alone and know nothing about Error reporting (ADR-0037), which only the binary installs. `mqtt` implements a Command-publisher trait that `home` owns, which breaks the devices–MQTT cycle. A dependency-direction check keeps the layering from eroding.
+
+## Implementation notes
+
+- History cursors live in `home`'s `Home`, not in `api`: WebSocket and Relay share them, so a cursor opened on one transport continues on the other. Capability watches are Relay-only and live in `relay`'s state.
+- `protocol` holds only items both transports read the same way: `required_nullable` and `DecisionBody`. Response bodies stay domain types in `home`, with their `Serialize` derives, so both transports send the same bytes.
+- `home::Error` carries an `ErrorKind`, not an HTTP status. `api` maps the kind to a status; `relay` sends the code, message and details as before.
+- `db` re-exports through `home` (`nemu_home::db`), so transports still name schema items there: Relay's outcome store queries its own tables, and `mqtt` reads the Device model.
+- The Updater keeps its package name `updater`, because the name is its binary name. The Docker build context stays the repo root.

@@ -1,6 +1,6 @@
 /**
  * MQTT payloads a Protocol adapter publishes under its base topic, in the
- * zigbee2mqtt-shaped dialect Core reads (`platform/core/src/mqtt/z2m.rs`).
+ * zigbee2mqtt-shaped dialect Core reads (`platform/mqtt/src/z2m.rs`).
  * The Matter adapter validates what it publishes against these before sending.
  *
  * These describe the existing contract. Changing one changes what Core reads,
@@ -142,7 +142,7 @@ export type BridgeCapabilityIdentity = z.input<
 
 /**
  * Retained `{id}/capabilities`: the Capability manifest Core registers
- * (`platform/core/src/capabilities/adapter.rs`). An empty
+ * (`platform/home/src/capabilities/adapter.rs`). An empty
  * `supportedObservationEnvelopeVersions` keeps the Device's readings out of
  * History.
  */

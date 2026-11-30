@@ -2,14 +2,15 @@
     "name": "@nemu/core",
     "private": true,
     "scripts": {
-        "build:rust": "cargo build",
-        "fmt:rust": "cargo fmt",
-        "clippy": "cargo clippy --all-targets --locked -- -D clippy::correctness -D clippy::suspicious -W clippy::undocumented_unsafe_blocks",
+        "build:rust": "cargo build --workspace --exclude updater",
+        "fmt:rust": "cargo fmt -p nemu -p nemu-api -p nemu-db -p nemu-home -p nemu-mqtt -p nemu-protocol -p nemu-relay",
+        "clippy": "cargo clippy --workspace --exclude updater --all-targets --locked -- -D clippy::correctness -D clippy::suspicious -W clippy::undocumented_unsafe_blocks && pnpm run check:layers",
+        "check:layers": "bash scripts/check-crate-layers.test.sh && bash scripts/check-crate-layers.sh",
         "dev": "bash scripts/dev.sh",
-        "db:migrate": "diesel migration run",
-        "db:revert": "diesel migration revert",
-        "db:new": "diesel migration generate",
-        "db:reset": "diesel migration reset",
-        "db:setup": "diesel setup"
+        "db:migrate": "bash scripts/diesel.sh migration run",
+        "db:revert": "bash scripts/diesel.sh migration revert",
+        "db:new": "bash scripts/diesel.sh migration generate",
+        "db:reset": "bash scripts/diesel.sh migration reset",
+        "db:setup": "bash scripts/diesel.sh setup"
     }
 }
