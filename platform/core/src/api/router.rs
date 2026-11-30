@@ -6,8 +6,8 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::api::middleware::require_local_session;
 use crate::api::{
-    audit, devices, health, history_budget, history_health, identify, landing, local_access,
-    matter, members, pairing, rooms, session, updates, ws, zigbee,
+    approvals, audit, devices, health, history_budget, history_health, identify, landing,
+    local_access, matter, members, pairing, rooms, session, updates, ws, zigbee,
 };
 use crate::state::AppState;
 
@@ -61,6 +61,10 @@ pub fn router(state: AppState) -> Router {
             post(local_access::confirm),
         )
         .route("/api/pairing/runs/{run_id}/pair", post(local_access::pair))
+        .route(
+            "/api/pairing/approvals/{approval_id}",
+            get(approvals::approval_status),
+        )
         .route(
             "/api/local-sessions/challenge",
             post(local_access::challenge),
@@ -119,6 +123,11 @@ pub fn router(state: AppState) -> Router {
         .route("/api/members/leave", post(members::leave_home_handler))
         .route("/api/members/{id}", delete(members::delete_member_handler))
         .route("/api/audit", get(audit::list_audit))
+        .route("/api/access-client-approvals", get(approvals::list_handler))
+        .route(
+            "/api/access-client-approvals/{approval_id}",
+            post(approvals::decide_handler),
+        )
         .route(
             "/api/history/budget",
             get(history_budget::show).put(history_budget::update),

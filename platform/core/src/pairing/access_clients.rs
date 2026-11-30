@@ -41,37 +41,69 @@ pub async fn insert_access_client(
         .map_err(|e| AccessClientInsertError::Internal(format!("db pool error: {e}")))?;
     conn.interact(move |conn| {
         conn.transaction(|conn| -> Result<AccessClient, diesel::result::Error> {
-            let row = diesel::insert_into(access_clients::table)
-                .values(NewAccessClient {
-                    id: input.id,
-                    member_id: input.member_id,
-                    label: &input.label,
-                    signing_key: &input.signing_key,
-                    encryption_key: &input.encryption_key,
-                })
-                .get_result::<AccessClient>(conn)?;
-            // Checked after the insert: if a revocation of the same keys was
-            // in flight, the insert waited on the unique index for it to
-            // commit, and this read now sees its tombstone.
-            if keys_tombstoned_on(conn, &input.signing_key, &input.encryption_key)? {
-                return Err(diesel::result::Error::RollbackTransaction);
-            }
+            let row = insert_access_client_on(conn, &input)?;
             if let Some(audit) = &audit {
                 audit::insert_on(conn, audit)?;
             }
             Ok(row)
         })
-        .map_err(|error| match error {
-            diesel::result::Error::DatabaseError(
-                diesel::result::DatabaseErrorKind::UniqueViolation,
-                _,
-            ) => AccessClientInsertError::KeysInUse,
-            diesel::result::Error::RollbackTransaction => AccessClientInsertError::Tombstoned,
-            other => AccessClientInsertError::Internal(other.to_string()),
-        })
+        .map_err(insert_error)
     })
     .await
     .map_err(|e| AccessClientInsertError::Internal(format!("db interact error: {e}")))?
+}
+
+/// Inserts an Access Client inside the caller's transaction. Tombstoned
+/// keys end it with [`diesel::result::Error::RollbackTransaction`], and keys
+/// already in use with a unique violation; [`insert_error`] names both.
+pub(crate) fn insert_access_client_on(
+    conn: &mut PgConnection,
+    input: &AccessClientInput,
+) -> Result<AccessClient, diesel::result::Error> {
+    let row = diesel::insert_into(access_clients::table)
+        .values(NewAccessClient {
+            id: input.id,
+            member_id: input.member_id,
+            label: &input.label,
+            signing_key: &input.signing_key,
+            encryption_key: &input.encryption_key,
+        })
+        .get_result::<AccessClient>(conn)?;
+    // Checked after the insert: if a revocation of the same keys was
+    // in flight, the insert waited on the unique index for it to
+    // commit, and this read now sees its tombstone.
+    if keys_tombstoned_on(conn, &input.signing_key, &input.encryption_key)? {
+        return Err(diesel::result::Error::RollbackTransaction);
+    }
+    Ok(row)
+}
+
+/// Names the failure of a transaction that ran [`insert_access_client_on`].
+pub(crate) fn insert_error(error: diesel::result::Error) -> AccessClientInsertError {
+    match error {
+        diesel::result::Error::DatabaseError(
+            diesel::result::DatabaseErrorKind::UniqueViolation,
+            _,
+        ) => AccessClientInsertError::KeysInUse,
+        diesel::result::Error::RollbackTransaction => AccessClientInsertError::Tombstoned,
+        other => AccessClientInsertError::Internal(other.to_string()),
+    }
+}
+
+/// Whether an Access Client already holds either of these public keys.
+pub(crate) fn keys_in_use_on(
+    conn: &mut PgConnection,
+    signing_key: &[u8; 32],
+    encryption_key: &[u8; 32],
+) -> Result<bool, diesel::result::Error> {
+    diesel::select(diesel::dsl::exists(
+        access_clients::table.filter(
+            access_clients::signing_key
+                .eq(signing_key.as_slice())
+                .or(access_clients::encryption_key.eq(encryption_key.as_slice())),
+        ),
+    ))
+    .get_result(conn)
 }
 
 /// The Access Client and the Membership it belongs to.

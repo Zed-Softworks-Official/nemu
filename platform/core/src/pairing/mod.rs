@@ -1,4 +1,5 @@
 pub mod access_clients;
+pub mod approvals;
 pub mod exchange;
 pub mod invitations;
 pub mod local_sessions;

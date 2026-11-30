@@ -8,7 +8,8 @@
 //!    anything secret.
 //! 2. [`pair`]: open the sealed request against that run, refuse tombstoned
 //!    keys, verify the Clerk session token, resolve the Account's authority,
-//!    then bind the keys and issue the Access grant.
+//!    then bind the keys and issue the Access grant, or, for an existing
+//!    Member, create an Access Client approval request (`approvals`).
 //!
 //! Runs share [`super::exchange::PairingRuns`] with CPace, so they have the
 //! same TTL and cap. Each run takes one request, which consumes it: a
@@ -20,6 +21,7 @@ use uuid::Uuid;
 use crate::account_proof::{AccountIdentity, AccountProofRefusal};
 use crate::api::error::{ApiError, ApiResult};
 use crate::api::members::{PairingAuthority, resolve_pairing_authority};
+use crate::pairing::approvals::{self, CreatedApproval, NewApproval};
 use crate::pairing::exchange::{
     PairedAccessClient, bind_access_client, run_not_found, tombstoned_keys,
 };
@@ -34,6 +36,9 @@ use crate::state::AppState;
 pub enum PairOutcome {
     /// An accepted Invitation: the Access Client is bound and has its grant.
     Paired(PairedAccessClient),
+    /// An existing Member's new Access Client: it waits on the approval
+    /// request on the LAN (`GET /api/pairing/approvals/{approvalId}`).
+    AwaitingApproval(CreatedApproval),
 }
 
 fn controller_start<'a>(
@@ -159,5 +164,17 @@ pub async fn pair(
         )
         .await
         .map(PairOutcome::Paired),
+        PairingAuthority::ApprovalRequired(member) => approvals::request(
+            state,
+            NewApproval {
+                member: &member,
+                label,
+                signing_key: request.signing_key,
+                encryption_key: request.encryption_key,
+            },
+        )
+        .await
+        .map(PairOutcome::AwaitingApproval)
+        .map_err(ApiError::from),
     }
 }
