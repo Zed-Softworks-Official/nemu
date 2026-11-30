@@ -46,7 +46,7 @@ curl -fsSL https://get.nemu.sh | sudo sh -s -- \
 
 | Variable / flag                                            | Purpose                                                            |
 | ---------------------------------------------------------- | ------------------------------------------------------------------ |
-| `NEMU_CLERK_ISSUER` / `--clerk-issuer`                     | **Required.** Clerk issuer (Frontend API URL), the same value as Convex's `CLERK_JWT_ISSUER_DOMAIN`. Core verifies Accounts against it during pairing. Prompted for on a terminal when unset; kept in `.env` on re-runs |
+| `NEMU_CLERK_ISSUER` / `--clerk-issuer`                     | Override the Clerk issuer (Frontend API URL, default: Nemu prod `https://clerk.nemu.sh`), the same value as Convex's `CLERK_JWT_ISSUER_DOMAIN`. Core verifies Accounts against it during pairing. Kept in `.env` on re-runs |
 | `NEMU_CONVEX_SITE_URL` / `--convex-url`                    | Override Convex HTTP site URL (default: Nemu prod); relay derives `.convex.cloud` |
 | `CONVEX_URL`                                               | Alias for the Convex deployment URL (`.cloud` → `.site`)           |
 | `NEMU_CONTROLLER_NAME` / `--controller-name`               | Display name (default `Home`)                                      |
