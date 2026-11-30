@@ -582,6 +582,8 @@ describe('RelayTransport writes while disconnected', () => {
             inviteMember: (relay) => relay.inviteMember('a@example.com'),
             removeMember: (relay) => relay.removeMember('m'),
             revokeAccessClient: (relay) => relay.revokeAccessClient('ac'),
+            decideAccessClientApproval: (relay) =>
+                relay.decideAccessClientApproval('apr_1', 'approve'),
             revokeCurrentAccessClient: (relay) =>
                 relay.revokeCurrentAccessClient(),
             leaveHome: (relay) => relay.leaveHome(),
@@ -1317,5 +1319,81 @@ describe('RelayTransport commissioning progress', () => {
             await until(() => steps(events).length === 1)
             assert.deepEqual(steps(events), [discovering])
         })
+    })
+})
+
+describe('RelayTransport Access Client approvals', () => {
+    const approval = {
+        approvalId: 'apr_1',
+        membershipId: 'mem_1',
+        email: 'sam@example.com',
+        label: 'Sam’s phone',
+        createdAt: '2026-11-29T10:00:00Z',
+        expiresAt: '2026-11-29T10:05:00Z',
+        state: 'pending' as const,
+    }
+
+    it('lists pending requests and decides one, sealed like any request', async () => {
+        await withRelay(
+            {
+                answer: (message) => {
+                    if (message.type === 'watchCapabilityChanges') {
+                        return { type: 'capabilityWatchAck' }
+                    }
+                    if (message.type === 'listAccessClientApprovals') {
+                        return {
+                            type: 'accessClientApprovals',
+                            approvals: [approval],
+                        }
+                    }
+                    return {
+                        type: 'accessClientApproval',
+                        approval: { ...approval, state: 'denied' },
+                    }
+                },
+            },
+            async ({ mailbox, relay }) => {
+                assert.deepEqual(await relay.listAccessClientApprovals(), [
+                    approval,
+                ])
+                assert.equal(
+                    (await relay.decideAccessClientApproval('apr_1', 'deny'))
+                        .state,
+                    'denied'
+                )
+                assert.deepEqual(actions(mailbox), [
+                    { type: 'listAccessClientApprovals' },
+                    {
+                        type: 'decideAccessClientApproval',
+                        approvalId: 'apr_1',
+                        decision: 'deny',
+                    },
+                ])
+            }
+        )
+    })
+
+    it('surfaces the Controller’s refusal code', async () => {
+        await withRelay(
+            {
+                answer: answering({
+                    type: 'commandResult',
+                    ok: false,
+                    error: {
+                        code: 'approval_not_found',
+                        message: 'No such approval request',
+                    },
+                }),
+            },
+            async ({ relay }) => {
+                await assert.rejects(
+                    relay.decideAccessClientApproval('apr_1', 'approve'),
+                    { code: 'approval_not_found' }
+                )
+                await assert.rejects(relay.listAccessClientApprovals(), {
+                    code: 'approval_not_found',
+                })
+            }
+        )
     })
 })

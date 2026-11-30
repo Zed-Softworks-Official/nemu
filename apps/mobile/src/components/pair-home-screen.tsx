@@ -1,32 +1,30 @@
 import type { AccessClientPairingState } from '@nemu/controller'
 import { styled } from 'nativewind'
-import { useState } from 'react'
-import { ActivityIndicator, TextInput, View } from 'react-native'
+import { ActivityIndicator, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 
 import {
+    type JoinKind,
     useAccessClientPairing,
     useHomeSession,
 } from '~/components/home-session'
 import { Button } from '~/components/ui/button'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
+import { clientLabel } from '~/lib/client-label'
 
 const StyledSafeAreaView = styled(SafeAreaView)
 
-const CODE_LENGTH = 6
-
 /** Guides an installation that is not paired through Access Client pairing. */
 export function PairHomeScreen() {
-    const { switchHome, completePairing, pairingNotice } = useHomeSession()
+    const { switchHome, completePairing, pairingNotice, joining } =
+        useHomeSession()
     const { home, state, pairing } = useAccessClientPairing()
-    const [code, setCode] = useState('')
 
     if (!home || !pairing) return null
     const homeName = home.name
 
     const start = () => {
-        setCode('')
         void pairing.start()
     }
 
@@ -42,7 +40,7 @@ export function PairHomeScreen() {
                             accessibilityRole="header"
                             className="font-semibold text-3xl text-foreground"
                         >
-                            {title(state, homeName)}
+                            {title(state, homeName, joining)}
                         </Text>
                     </View>
                     {pairingNotice && state.phase === 'idle' ? (
@@ -51,13 +49,8 @@ export function PairHomeScreen() {
                         </Text>
                     ) : null}
                     <PairingBody
-                        code={code}
                         homeName={homeName}
-                        onCodeChange={(next) =>
-                            setCode(
-                                next.replace(/\D/g, '').slice(0, CODE_LENGTH)
-                            )
-                        }
+                        joining={joining}
                         state={state}
                     />
                 </View>
@@ -67,22 +60,10 @@ export function PairHomeScreen() {
                         <Button
                             onPress={start}
                             size="lg"
-                            title="Pair this phone"
+                            title={startTitle(joining, homeName)}
                         />
                     ) : null}
-                    {state.phase === 'awaitingCode' ? (
-                        <>
-                            <Button
-                                disabled={code.length !== CODE_LENGTH}
-                                onPress={() => void pairing.submitCode(code)}
-                                size="lg"
-                                title="Pair"
-                            />
-                        </>
-                    ) : null}
-                    {state.phase === 'discovering' ||
-                    state.phase === 'awaitingCode' ||
-                    state.phase === 'pairing' ? (
+                    {inFlight(state) ? (
                         <Button
                             onPress={() => pairing.cancel()}
                             size="lg"
@@ -108,9 +89,7 @@ export function PairHomeScreen() {
                             }
                         />
                     ) : null}
-                    {state.phase !== 'paired' &&
-                    state.phase !== 'pairing' &&
-                    state.phase !== 'discovering' ? (
+                    {state.phase !== 'paired' && !inFlight(state) ? (
                         <Button
                             onPress={switchHome}
                             size="lg"
@@ -124,18 +103,39 @@ export function PairHomeScreen() {
     )
 }
 
-function title(state: AccessClientPairingState, homeName: string): string {
+function inFlight(state: AccessClientPairingState): boolean {
+    return (
+        state.phase === 'discovering' ||
+        state.phase === 'verifyingController' ||
+        state.phase === 'pairing' ||
+        state.phase === 'awaitingApproval'
+    )
+}
+
+function startTitle(joining: JoinKind | null, homeName: string): string {
+    if (joining === 'claim') return `Set up ${homeName}`
+    if (joining === 'invitation') return `Join ${homeName}`
+    return 'Pair this phone'
+}
+
+function title(
+    state: AccessClientPairingState,
+    homeName: string,
+    joining: JoinKind | null
+): string {
     switch (state.phase) {
         case 'idle':
-            return 'Pair this phone'
+            return startTitle(joining, homeName)
         case 'discovering':
             return `Looking for ${homeName}`
-        case 'awaitingCode':
-            return 'Enter pairing code'
+        case 'verifyingController':
+            return `Checking ${homeName}`
+        case 'awaitingApproval':
+            return 'Waiting for approval'
         case 'pairing':
             return 'Pairing…'
         case 'paired':
-            return 'Paired'
+            return joining === 'claim' ? `${homeName} is your Home` : 'Paired'
         case 'cancelled':
             return 'Pairing cancelled'
         case 'failed':
@@ -146,54 +146,66 @@ function title(state: AccessClientPairingState, homeName: string): string {
 function PairingBody({
     state,
     homeName,
-    code,
-    onCodeChange,
+    joining,
 }: {
     state: AccessClientPairingState
     homeName: string
-    code: string
-    onCodeChange: (code: string) => void
+    joining: JoinKind | null
 }) {
     switch (state.phase) {
         case 'idle':
+            if (joining === 'claim') {
+                return (
+                    <Message>
+                        You become the first Owner of {homeName}. Stay on this
+                        Wi-Fi network while this phone sets it up. Only one
+                        account can claim a new Controller.
+                    </Message>
+                )
+            }
+            if (joining === 'invitation') {
+                return (
+                    <Message>
+                        You’re invited to {homeName}. Join it here, on the
+                        Home’s Wi-Fi network. Your invitation is all it needs.
+                    </Message>
+                )
+            }
             return (
                 <Message>
                     This phone needs its own access to {homeName}. Pair it at
-                    home: on the Home network, enter the 6-digit code from the
-                    Controller. Accepting an invitation works the same way.
+                    home, on the Home network. Someone in {homeName} approves it
+                    with one tap.
                 </Message>
             )
         case 'discovering':
             return <Busy label={`Looking for ${homeName} on this network…`} />
         case 'pairing':
             return <Busy label={`Pairing with ${homeName}…`} />
-        case 'awaitingCode':
+        case 'verifyingController':
+            return (
+                <Busy
+                    label={`Checking that ${state.controllerName} is ${homeName}…`}
+                />
+            )
+        case 'awaitingApproval':
             return (
                 <View className="gap-3">
-                    <Message>
-                        Found {state.controllerName} on this network. Enter the
-                        6-digit pairing code shown by the Controller.
-                    </Message>
-                    <TextInput
-                        accessibilityLabel="Pairing code"
-                        autoComplete="one-time-code"
-                        autoFocus
-                        className="h-14 rounded-sm border border-border px-4 text-center font-sans-semibold text-2xl text-foreground tracking-[0.4em]"
-                        inputMode="numeric"
-                        keyboardType="number-pad"
-                        maxLength={CODE_LENGTH}
-                        onChangeText={onCodeChange}
-                        placeholder="000000"
-                        placeholderTextColor={colors.mutedForeground}
-                        textContentType="oneTimeCode"
-                        value={code}
+                    <Busy
+                        label={`Open Nemu on another phone or browser you use with ${homeName}, or ask an Owner, and approve “${clientLabel()}”.`}
                     />
+                    <Message>
+                        This phone carries on by itself once it is approved. The
+                        request expires at {formatTime(state.expiresAt)}.
+                    </Message>
                 </View>
             )
         case 'paired':
             return (
                 <Message>
-                    This phone can now control {homeName}, at home and away.
+                    {joining === 'claim'
+                        ? `You are the Owner of ${homeName}. This phone can now control it, at home and away.`
+                        : `This phone can now control ${homeName}, at home and away.`}
                 </Message>
             )
         case 'cancelled':
@@ -206,6 +218,12 @@ function PairingBody({
         case 'failed':
             return <Message role="alert">{state.message}</Message>
     }
+}
+
+function formatTime(iso: string): string {
+    const date = new Date(iso)
+    if (Number.isNaN(date.getTime())) return 'in 5 minutes'
+    return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 }
 
 function Message({

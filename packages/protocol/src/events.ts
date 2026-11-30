@@ -13,6 +13,7 @@ import {
     historyQueryFields,
     importHistoryBackupMessageSchema,
 } from './history.ts'
+import { accessClientApprovalEventSchema } from './local-pairing.ts'
 
 export const deviceEventSchema = z.discriminatedUnion('type', [
     z.object({
@@ -68,6 +69,7 @@ export const deviceEventSchema = z.discriminatedUnion('type', [
     capabilitySnapshotEventSchema,
     capabilityChangeEventSchema,
     commissioningStepEventSchema,
+    accessClientApprovalEventSchema,
 ])
 export type DeviceEvent = z.infer<typeof deviceEventSchema>
 

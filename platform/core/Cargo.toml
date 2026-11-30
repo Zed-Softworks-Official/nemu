@@ -1,48 +1,41 @@
 [package]
 name = "nemu"
 version = "0.2.2"
-edition = "2024"
+edition.workspace = true
 
 [dependencies]
-anyhow = "1"
-axum = { version = "0.8.9", features = ["ws"] }
-base64 = "0.23.0"
-chrono = { version = "0.4.45", features = ["serde"] }
-chrono-tz = "0.10.4"
-convex = { version = "0.10.4", default-features = false, features = ["rustls-tls-webpki-roots"] }
-dashmap = "6.1.0"
-deadpool-diesel = { version = "0.6.1", features = ["postgres"] }
-diesel = { version = "2.3.10", features = ["postgres", "uuid", "chrono", "serde_json"] }
-diesel_migrations = "2.3.0"
-dotenvy = "0.15.7"
-ed25519-dalek = { version = "3.0.0", features = ["rand_core"] }
-futures-util = "0.3.31"
-hex = "0.4.3"
-hyper = { version = "1", features = ["http1", "server"] }
-libc = "0.2"
-hyper-util = { version = "0.1", features = ["http1", "server-auto", "tokio"] }
-rand = "0.10.2"
-rcgen = "0.14"
-reqwest = { version = "0.13.4", default-features = false, features = ["json", "rustls"] }
-rumqttc = "0.25.1"
-rustls = "0.23"
-rustls-pemfile = "2"
-serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1.0.150"
-sha2 = "0.11.0"
-chacha20poly1305 = "0.10.1"
-thiserror = "2.0.12"
-tokio = { version = "1.52.3", features = ["full"] }
-tokio-rustls = "0.26"
-tower = { version = "0.5", features = ["util"] }
-tower-http = { version = "0.7.0", features = ["cors"] }
-tracing = "0.1.41"
-tracing-subscriber = { version = "0.3.19", features = ["env-filter"] }
-uuid = { version = "1.23.4", features = ["v4", "serde"] }
-curve25519-dalek = "5.0.0"
-hkdf = "0.13.0"
-hmac = "0.13.0"
-subtle = "2.6.1"
+nemu-api.workspace = true
+nemu-db.workspace = true
+nemu-home.workspace = true
+nemu-mqtt.workspace = true
+nemu-protocol.workspace = true
+nemu-relay.workspace = true
+
+axum.workspace = true
+chrono.workspace = true
+deadpool-diesel.workspace = true
+diesel.workspace = true
+dotenvy.workspace = true
+hex.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+rcgen.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+rustls-pemfile.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tower.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
-tokio-test = "0.4.4"
+nemu-db = { workspace = true, features = ["test-support"] }
+nemu-home = { workspace = true, features = ["test-support"] }
+ed25519-dalek.workspace = true
+rand.workspace = true
+ring.workspace = true

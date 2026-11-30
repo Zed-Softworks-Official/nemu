@@ -1,61 +1,12 @@
 {
     "version": 2,
     "skills": {
-        "Make Bot UI": {
-            "source": "cursor/plugins",
-            "ref": "main",
+        "babysit-pr": {
+            "source": "t3dotgg/tstack",
+            "commit": "11e37a74d0a6868c121cd0910ab2b3bd9873b92a",
             "sourceType": "github",
-            "skillPath": "pstack/skills/make-bot-ui/SKILL.md",
-            "computedHash": "8f32748333369065a97d536e463ffbf40c6c908c32ad3ac342f8337fdef45914",
-            "commit": "7a583913eb1b8d1a0ee76753d1a2cf072e7b54f9"
-        },
-        "Poteto Mode": {
-            "source": "cursor/plugins",
-            "ref": "main",
-            "sourceType": "github",
-            "skillPath": "pstack/skills/poteto-mode/SKILL.md",
-            "computedHash": "5f651d832aef4d9b4ff23d273d71603f17c357ad3e26d240013bffa16b18ec20",
-            "commit": "7a583913eb1b8d1a0ee76753d1a2cf072e7b54f9"
-        },
-        "architect": {
-            "source": "cursor/plugins",
-            "ref": "main",
-            "sourceType": "github",
-            "skillPath": "pstack/skills/architect/SKILL.md",
-            "computedHash": "b2c440fa359b72e30115258c62df7c96713dcac1fee0abb9e18033901d8a9982",
-            "commit": "7a583913eb1b8d1a0ee76753d1a2cf072e7b54f9"
-        },
-        "arena": {
-            "source": "cursor/plugins",
-            "ref": "main",
-            "sourceType": "github",
-            "skillPath": "pstack/skills/arena/SKILL.md",
-            "computedHash": "926f3a4028a5cdd36e036c5c8146a28f1d685de13a8c6cf9d919e8ed0c7e4060",
-            "commit": "7a583913eb1b8d1a0ee76753d1a2cf072e7b54f9"
-        },
-        "automate-me": {
-            "source": "cursor/plugins",
-            "ref": "main",
-            "sourceType": "github",
-            "skillPath": "pstack/skills/automate-me/SKILL.md",
-            "computedHash": "fd3fab5ee83f30e8d3843a56debe9cb875e5c2d1af458834799f5b3434ffd374",
-            "commit": "7a583913eb1b8d1a0ee76753d1a2cf072e7b54f9"
-        },
-        "blast-radius": {
-            "source": "cursor/plugins",
-            "ref": "main",
-            "sourceType": "github",
-            "skillPath": "pstack/skills/blast-radius/SKILL.md",
-            "computedHash": "f9ec7353939c4449f2edb1cd195049f477b9ba6c0a869de75c7b440e27295f01",
-            "commit": "7a583913eb1b8d1a0ee76753d1a2cf072e7b54f9"
-        },
-        "bro": {
-            "source": "cursor/plugins",
-            "ref": "main",
-            "sourceType": "github",
-            "skillPath": "pstack/skills/bro/SKILL.md",
-            "computedHash": "f20a76d629ff552e85205507bcab051cc33667943f2c5bb5879b0475f26c7429",
-            "commit": "7a583913eb1b8d1a0ee76753d1a2cf072e7b54f9"
+            "skillPath": "skills/babysit-pr/SKILL.md",
+            "computedHash": "b6f349b95dbf4cce64cf61608b4ed9a98ce3725afe29676e6614efc8dccb5c29"
         },
         "code-review": {
             "source": "mattpocock/skills",
@@ -70,6 +21,13 @@
             "skillPath": "skills/engineering/codebase-design/SKILL.md",
             "computedHash": "d40f025dc1b0f2020663260f38f2bcb8d6ed3523afb11e5fda624b01238677e8",
             "commit": "abeeaf95660ba9e8b7c753eb38f441ca707a8823"
+        },
+        "council": {
+            "source": "t3dotgg/tstack",
+            "commit": "11e37a74d0a6868c121cd0910ab2b3bd9873b92a",
+            "sourceType": "github",
+            "skillPath": "skills/council/SKILL.md",
+            "computedHash": "2b07ab25fa4a1bb07c70b89b8eaf4a5bb43c673faead94aa7f3e608e19577e4e"
         },
         "create-verification-skill": {
             "source": "cursor/plugins",
@@ -93,13 +51,12 @@
             "computedHash": "b78689833404148c769077355e12dbe5ad996a158a1e21e58ddf169e439d9d8c",
             "commit": "abeeaf95660ba9e8b7c753eb38f441ca707a8823"
         },
-        "figure-it-out": {
-            "source": "cursor/plugins",
-            "ref": "main",
+        "file-pr": {
+            "source": "t3dotgg/tstack",
+            "commit": "11e37a74d0a6868c121cd0910ab2b3bd9873b92a",
             "sourceType": "github",
-            "skillPath": "pstack/skills/figure-it-out/SKILL.md",
-            "computedHash": "54d3d1314433e4cc20226e549a00038d1c1f96df162726ddebdac4a4167dbc02",
-            "commit": "7a583913eb1b8d1a0ee76753d1a2cf072e7b54f9"
+            "skillPath": "skills/file-pr/SKILL.md",
+            "computedHash": "9f4f1174623e51b7d4582d53c387459af71032aa0cba70470bd0bb2a85820443"
         },
         "grill-me": {
             "source": "mattpocock/skills",
@@ -158,13 +115,12 @@
             "computedHash": "f0820b18426a7d9a6c823a890988ba0ac70bf0fd596d30d7ef07c88558728c23",
             "commit": "abeeaf95660ba9e8b7c753eb38f441ca707a8823"
         },
-        "interrogate": {
-            "source": "cursor/plugins",
-            "ref": "main",
+        "leaving-pr-comments": {
+            "source": "t3dotgg/tstack",
+            "commit": "11e37a74d0a6868c121cd0910ab2b3bd9873b92a",
             "sourceType": "github",
-            "skillPath": "pstack/skills/interrogate/SKILL.md",
-            "computedHash": "45b67702b12e70485937b5efb0f1217d198ee2bbc8393b70877a3fb496102bdd",
-            "commit": "7a583913eb1b8d1a0ee76753d1a2cf072e7b54f9"
+            "skillPath": "skills/leaving-pr-comments/SKILL.md",
+            "computedHash": "aa96b3df788cf8125aa202ad54bebbd91878a0218eae94c8035536d7bda026a2"
         },
         "maintain-verification-skill": {
             "source": "cursor/plugins",
@@ -174,13 +130,12 @@
             "computedHash": "7e8fa052ad6e9935e53225dcadf7e1c29f2a9c1efc82bb8dd73d4d019fb2cb21",
             "commit": "7a583913eb1b8d1a0ee76753d1a2cf072e7b54f9"
         },
-        "no-comments": {
-            "source": "cursor/plugins",
-            "ref": "main",
+        "modernize": {
+            "source": "t3dotgg/tstack",
+            "commit": "11e37a74d0a6868c121cd0910ab2b3bd9873b92a",
             "sourceType": "github",
-            "skillPath": "pstack/skills/no-comments/SKILL.md",
-            "computedHash": "1de806dd7db5b65c0d06cda8485be3bc368ae7005c5bb269098bef1fa64b686a",
-            "commit": "7a583913eb1b8d1a0ee76753d1a2cf072e7b54f9"
+            "skillPath": "skills/modernize/SKILL.md",
+            "computedHash": "01aceb93a7408157fc0038bc3e84e698e163ff4330a6da9f6358487ce8af3ddd"
         },
         "principle-boundary-discipline": {
             "source": "cursor/plugins",
@@ -350,22 +305,6 @@
             "computedHash": "ea9703ceec880ec704b84afcc218c112850f96ceec6908fd71b436402f317f98",
             "commit": "7a583913eb1b8d1a0ee76753d1a2cf072e7b54f9"
         },
-        "recall": {
-            "source": "cursor/plugins",
-            "ref": "main",
-            "sourceType": "github",
-            "skillPath": "pstack/skills/recall/SKILL.md",
-            "computedHash": "4e7421b389d5cd4c781dcf4e18170dfaa014816001560f2708fc433dbb1493e8",
-            "commit": "7a583913eb1b8d1a0ee76753d1a2cf072e7b54f9"
-        },
-        "reflect": {
-            "source": "cursor/plugins",
-            "ref": "main",
-            "sourceType": "github",
-            "skillPath": "pstack/skills/reflect/SKILL.md",
-            "computedHash": "2ffb9103a66a67d319c12a2f2c1cb92185e89379e337e95b9c3fca705d2cd6ca",
-            "commit": "7a583913eb1b8d1a0ee76753d1a2cf072e7b54f9"
-        },
         "setup-matt-pocock-skills": {
             "source": "mattpocock/skills",
             "sourceType": "github",
@@ -373,45 +312,26 @@
             "computedHash": "9659e7025d4cf1c0a0b40ddff32ed4b8debb87a4b20d7a52ff89c506a638df69",
             "commit": "abeeaf95660ba9e8b7c753eb38f441ca707a8823"
         },
-        "setup-pstack": {
-            "source": "cursor/plugins",
-            "ref": "main",
+        "sol-loop": {
+            "source": "t3dotgg/tstack",
+            "commit": "11e37a74d0a6868c121cd0910ab2b3bd9873b92a",
             "sourceType": "github",
-            "skillPath": "pstack/skills/setup-pstack/SKILL.md",
-            "computedHash": "1780e98d1f917edd1b09986432cdad9dc4538c548337ce8ee97246c994d9e3f1",
-            "commit": "7a583913eb1b8d1a0ee76753d1a2cf072e7b54f9"
+            "skillPath": "skills/sol-loop/SKILL.md",
+            "computedHash": "579718e954d9edc00de37bdc4666475bcebb5c398b4d8f608f8251a1599bc6f6"
         },
-        "show-me-your-work": {
-            "source": "cursor/plugins",
-            "ref": "main",
+        "takeover": {
+            "source": "t3dotgg/tstack",
+            "commit": "11e37a74d0a6868c121cd0910ab2b3bd9873b92a",
             "sourceType": "github",
-            "skillPath": "pstack/skills/show-me-your-work/SKILL.md",
-            "computedHash": "b3b8fc893360ad9551cc87636eeb41777a591a4860af256eae37481517c46c5b",
-            "commit": "7a583913eb1b8d1a0ee76753d1a2cf072e7b54f9"
-        },
-        "swarm": {
-            "source": "cursor/plugins",
-            "ref": "main",
-            "sourceType": "github",
-            "skillPath": "pstack/skills/swarm/SKILL.md",
-            "computedHash": "c48fbcf5eee7d1d10bf848eec8329a91133dae323e778a84eda771fe58659fa7",
-            "commit": "7a583913eb1b8d1a0ee76753d1a2cf072e7b54f9"
+            "skillPath": "skills/takeover/SKILL.md",
+            "computedHash": "3cd3b50b50005459839f9c77614a3e707121f3aad20b7b23c203813b6cf7b4fc"
         },
         "tdd": {
-            "source": "cursor/plugins",
-            "ref": "main",
+            "source": "mattpocock/skills",
+            "commit": "255351f0a1d3a3a1b6fcf87200c1110f5e8c5777",
             "sourceType": "github",
-            "skillPath": "pstack/skills/tdd/SKILL.md",
-            "computedHash": "c88ebf09cd7df89476eca9afb62748d73ca00346cfb044852c0bbb4066e78e27",
-            "commit": "7a583913eb1b8d1a0ee76753d1a2cf072e7b54f9"
-        },
-        "teach": {
-            "source": "cursor/plugins",
-            "ref": "main",
-            "sourceType": "github",
-            "skillPath": "pstack/skills/teach/SKILL.md",
-            "computedHash": "94896cc672bd5e849e2da0708abd9b89a6b15d4c525e106cb1a84d741ddaf2f9",
-            "commit": "7a583913eb1b8d1a0ee76753d1a2cf072e7b54f9"
+            "skillPath": "skills/engineering/tdd/SKILL.md",
+            "computedHash": "e3e0f78ff1c2d52ffefa0378baa1e80e129d359288cf9a56f4e59afcd2aac86c"
         },
         "technical-writing": {
             "source": "cursor/plugins",

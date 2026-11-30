@@ -135,11 +135,11 @@ To run the Matter adapter too, use `pnpm infra:full`. It needs Linux for host ne
 |---|---|
 | `pnpm test` | TypeScript tests |
 | `pnpm check-types` | TypeScript types |
-| `pnpm clippy` | Rust lints |
+| `pnpm clippy` | Rust lints, and Core's crate layering (ADR-0038) |
 | `pnpm fmt:rust` | Formats the Rust code |
 | `pnpm format` | Formats the TypeScript code |
 
-`pnpm test` does not run the Rust tests. Run `cargo test` in `platform/core` or `platform/updater`. The Matter adapter's MQTT parity suite is `pnpm --filter @nemu/matter-harness harness` (see [`platform/matter-harness`](platform/matter-harness)).
+`pnpm test` does not run the Rust tests. Run `cargo test --workspace` in `platform/`, which covers Core's crates and the Updater. The database tests are ignored by default; `platform/core/scripts/verify-capability-migration.sh` runs them against a throwaway PostgreSQL. The Matter adapter's MQTT parity suite is `pnpm --filter @nemu/matter-harness harness` (see [`platform/matter-harness`](platform/matter-harness)).
 
 ## Find your way around
 
@@ -148,7 +148,10 @@ To run the Matter adapter too, use `pnpm infra:full`. It needs Linux for host ne
 | [`apps/dashboard`](apps/dashboard) | Next.js dashboard, deployed at `app.nemu.sh` |
 | [`apps/mobile`](apps/mobile) | Expo app for iOS and Android |
 | [`apps/web`](apps/web) | Next.js marketing site, deployed at `nemu.sh` |
-| [`platform/core`](platform/core) | `nemu-core`, the Rust Controller service |
+| [`platform/core`](platform/core) | `nemu-core`, the Rust Controller service: the `nemu` binary that wires Core's crates together |
+| [`platform/home`](platform/home) | Core's domain: Home operations, caller identity, domain errors |
+| [`platform/api`](platform/api), [`platform/relay`](platform/relay), [`platform/mqtt`](platform/mqtt) | Core's transports: HTTP and WebSocket, Relay, and the MQTT bridges |
+| [`platform/protocol`](platform/protocol), [`platform/db`](platform/db) | Wire items WebSocket and Relay share; the schema and migrations |
 | [`platform/matter-adapter`](platform/matter-adapter) | `nemu-matter`, the Matter adapter, on matter.js in TypeScript |
 | [`platform/matter-harness`](platform/matter-harness) | MQTT parity suite for the Matter adapter, with simulated Devices |
 | [`platform/updater`](platform/updater) | Updater and Release publisher, in Rust |

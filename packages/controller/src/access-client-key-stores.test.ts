@@ -21,8 +21,8 @@ import {
     stageAccessClientKeys,
 } from './access-client-keys.ts'
 import { FakeLanController } from './fake-lan-controller.ts'
+import { pairLocally } from './local-pairing.ts'
 import { LocalSession } from './local-session.ts'
-import { pairWithController } from './pairing.ts'
 import { LanTransport } from './transports/lan.ts'
 import {
     type AccessClientKeyDatabase,
@@ -324,7 +324,7 @@ describe('Web Access Client key store (dashboard)', () => {
     })
 })
 
-describe('Platform key stores with CPace pairing and Local sessions', () => {
+describe('Platform key stores with local pairing and Local sessions', () => {
     let lan: FakeLanController | undefined
     afterEach(() => {
         lan?.stop()
@@ -344,14 +344,15 @@ describe('Platform key stores with CPace pairing and Local sessions', () => {
     ]
     for (const [platform, makeStore] of stores) {
         it(`pairs the ${platform} store and opens a Local session with its keys`, async () => {
-            lan = await new FakeLanController({ code: '246810' }).start()
+            lan = await new FakeLanController().start()
             const keyStore = makeStore()
 
-            const { enrollment } = await pairWithController(lan.baseUrl, {
-                code: '246810',
+            const home = lan
+            const { enrollment } = await pairLocally(home.baseUrl, {
+                controllerId: home.controllerId,
                 clientLabel: platform,
-                userId: 'user_1',
-                email: 'owner@example.com',
+                lookupController: async () => home.registration(),
+                sessionToken: async () => 'user_1',
                 keyStore,
             })
 

@@ -243,6 +243,313 @@
             ]
         }
     },
+    "localPairing": {
+        "start": {
+            "runId": "run_0001",
+            "controllerId": "nemu_0123456789abcdef",
+            "nonce": "9cda2aca6151eede4bf063254536d2bfc7d4a808ed0c01544d23afd52e2babd0",
+            "signingKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
+            "encryptionKey": "1cdd467a8a1a5ff57f537295d586ff1373ce7cf16a7aa51c1618bf4cbf70e305",
+            "message": "156e656d752d70616972696e672d73746172742d76310872756e5f30303031156e656d755f30313233343536373839616263646566209cda2aca6151eede4bf063254536d2bfc7d4a808ed0c01544d23afd52e2babd0204851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c201cdd467a8a1a5ff57f537295d586ff1373ce7cf16a7aa51c1618bf4cbf70e305",
+            "signature": "3969a794f31acc6d4ba3bfc7911f6b2cdaabfa2641600d55af2794b7758e0ec1e5631b3cb0dc3df36d6781a2697b7a8f286fa4d520d5738648deea121ea3200d",
+            "signed": {
+                "runId": "run_0001",
+                "controllerId": "nemu_0123456789abcdef",
+                "nonce": "nNoqymFR7t5L8GMlRTbSv8fUqAjtDAFUTSOv1S4rq9A",
+                "signingKey": "SFG7gf2ghjlke3pKwrc2IfLC9aPWDnS-owRFXV_h6Sw",
+                "encryptionKey": "HN1GeooaX_V_U3KV1Yb_E3POfPFqeqUcFhi_TL9w4wU",
+                "signature": "OWmnlPMazG1Lo7_HkR9rLNqr-iZBYA1VryeUt3WODsHlYxs8sNw9821ngaJpe3qPKG-k1SDVc4ZI3uoSHqMgDQ"
+            }
+        },
+        "requests": [
+            {
+                "name": "pair request",
+                "sessionToken": "clerk-session-token/user_2abc",
+                "label": "Alex’s iPhone",
+                "ikmE": "fffdf0a3c31801f57fa5b2e0f583c173ae33ed8582cb97f3ced362b81039ed3e",
+                "proofMessage": "126e656d752d706169722d70726f6f662d76319801156e656d752d70616972696e672d73746172742d76310872756e5f30303031156e656d755f30313233343536373839616263646566209cda2aca6151eede4bf063254536d2bfc7d4a808ed0c01544d23afd52e2babd0204851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c201cdd467a8a1a5ff57f537295d586ff1373ce7cf16a7aa51c1618bf4cbf70e30520b6fefe6b0889cfe356fb9ce7a1b104c7f6df87e38b7329e28307e6611db316322014cb588f53e63eb7a3a6bf0bfecfdab177d5ca5ce201a5b94f34d9c1618d61730f416c6578e2809973206950686f6e651d636c65726b2d73657373696f6e2d746f6b656e2f757365725f32616263",
+                "proof": "dab839cafda1c22189947f9ff5e18cc9b975f5df14494b617228381e2e48def8a8e265c55c5e1b25b1fd9fc1e75e31e3062e3c2700132fb5e239a7d90b453404",
+                "payload": "1c6e656d752d706169722d726571756573742d7061796c6f61642d7631209cda2aca6151eede4bf063254536d2bfc7d4a808ed0c01544d23afd52e2babd01d636c65726b2d73657373696f6e2d746f6b656e2f757365725f3261626320b6fefe6b0889cfe356fb9ce7a1b104c7f6df87e38b7329e28307e6611db316322014cb588f53e63eb7a3a6bf0bfecfdab177d5ca5ce201a5b94f34d9c1618d61730f416c6578e2809973206950686f6e6540dab839cafda1c22189947f9ff5e18cc9b975f5df14494b617228381e2e48def8a8e265c55c5e1b25b1fd9fc1e75e31e3062e3c2700132fb5e239a7d90b453404",
+                "sealed": {
+                    "runId": "run_0001",
+                    "enc": "yJTJyoaDpxU3aQqTeBxvxwW5XgI8_GHOEctUhKTv-Sg",
+                    "ciphertext": "antSImf5hIbAOuSZLKnfSK8POKqlAl7DLap1phuhREuggRM5nm6NO6nsiy5W5xmMXAyljn7b-K6qw7JGzDLTNLQkp3isFZMN3praj0um4ermCoEWUPwY2rO259NeoWjc1075p_kBo2NOU_Q52r9K2VxTpiQ7vGGjOqJa_DNfb9MBuFYx3ned4iqmMQVI7LnbjeremE94b_PpiRBiKDoYXbQveEeE_lVLm81voMwHtoB17BD7rKs6JclswkmT-UVkdk7CfTohKca7bRAWRbLQ6wAXLdPO8YtPxo4eJGwolv6pCWu-GKjm47XgRbc7Lef4OUVqC6dJsBN8UABr8ntE"
+                }
+            },
+            {
+                "name": "pair request, ASCII label",
+                "sessionToken": "clerk-session-token/user_2abc",
+                "label": "Kitchen iPad",
+                "ikmE": "e3ec9b5e8b6b9d14050f60f6c4c8b7320e17e2db79b49589cb1ba601a0e26df4",
+                "proofMessage": "126e656d752d706169722d70726f6f662d76319801156e656d752d70616972696e672d73746172742d76310872756e5f30303031156e656d755f30313233343536373839616263646566209cda2aca6151eede4bf063254536d2bfc7d4a808ed0c01544d23afd52e2babd0204851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c201cdd467a8a1a5ff57f537295d586ff1373ce7cf16a7aa51c1618bf4cbf70e30520b6fefe6b0889cfe356fb9ce7a1b104c7f6df87e38b7329e28307e6611db316322014cb588f53e63eb7a3a6bf0bfecfdab177d5ca5ce201a5b94f34d9c1618d61730c4b69746368656e20695061641d636c65726b2d73657373696f6e2d746f6b656e2f757365725f32616263",
+                "proof": "83fa50b7ebc9cf1ba12b88ee832c09eba314e169a62be3000a61f6367f27b527bbd0982a069794f311fdc3dd16218ce232a03c84c4f4e081a7577a4df9b61307",
+                "payload": "1c6e656d752d706169722d726571756573742d7061796c6f61642d7631209cda2aca6151eede4bf063254536d2bfc7d4a808ed0c01544d23afd52e2babd01d636c65726b2d73657373696f6e2d746f6b656e2f757365725f3261626320b6fefe6b0889cfe356fb9ce7a1b104c7f6df87e38b7329e28307e6611db316322014cb588f53e63eb7a3a6bf0bfecfdab177d5ca5ce201a5b94f34d9c1618d61730c4b69746368656e20695061644083fa50b7ebc9cf1ba12b88ee832c09eba314e169a62be3000a61f6367f27b527bbd0982a069794f311fdc3dd16218ce232a03c84c4f4e081a7577a4df9b61307",
+                "sealed": {
+                    "runId": "run_0001",
+                    "enc": "H9kmv0GWn1sLso9Oh9G7qp3bIlVIvBcgH38gyFJFER8",
+                    "ciphertext": "Oa2HVspaa47tUzVIkxVTlR6t0G0jS-Kxnvghyg4xHWQ4bQeKU3EyM30stLlLUlyHv_ArHRB4YW4AEdXCHmVT2Qea_E835GsXn5gPOKsQ3nSBRnjpd6jivQmlMrbtnmvcNvCmacqVfQ2Pq_H23WKMllRVoSFsktIQvg5hHa2ONszeX1vS-8SrAtFSd3Jcpe0ii9C7m8L9OugkB4tpa4fAXHWbMAqYA0rNcawPBipYOmtPvrfOp9OtPHbdsA3yT-LLSTO6LBV8IPaSVn4HYVtC71K7ibjZEKPLGKZ4Y-IRlB_nkpUKsHfYS_OATgGj7-_F0GzNKjyrWHsdfRPi"
+                }
+            }
+        ],
+        "rejections": {
+            "starts": [
+                {
+                    "name": "signed by another key",
+                    "signed": {
+                        "runId": "run_0001",
+                        "controllerId": "nemu_0123456789abcdef",
+                        "nonce": "nNoqymFR7t5L8GMlRTbSv8fUqAjtDAFUTSOv1S4rq9A",
+                        "signingKey": "SFG7gf2ghjlke3pKwrc2IfLC9aPWDnS-owRFXV_h6Sw",
+                        "encryptionKey": "HN1GeooaX_V_U3KV1Yb_E3POfPFqeqUcFhi_TL9w4wU",
+                        "signature": "Mg7OL3R8_T-VCIiGeJ9UXqyS-hzIG69nLr3XE8c53IaBooR9PSzqh9v0jxKPZBXHzf4blSHVZJ2uKIRe6DWeCg"
+                    },
+                    "controllerId": "nemu_0123456789abcdef",
+                    "registeredSigningKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
+                    "expectedError": "bad_signature"
+                },
+                {
+                    "name": "for a Controller Convex does not know",
+                    "signed": {
+                        "runId": "run_0001",
+                        "controllerId": "nemu_0123456789abcdef",
+                        "nonce": "nNoqymFR7t5L8GMlRTbSv8fUqAjtDAFUTSOv1S4rq9A",
+                        "signingKey": "SFG7gf2ghjlke3pKwrc2IfLC9aPWDnS-owRFXV_h6Sw",
+                        "encryptionKey": "HN1GeooaX_V_U3KV1Yb_E3POfPFqeqUcFhi_TL9w4wU",
+                        "signature": "OWmnlPMazG1Lo7_HkR9rLNqr-iZBYA1VryeUt3WODsHlYxs8sNw9821ngaJpe3qPKG-k1SDVc4ZI3uoSHqMgDQ"
+                    },
+                    "controllerId": "nemu_0123456789abcdef",
+                    "registeredSigningKey": null,
+                    "expectedError": "controller_unregistered"
+                },
+                {
+                    "name": "with an identity key Convex does not hold",
+                    "signed": {
+                        "runId": "run_0001",
+                        "controllerId": "nemu_0123456789abcdef",
+                        "nonce": "nNoqymFR7t5L8GMlRTbSv8fUqAjtDAFUTSOv1S4rq9A",
+                        "signingKey": "l5YuuQBpXARy8Wx6vUK3x_3kU4SPZ5Ax5_TSZN0X_HE",
+                        "encryptionKey": "F7o1yk43OEuP8nlgPo65nHfxRCBUvkKUiuVT_dfWlQo",
+                        "signature": "wz-TqKMqQE2pt5IYvM5zukaJu8kONAUgxurDkmNlOrWBXIGlO6nhfBmU2K8hdT8JUbjLTloMUtTF2ulrjvi4Cw"
+                    },
+                    "controllerId": "nemu_0123456789abcdef",
+                    "registeredSigningKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
+                    "expectedError": "controller_key_mismatch"
+                },
+                {
+                    "name": "from another Controller",
+                    "signed": {
+                        "runId": "run_0001",
+                        "controllerId": "nemu_0123456789abcdef",
+                        "nonce": "nNoqymFR7t5L8GMlRTbSv8fUqAjtDAFUTSOv1S4rq9A",
+                        "signingKey": "SFG7gf2ghjlke3pKwrc2IfLC9aPWDnS-owRFXV_h6Sw",
+                        "encryptionKey": "HN1GeooaX_V_U3KV1Yb_E3POfPFqeqUcFhi_TL9w4wU",
+                        "signature": "OWmnlPMazG1Lo7_HkR9rLNqr-iZBYA1VryeUt3WODsHlYxs8sNw9821ngaJpe3qPKG-k1SDVc4ZI3uoSHqMgDQ"
+                    },
+                    "controllerId": "nemu_fedcba9876543210",
+                    "registeredSigningKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
+                    "expectedError": "wrong_home"
+                },
+                {
+                    "name": "with the nonce changed after signing",
+                    "signed": {
+                        "runId": "run_0001",
+                        "controllerId": "nemu_0123456789abcdef",
+                        "nonce": "Dx4sVvrghb33x6DAxBRROznrava6dY1HdK66AStpKH8",
+                        "signingKey": "SFG7gf2ghjlke3pKwrc2IfLC9aPWDnS-owRFXV_h6Sw",
+                        "encryptionKey": "HN1GeooaX_V_U3KV1Yb_E3POfPFqeqUcFhi_TL9w4wU",
+                        "signature": "OWmnlPMazG1Lo7_HkR9rLNqr-iZBYA1VryeUt3WODsHlYxs8sNw9821ngaJpe3qPKG-k1SDVc4ZI3uoSHqMgDQ"
+                    },
+                    "controllerId": "nemu_0123456789abcdef",
+                    "registeredSigningKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
+                    "expectedError": "bad_signature"
+                },
+                {
+                    "name": "with the encryption key substituted",
+                    "signed": {
+                        "runId": "run_0001",
+                        "controllerId": "nemu_0123456789abcdef",
+                        "nonce": "nNoqymFR7t5L8GMlRTbSv8fUqAjtDAFUTSOv1S4rq9A",
+                        "signingKey": "SFG7gf2ghjlke3pKwrc2IfLC9aPWDnS-owRFXV_h6Sw",
+                        "encryptionKey": "F7o1yk43OEuP8nlgPo65nHfxRCBUvkKUiuVT_dfWlQo",
+                        "signature": "OWmnlPMazG1Lo7_HkR9rLNqr-iZBYA1VryeUt3WODsHlYxs8sNw9821ngaJpe3qPKG-k1SDVc4ZI3uoSHqMgDQ"
+                    },
+                    "controllerId": "nemu_0123456789abcdef",
+                    "registeredSigningKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
+                    "expectedError": "bad_signature"
+                },
+                {
+                    "name": "with the run ID changed after signing",
+                    "signed": {
+                        "runId": "run_0002",
+                        "controllerId": "nemu_0123456789abcdef",
+                        "nonce": "nNoqymFR7t5L8GMlRTbSv8fUqAjtDAFUTSOv1S4rq9A",
+                        "signingKey": "SFG7gf2ghjlke3pKwrc2IfLC9aPWDnS-owRFXV_h6Sw",
+                        "encryptionKey": "HN1GeooaX_V_U3KV1Yb_E3POfPFqeqUcFhi_TL9w4wU",
+                        "signature": "OWmnlPMazG1Lo7_HkR9rLNqr-iZBYA1VryeUt3WODsHlYxs8sNw9821ngaJpe3qPKG-k1SDVc4ZI3uoSHqMgDQ"
+                    },
+                    "controllerId": "nemu_0123456789abcdef",
+                    "registeredSigningKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
+                    "expectedError": "bad_signature"
+                },
+                {
+                    "name": "with a zero encryption key",
+                    "signed": {
+                        "runId": "run_0001",
+                        "controllerId": "nemu_0123456789abcdef",
+                        "nonce": "nNoqymFR7t5L8GMlRTbSv8fUqAjtDAFUTSOv1S4rq9A",
+                        "signingKey": "SFG7gf2ghjlke3pKwrc2IfLC9aPWDnS-owRFXV_h6Sw",
+                        "encryptionKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                        "signature": "IU7Ym3VN1ozuyCNi-qeFMGy2va-nFdDzgLwgU9Gm7dmN3xcf_vNmLIEBwljnTkGI6RKCInhBQD9dMzdEiaEkDg"
+                    },
+                    "controllerId": "nemu_0123456789abcdef",
+                    "registeredSigningKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
+                    "expectedError": "malformed"
+                },
+                {
+                    "name": "with a short nonce",
+                    "signed": {
+                        "runId": "run_0001",
+                        "controllerId": "nemu_0123456789abcdef",
+                        "nonce": "nNoqymFR7t5L8GMlRTbSvw",
+                        "signingKey": "SFG7gf2ghjlke3pKwrc2IfLC9aPWDnS-owRFXV_h6Sw",
+                        "encryptionKey": "HN1GeooaX_V_U3KV1Yb_E3POfPFqeqUcFhi_TL9w4wU",
+                        "signature": "OWmnlPMazG1Lo7_HkR9rLNqr-iZBYA1VryeUt3WODsHlYxs8sNw9821ngaJpe3qPKG-k1SDVc4ZI3uoSHqMgDQ"
+                    },
+                    "controllerId": "nemu_0123456789abcdef",
+                    "registeredSigningKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
+                    "expectedError": "malformed"
+                }
+            ],
+            "requests": [
+                {
+                    "name": "sealed to another Controller key",
+                    "sealed": {
+                        "runId": "run_0001",
+                        "enc": "YBzP4_vQNP-4JZno6NbewW-9qdIZgH4keJRXTeA2_0U",
+                        "ciphertext": "BaBY5_FM5kW8vgENqZokZUgtqjVjKUHgxNPjlHj3iWSvXfNZyxPKYLIHe6xEjyzJnyfDh2xvYfNS3p3R-OTd6ylXVXnREsZQLqimLuUqj9Bxd5JPMqrdFQpHOyGgA1pYjdW5pFiScRbDB6Rs3LbcmpfRc9Slz7vCmY0NHUDAo3S4Sre-2QJIlorl053u8B88bip-J2oBjhoWtElPRAtHol-6sjk153vuEyna_4N3StzHJN_OA9fJqDWq820fIByXI_CFRDrwrREAn9befZTzcfGm9R334zpfSGuvOZMeLhIdQ-B_L1UwMc3MLXoJ0HnwI4IkK1s"
+                    },
+                    "expectedError": "decrypt_failed"
+                },
+                {
+                    "name": "naming another run",
+                    "sealed": {
+                        "runId": "run_0002",
+                        "enc": "YBzP4_vQNP-4JZno6NbewW-9qdIZgH4keJRXTeA2_0U",
+                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFhm-ImiQbvVlNg6gTl15rcFYtZS7mN7uznJOaSsi_I6YVTApJUC2U7-u_y74Qi2gqoIzZ0cGb0dTYXh-_yPZHqcVAwYsoBaXK_ozyK3W4B1lv8Iofsz2SSIsjUO0tNT926Ldb2N2EdDLTTavHEbVnT0L1zL9xcEhi0w_JRVJuTQbJoSfXv8R0JCx41Ea03R8uIXhxRg9voMmIzb9KXKP0yyRW6r_P-HjH9Yti1bKDzhcuoON4N05Dc"
+                    },
+                    "expectedError": "wrong_run"
+                },
+                {
+                    "name": "sealed under another run’s transcript",
+                    "sealed": {
+                        "runId": "run_0001",
+                        "enc": "YBzP4_vQNP-4JZno6NbewW-9qdIZgH4keJRXTeA2_0U",
+                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEchiOzMRz7YxF-fUk2pfq_QpTJ7YaxWMcKj0aW91yz9_dm-ImiQbvVlNg6gTl15rcFYtZS7mN7uznJOaSsi_I6YVTApJUC2U7-u_y74Qi2gqoIzZ0cGb0dTYXh-_yPZHqcVAwYsoBaXK_ozyK3W4B1lv8Iofsz2SSIsjUO0tNT926Ldb2N2EdD51W8_YobNSKjUpPVoLrSwVz04jqe1l4tkOf5AwRLpTEuDOJ2T-g73MwuFtYqS0tZAeOm3-Jp3p2yvI2PdBIfhhK_roDqjSEO2-SXsT5Rbw8"
+                    },
+                    "expectedError": "decrypt_failed"
+                },
+                {
+                    "name": "carrying another run’s nonce",
+                    "sealed": {
+                        "runId": "run_0001",
+                        "enc": "YBzP4_vQNP-4JZno6NbewW-9qdIZgH4keJRXTeA2_0U",
+                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEchiOzMRz7YxF-fUk2pfq_QpTJ7YaxWMcKj0aW91yz9_dm-ImiQbvVlNg6gTl15rcFYtZS7mN7uznJOaSsi_I6YVTApJUC2U7-u_y74Qi2gqoIzZ0cGb0dTYXh-_yPZHqcVAwYsoBaXK_ozyK3W4B1lv8Iofsz2SSIsjUO0tNT926Ldb2N2EdDLTTavHEbVnT0L1zL9xcEhi0w_JRVJuTQbJoSfXv8R0JCx41Ea03R8uIXhxRg9voMmIzb9KXKP0yyRW6r_P-HjAtAk2hT3XEDU4KFR7qgCic"
+                    },
+                    "expectedError": "wrong_run"
+                },
+                {
+                    "name": "with the ciphertext tampered",
+                    "sealed": {
+                        "runId": "run_0001",
+                        "enc": "YBzP4_vQNP-4JZno6NbewW-9qdIZgH4keJRXTeA2_0U",
+                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFhm-ImiQbvVlNg6gTl15rcFYtZS7mN7uznJOaSsi_I6YVTApJUC2U7-u_y74Qi2gqoIzZ0cGb0dTYXh-_yPZHqcVAwYsoBaXK_ozyK3W4B1lv8Iofsz2SSIsjUO0tNT926Ldb2N2EdDLTTavHEbVnT0L1zL9xcEhi0w_JRVJuTQbJoSfXv8R0JCx41Ea03R8uIXhxRg9voMmIzb9KXKP0yyRW6r_P-HjH9Yti1bKDzhcuoON4N05Ac"
+                    },
+                    "expectedError": "decrypt_failed"
+                },
+                {
+                    "name": "with an enc of the wrong length",
+                    "sealed": {
+                        "runId": "run_0001",
+                        "enc": "YBzP4_vQNP-4JZno6NbewW",
+                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFhm-ImiQbvVlNg6gTl15rcFYtZS7mN7uznJOaSsi_I6YVTApJUC2U7-u_y74Qi2gqoIzZ0cGb0dTYXh-_yPZHqcVAwYsoBaXK_ozyK3W4B1lv8Iofsz2SSIsjUO0tNT926Ldb2N2EdDLTTavHEbVnT0L1zL9xcEhi0w_JRVJuTQbJoSfXv8R0JCx41Ea03R8uIXhxRg9voMmIzb9KXKP0yyRW6r_P-HjH9Yti1bKDzhcuoON4N05Dc"
+                    },
+                    "expectedError": "malformed"
+                },
+                {
+                    "name": "with a proof by another key",
+                    "sealed": {
+                        "runId": "run_0001",
+                        "enc": "YBzP4_vQNP-4JZno6NbewW-9qdIZgH4keJRXTeA2_0U",
+                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFhm-ImiQbvVlNg6gTl15rcFYtZS7mN7uznJOaSsi_I6YVTApJUC2U7-u_y74Qi2gqoIzZ0cGb0dTYXh-_yPZHqcVAwYsoBaXK_ozyK3W4B1lv8Iofsz2SSIsjUO0tNT926Ldb2N2EdDtQCjPT3qbrjBzC5FW5wLnVy-zppW5UWPxgY05prvRvvl8oUFdkm5uoMDv61oudca8BUkjNc_LcwTatcXFm3wgpmVgReAeCaDI-s_YVBBRck"
+                    },
+                    "expectedError": "bad_signature"
+                },
+                {
+                    "name": "with a proof over another label",
+                    "sealed": {
+                        "runId": "run_0001",
+                        "enc": "YBzP4_vQNP-4JZno6NbewW-9qdIZgH4keJRXTeA2_0U",
+                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFhm-ImiQbvVlNg6gTl15rcFYtZS7mN7uznJOaSsi_I6YVTApJUC2U7-u_y74Qi2gqoIzZ0cGb0dTYXh-_yPZHqcVAwYsoBaXK_ozyK3W4B1lv8Iofsz2SSIsjUO0tNT926Ldb2N2EdDoLoXg5y0qHvcfrBs39-N53IDXJ2tQlO-qVLmjaLWiTbeB_XWiBjzogVSnkcPTKQghuxBJVu1l9MSuSFZW2IwgCJEctNFEeiHMmbnq5CtOfc"
+                    },
+                    "expectedError": "bad_signature"
+                },
+                {
+                    "name": "with a proof from another run",
+                    "sealed": {
+                        "runId": "run_0001",
+                        "enc": "YBzP4_vQNP-4JZno6NbewW-9qdIZgH4keJRXTeA2_0U",
+                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFhm-ImiQbvVlNg6gTl15rcFYtZS7mN7uznJOaSsi_I6YVTApJUC2U7-u_y74Qi2gqoIzZ0cGb0dTYXh-_yPZHqcVAwYsoBaXK_ozyK3W4B1lv8Iofsz2SSIsjUO0tNT926Ldb2N2EdD51W8_YobNSKjUpPVoLrSwVz04jqe1l4tkOf5AwRLpTEuDOJ2T-g73MwuFtYqS0tZAeOm3-Jp3p2yvI2PdBIfhnhC3FUSJWlB6fmUdXFJM0s"
+                    },
+                    "expectedError": "bad_signature"
+                },
+                {
+                    "name": "with a small-order signing key",
+                    "sealed": {
+                        "runId": "run_0001",
+                        "enc": "YBzP4_vQNP-4JZno6NbewW-9qdIZgH4keJRXTeA2_0U",
+                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFhm-ImiQbvVlNg6gTl15rcFYtZS7mN7uznJOaSsi_I61qo-z52LFq2oQGBcQLmyRVzXSn6XapT_zoIHmuE8ckicVAwYsoBaXK_ozyK3W4B1lv8Iofsz2SSIsjUO0tNT926Ldb2N2EdDLTTavHEbVnT0L1zL9xcEhi0w_JRVJuTQbJoSfXv8R0JCx41Ea03R8uIXhxRg9voMmIzb9KXKP0yyRW6r_P-HjHQ3AbgUMkIi1um2TU7-Zw4"
+                    },
+                    "expectedError": "weak_key"
+                },
+                {
+                    "name": "with a zero encryption key",
+                    "sealed": {
+                        "runId": "run_0001",
+                        "enc": "YBzP4_vQNP-4JZno6NbewW-9qdIZgH4keJRXTeA2_0U",
+                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFhm-ImiQbvVlNg6gTl15rcFYtZS7mN7uznJOaSsi_I6YVTApJUC2U7-u_y74Qi2gqoIzZ0cGb0dTYXh-_yPZHqcQMdAPdO8YhhLaZ28pU-vJ4jda6fR2IEx_QHXE7Lelh2Ldb2N2EdDuZIMZ19f0ZIpyxCPihTCvGC4NB1SAasih6ppDNgO5j5EmrxrAmDNYWXfqQpts3I0IvFy08I1oH7Wi-EZdr3uiBtd-opIfqobIm6qEo5qhbU"
+                    },
+                    "expectedError": "weak_key"
+                },
+                {
+                    "name": "with an empty session token",
+                    "sealed": {
+                        "runId": "run_0001",
+                        "enc": "YBzP4_vQNP-4JZno6NbewW-9qdIZgH4keJRXTeA2_0U",
+                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFh7u1M5zbvwbnKqpKuGbzvACXrBX8vtQy-ShBXKD_AHZLwM74lATiL7pl7r4x8NTqIYkM_gv16jLIOiI64Iq4ndzaYzOIPUDXYuKQNvxR9lL107cRcwGK-fzIqGbfBExYjT41TSxJe2ZY-D81N_c3QKn-AqHcwZ9wnDtWmXiTOUXMlvxUCX3BThyMl_NaQimCU-vPu-vrndhMRY"
+                    },
+                    "expectedError": "malformed"
+                },
+                {
+                    "name": "with another message’s payload label",
+                    "sealed": {
+                        "runId": "run_0001",
+                        "enc": "YBzP4_vQNP-4JZno6NbewW-9qdIZgH4keJRXTeA2_0U",
+                        "ciphertext": "aOlyuvSl00DabMyPdVknC1YZqcTwKPG55Nr_PUHSV3ZvBMNe0H42fT1eaQPiePlvpN_eA2HmK_VPmhKotKUI_pa0Wr-WyskmmTV0p-8CaM9osi1sq3wNmGim4RjVNPzFU3oqp6lvtr_bozLBbL5UTZj2dyfp_KITUbmzIa6C92TmgthCrcL6Hkh2-a2ugjGSX34QuQxQjgSHe92w813OE8C9qVFC4FkM-PPFPOhArCgr_YLNfOtKTQPzf-s8WQbYImnQHLJ92UOQqkcxIyztyCD3QptfPiVxUyqmxiobP6gt8wnRgImxfFnNUH8sqw"
+                    },
+                    "expectedError": "malformed"
+                },
+                {
+                    "name": "with the proof missing",
+                    "sealed": {
+                        "runId": "run_0001",
+                        "enc": "YBzP4_vQNP-4JZno6NbewW-9qdIZgH4keJRXTeA2_0U",
+                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFhm-ImiQbvVlNg6gTl15rcFYtZS7mN7uznJOaSsi_I6YVTApJUC2U7-u_y74Qi2gqoIzZ0cGb0dTYXh-_yPZHqcVAwYsoBaXK_ozyK3W4B1lv8Iofsz2SSIsjUO0tNT926Ldb2N2EcKgzGo6QDwHksX_0jVa2OS"
+                    },
+                    "expectedError": "malformed"
+                }
+            ]
+        }
+    },
     "requests": [
         {
             "name": "command",

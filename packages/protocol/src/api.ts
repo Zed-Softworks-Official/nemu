@@ -74,6 +74,8 @@ export const identifyResponseSchema = z.object({
     name: z.string(),
     version: z.string().optional(),
     lanHostname: z.string().optional(),
+    /** Whether the Controller accepts a First-Owner claim now. Never who claimed it. */
+    claimable: z.boolean().optional(),
 })
 export type IdentifyResponse = z.infer<typeof identifyResponseSchema>
 
@@ -189,11 +191,12 @@ export const patchOutletRequestSchema = z.object({
 })
 export type PatchOutletRequest = z.infer<typeof patchOutletRequestSchema>
 
-// Verified local pairing with CPace (ADR-0037, NEM-126). Bytes are base64url
-// without padding. The Pairing code itself never goes over the wire.
+// Recovery Key pairing with CPace (ADR-0037, NEM-126); every other pairing
+// is a signed run (ADR-0039, `local-pairing.ts`). Bytes are base64url
+// without padding. The Recovery Key itself never goes over the wire.
 
-/** What a pairing run is keyed by. */
-export const pairingSecretSchema = z.enum(['pairingCode', 'recoveryKey'])
+/** What a CPace run is keyed by. A start without one is a signed run. */
+export const pairingSecretSchema = z.enum(['recoveryKey'])
 export type PairingSecret = z.infer<typeof pairingSecretSchema>
 
 export const startPairingRequestSchema = z.object({
@@ -212,9 +215,8 @@ export const pairingExchangeRequestSchema = z.object({
     ya: z.string(),
     adA: z.string(),
     clientLabel: z.string(),
-    userId: z.string(),
-    email: z.string(),
-    displayName: z.string().optional(),
+    /** The Clerk session token. The Controller takes the Account from it. */
+    sessionToken: z.string().min(1),
 })
 export type PairingExchangeRequest = z.infer<
     typeof pairingExchangeRequestSchema
@@ -271,12 +273,6 @@ export const openLocalSessionResponseSchema = z.object({
 export type OpenLocalSessionResponse = z.infer<
     typeof openLocalSessionResponseSchema
 >
-
-export const pairingCodeResponseSchema = z.object({
-    code: z.string(),
-    expiresAt: z.string(),
-})
-export type PairingCodeResponse = z.infer<typeof pairingCodeResponseSchema>
 
 /** One Access Client of the Home. `id` is its Access Client ID. */
 export const accessClientSchema = z.object({

@@ -1,6 +1,6 @@
 # Bind pairing keys with CPace on the Pairing code
 
-Status: accepted, not yet implemented (NEM-61). Refines how ADR-0001's "verified local pairing" is verified.
+Status: superseded by ADR-0039 for Local pairing; still applies to Recovery Key recovery. Originally NEM-61. Refines how ADR-0001's "verified local pairing" is verified.
 
 Each Access Client pairs with its Controller by running CPace (draft-irtf-cfrg-cpace, ristretto255 with SHA-512) keyed by the Pairing code. Both sides' Ed25519 and X25519 public keys go into the CPace associated data, and both sides confirm the resulting key before the Controller issues an Access grant. Pairing does not trust TLS or the network path: Convex issues the LAN certificate and today holds its private key, the self-signed and plain-HTTP fallbacks have no pinning, and a 6-digit code mixed into a plain hash or MAC can be brute-forced offline by anyone who records one exchange. With CPace, an impostor gets one online guess per pairing attempt, and the Controller limits attempts per code and expires codes. Accepting an Invitation and bootstrapping the first Owner use the same exchange.
 

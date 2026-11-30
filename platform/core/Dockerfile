@@ -6,21 +6,39 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends libpq-dev pkg-config \
     && rm -rf /var/lib/apt/lists/*
 
-# The build context is the repo root.
+# The build context is the repo root. Core is the `nemu` package of the
+# workspace in platform/ (ADR-0038). Cargo loads every workspace member, so
+# the Updater's manifest and sources come along even though only `nemu` is
+# built. rust-toolchain.toml stays out: it would make rustup download clippy
+# and rustfmt on every build. The base image tag pins the toolchain instead.
 WORKDIR /src
 
-COPY platform/core/Cargo.toml platform/core/Cargo.lock platform/core/
-COPY platform/core/diesel.toml platform/core/
-COPY platform/core/migrations platform/core/migrations
+COPY platform/Cargo.toml platform/Cargo.lock platform/
+COPY platform/core/Cargo.toml platform/core/
 COPY platform/core/src platform/core/src
+COPY platform/api/Cargo.toml platform/api/
+COPY platform/api/src platform/api/src
+COPY platform/db/Cargo.toml platform/db/diesel.toml platform/db/
+COPY platform/db/migrations platform/db/migrations
+COPY platform/db/src platform/db/src
+COPY platform/home/Cargo.toml platform/home/
+COPY platform/home/src platform/home/src
+COPY platform/mqtt/Cargo.toml platform/mqtt/
+COPY platform/mqtt/src platform/mqtt/src
+COPY platform/protocol/Cargo.toml platform/protocol/
+COPY platform/protocol/src platform/protocol/src
+COPY platform/relay/Cargo.toml platform/relay/
+COPY platform/relay/src platform/relay/src
+COPY platform/updater/Cargo.toml platform/updater/
+COPY platform/updater/src platform/updater/src
 
-WORKDIR /src/platform/core
+WORKDIR /src/platform
 
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/usr/local/cargo/git \
-    --mount=type=cache,target=/src/platform/core/target \
-    cargo build --release \
-    && cp /src/platform/core/target/release/nemu /usr/local/bin/nemu-core
+    --mount=type=cache,target=/src/platform/target \
+    cargo build --release -p nemu \
+    && cp /src/platform/target/release/nemu /usr/local/bin/nemu-core
 
 FROM debian:bookworm-slim AS runtime
 

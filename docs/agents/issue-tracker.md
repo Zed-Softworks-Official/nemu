@@ -41,12 +41,15 @@ Rules:
 
 ## Follow-up tickets
 
-A **follow-up** is work discovered while implementing a ticket that the ticket doesn't cover: a deferred edge case, a review finding left unfixed, a refactor, a gap in tests or docs. Every follow-up goes under one standing parent issue so they can be triaged and picked up from one place.
+A **follow-up** is work discovered while implementing a ticket that the ticket doesn't cover: a deferred edge case, a review finding left unfixed, a refactor, a gap in tests or docs. Follow-ups are grouped under a parent issue per originating ticket, so each ticket's leftovers can be triaged together without piling every follow-up into one umbrella.
 
-1. Find the parent: the open Nemu issue titled exactly **Follow-ups**. If none exists, create it on the Nemu team with that title and a one-line description ("Parent for follow-up work found during implementation"), and leave it in Backlog. It never closes.
-2. Create the follow-up as a sub-issue of **Follow-ups**, never of the spec or ticket that surfaced it, so the spec can reach Done while its follow-ups stay open.
+The **origin** is the ticket in hand. Under `/implement-spec`, or when several tickets share one integration branch, the origin is the spec or parent ticket, so a whole spec's follow-ups share one parent.
+
+1. Find the parent: the open Nemu issue titled exactly **`{identifier} follow-ups`**, where `{identifier}` is the origin's identifier (for example `NEM-140 follow-ups`). If none exists, create it on the Nemu team with that title, a one-line description ("Follow-up work found while implementing {identifier}"), and a **related** relation to the origin, and leave it in Backlog. Close it once all its sub-issues are Done or Canceled.
+2. Create the follow-up as a sub-issue of that parent, never of the origin itself, so the origin can reach Done while its follow-ups stay open.
 3. Add a **related** relation from the follow-up to the ticket that surfaced it, and name that ticket in the description, so the origin is one click away.
-4. List each follow-up, as a title wrapping a link, in the In Review comment on the originating ticket.
+4. Label the follow-up `ready-for-agent` by default. Use `needs-triage` only when the work needs more planning before anyone can start it: the right fix is unclear, there's a product or design decision to make, or the scope is big enough to need a spec. A follow-up with a clear problem, a known location, and an obvious fix is ready for an agent, even if it's small or low priority. Use `ready-for-human` instead when it needs a person, such as a credential, a dashboard change, or hardware.
+5. List each follow-up, as a title wrapping a link, in the In Review comment on the originating ticket.
 
 Implementer subagents report follow-ups to the orchestrating agent instead of filing them, and the orchestrator files them once, so parallel workers don't create duplicates.
 

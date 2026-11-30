@@ -1,4 +1,10 @@
 export type { CapabilityView } from '@nemu/protocol'
+export {
+    applyAccessClientApproval,
+    approvalDecisionError,
+    formatRequestedAt,
+    pendingAccessClientApprovals,
+} from './access-client-approvals.ts'
 export type {
     AccessClientEnrollment,
     AccessClientKeyStore,
@@ -41,6 +47,7 @@ export { ControllerConnection } from './connection.ts'
 export type { ProbeResult } from './discovery.ts'
 export {
     buildTlsTrustUrl,
+    claimLinkController,
     DEFAULT_HTTPS_LAN_CANDIDATES,
     DEFAULT_LAN_CANDIDATES,
     discoverController,
@@ -58,15 +65,30 @@ export {
 } from './discovery.ts'
 export type { ControllerHttpOptions, LocalSessionAuth } from './http.ts'
 export { createControllerHttp, toApiError } from './http.ts'
+export type {
+    LocalPairingProgress,
+    LocalPairingStep,
+    PairLocallyInput,
+    PairLocallyResult,
+    RegisteredController,
+} from './local-pairing.ts'
+export {
+    CLOUD_UNREACHABLE_ERROR_CODE,
+    decodeRegisteredKey,
+    PAIRING_CANCELLED_ERROR_CODE,
+    pairLocally,
+    SIGNED_OUT_ERROR_CODE,
+} from './local-pairing.ts'
 export type { LocalSessionOptions } from './local-session.ts'
 export { LocalSession, NOT_PAIRED_ERROR_CODE } from './local-session.ts'
 export type {
-    PairWithControllerInput,
-    PairWithControllerResult,
+    PairWithRecoveryKeyInput,
+    PairWithRecoveryKeyResult,
 } from './pairing.ts'
 export {
     INVALID_GRANT_ERROR_CODE,
-    pairWithController,
+    INVALID_RECOVERY_KEY_ERROR_CODE,
+    pairWithRecoveryKey,
     WRONG_HOME_ERROR_CODE,
 } from './pairing.ts'
 export type {
@@ -79,6 +101,8 @@ export type {
 } from './provider.tsx'
 export {
     ControllerProvider,
+    useAccessClientApprovalDecisions,
+    useAccessClientApprovals,
     useCapabilityState,
     useController,
     useDevicePairing,

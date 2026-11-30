@@ -5,8 +5,41 @@
         "build": {
             "cache": false
         },
+        "build:rust": {
+            "cache": false,
+            "outputs": []
+        },
         "dev": {
             "dependsOn": ["//#infra"]
+        },
+        "fmt:rust": {
+            "inputs": [
+                "$TURBO_DEFAULT$",
+                "../**",
+                "!../updater/**",
+                "!../matter-adapter/**",
+                "!../matter-harness/**",
+                "!../**/target/**",
+                "!../**/node_modules/**",
+                "!../**/.turbo/**",
+                "!../**/.env*"
+            ],
+            "outputs": []
+        },
+        "clippy": {
+            "inputs": [
+                "$TURBO_DEFAULT$",
+                "../**",
+                "!../updater/src/**",
+                "!../matter-adapter/**",
+                "!../matter-harness/**",
+                "!../**/target/**",
+                "!../**/node_modules/**",
+                "!../**/.turbo/**",
+                "!../**/.env*",
+                "../../.github/workflows/publish-release.yml"
+            ],
+            "outputs": []
         }
     }
 }

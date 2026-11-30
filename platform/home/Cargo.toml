@@ -1,0 +1,45 @@
+[package]
+name = "nemu-home"
+version = "0.0.0"
+edition.workspace = true
+publish = false
+
+[features]
+# Test doubles (`test_support`) and the test database for other crates' tests.
+test-support = ["nemu-db/test-support"]
+
+[dependencies]
+nemu-db.workspace = true
+
+anyhow.workspace = true
+base64.workspace = true
+chacha20poly1305.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+curve25519-dalek.workspace = true
+dashmap.workspace = true
+deadpool-diesel.workspace = true
+diesel.workspace = true
+ed25519-dalek.workspace = true
+hex.workspace = true
+hkdf.workspace = true
+hmac.workspace = true
+libc.workspace = true
+rand.workspace = true
+reqwest.workspace = true
+ring.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+nemu-db = { workspace = true, features = ["test-support"] }
+
+[lints.rust]
+# Crate internals are crate-private; a `pub` must be reachable from the root.
+unreachable_pub = "warn"

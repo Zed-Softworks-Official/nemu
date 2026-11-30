@@ -1,0 +1,4 @@
+interface:
+  display_name: "Full Send"
+  short_description: "Take a Linear spec or ticket to a PR merged into canary, unattended"
+  default_prompt: "Use $full-send to take this to a PR merged into canary. I am not watching this thread."

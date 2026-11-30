@@ -2,6 +2,8 @@
 
 import {
     type AccessClient,
+    type AccessClientApproval,
+    type AccessClientApprovalDecision,
     type ApplyUpdateResponse,
     type AssignRoomRequest,
     type CapabilityView,
@@ -48,6 +50,11 @@ import {
     useRef,
     useState,
 } from 'react'
+import {
+    applyAccessClientApproval,
+    approvalDecisionError,
+    pendingAccessClientApprovals,
+} from './access-client-approvals.ts'
 import type { AccessClientKeyStore } from './access-client-keys.ts'
 import {
     commissioningFailedStepLabel,
@@ -543,6 +550,136 @@ export function useDevices(): {
     }, [connection, refresh])
 
     return { devices, error, refresh, status }
+}
+
+/**
+ * Relay pushes no approval events, and a request expires on its own, so the
+ * list is read again this often.
+ */
+const APPROVALS_REFRESH_MS = 15_000
+
+/**
+ * Pending Access Client approval requests this Access Client may decide
+ * (ADR-0039), oldest first: its own Membership's, or every Membership's for
+ * an Owner. Over LAN they follow the live events; over Relay they are read
+ * again every 15 s. `decide` approves or denies one over either path and
+ * keeps the Controller's refusal code.
+ */
+export function useAccessClientApprovals(): {
+    approvals: AccessClientApproval[]
+    error: Error | null
+    refresh: () => Promise<void>
+    decide: (
+        approvalId: string,
+        decision: AccessClientApprovalDecision
+    ) => Promise<AccessClientApproval>
+} {
+    const { connection, status } = useController()
+    const [approvals, setApprovals] = useState<AccessClientApproval[]>([])
+    const [error, setError] = useState<Error | null>(null)
+    const connected = status.mode === 'lan' || status.mode === 'relay'
+
+    const refresh = useCallback(async () => {
+        try {
+            const listed = await connection.listAccessClientApprovals()
+            setApprovals(
+                pendingAccessClientApprovals(
+                    listed.reduce(applyAccessClientApproval, []),
+                    Date.now()
+                )
+            )
+            setError(null)
+        } catch (err) {
+            setError(err instanceof Error ? err : new Error(String(err)))
+        }
+    }, [connection])
+
+    useEffect(() => {
+        if (!connected) {
+            setApprovals([])
+            return
+        }
+        let stopped = false
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const poll = async () => {
+            await refresh()
+            if (!stopped) {
+                timer = setTimeout(() => void poll(), APPROVALS_REFRESH_MS)
+            }
+        }
+        void poll()
+        return () => {
+            stopped = true
+            clearTimeout(timer)
+        }
+    }, [connected, refresh])
+
+    useEffect(
+        () =>
+            connection.subscribeAccessClientApprovals((approval) =>
+                setApprovals((shown) =>
+                    pendingAccessClientApprovals(
+                        applyAccessClientApproval(shown, approval),
+                        Date.now()
+                    )
+                )
+            ),
+        [connection]
+    )
+
+    const decide = useCallback(
+        async (approvalId: string, decision: AccessClientApprovalDecision) => {
+            const decided = await connection.decideAccessClientApproval(
+                approvalId,
+                decision
+            )
+            setApprovals((shown) => applyAccessClientApproval(shown, decided))
+            return decided
+        },
+        [connection]
+    )
+
+    return { approvals, error, refresh, decide }
+}
+
+/**
+ * `useAccessClientApprovals` for an approver's screen: one decision at a
+ * time, with the request being decided (`busyApprovalId`) and why the last
+ * decision failed (`decideError`), in words to show the approver.
+ */
+export function useAccessClientApprovalDecisions(): {
+    approvals: AccessClientApproval[]
+    error: Error | null
+    busyApprovalId: string | null
+    decideError: string | null
+    decide: (
+        approval: AccessClientApproval,
+        decision: AccessClientApprovalDecision
+    ) => Promise<void>
+} {
+    const { approvals, error, decide: decideOne } = useAccessClientApprovals()
+    const [busyApprovalId, setBusyApprovalId] = useState<string | null>(null)
+    const [decideError, setDecideError] = useState<string | null>(null)
+
+    const decide = useCallback(
+        async (
+            approval: AccessClientApproval,
+            decision: AccessClientApprovalDecision
+        ) => {
+            setBusyApprovalId(approval.approvalId)
+            setDecideError(null)
+            try {
+                await decideOne(approval.approvalId, decision)
+            } catch (err) {
+                setDecideError(approvalDecisionError(err))
+            } finally {
+                setBusyApprovalId(null)
+            }
+        },
+        [decideOne]
+    )
+
+    return { approvals, error, busyApprovalId, decideError, decide }
 }
 
 export function useCapabilityState(): {

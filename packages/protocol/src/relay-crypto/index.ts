@@ -1,5 +1,6 @@
-// `@nemu/protocol/relay-crypto`: end-to-end Relay crypto (ADR-0001) and
-// CPace pairing (ADR-0037). Pure JS on @noble, so it runs on Hermes with no
+// `@nemu/protocol/relay-crypto`: end-to-end Relay crypto (ADR-0001), the
+// signed start and sealed pair request of local pairing (ADR-0039), and
+// CPace for the Recovery Key (ADR-0037). Pure JS on @noble, so it runs on Hermes with no
 // WASM and no Node crypto; randomness comes from `crypto.getRandomValues`,
 // which React Native gets from expo-crypto.
 //
@@ -96,6 +97,32 @@ export {
     signInvitationProjection,
     verifyInvitationProjection,
 } from './invitation.ts'
+export {
+    encodePairRequestPayload,
+    LocalPairingError,
+    type LocalPairingErrorCode as LocalPairingRejection,
+    MAX_PAIRING_LABEL_BYTES,
+    MAX_SESSION_TOKEN_BYTES,
+    openPairRequest,
+    PAIR_PROOF_LABEL,
+    PAIR_REQUEST_INFO,
+    PAIR_REQUEST_PAYLOAD_LABEL,
+    PAIRING_NONCE_LENGTH,
+    PAIRING_START_LABEL,
+    type PairingStart,
+    type PairingStartExpectation,
+    type PairRequest,
+    pairingStartMessage,
+    pairProofMessage,
+    type SealedPairRequest,
+    type SealPairRequestInput,
+    type SignedPairingStart,
+    sealedPairRequestSchema,
+    sealPairRequest,
+    signedPairingStartSchema,
+    signPairingStart,
+    verifyPairingStart,
+} from './local-pairing.ts'
 export {
     encodeMembershipProjection,
     type MembershipProjection,
