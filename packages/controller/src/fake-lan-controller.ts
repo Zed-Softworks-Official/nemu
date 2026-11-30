@@ -44,8 +44,8 @@ export type FakeLanControllerOptions = {
     /** Answer pairing with these keys instead of the ones it signs with. */
     advertisedKeys?: { signingKey: Uint8Array; encryptionKey: Uint8Array }
     /**
-     * How a sealed pair request resolves: an Access grant (a claim or an
-     * Invitation), an approval request (a Member's new Access Client), or
+     * How a sealed pair request resolves: an Access grant (a claim, an
+     * Owner's Account, or an Invitation), an approval request (a Member's new Access Client), or
      * an error code such as `not_a_member`.
      */
     pairOutcome?: 'paired' | 'awaitingApproval' | { refuse: string }
