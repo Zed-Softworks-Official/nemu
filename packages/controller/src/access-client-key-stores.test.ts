@@ -192,6 +192,27 @@ describe('Staged Access Client keys', () => {
     })
 })
 
+function holdsX25519Key(value: unknown): boolean {
+    if (value instanceof CryptoKey) return value.algorithm.name === 'X25519'
+    if (typeof value !== 'object' || value === null) return false
+    return Object.values(value).some(holdsX25519Key)
+}
+
+/**
+ * IndexedDB as iOS Safari 27 runs it: a value holding an X25519 CryptoKey
+ * saves without error, then reads back as null. Ed25519 keys survive.
+ */
+function safariDatabase(): ReturnType<typeof memoryDatabase> {
+    const database = memoryDatabase()
+    return {
+        ...database,
+        get: async (id) => {
+            const value = await database.get(id)
+            return holdsX25519Key(value) ? null : value
+        },
+    }
+}
+
 describe('Web Access Client key store (dashboard)', () => {
     it('keeps non-extractable keys in IndexedDB across page loads', async () => {
         const database = memoryDatabase()
@@ -289,6 +310,30 @@ describe('Web Access Client key store (dashboard)', () => {
         const store = createWebAccessClientKeyStore({ database, storage: null })
         assert.equal(await store.supported(), true)
         assert.equal(database.values.size, 0, 'the check stores nothing')
+    })
+
+    it('reports no support on a browser whose IndexedDB loses X25519 keys', async () => {
+        const database = safariDatabase()
+        const store = createWebAccessClientKeyStore({ database, storage: null })
+
+        assert.equal(await store.supported(), false)
+        assert.equal(database.values.size, 0, 'the check stores nothing')
+    })
+
+    it('refuses to save keys that do not read back', async () => {
+        const database = safariDatabase()
+        const store = createWebAccessClientKeyStore({ database, storage: null })
+
+        await assert.rejects(
+            store.save({
+                keys: await store.generate(),
+                enrollment: enrollment('lake'),
+            }),
+            (err: unknown) =>
+                err instanceof ApiError &&
+                err.code === UNSUPPORTED_BROWSER_ERROR_CODE
+        )
+        assert.equal(database.values.has('lake'), false)
     })
 
     it('loads a record with key bytes from the old fallback as not paired, and clears it', async () => {
