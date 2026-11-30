@@ -12,6 +12,7 @@ use uuid::Uuid;
 use crate::audit::{self, AuditWrite};
 use crate::db::models::Device;
 use crate::db::schema::{component_rooms, device_tombstones, devices, rooms};
+use crate::devices::DeviceType;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RoomDeletion {
@@ -42,7 +43,8 @@ pub(crate) struct DeviceTombstone {
     pub(crate) protocol: String,
     pub(crate) external_id: String,
     pub(crate) friendly_name: String,
-    pub(crate) device_type: String,
+    #[diesel(deserialize_as = String)]
+    pub(crate) device_type: DeviceType,
     pub(crate) model: Option<String>,
     pub(crate) room_id: Option<Uuid>,
     pub(crate) component_rooms: serde_json::Value,
@@ -136,7 +138,7 @@ pub(crate) fn tombstone_and_delete_device(
             protocol: device.protocol,
             external_id: device.external_id,
             friendly_name: device.friendly_name,
-            device_type: device.device_type,
+            device_type: DeviceType::parse(&device.device_type),
             model: device.model,
             room_id: device.room_id,
             component_rooms: serde_json::Value::Object(components),
@@ -148,7 +150,7 @@ pub(crate) fn tombstone_and_delete_device(
                 device_tombstones::protocol.eq(&tombstone.protocol),
                 device_tombstones::external_id.eq(&tombstone.external_id),
                 device_tombstones::friendly_name.eq(&tombstone.friendly_name),
-                device_tombstones::device_type.eq(&tombstone.device_type),
+                device_tombstones::device_type.eq(tombstone.device_type.as_str()),
                 device_tombstones::model.eq(&tombstone.model),
                 device_tombstones::room_id.eq(tombstone.room_id),
                 device_tombstones::component_rooms.eq(&tombstone.component_rooms),
@@ -316,6 +318,31 @@ mod tests {
                 tombstone_and_delete_device(conn, device.id, removed_at).unwrap(),
                 None
             );
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn a_tombstone_keeps_an_unrecognised_stored_device_type_as_other() {
+        on_test_database(|conn| {
+            let device = insert_device(conn, None);
+            diesel::update(devices::table.filter(devices::id.eq(device.id)))
+                .set(devices::device_type.eq("Router"))
+                .execute(conn)
+                .unwrap();
+
+            let tombstone = tombstone_and_delete_device(conn, device.id, Utc::now())
+                .unwrap()
+                .expect("tombstone");
+
+            let stored = device_tombstones::table
+                .filter(device_tombstones::device_id.eq(device.id))
+                .select(device_tombstones::device_type)
+                .get_result::<String>(conn)
+                .unwrap();
+            assert_eq!(stored, "other");
+            assert_eq!(tombstone.device_type, DeviceType::Other);
         })
         .await;
     }
@@ -496,8 +523,14 @@ mod tests {
                 device.id
             };
             let tombstone_with = |conn: &mut PgConnection, device_type: &str| {
-                let id = device_with(conn, device_type);
+                let id = insert_device(conn, None).id;
                 tombstone_and_delete_device(conn, id, Utc::now()).unwrap();
+                diesel::update(
+                    device_tombstones::table.filter(device_tombstones::device_id.eq(id)),
+                )
+                .set(device_tombstones::device_type.eq(device_type))
+                .execute(conn)
+                .unwrap();
                 id
             };
             let devices_before = [
