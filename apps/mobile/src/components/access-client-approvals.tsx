@@ -1,32 +1,13 @@
-import { useAccessClientApprovals, useController } from '@nemu/controller'
 import {
-    type AccessClientApproval,
-    type AccessClientApprovalDecision,
-    ApiError,
-} from '@nemu/protocol'
-import { useState } from 'react'
+    formatRequestedAt,
+    useAccessClientApprovalDecisions,
+    useController,
+} from '@nemu/controller'
 import { View } from 'react-native'
 
 import { Button } from '~/components/ui/button'
 import { Text } from '~/components/ui/text'
 import { isConnected } from '~/lib/connection'
-
-const REFUSALS: Partial<Record<string, string>> = {
-    approval_not_found: 'That request is gone. It may have expired.',
-    approval_not_pending: 'Someone already decided that request.',
-}
-
-/** When a request was made, in the phone's own format. */
-export function formatRequestedAt(iso: string): string {
-    const date = new Date(iso)
-    if (Number.isNaN(date.getTime())) return iso
-    return date.toLocaleString([], {
-        month: 'short',
-        day: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-    })
-}
 
 /**
  * Pending Access Client approval requests (ADR-0039): a new phone or
@@ -36,29 +17,9 @@ export function formatRequestedAt(iso: string): string {
  */
 export function AccessClientApprovals() {
     const { status } = useController()
-    const { approvals, error, decide } = useAccessClientApprovals()
-    const [busy, setBusy] = useState<string | null>(null)
-    const [decideError, setDecideError] = useState<string | null>(null)
+    const { approvals, error, busyApprovalId, decideError, decide } =
+        useAccessClientApprovalDecisions()
     const live = isConnected(status)
-
-    async function handleDecide(
-        approval: AccessClientApproval,
-        decision: AccessClientApprovalDecision
-    ) {
-        setBusy(approval.approvalId)
-        setDecideError(null)
-        try {
-            await decide(approval.approvalId, decision)
-        } catch (err) {
-            setDecideError(
-                (err instanceof ApiError && REFUSALS[err.code]) ||
-                    (err instanceof Error && err.message) ||
-                    'Could not decide that request. Try again.'
-            )
-        } finally {
-            setBusy(null)
-        }
-    }
 
     const shownError = decideError ?? (live ? error?.message : null)
 
@@ -107,18 +68,14 @@ export function AccessClientApprovals() {
                         <View className="flex-row gap-3">
                             <Button
                                 accessibilityLabel={`Approve ${approval.label}`}
-                                disabled={busy !== null}
-                                onPress={() =>
-                                    void handleDecide(approval, 'approve')
-                                }
+                                disabled={busyApprovalId !== null}
+                                onPress={() => void decide(approval, 'approve')}
                                 title="Approve"
                             />
                             <Button
                                 accessibilityLabel={`Deny ${approval.label}`}
-                                disabled={busy !== null}
-                                onPress={() =>
-                                    void handleDecide(approval, 'deny')
-                                }
+                                disabled={busyApprovalId !== null}
+                                onPress={() => void decide(approval, 'deny')}
                                 title="Deny"
                                 variant="ghost"
                             />

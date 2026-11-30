@@ -6,18 +6,17 @@ import {
     clearRememberedBaseUrl,
     clearRememberedControllerId,
     discardLegacyClientTokens,
+    formatRequestedAt,
     getRememberedBaseUrl,
     getRememberedControllerId,
-    useAccessClientApprovals,
+    useAccessClientApprovalDecisions,
     useController,
 } from '@nemu/controller'
-import {
-    type AccessClient,
-    type AccessClientApproval,
-    type AccessClientApprovalDecision,
-    ApiError,
-    type HouseholdMember,
-    type ReleaseChannel,
+import type {
+    AccessClient,
+    AccessClientApproval,
+    HouseholdMember,
+    ReleaseChannel,
 } from '@nemu/protocol'
 import { Badge } from '@nemu/ui/components/badge'
 import { Button } from '@nemu/ui/components/button'
@@ -916,22 +915,6 @@ function ClientRow({
     )
 }
 
-const APPROVAL_REFUSALS: Partial<Record<string, string>> = {
-    approval_not_found: 'That request is gone. It may have expired.',
-    approval_not_pending: 'Someone already decided that request.',
-}
-
-function formatRequestedAt(iso: string): string {
-    const date = new Date(iso)
-    if (Number.isNaN(date.getTime())) return iso
-    return date.toLocaleString([], {
-        month: 'short',
-        day: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-    })
-}
-
 /**
  * Pending Access Client approval requests (ADR-0039): a Member's new phone
  * or browser waits here for one tap. Over LAN or Relay; an Owner sees every
@@ -944,29 +927,8 @@ function ApprovalsCard({
     connected: boolean
     members: HouseholdMember[]
 }) {
-    const { approvals, error, decide } = useAccessClientApprovals()
-    const [busy, setBusy] = useState<string | null>(null)
-    const [decideError, setDecideError] = useState<string | null>(null)
-
-    async function handleDecide(
-        approval: AccessClientApproval,
-        decision: AccessClientApprovalDecision
-    ) {
-        setBusy(approval.approvalId)
-        setDecideError(null)
-        try {
-            await decide(approval.approvalId, decision)
-        } catch (err) {
-            setDecideError(
-                (err instanceof ApiError && APPROVAL_REFUSALS[err.code]) ||
-                    (err instanceof Error
-                        ? err.message
-                        : 'Could not decide the request')
-            )
-        } finally {
-            setBusy(null)
-        }
-    }
+    const { approvals, error, busyApprovalId, decideError, decide } =
+        useAccessClientApprovalDecisions()
 
     const owner = (approval: AccessClientApproval) => {
         const member = members.find(
@@ -1009,9 +971,9 @@ function ApprovalsCard({
                                     </p>
                                 </div>
                                 <Button
-                                    disabled={busy !== null}
+                                    disabled={busyApprovalId !== null}
                                     onClick={() =>
-                                        void handleDecide(approval, 'deny')
+                                        void decide(approval, 'deny')
                                     }
                                     size="sm"
                                     variant="ghost"
@@ -1019,9 +981,9 @@ function ApprovalsCard({
                                     Deny
                                 </Button>
                                 <Button
-                                    disabled={busy !== null}
+                                    disabled={busyApprovalId !== null}
                                     onClick={() =>
-                                        void handleDecide(approval, 'approve')
+                                        void decide(approval, 'approve')
                                     }
                                     size="sm"
                                 >
