@@ -18,6 +18,9 @@ use super::envelope::{
 use super::grant::{self, AccessGrant};
 use super::hpke;
 use super::invitation::{self, SignedInvitationProjection};
+use super::local_pairing::{
+    self, PairRequest, PairingStart, SealedPairRequest, SignedPairingStart,
+};
 use super::projection::{self, SignedMembershipProjection};
 use super::replay::ReplayWindow;
 use super::session::{self, LocalSessionChallenge};
@@ -730,6 +733,117 @@ fn ed25519_and_x25519_edge_cases_are_refused() {
             .verify_strict(&h(&v["message"]), &signature)
             .is_err()
     );
+}
+
+#[test]
+fn local_pairing_starts_and_requests_seal_open_and_reject() {
+    let vectors = vectors();
+    let keys = keys(&vectors);
+    let v = &vectors["localPairing"];
+    let nonce: [u8; 32] = h32(&v["start"]["nonce"]);
+    let signing_key = h32(&v["start"]["signingKey"]);
+    let encryption_key = h32(&v["start"]["encryptionKey"]);
+    let start = PairingStart {
+        run_id: s(&v["start"]["runId"]),
+        controller_id: s(&v["start"]["controllerId"]),
+        nonce: &nonce,
+        signing_key: &signing_key,
+        encryption_key: &encryption_key,
+    };
+    assert_eq!(signing_key, keys.controller.signing_public);
+    assert_eq!(encryption_key, keys.controller.encryption_public);
+    assert_eq!(
+        hex::encode(local_pairing::start_message(&start)),
+        s(&v["start"]["message"])
+    );
+    let signed: SignedPairingStart = serde_json::from_value(v["start"]["signed"].clone()).unwrap();
+    assert_eq!(
+        local_pairing::sign_start(&keys.controller.signing, &start),
+        signed
+    );
+
+    // The Access Client checks starts; Core only needs its signatures to
+    // fail where the vectors say a signature is at fault.
+    for r in array(&v["rejections"]["starts"]) {
+        if s(&r["expectedError"]) != "bad_signature" {
+            continue;
+        }
+        let signed: SignedPairingStart = serde_json::from_value(r["signed"].clone()).unwrap();
+        let (Some(nonce), Some(signing), Some(encryption), Some(signature)) = (
+            super::wire::b64url_decode(&signed.nonce).and_then(|n| <[u8; 32]>::try_from(n).ok()),
+            super::wire::b64url_decode_32(&signed.signing_key),
+            super::wire::b64url_decode_32(&signed.encryption_key),
+            super::wire::b64url_decode_64(&signed.signature),
+        ) else {
+            panic!("{} decodes", s(&r["name"]));
+        };
+        let message = local_pairing::start_message(&PairingStart {
+            run_id: &signed.run_id,
+            controller_id: &signed.controller_id,
+            nonce: &nonce,
+            signing_key: &signing,
+            encryption_key: &encryption,
+        });
+        assert!(
+            !controller_auth::verify(&keys.controller.signing_public, &message, &signature),
+            "{}",
+            s(&r["name"])
+        );
+    }
+
+    for q in array(&v["requests"]) {
+        let request = PairRequest {
+            session_token: s(&q["sessionToken"]).to_string(),
+            signing_key: keys.access_client.signing_public,
+            encryption_key: keys.access_client.encryption_public,
+            label: s(&q["label"]).to_string(),
+        };
+        assert_eq!(
+            hex::encode(local_pairing::proof_message(&start, &request)),
+            s(&q["proofMessage"]),
+            "{}",
+            s(&q["name"])
+        );
+        let sealed: SealedPairRequest = serde_json::from_value(q["sealed"].clone()).unwrap();
+        assert_eq!(
+            local_pairing::seal_with_ikm(
+                &start,
+                &request,
+                &keys.access_client.signing,
+                &h(&q["ikmE"])
+            )
+            .unwrap(),
+            sealed,
+            "{}",
+            s(&q["name"])
+        );
+        assert_eq!(
+            hex::encode(local_pairing::encode_payload(
+                &start,
+                &request,
+                &h64(&q["proof"])
+            )),
+            s(&q["payload"])
+        );
+        assert_eq!(
+            local_pairing::open(&sealed, &start, &keys.controller.encryption_secret).unwrap(),
+            request,
+            "{}",
+            s(&q["name"])
+        );
+    }
+
+    for r in array(&v["rejections"]["requests"]) {
+        let sealed: SealedPairRequest = serde_json::from_value(r["sealed"].clone()).unwrap();
+        let error = local_pairing::open(&sealed, &start, &keys.controller.encryption_secret)
+            .expect_err(s(&r["name"]));
+        assert_eq!(
+            error.to_string(),
+            s(&r["expectedError"]),
+            "{}",
+            s(&r["name"])
+        );
+    }
 }
 
 #[test]
