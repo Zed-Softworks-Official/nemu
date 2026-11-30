@@ -123,7 +123,9 @@ follow its steps 1, 2, 4, 6, and 9, with these overrides:
   Your worktree starts from integration branch <name> at <sha>; confirm it.
   Read AGENTS.md and CODING_STANDARDS.md, then every principle skill
   CODING_STANDARDS.md lists that applies to this ticket. Build it with the
-  tdd skill. Commit on your branch with `Refs <ticket id>` in each body.
+  tdd skill. The ticket's acceptance criteria are the agreed test seams:
+  don't ask the user to confirm seams, and report any seam you chose beyond
+  them. Commit on your branch with `Refs <ticket id>` in each body.
   Before finishing, merge local <integration branch> into your branch.
   Do not push, open PRs, or change Linear. Report follow-ups to me instead
   of filing them. Last line: BRANCH <name> HEAD <sha>
