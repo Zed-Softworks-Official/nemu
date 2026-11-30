@@ -135,7 +135,7 @@ describe('SetupPage', () => {
 
         expect(
             await screen.findByText(
-                'Use a current version of Chrome, Edge, Safari or Firefox to pair this browser.'
+                'This browser can’t keep the keys Nemu needs to pair. On iPhone or iPad, use the Nemu app instead. On a computer, use Chrome, Edge or Firefox.'
             )
         ).toBeInTheDocument()
         expect(

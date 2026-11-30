@@ -53,7 +53,7 @@ const CONVEX_PAIR_POLL_MS = 1_000
 const CLAIM_LINK_KEY = 'nemu.setup.claimLink'
 
 const UNSUPPORTED_BROWSER_MESSAGE =
-    'Use a current version of Chrome, Edge, Safari or Firefox to pair this browser.'
+    'This browser can’t keep the keys Nemu needs to pair. On iPhone or iPad, use the Nemu app instead. On a computer, use Chrome, Edge or Firefox.'
 
 /**
  * Waits until Nemu cloud lists the Home for this Account. Convex learns of
