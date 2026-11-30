@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
-import { afterEach, describe, it } from 'node:test'
+import { afterEach, beforeEach, describe, it, mock } from 'node:test'
 import { ApiError } from '@nemu/protocol'
-import { ControllerConnection } from './connection.ts'
+import {
+    ControllerConnection,
+    type ControllerConnectors,
+} from './connection.ts'
 import {
     FakeController,
     fakeAccessClientKeyStore,
@@ -276,6 +279,166 @@ describe('ControllerConnection for a selected Home', () => {
         await starting
 
         assert.equal(home.connectedTransports().length, 0)
+    })
+})
+
+describe('Stopping a ControllerConnection', () => {
+    const reprobeIntervalMs = 1_000
+
+    beforeEach(() => mock.timers.enable({ apis: ['setInterval'] }))
+    afterEach(() => mock.timers.reset())
+
+    async function settle(): Promise<void> {
+        for (let i = 0; i < 20; i++) {
+            await new Promise((resolve) => setImmediate(resolve))
+        }
+    }
+
+    function held(): { wait: Promise<void>; release: () => void } {
+        let release = () => {}
+        const wait = new Promise<void>((resolve) => {
+            release = resolve
+        })
+        return { wait, release }
+    }
+
+    function slowSession(home: FakeController) {
+        const fake = fakeControllerConnectors(home)
+        const steps = {
+            discoveries: 0,
+            identify: null as { wait: Promise<void> } | null,
+            connect: null as { wait: Promise<void> } | null,
+        }
+        const slowConnect = <T extends { connect(): Promise<void> }>(
+            transport: T
+        ): T => {
+            const connect = transport.connect.bind(transport)
+            transport.connect = async () => {
+                await steps.connect?.wait
+                await connect()
+            }
+            return transport
+        }
+        const connectors: ControllerConnectors = {
+            async discover(candidates, remembered) {
+                steps.discoveries++
+                return await fake.discover(candidates, remembered)
+            },
+            async identify(baseUrl) {
+                await steps.identify?.wait
+                return await fake.identify(baseUrl)
+            },
+            createLanTransport: (options) =>
+                slowConnect(fake.createLanTransport(options)),
+            createRelayTransport: (options) => {
+                const relay = fake.createRelayTransport(options)
+                return relay && slowConnect(relay)
+            },
+        }
+        const connection = connect({
+            controllerId: home.controllerId,
+            accessClientKeyStore: fakeAccessClientKeyStore({
+                [home.controllerId]: 'client-a',
+            }),
+            lanCandidates: [home.baseUrl],
+            connectors,
+            reprobeIntervalMs,
+        })
+        return { connection, steps }
+    }
+
+    function relayHome(): FakeController {
+        return new FakeController({
+            controllerId: 'home-a',
+            lanReachable: false,
+            acceptedAccessClients: ['client-a'],
+        })
+    }
+
+    it('attaches no LAN transport when stopped during a slow LAN re-check identify', async () => {
+        const home = relayHome()
+        const { connection, steps } = slowSession(home)
+        await connection.start()
+        assert.equal(connection.getStatus().mode, 'relay')
+
+        home.lanReachable = true
+        const identify = held()
+        steps.identify = identify
+        mock.timers.tick(reprobeIntervalMs)
+        await settle()
+        connection.stop()
+        identify.release()
+        await settle()
+
+        assert.equal(connection.getStatus().mode, 'offline')
+        assert.deepEqual(home.connectedTransports(), [])
+    })
+
+    it('disconnects a LAN transport that connects after a stop', async () => {
+        const home = relayHome()
+        const { connection, steps } = slowSession(home)
+        await connection.start()
+
+        home.lanReachable = true
+        const lanConnect = held()
+        steps.connect = lanConnect
+        mock.timers.tick(reprobeIntervalMs)
+        await settle()
+        connection.stop()
+        lanConnect.release()
+        await settle()
+
+        assert.equal(connection.getStatus().mode, 'offline')
+        assert.deepEqual(home.connectedTransports(), [])
+    })
+
+    it('does not fall back to Relay after a stop', async () => {
+        const home = relayHome()
+        home.relayReachable = false
+        const { connection, steps } = slowSession(home)
+        await connection.start()
+        assert.equal(connection.getStatus().mode, 'offline')
+
+        home.relayReachable = true
+        const relayConnect = held()
+        steps.connect = relayConnect
+        mock.timers.tick(reprobeIntervalMs)
+        await settle()
+        connection.stop()
+        relayConnect.release()
+        await settle()
+
+        assert.equal(connection.getStatus().mode, 'offline')
+        assert.deepEqual(home.connectedTransports(), [])
+    })
+
+    it('runs one re-probe loop after a stop and start during a slow first probe', async () => {
+        const home = relayHome()
+        const { connection, steps } = slowSession(home)
+        home.lanReachable = true
+        const identify = held()
+        steps.identify = identify
+
+        const first = connection.start()
+        await settle()
+        connection.stop()
+        home.lanReachable = false
+        const second = connection.start()
+        identify.release()
+        await Promise.all([first, second])
+        assert.equal(connection.getStatus().mode, 'relay')
+        assert.equal(home.connectedTransports().length, 1)
+
+        const before = steps.discoveries
+        mock.timers.tick(reprobeIntervalMs)
+        await settle()
+        assert.equal(steps.discoveries - before, 1)
+
+        connection.stop()
+        const stopped = steps.discoveries
+        mock.timers.tick(reprobeIntervalMs * 3)
+        await settle()
+        assert.equal(steps.discoveries, stopped)
     })
 })
 
