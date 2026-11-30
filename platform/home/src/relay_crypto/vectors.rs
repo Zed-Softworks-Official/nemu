@@ -158,6 +158,10 @@ fn controller_id_is_derived_from_the_identity_key() {
         crate::crypto::derive_controller_id(&h32(&v["signingPublic"])),
         s(&v["controllerId"])
     );
+    assert_eq!(
+        crate::identity::lan_hostname_for(s(&v["controllerId"]), s(&v["lanZone"])),
+        s(&v["lanHostname"])
+    );
 }
 
 #[test]
