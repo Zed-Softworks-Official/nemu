@@ -6,7 +6,7 @@
  * every reading is an integer at scale 3. Readings are absolute; cumulative
  * energy is never turned into a delta here. Core starts a new Meter epoch when
  * a cumulative counter falls by more than its resolution
- * (`platform/core/src/capabilities/meter_epoch.rs`), so a reset counter is
+ * (`platform/home/src/capabilities/meter_epoch.rs`), so a reset counter is
  * published as its new absolute value, never as a negative or huge jump.
  */
 import type {

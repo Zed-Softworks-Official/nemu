@@ -1,28 +1,15 @@
-//! The Device description Zigbee2MQTT publishes on `bridge/devices`. The
-//! registry reads it to sync Devices, so it lives with them; `nemu-mqtt`
-//! parses it.
+//! A Device as its bridge describes it in `bridge/devices`, already normalized
+//! by `nemu-mqtt`. The registry syncs Devices from these.
 
-use serde::{Deserialize, Serialize};
-use serde_json::Value as JsonValue;
+use crate::devices::DeviceLimits;
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct Z2mDeviceDescriptor {
-    pub(crate) ieee_address: String,
+#[derive(Debug, Clone)]
+pub struct DeviceDescriptor {
+    /// The bridge-scoped identity: the ieee address for Zigbee, the node id for
+    /// Matter.
+    pub external_id: String,
     pub friendly_name: String,
-    #[serde(rename = "type")]
-    pub(crate) device_type: String,
-    #[serde(default)]
-    pub(crate) model_id: Option<String>,
-    #[serde(default)]
-    pub definition: Option<Z2mDefinition>,
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct Z2mDefinition {
-    #[serde(default)]
+    pub device_type: String,
     pub model: Option<String>,
-    #[serde(default)]
-    pub(crate) description: Option<String>,
-    #[serde(default)]
-    pub(crate) exposes: Option<Vec<JsonValue>>,
+    pub limits: DeviceLimits,
 }

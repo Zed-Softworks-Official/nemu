@@ -169,6 +169,19 @@ pub async fn clear_memberships(pool: &DbPool) {
     .await;
 }
 
+/// Empties the Home's Rooms, with the component placements that pin them.
+pub async fn clear_rooms(pool: &DbPool) {
+    use crate::db::schema::{component_rooms, rooms};
+    use diesel::prelude::*;
+
+    on_test_database(pool, |conn| {
+        diesel::delete(component_rooms::table).execute(conn)?;
+        diesel::delete(rooms::table).execute(conn)?;
+        Ok(())
+    })
+    .await;
+}
+
 /// Changes a Member's role behind the Controller's back, as another
 /// Controller process sharing the database would.
 pub async fn set_member_role(pool: &DbPool, user_id: &str, role: &str) {

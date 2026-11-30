@@ -5,7 +5,8 @@ pub(crate) mod registry;
 pub(crate) mod setup_store;
 pub(crate) mod state_cache;
 
-pub use descriptor::{Z2mDefinition, Z2mDeviceDescriptor};
+pub use descriptor::DeviceDescriptor;
+pub use limits::{DeviceLimits, ValueRange};
 pub use protocol::Protocol;
 pub use registry::DeviceRegistry;
 pub use state_cache::StateCache;
