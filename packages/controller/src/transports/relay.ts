@@ -181,6 +181,8 @@ export type RelayTransportOptions = {
      * an active Membership always re-reads it.
      */
     membershipRefreshMs?: number
+    /** How long `connect()` waits for Convex to be reachable. */
+    connectTimeoutMs?: number
 }
 
 /** Convex refuses `relay:send` with this when the projection is not active. */
@@ -238,6 +240,7 @@ export class RelayTransport implements ControllerTransport {
     private readonly listeners = new Set<(event: DeviceEvent) => void>()
     private readonly watchRenewalMs: number
     private readonly membershipRefreshMs: number
+    private readonly connectTimeoutMs: number
     /** When the projection was last read, in ms; never at first. */
     private membershipReadAt = Number.NEGATIVE_INFINITY
     private connected = false
@@ -256,11 +259,13 @@ export class RelayTransport implements ControllerTransport {
         this.commandTimeoutMs = options.commandTimeoutMs ?? 20_000
         this.watchRenewalMs = options.watchRenewalMs ?? 20_000
         this.membershipRefreshMs = options.membershipRefreshMs ?? 30_000
+        this.connectTimeoutMs = options.connectTimeoutMs ?? 5_000
     }
 
     async connect(): Promise<void> {
         // Without keys for this Home there is nothing to seal with.
         const record = await this.record()
+        await this.reachConvex()
         // Address the current identity epoch from the first request. An
         // ended Membership surfaces on the first request instead.
         await this.syncMembership(record, { force: true }).catch(() => {})
@@ -274,6 +279,40 @@ export class RelayTransport implements ControllerTransport {
             // The renewal interval retries.
         })
         this.schedulePushPoll()
+    }
+
+    /**
+     * Resolves once Convex's socket is up. Convex queues work while offline,
+     * so without this a phone with no network would report Relay as connected.
+     */
+    private async reachConvex(): Promise<void> {
+        const reachable = () =>
+            this.convex.connectionState().isWebSocketConnected
+        if (reachable()) return
+        await new Promise<void>((resolve, reject) => {
+            const settle = (error?: ApiError) => {
+                clearTimeout(timer)
+                unsubscribe()
+                if (error) reject(error)
+                else resolve()
+            }
+            const timer = setTimeout(
+                () =>
+                    settle(
+                        new ApiError(
+                            'relay_disconnected',
+                            'Not connected to the Relay'
+                        )
+                    ),
+                this.connectTimeoutMs
+            )
+            const unsubscribe = this.convex.subscribeToConnectionState(
+                (state) => {
+                    if (state.isWebSocketConnected) settle()
+                }
+            )
+            if (reachable()) settle()
+        })
     }
 
     disconnect(): void {
