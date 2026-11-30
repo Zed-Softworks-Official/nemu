@@ -15,7 +15,7 @@ pub fn spawn(pool: DbPool) {
             if let Err(error) = nemu_home::ledger::sweep(&pool, now).await {
                 warn!(%error, "command ledger sweep failed");
             }
-            if let Err(error) = nemu_relay::store::sweep(&pool, now).await {
+            if let Err(error) = nemu_home::relay_requests::sweep(&pool, now).await {
                 warn!(%error, "relay outcome sweep failed");
             }
             if let Err(error) = nemu_home::audit::sweep(&pool, now).await {

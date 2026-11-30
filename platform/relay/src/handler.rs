@@ -27,7 +27,7 @@ use uuid::Uuid;
 
 use crate::dispatch::{self, RelayAction};
 use crate::state::RelayState;
-use crate::store::{self, Claim};
+use crate::store;
 use nemu_home::caller::AuthenticatedClient;
 pub use nemu_home::identity::{
     IDENTITY_EPOCH_SETTING, INITIAL_IDENTITY_EPOCH, current_identity_epoch,
@@ -39,6 +39,7 @@ use nemu_home::relay_crypto::envelope::{
     SealedResponse, TOMBSTONED_ACCESS_CLIENT, UNKNOWN_ACCESS_CLIENT, open_request, reply_keys,
     seal_response,
 };
+use nemu_home::relay_requests::{self, Claim};
 use nemu_protocol::relay_error;
 
 /// Handles one sealed request. Returns the sealed reply to post to the
@@ -73,7 +74,7 @@ async fn handle(
     // only after the Home, epoch, and expiry checks pass.
     let (status, caller) = lookup(state, &sealed.header.access_client_id).await?;
     let window = match &caller {
-        Some(caller) => store::load_window(&state.home.db, caller.id).await?,
+        Some(caller) => relay_requests::load_window(&state.home.db, caller.id).await?,
         None => Default::default(),
     };
 
@@ -100,7 +101,7 @@ async fn handle(
     let Some(caller) = caller else {
         return Ok(None);
     };
-    if !store::advance_window(&state.home.db, caller.id, window, opened.window).await? {
+    if !relay_requests::advance_window(&state.home.db, caller.id, window, opened.window).await? {
         // Another delivery of a request moved the window first.
         return Ok(None);
     }
@@ -161,7 +162,7 @@ async fn run(
         return Ok(dispatch::dispatch(state, &caller.auth, request, &ledger_id, action).await);
     }
 
-    let claim = store::claim(
+    let claim = relay_requests::claim(
         &state.home.db,
         caller.id,
         request_id,
@@ -190,8 +191,13 @@ async fn run(
             let command = action.is_command();
             let reply = dispatch::dispatch(state, &caller.auth, request, &ledger_id, action).await;
             if !command {
-                store::save_outcome(&state.home.db, caller.id, request_id, reply.to_string())
-                    .await?;
+                relay_requests::save_outcome(
+                    &state.home.db,
+                    caller.id,
+                    request_id,
+                    reply.to_string(),
+                )
+                .await?;
             }
             Ok(reply)
         }

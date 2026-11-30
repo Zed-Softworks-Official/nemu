@@ -10,7 +10,8 @@ pub use protocol::Protocol;
 pub use registry::DeviceRegistry;
 pub use state_cache::StateCache;
 
-use nemu_db::models::Device;
+/// A Device row as the registry holds it.
+pub use nemu_db::models::Device;
 
 /// The MQTT topic segment core addresses a device by: z2m routes by friendly
 /// name, the matter bridge routes by external id (`nodeId` for strips and

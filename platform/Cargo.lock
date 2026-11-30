@@ -1633,8 +1633,6 @@ version = "0.0.0"
 dependencies = [
  "axum",
  "chrono",
- "deadpool-diesel",
- "diesel",
  "futures-util",
  "nemu-home",
  "nemu-protocol",
@@ -1721,7 +1719,6 @@ dependencies = [
  "base64 0.23.0",
  "chrono",
  "convex",
- "diesel",
  "ed25519-dalek",
  "futures-util",
  "hex",

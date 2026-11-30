@@ -28,6 +28,7 @@ pub mod ledger;
 pub mod members;
 pub mod pairing;
 pub mod relay_crypto;
+pub mod relay_requests;
 pub mod session;
 pub mod setup;
 mod state;
@@ -36,8 +37,9 @@ pub mod test_support;
 pub mod updater_control;
 pub mod updates;
 
-/// The schema and models, under the path domain code has always used.
-pub use nemu_db as db;
+/// The schema and models, under the path domain code has always used. Not
+/// re-exported: transports reach the database only through this crate.
+use nemu_db as db;
 
 pub use caller::AuthenticatedClient;
 pub use command_publisher::CommandPublisher;

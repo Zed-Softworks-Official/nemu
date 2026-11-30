@@ -127,3 +127,55 @@ pub fn home(pool: DbPool, controller_id: &str) -> Home {
         account_verifier: None,
     }
 }
+
+/// The isolated test database, and the lock tests hold while they own its
+/// Membership and Access Client tables.
+pub use nemu_db::{HOME_TABLES, test_pool};
+
+async fn on_test_database(
+    pool: &DbPool,
+    run: impl FnOnce(&mut diesel::PgConnection) -> diesel::QueryResult<()> + Send + 'static,
+) {
+    pool.get()
+        .await
+        .expect("connect to the isolated test database")
+        .interact(run)
+        .await
+        .expect("test database interaction")
+        .expect("test database query");
+}
+
+/// Empties the Home's Memberships and Access Clients, with their replay
+/// windows, stored outcomes and tombstones, and forgets the identity epoch.
+pub async fn clear_memberships(pool: &DbPool) {
+    use crate::db::schema::{access_clients, members, settings};
+    use diesel::prelude::*;
+
+    on_test_database(pool, |conn| {
+        // Replay windows and stored outcomes go with their Access Clients.
+        diesel::delete(access_clients::table).execute(conn)?;
+        diesel::delete(members::table).execute(conn)?;
+        // Deleting Access Clients tombstones them, and tests reuse key seeds.
+        diesel::sql_query("TRUNCATE access_client_tombstones").execute(conn)?;
+        diesel::delete(settings::table.find(crate::identity::IDENTITY_EPOCH_SETTING))
+            .execute(conn)?;
+        Ok(())
+    })
+    .await;
+}
+
+/// Changes a Member's role behind the Controller's back, as another
+/// Controller process sharing the database would.
+pub async fn set_member_role(pool: &DbPool, user_id: &str, role: &str) {
+    use crate::db::schema::members;
+    use diesel::prelude::*;
+
+    let (user_id, role) = (user_id.to_string(), role.to_string());
+    on_test_database(pool, move |conn| {
+        diesel::update(members::table.filter(members::user_id.eq(user_id)))
+            .set(members::role.eq(role))
+            .execute(conn)
+            .map(|_| ())
+    })
+    .await;
+}

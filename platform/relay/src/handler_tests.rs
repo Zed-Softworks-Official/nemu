@@ -9,7 +9,6 @@
 
 use std::sync::Arc;
 
-use diesel::prelude::*;
 use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -18,35 +17,24 @@ use super::*;
 use crate::state::RelayState;
 use nemu_home::DbPool;
 use nemu_home::crypto::{ControllerEncryptionKey, ControllerKeypair};
-use nemu_home::db::schema::{access_clients, command_outcomes, members, rooms, settings};
 use nemu_home::identity::ControllerIdentity;
 use nemu_home::pairing::access_clients::{AccessClientInput, insert_access_client};
-use nemu_home::pairing::members::insert_member;
+use nemu_home::pairing::members::{find_member_by_user_id, insert_member};
 use nemu_home::relay_crypto::envelope::{open_response, seal_request};
 use nemu_home::relay_crypto::hpke;
 use nemu_home::relay_crypto::wire::{b64url_decode, b64url_encode};
+use nemu_home::test_support;
 
 const CONTROLLER_ID: &str = "nemu_00000000cafef00d";
 
 async fn empty_home() -> DbPool {
-    let pool = nemu_home::db::test_pool();
-    let conn = pool.get().await.unwrap();
-    conn.interact(|conn| {
-        // Replay windows and stored outcomes go with their Access Clients.
-        diesel::delete(access_clients::table).execute(conn)?;
-        diesel::delete(members::table).execute(conn)?;
-        // Deleting Access Clients tombstones them, and tests reuse key seeds.
-        diesel::sql_query("TRUNCATE access_client_tombstones").execute(conn)?;
-        diesel::delete(settings::table.find(IDENTITY_EPOCH_SETTING)).execute(conn)
-    })
-    .await
-    .unwrap()
-    .unwrap();
+    let pool = test_support::test_pool();
+    test_support::clear_memberships(&pool).await;
     pool
 }
 
 fn app_state(pool: DbPool, identity: Arc<ControllerIdentity>) -> RelayState {
-    let mut home = nemu_home::test_support::home(pool, CONTROLLER_ID);
+    let mut home = test_support::home(pool, CONTROLLER_ID);
     home.identity = identity;
     RelayState::new(home, None)
 }
@@ -203,18 +191,13 @@ impl Home {
         client.open(sent, self.mailbox.deliver(&sent.sealed).await)
     }
 
-    async fn count_rooms(&self, name: &str) -> i64 {
-        let name = name.to_string();
-        let conn = self.state().home.db.get().await.unwrap();
-        conn.interact(move |conn| {
-            rooms::table
-                .filter(rooms::name.eq(name))
-                .count()
-                .get_result::<i64>(conn)
-        })
-        .await
-        .unwrap()
-        .unwrap()
+    async fn count_rooms(&self, name: &str) -> usize {
+        nemu_home::setup::load_rooms(&self.state().home)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|room| room.name == name)
+            .count()
     }
 }
 
@@ -225,7 +208,7 @@ fn error_code(reply: &Value) -> &str {
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_sealed_request_is_answered_as_its_access_client() {
-    let _home = nemu_home::db::HOME_TABLES.lock().await;
+    let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
     let mut client = home.client("user_owner", "owner", 1).await;
 
@@ -241,22 +224,14 @@ async fn a_sealed_request_is_answered_as_its_access_client() {
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn the_role_is_read_on_every_request() {
-    let _home = nemu_home::db::HOME_TABLES.lock().await;
+    let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
     let mut client = home.client("user_member", "member", 2).await;
 
     let sent = client.seal("r1", json!({ "type": "getSession" }));
     assert_eq!(home.exchange(&client, &sent).await["role"], "member");
 
-    let conn = home.state().home.db.get().await.unwrap();
-    conn.interact(|conn| {
-        diesel::update(members::table.filter(members::user_id.eq("user_member")))
-            .set(members::role.eq("owner"))
-            .execute(conn)
-    })
-    .await
-    .unwrap()
-    .unwrap();
+    test_support::set_member_role(&home.state().home.db, "user_member", "owner").await;
     let sent = client.seal("r2", json!({ "type": "getSession" }));
     assert_eq!(home.exchange(&client, &sent).await["role"], "owner");
 }
@@ -264,7 +239,7 @@ async fn the_role_is_read_on_every_request() {
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn envelopes_for_another_home_or_garbled_ones_are_dropped() {
-    let _home = nemu_home::db::HOME_TABLES.lock().await;
+    let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
     let mut client = home.client("user_owner", "owner", 1).await;
 
@@ -281,7 +256,7 @@ async fn envelopes_for_another_home_or_garbled_ones_are_dropped() {
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_retired_epoch_is_answered_with_the_current_one_and_readdressed() {
-    let _home = nemu_home::db::HOME_TABLES.lock().await;
+    let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
     let mut client = home.client("user_owner", "owner", 1).await;
     // A restore moved the Home to epoch 2.
@@ -304,7 +279,7 @@ async fn a_retired_epoch_is_answered_with_the_current_one_and_readdressed() {
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn an_envelope_past_its_expiry_and_skew_is_refused() {
-    let _home = nemu_home::db::HOME_TABLES.lock().await;
+    let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
     let mut client = home.client("user_owner", "owner", 1).await;
     let action = json!({ "type": "createRoom", "name": "Late Room" });
@@ -329,7 +304,7 @@ const CLOCK_SKEW: u64 = nemu_home::relay_crypto::envelope::CLOCK_SKEW_MS;
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn unknown_and_tombstoned_access_clients_are_told_to_pair_again() {
-    let _home = nemu_home::db::HOME_TABLES.lock().await;
+    let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
     let mut client = home.client("user_owner", "owner", 1).await;
     let mut stranger = home.client("user_other", "member", 3).await;
@@ -358,7 +333,7 @@ async fn unknown_and_tombstoned_access_clients_are_told_to_pair_again() {
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_request_signed_by_another_key_gets_no_reply() {
-    let _home = nemu_home::db::HOME_TABLES.lock().await;
+    let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
     let mut client = home.client("user_owner", "owner", 1).await;
     let impostor = SigningKey::from_bytes(&[42u8; 32]);
@@ -381,7 +356,7 @@ async fn a_request_signed_by_another_key_gets_no_reply() {
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_tampered_request_earns_no_reply_its_sender_accepts() {
-    let _home = nemu_home::db::HOME_TABLES.lock().await;
+    let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
     let mut client = home.client("user_owner", "owner", 1).await;
     let sent = client.seal("r1", json!({ "type": "createRoom", "name": "Tampered" }));
@@ -427,7 +402,7 @@ async fn a_tampered_request_earns_no_reply_its_sender_accepts() {
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_replayed_counter_is_refused_even_after_a_restart() {
-    let _home = nemu_home::db::HOME_TABLES.lock().await;
+    let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
     let mut client = home.client("user_owner", "owner", 1).await;
     let sent = client.seal("r1", json!({ "type": "createRoom", "name": "Once Room" }));
@@ -444,7 +419,7 @@ async fn a_replayed_counter_is_refused_even_after_a_restart() {
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_counter_behind_the_window_is_refused_with_the_highest_seen() {
-    let _home = nemu_home::db::HOME_TABLES.lock().await;
+    let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
     let mut client = home.client("user_owner", "owner", 1).await;
     client.counter = 99;
@@ -468,7 +443,7 @@ async fn a_counter_behind_the_window_is_refused_with_the_highest_seen() {
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_retried_write_returns_its_stored_outcome_without_running_again() {
-    let _home = nemu_home::db::HOME_TABLES.lock().await;
+    let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
     let mut client = home.client("user_owner", "owner", 1).await;
     let action = json!({ "type": "createRoom", "name": "Retry Room" });
@@ -487,7 +462,7 @@ async fn a_retried_write_returns_its_stored_outcome_without_running_again() {
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_reused_request_id_with_a_different_body_is_refused() {
-    let _home = nemu_home::db::HOME_TABLES.lock().await;
+    let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
     let mut client = home.client("user_owner", "owner", 1).await;
 
@@ -509,7 +484,7 @@ async fn a_reused_request_id_with_a_different_body_is_refused() {
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_retried_command_returns_the_ledger_outcome_once() {
-    let _home = nemu_home::db::HOME_TABLES.lock().await;
+    let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
     let mut client = home.client("user_owner", "owner", 1).await;
     let action = json!({
@@ -526,24 +501,16 @@ async fn a_retried_command_returns_the_ledger_outcome_once() {
     assert_eq!(home.exchange(&client, &retry).await, outcome);
 
     let ledger_id = store::command_ledger_id(client.id.parse().unwrap(), "cmd-1");
-    let conn = home.state().home.db.get().await.unwrap();
-    let rows = conn
-        .interact(move |conn| {
-            command_outcomes::table
-                .filter(command_outcomes::command_id.eq(ledger_id))
-                .count()
-                .get_result::<i64>(conn)
-        })
+    let row = nemu_home::ledger::get(&home.state().home.db, &ledger_id)
         .await
-        .unwrap()
         .unwrap();
-    assert_eq!(rows, 1);
+    assert!(row.is_some(), "the Command ledger holds the Command once");
 }
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn reads_store_no_outcome() {
-    let _home = nemu_home::db::HOME_TABLES.lock().await;
+    let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
     let mut client = home.client("user_owner", "owner", 1).await;
 
@@ -557,7 +524,7 @@ async fn reads_store_no_outcome() {
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn pairing_codes_and_wifi_credentials_stay_lan_only() {
-    let _home = nemu_home::db::HOME_TABLES.lock().await;
+    let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
     let mut client = home.client("user_owner", "owner", 1).await;
 
@@ -637,7 +604,7 @@ fn pushes_on<'a>(pushes: &'a [SealedPush], watching: &Watching) -> Vec<&'a Seale
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn each_change_is_sealed_to_the_watch_with_a_rising_counter() {
-    let _home = nemu_home::db::HOME_TABLES.lock().await;
+    let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
     let mut client = home.client("user_owner", "owner", 1).await;
     let mut pushes = CapabilityPushes::new(home.state().clone());
@@ -679,7 +646,7 @@ async fn each_change_is_sealed_to_the_watch_with_a_rising_counter() {
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_renewal_replaces_only_the_watch_it_names() {
-    let _home = nemu_home::db::HOME_TABLES.lock().await;
+    let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
     let mut client = home.client("user_owner", "owner", 1).await;
     let mut pushes = CapabilityPushes::new(home.state().clone());
@@ -702,7 +669,7 @@ async fn a_renewal_replaces_only_the_watch_it_names() {
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_watch_ends_at_its_ttl() {
-    let _home = nemu_home::db::HOME_TABLES.lock().await;
+    let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
     let mut client = home.client("user_owner", "owner", 1).await;
     let mut pushes = CapabilityPushes::new(home.state().clone());
@@ -718,7 +685,7 @@ async fn a_watch_ends_at_its_ttl() {
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn revoking_an_access_client_ends_its_watch_at_once() {
-    let _home = nemu_home::db::HOME_TABLES.lock().await;
+    let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
     let mut phone = home.client("user_owner", "owner", 1).await;
     let mut laptop = home.client("user_owner_2", "owner", 2).await;
@@ -745,7 +712,7 @@ async fn revoking_an_access_client_ends_its_watch_at_once() {
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn removing_a_member_ends_their_watches_at_once() {
-    let _home = nemu_home::db::HOME_TABLES.lock().await;
+    let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
     let mut owner = home.client("user_owner", "owner", 1).await;
     let mut member = home.client("user_member", "member", 2).await;
@@ -753,18 +720,11 @@ async fn removing_a_member_ends_their_watches_at_once() {
     let owner_watch = owner.watch(&home, "owner-w", None).await;
     member.watch(&home, "member-w", None).await;
 
-    let member_id = {
-        let conn = home.state().home.db.get().await.unwrap();
-        conn.interact(|conn| {
-            members::table
-                .filter(members::user_id.eq("user_member"))
-                .select(members::id)
-                .first::<Uuid>(conn)
-        })
+    let member_id = find_member_by_user_id(&home.state().home.db, "user_member")
         .await
         .unwrap()
-        .unwrap()
-    };
+        .expect("the Member exists")
+        .id;
     let sent = owner.seal(
         "r1",
         json!({ "type": "removeMember", "memberId": member_id.to_string() }),
@@ -810,7 +770,7 @@ fn adapter_step(home: &Home, payload: Value) {
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn commissioning_progress_is_sealed_on_the_capability_watch() {
-    let _home = nemu_home::db::HOME_TABLES.lock().await;
+    let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
     let mut owner = home.client("user_owner", "owner", 1).await;
     let mut member = home.client("user_member", "member", 2).await;
@@ -894,7 +854,7 @@ async fn commissioning_progress_is_sealed_on_the_capability_watch() {
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn no_pairing_code_passcode_or_wifi_credential_reaches_a_watch() {
-    let _home = nemu_home::db::HOME_TABLES.lock().await;
+    let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
     let mut client = home.client("user_owner", "owner", 1).await;
     let mut watching = client.watch(&home, "w1", None).await;

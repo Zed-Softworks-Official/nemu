@@ -15,8 +15,7 @@ use nemu_home::capabilities::{
     AdapterCapabilityManifest, AdapterObservationReport, DeviceIdentity, UnavailableReason,
     registration_message,
 };
-use nemu_home::db::models::Device;
-use nemu_home::devices::{Protocol, device_protocol, device_topic_id};
+use nemu_home::devices::{Device, Protocol, device_protocol, device_topic_id};
 use nemu_home::diagnostics::{self, DiagnosticKind, DiagnosticWrite};
 use nemu_home::events::{DeviceEvent, InterviewStatus};
 use nemu_home::identity::{read_setting, write_setting};

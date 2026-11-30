@@ -10,8 +10,6 @@ nemu-protocol.workspace = true
 
 axum.workspace = true
 chrono.workspace = true
-deadpool-diesel.workspace = true
-diesel.workspace = true
 futures-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true
