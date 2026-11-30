@@ -162,6 +162,9 @@ pub(crate) enum PairingAuthority {
     /// A pending Invitation for the Account's verified email, now active for
     /// that Account. The Invitation is the Owner's approval.
     InvitationAccepted(Member),
+    /// An active Owner whose Membership has no Access Client: nothing could
+    /// approve the new one, so the Account and LAN presence are the authority.
+    OwnerWithoutAccessClient(Member),
     /// The Account's active Membership: its new Access Client waits for an
     /// Access Client approval.
     ApprovalRequired(Member),
@@ -251,6 +254,9 @@ pub(crate) fn resolve_pairing_authority_on(
         .optional()?
         && member.status == "active"
     {
+        if member.role == "owner" && !has_access_client_on(conn, member.id)? {
+            return Ok(PairingAuthority::OwnerWithoutAccessClient(member));
+        }
         return Ok(PairingAuthority::ApprovalRequired(member));
     }
 
@@ -293,6 +299,19 @@ pub(crate) fn resolve_pairing_authority_on(
         },
     )?;
     Ok(PairingAuthority::InvitationAccepted(accepted))
+}
+
+fn has_access_client_on(
+    conn: &mut diesel::PgConnection,
+    member_id: uuid::Uuid,
+) -> Result<bool, diesel::result::Error> {
+    use crate::db::schema::access_clients;
+    use diesel::prelude::*;
+
+    diesel::select(diesel::dsl::exists(
+        access_clients::table.filter(access_clients::member_id.eq(member_id)),
+    ))
+    .get_result(conn)
 }
 
 /// The caller's Membership, which must be active. Owners and Members both pass.

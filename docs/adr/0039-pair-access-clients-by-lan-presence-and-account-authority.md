@@ -9,7 +9,7 @@ The code also proved that the client had reached the real Controller. That proof
 ## Decisions
 
 - **Claim window.** It opens on first boot after install and after an OS-level reset, and closes at the first claim or after 30 minutes. A host command reopens it. The first signed-in Account on the LAN to claim becomes the Owner without confirmation on the host. The installer prints which Account claimed the Home, and an OS-level reset (ADR-0012) undoes a wrong claim.
-- **Access Client approval.** Any Access Client of the same Membership can approve over LAN or Relay, and so can any Owner. The new Access Client must be on the LAN, and an approval request expires after 5 minutes. When a Member has lost every Access Client, an Owner approves. When the last Owner has lost every Access Client, the Recovery Key is the only way back in.
+- **Access Client approval.** Any Access Client of the same Membership can approve over LAN or Relay, and so can any Owner. The new Access Client must be on the LAN, and an approval request expires after 5 minutes. When a Member has lost every Access Client, an Owner approves. An Owner whose Membership has no Access Client pairs on Account authority and LAN presence alone, because nothing could approve the request (NEM-193). An Owner who still has an Access Client approves from it.
 - **Invitations** need no approval, because the Invitation is the Owner's approval. Accepting one still needs LAN access (ADR-0020).
 - **Bluetooth** is out of scope for beta. Pairing runs over the Home network only, and Bluetooth setup is tracked as a follow-up.
 
@@ -18,3 +18,4 @@ The code also proved that the client had reached the real Controller. That proof
 - **Keep the Pairing code under CPace (ADR-0037).** Rejected because it adds friction to every pairing, and the Invitation and Account model already provides the authorization.
 - **Confirm First-Owner claims on the host.** Rejected because it adds friction for every install to stop a short-window race that a reset already fixes.
 - **Treat any signed-in Account on the LAN as authorized.** Rejected because guests, housemates and compromised devices share home networks.
+- **Send an Owner with no Access Client to the Recovery Key.** Rejected in NEM-193. An Owner who opened the dashboard in a new browser had nothing to approve it from and was stuck. The cost is that a stolen Owner session plus LAN access is enough while the Owner has no Access Client; with one, approval still applies.

@@ -9,7 +9,9 @@
 //! 2. [`pair`]: open the sealed request against that run, refuse tombstoned
 //!    keys, verify the Clerk session token, resolve the Account's authority,
 //!    then bind the keys and issue the Access grant, or, for an existing
-//!    Member, create an Access Client approval request (`approvals`).
+//!    Member, create an Access Client approval request (`approvals`). An
+//!    Owner with no Access Client binds directly, since nothing could
+//!    approve the request.
 //!
 //! Runs share [`super::exchange::PairingRuns`] with CPace, so they have the
 //! same TTL and cap. Each run takes one request, which consumes it: a
@@ -179,7 +181,7 @@ enum Authorized {
 /// commits only with its Access Client: a refused bind leaves the Home
 /// unclaimed with its Claim window open, or the Invitation pending. An
 /// existing Member's request writes nothing here and becomes an Access
-/// Client approval request.
+/// Client approval request, unless an Owner with no Access Client sent it.
 pub async fn authorize_and_bind(
     state: &Home,
     account: AccountIdentity,
@@ -198,6 +200,9 @@ pub async fn authorize_and_bind(
                     match resolve_pairing_authority_on(conn, &account, chrono::Utc::now())? {
                         PairingAuthority::FirstOwnerClaim(owner) => (owner, "first_owner_claim"),
                         PairingAuthority::InvitationAccepted(member) => (member, "invitation"),
+                        PairingAuthority::OwnerWithoutAccessClient(owner) => {
+                            (owner, "owner_without_access_client")
+                        }
                         PairingAuthority::ApprovalRequired(member) => {
                             return Ok(Authorized::ApprovalRequired(member));
                         }

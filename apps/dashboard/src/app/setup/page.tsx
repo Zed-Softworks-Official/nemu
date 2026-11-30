@@ -456,7 +456,8 @@ export default function SetupPage() {
                     on your Home network. Signing in is all it takes: a new
                     controller becomes your Home, an invitation is accepted, and
                     a Home you already belong to asks another of your devices to
-                    approve this one.
+                    approve this one. An Owner with no other device pairs right
+                    away.
                 </p>
             </div>
 
