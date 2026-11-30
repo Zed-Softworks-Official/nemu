@@ -11,6 +11,8 @@
  */
 import {
     type AccessClient,
+    type AccessClientApproval,
+    type AccessClientApprovalDecision,
     ApiError,
     type ApplyUpdateResponse,
     type AssignRoomRequest,
@@ -59,8 +61,6 @@ export type FakeControllerOptions = {
     baseUrl?: string
     lanReachable?: boolean
     relayReachable?: boolean
-    /** Six-digit code accepted by `pairAccessClient`. */
-    pairingCode?: string
     /** Access Client IDs already paired to this Membership. */
     acceptedAccessClients?: string[]
     /** Access Client IDs of other Memberships; leaving never revokes these. */
@@ -90,7 +90,6 @@ export class FakeController {
     baseUrl: string
     lanReachable: boolean
     relayReachable: boolean
-    pairingCode: string
     devices: Device[]
     rooms: Room[]
     homeMeter: HomeMeterDesignation | null
@@ -158,6 +157,14 @@ export class FakeController {
     accessClients: AccessClient[] = []
     /** Access Client IDs revoked through `revokeAccessClient`, in order. */
     readonly revokedAccessClients: string[] = []
+    /** Access Client approval requests, pending or decided, oldest first. */
+    approvals: AccessClientApproval[] = []
+    /** Approval decisions that reached this Controller, in order. */
+    readonly approvalDecisions: Array<{
+        approvalId: string
+        decision: AccessClientApprovalDecision
+        via: TransportMode
+    }> = []
     /** Installed Release status, or null when the Controller cannot read it. */
     releaseStatus: UpdateStatusResponse | null = null
 
@@ -200,7 +207,6 @@ export class FakeController {
         this.baseUrl = options.baseUrl ?? 'http://nemu.local:6368'
         this.lanReachable = options.lanReachable ?? true
         this.relayReachable = options.relayReachable ?? true
-        this.pairingCode = options.pairingCode ?? '123456'
         this.otherMembership = new Set(
             options.otherMembershipAccessClients ?? []
         )
@@ -246,23 +252,13 @@ export class FakeController {
     }
 
     /**
-     * CPace pairing with Access Client keys, as `/api/pairing/runs` would
-     * answer. The fake authorizes key clients by their Access Client ID.
+     * Local pairing with Access Client keys, as a granted sealed pair request
+     * would end. The fake authorizes key clients by their Access Client ID.
      */
-    pairAccessClient(
-        code: string,
-        accessClientId?: string
-    ): {
+    pairAccessClient(accessClientId?: string): {
         accessClientId: string
         membershipId: string
     } {
-        if (code !== this.pairingCode) {
-            throw new ApiError(
-                'invalid_code',
-                'Pairing code is invalid or expired',
-                401
-            )
-        }
         const id = accessClientId ?? this.nextAccessClientId()
         this.active.add(id)
         this.paired.add(id)
@@ -306,9 +302,60 @@ export class FakeController {
         this.revokedVia.push(via)
     }
 
-    /** Deliver an event to every connected transport. */
+    /**
+     * Deliver an event to every connected transport. Approval events go out
+     * on the LAN WebSocket only; Relay approvers list instead.
+     */
     emit(event: DeviceEvent): void {
-        for (const transport of this.transports) transport.deliver(event)
+        for (const transport of this.transports) {
+            if (
+                event.type === 'accessClientApproval' &&
+                transport.mode !== 'lan'
+            )
+                continue
+            transport.deliver(event)
+        }
+    }
+
+    /** A Member's new Access Client asks for approval, as Core announces it. */
+    requestApproval(approval: AccessClientApproval): void {
+        this.approvals = [...this.approvals, structuredClone(approval)]
+        this.emit({ type: 'accessClientApproval', approval })
+    }
+
+    /** Pending requests this approver may decide. */
+    pendingApprovals(): AccessClientApproval[] {
+        return structuredClone(
+            this.approvals.filter((approval) => approval.state === 'pending')
+        )
+    }
+
+    /** Approves or denies a pending request, with Core's refusals. */
+    decideApproval(
+        approvalId: string,
+        decision: AccessClientApprovalDecision,
+        via: TransportMode
+    ): AccessClientApproval {
+        const approval = this.approvals.find((a) => a.approvalId === approvalId)
+        if (!approval) {
+            throw new ApiError(
+                'approval_not_found',
+                'No such approval request',
+                404
+            )
+        }
+        if (approval.state !== 'pending') {
+            throw new ApiError(
+                'approval_not_pending',
+                'This approval request was already decided',
+                409
+            )
+        }
+        approval.state = decision === 'approve' ? 'approved' : 'denied'
+        this.approvalDecisions.push({ approvalId, decision, via })
+        const decided = structuredClone(approval)
+        this.emit({ type: 'accessClientApproval', approval: decided })
+        return decided
     }
 
     /** Report Matter commissioning progress, as the Controller does. */
@@ -942,6 +989,19 @@ export class FakeTransport implements ControllerTransport {
         this.controller.revokedAccessClients.push(accessClientId)
     }
 
+    async listAccessClientApprovals(): Promise<AccessClientApproval[]> {
+        this.authorize()
+        return this.controller.pendingApprovals()
+    }
+
+    async decideAccessClientApproval(
+        approvalId: string,
+        decision: AccessClientApprovalDecision
+    ): Promise<AccessClientApproval> {
+        this.authorize()
+        return this.controller.decideApproval(approvalId, decision, this.mode)
+    }
+
     async getReleaseStatus(): Promise<UpdateStatusResponse> {
         this.authorize()
         // The rule lives on the controller so LAN and Relay agree.
@@ -1076,7 +1136,7 @@ export function fakeControllerConnectors(
 }
 
 /**
- * Pairs `keyStore` with a fake Controller the way `pairWithController` does:
+ * Pairs `keyStore` with a fake Controller the way `pairLocally` does:
  * new keys from the store, an enrollment from the Controller, then `save`.
  * The grant and pinned keys are placeholders; fake transports never check
  * them.
@@ -1084,11 +1144,10 @@ export function fakeControllerConnectors(
 export async function pairFakeAccessClient(
     controller: FakeController,
     keyStore: AccessClientKeyStore,
-    options: { code?: string; accessClientId?: string } = {}
+    options: { accessClientId?: string } = {}
 ): Promise<AccessClientRecord> {
     const keys = await keyStore.generate()
     const { accessClientId, membershipId } = controller.pairAccessClient(
-        options.code ?? controller.pairingCode,
         options.accessClientId
     )
     const record: AccessClientRecord = {

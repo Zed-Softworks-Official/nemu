@@ -196,3 +196,78 @@ describe('LanTransport Device and Room setup', () => {
         )
     })
 })
+
+describe('LanTransport Access Client approvals', () => {
+    const approval = {
+        approvalId: 'apr 1',
+        membershipId: 'mem_1',
+        email: 'sam@example.com',
+        label: 'Sam’s phone',
+        createdAt: '2026-11-29T10:00:00Z',
+        expiresAt: '2026-11-29T10:05:00Z',
+        state: 'pending' as const,
+    }
+
+    it('lists the pending requests the caller may decide', async () => {
+        reply = () => ({ status: 200, body: { approvals: [approval] } })
+        assert.deepEqual(await lan().listAccessClientApprovals(), [approval])
+        assert.deepEqual(received, [
+            {
+                method: 'GET',
+                path: '/api/access-client-approvals',
+                body: undefined,
+            },
+        ])
+    })
+
+    it('approves and denies a request, returning the decided request', async () => {
+        reply = ({ body }) => ({
+            status: 200,
+            body: {
+                approval: {
+                    ...approval,
+                    state:
+                        (body as { decision: string }).decision === 'approve'
+                            ? 'approved'
+                            : 'denied',
+                },
+            },
+        })
+        assert.equal(
+            (await lan().decideAccessClientApproval('apr 1', 'approve')).state,
+            'approved'
+        )
+        assert.equal(
+            (await lan().decideAccessClientApproval('apr 1', 'deny')).state,
+            'denied'
+        )
+        assert.deepEqual(received, [
+            {
+                method: 'POST',
+                path: '/api/access-client-approvals/apr%201',
+                body: { decision: 'approve' },
+            },
+            {
+                method: 'POST',
+                path: '/api/access-client-approvals/apr%201',
+                body: { decision: 'deny' },
+            },
+        ])
+    })
+
+    it('keeps the code of a request that is no longer pending', async () => {
+        reply = () => ({
+            status: 409,
+            body: {
+                error: {
+                    code: 'approval_not_pending',
+                    message: 'This request was already decided',
+                },
+            },
+        })
+        await assert.rejects(
+            lan().decideAccessClientApproval('apr 1', 'approve'),
+            { code: 'approval_not_pending' }
+        )
+    })
+})

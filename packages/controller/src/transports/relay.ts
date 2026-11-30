@@ -1,8 +1,11 @@
 import {
     type AccessClient,
+    type AccessClientApproval,
+    type AccessClientApprovalDecision,
     ApiError,
     type ApplyUpdateResponse,
     type AssignRoomRequest,
+    accessClientApprovalSchema,
     accessClientSchema,
     applyUpdateResponseSchema,
     assignRoomRequestSchema,
@@ -197,6 +200,7 @@ const RELAY_READS: ReadonlySet<RelayRequestMessage['type']> = new Set<
     'getRooms',
     'listMembers',
     'listAccessClients',
+    'listAccessClientApprovals',
     'getCapabilitySnapshot',
     'watchCapabilityChanges',
     'historyQuery',
@@ -632,6 +636,37 @@ export class RelayTransport implements ControllerTransport {
         }
         this.throwIfCommandError(parsed, 'revoke device')
         throw new Error('Unexpected relay response for revokeAccessClient')
+    }
+
+    async listAccessClientApprovals(): Promise<AccessClientApproval[]> {
+        const parsed = await this.request({ type: 'listAccessClientApprovals' })
+        if (parsed.message.type === 'accessClientApprovals') {
+            return parsed.message.approvals.map((approval) =>
+                accessClientApprovalSchema.parse(approval)
+            )
+        }
+        this.throwIfCommandError(parsed, 'list approval requests')
+        throw new Error(
+            'Unexpected relay response for listAccessClientApprovals'
+        )
+    }
+
+    async decideAccessClientApproval(
+        approvalId: string,
+        decision: AccessClientApprovalDecision
+    ): Promise<AccessClientApproval> {
+        const parsed = await this.request({
+            type: 'decideAccessClientApproval',
+            approvalId,
+            decision,
+        })
+        if (parsed.message.type === 'accessClientApproval') {
+            return accessClientApprovalSchema.parse(parsed.message.approval)
+        }
+        this.throwIfCommandError(parsed, 'decide the approval request')
+        throw new Error(
+            'Unexpected relay response for decideAccessClientApproval'
+        )
     }
 
     async revokeCurrentAccessClient(): Promise<void> {

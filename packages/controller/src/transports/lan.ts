@@ -1,8 +1,11 @@
 import {
     type AccessClient,
+    type AccessClientApproval,
+    type AccessClientApprovalDecision,
     ApiError,
     type ApplyUpdateResponse,
     type AssignRoomRequest,
+    accessClientApprovalsResponseSchema,
     accessClientsResponseSchema,
     applyUpdateResponseSchema,
     assignRoomRequestSchema,
@@ -17,6 +20,8 @@ import {
     type Device,
     type DeviceCommand,
     type DeviceEvent,
+    decideAccessClientApprovalRequestSchema,
+    decideAccessClientApprovalResponseSchema,
     deleteRoomRequestSchema,
     deviceEventSchema,
     deviceSchema,
@@ -422,6 +427,23 @@ export class LanTransport implements ControllerTransport {
         await this.http.delete(
             `/api/access-clients/${encodeURIComponent(accessClientId)}`
         )
+    }
+
+    async listAccessClientApprovals(): Promise<AccessClientApproval[]> {
+        const { data } = await this.http.get('/api/access-client-approvals')
+        return accessClientApprovalsResponseSchema.parse(data).approvals
+    }
+
+    async decideAccessClientApproval(
+        approvalId: string,
+        decision: AccessClientApprovalDecision
+    ): Promise<AccessClientApproval> {
+        const body = decideAccessClientApprovalRequestSchema.parse({ decision })
+        const { data } = await this.http.post(
+            `/api/access-client-approvals/${encodeURIComponent(approvalId)}`,
+            body
+        )
+        return decideAccessClientApprovalResponseSchema.parse(data).approval
     }
 
     async revokeCurrentAccessClient(): Promise<void> {

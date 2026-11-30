@@ -1,6 +1,6 @@
 import { FakeController } from '@nemu/controller/testing'
 import type { HouseholdMember } from '@nemu/protocol'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
     DASHBOARD_ACCESS_CLIENT_ID,
@@ -151,7 +151,102 @@ describe('Settings page', () => {
         expect(
             screen.getByText('Invite someone to this home')
         ).toBeInTheDocument()
-        expect(screen.getByText('Add a device with a code')).toBeInTheDocument()
+        // Pairing needs no code any more (ADR-0039).
+        expect(
+            screen.queryByText('Add a device with a code')
+        ).not.toBeInTheDocument()
+        expect(
+            screen.queryByRole('button', { name: 'Generate pairing code' })
+        ).not.toBeInTheDocument()
+    })
+
+    for (const lanReachable of [true, false]) {
+        it(`approves and denies a new device over ${lanReachable ? 'LAN' : 'Relay'}`, async () => {
+            const controller = home({ lanReachable })
+            const request = {
+                membershipId: 'mem_ben',
+                email: 'ben@example.com',
+                createdAt: '2026-11-29T10:00:00.000Z',
+                expiresAt: '2999-01-01T00:00:00.000Z',
+                state: 'pending' as const,
+            }
+            controller.requestApproval({
+                ...request,
+                approvalId: 'apr_phone',
+                label: 'Ben’s new phone',
+            })
+            controller.requestApproval({
+                ...request,
+                approvalId: 'apr_tablet',
+                label: 'Unknown tablet',
+            })
+            renderWithController(<SettingsPage />, controller)
+
+            const approvals = card('Approval requests')
+            expect(
+                await within(approvals).findByText('Ben’s new phone')
+            ).toBeInTheDocument()
+            expect(
+                within(approvals).getAllByText(/^Ben Okafor · requested /)
+            ).toHaveLength(2)
+
+            const [approvePhone] = within(approvals).getAllByRole('button', {
+                name: 'Approve',
+            })
+            if (!approvePhone) throw new Error('no Approve button')
+            fireEvent.click(approvePhone)
+            await waitFor(() =>
+                expect(
+                    within(approvals).queryByText('Ben’s new phone')
+                ).not.toBeInTheDocument()
+            )
+            fireEvent.click(
+                within(approvals).getByRole('button', { name: 'Deny' })
+            )
+            expect(
+                await within(approvals).findByText(
+                    'No devices are waiting for approval.'
+                )
+            ).toBeInTheDocument()
+            expect(controller.approvalDecisions).toEqual([
+                {
+                    approvalId: 'apr_phone',
+                    decision: 'approve',
+                    via: lanReachable ? 'lan' : 'relay',
+                },
+                {
+                    approvalId: 'apr_tablet',
+                    decision: 'deny',
+                    via: lanReachable ? 'lan' : 'relay',
+                },
+            ])
+        })
+    }
+
+    it('shows a request as soon as the LAN announces it', async () => {
+        const controller = home()
+        renderWithController(<SettingsPage />, controller)
+        const approvals = card('Approval requests')
+        expect(
+            await within(approvals).findByText(
+                'No devices are waiting for approval.'
+            )
+        ).toBeInTheDocument()
+
+        act(() =>
+            controller.requestApproval({
+                approvalId: 'apr_live',
+                membershipId: 'mem_ada',
+                email: 'ada@example.com',
+                label: 'Ada’s new phone',
+                createdAt: '2026-11-29T10:00:00.000Z',
+                expiresAt: '2999-01-01T00:00:00.000Z',
+                state: 'pending',
+            })
+        )
+        expect(
+            await within(approvals).findByText('Ada’s new phone')
+        ).toBeInTheDocument()
     })
 
     it('revokes a device by its Access Client ID', async () => {

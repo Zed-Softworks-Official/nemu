@@ -84,6 +84,43 @@ export function isLanControllerOrigin(origin: string): boolean {
     }
 }
 
+/** True for an IPv4 address in 10/8, 172.16/12 or 192.168/16. */
+function isPrivateLanIpv4(host: string): boolean {
+    const match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/)
+    if (!match) return false
+    const [a, b] = [Number(match[1]), Number(match[2])]
+    return (
+        a === 10 ||
+        (a === 172 && b >= 16 && b <= 31) ||
+        (a === 192 && b === 168)
+    )
+}
+
+/**
+ * The Controller a claim link from the installer names
+ * (`/setup?controller=<Controller URL>`), or null when the link is not a
+ * Controller on this network. Only https to an issued `lan.nemu.sh`
+ * hostname, `nemu.local` or a private LAN IP counts, and only its origin is
+ * kept, so the link can never send the browser anywhere else.
+ */
+export function claimLinkController(link: string | null): string | null {
+    if (!link) return null
+    let url: URL
+    try {
+        url = new URL(link.trim())
+    } catch {
+        return null
+    }
+    if (url.protocol !== 'https:' || url.username || url.password) return null
+    const host = url.hostname
+    const lan =
+        (host.endsWith('.lan.nemu.sh') &&
+            host.length > '.lan.nemu.sh'.length) ||
+        host === 'nemu.local' ||
+        isPrivateLanIpv4(host)
+    return lan ? url.origin : null
+}
+
 export function lanUrlsFromHostnames(
     hostnames: Array<string | null | undefined>
 ): string[] {
