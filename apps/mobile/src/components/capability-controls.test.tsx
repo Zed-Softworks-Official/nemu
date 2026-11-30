@@ -4,7 +4,13 @@ import {
     fakeAccessClientKeyStore,
     fakeControllerConnectors,
 } from '@nemu/controller/testing'
-import { ApiError, type CommandResult, type Device } from '@nemu/protocol'
+import {
+    ApiError,
+    type CommandResult,
+    type Device,
+    NOT_CONNECTED_ERROR_CODE,
+    NOT_PAIRED_ERROR_CODE,
+} from '@nemu/protocol'
 import { act, fireEvent, render, screen } from '@testing-library/react-native'
 import { useEffect } from 'react'
 
@@ -315,6 +321,42 @@ describe('final outcomes', () => {
         await turnOn()
         await screen.findByText('Not confirmed: on')
         expect(screen.getByText(/may or may not have happened/)).toBeTruthy()
+    })
+
+    it('shows a Command that never left the phone as not sent', async () => {
+        await setup({
+            commandResult: () => {
+                throw new ApiError(
+                    NOT_CONNECTED_ERROR_CODE,
+                    'Not connected to the Home'
+                )
+            },
+        })
+        await turnOn()
+        await screen.findByText('Failed: on')
+        expect(
+            screen.getByText(
+                'This phone is not connected to the Home, so this was not sent.'
+            )
+        ).toBeTruthy()
+    })
+
+    it('shows a Command this phone could not seal as not sent', async () => {
+        await setup({
+            commandResult: () => {
+                throw new ApiError(
+                    NOT_PAIRED_ERROR_CODE,
+                    'Pair it again at home.'
+                )
+            },
+        })
+        await turnOn()
+        await screen.findByText('Failed: on')
+        expect(
+            screen.getByText(
+                'This phone is not paired with this Home, so this was not sent.'
+            )
+        ).toBeTruthy()
     })
 
     it('can be tried again, or dismissed', async () => {

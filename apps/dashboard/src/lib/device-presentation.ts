@@ -4,6 +4,7 @@ import {
     type CapabilityCurrentState,
     type Device,
     type DeviceState,
+    type DeviceType,
     measurementsForDevice,
     type ScopedMeasurement,
 } from '@nemu/protocol'
@@ -147,8 +148,27 @@ export function colorTempLabel(mireds: number): string {
     return `${kelvin}K`
 }
 
+const categoryByType: Record<DeviceType, DeviceCategory | 'by name'> = {
+    light: 'light',
+    strip: 'outlet',
+    switch: 'outlet',
+    climate: 'climate',
+    contact: 'sensor',
+    occupancy: 'sensor',
+    sensor: 'sensor',
+    lock: 'by name',
+    cover: 'by name',
+    fan: 'by name',
+    other: 'by name',
+}
+
 function getDeviceCategory(device: Device): DeviceCategory {
-    const descriptor = `${device.name} ${device.type} ${device.model ?? ''}`
+    const category = categoryByType[device.type]
+    return category === 'by name' ? guessDeviceCategory(device) : category
+}
+
+function guessDeviceCategory(device: Device): DeviceCategory {
+    const descriptor = `${device.name} ${device.model ?? ''}`
         .toLowerCase()
         .trim()
 

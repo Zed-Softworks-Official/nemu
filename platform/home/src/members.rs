@@ -162,8 +162,11 @@ pub(crate) enum PairingAuthority {
     /// A pending Invitation for the Account's verified email, now active for
     /// that Account. The Invitation is the Owner's approval.
     InvitationAccepted(Member),
-    /// The Account's active Membership: its new Access Client waits for an
-    /// Access Client approval.
+    /// An active Owner: the Owner's Account and LAN presence are the
+    /// authority, as for the First-Owner claim (NEM-193).
+    Owner(Member),
+    /// An active Member who is not an Owner: the new Access Client waits for
+    /// an Access Client approval.
     ApprovalRequired(Member),
 }
 
@@ -221,9 +224,10 @@ impl From<PairingError> for Error {
 /// The caller refuses tombstoned keys before calling this.
 ///
 /// 1. No Members yet: a First-Owner claim if the Claim window is open.
-/// 2. An active Membership: an Access Client approval request.
-/// 3. A pending Invitation for the verified email: accept it.
-/// 4. Otherwise `not_a_member`.
+/// 2. An active Owner: pair on the Owner's Account (NEM-193).
+/// 3. Another active Membership: an Access Client approval request.
+/// 4. A pending Invitation for the verified email: accept it.
+/// 5. Otherwise `not_a_member`.
 pub(crate) fn resolve_pairing_authority_on(
     conn: &mut diesel::PgConnection,
     account: &AccountIdentity,
@@ -251,6 +255,9 @@ pub(crate) fn resolve_pairing_authority_on(
         .optional()?
         && member.status == "active"
     {
+        if member.role == "owner" {
+            return Ok(PairingAuthority::Owner(member));
+        }
         return Ok(PairingAuthority::ApprovalRequired(member));
     }
 

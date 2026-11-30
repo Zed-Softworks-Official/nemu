@@ -2,6 +2,11 @@
 //!
 //! Readable History stays on the Controller. Checkpoints are relational rows, not JSON.
 
+#![expect(
+    clippy::redundant_field_names,
+    reason = "diesel 2.3 QueryableByName derive expands `field: field`; fixed in diesel 2.4"
+)]
+
 use std::collections::HashMap;
 
 use chrono::{DateTime, Duration, Months, Timelike, Utc};
@@ -1349,7 +1354,7 @@ fn recompute_capability(
     {
         return Ok(());
     }
-    let (resolution, freshness) = constraint_for(&rows);
+    let (resolution, freshness) = constraint_for(rows);
     let gaps = load_gaps(conn, capability_id, latest_received)?;
     let request = SeriesRecompute {
         capability_id,
@@ -1460,15 +1465,7 @@ fn load_checkpoints(
     conn: &mut PgConnection,
     capability_id: Uuid,
 ) -> Result<Vec<Checkpoint>, diesel::result::Error> {
-    let rows: Vec<(
-        Uuid,
-        String,
-        String,
-        String,
-        DateTime<Utc>,
-        DateTime<Utc>,
-        bool,
-    )> = history_retention_checkpoints::table
+    let rows: Vec<CheckpointRow> = history_retention_checkpoints::table
         .filter(history_retention_checkpoints::capability_id.eq(capability_id))
         .select((
             history_retention_checkpoints::capability_id,
@@ -1482,20 +1479,29 @@ fn load_checkpoints(
         .load(conn)?;
     Ok(rows
         .into_iter()
-        .filter_map(
-            |(capability_id, kind, step, resolution, range_start, range_end, verified)| {
-                Some(Checkpoint {
-                    capability_id,
-                    kind: CapabilityKind::parse(&kind).ok()?,
-                    step: RetentionStep::parse(&step)?,
-                    resolution: Resolution::parse(&resolution)?,
-                    range_start,
-                    range_end,
-                    verified,
-                })
-            },
-        )
+        .filter_map(|row| {
+            Some(Checkpoint {
+                capability_id: row.capability_id,
+                kind: CapabilityKind::parse(&row.kind).ok()?,
+                step: RetentionStep::parse(&row.step)?,
+                resolution: Resolution::parse(&row.resolution)?,
+                range_start: row.range_start,
+                range_end: row.range_end,
+                verified: row.verified,
+            })
+        })
         .collect())
+}
+
+#[derive(Queryable)]
+struct CheckpointRow {
+    capability_id: Uuid,
+    kind: String,
+    step: String,
+    resolution: String,
+    range_start: DateTime<Utc>,
+    range_end: DateTime<Utc>,
+    verified: bool,
 }
 
 fn persist_rollups(

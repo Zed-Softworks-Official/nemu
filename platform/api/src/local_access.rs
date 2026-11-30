@@ -127,7 +127,7 @@ pub(crate) enum PairResponse {
         membership_id: String,
         grant: String,
     },
-    /// An existing Member's new Access Client waits on `approval_id`.
+    /// A Member's (not an Owner's) new Access Client waits on `approval_id`.
     #[serde(rename_all = "camelCase")]
     AwaitingApproval {
         approval_id: String,

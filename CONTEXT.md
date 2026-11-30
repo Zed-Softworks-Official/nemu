@@ -65,7 +65,7 @@ A short-lived authorization Convex gives a Controller after the Controller signs
 _Avoid_: controller JWT, registration secret
 
 **Local pairing**:
-An Access Client receiving its Access grant from the Controller over the Home network. It requires a signed-in Account and one source of authority: a First-Owner claim, an Invitation, or an Access Client approval. No typed code is involved.
+An Access Client receiving its Access grant from the Controller over the Home network. It requires a signed-in Account and one source of authority: a First-Owner claim, an Owner's own Account, an Invitation, or an Access Client approval. No typed code is involved.
 _Avoid_: Pairing code, code pairing
 
 **Claim window**:
@@ -115,7 +115,7 @@ A cumulative imported-energy or exported-energy Capability. Its value is nonnega
 A direct Capability that measures an entire Home, Device, or Component. Core never creates a Scope total by adding child Components; ambiguous direct Capabilities remain separate series.
 
 **Device type**:
-A presentation category that selects an icon and default layout for a Device. Device type does not determine controls or behavior.
+A presentation category that selects an icon and default layout for a Device. Device type does not determine controls or behavior. A Device whose category Core can't name has the Device type Other.
 
 **Device state**:
 The current typed values and availability of a Device's Capabilities. Each snapshot has a State epoch and revision.

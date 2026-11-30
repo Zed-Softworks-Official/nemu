@@ -566,8 +566,9 @@ async fn claims_and_existing_members_wait_for_their_own_authority() {
     );
 
     // An existing Member's new Access Client waits for an Access Client
-    // approval (`approval_tests`) and gets no grant yet.
-    home.member(Some("owner-1"), "owner@example.com", "owner", "active")
+    // approval (`approval_tests`) and gets no grant yet, even with no Access
+    // Client of its own: an Owner approves it. An Owner's does not wait.
+    home.member(Some("member-1"), "member@example.com", "member", "active")
         .await;
     let (signing, keys) = new_keys(78);
     let started = start(&home).await;
@@ -578,13 +579,51 @@ async fn claims_and_existing_members_wait_for_their_own_authority() {
             &started,
             &signing,
             &keys,
-            &token("owner-1", "owner@example.com"),
+            &token("member-1", "member@example.com"),
         ),
     )
     .await
     .unwrap();
     assert_eq!(waiting["outcome"], "awaitingApproval");
     assert!(waiting.get("grant").is_none());
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_owner_pairs_on_account_authority_without_an_approval() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let owner = home
+        .member(Some("owner-1"), "owner@example.com", "owner", "active")
+        .await;
+
+    // The Owner's Account and LAN presence are the authority (ADR-0039),
+    // whether or not the Membership has an Access Client: the second
+    // browser stands in for one whose stored keys were lost, which leaves
+    // the first Access Client on the Controller.
+    for seed in [79, 80] {
+        let browser = try_pair_signed(&home, seed, &token("owner-1", "owner@example.com"))
+            .await
+            .unwrap();
+        assert_eq!(browser.membership_id, owner.to_string());
+        let grant =
+            verify_grant(&browser.grant, CONTROLLER_ID, &browser.pinned.signing_key).unwrap();
+        assert_eq!(grant.access_client_id, browser.access_client_id);
+        let session = open_session(&home, &browser).await.unwrap();
+        let (status, body) = home.call("GET", "/api/session", Some(&session), None).await;
+        assert_eq!((status, body), (StatusCode::OK, json!({ "role": "owner" })));
+
+        let records = audit_records(&home, &session).await;
+        let paired = records
+            .iter()
+            .find(|record| {
+                record["kind"] == "access_client_paired"
+                    && record["detail"]["accessClientId"] == browser.access_client_id
+            })
+            .expect("a pairing record");
+        assert_eq!(paired["actorUserId"], "owner-1");
+        assert_eq!(paired["detail"]["method"], "owner");
+    }
 }
 
 #[tokio::test]

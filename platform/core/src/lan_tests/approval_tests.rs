@@ -506,22 +506,24 @@ async fn an_owner_approves_for_a_member_who_cannot_decide_for_another() {
     let other_client = approver(home, other, 3).await;
 
     let waiting = request(home, 14, "member-1", "member@example.com").await;
-    let owners_own = request(home, 15, "owner-1", "owner@example.com").await;
+    let others_own = request(home, 15, "member-2", "other@example.com").await;
 
     // Another Membership neither sees nor decides it.
-    assert!(list(home, &other_client.session).await.is_empty());
+    let others = list(home, &other_client.session).await;
+    let ids: Vec<_> = others.iter().map(|a| a["approvalId"].clone()).collect();
+    assert_eq!(ids, vec![json!(others_own.approval_id)]);
     assert_eq!(
         decide(home, &other_client.session, &waiting.approval_id, "approve")
             .await
             .err(),
         refused(StatusCode::NOT_FOUND, "approval_not_found")
     );
-    // A Member can't decide an Owner's request either.
+    // Nor can a Member decide another Membership's request.
     assert_eq!(
         decide(
             home,
             &household.member_client.session,
-            &owners_own.approval_id,
+            &others_own.approval_id,
             "approve"
         )
         .await
@@ -535,7 +537,7 @@ async fn an_owner_approves_for_a_member_who_cannot_decide_for_another() {
     let ids: Vec<_> = listed.iter().map(|a| a["approvalId"].clone()).collect();
     assert_eq!(
         ids,
-        vec![json!(waiting.approval_id), json!(owners_own.approval_id)]
+        vec![json!(waiting.approval_id), json!(others_own.approval_id)]
     );
     decide(
         home,
@@ -578,7 +580,9 @@ async fn a_membership_holds_at_most_three_pending_requests() {
         refused(StatusCode::TOO_MANY_REQUESTS, "too_many_pending_approvals")
     );
     // The limit is per Membership.
-    request(home, 31, "owner-1", "owner@example.com").await;
+    home.member(Some("member-2"), "other@example.com", "member", "active")
+        .await;
+    request(home, 31, "member-2", "other@example.com").await;
 
     // Deciding one frees a slot, and so does expiry.
     decide(

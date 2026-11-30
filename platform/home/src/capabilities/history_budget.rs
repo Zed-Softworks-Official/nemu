@@ -2,6 +2,11 @@
 //!
 //! Readable History stays on the Controller. These figures are not written to Convex.
 
+#![expect(
+    clippy::redundant_field_names,
+    reason = "diesel 2.3 QueryableByName derive expands `field: field`; fixed in diesel 2.4"
+)]
+
 use chrono::{DateTime, Utc};
 use diesel::prelude::*;
 use diesel::sql_types::{Array, BigInt, Text};
@@ -267,10 +272,17 @@ pub(crate) fn history_budget_view(
     }
 }
 
+#[allow(
+    clippy::useless_conversion,
+    reason = "statvfs field types are u64 on Linux but narrower on other targets"
+)]
 pub(crate) fn read_filesystem_stats(path: &std::path::Path) -> Result<FilesystemStats, String> {
     let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
         .map_err(|error| error.to_string())?;
+    // SAFETY: `statvfs` is a plain C struct of integers, so all-zero bytes are a valid value.
     let mut stat = unsafe { std::mem::zeroed::<libc::statvfs>() };
+    // SAFETY: `path` is a NUL-terminated C string that outlives the call, and `stat` is a valid,
+    // writable `statvfs`.
     let rc = unsafe { libc::statvfs(path.as_ptr(), &mut stat) };
     if rc != 0 {
         return Err("failed to read filesystem space".to_string());

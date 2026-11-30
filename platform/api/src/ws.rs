@@ -35,10 +35,10 @@ async fn handle_socket(socket: WebSocket, state: ApiState, auth: AuthenticatedCl
     let mut watching_revocations = true;
 
     // Prompt client to refetch full device list.
-    if let Ok(payload) = serde_json::to_string(&DeviceEvent::Resync) {
-        if sender.send(Message::Text(payload.into())).await.is_err() {
-            return;
-        }
+    if let Ok(payload) = serde_json::to_string(&DeviceEvent::Resync)
+        && sender.send(Message::Text(payload.into())).await.is_err()
+    {
+        return;
     }
 
     // Forward health snapshot.
@@ -48,17 +48,17 @@ async fn handle_socket(socket: WebSocket, state: ApiState, auth: AuthenticatedCl
         matter: state.home.health.matter(),
         db: true,
     };
-    if let Ok(payload) = serde_json::to_string(&health) {
-        if sender.send(Message::Text(payload.into())).await.is_err() {
-            return;
-        }
+    if let Ok(payload) = serde_json::to_string(&health)
+        && sender.send(Message::Text(payload.into())).await.is_err()
+    {
+        return;
     }
 
     let snapshot = DeviceEvent::from_capability_snapshot(state.home.capabilities.snapshot());
-    if let Ok(payload) = serde_json::to_string(&snapshot) {
-        if sender.send(Message::Text(payload.into())).await.is_err() {
-            return;
-        }
+    if let Ok(payload) = serde_json::to_string(&snapshot)
+        && sender.send(Message::Text(payload.into())).await.is_err()
+    {
+        return;
     }
 
     loop {
@@ -104,11 +104,10 @@ async fn handle_socket(socket: WebSocket, state: ApiState, auth: AuthenticatedCl
                         let snapshot = DeviceEvent::from_capability_snapshot(
                             state.home.capabilities.snapshot(),
                         );
-                        if let Ok(payload) = serde_json::to_string(&snapshot) {
-                            if sender.send(Message::Text(payload.into())).await.is_err() {
+                        if let Ok(payload) = serde_json::to_string(&snapshot)
+                            && sender.send(Message::Text(payload.into())).await.is_err() {
                                 break;
                             }
-                        }
                     }
                     Err(RecvError::Closed) => break,
                 }

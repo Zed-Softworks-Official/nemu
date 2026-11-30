@@ -359,10 +359,8 @@ impl AdmissionJournal {
         }
         self.coalesce();
         self.enforce_bound();
-        if self.records != before {
-            if self.persist().is_err() {
-                self.accounting = GapAccounting::Uncertain;
-            }
+        if self.records != before && self.persist().is_err() {
+            self.accounting = GapAccounting::Uncertain;
         }
     }
 
@@ -372,10 +370,10 @@ impl AdmissionJournal {
         scope: GapScope,
         onset: DateTime<Utc>,
     ) -> Result<(), JournalError> {
-        if let Some(existing) = self.provisional_onset(reason, scope) {
-            if onset >= existing {
-                return Ok(());
-            }
+        if let Some(existing) = self.provisional_onset(reason, scope)
+            && onset >= existing
+        {
+            return Ok(());
         }
         let snapshot = self.records.clone();
         self.records.retain(|record| {
@@ -1264,7 +1262,7 @@ mod tests {
         assert!(health.loss_warning);
         assert_eq!(health.gap_accounting, GapAccounting::Certain);
         assert_eq!(health.queue.queued, 1024);
-        assert_eq!(health.queue.pressured, true);
+        assert!(health.queue.pressured);
         assert_eq!(health.gaps.len(), 1);
         assert_eq!(health.gaps[0].reason, GapReason::StorageFailure);
         assert_eq!(health.gaps[0].scope, GapScope::Home);

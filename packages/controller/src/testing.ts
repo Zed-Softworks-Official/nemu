@@ -104,6 +104,11 @@ export class FakeController {
     }> = []
     /** False when the Controller is reached but fails to return its Devices. */
     devicesAvailable = true
+    /**
+     * Set true to act as a Controller that answers on LAN but refuses this
+     * client's Local session with an unsigned 401, while Relay still works.
+     */
+    lanSessionRefused = false
     /** Set false to act as a Controller that cannot answer a Rooms request. */
     roomsAvailable = true
     /** Override to script Command outcomes. */
@@ -1045,6 +1050,9 @@ export class FakeTransport implements ControllerTransport {
         this.controller.presentedAccessClientIds.push(id)
         if (id === null) {
             throw new ApiError('unauthorized', 'Missing Local session', 401)
+        }
+        if (this.mode === 'lan' && this.controller.lanSessionRefused) {
+            throw new ApiError('unauthorized', 'Local session refused', 401)
         }
         // As the real transports report them once verified: a sealed Relay
         // reply, or a Local session refusal signed over the client's nonce.

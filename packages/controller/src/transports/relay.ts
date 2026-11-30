@@ -181,6 +181,12 @@ export type RelayTransportOptions = {
      * an active Membership always re-reads it.
      */
     membershipRefreshMs?: number
+    /** How long `connect()` waits for Convex to be reachable. */
+    connectTimeoutMs?: number
+}
+
+function relayDisconnected(): ApiError {
+    return new ApiError('relay_disconnected', 'Not connected to the Relay')
 }
 
 /** Convex refuses `relay:send` with this when the projection is not active. */
@@ -238,9 +244,12 @@ export class RelayTransport implements ControllerTransport {
     private readonly listeners = new Set<(event: DeviceEvent) => void>()
     private readonly watchRenewalMs: number
     private readonly membershipRefreshMs: number
+    private readonly connectTimeoutMs: number
     /** When the projection was last read, in ms; never at first. */
     private membershipReadAt = Number.NEGATIVE_INFINITY
     private connected = false
+    /** Aborted by `disconnect()`, which also cancels a pending `connect()`. */
+    private readonly closed = new AbortController()
     private watchTimer: ReturnType<typeof setInterval> | null = null
     private pushTimer: ReturnType<typeof setTimeout> | null = null
     /** Live watches, oldest first; at most `POLLED_WATCHES`. */
@@ -256,14 +265,17 @@ export class RelayTransport implements ControllerTransport {
         this.commandTimeoutMs = options.commandTimeoutMs ?? 20_000
         this.watchRenewalMs = options.watchRenewalMs ?? 20_000
         this.membershipRefreshMs = options.membershipRefreshMs ?? 30_000
+        this.connectTimeoutMs = options.connectTimeoutMs ?? 5_000
     }
 
     async connect(): Promise<void> {
         // Without keys for this Home there is nothing to seal with.
         const record = await this.record()
+        await this.reachConvex()
         // Address the current identity epoch from the first request. An
         // ended Membership surfaces on the first request instead.
         await this.syncMembership(record, { force: true }).catch(() => {})
+        if (this.closed.signal.aborted) throw relayDisconnected()
         this.connected = true
         this.watchTimer = setInterval(() => {
             void this.renewCapabilityWatch().catch(() => {
@@ -276,7 +288,38 @@ export class RelayTransport implements ControllerTransport {
         this.schedulePushPoll()
     }
 
+    /**
+     * Resolves once Convex's socket is up. Convex queues work while offline,
+     * so without this a phone with no network would report Relay as connected.
+     */
+    private async reachConvex(): Promise<void> {
+        const reachable = () =>
+            this.convex.connectionState().isWebSocketConnected
+        if (reachable()) return
+        const closed = this.closed.signal
+        await new Promise<void>((resolve, reject) => {
+            const settle = (error?: ApiError) => {
+                clearTimeout(timer)
+                unsubscribe()
+                closed.removeEventListener('abort', onClose)
+                if (error) reject(error)
+                else resolve()
+            }
+            const onClose = () => settle(relayDisconnected())
+            const timer = setTimeout(onClose, this.connectTimeoutMs)
+            const unsubscribe = this.convex.subscribeToConnectionState(
+                (state) => {
+                    if (state.isWebSocketConnected) settle()
+                }
+            )
+            closed.addEventListener('abort', onClose)
+            if (closed.aborted) onClose()
+            else if (reachable()) settle()
+        })
+    }
+
     disconnect(): void {
+        this.closed.abort()
         this.connected = false
         if (this.watchTimer) {
             clearInterval(this.watchTimer)
@@ -787,10 +830,7 @@ export class RelayTransport implements ControllerTransport {
         // reconnect. A write must not happen later (ADR-0015).
         const write = !RELAY_READS.has(action.type)
         if (write && !this.convex.connectionState().isWebSocketConnected) {
-            throw new ApiError(
-                'relay_disconnected',
-                'Not connected to the Relay'
-            )
+            throw relayDisconnected()
         }
 
         const requestId = crypto.randomUUID()
