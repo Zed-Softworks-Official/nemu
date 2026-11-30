@@ -16,9 +16,6 @@ const LAKE = `nemu_${'a'.repeat(32)}`
 const CITY = `nemu_${'c'.repeat(32)}`
 const OLD_FORMAT_ID = 'nemu_0123456789abcdef'
 
-const LAKE = `nemu_${'a'.repeat(32)}`
-const CITY = `nemu_${'c'.repeat(32)}`
-
 const reset = (SecureStore as unknown as { __reset: () => void }).__reset
 
 function enrollment(controllerId: string) {
@@ -80,5 +77,32 @@ describe('Access Client keys in the secure store', () => {
 
         expect(await store.load(LAKE)).toBeNull()
         expect((await store.load(CITY))?.enrollment.controllerId).toBe(CITY)
+    })
+})
+
+describe('Homes from before derived Controller IDs', () => {
+    it('forgets a Home cached under an old random Controller ID, with its keys', async () => {
+        const keyStore = createSecureAccessClientKeyStore('user_alice')
+        for (const controllerId of [OLD_FORMAT_ID, LAKE]) {
+            await keyStore.save({
+                keys: await keyStore.generate(),
+                enrollment: enrollment(controllerId),
+            })
+        }
+        createSecureHomeListStore('user_alice').set([
+            { controllerId: OLD_FORMAT_ID, name: 'Old' },
+            { controllerId: LAKE, name: 'Lake' },
+        ])
+        createSecureActiveHomeStore('user_alice').set(OLD_FORMAT_ID)
+
+        await forgetOldControllerIds('user_alice')
+
+        const reopened = createSecureAccessClientKeyStore('user_alice')
+        expect(await reopened.load(OLD_FORMAT_ID)).toBeNull()
+        expect((await reopened.load(LAKE))?.enrollment.controllerId).toBe(LAKE)
+        expect(createSecureHomeListStore('user_alice').get()).toEqual([
+            { controllerId: LAKE, name: 'Lake' },
+        ])
+        expect(createSecureActiveHomeStore('user_alice').get()).toBeNull()
     })
 })

@@ -265,12 +265,8 @@ export function createWebAccessClientKeyStore(
     ): Promise<StoredWebRecord | null> => {
         await forgetOldControllerIds()
         const value = await db().get(controllerId)
-        if (
-            !isControllerId(controllerId) ||
-            legacyStoredBytesSchema.safeParse(value).success
-        ) {
-            // Keys page script could read, or keys for an ID from before
-            // ADR-0041: never use them, pair again.
+        if (legacyStoredBytesSchema.safeParse(value).success) {
+            // Keys page script could read: never use them, pair again.
             await db().delete(controllerId)
             return null
         }
