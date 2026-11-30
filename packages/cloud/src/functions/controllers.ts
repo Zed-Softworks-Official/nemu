@@ -250,9 +250,48 @@ export const saveIssuedCertificate = internalMutation({
                 controller.tlsCsrPem === args.csrPem
                     ? undefined
                     : controller.tlsCsrPem,
+            tlsOrderStartedAt: undefined,
             tlsKeyPem: undefined,
             legacyTlsCertPem: legacy,
         })
+        return null
+    },
+})
+
+/** An order this old is presumed dead and may be started again. */
+const ORDER_TIMEOUT_MS = 15 * 60 * 1000
+
+/**
+ * Claims the order for the waiting CSR. False when there is none, it is not
+ * `csrPem`, or another order for it is still running.
+ */
+export const beginOrder = internalMutation({
+    args: { controllerId: v.string(), csrPem: v.string() },
+    returns: v.boolean(),
+    handler: async (ctx, args) => {
+        const controller = await controllerFor(ctx, args.controllerId)
+        if (!controller || controller.tlsCsrPem !== args.csrPem) return false
+        const now = Date.now()
+        if (
+            controller.tlsOrderStartedAt !== undefined &&
+            controller.tlsOrderStartedAt > now - ORDER_TIMEOUT_MS
+        ) {
+            return false
+        }
+        await ctx.db.patch(controller._id, { tlsOrderStartedAt: now })
+        return true
+    },
+})
+
+/** Releases the order claim after an order failed, so it can run again. */
+export const endOrder = internalMutation({
+    args: { controllerId: v.string() },
+    returns: v.null(),
+    handler: async (ctx, args) => {
+        const controller = await controllerFor(ctx, args.controllerId)
+        if (controller) {
+            await ctx.db.patch(controller._id, { tlsOrderStartedAt: undefined })
+        }
         return null
     },
 })
@@ -314,6 +353,8 @@ export const getTlsStatus = internalQuery({
             hostname: v.string(),
             certPem: v.optional(v.string()),
             expiresAt: v.optional(v.number()),
+            /** The CSR Convex holds and will order, if any. */
+            pendingCsrPem: v.optional(v.string()),
             retireLegacy: v.boolean(),
         }),
         v.null()
@@ -334,6 +375,9 @@ export const getTlsStatus = internalQuery({
                       expiresAt: controller.tlsExpiresAt,
                   }
                 : {}),
+            ...(controller.tlsCsrPem
+                ? { pendingCsrPem: controller.tlsCsrPem }
+                : {}),
             retireLegacy: ownCert && controller.legacyTlsCertPem !== undefined,
         }
     },
@@ -347,7 +391,8 @@ export const listNeedingRenewal = internalQuery({
         const ids: string[] = []
         for (const controller of controllers) {
             if (!controller.lanIp) continue
-            // issueForController no-ops trusted certs that are not due.
+            // issueForController refreshes the LAN DNS record, and orders
+            // only for a CSR the Controller sent that is still waiting.
             ids.push(controller.controllerId)
         }
         return ids

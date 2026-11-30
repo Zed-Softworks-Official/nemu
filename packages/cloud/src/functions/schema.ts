@@ -17,6 +17,8 @@ export default defineSchema({
          * its key pair; Convex never sees the private key.
          */
         tlsCsrPem: v.optional(v.string()),
+        /** When an order for `tlsCsrPem` started, so only one runs at once. */
+        tlsOrderStartedAt: v.optional(v.number()),
         /**
          * A certificate whose key Convex made, before NEM-122, waiting to be
          * revoked once the Controller has fetched one for its own key.

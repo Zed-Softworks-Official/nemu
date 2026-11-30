@@ -124,25 +124,47 @@ export const issueForController = internalAction({
             return null
         }
 
-        const client = await acmeClient(ctx)
-
-        const challengeName = `_acme-challenge.${recordName}`
-        const challengeFqdn = `_acme-challenge.${hostname}`
-
-        const certPem = await client.auto({
-            csr,
-            challengePriority: ['dns-01'],
-            skipChallengeVerification: true,
-            challengeCreateFn: async (_authz, challenge, keyAuthorization) => {
-                if (challenge.type !== 'dns-01') return
-                await upsertRecord(challengeName, 'TXT', keyAuthorization)
-                await waitForTxt(challengeFqdn, keyAuthorization)
-            },
-            challengeRemoveFn: async (_authz, challenge) => {
-                if (challenge.type !== 'dns-01') return
-                await deleteRecordsByName(challengeName, 'TXT')
-            },
+        // One order at a time per CSR: the daily cron and a fresh CSR can
+        // both ask.
+        const claimed = await ctx.runMutation(internal.controllers.beginOrder, {
+            controllerId: args.controllerId,
+            csrPem: csr,
         })
+        if (!claimed) {
+            return null
+        }
+
+        let certPem: string
+        try {
+            const client = await acmeClient(ctx)
+
+            const challengeName = `_acme-challenge.${recordName}`
+            const challengeFqdn = `_acme-challenge.${hostname}`
+
+            certPem = await client.auto({
+                csr,
+                challengePriority: ['dns-01'],
+                skipChallengeVerification: true,
+                challengeCreateFn: async (
+                    _authz,
+                    challenge,
+                    keyAuthorization
+                ) => {
+                    if (challenge.type !== 'dns-01') return
+                    await upsertRecord(challengeName, 'TXT', keyAuthorization)
+                    await waitForTxt(challengeFqdn, keyAuthorization)
+                },
+                challengeRemoveFn: async (_authz, challenge) => {
+                    if (challenge.type !== 'dns-01') return
+                    await deleteRecordsByName(challengeName, 'TXT')
+                },
+            })
+        } catch (error) {
+            await ctx.runMutation(internal.controllers.endOrder, {
+                controllerId: args.controllerId,
+            })
+            throw error
+        }
 
         const parsed = new X509Certificate(certPem)
         const expiresAt = Date.parse(parsed.validTo)

@@ -257,6 +257,38 @@ describe('Reading the certificate', () => {
     })
 })
 
+describe('Ordering', () => {
+    test('one order at a time runs for the waiting CSR', async () => {
+        const t = setup()
+        await seedController(t, { tlsCsrPem: 'csr' })
+        const claim = (csrPem: string) =>
+            t.mutation(internal.controllers.beginOrder, {
+                controllerId: CONTROLLER_ID,
+                csrPem,
+            })
+
+        expect(await claim('csr')).toBe(true)
+        expect(await claim('csr')).toBe(false)
+        expect(await claim('another-csr')).toBe(false)
+
+        // A failed order releases its claim, so the cron can try again.
+        await t.mutation(internal.controllers.endOrder, {
+            controllerId: CONTROLLER_ID,
+        })
+        expect(await claim('csr')).toBe(true)
+    })
+
+    test('the Controller sees which CSR is waiting, so it does not resend it', async () => {
+        const t = setup()
+        await seedController(t, { tlsCsrPem: 'waiting-csr' })
+
+        expect(await post(t, '/controllers/tls', {})).toEqual({
+            status: 200,
+            body: { hostname: HOSTNAME, pendingCsrPem: 'waiting-csr' },
+        })
+    })
+})
+
 describe('Retiring keys Convex made', () => {
     test('the migration deletes every key and keeps the certificate for revocation', async () => {
         const t = setup()

@@ -51,6 +51,7 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
         'tlsKeyPem',
         'tlsExpiresAt',
         'tlsCsrPem',
+        'tlsOrderStartedAt',
         'legacyTlsCertPem',
     ],
     /** Used challenge nonces (NEM-134); not credentials. */

@@ -42,6 +42,9 @@ pub struct TlsStatus {
     pub cert_pem: Option<String>,
     /// Unix milliseconds.
     pub expires_at: Option<i64>,
+    /// The CSR Convex holds and will order, if any.
+    #[serde(default)]
+    pub pending_csr_pem: Option<String>,
 }
 
 type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
@@ -196,6 +199,19 @@ fn leaf_der(cert_pem: &str) -> Option<CertificateDer<'static>> {
         .and_then(Result::ok)
 }
 
+/// Whether `csr_pem` requests a certificate for the key in `key_pem`.
+pub fn csr_is_for(csr_pem: &str, key_pem: &str) -> bool {
+    let Ok(key) = rcgen::KeyPair::from_pem(key_pem) else {
+        return false;
+    };
+    let spki = rcgen::PublicKeyData::subject_public_key_info(&key);
+    matches!(
+        rustls_pemfile::read_one(&mut csr_pem.as_bytes()),
+        Ok(Some(rustls_pemfile::Item::Csr(der)))
+            if der.windows(spki.len()).any(|window| window == spki)
+    )
+}
+
 /// Whether the leaf certificate of `cert_pem` certifies the key in
 /// `key_pem`: its SubjectPublicKeyInfo appears in the certificate.
 pub fn certifies(cert_pem: &str, key_pem: &str) -> bool {
@@ -318,9 +334,16 @@ pub async fn sync_once(
             key
         }
     };
-    if clock
-        .last_sent
-        .is_some_and(|sent| sent.elapsed() < CSR_RESEND)
+    // Convex already holds a CSR for this key: resending only makes a
+    // second order.
+    let held = status
+        .pending_csr_pem
+        .as_deref()
+        .is_some_and(|csr| csr_is_for(csr, &key));
+    if held
+        || clock
+            .last_sent
+            .is_some_and(|sent| sent.elapsed() < CSR_RESEND)
     {
         return Ok(SyncOutcome::Waiting);
     }
@@ -355,6 +378,7 @@ mod tests {
                     hostname: HOSTNAME.to_string(),
                     cert_pem: None,
                     expires_at: None,
+                    pending_csr_pem: None,
                 })),
                 csrs: Mutex::default(),
                 reported: Mutex::default(),
@@ -364,6 +388,7 @@ mod tests {
         fn serve(&self, cert_pem: String, expires_in_days: i64) {
             let mut status = self.status.lock().unwrap();
             let status = status.as_mut().unwrap();
+            status.pending_csr_pem = None;
             status.cert_pem = Some(cert_pem);
             status.expires_at =
                 Some(chrono::Utc::now().timestamp_millis() + expires_in_days * 24 * 60 * 60 * 1000);
@@ -388,6 +413,12 @@ mod tests {
         fn send_csr<'a>(&'a self, csr_pem: &'a str) -> BoxFuture<'a, ()> {
             Box::pin(async move {
                 self.csrs.lock().unwrap().push(csr_pem.to_string());
+                self.status
+                    .lock()
+                    .unwrap()
+                    .as_mut()
+                    .unwrap()
+                    .pending_csr_pem = Some(csr_pem.to_string());
                 Ok(())
             })
         }
@@ -500,6 +531,42 @@ mod tests {
         assert_eq!(
             convex.reported.lock().unwrap().clone(),
             leaf_fingerprint(&cert)
+        );
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn a_csr_convex_holds_is_not_resent_even_after_a_restart() {
+        let _home = crate::db::HOME_TABLES.lock().await;
+        let pool = fresh_pool().await;
+        let convex = FakeConvex::new();
+        let tls = shared();
+        sync_once(&pool, &convex, &tls, &mut CsrClock::default())
+            .await
+            .unwrap();
+
+        // A restarted Core has forgotten when it sent the CSR.
+        assert_eq!(
+            sync_once(&pool, &convex, &tls, &mut CsrClock::default())
+                .await
+                .unwrap(),
+            SyncOutcome::Waiting
+        );
+        assert_eq!(convex.csrs().len(), 1);
+
+        // Convex dropped it: Core sends it again.
+        convex
+            .status
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .pending_csr_pem = None;
+        assert_eq!(
+            sync_once(&pool, &convex, &tls, &mut CsrClock::default())
+                .await
+                .unwrap(),
+            SyncOutcome::CsrSent
         );
     }
 
