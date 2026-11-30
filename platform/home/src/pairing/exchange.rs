@@ -4,7 +4,7 @@
 //!
 //! 1. [`start_run`]: the Controller picks a fresh `sid`.
 //! 2. [`exchange`]: the Access Client sends `Ya`, its public keys and the
-//!    Account's Clerk session token; the Controller verifies the token, then
+//!    Account's `nemu-pairing` token; the Controller verifies the token, then
 //!    answers with `Yb`, its public keys and its confirmation tag. This step
 //!    takes one guess from the Recovery Key.
 //! 3. [`confirm`]: the Access Client sends its confirmation tag. Only then
@@ -65,12 +65,12 @@ pub enum PairingSecret {
 }
 
 /// What the Access Client sends with its CPace message. The Account is never
-/// taken from the client: only the session token, which the Controller
+/// taken from the client: only the pairing token, which the Controller
 /// verifies.
 #[derive(Debug, Clone)]
 pub struct PairingClaims {
     pub client_label: String,
-    pub session_token: String,
+    pub pairing_token: String,
 }
 
 #[derive(Debug, Clone)]
@@ -115,7 +115,7 @@ enum Stage {
 struct Exchanged {
     responder: Responder,
     client_label: String,
-    /// The Account the verified session token names.
+    /// The Account the verified pairing token names.
     account: AccountIdentity,
 }
 
@@ -275,17 +275,17 @@ fn validate_claims(claims: &PairingClaims) -> Result<()> {
             "clientLabel is required",
         ));
     }
-    if claims.session_token.trim().is_empty() {
+    if claims.pairing_token.trim().is_empty() {
         return Err(Error::new(
             ErrorKind::Unauthorized,
             "invalid_account_proof",
-            "sessionToken is required. Sign in again.",
+            "pairingToken is required. Sign in again.",
         ));
     }
     Ok(())
 }
 
-/// Step 2: verify the Account's session token, then answer the Access
+/// Step 2: verify the Account's pairing token, then answer the Access
 /// Client's CPace message. Takes one guess from the secret the run is keyed
 /// by, and only for a verified Account.
 pub async fn exchange(
@@ -306,7 +306,7 @@ pub async fn exchange(
 
     // Verified before a guess is spent, so a caller without a valid token
     // can't use up the Recovery Key's attempts.
-    let account = verify_account(state, &claims.session_token).await?;
+    let account = verify_account(state, &claims.pairing_token).await?;
     let secret = match run.secret {
         PairingSecret::RecoveryKey => {
             let recovery_key = crate::identity::read_setting(&state.db, RECOVERY_KEY_SETTING)

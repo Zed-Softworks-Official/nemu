@@ -104,8 +104,8 @@ export class FakeLanController {
     private readonly clients = new Map<string, PairedClient>()
     private readonly starts = new Map<string, PairingStart>()
     private readonly approvals = new Map<string, FakeApproval>()
-    /** Every session token a sealed pair request carried, in order. */
-    readonly sessionTokens: string[] = []
+    /** Every pairing token a sealed pair request carried, in order. */
+    readonly pairingTokens: string[] = []
     pairOutcome: NonNullable<FakeLanControllerOptions['pairOutcome']>
     private readonly challenges = new Set<string>()
     private readonly sessions = new Map<string, string>()
@@ -282,10 +282,10 @@ export class FakeLanController {
             } catch {
                 return error(400, 'invalid_pair_request')
             }
-            this.sessionTokens.push(opened.sessionToken)
+            this.pairingTokens.push(opened.pairingToken)
             // The fake takes the token itself as the Account; Core verifies
             // it with Clerk.
-            const userId = opened.sessionToken
+            const userId = opened.pairingToken
             const keys = {
                 signingKey: opened.signingKey,
                 encryptionKey: opened.encryptionKey,
@@ -401,7 +401,7 @@ export class FakeLanController {
             if (step[2] === 'exchange') {
                 // As Core, which takes the Account from the token alone.
                 const fields = Object.keys(body).sort().join(',')
-                if (fields !== 'adA,clientLabel,sessionToken,ya') {
+                if (fields !== 'adA,clientLabel,pairingToken,ya') {
                     return error(400, 'bad_request')
                 }
                 run.responder = new CpaceResponder(
@@ -414,7 +414,7 @@ export class FakeLanController {
                     { ya: bytes(body.ya), adA: bytes(body.adA) }
                 )
                 // The fake takes the token itself as the Account.
-                run.userId = String(body.sessionToken)
+                run.userId = String(body.pairingToken)
                 const { yb, adB, tagB } = run.responder.message
                 return {
                     status: 200,

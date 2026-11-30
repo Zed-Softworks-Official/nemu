@@ -7,7 +7,7 @@
 //!    key. The Access Client checks that key against Convex before it sends
 //!    anything secret.
 //! 2. [`pair`]: open the sealed request against that run, refuse tombstoned
-//!    keys, verify the Clerk session token, resolve the Account's authority,
+//!    keys, verify the `nemu-pairing` token, resolve the Account's authority,
 //!    then bind the keys and issue the Access grant, or, for an existing
 //!    Member who is not an Owner, create an Access Client approval request
 //!    (`approvals`).
@@ -101,7 +101,7 @@ fn account_refused(refusal: AccountProofRefusal) -> Error {
         other => Error::new(
             ErrorKind::Unauthorized,
             "invalid_account_proof",
-            format!("The Account's session token was refused ({other}). Sign in again."),
+            format!("The Account's pairing token was refused ({other}). Sign in again."),
         ),
     }
 }
@@ -153,7 +153,7 @@ pub async fn pair(state: &Home, run_id: Uuid, sealed: &SealedPairRequest) -> Res
         return Err(Error::bad_request("invalid_label", "label is required"));
     }
 
-    let account = verify_account(state, &request.session_token).await?;
+    let account = verify_account(state, &request.pairing_token).await?;
     authorize_and_bind(
         state,
         account,

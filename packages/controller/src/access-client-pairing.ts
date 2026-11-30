@@ -148,7 +148,7 @@ const REASONS: Partial<Record<string, PairingFailureReason>> = {
  * client says what the person can do instead.
  */
 const CORE_REFUSAL_MESSAGES: Partial<Record<string, string>> = {
-    /** The Clerk session token did not verify: expired, forged or another Account's. */
+    /** The `nemu-pairing` token did not verify: expired, forged or another Account's. */
     invalid_account_proof: 'Sign in again to pair this device.',
     /** The Controller has no Account verifier, or could not fetch Clerk's keys. */
     account_proof_unavailable:

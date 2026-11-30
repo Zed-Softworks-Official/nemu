@@ -212,11 +212,11 @@ pub(super) fn identity_body(user_id: &str, email: &str) -> Value {
 }
 
 /// A Recovery Key exchange's fields besides the CPace message: the label and
-/// the Account's verified session token.
+/// the Account's verified pairing token.
 fn recovery_body(user_id: &str, email: &str) -> Value {
     json!({
         "clientLabel": "phone",
-        "sessionToken": super::local_pairing_tests::token(user_id, email),
+        "pairingToken": super::local_pairing_tests::token(user_id, email),
     })
 }
 
@@ -1159,12 +1159,12 @@ async fn the_recovery_key_authorizes_only_a_new_owner_access_client() {
     let forged = format!("{}x", &owner_token[..owner_token.len() - 1]);
     for _ in 0..=MAX_RECOVERY_ATTEMPTS {
         for token in ["", "not-a-jwt", forged.as_str()] {
-            let body = json!({ "clientLabel": "phone", "sessionToken": token });
+            let body = json!({ "clientLabel": "phone", "pairingToken": token });
             assert_eq!(recover(19, body).await.err(), unproven);
         }
     }
     let expired = super::local_pairing_tests::expired_token("owner-1", "owner@example.com");
-    let body = json!({ "clientLabel": "phone", "sessionToken": expired });
+    let body = json!({ "clientLabel": "phone", "pairingToken": expired });
     assert_eq!(recover(19, body).await.err(), unproven);
     assert!(matches!(
         recover(19, json!({ "clientLabel": "phone" })).await.err(),
@@ -1172,7 +1172,7 @@ async fn the_recovery_key_authorizes_only_a_new_owner_access_client() {
     ));
     let claimed = json!({
         "clientLabel": "phone",
-        "sessionToken": super::local_pairing_tests::token("member-1", "member@example.com"),
+        "pairingToken": super::local_pairing_tests::token("member-1", "member@example.com"),
         "userId": "owner-1",
         "email": "owner@example.com",
     });

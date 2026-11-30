@@ -173,7 +173,7 @@ describe('SetupPage', () => {
         expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     })
 
-    it('joins an Invitation at the Home’s issued hostname with the session token', async () => {
+    it('joins an Invitation at the Home’s issued hostname with the pairing token', async () => {
         inviteToLakeHouse()
         // Only the Home answers; other candidates are elsewhere.
         lan.identify.mockImplementation(async (url) => {

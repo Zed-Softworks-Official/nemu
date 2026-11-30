@@ -22,7 +22,7 @@
 //!    is
 //!
 //!    ```text
-//!    lv_cat("nemu-pair-request-payload-v1", nonce, sessionToken,
+//!    lv_cat("nemu-pair-request-payload-v1", nonce, pairingToken,
 //!           signingKey, encryptionKey, label, proof)
 //!    ```
 //!
@@ -31,11 +31,11 @@
 //!
 //!    ```text
 //!    lv_cat("nemu-pair-proof-v1", start, signingKey, encryptionKey, label,
-//!           sessionToken)
+//!           pairingToken)
 //!    ```
 //!
 //! Each label names one message and nothing else signs or seals under it.
-//! The Controller takes the Account from the Clerk session token, which it
+//! The Controller takes the Account from the `nemu-pairing` token, which it
 //! verifies itself; this module only opens and checks the envelope.
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
@@ -55,8 +55,8 @@ pub const NONCE_LEN: usize = 32;
 const MAX_ID_BYTES: usize = 256;
 /// An Access Client label, as UTF-8.
 pub(crate) const MAX_LABEL_BYTES: usize = 256;
-/// A Clerk session token, as UTF-8.
-pub(crate) const MAX_SESSION_TOKEN_BYTES: usize = 16_384;
+/// A `nemu-pairing` token, as UTF-8.
+pub(crate) const MAX_PAIRING_TOKEN_BYTES: usize = 16_384;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum PairRequestRejection {
@@ -112,8 +112,8 @@ pub struct SealedPairRequest {
 /// What the Access Client asks the Controller to bind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PairRequest {
-    /// The Clerk session token. Unverified here.
-    pub session_token: String,
+    /// The `nemu-pairing` token. Unverified here.
+    pub pairing_token: String,
     pub signing_key: [u8; 32],
     pub encryption_key: [u8; 32],
     pub label: String,
@@ -121,7 +121,7 @@ pub struct PairRequest {
 
 impl PairRequest {
     fn in_bounds(&self) -> bool {
-        (1..=MAX_SESSION_TOKEN_BYTES).contains(&self.session_token.len())
+        (1..=MAX_PAIRING_TOKEN_BYTES).contains(&self.pairing_token.len())
             && (1..=MAX_LABEL_BYTES).contains(&self.label.len())
     }
 }
@@ -158,7 +158,7 @@ pub fn proof_message(start: &PairingStart<'_>, request: &PairRequest) -> Vec<u8>
         &request.signing_key,
         &request.encryption_key,
         request.label.as_bytes(),
-        request.session_token.as_bytes(),
+        request.pairing_token.as_bytes(),
     ])
 }
 
@@ -171,7 +171,7 @@ pub fn encode_payload(
     lv_cat(&[
         PAYLOAD_LABEL,
         start.nonce,
-        request.session_token.as_bytes(),
+        request.pairing_token.as_bytes(),
         &request.signing_key,
         &request.encryption_key,
         request.label.as_bytes(),
@@ -250,12 +250,12 @@ pub(crate) fn open(
     ) else {
         return Err(PairRequestRejection::Malformed);
     };
-    let (Ok(session_token), Ok(label)) = (std::str::from_utf8(token), std::str::from_utf8(name))
+    let (Ok(pairing_token), Ok(label)) = (std::str::from_utf8(token), std::str::from_utf8(name))
     else {
         return Err(PairRequestRejection::Malformed);
     };
     let request = PairRequest {
-        session_token: session_token.to_string(),
+        pairing_token: pairing_token.to_string(),
         signing_key,
         encryption_key,
         label: label.to_string(),

@@ -95,10 +95,10 @@ describe('pairWithRecoveryKey with Access Client keys', () => {
         assert.deepEqual(Object.keys(lan.requests[2]?.body ?? {}).sort(), [
             'adA',
             'clientLabel',
-            'sessionToken',
+            'pairingToken',
             'ya',
         ])
-        assert.equal(lan.requests[2]?.body?.sessionToken, TOKEN)
+        assert.equal(lan.requests[2]?.body?.pairingToken, TOKEN)
     })
 
     it('refuses to pair when signed out, and sends no exchange', async () => {

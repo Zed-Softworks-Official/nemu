@@ -199,7 +199,7 @@ export async function pairWithRecoveryKey(
             'This Controller belongs to a different Home'
         )
     }
-    const sessionToken = await requestPairingToken(input.getToken)
+    const pairingToken = await requestPairingToken(input.getToken)
     const runPath = `/api/pairing/runs/${encodeURIComponent(run.runId)}`
     const initiator = new CpaceInitiator(
         { code: input.recoveryKey, controllerId, sid: decode(run.sid) },
@@ -212,7 +212,7 @@ export async function pairWithRecoveryKey(
             ya: b64urlEncode(initiator.message.ya),
             adA: b64urlEncode(initiator.message.adA),
             clientLabel: input.clientLabel,
-            sessionToken,
+            pairingToken,
         })
     )
     const reply = pairingExchangeResponseSchema.parse(answered)

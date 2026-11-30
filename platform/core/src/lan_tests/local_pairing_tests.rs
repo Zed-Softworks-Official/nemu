@@ -1,6 +1,6 @@
 //! Local pairing without a Pairing code (ADR-0039, NEM-163), through Core's
 //! HTTP router: the signed start, the sealed pair request, Account proof with
-//! a Clerk session token, and Invitation acceptance by pairing. The Access
+//! a `nemu-pairing` token, and Invitation acceptance by pairing. The Access
 //! Client side runs on Core's own envelope code, which the shared wire
 //! vectors tie to the TypeScript client. Clerk's JWKS is a fixed test double.
 //!
@@ -83,12 +83,12 @@ fn claims(user_id: &str, email: &str) -> Value {
     })
 }
 
-/// A valid Clerk session token for the Account.
+/// A valid `nemu-pairing` token for the Account.
 pub(super) fn token(user_id: &str, email: &str) -> String {
     sign_token(KEY_A, &claims(user_id, email))
 }
 
-/// A correctly signed Clerk session token for the Account that has expired.
+/// A correctly signed `nemu-pairing` token for the Account that has expired.
 pub(super) fn expired_token(user_id: &str, email: &str) -> String {
     let mut claims = claims(user_id, email);
     claims["exp"] = json!(now() - 120);
@@ -164,7 +164,7 @@ fn ikm() -> [u8; 32] {
 
 fn request(keys: &PartyKeys, token: &str) -> PairRequest {
     PairRequest {
-        session_token: token.to_string(),
+        pairing_token: token.to_string(),
         signing_key: keys.signing_key,
         encryption_key: keys.encryption_key,
         label: "new phone".to_string(),
