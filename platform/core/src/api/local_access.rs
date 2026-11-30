@@ -1,18 +1,25 @@
-//! Verified local pairing and Local sessions over HTTP (ADR-0037, NEM-126).
-//! Every route here is unauthenticated: the Pairing code, the Recovery Key or
-//! the Access Client's signing key is the proof. Bytes are base64url without
-//! padding, as on the Relay wire.
+//! Local pairing and Local sessions over HTTP (ADR-0037, ADR-0039, NEM-126).
+//! Every route here is unauthenticated: the Account's verified session token,
+//! the Pairing code, the Recovery Key or the Access Client's signing key is
+//! the proof. Bytes are base64url without padding, as on the Relay wire.
+//!
+//! `POST /api/pairing/runs` with no `secret` starts a signed run (ADR-0039),
+//! answered by `/pair`. Naming a `secret` starts a CPace run, answered by
+//! `/exchange` and `/confirm`.
 
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::api::error::{ApiError, ApiResult};
 use crate::pairing::exchange::{self, PairingClaims, PairingSecret};
 use crate::pairing::local_sessions::open_local_session;
+use crate::pairing::signed::{self, PairOutcome};
 use crate::relay_crypto::cpace::InitiatorMessage;
+use crate::relay_crypto::local_pairing::SealedPairRequest;
 use crate::relay_crypto::session::NONCE_LEN;
 use crate::relay_crypto::wire::{b64url_decode, b64url_decode_32, b64url_encode};
 use crate::state::AppState;
@@ -107,14 +114,28 @@ fn run_id(raw: &str) -> ApiResult<Uuid> {
     })
 }
 
-/// `POST /api/pairing/runs`
+/// The sealed pair request's answer.
+#[derive(Serialize)]
+#[serde(tag = "outcome", rename_all = "camelCase")]
+pub enum PairResponse {
+    #[serde(rename_all = "camelCase")]
+    Paired {
+        controller_id: String,
+        access_client_id: String,
+        membership_id: String,
+        grant: String,
+    },
+}
+
+/// `POST /api/pairing/runs`: a signed start, or a CPace run when the body
+/// names a `secret`.
 pub async fn start(
     State(state): State<AppState>,
     body: Option<Json<StartPairingBody>>,
-) -> (StatusCode, Json<StartPairingResponse>) {
-    let secret = body
-        .and_then(|Json(body)| body.secret)
-        .unwrap_or(PairingSecret::PairingCode);
+) -> Response {
+    let Some(secret) = body.and_then(|Json(body)| body.secret) else {
+        return (StatusCode::CREATED, Json(signed::start(&state))).into_response();
+    };
     let run = exchange::start_run(&state, secret);
     (
         StatusCode::CREATED,
@@ -124,6 +145,24 @@ pub async fn start(
             controller_id: state.identity.controller_id.clone(),
         }),
     )
+        .into_response()
+}
+
+/// `POST /api/pairing/runs/{runId}/pair`
+pub async fn pair(
+    State(state): State<AppState>,
+    Path(raw_run_id): Path<String>,
+    Json(body): Json<SealedPairRequest>,
+) -> ApiResult<Json<PairResponse>> {
+    let run_id = run_id(&raw_run_id)?;
+    match signed::pair(&state, run_id, &body).await? {
+        PairOutcome::Paired(paired) => Ok(Json(PairResponse::Paired {
+            controller_id: paired.controller_id,
+            access_client_id: paired.access_client_id.to_string(),
+            membership_id: paired.membership_id.to_string(),
+            grant: paired.grant,
+        })),
+    }
 }
 
 /// `POST /api/pairing/runs/{runId}/exchange`

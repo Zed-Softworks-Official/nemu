@@ -89,7 +89,7 @@ pub(crate) fn app_state(pool: DbPool) -> AppState {
         capability_watches: Arc::default(),
         pairing_runs: Arc::default(),
         local_sessions: Arc::default(),
-        account_verifier: None,
+        account_verifier: Some(Arc::new(super::local_pairing_tests::test_account_verifier())),
     }
 }
 
@@ -103,6 +103,15 @@ impl Home {
         let state = app_state(empty_home().await);
         let app = crate::api::router::router(state.clone());
         Self { state, app }
+    }
+
+    /// The same Home, serving its (changed) state.
+    pub(super) fn rebuilt(self) -> Self {
+        let app = crate::api::router::router(self.state.clone());
+        Self {
+            state: self.state,
+            app,
+        }
     }
 
     pub(super) async fn call(
@@ -131,7 +140,9 @@ impl Home {
         let body = if bytes.is_empty() {
             Value::Null
         } else {
-            serde_json::from_slice(&bytes).unwrap()
+            // Axum's own rejections, such as unknown fields, are plain text.
+            serde_json::from_slice(&bytes)
+                .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()))
         };
         (status, body)
     }
@@ -169,15 +180,15 @@ impl Home {
 
 /// An Access Client: its keys, and what pairing gave it.
 pub(super) struct Client {
-    signing: SigningKey,
-    keys: PartyKeys,
+    pub(super) signing: SigningKey,
+    pub(super) keys: PartyKeys,
     pub(super) access_client_id: String,
     pub(super) membership_id: String,
-    grant: String,
-    pinned: PartyKeys,
+    pub(super) grant: String,
+    pub(super) pinned: PartyKeys,
 }
 
-fn new_keys(seed: u8) -> (SigningKey, PartyKeys) {
+pub(super) fn new_keys(seed: u8) -> (SigningKey, PartyKeys) {
     let signing = SigningKey::from_bytes(&[seed; 32]);
     let keys = PartyKeys {
         signing_key: signing.verifying_key().to_bytes(),
@@ -361,13 +372,25 @@ async fn the_first_owner_pairs_with_cpace_and_gets_a_local_session() {
     let home = Home::new().await;
     let code = home.pairing_code().await;
 
-    // Clients start a Pairing code run with no body at all.
-    let (status, run) = home.call("POST", "/api/pairing/runs", None, None).await;
+    // A Pairing code run names its secret; with no body at all, the run is
+    // a signed start (ADR-0039) and carries no CPace `sid`.
+    let (status, run) = home
+        .call(
+            "POST",
+            "/api/pairing/runs",
+            None,
+            Some(json!({ "secret": "pairingCode" })),
+        )
+        .await;
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(
         b64url_decode(run["sid"].as_str().unwrap()).unwrap().len(),
         16
     );
+    let (status, run) = home.call("POST", "/api/pairing/runs", None, None).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert!(run.get("sid").is_none());
+    assert!(run.get("signature").is_some());
 
     let owner = pair(
         &home,

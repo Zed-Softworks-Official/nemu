@@ -98,10 +98,11 @@ export async function pairWithController(
     const controllerId = identity.controllerId
     const keys = await input.keyStore.generate()
 
-    const { data: started } = await http.post(
-        '/api/pairing/runs',
-        input.secret ? { secret: input.secret } : undefined
-    )
+    // A start that names no secret is a signed run (ADR-0039), so a CPace
+    // run always names its secret.
+    const { data: started } = await http.post('/api/pairing/runs', {
+        secret: input.secret ?? 'pairingCode',
+    })
     const run = startPairingResponseSchema.parse(started)
     if (run.controllerId !== controllerId) {
         throw new ApiError(

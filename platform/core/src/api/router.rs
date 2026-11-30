@@ -61,6 +61,7 @@ pub fn router(state: AppState) -> Router {
             "/api/pairing/runs/{run_id}/confirm",
             post(local_access::confirm),
         )
+        .route("/api/pairing/runs/{run_id}/pair", post(local_access::pair))
         .route(
             "/api/local-sessions/challenge",
             post(local_access::challenge),

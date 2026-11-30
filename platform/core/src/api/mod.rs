@@ -25,4 +25,6 @@ mod invitation_tests;
 #[cfg(test)]
 mod local_access_tests;
 #[cfg(test)]
+mod local_pairing_tests;
+#[cfg(test)]
 mod routing_tests;
