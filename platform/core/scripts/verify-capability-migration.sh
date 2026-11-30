@@ -1,32 +1,72 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-for command in initdb pg_ctl createdb diesel cargo; do
-    if ! command -v "${command}" >/dev/null 2>&1; then
-        echo "missing required command: ${command}" >&2
-        exit 1
-    fi
-done
-
-test_root="$(mktemp -d /tmp/nemu-capability.XXXXXX)"
-data_dir="${test_root}/data"
-socket_dir="${test_root}/socket"
 database_name="nemu_capability_test"
+test_root=""
+container=""
+
+require() {
+    for command in "$@"; do
+        if ! command -v "${command}" >/dev/null 2>&1; then
+            echo "missing required command: ${command}" >&2
+            exit 1
+        fi
+    done
+}
 
 cleanup() {
-    if [[ -d "${data_dir}" ]]; then
-        pg_ctl -D "${data_dir}" -m fast -w stop >/dev/null 2>&1 || true
+    if [[ -n "${container}" ]]; then
+        docker rm -f "${container}" >/dev/null 2>&1 || true
     fi
-    rm -rf "${test_root}"
+    if [[ -n "${test_root}" ]]; then
+        if [[ -d "${test_root}/data" ]]; then
+            pg_ctl -D "${test_root}/data" -m fast -w stop >/dev/null 2>&1 || true
+        fi
+        rm -rf "${test_root}"
+    fi
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-mkdir "${socket_dir}"
-initdb -D "${data_dir}" --auth=trust --encoding=UTF8 --no-locale >/dev/null
-pg_ctl -D "${data_dir}" -o "-F -h '' -k ${socket_dir}" -w start >/dev/null
-createdb -h "${socket_dir}" "${database_name}"
+start_local_postgres() {
+    require pg_ctl createdb
+    test_root="$(mktemp -d /tmp/nemu-capability.XXXXXX)"
+    local socket_dir="${test_root}/socket"
+    mkdir "${socket_dir}"
+    initdb -D "${test_root}/data" --auth=trust --encoding=UTF8 --no-locale >/dev/null
+    pg_ctl -D "${test_root}/data" -o "-F -h '' -k ${socket_dir}" -w start >/dev/null
+    createdb -h "${socket_dir}" "${database_name}"
+    database_url="postgresql://$(id -un)@/${database_name}?host=${socket_dir}"
+}
 
-database_url="postgresql://$(id -un)@/${database_name}?host=${socket_dir}"
+start_container_postgres() {
+    require docker
+    container="nemu-capability-$$-${RANDOM}"
+    docker run -d --name "${container}" --label nemu.verify-capability-migration \
+        -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB="${database_name}" \
+        -p 127.0.0.1::5432 postgres:16-alpine >/dev/null
+    local attempt
+    for ((attempt = 0; attempt < 60; attempt++)); do
+        if docker exec "${container}" pg_isready -q -h 127.0.0.1 -U postgres; then
+            local address
+            address="$(docker port "${container}" 5432/tcp | head -n 1)"
+            database_url="postgresql://postgres@127.0.0.1:${address##*:}/${database_name}"
+            return
+        fi
+        sleep 1
+    done
+    echo "PostgreSQL container ${container} did not accept connections" >&2
+    docker logs "${container}" >&2 || true
+    exit 1
+}
+
+require diesel cargo
+if command -v initdb >/dev/null 2>&1; then
+    start_local_postgres
+else
+    start_container_postgres
+fi
 export DATABASE_URL="${database_url}"
 export CAPABILITY_TEST_DATABASE_URL="${database_url}"
 
