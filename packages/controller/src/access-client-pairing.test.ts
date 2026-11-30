@@ -264,6 +264,29 @@ describe('Access Client pairing for the selected Home', () => {
         })
     }
 
+    for (const [code, message] of [
+        ['invalid_account_proof', /Sign in again/],
+        ['account_proof_unavailable', /can’t check your account/],
+        ['invalid_pair_proof', /disagree on how to pair/],
+        ['invalid_pair_request', /disagree on how to pair/],
+    ] as const) {
+        it(`explains Core refusing the pair request with ${code}`, async () => {
+            const home = await lanController({
+                controllerId: 'home-a',
+                pairOutcome: { refuse: code },
+            })
+            const { pairing, keyStore } = setup(home)
+
+            await pairing.start()
+
+            const state = pairing.getState()
+            assert.equal(failedReason(state), 'unknown')
+            assert.ok(state.phase === 'failed')
+            assert.match(state.message, message)
+            assert.equal(await keyStore.load('home-a'), null)
+        })
+    }
+
     it('reports a Controller that refuses this Access Client', async () => {
         const home = await lanController({ controllerId: 'home-a' })
         const { pairing, keyStore } = setup(home, {

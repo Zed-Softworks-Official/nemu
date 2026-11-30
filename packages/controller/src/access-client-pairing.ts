@@ -141,6 +141,25 @@ const REASONS: Partial<Record<string, PairingFailureReason>> = {
     [TOMBSTONED_ACCESS_CLIENT_ERROR_CODE]: 'revoked',
 }
 
+/**
+ * Core's own refusals of a sealed pair request (NEM-163) that name no
+ * failure reason. Core's messages describe the refusal for its logs, so the
+ * client says what the person can do instead.
+ */
+const CORE_REFUSAL_MESSAGES: Partial<Record<string, string>> = {
+    /** The Clerk session token did not verify: expired, forged or another Account's. */
+    invalid_account_proof: 'Sign in again to pair this device.',
+    /** The Controller has no Account verifier, or could not fetch Clerk's keys. */
+    account_proof_unavailable:
+        'This Controller can’t check your account right now. Make sure it is online, then try again.',
+    /** The Access Client's proof over the run did not verify. */
+    invalid_pair_proof:
+        'This app and the Controller disagree on how to pair. Update both, then try again.',
+    /** The sealed request did not open or decode. */
+    invalid_pair_request:
+        'This app and the Controller disagree on how to pair. Update both, then try again.',
+}
+
 function failure(
     reason: PairingFailureReason,
     message = MESSAGES[reason]
@@ -152,6 +171,8 @@ function lanFailure(err: unknown): AccessClientPairingState {
     if (err instanceof ApiError) {
         const reason = REASONS[err.code]
         if (reason) return failure(reason)
+        const coreMessage = CORE_REFUSAL_MESSAGES[err.code]
+        if (coreMessage) return failure('unknown', coreMessage)
         if (err.code === INVALID_GRANT_ERROR_CODE) {
             return failure(
                 'unknown',
