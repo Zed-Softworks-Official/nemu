@@ -27,23 +27,18 @@ Controller CORS allowlist includes `https://app.nemu.sh` (and legacy `https://da
 
 ## Clerk JWT templates
 
-Access Clients pair with a Clerk token whose audience Convex never receives (ADR-0039). Core accepts only that audience, so pairing fails on any Clerk instance without the template. Create it on the **development** and the **production** instance before deploying a release that pairs with it. Both were created on 2026-11-30 for NEM-219.
-
-To recreate it:
+Access Clients pair with a Clerk token whose audience Convex never receives (ADR-0039). Core accepts only that audience, so pairing fails on any Clerk instance without the template. Create it on the **development** and the **production** instance before deploying a release that pairs with it:
 
 - [ ] On the instance's JWT templates page in the Clerk dashboard, create a blank template named `nemu-pairing`.
-- [ ] Set its claims to the audience and the Account fields Core reads:
+- [ ] Set its claims to include the audience and the email:
 
   ```json
   {
       "aud": "nemu-pairing",
-      "email": "{{user.primary_email_address}}",
-      "email_verified": "{{user.email_verified}}",
-      "name": "{{user.full_name}}"
+      "email": "{{user.primary_email_address}}"
   }
   ```
 
-- [ ] Set its token lifetime to 60 seconds. Clients mint it just before each pair request, and ADR-0039 relies on its short lifetime.
 - [ ] Keep the existing `convex` template unchanged. Convex calls still use it.
 - [ ] Pair a test Access Client against a Canary Controller to confirm the template works.
 
