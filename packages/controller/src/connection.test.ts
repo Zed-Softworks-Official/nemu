@@ -341,3 +341,92 @@ describe('Leaving a Home and Access Client revocation', () => {
         })
     }
 })
+
+describe('Access Client approvals', () => {
+    const request = {
+        approvalId: 'apr_1',
+        membershipId: 'mem_1',
+        email: 'sam@example.com',
+        label: 'Sam’s new phone',
+        createdAt: '2026-11-29T10:00:00Z',
+        expiresAt: '2026-11-29T10:05:00Z',
+        state: 'pending' as const,
+    }
+
+    function approver(mode: 'lan' | 'relay') {
+        const home = new FakeController({
+            controllerId: 'home-a',
+            lanReachable: mode === 'lan',
+            acceptedAccessClients: ['phone'],
+        })
+        const connection = connect({
+            controllerId: home.controllerId,
+            accessClientKeyStore: fakeAccessClientKeyStore({
+                'home-a': 'phone',
+            }),
+            lanCandidates: [home.baseUrl],
+            connectors: fakeControllerConnectors(home),
+        })
+        return { home, connection }
+    }
+
+    for (const mode of ['lan', 'relay'] as const) {
+        it(`lists, approves and denies requests over ${mode}`, async () => {
+            const { home, connection } = approver(mode)
+            await connection.start()
+            assert.equal(connection.getStatus().mode, mode)
+            home.requestApproval(request)
+            home.requestApproval({ ...request, approvalId: 'apr_2' })
+
+            assert.deepEqual(
+                (await connection.listAccessClientApprovals()).map(
+                    (a) => a.approvalId
+                ),
+                ['apr_1', 'apr_2']
+            )
+            const approved = await connection.decideAccessClientApproval(
+                'apr_1',
+                'approve'
+            )
+            assert.equal(approved.state, 'approved')
+            await connection.decideAccessClientApproval('apr_2', 'deny')
+
+            assert.deepEqual(await connection.listAccessClientApprovals(), [])
+            assert.deepEqual(home.approvalDecisions, [
+                { approvalId: 'apr_1', decision: 'approve', via: mode },
+                { approvalId: 'apr_2', decision: 'deny', via: mode },
+            ])
+            await assert.rejects(
+                connection.decideAccessClientApproval('apr_1', 'deny'),
+                { code: 'approval_not_pending' }
+            )
+        })
+    }
+
+    it('announces new and decided requests from the LAN live events', async () => {
+        const { home, connection } = approver('lan')
+        const seen: string[] = []
+        connection.subscribeAccessClientApprovals((approval) =>
+            seen.push(`${approval.approvalId}:${approval.state}`)
+        )
+        await connection.start()
+
+        home.emit({ type: 'deviceLeft', deviceId: 'lamp' })
+        home.requestApproval(request)
+        await connection.decideAccessClientApproval('apr_1', 'approve')
+
+        assert.deepEqual(seen, ['apr_1:pending', 'apr_1:approved'])
+    })
+
+    it('stops announcing once unsubscribed', async () => {
+        const { home, connection } = approver('lan')
+        const seen: string[] = []
+        const unsubscribe = connection.subscribeAccessClientApprovals(
+            (approval) => seen.push(approval.approvalId)
+        )
+        await connection.start()
+        unsubscribe()
+        home.requestApproval(request)
+        assert.deepEqual(seen, [])
+    })
+})

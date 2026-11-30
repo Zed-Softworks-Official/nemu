@@ -3,7 +3,6 @@ import {
     type IdentifyResponse,
     identifyResponseSchema,
     type PairingConfirmResponse,
-    type PairingSecret,
     pairingConfirmResponseSchema,
     pairingExchangeRequestSchema,
     pairingExchangeResponseSchema,
@@ -27,24 +26,22 @@ import type {
 } from './access-client-keys.ts'
 import { createControllerHttp } from './http.ts'
 
-export type PairWithControllerInput = {
-    code: string
+export type PairWithRecoveryKeyInput = {
+    /** The offline Recovery Key (ADR-0012). It never goes over the wire. */
+    recoveryKey: string
     clientLabel: string
-    userId: string
-    email: string
-    displayName?: string
+    /**
+     * The Clerk session token (template `convex`). The Controller takes the
+     * Account from it, never from the client.
+     */
+    sessionToken: string
     /** Refuse to pair when the Controller is not this Home. */
     expectedControllerId?: string
     /** Where the new Access Client keys and Access grant are kept. */
     keyStore: AccessClientKeyStore
-    /**
-     * `recoveryKey` pairs a new Owner Access Client with the Recovery Key
-     * in `code` (ADR-0012). Defaults to the Pairing code.
-     */
-    secret?: PairingSecret
 }
 
-export type PairWithControllerResult = {
+export type PairWithRecoveryKeyResult = {
     baseUrl: string
     identity: IdentifyResponse
     enrollment: AccessClientEnrollment
@@ -52,6 +49,12 @@ export type PairWithControllerResult = {
 
 /** Error code when the Access grant does not match the pairing. */
 export const INVALID_GRANT_ERROR_CODE = 'invalid_grant'
+
+/**
+ * Error code when the Recovery Key is wrong. CPace cannot tell a wrong key
+ * from an impostor Controller, so both read the same.
+ */
+export const INVALID_RECOVERY_KEY_ERROR_CODE = 'invalid_recovery_key'
 
 /** Error code when a LAN Controller is not the selected Home. */
 export const WRONG_HOME_ERROR_CODE = 'wrong_home'
@@ -125,17 +128,25 @@ export function verifiedEnrollment(
     }
 }
 
+function invalidRecoveryKey(): ApiError {
+    return new ApiError(
+        INVALID_RECOVERY_KEY_ERROR_CODE,
+        'The Recovery Key is wrong'
+    )
+}
+
 /**
- * Pairs on the home network. The Access Client creates its own keys and runs
- * CPace keyed by the Pairing code (ADR-0037), so the exchange is as safe over
- * plain HTTP or a self-signed certificate as over trusted HTTPS. It pins the
- * Controller's keys from the exchange and keeps them with its keys and the
- * Access grant. No bearer token is issued or kept.
+ * Pairs a new Owner Access Client on the home network with the Recovery Key,
+ * the only pairing that still runs CPace (ADR-0037, ADR-0039). The Access
+ * Client creates its own keys, so the exchange is as safe over plain HTTP or
+ * a self-signed certificate as over trusted HTTPS. It pins the Controller's
+ * keys from the exchange and keeps them with its keys and the Access grant.
+ * No bearer token is issued or kept.
  */
-export async function pairWithController(
+export async function pairWithRecoveryKey(
     baseUrl: string,
-    input: PairWithControllerInput
-): Promise<PairWithControllerResult> {
+    input: PairWithRecoveryKeyInput
+): Promise<PairWithRecoveryKeyResult> {
     const normalized = baseUrl.replace(/\/$/, '')
     const http = createControllerHttp(normalized, { timeoutMs: 8_000 })
     const identity = await identifyHome(http, input.expectedControllerId)
@@ -145,7 +156,7 @@ export async function pairWithController(
     // A start that names no secret is a signed run (ADR-0039), so a CPace
     // run always names its secret.
     const { data: started } = await http.post('/api/pairing/runs', {
-        secret: input.secret ?? 'pairingCode',
+        secret: 'recoveryKey',
     })
     const run = startPairingResponseSchema.parse(started)
     if (run.controllerId !== controllerId) {
@@ -156,7 +167,7 @@ export async function pairWithController(
     }
     const runPath = `/api/pairing/runs/${encodeURIComponent(run.runId)}`
     const initiator = new CpaceInitiator(
-        { code: input.code, controllerId, sid: decode(run.sid) },
+        { code: input.recoveryKey, controllerId, sid: decode(run.sid) },
         { signingKey: keys.signingKey, encryptionKey: keys.encryptionKey }
     )
 
@@ -166,9 +177,7 @@ export async function pairWithController(
             ya: b64urlEncode(initiator.message.ya),
             adA: b64urlEncode(initiator.message.adA),
             clientLabel: input.clientLabel,
-            userId: input.userId,
-            email: input.email,
-            displayName: input.displayName,
+            sessionToken: input.sessionToken,
         })
     )
     const reply = pairingExchangeResponseSchema.parse(answered)
@@ -180,13 +189,8 @@ export async function pairWithController(
             tagB: decode(reply.tagB),
         })
     } catch (error) {
-        // A wrong code and an impostor Controller look the same from here.
-        if (error instanceof CpaceError) {
-            throw new ApiError(
-                'invalid_code',
-                'Pairing code is invalid or expired'
-            )
-        }
+        // A wrong key and an impostor Controller look the same from here.
+        if (error instanceof CpaceError) throw invalidRecoveryKey()
         throw error
     }
     // Core never makes a small-order or torsion key, and its verifier and
@@ -195,7 +199,7 @@ export async function pairWithController(
         !acceptableSigningKey(outcome.controllerKeys.signingKey) ||
         !acceptableEncryptionKey(outcome.controllerKeys.encryptionKey)
     ) {
-        throw new ApiError('invalid_code', 'Pairing code is invalid or expired')
+        throw invalidRecoveryKey()
     }
 
     const { data: confirmed } = await http.post(`${runPath}/confirm`, {

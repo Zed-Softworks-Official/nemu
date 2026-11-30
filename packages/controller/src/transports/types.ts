@@ -1,5 +1,7 @@
 import type {
     AccessClient,
+    AccessClientApproval,
+    AccessClientApprovalDecision,
     ApplyUpdateResponse,
     AssignRoomRequest,
     CommandResult,
@@ -83,6 +85,16 @@ export interface ControllerTransport {
     /** The Home's Access Clients, by Access Client ID. */
     listAccessClients?(): Promise<AccessClient[]>
     revokeAccessClient?(accessClientId: string): Promise<void>
+    /**
+     * Pending Access Client approval requests the caller may decide (ADR-0039):
+     * its own Membership's, or every Membership's for an Owner.
+     */
+    listAccessClientApprovals?(): Promise<AccessClientApproval[]>
+    /** Approves or denies one request; returns it as decided. */
+    decideAccessClientApproval?(
+        approvalId: string,
+        decision: AccessClientApprovalDecision
+    ): Promise<AccessClientApproval>
     /** Access Client revocation for the calling Access Client only. */
     revokeCurrentAccessClient?(): Promise<void>
     /** Leaving a Home: ends the caller's Membership and all its Access Clients. */

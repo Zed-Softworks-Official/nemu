@@ -1,4 +1,8 @@
 export type { CapabilityView } from '@nemu/protocol'
+export {
+    applyAccessClientApproval,
+    pendingAccessClientApprovals,
+} from './access-client-approvals.ts'
 export type {
     AccessClientEnrollment,
     AccessClientKeyStore,
@@ -75,12 +79,13 @@ export {
 export type { LocalSessionOptions } from './local-session.ts'
 export { LocalSession, NOT_PAIRED_ERROR_CODE } from './local-session.ts'
 export type {
-    PairWithControllerInput,
-    PairWithControllerResult,
+    PairWithRecoveryKeyInput,
+    PairWithRecoveryKeyResult,
 } from './pairing.ts'
 export {
     INVALID_GRANT_ERROR_CODE,
-    pairWithController,
+    INVALID_RECOVERY_KEY_ERROR_CODE,
+    pairWithRecoveryKey,
     WRONG_HOME_ERROR_CODE,
 } from './pairing.ts'
 export type {
@@ -93,6 +98,7 @@ export type {
 } from './provider.tsx'
 export {
     ControllerProvider,
+    useAccessClientApprovals,
     useCapabilityState,
     useController,
     useDevicePairing,

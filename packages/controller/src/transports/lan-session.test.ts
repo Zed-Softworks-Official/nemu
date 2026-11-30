@@ -12,11 +12,9 @@ import {
     FakeLanController,
     type FakeRefusalSigning,
 } from '../fake-lan-controller.ts'
+import { pairLocally } from '../local-pairing.ts'
 import { LocalSession } from '../local-session.ts'
-import { pairWithController } from '../pairing.ts'
 import { LanTransport } from './lan.ts'
-
-const CODE = '135790'
 
 let controller: FakeLanController | undefined
 
@@ -26,13 +24,14 @@ afterEach(() => {
 })
 
 async function pairedHome(now?: () => number) {
-    controller = await new FakeLanController({ code: CODE }).start()
+    controller = await new FakeLanController().start()
     const keyStore = createMemoryAccessClientKeyStore()
-    const { enrollment } = await pairWithController(controller.baseUrl, {
-        code: CODE,
+    const home = controller
+    const { enrollment } = await pairLocally(home.baseUrl, {
+        controllerId: home.controllerId,
         clientLabel: 'Kitchen phone',
-        userId: 'user_1',
-        email: 'owner@example.com',
+        lookupController: async () => home.registration(),
+        sessionToken: async () => 'user_1',
         keyStore,
     })
     controller.requests.length = 0
@@ -228,7 +227,7 @@ describe('LanTransport with a Local session', () => {
     })
 
     it('reports an Access Client that has no keys for this Home', async () => {
-        controller = await new FakeLanController({ code: CODE }).start()
+        controller = await new FakeLanController().start()
         const transport = new LanTransport({
             baseUrl: controller.baseUrl,
             localSession: new LocalSession({

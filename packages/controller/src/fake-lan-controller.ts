@@ -1,6 +1,7 @@
 // A LAN Controller for transport tests: local pairing (signed start, sealed
-// pair request, Access Client approval), CPace pairing for a Pairing code or
-// the Recovery Key, Access grants and Local sessions over real HTTP, on the protocol package's crypto core.
+// pair request, Access Client approval), CPace pairing with the Recovery
+// Key, Access grants and Local sessions over real HTTP, on the protocol
+// package's crypto core.
 // Core implements the same routes; the shared wire vectors tie the two
 // crypto implementations together.
 
@@ -38,8 +39,8 @@ type PairedClient = {
 
 export type FakeLanControllerOptions = {
     controllerId?: string
-    /** The Pairing code this Controller pairs with. */
-    code?: string
+    /** The Recovery Key this Controller's CPace runs are keyed by. */
+    recoveryKey?: string
     /** Answer pairing with these keys instead of the ones it signs with. */
     advertisedKeys?: { signingKey: Uint8Array; encryptionKey: Uint8Array }
     /**
@@ -88,7 +89,7 @@ export class FakeLanController {
     route: (request: Request) => Reply | undefined = () => undefined
     baseUrl = ''
 
-    private readonly code: string
+    private readonly recoveryKey: string
     private readonly advertised: {
         signingKey: Uint8Array
         encryptionKey: Uint8Array
@@ -111,7 +112,7 @@ export class FakeLanController {
 
     constructor(options: FakeLanControllerOptions = {}) {
         this.controllerId = options.controllerId ?? 'nemu_00000000feedbeef'
-        this.code = options.code ?? '135790'
+        this.recoveryKey = options.recoveryKey ?? 'fake-recovery-key'
         this.pairOutcome = options.pairOutcome ?? 'paired'
         this.signingKey = ed25519PublicKey(this.signingSecret)
         this.encryptionKey = x25519PublicKey(this.encryptionSecret)
@@ -202,6 +203,14 @@ export class FakeLanController {
                 error: { code, message: code, details: { refusalSignature } },
             },
         }
+    }
+
+    /**
+     * Its record in Convex (`controllers.getByControllerId`): the identity
+     * key, standard base64 as Convex stores it.
+     */
+    registration(): { publicKey: string } {
+        return { publicKey: Buffer.from(this.signingKey).toString('base64') }
     }
 
     /** Decides a pending approval request, or lets it expire. */
@@ -368,6 +377,10 @@ export class FakeLanController {
             }
         }
         if (method === 'POST' && path === '/api/pairing/runs') {
+            // Recovery Key is the only CPace secret left.
+            if (body?.secret !== 'recoveryKey') {
+                return error(400, 'bad_request')
+            }
             const runId = crypto.randomUUID()
             const sid = crypto.getRandomValues(new Uint8Array(16))
             this.runs.set(runId, { sid })
@@ -387,16 +400,22 @@ export class FakeLanController {
             const run = this.runs.get(step[1] ?? '')
             if (!run) return error(404, 'pairing_run_not_found')
             if (step[2] === 'exchange') {
+                // As Core, which takes the Account from the token alone.
+                const fields = Object.keys(body).sort().join(',')
+                if (fields !== 'adA,clientLabel,sessionToken,ya') {
+                    return error(400, 'bad_request')
+                }
                 run.responder = new CpaceResponder(
                     {
-                        code: this.code,
+                        code: this.recoveryKey,
                         controllerId: this.controllerId,
                         sid: run.sid,
                     },
                     this.advertised,
                     { ya: bytes(body.ya), adA: bytes(body.adA) }
                 )
-                run.userId = String(body.userId)
+                // The fake takes the token itself as the Account.
+                run.userId = String(body.sessionToken)
                 const { yb, adB, tagB } = run.responder.message
                 return {
                     status: 200,
@@ -413,7 +432,7 @@ export class FakeLanController {
             try {
                 keys = run.responder.confirm(bytes(body.tagA)).accessClientKeys
             } catch {
-                return error(401, 'invalid_code')
+                return error(401, 'invalid_recovery_key')
             }
             const accessClientId = crypto.randomUUID()
             const membershipId = `mem_${run.userId}`

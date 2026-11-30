@@ -1,5 +1,7 @@
 import {
     type AccessClient,
+    type AccessClientApproval,
+    type AccessClientApprovalDecision,
     ApiError,
     type ApplyUpdateResponse,
     type AssignRoomRequest,
@@ -252,6 +254,19 @@ export class ControllerConnection {
         return () => {
             this.eventListeners.delete(cb)
         }
+    }
+
+    /**
+     * Access Client approval requests as they are created, decided or expire,
+     * from the LAN live events. Core sends them only to eligible approvers.
+     * Over Relay nothing is pushed: poll `listAccessClientApprovals`.
+     */
+    subscribeAccessClientApprovals(
+        cb: (approval: AccessClientApproval) => void
+    ): () => void {
+        return this.subscribeEvents((event) => {
+            if (event.type === 'accessClientApproval') cb(event.approval)
+        })
     }
 
     getCapabilityView(): CapabilityView | null {
@@ -666,6 +681,39 @@ export class ControllerConnection {
             )
         }
         await transport.revokeAccessClient(accessClientId)
+    }
+
+    /**
+     * Pending Access Client approval requests this Access Client may decide,
+     * over LAN or Relay: its own Membership's, or every Membership's for an
+     * Owner (ADR-0039).
+     */
+    async listAccessClientApprovals(): Promise<AccessClientApproval[]> {
+        const transport = this.requireConnectedTransport('Approval requests')
+        if (!transport.listAccessClientApprovals) {
+            throw new Error(
+                'Approval requests are not supported by this controller'
+            )
+        }
+        return await transport.listAccessClientApprovals()
+    }
+
+    /**
+     * Approves or denies a new Access Client, over LAN or Relay. Returns the
+     * request as decided; refusals keep Core's code (`approval_not_found`,
+     * `approval_not_pending`).
+     */
+    async decideAccessClientApproval(
+        approvalId: string,
+        decision: AccessClientApprovalDecision
+    ): Promise<AccessClientApproval> {
+        const transport = this.requireConnectedTransport('Approving devices')
+        if (!transport.decideAccessClientApproval) {
+            throw new Error(
+                'Approving devices is not supported by this controller'
+            )
+        }
+        return await transport.decideAccessClientApproval(approvalId, decision)
     }
 
     /** Access Client revocation: only this Access Client loses access. */
