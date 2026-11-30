@@ -1,7 +1,7 @@
 'use node'
 
-import { importPKCS8, SignJWT } from 'jose'
 import { v } from 'convex/values'
+import { importPKCS8, SignJWT } from 'jose'
 import {
     CONTROLLER_JWT_AUDIENCE,
     CONTROLLER_JWT_ISSUER,
