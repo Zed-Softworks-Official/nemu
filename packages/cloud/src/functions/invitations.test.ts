@@ -41,7 +41,8 @@ type TestConvex = ReturnType<typeof setup>
 async function seedController(
     t: TestConvex,
     controllerId = CONTROLLER_ID,
-    name = 'Lake House'
+    name = 'Lake House',
+    lanHostname?: string
 ) {
     await t.run(async (ctx) => {
         await ctx.db.insert('controllers', {
@@ -49,6 +50,7 @@ async function seedController(
             publicKey: base64(ed25519PublicKey(controllerSecret)),
             name,
             registeredAt: Date.now(),
+            ...(lanHostname ? { lanHostname } : {}),
         })
     })
 }
@@ -151,6 +153,53 @@ describe('Signed Invitation projections', () => {
             account('user-stranger', 'stranger@example.com')
         )
         expect(await stranger.query(api.invitations.listMine, {})).toEqual([])
+    })
+
+    test("an Invitation names its Controller's LAN hostname when it has one", async () => {
+        // NEM-162: an invited browser finds the Controller from its
+        // Invitation. The hostname is Controller public identity.
+        const t = setup()
+        const hostname = 'nemu-0123456789abcdef.lan.nemu.sh'
+        await seedController(t, CONTROLLER_ID, 'Lake House', hostname)
+        await seedController(t, OTHER_CONTROLLER_ID, 'Cabin')
+        await publishInvitation(t)
+        await post(
+            t,
+            '/invitations/publish',
+            {
+                signed: await signInvitationProjection(
+                    invitation({
+                        controllerId: OTHER_CONTROLLER_ID,
+                        invitationId: 'invitation-2',
+                    }),
+                    ed25519Signer(controllerSecret)
+                ),
+            },
+            OTHER_CONTROLLER_ID
+        )
+
+        const invitee = t.withIdentity(
+            account('user-guest', 'guest@example.com')
+        )
+        const listed = await invitee.query(api.invitations.listMine, {})
+        expect(listed).toHaveLength(2)
+        expect(
+            listed.find((row) => row.controllerId === CONTROLLER_ID)
+        ).toEqual({
+            controllerId: CONTROLLER_ID,
+            invitationId: 'invitation-1',
+            homeName: 'Lake House',
+            lanHostname: hostname,
+        })
+        const withoutHostname = listed.find(
+            (row) => row.controllerId === OTHER_CONTROLLER_ID
+        )
+        expect(withoutHostname).toEqual({
+            controllerId: OTHER_CONTROLLER_ID,
+            invitationId: 'invitation-2',
+            homeName: 'Cabin',
+        })
+        expect(withoutHostname).not.toHaveProperty('lanHostname')
     })
 
     test('a revoked or accepted Invitation is no longer listed', async () => {
