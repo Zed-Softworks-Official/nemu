@@ -19,7 +19,7 @@ use crate::account_proof::AccountIdentity;
 use crate::audit::{self, AuditKind, AuditWrite};
 use crate::db::models::{Member, NewMember};
 use crate::db::schema::{claim_window, members};
-use crate::identity::{REGISTERED_CONTROLLER_ID_SETTING, get_string, set_string};
+use crate::identity::{self, REGISTERED_CONTROLLER_ID_SETTING, set_string};
 use crate::pairing::members::normalize_email;
 use crate::state::DbPool;
 
@@ -86,6 +86,8 @@ pub enum OpenOutcome {
     },
     /// The Home already has Members. An OS-level reset undoes a claim.
     AlreadyClaimed(ClaimStatus),
+    /// The Controller hasn't registered with Convex yet (ADR-0041).
+    Unregistered,
 }
 
 /// What a First-Owner claim did.
@@ -188,10 +190,7 @@ pub async fn is_claimable(pool: &DbPool, now: DateTime<Utc>) -> Result<bool, Str
 }
 
 fn registered_on(conn: &mut Conn, controller_id: &str) -> Result<bool, anyhow::Error> {
-    Ok(get_string(conn, REGISTERED_CONTROLLER_ID_SETTING)
-        .map_err(anyhow::Error::msg)?
-        .as_deref()
-        == Some(controller_id))
+    identity::registered_on(conn, controller_id).map_err(anyhow::Error::msg)
 }
 
 /// After Convex accepted a registration: the first one for this Controller
@@ -242,11 +241,19 @@ pub async fn open_on_boot(
     .await
 }
 
-/// `nemu-core claim open`: reopens the window of an unclaimed Home, and
-/// records that the host opened it.
-pub async fn open_from_host(pool: &DbPool, now: DateTime<Utc>) -> Result<OpenOutcome, String> {
+/// `nemu-core claim open`: reopens the window of an unclaimed Home whose
+/// Controller has registered, and records that the host opened it.
+pub async fn open_from_host(
+    pool: &DbPool,
+    controller_id: &str,
+    now: DateTime<Utc>,
+) -> Result<OpenOutcome, String> {
+    let controller_id = controller_id.to_string();
     interact(pool, move |conn| {
         locked_window(conn)?;
+        if !registered_on(conn, &controller_id)? {
+            return Ok(OpenOutcome::Unregistered);
+        }
         if member_count(conn)? > 0 {
             return Ok(OpenOutcome::AlreadyClaimed(status_on(conn, now)?));
         }
