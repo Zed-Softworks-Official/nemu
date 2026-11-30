@@ -1,10 +1,10 @@
 import type { AuthConfig } from 'convex/server'
+import { env } from '~/env'
 import {
     CONTROLLER_JWT_AUDIENCE,
     CONTROLLER_JWT_ISSUER,
     controllerJwksDataUri,
 } from '../lib/controllerAuth'
-import { env } from '~/env'
 
 export default {
     providers: [
