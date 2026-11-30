@@ -1,5 +1,6 @@
 import {
     type AccessClientKeyStore,
+    type LocalPairingProgress,
     PAIR_AGAIN_ERROR_CODES,
     useController,
 } from '@nemu/controller'
@@ -9,6 +10,7 @@ import {
     fakeControllerConnectors,
     pairFakeAccessClient,
 } from '@nemu/controller/testing'
+import { ApiError } from '@nemu/protocol'
 import {
     fireEvent,
     render,
@@ -51,7 +53,12 @@ function Session() {
     )
 }
 
-function setup(options?: { selected?: string; controller?: FakeController }) {
+function setup(options?: {
+    selected?: string
+    controller?: FakeController
+    /** Runs inside pairing, before the fake Controller pairs this phone. */
+    pairStep?: (progress: LocalPairingProgress) => Promise<void>
+}) {
     const controller =
         options?.controller ??
         new FakeController({
@@ -80,9 +87,18 @@ function setup(options?: { selected?: string; controller?: FakeController }) {
                           health: { status: 'ok' },
                       }
                     : null,
+            // Whichever LAN address pairing asks, this Home answers.
+            identify: async () => {
+                if (!controller.lanReachable) {
+                    throw new Error('Network Error')
+                }
+                return controller.identity()
+            },
         },
-        pairOnLan: async (_home, _baseUrl, code, staging) => {
-            await pairFakeAccessClient(controller, staging, { code })
+        pairOnLan: async (_home, _baseUrl, staging, progress) => {
+            progress.onStep?.({ step: 'pairing' })
+            await options?.pairStep?.(progress)
+            await pairFakeAccessClient(controller, staging)
         },
     }
     const tree = (homes: MobileHome[] | undefined) => (
@@ -166,7 +182,7 @@ describe('Home selection', () => {
 })
 
 describe('Access Client pairing', () => {
-    async function reachCodeEntry(tree: ReturnType<typeof setup>['tree']) {
+    async function startPairing(tree: ReturnType<typeof setup>['tree']) {
         const view = await render(tree([LAKE]))
         await fireEvent.press(
             screen.getByRole('button', { name: 'Lake House' })
@@ -174,20 +190,14 @@ describe('Access Client pairing', () => {
         await fireEvent.press(
             screen.getByRole('button', { name: 'Pair this phone' })
         )
-        await screen.findByText('Enter pairing code')
         return view
     }
 
-    it('reaches an authorized Controller session over LAN', async () => {
+    it('reaches an authorized Controller session over LAN without a code', async () => {
         const { tree, controller } = setup()
-        await reachCodeEntry(tree)
-
-        await fireEvent.changeText(
-            screen.getByLabelText('Pairing code'),
-            '123456'
-        )
-        await fireEvent.press(screen.getByRole('button', { name: 'Pair' }))
+        await startPairing(tree)
         await screen.findByText('Paired')
+        expect(screen.queryByLabelText('Pairing code')).toBeNull()
 
         await fireEvent.press(screen.getByRole('button', { name: 'Continue' }))
         await screen.findByText('Controlling Lake House via lan')
@@ -196,12 +206,7 @@ describe('Access Client pairing', () => {
 
     it('stays on the paired result when the Home list reloads', async () => {
         const { tree } = setup()
-        const view = await reachCodeEntry(tree)
-        await fireEvent.changeText(
-            screen.getByLabelText('Pairing code'),
-            '123456'
-        )
-        await fireEvent.press(screen.getByRole('button', { name: 'Pair' }))
+        const view = await startPairing(tree)
         await screen.findByText('Paired')
 
         // Recording the Membership reloads `listMine` with new objects.
@@ -209,22 +214,37 @@ describe('Access Client pairing', () => {
         expect(screen.getByText('Paired')).toBeTruthy()
     })
 
-    it('shows a wrong code as a failure the person can retry', async () => {
-        const { tree } = setup()
-        await reachCodeEntry(tree)
-        await fireEvent.changeText(
-            screen.getByLabelText('Pairing code'),
-            '000000'
-        )
-        await fireEvent.press(screen.getByRole('button', { name: 'Pair' }))
+    it('shows a refused pairing as a failure the person can retry', async () => {
+        const { tree } = setup({
+            pairStep: async () => {
+                throw new ApiError('not_a_member', 'not a member', 403)
+            },
+        })
+        await startPairing(tree)
 
         await screen.findByText('Pairing failed')
+        expect(screen.getByText(/not a member of this Home/)).toBeTruthy()
         expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
     })
 
-    it('shows cancellation and keeps nothing on the phone', async () => {
-        const { tree, keyStore } = setup()
-        await reachCodeEntry(tree)
+    it('waits for approval, then cancels and keeps nothing on the phone', async () => {
+        const { tree, keyStore } = setup({
+            pairStep: (progress) => {
+                progress.onStep?.({
+                    step: 'awaitingApproval',
+                    approvalId: 'approval-1',
+                    expiresAt: new Date(Date.now() + 300_000).toISOString(),
+                })
+                return new Promise((_resolve, reject) => {
+                    progress.signal?.addEventListener('abort', () =>
+                        reject(new Error('cancelled'))
+                    )
+                })
+            },
+        })
+        await startPairing(tree)
+        await screen.findByText('Waiting for approval')
+
         await fireEvent.press(screen.getByRole('button', { name: 'Cancel' }))
 
         await screen.findByText('Pairing cancelled')

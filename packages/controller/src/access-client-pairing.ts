@@ -1,13 +1,24 @@
 import {
+    APPROVAL_DENIED_ERROR_CODE,
+    APPROVAL_EXPIRED_ERROR_CODE,
     ApiError,
+    CLAIM_WINDOW_CLOSED_ERROR_CODE,
+    CONTROLLER_KEY_MISMATCH_ERROR_CODE,
+    CONTROLLER_UNREGISTERED_ERROR_CODE,
     type IdentifyResponse,
+    NOT_A_MEMBER_ERROR_CODE,
     TOMBSTONED_ACCESS_CLIENT_ERROR_CODE,
+    TOO_MANY_PENDING_APPROVALS_ERROR_CODE,
 } from '@nemu/protocol'
 import {
     type AccessClientKeyStore,
     stageAccessClientKeys,
 } from './access-client-keys.ts'
-import type { ProbeResult } from './discovery.ts'
+import {
+    CLOUD_UNREACHABLE_ERROR_CODE,
+    type LocalPairingProgress,
+    SIGNED_OUT_ERROR_CODE,
+} from './local-pairing.ts'
 import { INVALID_GRANT_ERROR_CODE, WRONG_HOME_ERROR_CODE } from './pairing.ts'
 
 export type PairingHome = {
@@ -16,14 +27,26 @@ export type PairingHome = {
 }
 
 /**
- * Pairing always runs on the home network: CPace keyed by the Pairing code
- * (ADR-0037). Relay never pairs a new Access Client.
+ * Pairing always runs on the home network (ADR-0020, ADR-0039). Relay never
+ * pairs a new Access Client; it only carries approvals.
  */
 export type PairingMethod = 'lan'
 
 export type PairingFailureReason =
-    /** The Controller rejected the six-digit code, or was an impostor. */
-    | 'invalid_code'
+    /** Convex has no registration for the Controller: finish install first. */
+    | 'controller_unregistered'
+    /** The Controller's key is not the one Convex holds: an impostor. */
+    | 'controller_key_mismatch'
+    /** The Home has no Members and its Claim window has closed. */
+    | 'claim_window_closed'
+    /** No Membership, Invitation or claim for this Account. */
+    | 'not_a_member'
+    /** An approver denied this Access Client. */
+    | 'approval_denied'
+    /** Nobody approved this Access Client in time. */
+    | 'approval_expired'
+    /** The Membership already has the most pending approval requests. */
+    | 'too_many_pending_approvals'
     /** The LAN Controller that answered is a different Home. */
     | 'wrong_home'
     /** The Home is not on this network; pairing needs it (ADR-0020). */
@@ -37,12 +60,11 @@ export type PairingFailureReason =
 export type AccessClientPairingState =
     | { phase: 'idle' }
     | { phase: 'discovering' }
-    | {
-          phase: 'awaitingCode'
-          baseUrl: string
-          controllerName: string
-      }
+    /** Checking the Controller's signed start against Convex. */
+    | { phase: 'verifyingController'; baseUrl: string; controllerName: string }
     | { phase: 'pairing'; method: PairingMethod }
+    /** Waiting for another Access Client of this Membership, or an Owner. */
+    | { phase: 'awaitingApproval'; approvalId: string; expiresAt: string }
     | { phase: 'paired'; controllerId: string; method: PairingMethod }
     | { phase: 'cancelled' }
     | {
@@ -53,48 +75,70 @@ export type AccessClientPairingState =
 
 export type AccessClientPairingOptions = {
     home: PairingHome
-    /** LAN addresses for this Home only. */
+    /** LAN addresses to look for this Home at. */
     lanCandidates: string[]
     /** Where the new Access Client keys and Access grant are kept. */
     keyStore: AccessClientKeyStore
-    discover: (candidates: string[]) => Promise<ProbeResult | null>
     identify: (baseUrl: string) => Promise<IdentifyResponse>
     /**
-     * Run CPace pairing on LAN (`pairWithController` with `keyStore:
-     * staging`). The same exchange covers a new Access Client, accepting an
-     * Invitation and first-Owner bootstrap. What it saves to `staging` is
-     * kept only if pairing is not cancelled.
+     * Run local pairing (`pairLocally` with `controllerId: home.controllerId`,
+     * `keyStore: staging` and `progress`). The same run covers a First-Owner
+     * claim, accepting an Invitation and a Member's new Access Client. What
+     * it saves to `staging` is kept only if pairing is not cancelled.
      */
     pairOnLan: (
         baseUrl: string,
-        code: string,
-        staging: AccessClientKeyStore
+        staging: AccessClientKeyStore,
+        progress: LocalPairingProgress
     ) => Promise<void>
 }
 
 export type AccessClientPairing = {
     getState(): AccessClientPairingState
     subscribe(listener: (state: AccessClientPairingState) => void): () => void
-    /** Look for this Home on LAN. */
+    /** Find this Home on LAN and pair with it. */
     start(): Promise<void>
-    submitCode(code: string): Promise<void>
     /** Abandon in-flight work. Late results are discarded, not stored. */
     cancel(): void
     retry(): Promise<void>
 }
 
 const MESSAGES: Record<PairingFailureReason, string> = {
-    invalid_code:
-        'That code was not accepted. It may have expired or already been used. Get a new 6-digit code from the Controller and try again.',
+    controller_unregistered:
+        'This Controller has not finished installing. Finish install first, then try again.',
+    controller_key_mismatch:
+        'This isn’t your Home’s Controller. Something on this network is pretending to be it, so nothing was sent.',
+    claim_window_closed:
+        'The Claim window for this Controller has closed. Run `nemu-core claim open` on the Controller’s host, then try again.',
+    not_a_member:
+        'This account is not a member of this Home. Ask an Owner to invite it, then try again.',
+    approval_denied: 'This device was denied.',
+    approval_expired:
+        'Nobody approved this device within 5 minutes. Try again and approve it from another device.',
+    too_many_pending_approvals:
+        'This account already has too many devices waiting for approval. Approve or deny them first.',
     wrong_home:
         'The Controller on this network belongs to a different Home. Join the Wi-Fi network of the Home you selected.',
     not_on_home_network:
         'Pair at home: join this Home’s Wi-Fi network and try again. Pairing, and accepting an invitation, need the Home network.',
     revoked:
-        'This Home no longer accepts this device. Get a new 6-digit code from the Controller and pair again at home.',
+        'This Home no longer accepts this device. Ask an Owner to approve it again, at home.',
     unreachable:
         'Could not reach this Home on the local network. Check that the Controller is on and try again.',
     unknown: 'Pairing failed. Try again.',
+}
+
+/** Error codes that map one to one onto a failure reason. */
+const REASONS: Partial<Record<string, PairingFailureReason>> = {
+    [CONTROLLER_UNREGISTERED_ERROR_CODE]: 'controller_unregistered',
+    [CONTROLLER_KEY_MISMATCH_ERROR_CODE]: 'controller_key_mismatch',
+    [CLAIM_WINDOW_CLOSED_ERROR_CODE]: 'claim_window_closed',
+    [NOT_A_MEMBER_ERROR_CODE]: 'not_a_member',
+    [APPROVAL_DENIED_ERROR_CODE]: 'approval_denied',
+    [APPROVAL_EXPIRED_ERROR_CODE]: 'approval_expired',
+    [TOO_MANY_PENDING_APPROVALS_ERROR_CODE]: 'too_many_pending_approvals',
+    [WRONG_HOME_ERROR_CODE]: 'wrong_home',
+    [TOMBSTONED_ACCESS_CLIENT_ERROR_CODE]: 'revoked',
 }
 
 function failure(
@@ -106,10 +150,8 @@ function failure(
 
 function lanFailure(err: unknown): AccessClientPairingState {
     if (err instanceof ApiError) {
-        if (err.code === 'invalid_code') return failure('invalid_code')
-        if (err.code === WRONG_HOME_ERROR_CODE) return failure('wrong_home')
-        if (err.code === TOMBSTONED_ACCESS_CLIENT_ERROR_CODE)
-            return failure('revoked')
+        const reason = REASONS[err.code]
+        if (reason) return failure(reason)
         if (err.code === INVALID_GRANT_ERROR_CODE) {
             return failure(
                 'unknown',
@@ -122,6 +164,12 @@ function lanFailure(err: unknown): AccessClientPairingState {
                 'Lost the connection to the Controller while pairing. Stay on the Home network and try again.'
             )
         }
+        if (
+            err.code === SIGNED_OUT_ERROR_CODE ||
+            err.code === CLOUD_UNREACHABLE_ERROR_CODE
+        ) {
+            return failure('unknown', err.message)
+        }
     }
     return failure('unknown', errorMessage(err))
 }
@@ -130,10 +178,44 @@ function errorMessage(err: unknown): string {
     return err instanceof Error && err.message ? err.message : MESSAGES.unknown
 }
 
+type Found =
+    | { kind: 'found'; baseUrl: string; identity: IdentifyResponse }
+    | { kind: 'wrongHome' }
+    | { kind: 'none' }
+
+/**
+ * Asks every candidate who it is and picks this Home's Controller by
+ * `controllerId`, never by whichever answers first (ADR-0008). Candidates
+ * keep their order: the first one that is this Home wins.
+ */
+async function findHome(
+    candidates: string[],
+    controllerId: string,
+    identify: AccessClientPairingOptions['identify']
+): Promise<Found> {
+    const answers = await Promise.allSettled(
+        candidates.map((baseUrl) => identify(baseUrl))
+    )
+    let answered = false
+    for (const [index, answer] of answers.entries()) {
+        if (answer.status !== 'fulfilled') continue
+        answered = true
+        if (answer.value.controllerId === controllerId) {
+            return {
+                kind: 'found',
+                baseUrl: (candidates[index] ?? '').replace(/\/$/, ''),
+                identity: answer.value,
+            }
+        }
+    }
+    return answered ? { kind: 'wrongHome' } : { kind: 'none' }
+}
+
 /**
  * Access Client pairing for one selected Home, as a platform-free state
- * machine. Apps drive it from UI; the Controller stays the authority that
- * issues the credential.
+ * machine: discovering → verifyingController → pairing → awaitingApproval
+ * (only for a Member's new Access Client) → paired. Apps drive it from UI;
+ * the Controller stays the authority that issues the credential.
  */
 export function createAccessClientPairing(
     options: AccessClientPairingOptions
@@ -142,7 +224,7 @@ export function createAccessClientPairing(
     const listeners = new Set<(state: AccessClientPairingState) => void>()
     let state: AccessClientPairingState = { phase: 'idle' }
     let attempt = 0
-    let lanBaseUrl: string | null = null
+    let abort: AbortController | null = null
 
     const set = (next: AccessClientPairingState) => {
         state = next
@@ -151,15 +233,29 @@ export function createAccessClientPairing(
 
     const current = (id: number) => id === attempt
 
-    async function finish(
+    async function pair(
         id: number,
-        run: (staging: AccessClientKeyStore) => Promise<void>
+        baseUrl: string,
+        signal: AbortSignal
     ): Promise<void> {
         const method: PairingMethod = 'lan'
-        set({ phase: 'pairing', method })
         const staging = stageAccessClientKeys(options.keyStore)
         try {
-            await run(staging.store)
+            await options.pairOnLan(baseUrl, staging.store, {
+                signal,
+                onStep(step) {
+                    if (!current(id)) return
+                    if (step.step === 'pairing')
+                        set({ phase: 'pairing', method })
+                    if (step.step === 'awaitingApproval') {
+                        set({
+                            phase: 'awaitingApproval',
+                            approvalId: step.approvalId,
+                            expiresAt: step.expiresAt,
+                        })
+                    }
+                },
+            })
         } catch (err) {
             if (current(id)) set(lanFailure(err))
             return
@@ -182,39 +278,40 @@ export function createAccessClientPairing(
     }
 
     async function start(): Promise<void> {
+        abort?.abort()
         const id = ++attempt
-        lanBaseUrl = null
+        const controller = new AbortController()
+        abort = controller
         set({ phase: 'discovering' })
 
-        let probe: ProbeResult | null = null
+        let found: Found
         try {
-            probe = await options.discover(options.lanCandidates)
+            found = await findHome(
+                options.lanCandidates,
+                home.controllerId,
+                options.identify
+            )
         } catch {
-            probe = null
+            found = { kind: 'none' }
         }
         if (!current(id)) return
-
-        let wrongHome = false
-        if (probe) {
-            try {
-                const identity = await options.identify(probe.baseUrl)
-                if (!current(id)) return
-                if (identity.controllerId === home.controllerId) {
-                    lanBaseUrl = probe.baseUrl
-                    set({
-                        phase: 'awaitingCode',
-                        baseUrl: probe.baseUrl,
-                        controllerName: identity.name,
-                    })
-                    return
-                }
-                wrongHome = true
-            } catch {
-                if (!current(id)) return
-            }
+        if (found.kind !== 'found') {
+            set(
+                failure(
+                    found.kind === 'wrongHome'
+                        ? 'wrong_home'
+                        : 'not_on_home_network'
+                )
+            )
+            return
         }
 
-        set(failure(wrongHome ? 'wrong_home' : 'not_on_home_network'))
+        set({
+            phase: 'verifyingController',
+            baseUrl: found.baseUrl,
+            controllerName: found.identity.name,
+        })
+        await pair(id, found.baseUrl, controller.signal)
     }
 
     return {
@@ -227,17 +324,11 @@ export function createAccessClientPairing(
             }
         },
         start,
-        async submitCode(code) {
-            const baseUrl = lanBaseUrl
-            if (state.phase !== 'awaitingCode' || !baseUrl) return
-            const id = ++attempt
-            await finish(id, (staging) =>
-                options.pairOnLan(baseUrl, code.trim(), staging)
-            )
-        },
         cancel() {
             if (state.phase === 'paired') return
             attempt += 1
+            abort?.abort()
+            abort = null
             set({ phase: 'cancelled' })
         },
         async retry() {

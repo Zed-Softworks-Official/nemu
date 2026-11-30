@@ -2,6 +2,7 @@ import {
     ApiError,
     type IdentifyResponse,
     identifyResponseSchema,
+    type PairingConfirmResponse,
     type PairingSecret,
     pairingConfirmResponseSchema,
     pairingExchangeRequestSchema,
@@ -82,6 +83,49 @@ function decode(text: string): Uint8Array {
 }
 
 /**
+ * Checks the Access grant a pairing returned against the Controller keys the
+ * client pinned and its own keys, and builds what the client keeps. Throws
+ * `INVALID_GRANT_ERROR_CODE` for any mismatch.
+ */
+export function verifiedEnrollment(
+    paired: PairingConfirmResponse,
+    controllerId: string,
+    pinned: { signingKey: Uint8Array; encryptionKey: Uint8Array },
+    keys: { signingKey: Uint8Array; encryptionKey: Uint8Array }
+): AccessClientEnrollment {
+    try {
+        if (paired.controllerId !== controllerId) {
+            throw new GrantError('malformed')
+        }
+        const grant = verifyGrant(paired.grant, controllerId, pinned.signingKey)
+        if (
+            grant.accessClientId !== paired.accessClientId ||
+            grant.membershipId !== paired.membershipId ||
+            !equalBytes(grant.signingKey, keys.signingKey) ||
+            !equalBytes(grant.encryptionKey, keys.encryptionKey)
+        ) {
+            throw new GrantError('malformed')
+        }
+    } catch (error) {
+        if (error instanceof GrantError) {
+            throw new ApiError(
+                INVALID_GRANT_ERROR_CODE,
+                'The Controller issued an Access grant that does not match this pairing'
+            )
+        }
+        throw error
+    }
+    return {
+        controllerId,
+        accessClientId: paired.accessClientId,
+        membershipId: paired.membershipId,
+        grant: paired.grant,
+        controllerSigningKey: pinned.signingKey,
+        controllerEncryptionKey: pinned.encryptionKey,
+    }
+}
+
+/**
  * Pairs on the home network. The Access Client creates its own keys and runs
  * CPace keyed by the Pairing code (ADR-0037), so the exchange is as safe over
  * plain HTTP or a self-signed certificate as over trusted HTTPS. It pins the
@@ -100,7 +144,9 @@ export async function pairWithController(
 
     const { data: started } = await http.post(
         '/api/pairing/runs',
-        input.secret ? { secret: input.secret } : undefined
+        // Named even for a Pairing code: a start with no secret is a
+        // signed start for local pairing (ADR-0039).
+        { secret: input.secret ?? 'pairingCode' }
     )
     const run = startPairingResponseSchema.parse(started)
     if (run.controllerId !== controllerId) {
@@ -157,35 +203,12 @@ export async function pairWithController(
         tagA: b64urlEncode(outcome.tagA),
     })
     const paired = pairingConfirmResponseSchema.parse(confirmed)
-    const pinned = outcome.controllerKeys
-    try {
-        const grant = verifyGrant(paired.grant, controllerId, pinned.signingKey)
-        if (
-            grant.accessClientId !== paired.accessClientId ||
-            grant.membershipId !== paired.membershipId ||
-            !equalBytes(grant.signingKey, keys.signingKey) ||
-            !equalBytes(grant.encryptionKey, keys.encryptionKey)
-        ) {
-            throw new GrantError('malformed')
-        }
-    } catch (error) {
-        if (error instanceof GrantError) {
-            throw new ApiError(
-                INVALID_GRANT_ERROR_CODE,
-                'The Controller issued an Access grant that does not match this pairing'
-            )
-        }
-        throw error
-    }
-
-    const enrollment: AccessClientEnrollment = {
+    const enrollment = verifiedEnrollment(
+        paired,
         controllerId,
-        accessClientId: paired.accessClientId,
-        membershipId: paired.membershipId,
-        grant: paired.grant,
-        controllerSigningKey: pinned.signingKey,
-        controllerEncryptionKey: pinned.encryptionKey,
-    }
+        outcome.controllerKeys,
+        keys
+    )
     await input.keyStore.save({ keys, enrollment })
     return { baseUrl: normalized, identity, enrollment }
 }
