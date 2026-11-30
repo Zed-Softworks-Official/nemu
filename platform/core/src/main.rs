@@ -27,7 +27,7 @@ use nemu_home::devices::{DeviceRegistry, StateCache};
 use nemu_home::identity::load_or_create_identity;
 use nemu_home::{HealthFlags, Home, account_proof, pairing};
 use nemu_mqtt::{create_client, spawn_mqtt_loop};
-use nemu_relay::{RelayState, registration, spawn_relay_loop};
+use nemu_relay::{ConvexLink, RelayState, registration, spawn_relay_loop};
 use updater_control::SocketUpdater;
 
 #[tokio::main]
@@ -101,7 +101,11 @@ async fn main() {
                     if let Err(error) = sessions.register().await {
                         warn!(%error, "initial Convex registration failed; will retry from relay loop");
                     }
-                    Some(Arc::new(sessions))
+                    Some(ConvexLink {
+                        site_url: site_url.clone(),
+                        sessions: Arc::new(sessions),
+                        cloud_url_override: config.convex_url_override.clone(),
+                    })
                 }
                 Err(error) => {
                     warn!(%error, "NEMU_CONVEX_SITE_URL is unusable; skipping Convex");
@@ -186,12 +190,7 @@ async fn main() {
         account_verifier,
         updater: Arc::new(SocketUpdater::new(config.updater_socket.clone())),
     };
-    let relay = RelayState::new(
-        home.clone(),
-        config.convex_site_url.clone(),
-        convex,
-        config.convex_url_override.clone(),
-    );
+    let relay = RelayState::new(home.clone(), convex);
 
     spawn_mqtt_loop(home.clone(), mqtt_handle, eventloop);
     spawn_relay_loop(relay.clone());

@@ -43,12 +43,13 @@ pub fn spawn_relay_loop(state: RelayState) {
 }
 
 async fn run_relay_loop(state: RelayState) {
-    let (Some(site_url), Some(convex)) = (state.convex_site_url.clone(), state.convex.clone())
-    else {
+    let Some(link) = state.convex.clone() else {
         info!("NEMU_CONVEX_SITE_URL unset; relay client disabled");
         return;
     };
-    let cloud_url = convex_cloud_url(&site_url, state.convex_url_override.as_deref());
+    let site_url = link.site_url;
+    let convex = link.sessions;
+    let cloud_url = convex_cloud_url(&site_url, link.cloud_url_override.as_deref());
 
     info!(%cloud_url, "relay client started");
     spawn_capability_pushes(state.clone(), site_url.clone());
@@ -237,7 +238,11 @@ async fn run_http_fallback(state: &RelayState, convex: &ControllerSessions, site
 
 async fn poll_and_process_http(state: &RelayState, site_url: &str) -> Result<usize, String> {
     let url = format!("{}/relay/pending", site_url.trim_end_matches('/'));
-    let convex = state.convex.as_ref().ok_or("Convex is not configured")?;
+    let convex = state
+        .convex
+        .as_ref()
+        .map(|link| &link.sessions)
+        .ok_or("Convex is not configured")?;
     let response = convex
         .post(&reqwest::Client::new(), &url, &json!({}))
         .await
@@ -340,7 +345,11 @@ async fn respond(
         }
         RespondVia::Http { site_url } => {
             let url = format!("{}/relay/respond", site_url.trim_end_matches('/'));
-            let convex = state.convex.as_ref().ok_or("Convex is not configured")?;
+            let convex = state
+                .convex
+                .as_ref()
+                .map(|link| &link.sessions)
+                .ok_or("Convex is not configured")?;
             let response = convex
                 .post(&reqwest::Client::new(), &url, &json!({ "sealed": sealed }))
                 .await

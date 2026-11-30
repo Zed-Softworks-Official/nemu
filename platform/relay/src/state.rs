@@ -5,34 +5,36 @@ use nemu_home::Home;
 use crate::registration::ControllerSessions;
 use crate::watches::CapabilityWatches;
 
+/// The cloud link to Convex. It exists only whole: a site URL whose
+/// Controller sessions were built, so no half-configured link reaches the
+/// Relay loop or LAN TLS sync.
+#[derive(Clone)]
+pub struct ConvexLink {
+    /// `NEMU_CONVEX_SITE_URL`: the Convex HTTP site.
+    pub site_url: String,
+    /// Registration and the Controller session with Convex (NEM-134).
+    pub sessions: Arc<ControllerSessions>,
+    /// `NEMU_CONVEX_URL`: the Convex cloud URL, when it isn't derived from
+    /// the site URL.
+    pub cloud_url_override: Option<String>,
+}
+
 /// What the Relay transport runs on: the Home, plus the cloud link and the
 /// Relay-only state.
 #[derive(Clone)]
 pub struct RelayState {
     pub home: Home,
-    pub convex_site_url: Option<String>,
-    /// Registration and the Controller session with Convex (NEM-134).
-    /// `None` without a Convex site URL.
-    pub convex: Option<Arc<ControllerSessions>>,
-    /// `NEMU_CONVEX_URL`: the Convex cloud URL, when it isn't derived from
-    /// the site URL.
-    pub convex_url_override: Option<String>,
+    /// `None` without a usable Convex site URL.
+    pub convex: Option<ConvexLink>,
     /// Live capability watches over Relay (NEM-132). Memory only.
     pub capability_watches: Arc<CapabilityWatches>,
 }
 
 impl RelayState {
-    pub fn new(
-        home: Home,
-        convex_site_url: Option<String>,
-        convex: Option<Arc<ControllerSessions>>,
-        convex_url_override: Option<String>,
-    ) -> Self {
+    pub fn new(home: Home, convex: Option<ConvexLink>) -> Self {
         Self {
             home,
-            convex_site_url,
             convex,
-            convex_url_override,
             capability_watches: Arc::default(),
         }
     }

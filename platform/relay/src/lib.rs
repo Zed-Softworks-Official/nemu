@@ -12,4 +12,4 @@ pub mod store;
 mod watches;
 
 pub use client::spawn_relay_loop;
-pub use state::RelayState;
+pub use state::{ConvexLink, RelayState};

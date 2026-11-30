@@ -84,14 +84,13 @@ pub fn spawn_tls_sync(state: RelayState, tls: SharedTls, operator_files: bool) {
         info!("NEMU_TLS_CERT_PATH set; skipping cloud TLS sync");
         return;
     }
-    let (Some(site_url), Some(convex)) = (state.convex_site_url.clone(), state.convex.clone())
-    else {
+    let Some(link) = state.convex.clone() else {
         return;
     };
     let transport = HttpTransport {
         client: reqwest::Client::new(),
-        site_url: site_url.trim_end_matches('/').to_string(),
-        convex,
+        site_url: link.site_url.trim_end_matches('/').to_string(),
+        convex: link.sessions,
     };
     tokio::spawn(async move {
         info!("LAN TLS sync started");

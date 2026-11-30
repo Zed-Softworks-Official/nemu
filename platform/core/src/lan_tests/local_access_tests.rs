@@ -97,7 +97,7 @@ impl Home {
 
     /// The Relay transport over the same state.
     pub(super) fn relay(&self) -> RelayState {
-        RelayState::new(self.state.clone(), None, None, None)
+        RelayState::new(self.state.clone(), None)
     }
 
     /// The same Home, serving its (changed) state.

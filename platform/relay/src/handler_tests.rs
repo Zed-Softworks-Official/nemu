@@ -48,7 +48,7 @@ async fn empty_home() -> DbPool {
 fn app_state(pool: DbPool, identity: Arc<ControllerIdentity>) -> RelayState {
     let mut home = nemu_home::test_support::home(pool, CONTROLLER_ID);
     home.identity = identity;
-    RelayState::new(home, None, None, None)
+    RelayState::new(home, None)
 }
 
 fn controller_identity() -> Arc<ControllerIdentity> {
