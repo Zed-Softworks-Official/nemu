@@ -4,7 +4,13 @@ import {
     fakeAccessClientKeyStore,
     fakeControllerConnectors,
 } from '@nemu/controller/testing'
-import { ApiError, type CommandResult, type Device } from '@nemu/protocol'
+import {
+    ApiError,
+    type CommandResult,
+    type Device,
+    NOT_CONNECTED_ERROR_CODE,
+    NOT_PAIRED_ERROR_CODE,
+} from '@nemu/protocol'
 import { act, fireEvent, render, screen } from '@testing-library/react-native'
 import { useEffect } from 'react'
 
@@ -320,7 +326,10 @@ describe('final outcomes', () => {
     it('shows a Command that never left the phone as not sent', async () => {
         await setup({
             commandResult: () => {
-                throw new ApiError('not_connected', 'Not connected to the Home')
+                throw new ApiError(
+                    NOT_CONNECTED_ERROR_CODE,
+                    'Not connected to the Home'
+                )
             },
         })
         await turnOn()
@@ -335,7 +344,10 @@ describe('final outcomes', () => {
     it('shows a Command this phone could not seal as not sent', async () => {
         await setup({
             commandResult: () => {
-                throw new ApiError('not_paired', 'Pair it again at home.')
+                throw new ApiError(
+                    NOT_PAIRED_ERROR_CODE,
+                    'Pair it again at home.'
+                )
             },
         })
         await turnOn()

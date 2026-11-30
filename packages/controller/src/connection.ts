@@ -23,6 +23,7 @@ import {
     type HouseholdMember,
     type IdentifyResponse,
     type MatterWifiResponse,
+    NOT_CONNECTED_ERROR_CODE,
     type PatchDeviceRequest,
     type PatchOutletRequest,
     type PatchRoomRequest,
@@ -158,8 +159,11 @@ export class ControllerConnection {
     private reprobeTimer: ReturnType<typeof setInterval> | null = null
     private readonly options: ControllerConnectionOptions
     private started = false
-    /** Bumped by `stop()`; work begun in an earlier run attaches nothing. */
-    private run = 0
+    /**
+     * The connection attempt in flight. A newer attempt or `stop()` aborts
+     * it, and an aborted attempt attaches nothing.
+     */
+    private attempt: AbortController | null = null
     private readonly capabilitySession = new CapabilitySession()
     /** Last LAN address that answered for each selected Home. */
     private readonly lanAddresses = new Map<string, string>()
@@ -198,10 +202,7 @@ export class ControllerConnection {
             getReleaseStatus: () => this.getReleaseStatus(),
             installRelease: (version) => this.installRelease(version),
             rollbackRelease: () => this.rollbackRelease(),
-            reconnect: () => this.connect(),
-            abandonReconnect: () => {
-                if (!this.started) this.teardownTransport()
-            },
+            reconnect: () => this.runAttempt((signal) => this.connect(signal)),
         })
     }
 
@@ -285,65 +286,77 @@ export class ControllerConnection {
     async start(): Promise<void> {
         if (this.started) return
         this.started = true
-        const run = this.run
-        await this.reprobe()
-        // Stopped while probing, e.g. the person switched Homes or signed out.
-        if (run !== this.run) return
         this.startReprobeLoop()
+        await this.reprobe()
     }
 
     stop(): void {
         this.started = false
-        this.run++
+        this.attempt?.abort()
+        this.attempt = null
         if (this.reprobeTimer) {
             clearInterval(this.reprobeTimer)
             this.reprobeTimer = null
         }
         this.releaseUpdates.stop()
-        this.lanBackoff.reset()
         this.teardownTransport()
         this.setStatus(statusFromMode('offline'))
     }
 
+    /** Connects again from scratch. A stopped connection stays stopped. */
     async reprobe(): Promise<void> {
-        this.setStatus(statusFromMode('probing'))
-        await this.connect()
+        await this.runAttempt((signal) => {
+            this.setStatus(statusFromMode('probing'))
+            return this.connect(signal)
+        })
     }
 
-    private async connect(): Promise<void> {
-        const run = this.run
-        const recovered = await this.recoveredFromPairingLoss()
-        if (run !== this.run) return
-        if (!recovered) {
-            this.teardownTransport()
-            this.setStatus(statusFromMode('offline'))
+    /**
+     * Runs `work` as the only connection attempt, aborting the one before.
+     * Does nothing once stopped.
+     */
+    private async runAttempt(
+        work: (signal: AbortSignal) => Promise<void>
+    ): Promise<void> {
+        if (!this.started) return
+        this.attempt?.abort()
+        const attempt = new AbortController()
+        this.attempt = attempt
+        try {
+            await work(attempt.signal)
+        } finally {
+            if (this.attempt === attempt) this.attempt = null
+        }
+    }
+
+    private async connect(signal: AbortSignal): Promise<void> {
+        if (!(await this.recoveredFromPairingLoss())) {
+            this.goOffline(signal)
             return
         }
         const probe = await this.discover()
-        if (run !== this.run) return
         if (probe) {
-            const ok = await this.tryLan(run, probe)
-            if (ok || run !== this.run) return
+            if (await this.attachLan(probe, signal)) return
             // A reachable local core beats relay to a paired prod controller.
             if (
                 isLocalDevDashboard() &&
                 isLoopbackControllerUrl(probe.baseUrl)
             ) {
-                this.teardownTransport()
-                this.setStatus(statusFromMode('offline'))
+                this.goOffline(signal)
                 return
             }
         }
+        if (!(await this.attachRelay(signal))) this.goOffline(signal)
+    }
 
-        const relayOk = await this.tryRelay(run)
-        if (!relayOk && run === this.run) {
-            this.teardownTransport()
-            this.setStatus(statusFromMode('offline'))
-        }
+    private goOffline(signal: AbortSignal): void {
+        if (signal.aborted) return
+        this.teardownTransport()
+        this.setStatus(statusFromMode('offline'))
     }
 
     async getDevices(): Promise<Device[]> {
-        if (!this.transport) throw new Error('Not connected')
+        if (!this.transport) throw notConnected('Not connected to the Home')
         try {
             return await this.transport.getDevices()
         } catch (err) {
@@ -355,9 +368,7 @@ export class ControllerConnection {
     }
 
     async sendCommand(cmd: DeviceCommand): Promise<CommandResult> {
-        if (!this.transport) {
-            throw new ApiError('not_connected', 'Not connected to the Home')
-        }
+        if (!this.transport) throw notConnected('Not connected to the Home')
         try {
             return await this.transport.sendCommand(cmd)
         } catch (err) {
@@ -776,7 +787,7 @@ export class ControllerConnection {
             (this.status.mode !== 'lan' && this.status.mode !== 'relay') ||
             !this.transport
         ) {
-            throw new Error(`${operation} requires a controller connection`)
+            throw notConnected(`${operation} requires a controller connection`)
         }
         return this.transport
     }
@@ -788,66 +799,44 @@ export class ControllerConnection {
         )
     }
 
-    private async tryLan(run: number, probe: ProbeResult): Promise<boolean> {
-        const ok = await this.attachLan(run, probe)
-        if (run === this.run) this.lanBackoff.record(ok)
-        return ok
-    }
-
-    private async attachLan(run: number, probe: ProbeResult): Promise<boolean> {
-        // Without keys we can still probe health, but authenticated APIs
-        // fail. Prefer LAN when reachable; the keys are checked on the first
-        // real call.
+    private async attachLan(
+        probe: ProbeResult,
+        signal: AbortSignal
+    ): Promise<boolean> {
         try {
             const selected = this.selectedControllerId
             // Keys go only to a Controller that said which Home it is.
-            let controllerId: string | null = null
-            try {
-                const identity = await this.connectors.identify(probe.baseUrl)
-                if (run !== this.run) return false
-                // Never send the selected Home's credential to another Home.
-                if (selected && identity.controllerId !== selected) {
-                    return false
-                }
-                controllerId = identity.controllerId
-                if (!selected) {
-                    this.identifiedControllerId = identity.controllerId
-                    setRememberedControllerId(identity.controllerId)
-                }
-            } catch {
-                if (selected) return false
+            const identity = await this.connectors
+                .identify(probe.baseUrl)
+                .catch(() => null)
+            if (!identity || signal.aborted) return false
+            const { controllerId } = identity
+            // Never send the selected Home's credential to another Home.
+            if (selected && controllerId !== selected) return false
+            if (!selected) {
+                this.identifiedControllerId = controllerId
+                setRememberedControllerId(controllerId)
             }
+            // Without keys, LAN still answers health and setup; the
+            // authenticated APIs fail on the first real call.
             const keyStore = this.keyStore
-            const record = controllerId
-                ? await keyStore.load(controllerId)
-                : null
-            if (run !== this.run) return false
-
+            const record = await keyStore.load(controllerId)
             const lan = this.watchAccess(
                 this.connectors.createLanTransport({
                     baseUrl: probe.baseUrl,
                     accessClientId: record?.enrollment.accessClientId ?? null,
-                    localSession:
-                        record && controllerId
-                            ? new LocalSession({
-                                  baseUrl: probe.baseUrl,
-                                  controllerId,
-                                  keyStore,
-                              })
-                            : undefined,
+                    localSession: record
+                        ? new LocalSession({
+                              baseUrl: probe.baseUrl,
+                              controllerId,
+                              keyStore,
+                          })
+                        : undefined,
                 })
             )
 
             // WS may fail if /ws isn't implemented yet — still allow REST-only LAN.
-            try {
-                await lan.connect()
-            } catch {
-                // REST-only mode is acceptable for early milestones
-            }
-            if (run !== this.run) {
-                lan.disconnect()
-                return false
-            }
+            await lan.connect().catch(() => {})
 
             // With keys, check Devices before LAN replaces the current
             // transport. On localhost those keys are often the prod house's —
@@ -860,18 +849,14 @@ export class ControllerConnection {
                     lan.disconnect()
                     return false
                 }
-                if (run !== this.run) {
-                    lan.disconnect()
-                    return false
-                }
             }
 
-            this.attachTransport(lan)
+            if (!this.attachIfCurrent(lan, signal)) return false
             this.rememberLanAddress(controllerId, probe.baseUrl)
             this.setStatus({
                 ...statusFromMode('lan'),
                 baseUrl: probe.baseUrl,
-                controllerId: controllerId ?? null,
+                controllerId,
             })
             return true
         } catch {
@@ -879,19 +864,16 @@ export class ControllerConnection {
         }
     }
 
-    private rememberLanAddress(
-        controllerId: string | null,
-        baseUrl: string
-    ): void {
+    private rememberLanAddress(controllerId: string, baseUrl: string): void {
         if (!this.selectedControllerId) {
             setRememberedBaseUrl(baseUrl)
             return
         }
-        if (!controllerId) return
         this.lanAddresses.set(controllerId, baseUrl)
     }
 
-    private async tryRelay(run: number): Promise<boolean> {
+    private async attachRelay(signal: AbortSignal): Promise<boolean> {
+        if (signal.aborted) return false
         const controllerId = this.activeControllerId()
 
         if (this.options.relayAllowed && !this.options.relayAllowed()) {
@@ -901,7 +883,7 @@ export class ControllerConnection {
         if (!controllerId) return false
         if (this.pairingLoss) return false
         const record = await this.keyStore.load(controllerId)
-        if (!record || run !== this.run) return false
+        if (!record) return false
 
         try {
             const created = this.connectors.createRelayTransport({
@@ -911,11 +893,7 @@ export class ControllerConnection {
             if (!created) return false
             const relay = this.watchAccess(created)
             await relay.connect()
-            if (run !== this.run) {
-                relay.disconnect()
-                return false
-            }
-            this.attachTransport(relay)
+            if (!this.attachIfCurrent(relay, signal)) return false
             this.setStatus({
                 ...statusFromMode('relay'),
                 controllerId,
@@ -927,12 +905,11 @@ export class ControllerConnection {
     }
 
     private async fallbackToRelayOrOffline(): Promise<void> {
-        const run = this.run
-        this.teardownTransport()
-        const ok = await this.tryRelay(run)
-        if (!ok && run === this.run) {
-            this.setStatus(statusFromMode('offline'))
-        }
+        await this.runAttempt(async (signal) => {
+            this.teardownTransport()
+            this.setStatus(statusFromMode('probing'))
+            if (!(await this.attachRelay(signal))) this.goOffline(signal)
+        })
     }
 
     /**
@@ -965,6 +942,7 @@ export class ControllerConnection {
             this.clearingKeys = keyStore.clear(controllerId).catch(() => {})
         }
         this.setPairingLoss({ controllerId, reason })
+        this.attempt?.abort()
         this.teardownTransport()
         this.setStatus(statusFromMode('offline'))
     }
@@ -988,8 +966,22 @@ export class ControllerConnection {
         for (const listener of this.pairingLossListeners) listener(loss)
     }
 
+    /** Attaches `transport` unless `signal` was aborted; then disconnects it. */
+    private attachIfCurrent(
+        transport: ControllerTransport,
+        signal: AbortSignal
+    ): boolean {
+        if (signal.aborted) {
+            transport.disconnect()
+            return false
+        }
+        this.attachTransport(transport)
+        return true
+    }
+
     private attachTransport(transport: ControllerTransport): void {
         this.teardownTransport()
+        this.lanBackoff.reset()
         this.transport = transport
         this.eventUnsub = transport.subscribeEvents((event) => {
             this.capabilitySession.deliver(event, () =>
@@ -1031,55 +1023,58 @@ export class ControllerConnection {
 
     private startReprobeLoop(): void {
         const interval = this.options.reprobeIntervalMs ?? 10_000
-        if (this.reprobeTimer) clearInterval(this.reprobeTimer)
         this.reprobeTimer = setInterval(() => {
             // Following an update reconnects on its own.
             if (this.releaseUpdates.current()?.phase === 'updating') return
+            if (this.attempt) return
             if (
                 this.status.mode === 'relay' ||
                 this.status.mode === 'offline'
             ) {
-                void this.upgradeToLanIfPossible()
+                void this.runAttempt((signal) => this.upgrade(signal))
             }
         }, interval)
     }
 
-    private async upgradeToLanIfPossible(): Promise<void> {
-        const run = this.run
+    private async upgrade(signal: AbortSignal): Promise<void> {
         // A client that must pair again stays offline, even on the LAN.
         if (!(await this.recoveredFromPairingLoss())) return
-        const probe = this.lanBackoff.due() ? await this.discover() : null
-        if (run !== this.run) return
-        const ok = probe !== null && (await this.tryLan(run, probe))
+        // Holding Relay, back off a LAN that keeps refusing this client.
+        const onRelay = this.status.mode === 'relay'
+        if (onRelay && this.lanBackoff.skipTick()) return
+        const probe = await this.discover()
+        const ok = probe !== null && (await this.attachLan(probe, signal))
+        if (signal.aborted) return
+        if (onRelay && !ok) this.lanBackoff.refused()
         // LAN is the only path this loop upgrades to, but an offline client
         // must also notice when Relay comes back.
-        if (!ok && run === this.run && this.status.mode === 'offline') {
-            await this.tryRelay(run)
+        if (!ok && this.status.mode === 'offline') {
+            await this.attachRelay(signal)
         }
     }
 }
 
-/**
- * Spaces out re-probe LAN attempts after LAN refuses this client: after the
- * nth refusal in a row, skip the next 2^n - 1 ticks, at most 31.
- */
+function notConnected(message: string): ApiError {
+    return new ApiError(NOT_CONNECTED_ERROR_CODE, message)
+}
+
+const MAX_SKIPPED_TICKS = 31
+
+/** Skips twice as many re-probe ticks after each LAN refusal in a row. */
 class LanBackoff {
     private refusals = 0
     private skip = 0
 
-    due(): boolean {
-        if (this.skip === 0) return true
+    /** True, spending one skipped tick, while backing off. */
+    skipTick(): boolean {
+        if (this.skip === 0) return false
         this.skip--
-        return false
+        return true
     }
 
-    record(attached: boolean): void {
-        if (attached) {
-            this.reset()
-            return
-        }
+    refused(): void {
         this.refusals++
-        this.skip = Math.min(2 ** this.refusals - 1, 31)
+        this.skip = Math.min(2 ** this.refusals - 1, MAX_SKIPPED_TICKS)
     }
 
     reset(): void {
