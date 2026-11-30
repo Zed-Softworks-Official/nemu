@@ -150,6 +150,27 @@ describe('Access Client pairing for the selected Home', () => {
         assert.equal(failedReason(pairing.getState()), 'wrong_home')
     })
 
+    it('asks to finish install first when only an unregistered Controller answers', async () => {
+        const home = await lanController()
+        const { pairing } = setup(home, {
+            overrides: {
+                identify: async () => ({
+                    registered: false,
+                    name: 'Test Home',
+                }),
+            },
+        })
+
+        await pairing.start()
+
+        const state = pairing.getState()
+        assert.equal(failedReason(state), 'controller_unregistered')
+        assert.match(
+            state.phase === 'failed' ? state.message : '',
+            /finish install/i
+        )
+    })
+
     it('asks a Member to pair at home when the Home is not on this network', async () => {
         const home = await lanController()
         const { pairing, keyStore, states } = setup(home, {
