@@ -35,6 +35,8 @@ pub struct Config {
     pub tls_cert_path: Option<String>,
     pub tls_key_path: Option<String>,
     pub tls_extra_sans: Vec<String>,
+    /// `NEMU_LAN_ZONE`: the zone LAN hostnames live under, as in Convex.
+    pub lan_zone: String,
     /// The host Updater's control socket (ADR-0033).
     pub updater_socket: PathBuf,
     /// `NEMU_CONVEX_URL`: overrides the Convex cloud URL derived from the
@@ -93,6 +95,10 @@ impl Config {
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from(crate::updater_control::DEFAULT_UPDATER_SOCKET)),
             convex_url_override: env::var("NEMU_CONVEX_URL").ok(),
+            lan_zone: env::var("NEMU_LAN_ZONE")
+                .ok()
+                .filter(|zone| !zone.is_empty())
+                .unwrap_or_else(|| "nemu.sh".to_string()),
             home: HomeConfig {
                 history_journal_path: history_journal_path(),
                 postgres_data_dir: env::var_os("NEMU_POSTGRES_DATA_DIR")

@@ -111,7 +111,8 @@ export class FakeLanController {
     private firstRefusalSignature: string | null = null
 
     constructor(options: FakeLanControllerOptions = {}) {
-        this.controllerId = options.controllerId ?? 'nemu_00000000feedbeef'
+        this.controllerId =
+            options.controllerId ?? 'nemu_000000000000000000000000feedbeef'
         this.recoveryKey = options.recoveryKey ?? 'fake-recovery-key'
         this.pairOutcome = options.pairOutcome ?? 'paired'
         this.signingKey = ed25519PublicKey(this.signingSecret)
@@ -373,7 +374,11 @@ export class FakeLanController {
         if (method === 'GET' && path === '/api/identify') {
             return {
                 status: 200,
-                body: { controllerId: this.controllerId, name: 'Test Home' },
+                body: {
+                    registered: true,
+                    controllerId: this.controllerId,
+                    name: 'Test Home',
+                },
             }
         }
         if (method === 'POST' && path === '/api/pairing/runs') {

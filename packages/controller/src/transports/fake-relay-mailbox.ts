@@ -52,7 +52,7 @@ export const FAKE_RELAY_API = {
     membership: 'relay:membership',
 } as unknown as RelayApi
 
-export const FAKE_HOME_ID = 'nemu_00000000feedbeef'
+export const FAKE_HOME_ID = 'nemu_000000000000000000000000feedbeef'
 export const FAKE_ACCESS_CLIENT_ID = '11111111-2222-4333-8444-555555555555'
 
 type Stored =

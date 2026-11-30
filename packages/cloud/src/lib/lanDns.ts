@@ -1,3 +1,5 @@
+import { vercelRecordName } from './lanHostname'
+
 /**
  * Vercel DNS helpers for {id}.lan.nemu.sh A/TXT records.
  * Used only from Node actions (ACME + register issuance).
@@ -115,4 +117,11 @@ export async function deleteRecordsByName(
             await deleteRecord(record.id)
         }
     }
+}
+
+/** Deletes a LAN hostname's A record and any ACME challenge records. */
+export async function deleteControllerRecords(hostname: string): Promise<void> {
+    const name = vercelRecordName(hostname, zone())
+    await deleteRecordsByName(name, 'A')
+    await deleteRecordsByName(`_acme-challenge.${name}`, 'TXT')
 }

@@ -10,6 +10,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { PairingGate } from './pairing-gate'
 
+const LAKE = `nemu_${'a'.repeat(32)}`
+
 const nav = vi.hoisted(() => ({ replace: vi.fn() }))
 const keys = vi.hoisted(() => ({
     store: null as ReturnType<typeof createMemoryAccessClientKeyStore> | null,
@@ -22,7 +24,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('@nemu/cloud', () => ({
     api: { controllers: { listMine: 'controllers.listMine' } },
     useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }),
-    useQuery: () => [{ controllerId: 'lake' }],
+    useQuery: () => [{ controllerId: LAKE }],
 }))
 
 vi.mock('~/lib/access-client-keys', () => ({
@@ -33,7 +35,7 @@ vi.mock('~/lib/access-client-keys', () => ({
 
 function lake() {
     return new FakeController({
-        controllerId: 'lake',
+        controllerId: LAKE,
         baseUrl: 'https://lake.lan.nemu.sh:6368',
     })
 }
@@ -58,7 +60,7 @@ beforeEach(() => {
     nav.replace.mockReset()
     keys.store = createMemoryAccessClientKeyStore()
     localStorage.clear()
-    localStorage.setItem('nemu.controller.id', 'lake')
+    localStorage.setItem('nemu.controller.id', LAKE)
 })
 
 describe('PairingGate', () => {
@@ -98,6 +100,6 @@ describe('PairingGate', () => {
                 '/setup?pairAgain=tombstoned_access_client'
             )
         )
-        expect(await keyStore.load('lake')).toBeNull()
+        expect(await keyStore.load(LAKE)).toBeNull()
     })
 })

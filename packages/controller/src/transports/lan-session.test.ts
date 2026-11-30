@@ -176,6 +176,7 @@ describe('LanTransport with a Local session', () => {
                         health: { status: 'ok' },
                     }),
                     identify: async () => ({
+                        registered: true as const,
                         controllerId: lan.controllerId,
                         name: 'Lake House',
                     }),
@@ -207,6 +208,7 @@ describe('LanTransport with a Local session', () => {
                     health: { status: 'ok' },
                 }),
                 identify: async () => ({
+                    registered: true as const,
                     controllerId: lan.controllerId,
                     name: 'Lake House',
                 }),

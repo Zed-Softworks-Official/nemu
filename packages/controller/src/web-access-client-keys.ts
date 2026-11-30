@@ -1,5 +1,9 @@
 import { ApiError } from '@nemu/protocol'
-import { b64urlEncode, type Ed25519Signer } from '@nemu/protocol/relay-crypto'
+import {
+    b64urlEncode,
+    type Ed25519Signer,
+    isControllerId,
+} from '@nemu/protocol/relay-crypto'
 import { z } from 'zod'
 import {
     type AccessClientKeyStore,
@@ -237,8 +241,12 @@ export function createWebAccessClientKeyStore(
         controllerId: string
     ): Promise<StoredWebRecord | null> => {
         const value = await db().get(controllerId)
-        if (legacyStoredBytesSchema.safeParse(value).success) {
-            // Keys page script could read: never use them, pair again.
+        if (
+            !isControllerId(controllerId) ||
+            legacyStoredBytesSchema.safeParse(value).success
+        ) {
+            // Keys page script could read, or keys for an ID from before
+            // ADR-0041: never use them, pair again.
             await db().delete(controllerId)
             return null
         }

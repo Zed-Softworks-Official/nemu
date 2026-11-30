@@ -106,6 +106,13 @@ fn malformed(field: &str) -> Error {
     )
 }
 
+fn unregistered() -> Error {
+    Error::service_unavailable(
+        "controller_unregistered",
+        "This Controller has not finished installing. Finish install first, then try again.",
+    )
+}
+
 fn run_id(raw: &str) -> ApiResult<Uuid> {
     Uuid::parse_str(raw).map_err(|_| {
         Error::not_found(
@@ -141,6 +148,13 @@ pub(crate) async fn start(
     State(state): State<ApiState>,
     body: Option<Json<StartPairingBody>>,
 ) -> Response {
+    match nemu_home::identity::is_registered(&state.home.db, &state.home.identity.controller_id)
+        .await
+    {
+        Ok(true) => {}
+        Ok(false) => return crate::error::ApiError::from(unregistered()).into_response(),
+        Err(error) => return crate::error::ApiError::from(Error::internal(error)).into_response(),
+    }
     let Some(secret) = body.and_then(|Json(body)| body.secret) else {
         return (StatusCode::CREATED, Json(signed::start(&state.home))).into_response();
     };

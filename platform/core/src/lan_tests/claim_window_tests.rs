@@ -8,7 +8,7 @@ use axum::http::StatusCode;
 use chrono::{Duration, Utc};
 use serde_json::Value;
 
-use super::local_access_tests::{Home, open_session};
+use super::local_access_tests::{CONTROLLER_ID, Home, open_session};
 use super::local_pairing_tests::{audit_records, refused, token, try_pair_signed};
 use crate::cli::open_line;
 use nemu_home::pairing::claim::{self, ClaimStatus, OpenOutcome};
@@ -45,7 +45,7 @@ async fn the_first_account_on_the_lan_claims_the_home_while_its_window_is_open()
 
     // First boot with no Members opens it for 30 minutes.
     let now = Utc::now();
-    let expires_at = claim::open_on_boot(&home.state.db, now)
+    let expires_at = claim::open_on_boot(&home.state.db, CONTROLLER_ID, now)
         .await
         .unwrap()
         .expect("first boot opens the window");
@@ -54,7 +54,7 @@ async fn the_first_account_on_the_lan_claims_the_home_while_its_window_is_open()
     assert_eq!(identify(&home).await["claimable"], true);
     // A second boot leaves the open window as it is.
     assert_eq!(
-        claim::open_on_boot(&home.state.db, now + Duration::minutes(1))
+        claim::open_on_boot(&home.state.db, CONTROLLER_ID, now + Duration::minutes(1))
             .await
             .unwrap(),
         None
@@ -146,7 +146,7 @@ async fn the_window_closes_after_30_minutes_and_the_host_reopens_it() {
     );
     // A reboot doesn't reopen an expired window; only the host does.
     assert_eq!(
-        claim::open_on_boot(&home.state.db, Utc::now())
+        claim::open_on_boot(&home.state.db, CONTROLLER_ID, Utc::now())
             .await
             .unwrap(),
         None
@@ -189,7 +189,7 @@ async fn the_window_closes_after_30_minutes_and_the_host_reopens_it() {
 async fn a_reset_that_removes_every_member_reopens_the_window_on_boot() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let home = Home::new().await;
-    claim::open_on_boot(&home.state.db, Utc::now())
+    claim::open_on_boot(&home.state.db, CONTROLLER_ID, Utc::now())
         .await
         .unwrap()
         .expect("first boot opens the window");
@@ -210,7 +210,7 @@ async fn a_reset_that_removes_every_member_reopens_the_window_on_boot() {
     .unwrap();
     assert_eq!(status_line(&home).await, ClaimStatus::Closed.to_string());
     assert!(
-        claim::open_on_boot(&home.state.db, Utc::now())
+        claim::open_on_boot(&home.state.db, CONTROLLER_ID, Utc::now())
             .await
             .unwrap()
             .is_some()
@@ -282,4 +282,94 @@ async fn a_refused_bind_leaves_the_home_unclaimed_with_its_window_open() {
         .await
         .expect("the claim pairs");
     assert_eq!(status_line(&home).await, "claimed by owner@example.com");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_unregistered_controller_hides_its_id_until_it_first_registers() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = Home::unregistered().await;
+
+    let before = identify(&home).await;
+    let mut fields: Vec<_> = before.as_object().unwrap().keys().cloned().collect();
+    fields.sort();
+    assert_eq!(fields, ["name", "registered", "version"]);
+    assert_eq!(before["registered"], false);
+
+    claim::record_registration(&home.state.db, CONTROLLER_ID, Utc::now())
+        .await
+        .unwrap();
+
+    let after = identify(&home).await;
+    assert_eq!(after["registered"], true);
+    assert_eq!(after["controllerId"], CONTROLLER_ID);
+    assert_eq!(after["claimable"], true);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn pairing_with_an_unregistered_controller_says_to_finish_install_first() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = Home::unregistered().await;
+
+    let (status, body) = home.call("POST", "/api/pairing/runs", None, None).await;
+
+    assert_eq!(
+        (status, body["error"]["code"].as_str()),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Some("controller_unregistered")
+        )
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn the_claim_window_opens_at_first_registration_and_runs_30_minutes_from_it() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = Home::unregistered().await;
+    let booted = Utc::now() - Duration::minutes(40);
+
+    // Booting unregistered leaves the window closed, however long it waits.
+    assert_eq!(
+        claim::open_on_boot(&home.state.db, CONTROLLER_ID, booted)
+            .await
+            .unwrap(),
+        None
+    );
+    assert!(status_line(&home).await.starts_with("closed: "));
+
+    // Registration 40 minutes after boot opens it for 30 minutes from then.
+    let registered = Utc::now();
+    let expires_at = claim::record_registration(&home.state.db, CONTROLLER_ID, registered)
+        .await
+        .unwrap()
+        .expect("first registration opens the window");
+    assert_eq!(expires_at, registered + Duration::minutes(30));
+    assert_eq!(identify(&home).await["claimable"], true);
+
+    // Registering again, or rebooting, doesn't restart it.
+    assert_eq!(
+        claim::record_registration(
+            &home.state.db,
+            CONTROLLER_ID,
+            registered + Duration::minutes(5)
+        )
+        .await
+        .unwrap(),
+        None
+    );
+    assert_eq!(
+        claim::open_on_boot(
+            &home.state.db,
+            CONTROLLER_ID,
+            registered + Duration::minutes(6)
+        )
+        .await
+        .unwrap(),
+        None
+    );
+    try_pair_signed(&home, 96, &token("owner-1", "owner@example.com"))
+        .await
+        .expect("a claim in the window pairs");
 }

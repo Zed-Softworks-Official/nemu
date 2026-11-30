@@ -15,8 +15,17 @@ pub(crate) fn random_token() -> String {
     hex::encode(bytes)
 }
 
-pub(crate) fn generate_controller_id() -> String {
-    format!("nemu_{}", &random_token()[..16])
+const CONTROLLER_ID_LABEL: &[u8] = b"nemu-controller-id-v1";
+
+/// The Controller ID derived from the Controller's first Ed25519 identity
+/// key (ADR-0041). `@nemu/protocol` relay-crypto has the TypeScript twin;
+/// both are pinned by the `controllerId` wire vector.
+pub fn derive_controller_id(public_key: &[u8; 32]) -> String {
+    let digest = Sha256::digest(crate::relay_crypto::wire::lv_cat(&[
+        CONTROLLER_ID_LABEL,
+        public_key,
+    ]));
+    format!("nemu_{}", hex::encode(&digest[..16]))
 }
 
 #[derive(Clone)]

@@ -1,12 +1,13 @@
+import { isControllerId } from '@nemu/protocol/relay-crypto'
 import { v } from 'convex/values'
 import {
+    checkControllerIdIsDerivedFrom,
     checkNonce,
     checkRegistrationSignature,
     checkSessionSignature,
     controllerAuthError,
     controllerAuthErrorStatus,
     decodePublicKey,
-    isControllerId,
     isControllerName,
     isLanIpField,
     issueNonce,
@@ -65,8 +66,7 @@ export const spendChallenge = internalMutation({
 
 /**
  * Registers a Controller, or updates the name and LAN address of one already
- * registered. The first registration of a Controller ID binds it to the key
- * that signed it; a registration with any other key is refused. The HTTP
+ * registered. Only the key a Controller ID was derived from can register it. The HTTP
  * route has checked and spent the nonce.
  */
 export const registerController = internalMutation({
@@ -95,6 +95,7 @@ export const registerController = internalMutation({
             nonce: nonceBytes(args.nonce),
             signature: args.signature,
         })
+        checkControllerIdIsDerivedFrom(args.controllerId, publicKey)
 
         const existing = await controllerFor(ctx, args.controllerId)
         if (existing && existing.publicKey !== args.publicKey) {

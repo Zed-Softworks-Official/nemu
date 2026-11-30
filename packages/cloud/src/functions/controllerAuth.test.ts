@@ -8,6 +8,7 @@ import rateLimiter from '@convex-dev/rate-limiter/test'
 import {
     b64urlDecode,
     b64urlEncode,
+    deriveControllerId,
     ed25519PublicKey,
     ed25519Signer,
     signControllerRegistration,
@@ -21,10 +22,13 @@ import schema from './schema'
 
 const modules = import.meta.glob('./**/*.*s')
 
-const CONTROLLER_ID = 'nemu_0123456789abcdef'
-const OTHER_CONTROLLER_ID = 'nemu_fedcba9876543210'
 const controllerSecret = new Uint8Array(32).fill(7)
 const impostorSecret = new Uint8Array(32).fill(9)
+const CONTROLLER_ID = deriveControllerId(ed25519PublicKey(controllerSecret))
+const OTHER_CONTROLLER_ID = deriveControllerId(
+    ed25519PublicKey(new Uint8Array(32).fill(11))
+)
+const OLD_FORMAT_CONTROLLER_ID = 'nemu_0123456789abcdef'
 
 let jwtPrivateKey: string
 
@@ -171,16 +175,17 @@ describe('Registering a Controller', () => {
         )
     })
 
-    test('registering an existing Controller ID with a different key is refused', async () => {
+    test('a key that does not hash to the Controller ID cannot register it first', async () => {
         const t = setup()
-        await register(t)
 
         const attempt = await register(t, { secret: impostorSecret })
 
         expect(attempt).toEqual({
             status: 409,
-            body: { error: 'key_mismatch' },
+            body: { error: 'controller_id_mismatch' },
         })
+        expect(await storedController(t)).toBeNull()
+        expect((await register(t)).status).toBe(200)
         expect((await storedController(t))?.publicKey).toBe(
             base64(ed25519PublicKey(controllerSecret))
         )
@@ -333,6 +338,34 @@ describe('Registering a Controller', () => {
             status: 400,
             body: { error: 'malformed' },
         })
+    })
+
+    test('an old random Controller ID is refused at every route', async () => {
+        const t = setup()
+        const nonce = await challenge(t)
+        const registration = await registrationBody(t, { nonce })
+        const session = await sessionBody(t)
+
+        const attempts = [
+            await post(t, '/controllers/challenge', {
+                controllerId: OLD_FORMAT_CONTROLLER_ID,
+            }),
+            await post(t, '/controllers/register', {
+                ...registration,
+                controllerId: OLD_FORMAT_CONTROLLER_ID,
+            }),
+            await post(t, '/controllers/session', {
+                ...session,
+                controllerId: OLD_FORMAT_CONTROLLER_ID,
+            }),
+        ]
+
+        for (const attempt of attempts) {
+            expect(attempt).toEqual({
+                status: 400,
+                body: { error: 'malformed' },
+            })
+        }
     })
 })
 

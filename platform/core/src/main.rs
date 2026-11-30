@@ -92,7 +92,7 @@ async fn main() {
             match registration::ControllerSessions::http(site_url, identity.clone(), lan_ip.clone())
             {
                 Ok(sessions) => {
-                    if let Err(error) = sessions.register().await {
+                    if let Err(error) = sessions.register(&pool).await {
                         warn!(%error, "initial Convex registration failed; will retry from relay loop");
                     }
                     Some(ConvexLink {
@@ -127,9 +127,9 @@ async fn main() {
         }
     };
 
-    // The Claim window opens on first boot with no Members, and after an
-    // OS-level reset (ADR-0039).
-    match pairing::claim::open_on_boot(&pool, chrono::Utc::now()).await {
+    // The Claim window opens at first registration with no Members, and on
+    // boot after an OS-level reset (ADR-0039, ADR-0041).
+    match pairing::claim::open_on_boot(&pool, &identity.controller_id, chrono::Utc::now()).await {
         Ok(Some(expires_at)) => info!(
             %expires_at,
             "Claim window open: the first Account to pair on the LAN becomes the Owner"
@@ -218,7 +218,7 @@ async fn main() {
     let shared_tls: listen::SharedTls = std::sync::Arc::new(std::sync::RwLock::new(initial_tls));
     let operator_files = config.tls_cert_path.is_some();
     if config.tls_enabled {
-        tls_sync::spawn_tls_sync(relay, shared_tls.clone(), operator_files);
+        tls_sync::spawn_tls_sync(relay, shared_tls.clone(), operator_files, &config.lan_zone);
     }
 
     let app = nemu_api::router(ApiState {

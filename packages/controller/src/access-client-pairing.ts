@@ -7,6 +7,7 @@ import {
     CONTROLLER_UNREGISTERED_ERROR_CODE,
     type IdentifyResponse,
     NOT_A_MEMBER_ERROR_CODE,
+    type RegisteredIdentity,
     TOMBSTONED_ACCESS_CLIENT_ERROR_CODE,
     TOO_MANY_PENDING_APPROVALS_ERROR_CODE,
 } from '@nemu/protocol'
@@ -200,7 +201,7 @@ function errorMessage(err: unknown): string {
 }
 
 type Found =
-    | { kind: 'found'; baseUrl: string; identity: IdentifyResponse }
+    | { kind: 'found'; baseUrl: string; identity: RegisteredIdentity }
     | { kind: 'wrongHome' }
     | { kind: 'none' }
 
@@ -221,7 +222,10 @@ async function findHome(
     for (const [index, answer] of answers.entries()) {
         if (answer.status !== 'fulfilled') continue
         answered = true
-        if (answer.value.controllerId === controllerId) {
+        if (
+            answer.value.registered &&
+            answer.value.controllerId === controllerId
+        ) {
             return {
                 kind: 'found',
                 baseUrl: (candidates[index] ?? '').replace(/\/$/, ''),

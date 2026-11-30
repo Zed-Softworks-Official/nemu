@@ -1,7 +1,10 @@
+import { isControllerId } from '@nemu/protocol/relay-crypto'
 import { v } from 'convex/values'
+import { deleteControllerRecords, vercelConfigured } from '../lib/lanDns'
+import { lanHostnameFor } from '../lib/lanHostname'
 import { internal } from './_generated/api'
 import type { TableNames } from './_generated/dataModel'
-import { internalMutation } from './_generated/server'
+import { internalAction, internalMutation } from './_generated/server'
 
 // One-off data migrations for the NEM-140 trust model. Each runs in
 // batches and reschedules itself until it is done, so run it once per
@@ -9,6 +12,7 @@ import { internalMutation } from './_generated/server'
 //
 //     npx convex run migrations:retireLegacyTlsKeys
 //     npx convex run migrations:deleteRetiredTables
+//     npx convex run migrations:deleteOldFormatControllerIds
 
 const BATCH = 100
 
@@ -80,5 +84,64 @@ export const deleteRetiredTables = internalMutation({
             return rows.length
         }
         return 0
+    },
+})
+
+/** Every table keyed by a Controller ID. */
+const CONTROLLER_TABLES = [
+    'controllers',
+    'spentControllerChallenges',
+    'membershipRoutes',
+    'invitations',
+    'relayMessages',
+] as const
+
+/**
+ * NEM-215: Controller IDs are now derived from identity keys (ADR-0041),
+ * and Core re-derives its ID on boot. Deletes every row keyed by an old
+ * random ID, table by table, and each old Controller's LAN DNS records.
+ * Returns how many rows this batch deleted.
+ */
+export const deleteOldFormatControllerIds = internalMutation({
+    args: { table: v.optional(v.number()), cursor: v.optional(v.string()) },
+    returns: v.number(),
+    handler: async (ctx, args) => {
+        const tableIndex = args.table ?? 0
+        const table = CONTROLLER_TABLES[tableIndex]
+        if (table === undefined) return 0
+        const page = await ctx.db
+            .query(table)
+            .paginate({ cursor: args.cursor ?? null, numItems: BATCH })
+        let deleted = 0
+        for (const row of page.page) {
+            if (isControllerId(row.controllerId)) continue
+            if ('lanIp' in row && row.lanIp !== undefined) {
+                await ctx.scheduler.runAfter(
+                    0,
+                    internal.migrations.deleteOldLanRecords,
+                    { controllerId: row.controllerId }
+                )
+            }
+            await ctx.db.delete(row._id)
+            deleted += 1
+        }
+        await ctx.scheduler.runAfter(
+            0,
+            internal.migrations.deleteOldFormatControllerIds,
+            page.isDone
+                ? { table: tableIndex + 1 }
+                : { table: tableIndex, cursor: page.continueCursor }
+        )
+        return deleted
+    },
+})
+
+export const deleteOldLanRecords = internalAction({
+    args: { controllerId: v.string() },
+    returns: v.null(),
+    handler: async (_ctx, args) => {
+        if (!vercelConfigured()) return null
+        await deleteControllerRecords(lanHostnameFor(args.controllerId))
+        return null
     },
 })

@@ -152,6 +152,15 @@ fn status_for(state: &str, keys: &Keys) -> AccessClientStatus {
 }
 
 #[test]
+fn controller_id_is_derived_from_the_identity_key() {
+    let v = &vectors()["controllerId"];
+    assert_eq!(
+        crate::crypto::derive_controller_id(&h32(&v["signingPublic"])),
+        s(&v["controllerId"])
+    );
+}
+
+#[test]
 fn hpke_matches_rfc9180_a_2_1() {
     let v = &vectors()["hpkeRfc9180"];
     let (sk_r, pk_r) = hpke::derive_key_pair(&h(&v["ikmR"]));
