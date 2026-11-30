@@ -21,13 +21,14 @@ use nemu_home::events::{DeviceEvent, InterviewStatus};
 use nemu_home::identity::{read_setting, write_setting};
 
 const ZIGBEE_METER_JOURNAL: &str = "zigbee_meter_journal";
+use crate::bridge_devices::parse_devices_payload;
 use crate::meters::{ZigbeeJournal, translate_zigbee};
 use crate::z2m::{
     self, IncomingTopic, bridge_response_wakes_request, commission_cancel_topic, commission_topic,
     get_state_payload, get_topic, health_check_topic, matter_online_needs_probe,
-    parse_availability, parse_bridge_event, parse_bridge_response, parse_bridge_state,
-    parse_devices_payload, parse_topic, permit_join_payload, permit_join_topic, remove_payload,
-    remove_topic, rename_payload, rename_topic, set_topic, zigbee_remove_needs_force,
+    parse_availability, parse_bridge_event, parse_bridge_response, parse_bridge_state, parse_topic,
+    permit_join_payload, permit_join_topic, remove_payload, remove_topic, rename_payload,
+    rename_topic, set_topic, zigbee_remove_needs_force,
 };
 use nemu_home::Home;
 
