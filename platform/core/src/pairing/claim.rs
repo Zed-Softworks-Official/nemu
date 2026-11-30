@@ -218,7 +218,7 @@ pub async fn open_from_host(pool: &DbPool, now: DateTime<Utc>) -> Result<OpenOut
         audit::insert_on(
             conn,
             &AuditWrite {
-                kind: AuditKind::MembershipChange,
+                kind: AuditKind::ClaimWindow,
                 actor_user_id: None,
                 summary: "opened the Claim window from the host".to_string(),
                 detail: serde_json::json!({
@@ -277,7 +277,7 @@ pub fn claim_first_owner_on(
     audit::insert_on(
         conn,
         &AuditWrite {
-            kind: AuditKind::MembershipChange,
+            kind: AuditKind::ClaimWindow,
             actor_user_id: Some(subject.clone()),
             summary: format!("claimed the Home as first Owner {email}"),
             detail: serde_json::json!({

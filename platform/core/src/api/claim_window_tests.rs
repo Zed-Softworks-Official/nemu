@@ -110,8 +110,7 @@ async fn the_first_account_on_the_lan_claims_the_home_while_its_window_is_open()
     let claimed = records
         .iter()
         .find(|record| {
-            record["kind"] == "membership_change"
-                && record["detail"]["memberId"] == owner.membership_id
+            record["kind"] == "claim_window" && record["detail"]["memberId"] == owner.membership_id
         })
         .expect("a claim record");
     assert_eq!(claimed["actorUserId"], "owner-1");
@@ -175,7 +174,7 @@ async fn the_window_closes_after_30_minutes_and_the_host_reopens_it() {
     let opened = records
         .iter()
         .find(|record| {
-            record["kind"] == "membership_change"
+            record["kind"] == "claim_window"
                 && record["detail"]["action"] == "open_claim_window"
                 && record["detail"]["expiresAt"]
                     == expires_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)

@@ -27,6 +27,15 @@ pub enum AuditKind {
     /// A commissioning started over Relay by any Membership (ADR-0034).
     RelayCommissioning,
     RoomDeletion,
+    /// An Access Client approval request and its outcome (ADR-0039). The
+    /// `action` detail is `approval_requested`, `approval_approved`,
+    /// `approval_denied` or `approval_expired`; an approved Access Client
+    /// also gets its own `AccessClientPaired` record.
+    AccessClientApproval,
+    /// The Claim window (ADR-0039): the host opening it
+    /// (`open_claim_window`) and the First-Owner claim that closes it
+    /// (`first_owner_claim`).
+    ClaimWindow,
 }
 
 impl AuditKind {
@@ -43,6 +52,8 @@ impl AuditKind {
             Self::HomeMeterDesignation => "home_meter_designation",
             Self::RelayCommissioning => "relay_commissioning",
             Self::RoomDeletion => "room_deletion",
+            Self::AccessClientApproval => "access_client_approval",
+            Self::ClaimWindow => "claim_window",
         }
     }
 }
@@ -171,6 +182,8 @@ mod tests {
             AuditKind::AccessClientRevoked,
             AuditKind::Update,
             AuditKind::DeviceRemoval,
+            AuditKind::AccessClientApproval,
+            AuditKind::ClaimWindow,
         ];
         for kind in kinds {
             record(
