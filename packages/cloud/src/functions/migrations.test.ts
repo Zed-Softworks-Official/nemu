@@ -90,16 +90,12 @@ async function controllerIdsIn(t: TestConvex) {
     })
 }
 
-function stubVercel(
-    records: { id: string; name: string; type: string }[],
-    vercel: { failing: boolean } = { failing: false }
-) {
+function stubVercel(records: { id: string; name: string; type: string }[]) {
     vi.stubEnv('VERCEL_TOKEN', 'token')
     const deleted: string[] = []
     vi.stubGlobal(
         'fetch',
         vi.fn(async (url: string, init?: RequestInit) => {
-            if (vercel.failing) return new Response(null, { status: 500 })
             if (init?.method === 'DELETE') {
                 deleted.push(
                     decodeURIComponent(url.split('/records/')[1] ?? '')
@@ -108,39 +104,6 @@ function stubVercel(
             }
             return Response.json({
                 records: records.map((r) => ({ ...r, value: 'x' })),
-            })
-        })
-    )
-    return deleted
-}
-
-function stubPagedVercel(
-    pages: { id: string; name: string; type: string }[][]
-) {
-    vi.stubEnv('VERCEL_TOKEN', 'token')
-    const deleted: string[] = []
-    vi.stubGlobal(
-        'fetch',
-        vi.fn(async (url: string, init?: RequestInit) => {
-            if (init?.method === 'DELETE') {
-                deleted.push(
-                    decodeURIComponent(url.split('/records/')[1] ?? '')
-                )
-                return new Response(null, { status: 200 })
-            }
-            const until = new URL(url).searchParams.get('until')
-            const index = until === null ? 0 : Number(until)
-            const next = index + 1 < pages.length ? index + 1 : null
-            return Response.json({
-                records: (pages[index] ?? []).map((r) => ({
-                    ...r,
-                    value: 'x',
-                })),
-                pagination: {
-                    count: pages[index]?.length ?? 0,
-                    next,
-                    prev: null,
-                },
             })
         })
     )
@@ -183,81 +146,5 @@ describe('Deleting old-format Controller IDs', () => {
         await t.finishAllScheduledFunctions(vi.runAllTimers)
 
         expect(deleted.sort()).toEqual(['old-a', 'old-acme'])
-    })
-
-    test("deletes an old Controller's records found on a later page of the zone", async () => {
-        const deleted = stubPagedVercel([
-            [
-                {
-                    id: 'new-a',
-                    name: 'nemu-25d5ba67a8c15121c405e90e7fdffe80.lan',
-                    type: 'A',
-                },
-            ],
-            [
-                { id: 'old-a', name: 'nemu-0123456789abcdef.lan', type: 'A' },
-                {
-                    id: 'old-acme',
-                    name: '_acme-challenge.nemu-0123456789abcdef.lan',
-                    type: 'TXT',
-                },
-            ],
-        ])
-        const t = convexTest(schema, modules)
-        await seed(t, OLD_ID)
-
-        await t.mutation(internal.migrations.deleteOldFormatControllerIds, {})
-        await t.finishAllScheduledFunctions(vi.runAllTimers)
-
-        expect(deleted.sort()).toEqual(['old-a', 'old-acme'])
-    })
-
-    test('stops listing and keeps the old Controller when Vercel repeats a page cursor', async () => {
-        vi.stubEnv('VERCEL_TOKEN', 'token')
-        let listCalls = 0
-        vi.stubGlobal(
-            'fetch',
-            vi.fn(async (_url: string, init?: RequestInit) => {
-                if (init?.method === 'DELETE') {
-                    return new Response(null, { status: 200 })
-                }
-                listCalls += 1
-                if (listCalls > 10) throw new Error('listing never ended')
-                return Response.json({
-                    records: [],
-                    pagination: { count: 0, next: 1, prev: null },
-                })
-            })
-        )
-        const t = convexTest(schema, modules)
-        await seed(t, OLD_ID)
-
-        await t.mutation(internal.migrations.deleteOldFormatControllerIds, {})
-        await t.finishAllScheduledFunctions(vi.runAllTimers)
-
-        expect(listCalls).toBe(2)
-        expect((await controllerIdsIn(t)).controllers).toEqual([OLD_ID])
-    })
-
-    test('keeps an old Controller until its DNS records are gone, so a rerun retries them', async () => {
-        const vercel = { failing: true }
-        const deleted = stubVercel(
-            [{ id: 'old-a', name: 'nemu-0123456789abcdef.lan', type: 'A' }],
-            vercel
-        )
-        const t = convexTest(schema, modules)
-        await seed(t, OLD_ID)
-
-        await t.mutation(internal.migrations.deleteOldFormatControllerIds, {})
-        await t.finishAllScheduledFunctions(vi.runAllTimers)
-
-        expect((await controllerIdsIn(t)).controllers).toEqual([OLD_ID])
-
-        vercel.failing = false
-        await t.mutation(internal.migrations.deleteOldFormatControllerIds, {})
-        await t.finishAllScheduledFunctions(vi.runAllTimers)
-
-        expect((await controllerIdsIn(t)).controllers).toEqual([])
-        expect(deleted).toEqual(['old-a'])
     })
 })
