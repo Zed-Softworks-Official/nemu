@@ -185,6 +185,10 @@ export type RelayTransportOptions = {
     connectTimeoutMs?: number
 }
 
+function relayDisconnected(): ApiError {
+    return new ApiError('relay_disconnected', 'Not connected to the Relay')
+}
+
 /** Convex refuses `relay:send` with this when the projection is not active. */
 const NO_MEMBERSHIP_CODE = 'no_membership'
 
@@ -244,6 +248,8 @@ export class RelayTransport implements ControllerTransport {
     /** When the projection was last read, in ms; never at first. */
     private membershipReadAt = Number.NEGATIVE_INFINITY
     private connected = false
+    /** Aborted by `disconnect()`, which also cancels a pending `connect()`. */
+    private readonly closed = new AbortController()
     private watchTimer: ReturnType<typeof setInterval> | null = null
     private pushTimer: ReturnType<typeof setTimeout> | null = null
     /** Live watches, oldest first; at most `POLLED_WATCHES`. */
@@ -269,6 +275,7 @@ export class RelayTransport implements ControllerTransport {
         // Address the current identity epoch from the first request. An
         // ended Membership surfaces on the first request instead.
         await this.syncMembership(record, { force: true }).catch(() => {})
+        if (this.closed.signal.aborted) throw relayDisconnected()
         this.connected = true
         this.watchTimer = setInterval(() => {
             void this.renewCapabilityWatch().catch(() => {
@@ -289,33 +296,30 @@ export class RelayTransport implements ControllerTransport {
         const reachable = () =>
             this.convex.connectionState().isWebSocketConnected
         if (reachable()) return
+        const closed = this.closed.signal
         await new Promise<void>((resolve, reject) => {
             const settle = (error?: ApiError) => {
                 clearTimeout(timer)
                 unsubscribe()
+                closed.removeEventListener('abort', onClose)
                 if (error) reject(error)
                 else resolve()
             }
-            const timer = setTimeout(
-                () =>
-                    settle(
-                        new ApiError(
-                            'relay_disconnected',
-                            'Not connected to the Relay'
-                        )
-                    ),
-                this.connectTimeoutMs
-            )
+            const onClose = () => settle(relayDisconnected())
+            const timer = setTimeout(onClose, this.connectTimeoutMs)
             const unsubscribe = this.convex.subscribeToConnectionState(
                 (state) => {
                     if (state.isWebSocketConnected) settle()
                 }
             )
-            if (reachable()) settle()
+            closed.addEventListener('abort', onClose)
+            if (closed.aborted) onClose()
+            else if (reachable()) settle()
         })
     }
 
     disconnect(): void {
+        this.closed.abort()
         this.connected = false
         if (this.watchTimer) {
             clearInterval(this.watchTimer)
@@ -826,10 +830,7 @@ export class RelayTransport implements ControllerTransport {
         // reconnect. A write must not happen later (ADR-0015).
         const write = !RELAY_READS.has(action.type)
         if (write && !this.convex.connectionState().isWebSocketConnected) {
-            throw new ApiError(
-                'relay_disconnected',
-                'Not connected to the Relay'
-            )
+            throw relayDisconnected()
         }
 
         const requestId = crypto.randomUUID()
