@@ -169,7 +169,7 @@ export async function pairLocally(
     }
 
     input.onStep?.({ step: 'pairing' })
-    const sessionToken = await requestPairingToken(input.getToken)
+    const pairingToken = await requestPairingToken(input.getToken)
     throwIfAborted(signal)
     const keys = await input.keyStore.generate()
     const sealed = await sealPairRequest({
