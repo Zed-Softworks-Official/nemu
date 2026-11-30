@@ -22,6 +22,9 @@ The product stage that begins when every beta requirement passes its acceptance 
 **Controller identity**:
 The cryptographic identity that a Controller creates and holds locally to prove which Home it represents.
 
+**Controller ID**:
+The public name of a Controller identity, computed from its identity key, so no other identity can hold it. Restoring a Home keeps the Controller ID.
+
 **Controller instance**:
 One active installation running under a Controller identity. Restoring a Home retires the previous Controller instance and creates a new one.
 
@@ -69,7 +72,7 @@ An Access Client receiving its Access grant from the Controller over the Home ne
 _Avoid_: Pairing code, code pairing
 
 **Claim window**:
-The period after install or an OS-level reset during which an unclaimed Controller accepts a First-Owner claim.
+The period after a new Controller first registers, or after an OS-level reset, during which an unclaimed Controller accepts a First-Owner claim.
 
 **First-Owner claim**:
 A signed-in Account on the Home network taking ownership of an unclaimed Controller during its Claim window.

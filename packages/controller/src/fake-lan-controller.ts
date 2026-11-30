@@ -11,6 +11,7 @@ import {
     b64urlDecode,
     b64urlEncode,
     CpaceResponder,
+    deriveControllerId,
     ed25519PublicKey,
     ed25519Signer,
     issueGrant,
@@ -38,6 +39,7 @@ type PairedClient = {
 }
 
 export type FakeLanControllerOptions = {
+    /** Claim this ID instead of the one its key derives. */
     controllerId?: string
     /** The Recovery Key this Controller's CPace runs are keyed by. */
     recoveryKey?: string
@@ -102,8 +104,8 @@ export class FakeLanController {
     private readonly clients = new Map<string, PairedClient>()
     private readonly starts = new Map<string, PairingStart>()
     private readonly approvals = new Map<string, FakeApproval>()
-    /** Every session token a sealed pair request carried, in order. */
-    readonly sessionTokens: string[] = []
+    /** Every pairing token a sealed pair request carried, in order. */
+    readonly pairingTokens: string[] = []
     pairOutcome: NonNullable<FakeLanControllerOptions['pairOutcome']>
     private readonly challenges = new Set<string>()
     private readonly sessions = new Map<string, string>()
@@ -111,10 +113,11 @@ export class FakeLanController {
     private firstRefusalSignature: string | null = null
 
     constructor(options: FakeLanControllerOptions = {}) {
-        this.controllerId = options.controllerId ?? 'nemu_00000000feedbeef'
         this.recoveryKey = options.recoveryKey ?? 'fake-recovery-key'
         this.pairOutcome = options.pairOutcome ?? 'paired'
         this.signingKey = ed25519PublicKey(this.signingSecret)
+        this.controllerId =
+            options.controllerId ?? deriveControllerId(this.signingKey)
         this.encryptionKey = x25519PublicKey(this.encryptionSecret)
         this.advertised = options.advertisedKeys ?? {
             signingKey: this.signingKey,
@@ -205,14 +208,6 @@ export class FakeLanController {
         }
     }
 
-    /**
-     * Its record in Convex (`controllers.getByControllerId`): the identity
-     * key, standard base64 as Convex stores it.
-     */
-    registration(): { publicKey: string } {
-        return { publicKey: Buffer.from(this.signingKey).toString('base64') }
-    }
-
     /** Decides a pending approval request, or lets it expire. */
     decide(approvalId: string, state: 'approved' | 'denied' | 'expired'): void {
         const approval = this.approvals.get(approvalId)
@@ -287,10 +282,10 @@ export class FakeLanController {
             } catch {
                 return error(400, 'invalid_pair_request')
             }
-            this.sessionTokens.push(opened.sessionToken)
+            this.pairingTokens.push(opened.pairingToken)
             // The fake takes the token itself as the Account; Core verifies
             // it with Clerk.
-            const userId = opened.sessionToken
+            const userId = opened.pairingToken
             const keys = {
                 signingKey: opened.signingKey,
                 encryptionKey: opened.encryptionKey,
@@ -373,7 +368,11 @@ export class FakeLanController {
         if (method === 'GET' && path === '/api/identify') {
             return {
                 status: 200,
-                body: { controllerId: this.controllerId, name: 'Test Home' },
+                body: {
+                    registered: true,
+                    controllerId: this.controllerId,
+                    name: 'Test Home',
+                },
             }
         }
         if (method === 'POST' && path === '/api/pairing/runs') {
@@ -402,7 +401,7 @@ export class FakeLanController {
             if (step[2] === 'exchange') {
                 // As Core, which takes the Account from the token alone.
                 const fields = Object.keys(body).sort().join(',')
-                if (fields !== 'adA,clientLabel,sessionToken,ya') {
+                if (fields !== 'adA,clientLabel,pairingToken,ya') {
                     return error(400, 'bad_request')
                 }
                 run.responder = new CpaceResponder(
@@ -415,7 +414,7 @@ export class FakeLanController {
                     { ya: bytes(body.ya), adA: bytes(body.adA) }
                 )
                 // The fake takes the token itself as the Account.
-                run.userId = String(body.sessionToken)
+                run.userId = String(body.pairingToken)
                 const { yb, adB, tagB } = run.responder.message
                 return {
                     status: 200,

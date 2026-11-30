@@ -152,6 +152,19 @@ fn status_for(state: &str, keys: &Keys) -> AccessClientStatus {
 }
 
 #[test]
+fn controller_id_is_derived_from_the_identity_key() {
+    let v = &vectors()["controllerId"];
+    assert_eq!(
+        crate::crypto::derive_controller_id(&h32(&v["signingPublic"])),
+        s(&v["controllerId"])
+    );
+    assert_eq!(
+        crate::identity::lan_hostname_for(s(&v["controllerId"]), s(&v["lanZone"])),
+        s(&v["lanHostname"])
+    );
+}
+
+#[test]
 fn hpke_matches_rfc9180_a_2_1() {
     let v = &vectors()["hpkeRfc9180"];
     let (sk_r, pk_r) = hpke::derive_key_pair(&h(&v["ikmR"]));
@@ -764,9 +777,27 @@ fn local_pairing_starts_and_requests_seal_open_and_reject() {
         signed
     );
 
+    assert_eq!(
+        crate::crypto::derive_controller_id(&signing_key),
+        start.controller_id
+    );
+
     // The Access Client checks starts; Core only needs its signatures to
-    // fail where the vectors say a signature is at fault.
+    // fail, and its ID derivation to disagree, where the vectors say so.
+    let mut id_mismatches = 0;
     for r in array(&v["rejections"]["starts"]) {
+        if s(&r["expectedError"]) == "controller_id_mismatch" {
+            let signed: SignedPairingStart = serde_json::from_value(r["signed"].clone()).unwrap();
+            let signing = super::wire::b64url_decode_32(&signed.signing_key).unwrap();
+            assert_ne!(
+                crate::crypto::derive_controller_id(&signing),
+                s(&r["controllerId"]),
+                "{}",
+                s(&r["name"])
+            );
+            id_mismatches += 1;
+            continue;
+        }
         if s(&r["expectedError"]) != "bad_signature" {
             continue;
         }
@@ -792,10 +823,11 @@ fn local_pairing_starts_and_requests_seal_open_and_reject() {
             s(&r["name"])
         );
     }
+    assert_eq!(id_mismatches, 1);
 
     for q in array(&v["requests"]) {
         let request = PairRequest {
-            session_token: s(&q["sessionToken"]).to_string(),
+            pairing_token: s(&q["pairingToken"]).to_string(),
             signing_key: keys.access_client.signing_public,
             encryption_key: keys.access_client.encryption_public,
             label: s(&q["label"]).to_string(),

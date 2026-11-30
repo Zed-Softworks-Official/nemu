@@ -70,14 +70,10 @@ export type {
     LocalPairingStep,
     PairLocallyInput,
     PairLocallyResult,
-    RegisteredController,
 } from './local-pairing.ts'
 export {
-    CLOUD_UNREACHABLE_ERROR_CODE,
-    decodeRegisteredKey,
     PAIRING_CANCELLED_ERROR_CODE,
     pairLocally,
-    SIGNED_OUT_ERROR_CODE,
 } from './local-pairing.ts'
 export type { LocalSessionOptions } from './local-session.ts'
 export { LocalSession, NOT_PAIRED_ERROR_CODE } from './local-session.ts'
@@ -88,7 +84,9 @@ export type {
 export {
     INVALID_GRANT_ERROR_CODE,
     INVALID_RECOVERY_KEY_ERROR_CODE,
+    PAIRING_TOKEN_TEMPLATE,
     pairWithRecoveryKey,
+    SIGNED_OUT_ERROR_CODE,
     WRONG_HOME_ERROR_CODE,
 } from './pairing.ts'
 export type {

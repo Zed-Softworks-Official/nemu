@@ -37,7 +37,7 @@ describe('Local pairing without a Pairing code (ADR-0039)', () => {
             [...LOCAL_PAIRING_ERROR_CODES],
             [
                 'controller_unregistered',
-                'controller_key_mismatch',
+                'controller_id_mismatch',
                 'claim_window_closed',
                 'not_a_member',
                 'approval_denied',

@@ -72,7 +72,8 @@ export const healthSummarySchema = z.discriminatedUnion('view', [
 ])
 export type HealthSummary = z.infer<typeof healthSummarySchema>
 
-export const identifyResponseSchema = z.object({
+export const registeredIdentitySchema = z.object({
+    registered: z.literal(true),
     controllerId: z.string(),
     name: z.string(),
     version: z.string().optional(),
@@ -80,6 +81,20 @@ export const identifyResponseSchema = z.object({
     /** Whether the Controller accepts a First-Owner claim now. Never who claimed it. */
     claimable: z.boolean().optional(),
 })
+export type RegisteredIdentity = z.infer<typeof registeredIdentitySchema>
+
+/**
+ * A Controller that has not yet registered with Nemu cloud shows neither its
+ * ID nor a Claim window (ADR-0041): it is still connecting.
+ */
+export const identifyResponseSchema = z.discriminatedUnion('registered', [
+    registeredIdentitySchema,
+    z.object({
+        registered: z.literal(false),
+        name: z.string(),
+        version: z.string().optional(),
+    }),
+])
 export type IdentifyResponse = z.infer<typeof identifyResponseSchema>
 
 export const devicesResponseSchema = z.object({
@@ -218,8 +233,8 @@ export const pairingExchangeRequestSchema = z.object({
     ya: z.string(),
     adA: z.string(),
     clientLabel: z.string(),
-    /** The Clerk session token. The Controller takes the Account from it. */
-    sessionToken: z.string().min(1),
+    /** The `nemu-pairing` token. The Controller takes the Account from it. */
+    pairingToken: z.string().min(1),
 })
 export type PairingExchangeRequest = z.infer<
     typeof pairingExchangeRequestSchema

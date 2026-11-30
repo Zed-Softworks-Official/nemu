@@ -21,6 +21,7 @@ import {
     createSecureAccessClientKeyStore,
     createSecureActiveHomeStore,
     createSecureHomeListStore,
+    forgetOldControllerIds,
 } from '~/lib/secure-credential-store'
 
 const convex = new ConvexReactClient(
@@ -63,10 +64,10 @@ function AccountHomes(props: { accountId: string; children: React.ReactNode }) {
     const getTokenRef = useRef(getToken)
     getTokenRef.current = getToken
 
-    const homeListStore = useMemo(
-        () => createSecureHomeListStore(accountId),
-        [accountId]
-    )
+    const homeListStore = useMemo(() => {
+        void forgetOldControllerIds(accountId).catch(() => {})
+        return createSecureHomeListStore(accountId)
+    }, [accountId])
     const mine = useQuery(
         api.controllers.listMine,
         isAuthenticated ? {} : 'skip'
@@ -93,9 +94,9 @@ function AccountHomes(props: { accountId: string; children: React.ReactNode }) {
             accessClientKeyStore: createSecureAccessClientKeyStore(accountId),
             activeHomeStore: createSecureActiveHomeStore(accountId),
             browseLan: browseMdns,
-            // Local pairing (ADR-0039): the Controller proves itself against
-            // its Convex registration, this phone proves its Account with its
-            // Clerk session token. The Controller decides whether this pairs
+            // Local pairing (ADR-0039): the Controller proves itself with the
+            // key its Controller ID derives from, this phone proves its
+            // Account with a `nemu-pairing` Clerk token. The Controller decides whether this pairs
             // a Member's new phone, accepts an Invitation or makes the first
             // Owner.
             pairOnLan: async (home, baseUrl, staging, progress) => {
@@ -103,12 +104,7 @@ function AccountHomes(props: { accountId: string; children: React.ReactNode }) {
                     ...progress,
                     controllerId: home.controllerId,
                     clientLabel: clientLabel(),
-                    lookupController: (controllerId) =>
-                        convex.query(api.controllers.getByControllerId, {
-                            controllerId,
-                        }),
-                    sessionToken: () =>
-                        getTokenRef.current({ template: 'convex' }),
+                    getToken: (options) => getTokenRef.current(options),
                     keyStore: staging,
                 })
             },

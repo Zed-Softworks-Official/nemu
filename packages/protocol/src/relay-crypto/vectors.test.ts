@@ -18,6 +18,11 @@ import {
     verifyControllerSession,
 } from './controller-auth.ts'
 import {
+    deriveControllerId,
+    isControllerId,
+    lanHostnameFor,
+} from './controller-id.ts'
+import {
     CpaceError,
     CpaceInitiator,
     CpaceResponder,
@@ -155,6 +160,30 @@ function errorCode(fn: () => unknown): string {
 describe('wire vector fixture', () => {
     it('is exactly what the TypeScript builder produces', () => {
         assert.deepEqual(built, fixture)
+    })
+})
+
+describe('Controller ID (ADR-0041)', () => {
+    const v = fixture.controllerId
+
+    it('is the first 16 bytes of the hashed identity key, after nemu_', () => {
+        assert.equal(v.controllerId, 'nemu_25d5ba67a8c15121c405e90e7fdffe80')
+        assert.equal(deriveControllerId(h(v.signingPublic)), v.controllerId)
+    })
+
+    it('names the LAN hostname for the ID under the LAN zone', () => {
+        assert.equal(
+            v.lanHostname,
+            'nemu-25d5ba67a8c15121c405e90e7fdffe80.lan.nemu.sh'
+        )
+        assert.equal(lanHostnameFor(v.controllerId, v.lanZone), v.lanHostname)
+    })
+
+    it('accepts only the derived format', () => {
+        assert.equal(isControllerId(v.controllerId), true)
+        assert.equal(isControllerId('nemu_0123456789abcdef'), false)
+        assert.equal(isControllerId(v.controllerId.toUpperCase()), false)
+        assert.equal(isControllerId(`${v.controllerId}0`), false)
     })
 })
 
@@ -636,10 +665,7 @@ describe('local pairing (ADR-0039)', () => {
         signingKey: h(v.start.signingKey),
         encryptionKey: h(v.start.encryptionKey),
     }
-    const expected = {
-        controllerId: start.controllerId,
-        registeredSigningKey: h(controller.signingPublic),
-    }
+    const expected = { controllerId: start.controllerId }
 
     it('signs the start transcript', async () => {
         assert.equal(hexEncode(pairingStartMessage(start)), v.start.message)
@@ -651,7 +677,7 @@ describe('local pairing (ADR-0039)', () => {
         assert.equal(hexEncode(h(v.start.signature)), v.start.signature)
     })
 
-    it('verifies the start against the key Convex holds', () => {
+    it('verifies a start whose signing key derives the Controller ID', () => {
         assert.deepEqual(verifyPairingStart(v.start.signed, expected), start)
     })
 
@@ -661,10 +687,6 @@ describe('local pairing (ADR-0039)', () => {
                 errorCode(() =>
                     verifyPairingStart(r.signed, {
                         controllerId: r.controllerId,
-                        registeredSigningKey:
-                            r.registeredSigningKey === null
-                                ? null
-                                : h(r.registeredSigningKey),
                     })
                 ),
                 r.expectedError
@@ -674,7 +696,7 @@ describe('local pairing (ADR-0039)', () => {
 
     for (const q of v.requests) {
         const request = {
-            sessionToken: q.sessionToken,
+            pairingToken: q.pairingToken,
             signingKey: h(accessClient.signingPublic),
             encryptionKey: h(accessClient.encryptionPublic),
             label: q.label,

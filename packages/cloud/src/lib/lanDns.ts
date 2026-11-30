@@ -1,3 +1,5 @@
+import { vercelRecordName } from './lanHostname'
+
 /**
  * Vercel DNS helpers for {id}.lan.nemu.sh A/TXT records.
  * Used only from Node actions (ACME + register issuance).
@@ -40,19 +42,36 @@ function namesMatch(recordName: string, expected: string): boolean {
     return normalized === expected || normalized === `${expected}.${z}`
 }
 
+type RecordsPage = {
+    records?: VercelRecord[]
+    pagination?: { next: number | null }
+}
+
 async function listRecords(): Promise<VercelRecord[]> {
     const domain = zone()
-    const team = teamQuery()
-    const qs = team ? `${team}&limit=100` : '?limit=100'
-    const response = await fetch(
-        `https://api.vercel.com/v4/domains/${encodeURIComponent(domain)}/records${qs}`,
-        { headers: authHeaders() }
-    )
-    if (!response.ok) {
-        throw new Error(`Vercel list records failed (${response.status})`)
-    }
-    const body = (await response.json()) as { records?: VercelRecord[] }
-    return body.records ?? []
+    const records: VercelRecord[] = []
+    let until: number | null = null
+    do {
+        const page = until === null ? '' : `&until=${until}`
+        const response = await fetch(
+            `https://api.vercel.com/v5/domains/${encodeURIComponent(domain)}/records?limit=100${page}${teamQuery('&')}`,
+            { headers: authHeaders() }
+        )
+        if (!response.ok) {
+            throw new Error(`Vercel list records failed (${response.status})`)
+        }
+        const body = (await response.json()) as RecordsPage
+        records.push(...(body.records ?? []))
+        const next = body.pagination?.next ?? null
+        // `next` is a creation timestamp that falls page by page.
+        if (next !== null && until !== null && next >= until) {
+            throw new Error(
+                'Vercel list records returned a page cursor that did not move back'
+            )
+        }
+        until = next
+    } while (until !== null)
+    return records
 }
 
 async function createRecord(
@@ -115,4 +134,11 @@ export async function deleteRecordsByName(
             await deleteRecord(record.id)
         }
     }
+}
+
+/** Deletes a LAN hostname's A record and any ACME challenge records. */
+export async function deleteControllerRecords(hostname: string): Promise<void> {
+    const name = vercelRecordName(hostname, zone())
+    await deleteRecordsByName(name, 'A')
+    await deleteRecordsByName(`_acme-challenge.${name}`, 'TXT')
 }

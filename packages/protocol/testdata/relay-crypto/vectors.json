@@ -108,6 +108,12 @@
             "encryptionPublic": "17ba35ca4e37384b8ff279603e8eb99c77f1442054be42948ae553fdd7d6950a"
         }
     },
+    "controllerId": {
+        "signingPublic": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
+        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
+        "lanZone": "nemu.sh",
+        "lanHostname": "nemu-25d5ba67a8c15121c405e90e7fdffe80.lan.nemu.sh"
+    },
     "ed25519": {
         "weakSigningKeys": [
             {
@@ -175,40 +181,40 @@
     "pairing": {
         "accepted": {
             "code": "482019",
-            "controllerId": "nemu_0123456789abcdef",
+            "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
             "sid": "15fecd18cf258c684200032db5875326",
             "initiatorScalar": "573a64b47844ac749454749dd4823622edde3c644ed01e29c359aba165380c0d",
             "responderScalar": "74eda14642ff5828b5c5b89765b5db4441ad85aa617e72e23bf545413694bd06",
-            "ya": "5e373f20f1b13a2ef701d825222d6f15fef5fa5a6656e392a28f743472062642",
+            "ya": "362be4530f13fd9622f4f3e5737c0eb141edfdc912ee6da69283b500af798e36",
             "adA": "0d6163636573732d636c69656e7420b6fefe6b0889cfe356fb9ce7a1b104c7f6df87e38b7329e28307e6611db316322014cb588f53e63eb7a3a6bf0bfecfdab177d5ca5ce201a5b94f34d9c1618d6173",
-            "yb": "285021d04e22dc73fce349edb602eea8217c1057e5e72ddb8d6a0fc1ce0f464b",
+            "yb": "0495849bb559a2df3a2b70b215f590329e7ce5e235961cf6cc4dae038600c76b",
             "adB": "0a636f6e74726f6c6c6572204851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c201cdd467a8a1a5ff57f537295d586ff1373ce7cf16a7aa51c1618bf4cbf70e305",
-            "tagB": "135d139803eabbe99878d5a0bd5b949099cdc0c6b4e89744915d27f74922b97fb4bd0cdadd0d3b9ceb27ba5c1b609270b94121be01f21f7e2cd4da57f318acc0",
-            "tagA": "e5519fe8cf44ef618992611fec4a94e80b06b793c2ad2643dc9a110fea63fc8d65dc773e9db52a2a2b814bfb2d3e61d1351002648c55a8553686e08428053229",
-            "isk": "e9088706ae83bbb7c193f8825d5328f568c3912f2e47b97532c57533d8e8609ec8338d80257ce7e7184da79cec005ce0c339bb24199c69ff440358bb11718d10"
+            "tagB": "6732537cb6492fc6751cda293f7fe6c03a1115b8b8dab787439a0db2c7c12d50e29a47c1ee02b9d4644c961535c15655c3d660b60b1045af4eb1242fa5d07297",
+            "tagA": "92a1a4e47c88b5bfeadeb4bd72a010b869e862bfab3dad2063548cc08bb53b543541566ddb4a488f6bccc49d97cb62a176b93a8b505aac01694cf1e3bf85ba1e",
+            "isk": "70397830b5580e39c007c8e3088ef6b8b342afe46dcae22aa0fa3089d991d62012c4440cfdd22362ffd8c854326c2e0ddf6c9cf27d1c9c5e38381a69a928f797"
         },
         "rejections": {
             "initiator": [
                 {
                     "name": "the Controller used a different Pairing code",
                     "controllerCode": "482018",
-                    "yb": "28da87039471013d324dd18de785b7ee032626c607db6f3cde547eac832cd560",
+                    "yb": "e8f1667d87d93d754575e0c15e538293bb1ac6868fe954f1b757e9c19bac4329",
                     "adB": "0a636f6e74726f6c6c6572204851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c201cdd467a8a1a5ff57f537295d586ff1373ce7cf16a7aa51c1618bf4cbf70e305",
-                    "tagB": "c22cf93f06b9715101656120d362924fb4e43862dfed654b5fc73feda4381a7ae27d40b2fa645a961b3c33f82596d29673628a1dc91f610345c912c3233555c3",
+                    "tagB": "2fb3d9a05dfaff4516eecaf14ac03d8d7c5e51d8bad7397269d03ff91414a7da82a9f518834e64c5b1fc7793512d702eadeee3c288f6287c838d3b45f59ac2be",
                     "expectedError": "confirmation_failed"
                 },
                 {
                     "name": "the Controller keys were substituted in flight",
-                    "yb": "285021d04e22dc73fce349edb602eea8217c1057e5e72ddb8d6a0fc1ce0f464b",
+                    "yb": "0495849bb559a2df3a2b70b215f590329e7ce5e235961cf6cc4dae038600c76b",
                     "adB": "0a636f6e74726f6c6c657220b6fefe6b0889cfe356fb9ce7a1b104c7f6df87e38b7329e28307e6611db316322014cb588f53e63eb7a3a6bf0bfecfdab177d5ca5ce201a5b94f34d9c1618d6173",
-                    "tagB": "135d139803eabbe99878d5a0bd5b949099cdc0c6b4e89744915d27f74922b97fb4bd0cdadd0d3b9ceb27ba5c1b609270b94121be01f21f7e2cd4da57f318acc0",
+                    "tagB": "6732537cb6492fc6751cda293f7fe6c03a1115b8b8dab787439a0db2c7c12d50e29a47c1ee02b9d4644c961535c15655c3d660b60b1045af4eb1242fa5d07297",
                     "expectedError": "confirmation_failed"
                 },
                 {
                     "name": "the Controller sent the identity element",
                     "yb": "0000000000000000000000000000000000000000000000000000000000000000",
                     "adB": "0a636f6e74726f6c6c6572204851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c201cdd467a8a1a5ff57f537295d586ff1373ce7cf16a7aa51c1618bf4cbf70e305",
-                    "tagB": "135d139803eabbe99878d5a0bd5b949099cdc0c6b4e89744915d27f74922b97fb4bd0cdadd0d3b9ceb27ba5c1b609270b94121be01f21f7e2cd4da57f318acc0",
+                    "tagB": "6732537cb6492fc6751cda293f7fe6c03a1115b8b8dab787439a0db2c7c12d50e29a47c1ee02b9d4644c961535c15655c3d660b60b1045af4eb1242fa5d07297",
                     "expectedError": "invalid_point"
                 }
             ],
@@ -227,7 +233,7 @@
                 },
                 {
                     "name": "the Access Client labelled its keys as a Controller",
-                    "ya": "5e373f20f1b13a2ef701d825222d6f15fef5fa5a6656e392a28f743472062642",
+                    "ya": "362be4530f13fd9622f4f3e5737c0eb141edfdc912ee6da69283b500af798e36",
                     "adA": "0a636f6e74726f6c6c657220b6fefe6b0889cfe356fb9ce7a1b104c7f6df87e38b7329e28307e6611db316322014cb588f53e63eb7a3a6bf0bfecfdab177d5ca5ce201a5b94f34d9c1618d6173",
                     "expectedError": "invalid_associated_data"
                 }
@@ -235,9 +241,9 @@
             "confirmation": [
                 {
                     "name": "the Access Client used a different Pairing code",
-                    "ya": "1cecc72c56aa4a4a04a0a4e63d9fd715ea865682029e1ff8fb0d949b2aa4cf28",
+                    "ya": "727687967cd189b2977ae30a92b59f065d4751e560df6b0a8bdd85515d1bc14d",
                     "adA": "0d6163636573732d636c69656e7420b6fefe6b0889cfe356fb9ce7a1b104c7f6df87e38b7329e28307e6611db316322014cb588f53e63eb7a3a6bf0bfecfdab177d5ca5ce201a5b94f34d9c1618d6173",
-                    "tagA": "a5f8d2973830b9c4407c7bebf0db25659ca0878e5ba138b5a76ad26447a0b27d612754cfb49a566ca741025802faf92bef1b3aa6caaf18c2bf43138a17d044aa",
+                    "tagA": "90cb330ef1a6e331e3c0c741d8d687bafce70c446db4b7c0df86c6328f8fcc2e0b923e2c0769e0085aa52a10889b9baffaa436621bf8c327dcc3faef893e3416",
                     "expectedError": "confirmation_failed"
                 }
             ]
@@ -246,48 +252,48 @@
     "localPairing": {
         "start": {
             "runId": "run_0001",
-            "controllerId": "nemu_0123456789abcdef",
+            "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
             "nonce": "9cda2aca6151eede4bf063254536d2bfc7d4a808ed0c01544d23afd52e2babd0",
             "signingKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
             "encryptionKey": "1cdd467a8a1a5ff57f537295d586ff1373ce7cf16a7aa51c1618bf4cbf70e305",
-            "message": "156e656d752d70616972696e672d73746172742d76310872756e5f30303031156e656d755f30313233343536373839616263646566209cda2aca6151eede4bf063254536d2bfc7d4a808ed0c01544d23afd52e2babd0204851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c201cdd467a8a1a5ff57f537295d586ff1373ce7cf16a7aa51c1618bf4cbf70e305",
-            "signature": "3969a794f31acc6d4ba3bfc7911f6b2cdaabfa2641600d55af2794b7758e0ec1e5631b3cb0dc3df36d6781a2697b7a8f286fa4d520d5738648deea121ea3200d",
+            "message": "156e656d752d70616972696e672d73746172742d76310872756e5f30303031256e656d755f3235643562613637613863313531323163343035653930653766646666653830209cda2aca6151eede4bf063254536d2bfc7d4a808ed0c01544d23afd52e2babd0204851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c201cdd467a8a1a5ff57f537295d586ff1373ce7cf16a7aa51c1618bf4cbf70e305",
+            "signature": "c4b683d516f897a673c042789163d13f5812552707a021ec7fd5bffaf47ae1efa860ff9f79212d39e77160111e3dc4694cb182de8746d98ad244d2985b65c200",
             "signed": {
                 "runId": "run_0001",
-                "controllerId": "nemu_0123456789abcdef",
+                "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                 "nonce": "nNoqymFR7t5L8GMlRTbSv8fUqAjtDAFUTSOv1S4rq9A",
                 "signingKey": "SFG7gf2ghjlke3pKwrc2IfLC9aPWDnS-owRFXV_h6Sw",
                 "encryptionKey": "HN1GeooaX_V_U3KV1Yb_E3POfPFqeqUcFhi_TL9w4wU",
-                "signature": "OWmnlPMazG1Lo7_HkR9rLNqr-iZBYA1VryeUt3WODsHlYxs8sNw9821ngaJpe3qPKG-k1SDVc4ZI3uoSHqMgDQ"
+                "signature": "xLaD1Rb4l6ZzwEJ4kWPRP1gSVScHoCHsf9W_-vR64e-oYP-feSEtOedxYBEePcRpTLGC3odG2YrSRNKYW2XCAA"
             }
         },
         "requests": [
             {
                 "name": "pair request",
-                "sessionToken": "clerk-session-token/user_2abc",
+                "pairingToken": "nemu-pairing-token/user_2abc",
                 "label": "Alex’s iPhone",
                 "ikmE": "fffdf0a3c31801f57fa5b2e0f583c173ae33ed8582cb97f3ced362b81039ed3e",
-                "proofMessage": "126e656d752d706169722d70726f6f662d76319801156e656d752d70616972696e672d73746172742d76310872756e5f30303031156e656d755f30313233343536373839616263646566209cda2aca6151eede4bf063254536d2bfc7d4a808ed0c01544d23afd52e2babd0204851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c201cdd467a8a1a5ff57f537295d586ff1373ce7cf16a7aa51c1618bf4cbf70e30520b6fefe6b0889cfe356fb9ce7a1b104c7f6df87e38b7329e28307e6611db316322014cb588f53e63eb7a3a6bf0bfecfdab177d5ca5ce201a5b94f34d9c1618d61730f416c6578e2809973206950686f6e651d636c65726b2d73657373696f6e2d746f6b656e2f757365725f32616263",
-                "proof": "dab839cafda1c22189947f9ff5e18cc9b975f5df14494b617228381e2e48def8a8e265c55c5e1b25b1fd9fc1e75e31e3062e3c2700132fb5e239a7d90b453404",
-                "payload": "1c6e656d752d706169722d726571756573742d7061796c6f61642d7631209cda2aca6151eede4bf063254536d2bfc7d4a808ed0c01544d23afd52e2babd01d636c65726b2d73657373696f6e2d746f6b656e2f757365725f3261626320b6fefe6b0889cfe356fb9ce7a1b104c7f6df87e38b7329e28307e6611db316322014cb588f53e63eb7a3a6bf0bfecfdab177d5ca5ce201a5b94f34d9c1618d61730f416c6578e2809973206950686f6e6540dab839cafda1c22189947f9ff5e18cc9b975f5df14494b617228381e2e48def8a8e265c55c5e1b25b1fd9fc1e75e31e3062e3c2700132fb5e239a7d90b453404",
+                "proofMessage": "126e656d752d706169722d70726f6f662d7631a801156e656d752d70616972696e672d73746172742d76310872756e5f30303031256e656d755f3235643562613637613863313531323163343035653930653766646666653830209cda2aca6151eede4bf063254536d2bfc7d4a808ed0c01544d23afd52e2babd0204851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c201cdd467a8a1a5ff57f537295d586ff1373ce7cf16a7aa51c1618bf4cbf70e30520b6fefe6b0889cfe356fb9ce7a1b104c7f6df87e38b7329e28307e6611db316322014cb588f53e63eb7a3a6bf0bfecfdab177d5ca5ce201a5b94f34d9c1618d61730f416c6578e2809973206950686f6e651c6e656d752d70616972696e672d746f6b656e2f757365725f32616263",
+                "proof": "a8df1f352de16e57c704aa4c90726f4f2a0459b4f30a731169cabb0940454398d418e6c50dab8a19d72f282f2c66eb9d60ab007272f98d6f1f51e39dfc0e3707",
+                "payload": "1c6e656d752d706169722d726571756573742d7061796c6f61642d7631209cda2aca6151eede4bf063254536d2bfc7d4a808ed0c01544d23afd52e2babd01c6e656d752d70616972696e672d746f6b656e2f757365725f3261626320b6fefe6b0889cfe356fb9ce7a1b104c7f6df87e38b7329e28307e6611db316322014cb588f53e63eb7a3a6bf0bfecfdab177d5ca5ce201a5b94f34d9c1618d61730f416c6578e2809973206950686f6e6540a8df1f352de16e57c704aa4c90726f4f2a0459b4f30a731169cabb0940454398d418e6c50dab8a19d72f282f2c66eb9d60ab007272f98d6f1f51e39dfc0e3707",
                 "sealed": {
                     "runId": "run_0001",
                     "enc": "yJTJyoaDpxU3aQqTeBxvxwW5XgI8_GHOEctUhKTv-Sg",
-                    "ciphertext": "antSImf5hIbAOuSZLKnfSK8POKqlAl7DLap1phuhREuggRM5nm6NO6nsiy5W5xmMXAyljn7b-K6qw7JGzDLTNLQkp3isFZMN3praj0um4ermCoEWUPwY2rO259NeoWjc1075p_kBo2NOU_Q52r9K2VxTpiQ7vGGjOqJa_DNfb9MBuFYx3ned4iqmMQVI7LnbjeremE94b_PpiRBiKDoYXbQveEeE_lVLm81voMwHtoB17BD7rKs6JclswkmT-UVkdk7CfTohKca7bRAWRbLQ6wAXLdPO8YtPxo4eJGwolv6pCWu-GKjm47XgRbc7Lef4OUVqC6dJsBN8UABr8ntE"
+                    "ciphertext": "antSImf5hIbAOuSZLKnfSK8POKqlAl7DLap1phuhREuggRM5nm6NO6nsiy5W5xmMXAyljn7b-K6qw7JGzDLSOb0soD7xB58MxJ3SzBK95eTtS9sQRus1t-C15pDI6WhJtM-_i0ysxBgIQ0H665YSvTSr_O9aOIAkRgz_2CFrsEDWZOPpV2OY-55TABAjKhvEG1Q9PFOOFB7xKfyOOkZWcL0y4iWdFAYCovVoocciXoXS4PfnYz7cqPdfzc4dOqbZWg_uYwB7IX4oXE59TvT8WwS35SQa83nREz7zpdmEFVOHRz5HhuhMUG_aYLJJHqrAj8mGQIKnepp36QH6O5s"
                 }
             },
             {
                 "name": "pair request, ASCII label",
-                "sessionToken": "clerk-session-token/user_2abc",
+                "pairingToken": "nemu-pairing-token/user_2abc",
                 "label": "Kitchen iPad",
                 "ikmE": "e3ec9b5e8b6b9d14050f60f6c4c8b7320e17e2db79b49589cb1ba601a0e26df4",
-                "proofMessage": "126e656d752d706169722d70726f6f662d76319801156e656d752d70616972696e672d73746172742d76310872756e5f30303031156e656d755f30313233343536373839616263646566209cda2aca6151eede4bf063254536d2bfc7d4a808ed0c01544d23afd52e2babd0204851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c201cdd467a8a1a5ff57f537295d586ff1373ce7cf16a7aa51c1618bf4cbf70e30520b6fefe6b0889cfe356fb9ce7a1b104c7f6df87e38b7329e28307e6611db316322014cb588f53e63eb7a3a6bf0bfecfdab177d5ca5ce201a5b94f34d9c1618d61730c4b69746368656e20695061641d636c65726b2d73657373696f6e2d746f6b656e2f757365725f32616263",
-                "proof": "83fa50b7ebc9cf1ba12b88ee832c09eba314e169a62be3000a61f6367f27b527bbd0982a069794f311fdc3dd16218ce232a03c84c4f4e081a7577a4df9b61307",
-                "payload": "1c6e656d752d706169722d726571756573742d7061796c6f61642d7631209cda2aca6151eede4bf063254536d2bfc7d4a808ed0c01544d23afd52e2babd01d636c65726b2d73657373696f6e2d746f6b656e2f757365725f3261626320b6fefe6b0889cfe356fb9ce7a1b104c7f6df87e38b7329e28307e6611db316322014cb588f53e63eb7a3a6bf0bfecfdab177d5ca5ce201a5b94f34d9c1618d61730c4b69746368656e20695061644083fa50b7ebc9cf1ba12b88ee832c09eba314e169a62be3000a61f6367f27b527bbd0982a069794f311fdc3dd16218ce232a03c84c4f4e081a7577a4df9b61307",
+                "proofMessage": "126e656d752d706169722d70726f6f662d7631a801156e656d752d70616972696e672d73746172742d76310872756e5f30303031256e656d755f3235643562613637613863313531323163343035653930653766646666653830209cda2aca6151eede4bf063254536d2bfc7d4a808ed0c01544d23afd52e2babd0204851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c201cdd467a8a1a5ff57f537295d586ff1373ce7cf16a7aa51c1618bf4cbf70e30520b6fefe6b0889cfe356fb9ce7a1b104c7f6df87e38b7329e28307e6611db316322014cb588f53e63eb7a3a6bf0bfecfdab177d5ca5ce201a5b94f34d9c1618d61730c4b69746368656e20695061641c6e656d752d70616972696e672d746f6b656e2f757365725f32616263",
+                "proof": "6984c90a54c0dafb0d7f7c658ec69aa49950a3946445bbc78c97005580b24d0b68cb82fb8ad35ff91b2d14045b4441f53a34aba763869649a2f27331b3ca820a",
+                "payload": "1c6e656d752d706169722d726571756573742d7061796c6f61642d7631209cda2aca6151eede4bf063254536d2bfc7d4a808ed0c01544d23afd52e2babd01c6e656d752d70616972696e672d746f6b656e2f757365725f3261626320b6fefe6b0889cfe356fb9ce7a1b104c7f6df87e38b7329e28307e6611db316322014cb588f53e63eb7a3a6bf0bfecfdab177d5ca5ce201a5b94f34d9c1618d61730c4b69746368656e2069506164406984c90a54c0dafb0d7f7c658ec69aa49950a3946445bbc78c97005580b24d0b68cb82fb8ad35ff91b2d14045b4441f53a34aba763869649a2f27331b3ca820a",
                 "sealed": {
                     "runId": "run_0001",
                     "enc": "H9kmv0GWn1sLso9Oh9G7qp3bIlVIvBcgH38gyFJFER8",
-                    "ciphertext": "Oa2HVspaa47tUzVIkxVTlR6t0G0jS-Kxnvghyg4xHWQ4bQeKU3EyM30stLlLUlyHv_ArHRB4YW4AEdXCHmVT2Qea_E835GsXn5gPOKsQ3nSBRnjpd6jivQmlMrbtnmvcNvCmacqVfQ2Pq_H23WKMllRVoSFsktIQvg5hHa2ONszeX1vS-8SrAtFSd3Jcpe0ii9C7m8L9OugkB4tpa4fAXHWbMAqYA0rNcawPBipYOmtPvrfOp9OtPHbdsA3yT-LLSTO6LBV8IPaSVn4HYVtC71K7ibjZEKPLGKZ4Y-IRlB_nkpUKsHfYS_OATgGj7-_F0GzNKjyrWHsdfRPi"
+                    "ciphertext": "Oa2HVspaa47tUzVIkxVTlR6t0G0jS-Kxnvghyg4xHWQ4bQeKU3EyM30stLlLUlyHv_ArHRB4YW4AEdXCHmVS1A6S-wlq9mcWhZ8He_IL2nqKByLvYb_P0FqmM_V71mtJVXHgRX84GnbJu0Q17EvU8jyt--oNFjOXwqDEOb-66V8Jg-4KctCuG2WnRmc3Y089HW5YP94LQQU8p2eFefiHfmiMOweTTQP0QKkrLy1rYIhkrYPYeYRAXDNrHX8B-JfGqqOeoIgdg0BfPMBIEQkhT4dz5FDl-WRNSsYBu-QaD_il8Dwp5VOTtcC0VwU4p_xfvjEJlywMO1tJt7c"
                 }
             }
         ],
@@ -297,126 +303,104 @@
                     "name": "signed by another key",
                     "signed": {
                         "runId": "run_0001",
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "nonce": "nNoqymFR7t5L8GMlRTbSv8fUqAjtDAFUTSOv1S4rq9A",
                         "signingKey": "SFG7gf2ghjlke3pKwrc2IfLC9aPWDnS-owRFXV_h6Sw",
                         "encryptionKey": "HN1GeooaX_V_U3KV1Yb_E3POfPFqeqUcFhi_TL9w4wU",
-                        "signature": "Mg7OL3R8_T-VCIiGeJ9UXqyS-hzIG69nLr3XE8c53IaBooR9PSzqh9v0jxKPZBXHzf4blSHVZJ2uKIRe6DWeCg"
+                        "signature": "60XvNSwfafOWIXHnbI2-rAbi0qDWiILv7K186HpV89Z82He5TtNx7VGzccGpdUxLTsNNQkSoZR0mFCt_OAfWAQ"
                     },
-                    "controllerId": "nemu_0123456789abcdef",
-                    "registeredSigningKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                     "expectedError": "bad_signature"
                 },
                 {
-                    "name": "for a Controller Convex does not know",
+                    "name": "signed by a key the Controller ID is not derived from",
                     "signed": {
                         "runId": "run_0001",
-                        "controllerId": "nemu_0123456789abcdef",
-                        "nonce": "nNoqymFR7t5L8GMlRTbSv8fUqAjtDAFUTSOv1S4rq9A",
-                        "signingKey": "SFG7gf2ghjlke3pKwrc2IfLC9aPWDnS-owRFXV_h6Sw",
-                        "encryptionKey": "HN1GeooaX_V_U3KV1Yb_E3POfPFqeqUcFhi_TL9w4wU",
-                        "signature": "OWmnlPMazG1Lo7_HkR9rLNqr-iZBYA1VryeUt3WODsHlYxs8sNw9821ngaJpe3qPKG-k1SDVc4ZI3uoSHqMgDQ"
-                    },
-                    "controllerId": "nemu_0123456789abcdef",
-                    "registeredSigningKey": null,
-                    "expectedError": "controller_unregistered"
-                },
-                {
-                    "name": "with an identity key Convex does not hold",
-                    "signed": {
-                        "runId": "run_0001",
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "nonce": "nNoqymFR7t5L8GMlRTbSv8fUqAjtDAFUTSOv1S4rq9A",
                         "signingKey": "l5YuuQBpXARy8Wx6vUK3x_3kU4SPZ5Ax5_TSZN0X_HE",
                         "encryptionKey": "F7o1yk43OEuP8nlgPo65nHfxRCBUvkKUiuVT_dfWlQo",
-                        "signature": "wz-TqKMqQE2pt5IYvM5zukaJu8kONAUgxurDkmNlOrWBXIGlO6nhfBmU2K8hdT8JUbjLTloMUtTF2ulrjvi4Cw"
+                        "signature": "zRlyUS0SX-K5lyfExiw40MRhEWOmJUwQGorGBf6an5sWB1C0g-e4tPJl4xJJdvl7sJWDBEsPgEgykawanGxADw"
                     },
-                    "controllerId": "nemu_0123456789abcdef",
-                    "registeredSigningKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
-                    "expectedError": "controller_key_mismatch"
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
+                    "expectedError": "controller_id_mismatch"
                 },
                 {
                     "name": "from another Controller",
                     "signed": {
                         "runId": "run_0001",
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "nonce": "nNoqymFR7t5L8GMlRTbSv8fUqAjtDAFUTSOv1S4rq9A",
                         "signingKey": "SFG7gf2ghjlke3pKwrc2IfLC9aPWDnS-owRFXV_h6Sw",
                         "encryptionKey": "HN1GeooaX_V_U3KV1Yb_E3POfPFqeqUcFhi_TL9w4wU",
-                        "signature": "OWmnlPMazG1Lo7_HkR9rLNqr-iZBYA1VryeUt3WODsHlYxs8sNw9821ngaJpe3qPKG-k1SDVc4ZI3uoSHqMgDQ"
+                        "signature": "xLaD1Rb4l6ZzwEJ4kWPRP1gSVScHoCHsf9W_-vR64e-oYP-feSEtOedxYBEePcRpTLGC3odG2YrSRNKYW2XCAA"
                     },
-                    "controllerId": "nemu_fedcba9876543210",
-                    "registeredSigningKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
+                    "controllerId": "nemu_c236de4fe39018e20d37ae4c55b2e8e2",
                     "expectedError": "wrong_home"
                 },
                 {
                     "name": "with the nonce changed after signing",
                     "signed": {
                         "runId": "run_0001",
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "nonce": "Dx4sVvrghb33x6DAxBRROznrava6dY1HdK66AStpKH8",
                         "signingKey": "SFG7gf2ghjlke3pKwrc2IfLC9aPWDnS-owRFXV_h6Sw",
                         "encryptionKey": "HN1GeooaX_V_U3KV1Yb_E3POfPFqeqUcFhi_TL9w4wU",
-                        "signature": "OWmnlPMazG1Lo7_HkR9rLNqr-iZBYA1VryeUt3WODsHlYxs8sNw9821ngaJpe3qPKG-k1SDVc4ZI3uoSHqMgDQ"
+                        "signature": "xLaD1Rb4l6ZzwEJ4kWPRP1gSVScHoCHsf9W_-vR64e-oYP-feSEtOedxYBEePcRpTLGC3odG2YrSRNKYW2XCAA"
                     },
-                    "controllerId": "nemu_0123456789abcdef",
-                    "registeredSigningKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                     "expectedError": "bad_signature"
                 },
                 {
                     "name": "with the encryption key substituted",
                     "signed": {
                         "runId": "run_0001",
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "nonce": "nNoqymFR7t5L8GMlRTbSv8fUqAjtDAFUTSOv1S4rq9A",
                         "signingKey": "SFG7gf2ghjlke3pKwrc2IfLC9aPWDnS-owRFXV_h6Sw",
                         "encryptionKey": "F7o1yk43OEuP8nlgPo65nHfxRCBUvkKUiuVT_dfWlQo",
-                        "signature": "OWmnlPMazG1Lo7_HkR9rLNqr-iZBYA1VryeUt3WODsHlYxs8sNw9821ngaJpe3qPKG-k1SDVc4ZI3uoSHqMgDQ"
+                        "signature": "xLaD1Rb4l6ZzwEJ4kWPRP1gSVScHoCHsf9W_-vR64e-oYP-feSEtOedxYBEePcRpTLGC3odG2YrSRNKYW2XCAA"
                     },
-                    "controllerId": "nemu_0123456789abcdef",
-                    "registeredSigningKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                     "expectedError": "bad_signature"
                 },
                 {
                     "name": "with the run ID changed after signing",
                     "signed": {
                         "runId": "run_0002",
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "nonce": "nNoqymFR7t5L8GMlRTbSv8fUqAjtDAFUTSOv1S4rq9A",
                         "signingKey": "SFG7gf2ghjlke3pKwrc2IfLC9aPWDnS-owRFXV_h6Sw",
                         "encryptionKey": "HN1GeooaX_V_U3KV1Yb_E3POfPFqeqUcFhi_TL9w4wU",
-                        "signature": "OWmnlPMazG1Lo7_HkR9rLNqr-iZBYA1VryeUt3WODsHlYxs8sNw9821ngaJpe3qPKG-k1SDVc4ZI3uoSHqMgDQ"
+                        "signature": "xLaD1Rb4l6ZzwEJ4kWPRP1gSVScHoCHsf9W_-vR64e-oYP-feSEtOedxYBEePcRpTLGC3odG2YrSRNKYW2XCAA"
                     },
-                    "controllerId": "nemu_0123456789abcdef",
-                    "registeredSigningKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                     "expectedError": "bad_signature"
                 },
                 {
                     "name": "with a zero encryption key",
                     "signed": {
                         "runId": "run_0001",
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "nonce": "nNoqymFR7t5L8GMlRTbSv8fUqAjtDAFUTSOv1S4rq9A",
                         "signingKey": "SFG7gf2ghjlke3pKwrc2IfLC9aPWDnS-owRFXV_h6Sw",
                         "encryptionKey": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
-                        "signature": "IU7Ym3VN1ozuyCNi-qeFMGy2va-nFdDzgLwgU9Gm7dmN3xcf_vNmLIEBwljnTkGI6RKCInhBQD9dMzdEiaEkDg"
+                        "signature": "gS88IAmlp3GMY8dCrDaPcCHKWJk3vKb-dU7DP9VNPnIRcFRKKh5aVal84UOM1DxDIysKnMUyoQKzsRvmpSPaDw"
                     },
-                    "controllerId": "nemu_0123456789abcdef",
-                    "registeredSigningKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                     "expectedError": "malformed"
                 },
                 {
                     "name": "with a short nonce",
                     "signed": {
                         "runId": "run_0001",
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "nonce": "nNoqymFR7t5L8GMlRTbSvw",
                         "signingKey": "SFG7gf2ghjlke3pKwrc2IfLC9aPWDnS-owRFXV_h6Sw",
                         "encryptionKey": "HN1GeooaX_V_U3KV1Yb_E3POfPFqeqUcFhi_TL9w4wU",
-                        "signature": "OWmnlPMazG1Lo7_HkR9rLNqr-iZBYA1VryeUt3WODsHlYxs8sNw9821ngaJpe3qPKG-k1SDVc4ZI3uoSHqMgDQ"
+                        "signature": "xLaD1Rb4l6ZzwEJ4kWPRP1gSVScHoCHsf9W_-vR64e-oYP-feSEtOedxYBEePcRpTLGC3odG2YrSRNKYW2XCAA"
                     },
-                    "controllerId": "nemu_0123456789abcdef",
-                    "registeredSigningKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                     "expectedError": "malformed"
                 }
             ],
@@ -426,7 +410,7 @@
                     "sealed": {
                         "runId": "run_0001",
                         "enc": "YBzP4_vQNP-4JZno6NbewW-9qdIZgH4keJRXTeA2_0U",
-                        "ciphertext": "BaBY5_FM5kW8vgENqZokZUgtqjVjKUHgxNPjlHj3iWSvXfNZyxPKYLIHe6xEjyzJnyfDh2xvYfNS3p3R-OTd6ylXVXnREsZQLqimLuUqj9Bxd5JPMqrdFQpHOyGgA1pYjdW5pFiScRbDB6Rs3LbcmpfRc9Slz7vCmY0NHUDAo3S4Sre-2QJIlorl053u8B88bip-J2oBjhoWtElPRAtHol-6sjk153vuEyna_4N3StzHJN_OA9fJqDWq820fIByXI_CFRDrwrREAn9befZTzcfGm9R334zpfSGuvOZMeLhIdQ-B_L1UwMc3MLXoJ0HnwI4IkK1s"
+                        "ciphertext": "BaBY5_FM5kW8vgENqZokZUgtqjVjKUHgxNPjlHj3iWSvXfNZyxPKYLIHe6xEjyzJnyfDh2xvYfNS3p3R-OTc5iBfUj-MAMpRNK-ubbwxi956NshJJL3weFlEOmI2S1rN7lT_iO0_Fm2FFxGv7Z-E_v8pKR_ES1pF5SOoOVL0fOdvlgJmUBZNjz4Q4oiFNr0j-JSdg3b39fcOFKWjVn0Smli7uRwG_SFfCQwsUqBVhjZoQxLYvFXZiREvJMsisACkLfTuXw7PyrcuxB1dQmTUO6LKP28hxEuA_6cdP35srDWUR0bE4EsaqikTaxvKUMBqxbSboA"
                     },
                     "expectedError": "decrypt_failed"
                 },
@@ -435,7 +419,7 @@
                     "sealed": {
                         "runId": "run_0002",
                         "enc": "YBzP4_vQNP-4JZno6NbewW-9qdIZgH4keJRXTeA2_0U",
-                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFhm-ImiQbvVlNg6gTl15rcFYtZS7mN7uznJOaSsi_I6YVTApJUC2U7-u_y74Qi2gqoIzZ0cGb0dTYXh-_yPZHqcVAwYsoBaXK_ozyK3W4B1lv8Iofsz2SSIsjUO0tNT926Ldb2N2EdDLTTavHEbVnT0L1zL9xcEhi0w_JRVJuTQbJoSfXv8R0JCx41Ea03R8uIXhxRg9voMmIzb9KXKP0yyRW6r_P-HjH9Yti1bKDzhcuoON4N05Dc"
+                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFhn9YCqRv2IhtQ7mz59pe4eZthZrzl9rS7kVPevirGsKVRVxxRE9ftT3If98b11s4NQqfXkQ3Z8yWRmh1IqQGioi5_PbjWC1bvt1pZCapUeUF0XN0XQfTh-ydgWcj-_5RjeTbqM02JwN25rplTt-1fW47ZkkNoSOa8g3bDQ8ULt_IYhc3-XXHZ9oCtqMIZSzRIwzUcMPIjav_0EQ2l4OaHAx0ki-Fk8zWPrMbMFRCzWvnUuyHOSsQ"
                     },
                     "expectedError": "wrong_run"
                 },
@@ -444,7 +428,7 @@
                     "sealed": {
                         "runId": "run_0001",
                         "enc": "YBzP4_vQNP-4JZno6NbewW-9qdIZgH4keJRXTeA2_0U",
-                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEchiOzMRz7YxF-fUk2pfq_QpTJ7YaxWMcKj0aW91yz9_dm-ImiQbvVlNg6gTl15rcFYtZS7mN7uznJOaSsi_I6YVTApJUC2U7-u_y74Qi2gqoIzZ0cGb0dTYXh-_yPZHqcVAwYsoBaXK_ozyK3W4B1lv8Iofsz2SSIsjUO0tNT926Ldb2N2EdD51W8_YobNSKjUpPVoLrSwVz04jqe1l4tkOf5AwRLpTEuDOJ2T-g73MwuFtYqS0tZAeOm3-Jp3p2yvI2PdBIfhhK_roDqjSEO2-SXsT5Rbw8"
+                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEchiOzMRz7YxF-fUk2pfq_QpTJ7YaxWMcKj0aW91yz9_dn9YCqRv2IhtQ7mz59pe4eZthZrzl9rS7kVPevirGsKVRVxxRE9ftT3If98b11s4NQqfXkQ3Z8yWRmh1IqQGioi5_PbjWC1bvt1pZCapUeUF0XN0XQfTh-ydgWcj-_5RjeTbqM02KdC2wAGvN3O8I9A3Q-kIhkKjor6bii1i000rTnwGMQFMgxrS3-YDEBFW3k3QiQQf7-ClqGeGA3oO4yvVTFbdA01lZjx1cowSNxa993WQE31g"
                     },
                     "expectedError": "decrypt_failed"
                 },
@@ -453,7 +437,7 @@
                     "sealed": {
                         "runId": "run_0001",
                         "enc": "YBzP4_vQNP-4JZno6NbewW-9qdIZgH4keJRXTeA2_0U",
-                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEchiOzMRz7YxF-fUk2pfq_QpTJ7YaxWMcKj0aW91yz9_dm-ImiQbvVlNg6gTl15rcFYtZS7mN7uznJOaSsi_I6YVTApJUC2U7-u_y74Qi2gqoIzZ0cGb0dTYXh-_yPZHqcVAwYsoBaXK_ozyK3W4B1lv8Iofsz2SSIsjUO0tNT926Ldb2N2EdDLTTavHEbVnT0L1zL9xcEhi0w_JRVJuTQbJoSfXv8R0JCx41Ea03R8uIXhxRg9voMmIzb9KXKP0yyRW6r_P-HjAtAk2hT3XEDU4KFR7qgCic"
+                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEchiOzMRz7YxF-fUk2pfq_QpTJ7YaxWMcKj0aW91yz9_dn9YCqRv2IhtQ7mz59pe4eZthZrzl9rS7kVPevirGsKVRVxxRE9ftT3If98b11s4NQqfXkQ3Z8yWRmh1IqQGioi5_PbjWC1bvt1pZCapUeUF0XN0XQfTh-ydgWcj-_5RjeTbqM02JwN25rplTt-1fW47ZkkNoSOa8g3bDQ8ULt_IYhc3-XXHZ9oCtqMIZSzRIwzUcMPIjav_0EQ2l4OaHAx0ki-Fk8WUvIbKu6eU62Vuw-_5-4oA"
                     },
                     "expectedError": "wrong_run"
                 },
@@ -462,7 +446,7 @@
                     "sealed": {
                         "runId": "run_0001",
                         "enc": "YBzP4_vQNP-4JZno6NbewW-9qdIZgH4keJRXTeA2_0U",
-                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFhm-ImiQbvVlNg6gTl15rcFYtZS7mN7uznJOaSsi_I6YVTApJUC2U7-u_y74Qi2gqoIzZ0cGb0dTYXh-_yPZHqcVAwYsoBaXK_ozyK3W4B1lv8Iofsz2SSIsjUO0tNT926Ldb2N2EdDLTTavHEbVnT0L1zL9xcEhi0w_JRVJuTQbJoSfXv8R0JCx41Ea03R8uIXhxRg9voMmIzb9KXKP0yyRW6r_P-HjH9Yti1bKDzhcuoON4N05Ac"
+                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFhn9YCqRv2IhtQ7mz59pe4eZthZrzl9rS7kVPevirGsKVRVxxRE9ftT3If98b11s4NQqfXkQ3Z8yWRmh1IqQGioi5_PbjWC1bvt1pZCapUeUF0XN0XQfTh-ydgWcj-_5RjeTbqM02JwN25rplTt-1fW47ZkkNoSOa8g3bDQ8ULt_IYhc3-XXHZ9oCtqMIZSzRIwzUcMPIjav_0EQ2l4OaHAx0ki-Fk8zWPrMbMFRCzWvnUuyHOSAQ"
                     },
                     "expectedError": "decrypt_failed"
                 },
@@ -471,7 +455,7 @@
                     "sealed": {
                         "runId": "run_0001",
                         "enc": "YBzP4_vQNP-4JZno6NbewW",
-                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFhm-ImiQbvVlNg6gTl15rcFYtZS7mN7uznJOaSsi_I6YVTApJUC2U7-u_y74Qi2gqoIzZ0cGb0dTYXh-_yPZHqcVAwYsoBaXK_ozyK3W4B1lv8Iofsz2SSIsjUO0tNT926Ldb2N2EdDLTTavHEbVnT0L1zL9xcEhi0w_JRVJuTQbJoSfXv8R0JCx41Ea03R8uIXhxRg9voMmIzb9KXKP0yyRW6r_P-HjH9Yti1bKDzhcuoON4N05Dc"
+                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFhn9YCqRv2IhtQ7mz59pe4eZthZrzl9rS7kVPevirGsKVRVxxRE9ftT3If98b11s4NQqfXkQ3Z8yWRmh1IqQGioi5_PbjWC1bvt1pZCapUeUF0XN0XQfTh-ydgWcj-_5RjeTbqM02JwN25rplTt-1fW47ZkkNoSOa8g3bDQ8ULt_IYhc3-XXHZ9oCtqMIZSzRIwzUcMPIjav_0EQ2l4OaHAx0ki-Fk8zWPrMbMFRCzWvnUuyHOSsQ"
                     },
                     "expectedError": "malformed"
                 },
@@ -480,7 +464,7 @@
                     "sealed": {
                         "runId": "run_0001",
                         "enc": "YBzP4_vQNP-4JZno6NbewW-9qdIZgH4keJRXTeA2_0U",
-                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFhm-ImiQbvVlNg6gTl15rcFYtZS7mN7uznJOaSsi_I6YVTApJUC2U7-u_y74Qi2gqoIzZ0cGb0dTYXh-_yPZHqcVAwYsoBaXK_ozyK3W4B1lv8Iofsz2SSIsjUO0tNT926Ldb2N2EdDtQCjPT3qbrjBzC5FW5wLnVy-zppW5UWPxgY05prvRvvl8oUFdkm5uoMDv61oudca8BUkjNc_LcwTatcXFm3wgpmVgReAeCaDI-s_YVBBRck"
+                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFhn9YCqRv2IhtQ7mz59pe4eZthZrzl9rS7kVPevirGsKVRVxxRE9ftT3If98b11s4NQqfXkQ3Z8yWRmh1IqQGioi5_PbjWC1bvt1pZCapUeUF0XN0XQfTh-ydgWcj-_5RjeTbqM02Ly0NbO63wAzboMzh15EipNfiJAdGzJz8dFh0kgd8ZBjzzktYIIxfuNfuBqwCJqtZoIK1Ue7TkhI_ChbeREJto14BmnCzn86CHanZ3-e9010A"
                     },
                     "expectedError": "bad_signature"
                 },
@@ -489,7 +473,7 @@
                     "sealed": {
                         "runId": "run_0001",
                         "enc": "YBzP4_vQNP-4JZno6NbewW-9qdIZgH4keJRXTeA2_0U",
-                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFhm-ImiQbvVlNg6gTl15rcFYtZS7mN7uznJOaSsi_I6YVTApJUC2U7-u_y74Qi2gqoIzZ0cGb0dTYXh-_yPZHqcVAwYsoBaXK_ozyK3W4B1lv8Iofsz2SSIsjUO0tNT926Ldb2N2EdDoLoXg5y0qHvcfrBs39-N53IDXJ2tQlO-qVLmjaLWiTbeB_XWiBjzogVSnkcPTKQghuxBJVu1l9MSuSFZW2IwgCJEctNFEeiHMmbnq5CtOfc"
+                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFhn9YCqRv2IhtQ7mz59pe4eZthZrzl9rS7kVPevirGsKVRVxxRE9ftT3If98b11s4NQqfXkQ3Z8yWRmh1IqQGioi5_PbjWC1bvt1pZCapUeUF0XN0XQfTh-ydgWcj-_5RjeTbqM02KhmNVcXDTsIrM0ZIPkSZbIda5Z_9DuhhSgaBQoOjTjhcvTYuHm3xzgsYWSu3ZhPSDxR_-mbZ8UAICA_rWHEFI1rs99PhKJuk70foyU4Fmx_g"
                     },
                     "expectedError": "bad_signature"
                 },
@@ -498,7 +482,7 @@
                     "sealed": {
                         "runId": "run_0001",
                         "enc": "YBzP4_vQNP-4JZno6NbewW-9qdIZgH4keJRXTeA2_0U",
-                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFhm-ImiQbvVlNg6gTl15rcFYtZS7mN7uznJOaSsi_I6YVTApJUC2U7-u_y74Qi2gqoIzZ0cGb0dTYXh-_yPZHqcVAwYsoBaXK_ozyK3W4B1lv8Iofsz2SSIsjUO0tNT926Ldb2N2EdD51W8_YobNSKjUpPVoLrSwVz04jqe1l4tkOf5AwRLpTEuDOJ2T-g73MwuFtYqS0tZAeOm3-Jp3p2yvI2PdBIfhnhC3FUSJWlB6fmUdXFJM0s"
+                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFhn9YCqRv2IhtQ7mz59pe4eZthZrzl9rS7kVPevirGsKVRVxxRE9ftT3If98b11s4NQqfXkQ3Z8yWRmh1IqQGioi5_PbjWC1bvt1pZCapUeUF0XN0XQfTh-ydgWcj-_5RjeTbqM02KdC2wAGvN3O8I9A3Q-kIhkKjor6bii1i000rTnwGMQFMgxrS3-YDEBFW3k3QiQQf7-ClqGeGA3oO4yvVTFbdA0QdqQnH-_CFd_gNw7jPn6EQ"
                     },
                     "expectedError": "bad_signature"
                 },
@@ -507,7 +491,7 @@
                     "sealed": {
                         "runId": "run_0001",
                         "enc": "YBzP4_vQNP-4JZno6NbewW-9qdIZgH4keJRXTeA2_0U",
-                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFhm-ImiQbvVlNg6gTl15rcFYtZS7mN7uznJOaSsi_I61qo-z52LFq2oQGBcQLmyRVzXSn6XapT_zoIHmuE8ckicVAwYsoBaXK_ozyK3W4B1lv8Iofsz2SSIsjUO0tNT926Ldb2N2EdDLTTavHEbVnT0L1zL9xcEhi0w_JRVJuTQbJoSfXv8R0JCx41Ea03R8uIXhxRg9voMmIzb9KXKP0yyRW6r_P-HjHQ3AbgUMkIi1um2TU7-Zw4"
+                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFhn9YCqRv2IhtQ7mz59pe4eZthZrzl9rS7kVPevirEb16o-z52LFq2oQGBcQLmyRVzXSn6XapT_zoIHmuE8cmioi5_PbjWC1bvt1pZCapUeUF0XN0XQfTh-ydgWcj-_5RjeTbqM02JwN25rplTt-1fW47ZkkNoSOa8g3bDQ8ULt_IYhc3-XXHZ9oCtqMIZSzRIwzUcMPIjav_0EQ2l4OaHAx0ki-Fk8zHls5w1teWozc2t9hPysOA"
                     },
                     "expectedError": "weak_key"
                 },
@@ -516,16 +500,16 @@
                     "sealed": {
                         "runId": "run_0001",
                         "enc": "YBzP4_vQNP-4JZno6NbewW-9qdIZgH4keJRXTeA2_0U",
-                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFhm-ImiQbvVlNg6gTl15rcFYtZS7mN7uznJOaSsi_I6YVTApJUC2U7-u_y74Qi2gqoIzZ0cGb0dTYXh-_yPZHqcQMdAPdO8YhhLaZ28pU-vJ4jda6fR2IEx_QHXE7Lelh2Ldb2N2EdDuZIMZ19f0ZIpyxCPihTCvGC4NB1SAasih6ppDNgO5j5EmrxrAmDNYWXfqQpts3I0IvFy08I1oH7Wi-EZdr3uiBtd-opIfqobIm6qEo5qhbU"
+                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFhn9YCqRv2IhtQ7mz59pe4eZthZrzl9rS7kVPevirGsKVRVxxRE9ftT3If98b11s4NQqfXkQ3Z8yWRmh1IqQGi8QMdAPdO8YhhLaZ28pU-vJ4jda6fR2IEx_QHXE7LelhjeTbqM02KrED2thZ85XVTIQ8n3VuTwoxeYZ0D0cr_04g1_qz7YvkTk2y8I06KKyu_HvruNyYuXyUa0Ui1puUnXAeREMRg2vyjQihDQ_zorBEa_5okOXA"
                     },
                     "expectedError": "weak_key"
                 },
                 {
-                    "name": "with an empty session token",
+                    "name": "with an empty pairing token",
                     "sealed": {
                         "runId": "run_0001",
                         "enc": "YBzP4_vQNP-4JZno6NbewW-9qdIZgH4keJRXTeA2_0U",
-                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFh7u1M5zbvwbnKqpKuGbzvACXrBX8vtQy-ShBXKD_AHZLwM74lATiL7pl7r4x8NTqIYkM_gv16jLIOiI64Iq4ndzaYzOIPUDXYuKQNvxR9lL107cRcwGK-fzIqGbfBExYjT41TSxJe2ZY-D81N_c3QKn-AqHcwZ9wnDtWmXiTOUXMlvxUCX3BThyMl_NaQimCU-vPu-vrndhMRY"
+                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFh7u1M5zbvwbnKqpKuGbzvACXrBX8vtQy-ShBXKD_AHZLwM74lATiL7pl7r4x8NTqIYkM_gv16jLIOiI64Iq4ndzaYzOIPUDXYuKXFvDzCApbnnkGTmNsQtDR4mHTnGn1vwCqzEB71U_6W7OfXd99Itsd9_NKjgGIlOlZXQb-ij4eStPk6LF_aSoMr4eflBgcfhAmySlb8cLrDG"
                     },
                     "expectedError": "malformed"
                 },
@@ -534,7 +518,7 @@
                     "sealed": {
                         "runId": "run_0001",
                         "enc": "YBzP4_vQNP-4JZno6NbewW-9qdIZgH4keJRXTeA2_0U",
-                        "ciphertext": "aOlyuvSl00DabMyPdVknC1YZqcTwKPG55Nr_PUHSV3ZvBMNe0H42fT1eaQPiePlvpN_eA2HmK_VPmhKotKUI_pa0Wr-WyskmmTV0p-8CaM9osi1sq3wNmGim4RjVNPzFU3oqp6lvtr_bozLBbL5UTZj2dyfp_KITUbmzIa6C92TmgthCrcL6Hkh2-a2ugjGSX34QuQxQjgSHe92w813OE8C9qVFC4FkM-PPFPOhArCgr_YLNfOtKTQPzf-s8WQbYImnQHLJ92UOQqkcxIyztyCD3QptfPiVxUyqmxiobP6gt8wnRgImxfFnNUH8sqw"
+                        "ciphertext": "aOlyuvSl00DabMyPdVknC1YZqcTwKPG55Nr_PUHSV3ZvBMNe0H42fT1eaQPiePlvpN_eA2HmK_RCkxqv8vga8peuXbfVk9Iilz41_ekUf-IF4S5t6OpFmP3FYF75gVGiKDw6Empen-e_y8qbp9_QrB-K2YLN7pbMwm5vlHYL42H_Ni1zuKk8vFfgR04KnsfpsmawVeBC-FG_fNy71m7USXGnjKfvw3vAElyi8f7_LjgK2Qca2tbaUTD9e4AnbTm_hEeL1zFCKWTa-Sv7UfrKuf9AjilZ01fzdKOiYJG50MQv6r7iR-U2PgmaMozY"
                     },
                     "expectedError": "malformed"
                 },
@@ -543,7 +527,7 @@
                     "sealed": {
                         "runId": "run_0001",
                         "enc": "YBzP4_vQNP-4JZno6NbewW-9qdIZgH4keJRXTeA2_0U",
-                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFhm-ImiQbvVlNg6gTl15rcFYtZS7mN7uznJOaSsi_I6YVTApJUC2U7-u_y74Qi2gqoIzZ0cGb0dTYXh-_yPZHqcVAwYsoBaXK_ozyK3W4B1lv8Iofsz2SSIsjUO0tNT926Ldb2N2EcKgzGo6QDwHksX_0jVa2OS"
+                        "ciphertext": "YelyuvSl00DabIiTdwUhGkQf8JnnYL1KX5QYKiEcFee1rYdKCHLCSorTJNg8xmr2L3jmIUsZtsuDI1nxdFhn9YCqRv2IhtQ7mz59pe4eZthZrzl9rS7kVPevirGsKVRVxxRE9ftT3If98b11s4NQqfXkQ3Z8yWRmh1IqQGioi5_PbjWC1bvt1pZCapUeUF0XN0XQfTh-ydgWcj-_5RjeTbqM0-SUiNXgTplUdTnqKwjl3tU"
                     },
                     "expectedError": "malformed"
                 }
@@ -558,7 +542,7 @@
             "sealedTo": "controller",
             "sealed": {
                 "header": {
-                    "controllerId": "nemu_0123456789abcdef",
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                     "identityEpoch": 3,
                     "accessClientId": "ac_7f3a",
                     "requestId": "req_0001",
@@ -566,8 +550,8 @@
                     "expiresAt": 1800000020000
                 },
                 "enc": "25_sKgoEc81o4WB9RKqN6XJA5jnopMcw5QqiKPQCL0U",
-                "ciphertext": "2N-wsdK5E-9hxmG-Sx7KTgv5aNHvAtFbdGUo3YCE6A1atSLjonxy4o4fTxIt0Dd_dQyBagLWehp1zjbhCwwSRhkVkCpN_LP4g-2hLOm3Zo0",
-                "signature": "zvwrH53yHhTgS5pRHYQer9YdLbt-gDKow6VKn5_yTnnAO_LykAtMwtQpEhgP7lzAdR6M0BmGrKbqS0_FbqxrCw"
+                "ciphertext": "2N-wsdK5E-9hxmG-Sx7KTgv5aNHvAtFbdGUo3YCE6A1atSLjonxy4o4fTxIt0Dd_dQyBagLWehp1zjbhCwwSRoniN7AXE_h4ZUQGNFOcMH8",
+                "signature": "R4keq9vnWH2wIU-AQ8dXyeBOtFIYZgBfozN18KB2DB5bONWTgtcA1KqYiqRdIphwI8_FHkJcn1bK4ivKgAuhDA"
             },
             "responseKey": "2c52f9751a77250008fda707a02c5e5f4ac7fd9f70d6fc9fcbf9e31537e5b37a",
             "pushKey": "f75d1e540995c9169b22c544b39c61094b7d7bff34274346e38d95590896f8b9"
@@ -579,7 +563,7 @@
             "sealedTo": "controller",
             "sealed": {
                 "header": {
-                    "controllerId": "nemu_0123456789abcdef",
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                     "identityEpoch": 3,
                     "accessClientId": "ac_7f3a",
                     "requestId": "req_0002",
@@ -587,8 +571,8 @@
                     "expiresAt": 1800000020000
                 },
                 "enc": "DLlw_KmBh_0qAQMNa26oTMWZR3TYlHQQb5sjhvKhxlo",
-                "ciphertext": "8WhRxarxwUPGEBnKVkep1rzE4F5CidDINKP7rNxM8PHOS3U6qXgIcjMzUePdJemKnOtADWPz0flvu1LzMJEuo3zfwdWpF1k",
-                "signature": "IPKo03GCi_JHJoJ0k1AlDYftrfsVeaAaSjYgHdZj-smrtOFd-7w0kMRKVuuRrZG9NcRno17XdrEpqosFT1B7Cg"
+                "ciphertext": "8WhRxarxwUPGEBnKVkep1rzE4F5CidDINKP7rNxM8PHOS3U6qXgIcjMzUePdJemKnOtADWPz0e9zpb-dCfhsVn4hgUYQgis",
+                "signature": "pMTw4PP1JW3KeUZjokYX3GZmWdwec4XjUJ4mlCAze_OvTpd6suoRfTbMCnZR2FIX4vgZ0FLuWnZMdrv_eE7GDQ"
             },
             "responseKey": "9ad6635c058e7dc1c5ebaebd32a8e286648f0a81911d4d8b388000e32e0234b1",
             "pushKey": "4452fe96d9d2fb80a842341ec136dda9f33aff74d8cf86b8d820c63802144bb4"
@@ -600,7 +584,7 @@
             "sealedTo": "impostor",
             "sealed": {
                 "header": {
-                    "controllerId": "nemu_0123456789abcdef",
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                     "identityEpoch": 3,
                     "accessClientId": "ac_7f3a",
                     "requestId": "req_0003",
@@ -608,8 +592,8 @@
                     "expiresAt": 1800000020000
                 },
                 "enc": "N6JOpOoPykf5tl21m6So3FIs4FHKsDZ0HSaOIPieS04",
-                "ciphertext": "G1KR88Vz2R95asChR_wbNA7Iqd1oStCFTA-7U-DuNBLrT7HrFTs",
-                "signature": "G0lf-ZYF23g7-ciB3IzMahdUdyMfjuOsTfFrKRAbenIrJsb6tsahA6OoU3bXeNPlV21UqqIH32-yO5_TqUp1Aw"
+                "ciphertext": "G1KR88Vz2R95asChR_wbNA7Iqd1oSimrrnvkoJ8x-80ilPvuWhg",
+                "signature": "xw5758ZRjFOBwbqkPdF_CSL2EWtk8svELBBkKaNfCy4oBWEh1pHS6zeasUYOnfTJ-tmilZR6-cf1XEaPKZRfBg"
             },
             "responseKey": "7f9d6849dd07aa1360c702aaa31d2884ee1bb2be850253021db296629fe834f9",
             "pushKey": "08116ebd16646d864bee8507fc93bcca06d5b5f63d7ea61d8fe8ac0a925acfc6"
@@ -623,13 +607,13 @@
             "nonce": "0102030405060708090a0b0c",
             "sealed": {
                 "header": {
-                    "controllerId": "nemu_0123456789abcdef",
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                     "identityEpoch": 3,
                     "accessClientId": "ac_7f3a",
                     "requestId": "req_0001"
                 },
-                "ciphertext": "AQIDBAUGBwgJCgsMhej8p0HRr1jN-z9mrgYD2L9xrL2CPRQMn7gVsRa03nIkjlPm_WI5kTf0vMnrsxkI",
-                "signature": "6IFlColtQfDMpj8BWjQBpqzPOYZSi7NYXi8juExih9E30jUCoGx3ezwOD0gcEyInTRVE4HUAe4seoYSbMXRNBA"
+                "ciphertext": "AQIDBAUGBwgJCgsMhej8p0HRr1jN-z9mrgYD2L9xrL2CPRQMn7gVsRa03nIAlNl3JtSU9sahIG1UlAit",
+                "signature": "d6MNWEivyBj0ceMQcdo-rDJSgnk06Xa9vqVVyG3gn6oK6KlQC_TqCVCzUerk-19q51z_vzfhjm3iAqlOBzwvCw"
             }
         }
     ],
@@ -641,14 +625,14 @@
             "plaintext": "{\"deviceId\":\"dev_1\",\"capability\":\"on\",\"value\":true}",
             "sealed": {
                 "header": {
-                    "controllerId": "nemu_0123456789abcdef",
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                     "identityEpoch": 3,
                     "accessClientId": "ac_7f3a",
                     "requestId": "req_0002",
                     "counter": 1
                 },
-                "ciphertext": "VUgfXmd4gBDCTGXuZB2XX8u4J0_RzvrfyqgUHY5VHgOEO-ZOhWRWK--mZWEhaVkVbQLnhjGoULbt4fCm83euFvJRHQ",
-                "signature": "oQvtatEH2tJaEEsTZvEOOs3zpBCHsJCU7i8iwDS9856TqvI994lfnf15lTE9G450nzc1Zf2POCZxGg8Wfg0WDw"
+                "ciphertext": "VUgfXmd4gBDCTGXuZB2XX8u4J0_RzvrfyqgUHY5VHgOEO-ZOhWRWK--mZWEhaVkVbQLnSffGG-_ay5REjuqy61BP4A",
+                "signature": "8IMx7yD4ot4SE7clARW4kZmhQlacX4H0mdQyaqejFkkTZD2rLiUA90uBtaKa3eXE_HoRATdXSHxjieJiP1YQCw"
             }
         },
         {
@@ -658,14 +642,14 @@
             "plaintext": "{\"deviceId\":\"dev_1\",\"capability\":\"on\",\"value\":false}",
             "sealed": {
                 "header": {
-                    "controllerId": "nemu_0123456789abcdef",
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                     "identityEpoch": 3,
                     "accessClientId": "ac_7f3a",
                     "requestId": "req_0002",
                     "counter": 2
                 },
-                "ciphertext": "y66fv6Aea0agZO58vCcfowesjeWglyFt5Ck2mNM-8JtDDpEQ2GCQE3TOun4-6Lvibsl52BkAFD8tDGBVjsmAT5JwrOE",
-                "signature": "wJWTBRM7uBc6_c5BxZdkPPY4ixwIqz5X5pvn3cVMSHtQuqDCjtnrgTcu84i-GxTjizkdwFxNF4L2bFQvw6TTCQ"
+                "ciphertext": "y66fv6Aea0agZO58vCcfowesjeWglyFt5Ck2mNM-8JtDDpEQ2GCQE3TOun4-6Lvibsl52OMoZINmdehLOu8quYxGUpA",
+                "signature": "EwuaVgY_TUcWdSOMjbY-OSCeNbILRZ3j9QrgZy7rAY8vKT7HRIEnqsc9NZ3aziO6JStEz_XVJ1d7dj6O3tRjBw"
             }
         },
         {
@@ -675,14 +659,14 @@
             "plaintext": "{\"type\":\"commissioningStep\",\"status\":\"failed\",\"step\":\"configuring_network\",\"reason\":\"network_rejected\"}",
             "sealed": {
                 "header": {
-                    "controllerId": "nemu_0123456789abcdef",
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                     "identityEpoch": 3,
                     "accessClientId": "ac_7f3a",
                     "requestId": "req_0002",
                     "counter": 3
                 },
-                "ciphertext": "MJ1usbmohpmAuWYcEBRssYiC5fjBvLbSc2Gvx0cHudFp4MehcI7TSjagdGBQg3jk-p5JFJ8La2p9UJyvfgj9y79zWZFYz-wOLKlD1nTAA0NeWX4gEQo-DDYlKYREFcyWLE93qCBgHK7L-Ip7oe14Qz4pGDR3MCQ",
-                "signature": "NCR6RdIV1t9x-17Zf9fQfw1GwpL47I5k81nwN89IdB9bCZaSrnjsXynOZhDPpiVFzgYE2_xwJdlV1SSDS17vBg"
+                "ciphertext": "MJ1usbmohpmAuWYcEBRssYiC5fjBvLbSc2Gvx0cHudFp4MehcI7TSjagdGBQg3jk-p5JFJ8La2p9UJyvfgj9y79zWZFYz-wOLKlD1nTAA0NeWX4gEQo-DDYlKYREFcyWLE93qCBgHOpA9MyFLcPi7jpTMlX846M",
+                "signature": "_Yexsz7xEjMRCtwv1QpY_FMjGVNtJQCe1Ptk7---0akY3WiijMxLkgHUZemIWd-1hjFVhtpPqhEvc1jCiga3AQ"
             }
         }
     ],
@@ -690,14 +674,14 @@
         {
             "name": "Access grant",
             "grant": {
-                "controllerId": "nemu_0123456789abcdef",
+                "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                 "accessClientId": "ac_7f3a",
                 "membershipId": "mem_42",
                 "signingKey": "b6fefe6b0889cfe356fb9ce7a1b104c7f6df87e38b7329e28307e6611db31632",
                 "encryptionKey": "14cb588f53e63eb7a3a6bf0bfecfdab177d5ca5ce201a5b94f34d9c1618d6173",
                 "issuedAt": 1800000000
             },
-            "jws": "eyJhbGciOiJFZERTQSIsInR5cCI6Im5lbXUtYWNjZXNzLWdyYW50K2p3dCJ9.eyJjb250cm9sbGVySWQiOiJuZW11XzAxMjM0NTY3ODlhYmNkZWYiLCJhY2Nlc3NDbGllbnRJZCI6ImFjXzdmM2EiLCJtZW1iZXJzaGlwSWQiOiJtZW1fNDIiLCJzaWduaW5nS2V5IjoidHY3LWF3aUp6LU5XLTV6bm9iRUV4X2JmaC1PTGN5bmlnd2ZtWVIyekZqSSIsImVuY3J5cHRpb25LZXkiOiJGTXRZajFQbVByZWpwcjhMX3NfYXNYZlZ5bHppQWFXNVR6VFp3V0dOWVhNIiwiaWF0IjoxODAwMDAwMDAwfQ.MFds3GRPPdgDykvRByLbjM1yVp0S9GqyIODKrd_VjGQXf3Ob_oP6mOsBnFlOayETOTEZZaIuG5dqvMFnDfNqDg"
+            "jws": "eyJhbGciOiJFZERTQSIsInR5cCI6Im5lbXUtYWNjZXNzLWdyYW50K2p3dCJ9.eyJjb250cm9sbGVySWQiOiJuZW11XzI1ZDViYTY3YThjMTUxMjFjNDA1ZTkwZTdmZGZmZTgwIiwiYWNjZXNzQ2xpZW50SWQiOiJhY183ZjNhIiwibWVtYmVyc2hpcElkIjoibWVtXzQyIiwic2lnbmluZ0tleSI6InR2Ny1hd2lKei1OVy01em5vYkVFeF9iZmgtT0xjeW5pZ3dmbVlSMnpGakkiLCJlbmNyeXB0aW9uS2V5IjoiRk10WWoxUG1QcmVqcHI4TF9zX2FzWGZWeWx6aUFhVzVUelRad1dHTllYTSIsImlhdCI6MTgwMDAwMDAwMH0.LvzEZR7DRxpFzn_8JzHPhrauyJICe2lniU19nHiN_1kdEaLFivr9-jPhWU9IHSTg_p6Ut0VSwLrXl56muhScCw"
         }
     ],
     "membershipProjections": [
@@ -705,7 +689,7 @@
             "name": "active Membership",
             "signed": {
                 "projection": {
-                    "controllerId": "nemu_0123456789abcdef",
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                     "identityEpoch": 3,
                     "membershipId": "mem_42",
                     "accountId": "user_2abc",
@@ -713,14 +697,14 @@
                     "sequence": 7,
                     "accessClientIds": ["ac_7f3a", "ac_tablet"]
                 },
-                "signature": "ArroxOoRgAxjBtp4E8z4LIcy_TMPPjcGxeUVaOwAWvu-6JRkwvBzZyjTi9XQZRQJYQuvL2Cs6nuh3GvHP6XZCw"
+                "signature": "z4nmRGHB_aqTKVR-xzm42FAVzwHkAqqAtljjezcS0duJVVhhtzul7R2-MdH5Iy96Zs-Fp5lVpLyNuxmGannFDA"
             }
         },
         {
             "name": "ended Membership",
             "signed": {
                 "projection": {
-                    "controllerId": "nemu_0123456789abcdef",
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                     "identityEpoch": 3,
                     "membershipId": "mem_42",
                     "accountId": "user_2abc",
@@ -728,7 +712,7 @@
                     "sequence": 8,
                     "accessClientIds": []
                 },
-                "signature": "FG4S-lBJmmO6pg37b-kad4OWtAS-4noTcFotGpWR6e-IYewDYaZ7RBkpvBHUq4a6Os_CiIevinU13h37Qb5SAA"
+                "signature": "4n7-rAwnTNXhj6DauDolWZt96ncggxsGhJQaWZzeE78WCOJWFBGCl-8CXj2_E-MFwXEn3-gtnv837D14QMMsBA"
             }
         }
     ],
@@ -737,166 +721,166 @@
             "name": "pending Invitation",
             "signed": {
                 "projection": {
-                    "controllerId": "nemu_0123456789abcdef",
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                     "identityEpoch": 3,
                     "invitationId": "mem_77",
                     "email": "guest@example.com",
                     "state": "pending",
                     "sequence": 3
                 },
-                "signature": "O95bCGwU56iQJhwOAVzlYHmT1SWHsZOIYxIeOg9TDwUY9lhYRPHmICltlr9IJF9e2uZaMTiiuLwvhz9hfTMTBw"
+                "signature": "rovwWu7EfZHIBvvq8Bws5GQHQFShH1B2fYN3iEltSeabyD964kzEE80UQO4-GPV6jSshXk7RZDgUJfjBXa3FDw"
             }
         },
         {
             "name": "accepted Invitation",
             "signed": {
                 "projection": {
-                    "controllerId": "nemu_0123456789abcdef",
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                     "identityEpoch": 3,
                     "invitationId": "mem_77",
                     "email": "guest@example.com",
                     "state": "accepted",
                     "sequence": 4
                 },
-                "signature": "3rW54AtRRtjOsZM8rwgGA6YG5HBwexkO2c-R_SgKOJ7XJFrKg-VcIe8g6h6pdDWRY3r5SOKYwEwBllMkKlabBA"
+                "signature": "8AknjXwfJx77uMIo2pxhjBntlUrP5jCq5m1BOC-9Zt-MwHmH8DDfsJYoF6d4o5Lkm5OuYkmgHVSy4sXoJ6tHDQ"
             }
         },
         {
             "name": "revoked Invitation",
             "signed": {
                 "projection": {
-                    "controllerId": "nemu_0123456789abcdef",
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                     "identityEpoch": 3,
                     "invitationId": "mem_77",
                     "email": "guest@example.com",
                     "state": "revoked",
                     "sequence": 5
                 },
-                "signature": "kxTfJSY0GsUAai4XL5beO7DCPFeLyps9zOrJl2NilxFuoGbXl0x79WkzrnUADyNRhF32ekZrbvx4QLE7hWJvDA"
+                "signature": "JBNjuE0erLmuEYqrkK8T-NWiwn6tBYx5wMOziYYQVh3STo-YFZz2T9WBQKHizzaHgbsoAkg0SksvMBUKw97OBw"
             }
         }
     ],
     "localSessions": [
         {
             "name": "Local session challenge",
-            "controllerId": "nemu_0123456789abcdef",
+            "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
             "accessClientId": "ac_7f3a",
             "nonce": "28d45eff3fdff9ea0995947e8ebcab753239bf8be5a6b1a15a4778d08edb7a21",
-            "signature": "a980a8717453e56f7f444d12d239944f3a7eeb2cb5d009cdcd58f2ea615393f5a46fc7c5cee37d45f12b96f9f14625d694d67f13221f4fa24f9e82259777e90e"
+            "signature": "20846fffcf3e681a92a1718d4843966c2dacf698cad9973b138cf665f215ed20c426f5bb47f3ce5cd74bc350ac218659615c1883c84238f25cae418cc9c23c0d"
         }
     ],
     "lanRefusals": [
         {
             "name": "Local session refused: tombstoned",
-            "controllerId": "nemu_0123456789abcdef",
+            "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
             "accessClientId": "ac_7f3a",
             "code": "tombstoned_access_client",
             "clientNonce": "fee99a47a78f9aed91bc127dc9ed30ab7efcebd676f26cc1c3c14f60c39ab009",
-            "signature": "6c9153544b86a85cc8c81cc788d41992919a31073be07142a004e44d11567f56e1b40f44e9c81a69d30eb1c0decdc35934b2be023fe69fb90296365df5b7c206"
+            "signature": "b176df5f5782c3e8533e64c3cf49e8010567d09e2fbdbdf651f2c866a9a06742ce8973eb951b7d7e804448ce9e0bf08179cd3af331d140a6925bfb2db5224a05"
         }
     ],
     "controllerRegistrations": [
         {
             "name": "Controller registration",
-            "controllerId": "nemu_0123456789abcdef",
+            "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
             "publicKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
             "controllerName": "Home",
             "lanIp": "192.168.1.20",
             "nonce": "bd4d35109d86dc07404b80290903d7a36ae23e1b995f286082cf81067a82967e",
-            "signature": "83af6d29beb5f5bfbb507a0d2451521946add8be9271c1465960fe0859ceec6cf85b55fc1518ae3087588dfad8282bcec6d4c34334df97232acad692cce18200"
+            "signature": "a6c2b31d6215c57f87279c701f94428b17de68b7673e93cc8633de1afb2c7b3048417136534d68ffd7341a80e8e6b0780ba606b7c4c4f75c3516ee9faae8790f"
         },
         {
             "name": "Controller registration without a LAN address",
-            "controllerId": "nemu_0123456789abcdef",
+            "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
             "publicKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
             "controllerName": "Home",
             "lanIp": "",
             "nonce": "bd4d35109d86dc07404b80290903d7a36ae23e1b995f286082cf81067a82967e",
-            "signature": "efce840ee23fedc3ecc7c88bf1d7aba3ca39c0ec8e4e998c12c13057ed7f517522c5ae88cfdef24709ee43b7ab94f6cffe73274c1fe26e7676132dae8a5d3200"
+            "signature": "52deaa83225d729576c017eb32dfd31bce170c75272af7ea4a24c7c188536fe6e31327ba450a35a4c5ca2ee71473eafa024114ce57bbdc2e13b3ba21d201b10f"
         }
     ],
     "controllerSessions": [
         {
             "name": "Controller session challenge",
-            "controllerId": "nemu_0123456789abcdef",
+            "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
             "nonce": "5b311a20b8d10b4fff24a88f0a13043eb36f7be4e855a248e113995b1deaf0e0",
-            "signature": "91f67919988cf6cb70235ac4e67705e7f5dc5409103a837239787f8e815c4112c706200e73e770bf1b25f918d91c5f1443549ec0817d0d5c403b7f99b4382703"
+            "signature": "c27c6daad35195577e4f3e95e1baedebc387a01a4aaf466249dda95fabe64b212601ef25c7b211f0e51dcbeb326b21ea25fc3783606d90d8a3e780da29c24d08"
         }
     ],
     "rejections": {
         "controllerRegistrations": [
             {
                 "name": "claiming the Controller key, signed by another",
-                "controllerId": "nemu_0123456789abcdef",
+                "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                 "publicKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
                 "controllerName": "Home",
                 "lanIp": "192.168.1.20",
                 "nonce": "bd4d35109d86dc07404b80290903d7a36ae23e1b995f286082cf81067a82967e",
-                "signature": "f369fbc37ea36e054a9688a45308c30222282951ab9e79c8f08a9fc8145fb5a6dee8887ee0960b12d06dc28e7cdba0b3ddc61548d99c03496319481a5851800e"
+                "signature": "268aca32582261ae814ac5bc9310e29c05b5334f3852a5e8e657fdf038bd7c4d0cc98ebd853576a938dad786cd1e126dfd7d72ff71f07e362fbf621c8c1f5205"
             },
             {
                 "name": "with its LAN address rewritten",
-                "controllerId": "nemu_0123456789abcdef",
+                "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                 "publicKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
                 "controllerName": "Home",
                 "lanIp": "10.0.0.66",
                 "nonce": "bd4d35109d86dc07404b80290903d7a36ae23e1b995f286082cf81067a82967e",
-                "signature": "83af6d29beb5f5bfbb507a0d2451521946add8be9271c1465960fe0859ceec6cf85b55fc1518ae3087588dfad8282bcec6d4c34334df97232acad692cce18200"
+                "signature": "a6c2b31d6215c57f87279c701f94428b17de68b7673e93cc8633de1afb2c7b3048417136534d68ffd7341a80e8e6b0780ba606b7c4c4f75c3516ee9faae8790f"
             },
             {
                 "name": "over another nonce",
-                "controllerId": "nemu_0123456789abcdef",
+                "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                 "publicKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
                 "controllerName": "Home",
                 "lanIp": "192.168.1.20",
                 "nonce": "882cdb455d7bf1b5fdeca586912ee7ab7f4bb01d564f0f7461ebe844d81544c8",
-                "signature": "83af6d29beb5f5bfbb507a0d2451521946add8be9271c1465960fe0859ceec6cf85b55fc1518ae3087588dfad8282bcec6d4c34334df97232acad692cce18200"
+                "signature": "a6c2b31d6215c57f87279c701f94428b17de68b7673e93cc8633de1afb2c7b3048417136534d68ffd7341a80e8e6b0780ba606b7c4c4f75c3516ee9faae8790f"
             }
         ],
         "controllerSessions": [
             {
                 "name": "over another nonce",
-                "controllerId": "nemu_0123456789abcdef",
+                "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                 "nonce": "882cdb455d7bf1b5fdeca586912ee7ab7f4bb01d564f0f7461ebe844d81544c8",
-                "signature": "91f67919988cf6cb70235ac4e67705e7f5dc5409103a837239787f8e815c4112c706200e73e770bf1b25f918d91c5f1443549ec0817d0d5c403b7f99b4382703"
+                "signature": "c27c6daad35195577e4f3e95e1baedebc387a01a4aaf466249dda95fabe64b212601ef25c7b211f0e51dcbeb326b21ea25fc3783606d90d8a3e780da29c24d08"
             },
             {
                 "name": "for another Controller",
                 "controllerId": "nemu_fedcba9876543210",
                 "nonce": "5b311a20b8d10b4fff24a88f0a13043eb36f7be4e855a248e113995b1deaf0e0",
-                "signature": "91f67919988cf6cb70235ac4e67705e7f5dc5409103a837239787f8e815c4112c706200e73e770bf1b25f918d91c5f1443549ec0817d0d5c403b7f99b4382703"
+                "signature": "c27c6daad35195577e4f3e95e1baedebc387a01a4aaf466249dda95fabe64b212601ef25c7b211f0e51dcbeb326b21ea25fc3783606d90d8a3e780da29c24d08"
             },
             {
                 "name": "used as a registration signature",
-                "controllerId": "nemu_0123456789abcdef",
+                "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                 "nonce": "5b311a20b8d10b4fff24a88f0a13043eb36f7be4e855a248e113995b1deaf0e0",
-                "signature": "83af6d29beb5f5bfbb507a0d2451521946add8be9271c1465960fe0859ceec6cf85b55fc1518ae3087588dfad8282bcec6d4c34334df97232acad692cce18200"
+                "signature": "a6c2b31d6215c57f87279c701f94428b17de68b7673e93cc8633de1afb2c7b3048417136534d68ffd7341a80e8e6b0780ba606b7c4c4f75c3516ee9faae8790f"
             }
         ],
         "lanRefusals": [
             {
                 "name": "over another client nonce",
-                "controllerId": "nemu_0123456789abcdef",
+                "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                 "accessClientId": "ac_7f3a",
                 "code": "tombstoned_access_client",
                 "clientNonce": "3d7c0988370429ac00421ca3ec66028552312b1f1c8c6c7448a8c14bac83aedb",
-                "signature": "6c9153544b86a85cc8c81cc788d41992919a31073be07142a004e44d11567f56e1b40f44e9c81a69d30eb1c0decdc35934b2be023fe69fb90296365df5b7c206"
+                "signature": "b176df5f5782c3e8533e64c3cf49e8010567d09e2fbdbdf651f2c866a9a06742ce8973eb951b7d7e804448ce9e0bf08179cd3af331d140a6925bfb2db5224a05"
             },
             {
                 "name": "for another Access Client",
-                "controllerId": "nemu_0123456789abcdef",
+                "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                 "accessClientId": "ac_other",
                 "code": "tombstoned_access_client",
                 "clientNonce": "fee99a47a78f9aed91bc127dc9ed30ab7efcebd676f26cc1c3c14f60c39ab009",
-                "signature": "6c9153544b86a85cc8c81cc788d41992919a31073be07142a004e44d11567f56e1b40f44e9c81a69d30eb1c0decdc35934b2be023fe69fb90296365df5b7c206"
+                "signature": "b176df5f5782c3e8533e64c3cf49e8010567d09e2fbdbdf651f2c866a9a06742ce8973eb951b7d7e804448ce9e0bf08179cd3af331d140a6925bfb2db5224a05"
             },
             {
                 "name": "with another code",
-                "controllerId": "nemu_0123456789abcdef",
+                "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                 "accessClientId": "ac_7f3a",
                 "code": "unknown_access_client",
                 "clientNonce": "fee99a47a78f9aed91bc127dc9ed30ab7efcebd676f26cc1c3c14f60c39ab009",
-                "signature": "6c9153544b86a85cc8c81cc788d41992919a31073be07142a004e44d11567f56e1b40f44e9c81a69d30eb1c0decdc35934b2be023fe69fb90296365df5b7c206"
+                "signature": "b176df5f5782c3e8533e64c3cf49e8010567d09e2fbdbdf651f2c866a9a06742ce8973eb951b7d7e804448ce9e0bf08179cd3af331d140a6925bfb2db5224a05"
             },
             {
                 "name": "for another Controller",
@@ -904,30 +888,30 @@
                 "accessClientId": "ac_7f3a",
                 "code": "tombstoned_access_client",
                 "clientNonce": "fee99a47a78f9aed91bc127dc9ed30ab7efcebd676f26cc1c3c14f60c39ab009",
-                "signature": "6c9153544b86a85cc8c81cc788d41992919a31073be07142a004e44d11567f56e1b40f44e9c81a69d30eb1c0decdc35934b2be023fe69fb90296365df5b7c206"
+                "signature": "b176df5f5782c3e8533e64c3cf49e8010567d09e2fbdbdf651f2c866a9a06742ce8973eb951b7d7e804448ce9e0bf08179cd3af331d140a6925bfb2db5224a05"
             }
         ],
         "localSessions": [
             {
                 "name": "for another Access Client",
-                "controllerId": "nemu_0123456789abcdef",
+                "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                 "accessClientId": "ac_other",
                 "nonce": "28d45eff3fdff9ea0995947e8ebcab753239bf8be5a6b1a15a4778d08edb7a21",
-                "signature": "a980a8717453e56f7f444d12d239944f3a7eeb2cb5d009cdcd58f2ea615393f5a46fc7c5cee37d45f12b96f9f14625d694d67f13221f4fa24f9e82259777e90e"
+                "signature": "20846fffcf3e681a92a1718d4843966c2dacf698cad9973b138cf665f215ed20c426f5bb47f3ce5cd74bc350ac218659615c1883c84238f25cae418cc9c23c0d"
             },
             {
                 "name": "for another Controller",
                 "controllerId": "nemu_fedcba9876543210",
                 "accessClientId": "ac_7f3a",
                 "nonce": "28d45eff3fdff9ea0995947e8ebcab753239bf8be5a6b1a15a4778d08edb7a21",
-                "signature": "a980a8717453e56f7f444d12d239944f3a7eeb2cb5d009cdcd58f2ea615393f5a46fc7c5cee37d45f12b96f9f14625d694d67f13221f4fa24f9e82259777e90e"
+                "signature": "20846fffcf3e681a92a1718d4843966c2dacf698cad9973b138cf665f215ed20c426f5bb47f3ce5cd74bc350ac218659615c1883c84238f25cae418cc9c23c0d"
             },
             {
                 "name": "over another nonce",
-                "controllerId": "nemu_0123456789abcdef",
+                "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                 "accessClientId": "ac_7f3a",
                 "nonce": "9f254c050b1ddfbff0b385961da6b2d83bcda65f33247a89e6a7daa3fbbffe49",
-                "signature": "a980a8717453e56f7f444d12d239944f3a7eeb2cb5d009cdcd58f2ea615393f5a46fc7c5cee37d45f12b96f9f14625d694d67f13221f4fa24f9e82259777e90e"
+                "signature": "20846fffcf3e681a92a1718d4843966c2dacf698cad9973b138cf665f215ed20c426f5bb47f3ce5cd74bc350ac218659615c1883c84238f25cae418cc9c23c0d"
             }
         ],
         "requests": [
@@ -935,7 +919,7 @@
                 "name": "addressed to another Home",
                 "sealed": {
                     "header": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "accessClientId": "ac_7f3a",
                         "requestId": "req_0001",
@@ -943,8 +927,8 @@
                         "expiresAt": 1800000020000
                     },
                     "enc": "25_sKgoEc81o4WB9RKqN6XJA5jnopMcw5QqiKPQCL0U",
-                    "ciphertext": "2N-wsdK5E-9hxmG-Sx7KTgv5aNHvAtFbdGUo3YCE6A1atSLjonxy4o4fTxIt0Dd_dQyBagLWehp1zjbhCwwSRhkVkCpN_LP4g-2hLOm3Zo0",
-                    "signature": "zvwrH53yHhTgS5pRHYQer9YdLbt-gDKow6VKn5_yTnnAO_LykAtMwtQpEhgP7lzAdR6M0BmGrKbqS0_FbqxrCw"
+                    "ciphertext": "2N-wsdK5E-9hxmG-Sx7KTgv5aNHvAtFbdGUo3YCE6A1atSLjonxy4o4fTxIt0Dd_dQyBagLWehp1zjbhCwwSRoniN7AXE_h4ZUQGNFOcMH8",
+                    "signature": "R4keq9vnWH2wIU-AQ8dXyeBOtFIYZgBfozN18KB2DB5bONWTgtcA1KqYiqRdIphwI8_FHkJcn1bK4ivKgAuhDA"
                 },
                 "policy": {
                     "controllerId": "nemu_fedcba9876543210",
@@ -959,7 +943,7 @@
                 "name": "addressed to a retired identity epoch",
                 "sealed": {
                     "header": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "accessClientId": "ac_7f3a",
                         "requestId": "req_0001",
@@ -967,11 +951,11 @@
                         "expiresAt": 1800000020000
                     },
                     "enc": "25_sKgoEc81o4WB9RKqN6XJA5jnopMcw5QqiKPQCL0U",
-                    "ciphertext": "2N-wsdK5E-9hxmG-Sx7KTgv5aNHvAtFbdGUo3YCE6A1atSLjonxy4o4fTxIt0Dd_dQyBagLWehp1zjbhCwwSRhkVkCpN_LP4g-2hLOm3Zo0",
-                    "signature": "zvwrH53yHhTgS5pRHYQer9YdLbt-gDKow6VKn5_yTnnAO_LykAtMwtQpEhgP7lzAdR6M0BmGrKbqS0_FbqxrCw"
+                    "ciphertext": "2N-wsdK5E-9hxmG-Sx7KTgv5aNHvAtFbdGUo3YCE6A1atSLjonxy4o4fTxIt0Dd_dQyBagLWehp1zjbhCwwSRoniN7AXE_h4ZUQGNFOcMH8",
+                    "signature": "R4keq9vnWH2wIU-AQ8dXyeBOtFIYZgBfozN18KB2DB5bONWTgtcA1KqYiqRdIphwI8_FHkJcn1bK4ivKgAuhDA"
                 },
                 "policy": {
-                    "controllerId": "nemu_0123456789abcdef",
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                     "identityEpoch": 4,
                     "nowMs": 1800000000000
                 },
@@ -983,7 +967,7 @@
                 "name": "expired beyond the allowed clock skew",
                 "sealed": {
                     "header": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "accessClientId": "ac_7f3a",
                         "requestId": "req_0001",
@@ -991,11 +975,11 @@
                         "expiresAt": 1800000020000
                     },
                     "enc": "25_sKgoEc81o4WB9RKqN6XJA5jnopMcw5QqiKPQCL0U",
-                    "ciphertext": "2N-wsdK5E-9hxmG-Sx7KTgv5aNHvAtFbdGUo3YCE6A1atSLjonxy4o4fTxIt0Dd_dQyBagLWehp1zjbhCwwSRhkVkCpN_LP4g-2hLOm3Zo0",
-                    "signature": "zvwrH53yHhTgS5pRHYQer9YdLbt-gDKow6VKn5_yTnnAO_LykAtMwtQpEhgP7lzAdR6M0BmGrKbqS0_FbqxrCw"
+                    "ciphertext": "2N-wsdK5E-9hxmG-Sx7KTgv5aNHvAtFbdGUo3YCE6A1atSLjonxy4o4fTxIt0Dd_dQyBagLWehp1zjbhCwwSRoniN7AXE_h4ZUQGNFOcMH8",
+                    "signature": "R4keq9vnWH2wIU-AQ8dXyeBOtFIYZgBfozN18KB2DB5bONWTgtcA1KqYiqRdIphwI8_FHkJcn1bK4ivKgAuhDA"
                 },
                 "policy": {
-                    "controllerId": "nemu_0123456789abcdef",
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                     "identityEpoch": 3,
                     "nowMs": 1800000080001
                 },
@@ -1007,7 +991,7 @@
                 "name": "from an unknown Access Client",
                 "sealed": {
                     "header": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "accessClientId": "ac_7f3a",
                         "requestId": "req_0001",
@@ -1015,11 +999,11 @@
                         "expiresAt": 1800000020000
                     },
                     "enc": "25_sKgoEc81o4WB9RKqN6XJA5jnopMcw5QqiKPQCL0U",
-                    "ciphertext": "2N-wsdK5E-9hxmG-Sx7KTgv5aNHvAtFbdGUo3YCE6A1atSLjonxy4o4fTxIt0Dd_dQyBagLWehp1zjbhCwwSRhkVkCpN_LP4g-2hLOm3Zo0",
-                    "signature": "zvwrH53yHhTgS5pRHYQer9YdLbt-gDKow6VKn5_yTnnAO_LykAtMwtQpEhgP7lzAdR6M0BmGrKbqS0_FbqxrCw"
+                    "ciphertext": "2N-wsdK5E-9hxmG-Sx7KTgv5aNHvAtFbdGUo3YCE6A1atSLjonxy4o4fTxIt0Dd_dQyBagLWehp1zjbhCwwSRoniN7AXE_h4ZUQGNFOcMH8",
+                    "signature": "R4keq9vnWH2wIU-AQ8dXyeBOtFIYZgBfozN18KB2DB5bONWTgtcA1KqYiqRdIphwI8_FHkJcn1bK4ivKgAuhDA"
                 },
                 "policy": {
-                    "controllerId": "nemu_0123456789abcdef",
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                     "identityEpoch": 3,
                     "nowMs": 1800000000000
                 },
@@ -1031,7 +1015,7 @@
                 "name": "from a tombstoned Access Client",
                 "sealed": {
                     "header": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "accessClientId": "ac_7f3a",
                         "requestId": "req_0001",
@@ -1039,11 +1023,11 @@
                         "expiresAt": 1800000020000
                     },
                     "enc": "25_sKgoEc81o4WB9RKqN6XJA5jnopMcw5QqiKPQCL0U",
-                    "ciphertext": "2N-wsdK5E-9hxmG-Sx7KTgv5aNHvAtFbdGUo3YCE6A1atSLjonxy4o4fTxIt0Dd_dQyBagLWehp1zjbhCwwSRhkVkCpN_LP4g-2hLOm3Zo0",
-                    "signature": "zvwrH53yHhTgS5pRHYQer9YdLbt-gDKow6VKn5_yTnnAO_LykAtMwtQpEhgP7lzAdR6M0BmGrKbqS0_FbqxrCw"
+                    "ciphertext": "2N-wsdK5E-9hxmG-Sx7KTgv5aNHvAtFbdGUo3YCE6A1atSLjonxy4o4fTxIt0Dd_dQyBagLWehp1zjbhCwwSRoniN7AXE_h4ZUQGNFOcMH8",
+                    "signature": "R4keq9vnWH2wIU-AQ8dXyeBOtFIYZgBfozN18KB2DB5bONWTgtcA1KqYiqRdIphwI8_FHkJcn1bK4ivKgAuhDA"
                 },
                 "policy": {
-                    "controllerId": "nemu_0123456789abcdef",
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                     "identityEpoch": 3,
                     "nowMs": 1800000000000
                 },
@@ -1055,7 +1039,7 @@
                 "name": "with a tampered header",
                 "sealed": {
                     "header": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "accessClientId": "ac_7f3a",
                         "requestId": "req_0001",
@@ -1063,11 +1047,11 @@
                         "expiresAt": 1800000020000
                     },
                     "enc": "25_sKgoEc81o4WB9RKqN6XJA5jnopMcw5QqiKPQCL0U",
-                    "ciphertext": "2N-wsdK5E-9hxmG-Sx7KTgv5aNHvAtFbdGUo3YCE6A1atSLjonxy4o4fTxIt0Dd_dQyBagLWehp1zjbhCwwSRhkVkCpN_LP4g-2hLOm3Zo0",
-                    "signature": "zvwrH53yHhTgS5pRHYQer9YdLbt-gDKow6VKn5_yTnnAO_LykAtMwtQpEhgP7lzAdR6M0BmGrKbqS0_FbqxrCw"
+                    "ciphertext": "2N-wsdK5E-9hxmG-Sx7KTgv5aNHvAtFbdGUo3YCE6A1atSLjonxy4o4fTxIt0Dd_dQyBagLWehp1zjbhCwwSRoniN7AXE_h4ZUQGNFOcMH8",
+                    "signature": "R4keq9vnWH2wIU-AQ8dXyeBOtFIYZgBfozN18KB2DB5bONWTgtcA1KqYiqRdIphwI8_FHkJcn1bK4ivKgAuhDA"
                 },
                 "policy": {
-                    "controllerId": "nemu_0123456789abcdef",
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                     "identityEpoch": 3,
                     "nowMs": 1800000000000
                 },
@@ -1079,7 +1063,7 @@
                 "name": "with a tampered ciphertext",
                 "sealed": {
                     "header": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "accessClientId": "ac_7f3a",
                         "requestId": "req_0001",
@@ -1087,11 +1071,11 @@
                         "expiresAt": 1800000020000
                     },
                     "enc": "25_sKgoEc81o4WB9RKqN6XJA5jnopMcw5QqiKPQCL0U",
-                    "ciphertext": "2N-wsdK5E-9hxmG-Sx7KTgv5aNHvAtFbdGUo3YCE6A1atSLjonxy4o4fTxIt0Dd_dQyBagLWehp1zjbhCwwSRhkVkCpN_LP4g-2hLOm3ZA0",
-                    "signature": "zvwrH53yHhTgS5pRHYQer9YdLbt-gDKow6VKn5_yTnnAO_LykAtMwtQpEhgP7lzAdR6M0BmGrKbqS0_FbqxrCw"
+                    "ciphertext": "2N-wsdK5E-9hxmG-Sx7KTgv5aNHvAtFbdGUo3YCE6A1atSLjonxy4o4fTxIt0Dd_dQyBagLWehp1zjbhCwwSRoniN7AXE_h4ZUQGNFOcMA8",
+                    "signature": "R4keq9vnWH2wIU-AQ8dXyeBOtFIYZgBfozN18KB2DB5bONWTgtcA1KqYiqRdIphwI8_FHkJcn1bK4ivKgAuhDA"
                 },
                 "policy": {
-                    "controllerId": "nemu_0123456789abcdef",
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                     "identityEpoch": 3,
                     "nowMs": 1800000000000
                 },
@@ -1103,7 +1087,7 @@
                 "name": "with a replayed counter",
                 "sealed": {
                     "header": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "accessClientId": "ac_7f3a",
                         "requestId": "req_0001",
@@ -1111,11 +1095,11 @@
                         "expiresAt": 1800000020000
                     },
                     "enc": "25_sKgoEc81o4WB9RKqN6XJA5jnopMcw5QqiKPQCL0U",
-                    "ciphertext": "2N-wsdK5E-9hxmG-Sx7KTgv5aNHvAtFbdGUo3YCE6A1atSLjonxy4o4fTxIt0Dd_dQyBagLWehp1zjbhCwwSRhkVkCpN_LP4g-2hLOm3Zo0",
-                    "signature": "zvwrH53yHhTgS5pRHYQer9YdLbt-gDKow6VKn5_yTnnAO_LykAtMwtQpEhgP7lzAdR6M0BmGrKbqS0_FbqxrCw"
+                    "ciphertext": "2N-wsdK5E-9hxmG-Sx7KTgv5aNHvAtFbdGUo3YCE6A1atSLjonxy4o4fTxIt0Dd_dQyBagLWehp1zjbhCwwSRoniN7AXE_h4ZUQGNFOcMH8",
+                    "signature": "R4keq9vnWH2wIU-AQ8dXyeBOtFIYZgBfozN18KB2DB5bONWTgtcA1KqYiqRdIphwI8_FHkJcn1bK4ivKgAuhDA"
                 },
                 "policy": {
-                    "controllerId": "nemu_0123456789abcdef",
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                     "identityEpoch": 3,
                     "nowMs": 1800000000000
                 },
@@ -1127,7 +1111,7 @@
                 "name": "with a counter older than the window",
                 "sealed": {
                     "header": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "accessClientId": "ac_7f3a",
                         "requestId": "req_0001",
@@ -1135,11 +1119,11 @@
                         "expiresAt": 1800000020000
                     },
                     "enc": "25_sKgoEc81o4WB9RKqN6XJA5jnopMcw5QqiKPQCL0U",
-                    "ciphertext": "2N-wsdK5E-9hxmG-Sx7KTgv5aNHvAtFbdGUo3YCE6A1atSLjonxy4o4fTxIt0Dd_dQyBagLWehp1zjbhCwwSRhkVkCpN_LP4g-2hLOm3Zo0",
-                    "signature": "zvwrH53yHhTgS5pRHYQer9YdLbt-gDKow6VKn5_yTnnAO_LykAtMwtQpEhgP7lzAdR6M0BmGrKbqS0_FbqxrCw"
+                    "ciphertext": "2N-wsdK5E-9hxmG-Sx7KTgv5aNHvAtFbdGUo3YCE6A1atSLjonxy4o4fTxIt0Dd_dQyBagLWehp1zjbhCwwSRoniN7AXE_h4ZUQGNFOcMH8",
+                    "signature": "R4keq9vnWH2wIU-AQ8dXyeBOtFIYZgBfozN18KB2DB5bONWTgtcA1KqYiqRdIphwI8_FHkJcn1bK4ivKgAuhDA"
                 },
                 "policy": {
-                    "controllerId": "nemu_0123456789abcdef",
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                     "identityEpoch": 3,
                     "nowMs": 1800000000000
                 },
@@ -1151,7 +1135,7 @@
                 "name": "signed correctly but sealed to another Controller key",
                 "sealed": {
                     "header": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "accessClientId": "ac_7f3a",
                         "requestId": "req_0003",
@@ -1159,11 +1143,11 @@
                         "expiresAt": 1800000020000
                     },
                     "enc": "N6JOpOoPykf5tl21m6So3FIs4FHKsDZ0HSaOIPieS04",
-                    "ciphertext": "G1KR88Vz2R95asChR_wbNA7Iqd1oStCFTA-7U-DuNBLrT7HrFTs",
-                    "signature": "G0lf-ZYF23g7-ciB3IzMahdUdyMfjuOsTfFrKRAbenIrJsb6tsahA6OoU3bXeNPlV21UqqIH32-yO5_TqUp1Aw"
+                    "ciphertext": "G1KR88Vz2R95asChR_wbNA7Iqd1oSimrrnvkoJ8x-80ilPvuWhg",
+                    "signature": "xw5758ZRjFOBwbqkPdF_CSL2EWtk8svELBBkKaNfCy4oBWEh1pHS6zeasUYOnfTJ-tmilZR6-cf1XEaPKZRfBg"
                 },
                 "policy": {
-                    "controllerId": "nemu_0123456789abcdef",
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                     "identityEpoch": 3,
                     "nowMs": 1800000000000
                 },
@@ -1178,13 +1162,13 @@
                 "request": "command",
                 "sealed": {
                     "header": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "accessClientId": "ac_7f3a",
                         "requestId": "req_0001"
                     },
-                    "ciphertext": "MTIzNDU2Nzg5Ojs8fhEkIRTtTqOFeFj6YQwOC8Ejdd6InnYNWr6zyVhLoCXsLlImI7q6Hsgm5Qa1UR1U",
-                    "signature": "KQSQqKfPZ-9-aV8V6cxWXsH9ezOocbuYYAWgZ4Zea3MO7VRLYCoMKT98xXd2SKgX7gl89b0_D35FN_9XkUpfDw"
+                    "ciphertext": "MTIzNDU2Nzg5Ojs8fhEkIRTtTqOFeFj6YQwOC8Ejdd6InnYNWr6zyVhLoCVIit5tt1w5kuCSpFfvRnAN",
+                    "signature": "Zz6K3oO-S7vASzF-xXp252vbzrL4CnLrulnQTyJLCo20j08oNrSEfEqY0fxkO0jWc9INTEOQAs-2ohgnakunCA"
                 },
                 "expectedError": "bad_signature"
             },
@@ -1193,13 +1177,13 @@
                 "request": "command",
                 "sealed": {
                     "header": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "accessClientId": "ac_7f3a",
                         "requestId": "req_9999"
                     },
-                    "ciphertext": "AQIDBAUGBwgJCgsMhej8p0HRr1jN-z9mrgYD2L9xrL2CPRQMn7gVsRa03nIkjlPm_WI5kTf0vMnrsxkI",
-                    "signature": "6IFlColtQfDMpj8BWjQBpqzPOYZSi7NYXi8juExih9E30jUCoGx3ezwOD0gcEyInTRVE4HUAe4seoYSbMXRNBA"
+                    "ciphertext": "AQIDBAUGBwgJCgsMhej8p0HRr1jN-z9mrgYD2L9xrL2CPRQMn7gVsRa03nIAlNl3JtSU9sahIG1UlAit",
+                    "signature": "d6MNWEivyBj0ceMQcdo-rDJSgnk06Xa9vqVVyG3gn6oK6KlQC_TqCVCzUerk-19q51z_vzfhjm3iAqlOBzwvCw"
                 },
                 "expectedError": "mismatched_header"
             },
@@ -1208,13 +1192,13 @@
                 "request": "command",
                 "sealed": {
                     "header": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "accessClientId": "ac_7f3a",
                         "requestId": "req_0001"
                     },
-                    "ciphertext": "AQIDBAUGBwgJCgsMhej8p0HRr1jN-z9mrgYD2L9xrL2CPRQMn7gVsRa03nIkjlPm_WI5kTf0vMnrsxAI",
-                    "signature": "6IFlColtQfDMpj8BWjQBpqzPOYZSi7NYXi8juExih9E30jUCoGx3ezwOD0gcEyInTRVE4HUAe4seoYSbMXRNBA"
+                    "ciphertext": "AQIDBAUGBwgJCgsMhej8p0HRr1jN-z9mrgYD2L9xrL2CPRQMn7gVsRa03nIAlNl3JtSU9sahIG1UlAAt",
+                    "signature": "d6MNWEivyBj0ceMQcdo-rDJSgnk06Xa9vqVVyG3gn6oK6KlQC_TqCVCzUerk-19q51z_vzfhjm3iAqlOBzwvCw"
                 },
                 "expectedError": "bad_signature"
             },
@@ -1223,13 +1207,13 @@
                 "request": "command",
                 "sealed": {
                     "header": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "accessClientId": "ac_7f3a",
                         "requestId": "req_0001"
                     },
                     "ciphertext": "AQIDBAU",
-                    "signature": "qdi3PuBPJAYSCRLKP7xU7pzdSXDVxaKMZeKal6cqYCNQ947EjcoeSgB5LO7oRvjL0d-0wtqFEa44ldst122MCQ"
+                    "signature": "xuXNURluAWF5l-iwsekbbCX_lXhXqRnqeadzRi1bQoQB34VIlg7QYw7853hq-7WbQ5Iuty7c85d1_AoyK0cNAw"
                 },
                 "expectedError": "malformed"
             },
@@ -1238,13 +1222,13 @@
                 "request": "command",
                 "sealed": {
                     "header": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "accessClientId": "ac_7f3a",
                         "requestId": "req_0001"
                     },
-                    "ciphertext": "ERITFBUWFxgZGhscUH0gqfV5YFwjqvamVt1sI9A1QuhZMolh2dYA7jYl5r4PJYusMA0bCuV7yFmeUJpJU88vheuVmISUM0aNeZ8mhCTabMWyapjTQHi54VRPQrfE2-I2-bZCH4CnU43Gzu8C48CJ9oNTugqmjh9chYBGBQo4oA",
-                    "signature": "9FI5dvfklRzVcEtMRYwGSF1MzxahqMyU45h-14Hogbf7O19Ghx4iZofRceSDSQtUyqk4lHKMGTO8oeD2k9tdDQ"
+                    "ciphertext": "ERITFBUWFxgZGhscUH0gqfV5YFwjqvamVt1sI9A1QuhZMolh2dYA7jYl5r4PJYusMA0bCuV7yFmeUJpJU88vheuVmISUM0aNeZ8mhCTabMWyapjTQHi54VRPQrfE2-I2-bZCH4CnU43Gzu8C48CJbo4tsdyO6Q9PJiaQNVY4mQ",
+                    "signature": "15uug7PuQKsmUxpNIVUxItb9PDU5Detu3Fyn8MxAQCdfL90CO-nTVNMvNTJyVyQS-UVJKVVH8u2vmy9byGN_CA"
                 },
                 "expectedError": "bad_signature"
             },
@@ -1253,13 +1237,13 @@
                 "request": "command",
                 "sealed": {
                     "header": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "accessClientId": "ac_7f3a",
                         "requestId": "req_0001"
                     },
-                    "ciphertext": "ISIjJCUmJygpKissxpuhFbX3H4cx1BoaqHleSlwVVEm0DpTmMLtOlMJuP-RKySxRpXUoEnCP4VR5IiKruMI5CraXp8jsiOYBODaImABkCqgeE8BMkuFSoLQ_wYQN9zn3RI8zDbKKY39PMI2KsOKWwbfUJaM4XNzxNDl1Vj4mRg",
-                    "signature": "VJ6zUNBuIVJJ-4nKvXGtaAmif-CoJvZR_QSxUpu3UxJi3ZO_t_GiYur7RoHZ8IE4HO2-6vNyLQmcUlzdmZp3Aw"
+                    "ciphertext": "ISIjJCUmJygpKissxpuhFbX3H4cx1BoaqHleSlwVVEm0DpTmMLtOlMJuP-RKySxRpXUoEnCP4VR5IiKruMI5CraXp8jsiOYBODaImABkCqgeE8BMkuFSoLQ_wYQN9zn3RI8zDbKKY39PMI2KsOKW_wusRgczdgd7n9Rd7BLRcg",
+                    "signature": "Q1lkGUiK3blWZV5gYf5YyHyoNz86Ar2rTh4FJz8-6vWCK2A7f-QkP0fKK2t9xOKLOz2osoRwlWsHjAopFrWRAw"
                 },
                 "expectedError": "bad_signature"
             }
@@ -1270,14 +1254,14 @@
                 "request": "watch",
                 "sealed": {
                     "header": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "accessClientId": "ac_7f3a",
                         "requestId": "req_0002",
                         "counter": 1
                     },
-                    "ciphertext": "VUgfXmd4gBDCTGXuZB2XX8u4J0_RzvrfyqgUHY5VHgOEO-ZOhWRWK--mZWEhaVkVbQLnhjGoULbt4fCm83euFvJRHQ",
-                    "signature": "oQvtatEH2tJaEEsTZvEOOs3zpBCHsJCU7i8iwDS9856TqvI994lfnf15lTE9G450nzc1Zf2POCZxGg8Wfg0WDw"
+                    "ciphertext": "VUgfXmd4gBDCTGXuZB2XX8u4J0_RzvrfyqgUHY5VHgOEO-ZOhWRWK--mZWEhaVkVbQLnSffGG-_ay5REjuqy61BP4A",
+                    "signature": "8IMx7yD4ot4SE7clARW4kZmhQlacX4H0mdQyaqejFkkTZD2rLiUA90uBtaKa3eXE_HoRATdXSHxjieJiP1YQCw"
                 },
                 "acceptedCounters": [1],
                 "expectedError": "replayed"
@@ -1287,14 +1271,14 @@
                 "request": "command",
                 "sealed": {
                     "header": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "accessClientId": "ac_7f3a",
                         "requestId": "req_0002",
                         "counter": 2
                     },
-                    "ciphertext": "y66fv6Aea0agZO58vCcfowesjeWglyFt5Ck2mNM-8JtDDpEQ2GCQE3TOun4-6Lvibsl52BkAFD8tDGBVjsmAT5JwrOE",
-                    "signature": "wJWTBRM7uBc6_c5BxZdkPPY4ixwIqz5X5pvn3cVMSHtQuqDCjtnrgTcu84i-GxTjizkdwFxNF4L2bFQvw6TTCQ"
+                    "ciphertext": "y66fv6Aea0agZO58vCcfowesjeWglyFt5Ck2mNM-8JtDDpEQ2GCQE3TOun4-6Lvibsl52OMoZINmdehLOu8quYxGUpA",
+                    "signature": "EwuaVgY_TUcWdSOMjbY-OSCeNbILRZ3j9QrgZy7rAY8vKT7HRIEnqsc9NZ3aziO6JStEz_XVJ1d7dj6O3tRjBw"
                 },
                 "acceptedCounters": [],
                 "expectedError": "mismatched_header"
@@ -1304,14 +1288,14 @@
                 "request": "watch",
                 "sealed": {
                     "header": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "accessClientId": "ac_7f3a",
                         "requestId": "req_0002",
                         "counter": 1
                     },
-                    "ciphertext": "VUgfXmd4gBDCTGXuZB2XX8u4J0_RzvrfyqgUHY5VHgOEO-ZOhWRWK--mZWEhaVkVbQLnhjGoULbt4fCm83euFvJRHQ",
-                    "signature": "ExWbcYEfp_EZeZ-tCAghLrHe5xL26JUmxAsWw-yMyWuFBfccpNKtTE0LJpdYod1P2OsWA7boSxO6TcmxH3NjDQ"
+                    "ciphertext": "VUgfXmd4gBDCTGXuZB2XX8u4J0_RzvrfyqgUHY5VHgOEO-ZOhWRWK--mZWEhaVkVbQLnSffGG-_ay5REjuqy61BP4A",
+                    "signature": "SRLaBr_AnmNExKQVpucg3vqHl7jYPbGKZ1eM6HdGbuja9yCBoMxos8m3pP6IJqPnitwiAbLGNcM8l5Cq78nGDA"
                 },
                 "acceptedCounters": [],
                 "expectedError": "bad_signature"
@@ -1321,14 +1305,14 @@
                 "request": "watch",
                 "sealed": {
                     "header": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "accessClientId": "ac_7f3a",
                         "requestId": "req_0002",
                         "counter": 1
                     },
-                    "ciphertext": "VUgfXmd4gBDCTGXuZB2XX8u4J0_RzvrfyqgUHY5VHgOEO-ZOhWRWK--mZWEhaVkVbQLnhjGoULbt4fCm83euFvJRAQ",
-                    "signature": "oQvtatEH2tJaEEsTZvEOOs3zpBCHsJCU7i8iwDS9856TqvI994lfnf15lTE9G450nzc1Zf2POCZxGg8Wfg0WDw"
+                    "ciphertext": "VUgfXmd4gBDCTGXuZB2XX8u4J0_RzvrfyqgUHY5VHgOEO-ZOhWRWK--mZWEhaVkVbQLnSffGG-_ay5REjuqy61BPAA",
+                    "signature": "8IMx7yD4ot4SE7clARW4kZmhQlacX4H0mdQyaqejFkkTZD2rLiUA90uBtaKa3eXE_HoRATdXSHxjieJiP1YQCw"
                 },
                 "acceptedCounters": [],
                 "expectedError": "bad_signature"
@@ -1338,14 +1322,14 @@
                 "request": "watch",
                 "sealed": {
                     "header": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "accessClientId": "ac_7f3a",
                         "requestId": "req_0002",
                         "counter": 3
                     },
-                    "ciphertext": "VUgfXmd4gBDCTGXuZB2XX8u4J0_RzvrfyqgUHY5VHgOEO-ZOhWRWK--mZWEhaVkVbQLnhjGoULbt4fCm83euFvJRHQ",
-                    "signature": "oQvtatEH2tJaEEsTZvEOOs3zpBCHsJCU7i8iwDS9856TqvI994lfnf15lTE9G450nzc1Zf2POCZxGg8Wfg0WDw"
+                    "ciphertext": "VUgfXmd4gBDCTGXuZB2XX8u4J0_RzvrfyqgUHY5VHgOEO-ZOhWRWK--mZWEhaVkVbQLnSffGG-_ay5REjuqy61BP4A",
+                    "signature": "8IMx7yD4ot4SE7clARW4kZmhQlacX4H0mdQyaqejFkkTZD2rLiUA90uBtaKa3eXE_HoRATdXSHxjieJiP1YQCw"
                 },
                 "acceptedCounters": [],
                 "expectedError": "bad_signature"
@@ -1356,14 +1340,14 @@
                 "name": "signed by a key other than the Controller",
                 "signed": {
                     "projection": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "invitationId": "mem_77",
                         "email": "guest@example.com",
                         "state": "pending",
                         "sequence": 3
                     },
-                    "signature": "vMdIg-8tspNyMqPX8ad0wJsPC7bKZawArCIGPM5_EIBa61Dpobac7PnQQySP6B5ZKBEcUG2E-r3nSYss_9JhBw"
+                    "signature": "G8qIQ3f4phUeWMFELdT4iSrtaQGLMAaobi-jJ1wArdtAEfwAUK9_J1t55bDoAR9e99W_D1DqWzWoitVimcQ4Dg"
                 },
                 "expectedError": "bad_signature"
             },
@@ -1386,14 +1370,14 @@
                 "name": "with its email rewritten",
                 "signed": {
                     "projection": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "invitationId": "mem_77",
                         "email": "attacker@example.com",
                         "state": "pending",
                         "sequence": 3
                     },
-                    "signature": "O95bCGwU56iQJhwOAVzlYHmT1SWHsZOIYxIeOg9TDwUY9lhYRPHmICltlr9IJF9e2uZaMTiiuLwvhz9hfTMTBw"
+                    "signature": "rovwWu7EfZHIBvvq8Bws5GQHQFShH1B2fYN3iEltSeabyD964kzEE80UQO4-GPV6jSshXk7RZDgUJfjBXa3FDw"
                 },
                 "expectedError": "bad_signature"
             },
@@ -1401,14 +1385,14 @@
                 "name": "with a revocation rewritten as pending",
                 "signed": {
                     "projection": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "invitationId": "mem_77",
                         "email": "guest@example.com",
                         "state": "pending",
                         "sequence": 5
                     },
-                    "signature": "kxTfJSY0GsUAai4XL5beO7DCPFeLyps9zOrJl2NilxFuoGbXl0x79WkzrnUADyNRhF32ekZrbvx4QLE7hWJvDA"
+                    "signature": "JBNjuE0erLmuEYqrkK8T-NWiwn6tBYx5wMOziYYQVh3STo-YFZz2T9WBQKHizzaHgbsoAkg0SksvMBUKw97OBw"
                 },
                 "expectedError": "bad_signature"
             },
@@ -1416,14 +1400,14 @@
                 "name": "with an email that is not normalized",
                 "signed": {
                     "projection": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "invitationId": "mem_77",
                         "email": "Guest@Example.com",
                         "state": "pending",
                         "sequence": 3
                     },
-                    "signature": "O95bCGwU56iQJhwOAVzlYHmT1SWHsZOIYxIeOg9TDwUY9lhYRPHmICltlr9IJF9e2uZaMTiiuLwvhz9hfTMTBw"
+                    "signature": "rovwWu7EfZHIBvvq8Bws5GQHQFShH1B2fYN3iEltSeabyD964kzEE80UQO4-GPV6jSshXk7RZDgUJfjBXa3FDw"
                 },
                 "expectedError": "malformed"
             },
@@ -1431,7 +1415,7 @@
                 "name": "with a role added",
                 "signed": {
                     "projection": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "invitationId": "mem_77",
                         "email": "guest@example.com",
@@ -1439,7 +1423,7 @@
                         "sequence": 3,
                         "role": "owner"
                     },
-                    "signature": "O95bCGwU56iQJhwOAVzlYHmT1SWHsZOIYxIeOg9TDwUY9lhYRPHmICltlr9IJF9e2uZaMTiiuLwvhz9hfTMTBw"
+                    "signature": "rovwWu7EfZHIBvvq8Bws5GQHQFShH1B2fYN3iEltSeabyD964kzEE80UQO4-GPV6jSshXk7RZDgUJfjBXa3FDw"
                 },
                 "expectedError": "malformed"
             }
@@ -1449,7 +1433,7 @@
                 "name": "signed by a key other than the Controller",
                 "signed": {
                     "projection": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "membershipId": "mem_42",
                         "accountId": "user_2abc",
@@ -1457,7 +1441,7 @@
                         "sequence": 7,
                         "accessClientIds": ["ac_7f3a", "ac_tablet"]
                     },
-                    "signature": "A_4kuglzE-GazUkixYprXtreOYTGVxmg1g5WPjDfcPnRHbqZzDLjv0z8JluSj5RgJW6S27XkcfJjdVSK4E6xCQ"
+                    "signature": "7kNT85LHvAmqDRbVRx8duGZCGj4UK5UKXiGVDgy2cczhKElzfECPVN9gEGkXIX6GJWb9QDC-S35wvjUHEt8eCA"
                 },
                 "expectedError": "bad_signature"
             },
@@ -1481,7 +1465,7 @@
                 "name": "with its state rewritten",
                 "signed": {
                     "projection": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "membershipId": "mem_42",
                         "accountId": "user_2abc",
@@ -1489,7 +1473,7 @@
                         "sequence": 7,
                         "accessClientIds": []
                     },
-                    "signature": "ArroxOoRgAxjBtp4E8z4LIcy_TMPPjcGxeUVaOwAWvu-6JRkwvBzZyjTi9XQZRQJYQuvL2Cs6nuh3GvHP6XZCw"
+                    "signature": "z4nmRGHB_aqTKVR-xzm42FAVzwHkAqqAtljjezcS0duJVVhhtzul7R2-MdH5Iy96Zs-Fp5lVpLyNuxmGannFDA"
                 },
                 "expectedError": "bad_signature"
             },
@@ -1497,7 +1481,7 @@
                 "name": "with an Access Client added",
                 "signed": {
                     "projection": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "membershipId": "mem_42",
                         "accountId": "user_2abc",
@@ -1509,7 +1493,7 @@
                             "ac_stranger"
                         ]
                     },
-                    "signature": "ArroxOoRgAxjBtp4E8z4LIcy_TMPPjcGxeUVaOwAWvu-6JRkwvBzZyjTi9XQZRQJYQuvL2Cs6nuh3GvHP6XZCw"
+                    "signature": "z4nmRGHB_aqTKVR-xzm42FAVzwHkAqqAtljjezcS0duJVVhhtzul7R2-MdH5Iy96Zs-Fp5lVpLyNuxmGannFDA"
                 },
                 "expectedError": "bad_signature"
             },
@@ -1517,7 +1501,7 @@
                 "name": "ended but naming Access Clients",
                 "signed": {
                     "projection": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "membershipId": "mem_42",
                         "accountId": "user_2abc",
@@ -1525,7 +1509,7 @@
                         "sequence": 8,
                         "accessClientIds": ["ac_tablet"]
                     },
-                    "signature": "FG4S-lBJmmO6pg37b-kad4OWtAS-4noTcFotGpWR6e-IYewDYaZ7RBkpvBHUq4a6Os_CiIevinU13h37Qb5SAA"
+                    "signature": "4n7-rAwnTNXhj6DauDolWZt96ncggxsGhJQaWZzeE78WCOJWFBGCl-8CXj2_E-MFwXEn3-gtnv837D14QMMsBA"
                 },
                 "expectedError": "malformed"
             },
@@ -1533,7 +1517,7 @@
                 "name": "with its identity epoch rewritten",
                 "signed": {
                     "projection": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 4,
                         "membershipId": "mem_42",
                         "accountId": "user_2abc",
@@ -1541,7 +1525,7 @@
                         "sequence": 7,
                         "accessClientIds": ["ac_7f3a", "ac_tablet"]
                     },
-                    "signature": "ArroxOoRgAxjBtp4E8z4LIcy_TMPPjcGxeUVaOwAWvu-6JRkwvBzZyjTi9XQZRQJYQuvL2Cs6nuh3GvHP6XZCw"
+                    "signature": "z4nmRGHB_aqTKVR-xzm42FAVzwHkAqqAtljjezcS0duJVVhhtzul7R2-MdH5Iy96Zs-Fp5lVpLyNuxmGannFDA"
                 },
                 "expectedError": "bad_signature"
             },
@@ -1549,7 +1533,7 @@
                 "name": "with its Account rewritten",
                 "signed": {
                     "projection": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "membershipId": "mem_42",
                         "accountId": "user_evil",
@@ -1557,7 +1541,7 @@
                         "sequence": 7,
                         "accessClientIds": ["ac_7f3a", "ac_tablet"]
                     },
-                    "signature": "ArroxOoRgAxjBtp4E8z4LIcy_TMPPjcGxeUVaOwAWvu-6JRkwvBzZyjTi9XQZRQJYQuvL2Cs6nuh3GvHP6XZCw"
+                    "signature": "z4nmRGHB_aqTKVR-xzm42FAVzwHkAqqAtljjezcS0duJVVhhtzul7R2-MdH5Iy96Zs-Fp5lVpLyNuxmGannFDA"
                 },
                 "expectedError": "bad_signature"
             },
@@ -1565,7 +1549,7 @@
                 "name": "with an extra field",
                 "signed": {
                     "projection": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "membershipId": "mem_42",
                         "accountId": "user_2abc",
@@ -1574,7 +1558,7 @@
                         "accessClientIds": ["ac_7f3a", "ac_tablet"],
                         "role": "owner"
                     },
-                    "signature": "ArroxOoRgAxjBtp4E8z4LIcy_TMPPjcGxeUVaOwAWvu-6JRkwvBzZyjTi9XQZRQJYQuvL2Cs6nuh3GvHP6XZCw"
+                    "signature": "z4nmRGHB_aqTKVR-xzm42FAVzwHkAqqAtljjezcS0duJVVhhtzul7R2-MdH5Iy96Zs-Fp5lVpLyNuxmGannFDA"
                 },
                 "expectedError": "malformed"
             },
@@ -1582,7 +1566,7 @@
                 "name": "with a short signature",
                 "signed": {
                     "projection": {
-                        "controllerId": "nemu_0123456789abcdef",
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                         "identityEpoch": 3,
                         "membershipId": "mem_42",
                         "accountId": "user_2abc",
@@ -1590,7 +1574,7 @@
                         "sequence": 7,
                         "accessClientIds": ["ac_7f3a", "ac_tablet"]
                     },
-                    "signature": "ArroxOoRgAxjBtp4E8z4LIcy_TMPPjcGxeUVaOwA"
+                    "signature": "z4nmRGHB_aqTKVR-xzm42FAVzwHkAqqAtljjezcS"
                 },
                 "expectedError": "malformed"
             }
@@ -1598,7 +1582,7 @@
         "grants": [
             {
                 "name": "signed by a key other than the Controller",
-                "jws": "eyJhbGciOiJFZERTQSIsInR5cCI6Im5lbXUtYWNjZXNzLWdyYW50K2p3dCJ9.eyJjb250cm9sbGVySWQiOiJuZW11XzAxMjM0NTY3ODlhYmNkZWYiLCJhY2Nlc3NDbGllbnRJZCI6ImFjXzdmM2EiLCJtZW1iZXJzaGlwSWQiOiJtZW1fNDIiLCJzaWduaW5nS2V5IjoidHY3LWF3aUp6LU5XLTV6bm9iRUV4X2JmaC1PTGN5bmlnd2ZtWVIyekZqSSIsImVuY3J5cHRpb25LZXkiOiJGTXRZajFQbVByZWpwcjhMX3NfYXNYZlZ5bHppQWFXNVR6VFp3V0dOWVhNIiwiaWF0IjoxODAwMDAwMDAwfQ.Xkh4gjGiVTnuli_IE7Wm3T0oSBnkPEOCXvUif2P5j8-kR1QQf9O5UEzfthkwHPMaNhc3MIQuFwDOOmZqnYJeCQ",
+                "jws": "eyJhbGciOiJFZERTQSIsInR5cCI6Im5lbXUtYWNjZXNzLWdyYW50K2p3dCJ9.eyJjb250cm9sbGVySWQiOiJuZW11XzI1ZDViYTY3YThjMTUxMjFjNDA1ZTkwZTdmZGZmZTgwIiwiYWNjZXNzQ2xpZW50SWQiOiJhY183ZjNhIiwibWVtYmVyc2hpcElkIjoibWVtXzQyIiwic2lnbmluZ0tleSI6InR2Ny1hd2lKei1OVy01em5vYkVFeF9iZmgtT0xjeW5pZ3dmbVlSMnpGakkiLCJlbmNyeXB0aW9uS2V5IjoiRk10WWoxUG1QcmVqcHI4TF9zX2FzWGZWeWx6aUFhVzVUelRad1dHTllYTSIsImlhdCI6MTgwMDAwMDAwMH0.alXy4Z796ZeCOAauw-LuDrFnzxrUD6JkGzttjkoPSYuXVFt0oVNy998B3ETHsdsVEozKmqDWYHW_19EBIIQsDw",
                 "expectedError": "bad_signature"
             },
             {
@@ -1608,17 +1592,17 @@
             },
             {
                 "name": "with alg none",
-                "jws": "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJjb250cm9sbGVySWQiOiJuZW11XzAxMjM0NTY3ODlhYmNkZWYiLCJhY2Nlc3NDbGllbnRJZCI6ImFjXzdmM2EiLCJtZW1iZXJzaGlwSWQiOiJtZW1fNDIiLCJzaWduaW5nS2V5IjoidHY3LWF3aUp6LU5XLTV6bm9iRUV4X2JmaC1PTGN5bmlnd2ZtWVIyekZqSSIsImVuY3J5cHRpb25LZXkiOiJGTXRZajFQbVByZWpwcjhMX3NfYXNYZlZ5bHppQWFXNVR6VFp3V0dOWVhNIiwiaWF0IjoxODAwMDAwMDAwfQ.",
+                "jws": "eyJhbGciOiJub25lIiwidHlwIjoiSldUIn0.eyJjb250cm9sbGVySWQiOiJuZW11XzI1ZDViYTY3YThjMTUxMjFjNDA1ZTkwZTdmZGZmZTgwIiwiYWNjZXNzQ2xpZW50SWQiOiJhY183ZjNhIiwibWVtYmVyc2hpcElkIjoibWVtXzQyIiwic2lnbmluZ0tleSI6InR2Ny1hd2lKei1OVy01em5vYkVFeF9iZmgtT0xjeW5pZ3dmbVlSMnpGakkiLCJlbmNyeXB0aW9uS2V5IjoiRk10WWoxUG1QcmVqcHI4TF9zX2FzWGZWeWx6aUFhVzVUelRad1dHTllYTSIsImlhdCI6MTgwMDAwMDAwMH0.",
                 "expectedError": "unsupported_algorithm"
             },
             {
                 "name": "with a tampered payload",
-                "jws": "eyJhbGciOiJFZERTQSIsInR5cCI6Im5lbXUtYWNjZXNzLWdyYW50K2p3dCJ9.eyJjb250cm9sbGVySWQiOiJuZW11XzAxMjM0NTY3ODlhYmNkZWYiLCJhY2Nlc3NDbGllbnRJZCI6ImFjX2V2aWwiLCJtZW1iZXJzaGlwSWQiOiJtZW1fNDIiLCJzaWduaW5nS2V5IjoiIiwiZW5jcnlwdGlvbktleSI6IiIsImlhdCI6MH0.MFds3GRPPdgDykvRByLbjM1yVp0S9GqyIODKrd_VjGQXf3Ob_oP6mOsBnFlOayETOTEZZaIuG5dqvMFnDfNqDg",
+                "jws": "eyJhbGciOiJFZERTQSIsInR5cCI6Im5lbXUtYWNjZXNzLWdyYW50K2p3dCJ9.eyJjb250cm9sbGVySWQiOiJuZW11XzAxMjM0NTY3ODlhYmNkZWYiLCJhY2Nlc3NDbGllbnRJZCI6ImFjX2V2aWwiLCJtZW1iZXJzaGlwSWQiOiJtZW1fNDIiLCJzaWduaW5nS2V5IjoiIiwiZW5jcnlwdGlvbktleSI6IiIsImlhdCI6MH0.LvzEZR7DRxpFzn_8JzHPhrauyJICe2lniU19nHiN_1kdEaLFivr9-jPhWU9IHSTg_p6Ut0VSwLrXl56muhScCw",
                 "expectedError": "bad_signature"
             },
             {
                 "name": "with two segments",
-                "jws": "eyJhbGciOiJFZERTQSIsInR5cCI6Im5lbXUtYWNjZXNzLWdyYW50K2p3dCJ9.eyJjb250cm9sbGVySWQiOiJuZW11XzAxMjM0NTY3ODlhYmNkZWYiLCJhY2Nlc3NDbGllbnRJZCI6ImFjXzdmM2EiLCJtZW1iZXJzaGlwSWQiOiJtZW1fNDIiLCJzaWduaW5nS2V5IjoidHY3LWF3aUp6LU5XLTV6bm9iRUV4X2JmaC1PTGN5bmlnd2ZtWVIyekZqSSIsImVuY3J5cHRpb25LZXkiOiJGTXRZajFQbVByZWpwcjhMX3NfYXNYZlZ5bHppQWFXNVR6VFp3V0dOWVhNIiwiaWF0IjoxODAwMDAwMDAwfQ",
+                "jws": "eyJhbGciOiJFZERTQSIsInR5cCI6Im5lbXUtYWNjZXNzLWdyYW50K2p3dCJ9.eyJjb250cm9sbGVySWQiOiJuZW11XzI1ZDViYTY3YThjMTUxMjFjNDA1ZTkwZTdmZGZmZTgwIiwiYWNjZXNzQ2xpZW50SWQiOiJhY183ZjNhIiwibWVtYmVyc2hpcElkIjoibWVtXzQyIiwic2lnbmluZ0tleSI6InR2Ny1hd2lKei1OVy01em5vYkVFeF9iZmgtT0xjeW5pZ3dmbVlSMnpGakkiLCJlbmNyeXB0aW9uS2V5IjoiRk10WWoxUG1QcmVqcHI4TF9zX2FzWGZWeWx6aUFhVzVUelRad1dHTllYTSIsImlhdCI6MTgwMDAwMDAwMH0",
                 "expectedError": "malformed"
             }
         ]

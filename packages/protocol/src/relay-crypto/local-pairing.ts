@@ -9,8 +9,8 @@
 //        start = lv_cat("nemu-pairing-start-v1", runId, controllerId, nonce,
 //                       identityKey, encryptionKey)
 //
-//    The Access Client requires the identity key to equal the one Convex
-//    holds for that `controllerId`, then verifies the signature (strict
+//    The Access Client requires the identity key to derive that
+//    `controllerId` (ADR-0041), then verifies the signature (strict
 //    Ed25519). Nothing secret leaves the client before both checks pass.
 //
 // 2. Pair. The Access Client HPKE-seals its pair request to the Controller's
@@ -19,14 +19,14 @@
 //    the ciphertext opens only for this run of this Controller. The
 //    plaintext is
 //
-//        lv_cat("nemu-pair-request-payload-v1", nonce, sessionToken,
+//        lv_cat("nemu-pair-request-payload-v1", nonce, pairingToken,
 //               signingKey, encryptionKey, label, proof)
 //
 //    where `proof` is the Access Client's Ed25519 signature, by the new
 //    `signingKey`, over
 //
 //        lv_cat("nemu-pair-proof-v1", start, signingKey, encryptionKey,
-//               label, sessionToken)
+//               label, pairingToken)
 //
 //    It proves the client holds the key it asks the Controller to bind, for
 //    this run. Each label names one message and nothing else signs or seals
@@ -44,6 +44,7 @@ import {
     utf8Decode,
     utf8Encode,
 } from './bytes.ts'
+import { deriveControllerId } from './controller-id.ts'
 import {
     acceptableEncryptionKey,
     HpkeError,
@@ -68,18 +69,16 @@ export const PAIRING_NONCE_LENGTH = 32
 const MAX_ID_BYTES = 256
 /** An Access Client label, as UTF-8. */
 export const MAX_PAIRING_LABEL_BYTES = 256
-/** A Clerk session token, as UTF-8. */
-export const MAX_SESSION_TOKEN_BYTES = 16_384
+/** A `nemu-pairing` token, as UTF-8. */
+export const MAX_PAIRING_TOKEN_BYTES = 16_384
 
 export type LocalPairingErrorCode =
     /** Not the shape of the message, or a field out of bounds. */
     | 'malformed'
     /** The start names another Controller than the one the client chose. */
     | 'wrong_home'
-    /** Convex has no registration for the Controller. */
-    | 'controller_unregistered'
-    /** The Controller's identity key is not the one Convex holds. */
-    | 'controller_key_mismatch'
+    /** The start's signing key does not derive the expected Controller ID. */
+    | 'controller_id_mismatch'
     /** A signature did not verify. */
     | 'bad_signature'
     /** The request belongs to another run. */
@@ -158,16 +157,12 @@ export async function signPairingStart(
 export type PairingStartExpectation = {
     /** The Controller the client chose: from its Invitation, Membership or a claim. */
     controllerId: string
-    /**
-     * The identity key Convex's `controllers.getByControllerId` returned for
-     * it, or `null` when Convex has no record of the Controller.
-     */
-    registeredSigningKey: Uint8Array | null
 }
 
 /**
- * Checks an untrusted start against the Controller the client chose and the
- * key Convex holds for it, then the signature. Throws `LocalPairingError`.
+ * Checks an untrusted start against the Controller the client chose, whose ID
+ * its signing key must derive (ADR-0041), then the signature. Throws
+ * `LocalPairingError`.
  */
 export function verifyPairingStart(
     signed: unknown,
@@ -191,11 +186,8 @@ export function verifyPairingStart(
     if (wire.controllerId !== expected.controllerId) {
         throw new LocalPairingError('wrong_home')
     }
-    if (expected.registeredSigningKey === null) {
-        throw new LocalPairingError('controller_unregistered')
-    }
-    if (!equalBytes(signingKey, expected.registeredSigningKey)) {
-        throw new LocalPairingError('controller_key_mismatch')
+    if (deriveControllerId(signingKey) !== expected.controllerId) {
+        throw new LocalPairingError('controller_id_mismatch')
     }
     if (!acceptableEncryptionKey(encryptionKey)) {
         throw new LocalPairingError('malformed')
@@ -218,8 +210,8 @@ export function verifyPairingStart(
 
 /** What the Access Client asks the Controller to bind. */
 export type PairRequest = {
-    /** The Clerk session token; the Controller takes the Account from it. */
-    sessionToken: string
+    /** The `nemu-pairing` token; the Controller takes the Account from it. */
+    pairingToken: string
     /** The new Access Client's Ed25519 key. */
     signingKey: Uint8Array
     /** The new Access Client's X25519 key. */
@@ -246,7 +238,7 @@ export function pairProofMessage(
         request.signingKey,
         request.encryptionKey,
         utf8Encode(request.label),
-        utf8Encode(request.sessionToken)
+        utf8Encode(request.pairingToken)
     )
 }
 
@@ -259,7 +251,7 @@ export function encodePairRequestPayload(
     return lvCat(
         PAIR_REQUEST_PAYLOAD_LABEL,
         start.nonce,
-        utf8Encode(request.sessionToken),
+        utf8Encode(request.pairingToken),
         request.signingKey,
         request.encryptionKey,
         utf8Encode(request.label),
@@ -268,11 +260,11 @@ export function encodePairRequestPayload(
 }
 
 function inBounds(request: PairRequest): boolean {
-    const token = utf8Encode(request.sessionToken).length
+    const token = utf8Encode(request.pairingToken).length
     const label = utf8Encode(request.label).length
     return (
         token > 0 &&
-        token <= MAX_SESSION_TOKEN_BYTES &&
+        token <= MAX_PAIRING_TOKEN_BYTES &&
         label > 0 &&
         label <= MAX_PAIRING_LABEL_BYTES
     )
@@ -372,7 +364,7 @@ export function openPairRequest(
             Uint8Array,
             Uint8Array,
         ]
-    const sessionToken = utf8Decode(token)
+    const pairingToken = utf8Decode(token)
     const clientLabel = utf8Decode(name)
     if (
         !equalBytes(label, PAIR_REQUEST_PAYLOAD_LABEL) ||
@@ -380,13 +372,13 @@ export function openPairRequest(
         signingKey.length !== 32 ||
         encryptionKey.length !== 32 ||
         proof.length !== 64 ||
-        sessionToken === null ||
+        pairingToken === null ||
         clientLabel === null
     ) {
         throw new LocalPairingError('malformed')
     }
     const request: PairRequest = {
-        sessionToken,
+        pairingToken,
         signingKey: signingKey.slice(),
         encryptionKey: encryptionKey.slice(),
         label: clientLabel,

@@ -1,12 +1,12 @@
 //! Local pairing and Local sessions over HTTP (ADR-0037, ADR-0039, NEM-126).
-//! Every route here is unauthenticated: the Account's verified session token,
+//! Every route here is unauthenticated: the Account's verified pairing token,
 //! the Recovery Key or the Access Client's signing key is the proof. Bytes are
 //! base64url without padding, as on the Relay wire.
 //!
 //! `POST /api/pairing/runs` with no `secret` starts a signed run (ADR-0039),
 //! answered by `/pair`. Naming the `recoveryKey` secret starts a CPace run,
 //! answered by `/exchange` and `/confirm`; its exchange carries the Account's
-//! session token too.
+//! pairing token too.
 
 use axum::Json;
 use axum::extract::{Path, State};
@@ -47,9 +47,9 @@ pub(crate) struct ExchangeBody {
     pub ya: String,
     pub ad_a: String,
     pub client_label: String,
-    /// The Account's Clerk session token. The Account is taken from it, never
+    /// The Account's `nemu-pairing` token. The Account is taken from it, never
     /// from the client.
-    pub session_token: String,
+    pub pairing_token: String,
 }
 
 #[derive(Serialize)]
@@ -106,6 +106,13 @@ fn malformed(field: &str) -> Error {
     )
 }
 
+fn unregistered() -> Error {
+    Error::service_unavailable(
+        "controller_unregistered",
+        "This Controller has not finished installing. Finish install first, then try again.",
+    )
+}
+
 fn run_id(raw: &str) -> ApiResult<Uuid> {
     Uuid::parse_str(raw).map_err(|_| {
         Error::not_found(
@@ -141,6 +148,13 @@ pub(crate) async fn start(
     State(state): State<ApiState>,
     body: Option<Json<StartPairingBody>>,
 ) -> Response {
+    match nemu_home::identity::is_registered(&state.home.db, &state.home.identity.controller_id)
+        .await
+    {
+        Ok(true) => {}
+        Ok(false) => return crate::error::ApiError::from(unregistered()).into_response(),
+        Err(error) => return crate::error::ApiError::from(Error::internal(error)).into_response(),
+    }
     let Some(secret) = body.and_then(|Json(body)| body.secret) else {
         return (StatusCode::CREATED, Json(signed::start(&state.home))).into_response();
     };
@@ -194,7 +208,7 @@ pub(crate) async fn exchange_keys(
         &message,
         PairingClaims {
             client_label: body.client_label,
-            session_token: body.session_token,
+            pairing_token: body.pairing_token,
         },
     )
     .await?;

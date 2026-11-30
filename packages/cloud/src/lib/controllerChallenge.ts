@@ -3,6 +3,7 @@ import {
     b64urlDecode,
     b64urlEncode,
     CONTROLLER_NONCE_LENGTH,
+    deriveControllerId,
     verifyControllerRegistration,
     verifyControllerSession,
 } from '@nemu/protocol/relay-crypto'
@@ -11,15 +12,13 @@ import { codedError } from './errors'
 
 // Controller authentication (ADR-0009, NEM-134). Convex issues a fresh,
 // single-use nonce; the Controller signs it with its Ed25519 Controller
-// identity key. Registration binds a new Controller ID to the key that signs
-// it, and that binding never changes. A Controller session is minted only
+// identity key. Registration accepts only the key a Controller ID was
+// derived from (ADR-0041), and that binding never changes. A Controller session is minted only
 // for a signature by the bound key. Refusals carry a code and nothing else.
 
 /** A challenge nonce is good for this long. */
 export const CHALLENGE_TTL_MS = 60_000
 
-/** Core makes Controller IDs as `nemu_` and 64 random bits in hex. */
-const CONTROLLER_ID_PATTERN = /^nemu_[0-9a-f]{16}$/
 const MAX_NAME_LENGTH = 128
 const MAX_LAN_IP_LENGTH = 64
 
@@ -27,6 +26,7 @@ export type ControllerAuthErrorCode =
     | 'malformed'
     | 'bad_challenge'
     | 'bad_signature'
+    | 'controller_id_mismatch'
     | 'key_mismatch'
     | 'unknown_controller'
 
@@ -39,6 +39,7 @@ const CONTROLLER_AUTH_ERROR_STATUS: Record<ControllerAuthErrorCode, number> = {
     bad_challenge: 401,
     bad_signature: 403,
     unknown_controller: 404,
+    controller_id_mismatch: 409,
     key_mismatch: 409,
 }
 
@@ -46,10 +47,6 @@ export function controllerAuthErrorStatus(code: string): number | null {
     return code in CONTROLLER_AUTH_ERROR_STATUS
         ? CONTROLLER_AUTH_ERROR_STATUS[code as ControllerAuthErrorCode]
         : null
-}
-
-export function isControllerId(value: unknown): value is string {
-    return typeof value === 'string' && CONTROLLER_ID_PATTERN.test(value)
 }
 
 export function isControllerName(value: unknown): value is string {
@@ -210,6 +207,16 @@ function decodeSignature(text: string): Uint8Array {
         throw controllerAuthError('bad_signature')
     }
     return bytes
+}
+
+/** Refuses a key the Controller ID was not derived from (ADR-0041). */
+export function checkControllerIdIsDerivedFrom(
+    controllerId: string,
+    publicKey: Uint8Array
+): void {
+    if (deriveControllerId(publicKey) !== controllerId) {
+        throw controllerAuthError('controller_id_mismatch')
+    }
 }
 
 export function checkRegistrationSignature(input: {

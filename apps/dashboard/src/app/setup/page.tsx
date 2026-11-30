@@ -21,7 +21,7 @@ import {
     TLS_TRUSTED_MESSAGE,
     useController,
 } from '@nemu/controller'
-import { type IdentifyResponse, isPairAgainReason } from '@nemu/protocol'
+import { isPairAgainReason, type RegisteredIdentity } from '@nemu/protocol'
 import { Button } from '@nemu/ui/components/button'
 import { Input } from '@nemu/ui/components/input'
 import { useRouter } from 'next/navigation'
@@ -44,7 +44,12 @@ type Claim =
     | { kind: 'invalid' }
     | { kind: 'checking'; baseUrl: string }
     | { kind: 'unreachable'; baseUrl: string }
-    | { kind: 'ready'; baseUrl: string; identity: IdentifyResponse }
+    /** Not registered with Nemu cloud yet (ADR-0041); checked again soon. */
+    | { kind: 'connecting'; baseUrl: string; name: string }
+    | { kind: 'ready'; baseUrl: string; identity: RegisteredIdentity }
+
+/** How soon to ask again while the Controller is still connecting. */
+const CONNECTING_POLL_MS = 3_000
 
 const CONVEX_PAIR_TIMEOUT_MS = 15_000
 const CONVEX_PAIR_POLL_MS = 1_000
@@ -243,15 +248,31 @@ export default function SetupPage() {
 
     useEffect(() => () => machine.current?.cancel(), [])
 
-    const checkClaim = useCallback(async (baseUrl: string) => {
-        setClaim({ kind: 'checking', baseUrl })
-        try {
-            const identity = await identifyController(baseUrl)
-            setClaim({ kind: 'ready', baseUrl, identity })
-        } catch {
-            setClaim({ kind: 'unreachable', baseUrl })
-        }
-    }, [])
+    const checkClaim = useCallback(
+        async (baseUrl: string, { again = false } = {}) => {
+            if (!again) setClaim({ kind: 'checking', baseUrl })
+            try {
+                const identity = await identifyController(baseUrl)
+                setClaim(
+                    identity.registered
+                        ? { kind: 'ready', baseUrl, identity }
+                        : { kind: 'connecting', baseUrl, name: identity.name }
+                )
+            } catch {
+                setClaim({ kind: 'unreachable', baseUrl })
+            }
+        },
+        []
+    )
+
+    useEffect(() => {
+        if (claim.kind !== 'connecting') return
+        const timer = window.setTimeout(
+            () => void checkClaim(claim.baseUrl, { again: true }),
+            CONNECTING_POLL_MS
+        )
+        return () => window.clearTimeout(timer)
+    }, [claim, checkClaim])
 
     useEffect(() => {
         const params = new URLSearchParams(window.location.search)
@@ -310,9 +331,9 @@ export default function SetupPage() {
                 lanCandidates: next.lanCandidates,
                 keyStore: dashboardKeyStore,
                 identify: (url) => identifyController(url),
-                // Local pairing (ADR-0039): the Controller proves itself
-                // against its Convex registration, this browser proves its
-                // Account with its Clerk session token. The Controller
+                // Local pairing (ADR-0039): the Controller proves itself with
+                // the key its Controller ID derives from, this browser proves
+                // its Account with a `nemu-pairing` Clerk token. The Controller
                 // decides whether this claims a new Controller, accepts an
                 // Invitation or waits for a Member's approval.
                 pairOnLan: async (url, staging, progress) => {
@@ -321,12 +342,7 @@ export default function SetupPage() {
                         ...progress,
                         controllerId: next.controllerId,
                         clientLabel,
-                        lookupController: (controllerId) =>
-                            convex.query(api.controllers.getByControllerId, {
-                                controllerId,
-                            }),
-                        sessionToken: () =>
-                            getTokenRef.current({ template: 'convex' }),
+                        getToken: (options) => getTokenRef.current(options),
                         keyStore: staging,
                     })
                 },
@@ -344,7 +360,7 @@ export default function SetupPage() {
             })
             void run.start()
         },
-        [convex, finish, label]
+        [finish, label]
     )
 
     const handleDiscover = useCallback(async () => {
@@ -362,6 +378,14 @@ export default function SetupPage() {
                 )
             }
             const identity = await identifyController(probe.baseUrl)
+            if (!identity.registered) {
+                setClaim({
+                    kind: 'connecting',
+                    baseUrl: probe.baseUrl,
+                    name: identity.name,
+                })
+                return
+            }
             startPairing({
                 controllerId: identity.controllerId,
                 name: identity.name,
@@ -388,6 +412,7 @@ export default function SetupPage() {
     const claimUrl =
         claim.kind === 'checking' ||
         claim.kind === 'unreachable' ||
+        claim.kind === 'connecting' ||
         claim.kind === 'ready'
             ? claim.baseUrl
             : null
@@ -526,6 +551,18 @@ export default function SetupPage() {
                                         : 'Trust controller'}
                                 </Button>
                             )}
+                        </div>
+                    ) : null}
+                    {claim.kind === 'connecting' ? (
+                        <div
+                            aria-live="polite"
+                            className="space-y-2 rounded-xl border border-border/80 bg-muted/30 p-4 text-sm"
+                        >
+                            <p className="font-medium">{claim.name}</p>
+                            <p className="text-muted-foreground text-xs leading-relaxed">
+                                This controller is still connecting to Nemu
+                                cloud. It can be claimed once it has finished.
+                            </p>
                         </div>
                     ) : null}
                     {claim.kind === 'ready' ? (

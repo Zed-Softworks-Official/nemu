@@ -20,6 +20,7 @@ import {
     signControllerRegistration,
     signControllerSession,
 } from './controller-auth.ts'
+import { deriveControllerId, lanHostnameFor } from './controller-id.ts'
 import {
     CpaceInitiator,
     CpaceResponder,
@@ -286,7 +287,9 @@ function ed25519EdgeCases() {
     }
 }
 
-const CONTROLLER_ID = 'nemu_0123456789abcdef'
+const CONTROLLER_ID = deriveControllerId(
+    hexDecode(party('controller').signingPublic)
+)
 const NOW_MS = 1_800_000_000_000
 const IDENTITY_EPOCH = 3
 
@@ -453,7 +456,7 @@ async function localPairingVectors(
 
     const request = (label: string): PairRequest => ({
         // Opaque here; the Controller verifies the real Clerk token.
-        sessionToken: 'clerk-session-token/user_2abc',
+        pairingToken: 'nemu-pairing-token/user_2abc',
         signingKey: hexDecode(accessClient.signingPublic),
         encryptionKey: hexDecode(accessClient.encryptionPublic),
         label,
@@ -466,7 +469,7 @@ async function localPairingVectors(
         )
         return {
             name,
-            sessionToken: r.sessionToken,
+            pairingToken: r.pairingToken,
             label: r.label,
             ikmE: hexEncode(ikmE),
             proofMessage: hexEncode(pairProofMessage(start, r)),
@@ -501,7 +504,7 @@ async function localPairingVectors(
     const ZERO_ENCRYPTION_KEY = new Uint8Array(32)
     const weakSigning = { ...base, signingKey: IDENTITY_SIGNING_KEY }
     const weakEncryption = { ...base, encryptionKey: ZERO_ENCRYPTION_KEY }
-    const emptyToken = { ...base, sessionToken: '' }
+    const emptyToken = { ...base, pairingToken: '' }
 
     const rejectedRequests: {
         name: string
@@ -609,7 +612,7 @@ async function localPairingVectors(
             expectedError: 'weak_key',
         },
         {
-            name: 'with an empty session token',
+            name: 'with an empty pairing token',
             sealed: sealPayload(
                 encodePairRequestPayload(
                     start,
@@ -625,7 +628,7 @@ async function localPairingVectors(
                 lvCat(
                     PAIRING_START_LABEL,
                     start.nonce,
-                    utf8Encode(base.sessionToken),
+                    utf8Encode(base.pairingToken),
                     base.signingKey,
                     base.encryptionKey,
                     utf8Encode(base.label),
@@ -640,7 +643,7 @@ async function localPairingVectors(
                 lvCat(
                     PAIR_REQUEST_PAYLOAD_LABEL,
                     start.nonce,
-                    utf8Encode(base.sessionToken),
+                    utf8Encode(base.pairingToken),
                     base.signingKey,
                     base.encryptionKey,
                     utf8Encode(base.label)
@@ -654,18 +657,11 @@ async function localPairingVectors(
         name: string,
         signedStart: Awaited<ReturnType<typeof signPairingStart>>,
         expectedError: string,
-        overrides: {
-            controllerId?: string
-            registeredSigningKey?: string | null
-        } = {}
+        controllerId = CONTROLLER_ID
     ) => ({
         name,
         signed: signedStart,
-        controllerId: overrides.controllerId ?? CONTROLLER_ID,
-        registeredSigningKey:
-            overrides.registeredSigningKey === undefined
-                ? controller.signingPublic
-                : overrides.registeredSigningKey,
+        controllerId,
         expectedError,
     })
     const impostorStart: PairingStart = {
@@ -694,7 +690,7 @@ async function localPairingVectors(
             await requestVector('pair request, ASCII label', 'Kitchen iPad'),
         ],
         rejections: {
-            /** The Access Client checks each against `controllerId` and the key Convex holds. */
+            /** The Access Client checks each against `controllerId`, which the signing key must derive. */
             starts: [
                 await startRejection(
                     'signed by another key',
@@ -702,21 +698,15 @@ async function localPairingVectors(
                     'bad_signature'
                 ),
                 await startRejection(
-                    'for a Controller Convex does not know',
-                    signed,
-                    'controller_unregistered',
-                    { registeredSigningKey: null }
-                ),
-                await startRejection(
-                    'with an identity key Convex does not hold',
+                    'signed by a key the Controller ID is not derived from',
                     await signPairingStart(signer(impostor), impostorStart),
-                    'controller_key_mismatch'
+                    'controller_id_mismatch'
                 ),
                 await startRejection(
                     'from another Controller',
                     signed,
                     'wrong_home',
-                    { controllerId: 'nemu_fedcba9876543210' }
+                    deriveControllerId(hexDecode(impostor.signingPublic))
                 ),
                 await startRejection(
                     'with the nonce changed after signing',
@@ -1090,6 +1080,12 @@ export async function buildRelayCryptoVectors() {
         hpkeRfc9180: HPKE_RFC9180,
         cpaceDraft: CPACE_DRAFT,
         keys: { controller, accessClient, impostor },
+        controllerId: {
+            signingPublic: controller.signingPublic,
+            controllerId: CONTROLLER_ID,
+            lanZone: 'nemu.sh',
+            lanHostname: lanHostnameFor(CONTROLLER_ID, 'nemu.sh'),
+        },
         ed25519: ed25519EdgeCases(),
         pairing: pairingVectors(controller, accessClient),
         /** Pairing without a Pairing code (ADR-0039, NEM-160). */

@@ -3,10 +3,11 @@ import {
     APPROVAL_EXPIRED_ERROR_CODE,
     ApiError,
     CLAIM_WINDOW_CLOSED_ERROR_CODE,
-    CONTROLLER_KEY_MISMATCH_ERROR_CODE,
+    CONTROLLER_ID_MISMATCH_ERROR_CODE,
     CONTROLLER_UNREGISTERED_ERROR_CODE,
     type IdentifyResponse,
     NOT_A_MEMBER_ERROR_CODE,
+    type RegisteredIdentity,
     TOMBSTONED_ACCESS_CLIENT_ERROR_CODE,
     TOO_MANY_PENDING_APPROVALS_ERROR_CODE,
 } from '@nemu/protocol'
@@ -14,12 +15,12 @@ import {
     type AccessClientKeyStore,
     stageAccessClientKeys,
 } from './access-client-keys.ts'
+import type { LocalPairingProgress } from './local-pairing.ts'
 import {
-    CLOUD_UNREACHABLE_ERROR_CODE,
-    type LocalPairingProgress,
+    INVALID_GRANT_ERROR_CODE,
     SIGNED_OUT_ERROR_CODE,
-} from './local-pairing.ts'
-import { INVALID_GRANT_ERROR_CODE, WRONG_HOME_ERROR_CODE } from './pairing.ts'
+    WRONG_HOME_ERROR_CODE,
+} from './pairing.ts'
 
 export type PairingHome = {
     controllerId: string
@@ -33,10 +34,10 @@ export type PairingHome = {
 export type PairingMethod = 'lan'
 
 export type PairingFailureReason =
-    /** Convex has no registration for the Controller: finish install first. */
+    /** The Controller has not registered yet: finish install first. */
     | 'controller_unregistered'
-    /** The Controller's key is not the one Convex holds: an impostor. */
-    | 'controller_key_mismatch'
+    /** The Controller's key does not derive its Controller ID: an impostor. */
+    | 'controller_id_mismatch'
     /** The Home has no Members and its Claim window has closed. */
     | 'claim_window_closed'
     /** No Membership, Invitation or claim for this Account. */
@@ -60,7 +61,7 @@ export type PairingFailureReason =
 export type AccessClientPairingState =
     | { phase: 'idle' }
     | { phase: 'discovering' }
-    /** Checking the Controller's signed start against Convex. */
+    /** Checking the Controller's signed start against its Controller ID. */
     | { phase: 'verifyingController'; baseUrl: string; controllerName: string }
     | { phase: 'pairing'; method: PairingMethod }
     /** Waiting for another Access Client of this Membership, or an Owner. */
@@ -106,7 +107,7 @@ export type AccessClientPairing = {
 const MESSAGES: Record<PairingFailureReason, string> = {
     controller_unregistered:
         'This Controller has not finished installing. Finish install first, then try again.',
-    controller_key_mismatch:
+    controller_id_mismatch:
         'This isn’t your Home’s Controller. Something on this network is pretending to be it, so nothing was sent.',
     claim_window_closed:
         'The Claim window for this Controller has closed. Run `nemu-core claim open` on the Controller’s host, then try again.',
@@ -131,7 +132,7 @@ const MESSAGES: Record<PairingFailureReason, string> = {
 /** Error codes that map one to one onto a failure reason. */
 const REASONS: Partial<Record<string, PairingFailureReason>> = {
     [CONTROLLER_UNREGISTERED_ERROR_CODE]: 'controller_unregistered',
-    [CONTROLLER_KEY_MISMATCH_ERROR_CODE]: 'controller_key_mismatch',
+    [CONTROLLER_ID_MISMATCH_ERROR_CODE]: 'controller_id_mismatch',
     [CLAIM_WINDOW_CLOSED_ERROR_CODE]: 'claim_window_closed',
     [NOT_A_MEMBER_ERROR_CODE]: 'not_a_member',
     [APPROVAL_DENIED_ERROR_CODE]: 'approval_denied',
@@ -147,7 +148,7 @@ const REASONS: Partial<Record<string, PairingFailureReason>> = {
  * client says what the person can do instead.
  */
 const CORE_REFUSAL_MESSAGES: Partial<Record<string, string>> = {
-    /** The Clerk session token did not verify: expired, forged or another Account's. */
+    /** The `nemu-pairing` token did not verify: expired, forged or another Account's. */
     invalid_account_proof: 'Sign in again to pair this device.',
     /** The Controller has no Account verifier, or could not fetch Clerk's keys. */
     account_proof_unavailable:
@@ -185,10 +186,7 @@ function lanFailure(err: unknown): AccessClientPairingState {
                 'Lost the connection to the Controller while pairing. Stay on the Home network and try again.'
             )
         }
-        if (
-            err.code === SIGNED_OUT_ERROR_CODE ||
-            err.code === CLOUD_UNREACHABLE_ERROR_CODE
-        ) {
+        if (err.code === SIGNED_OUT_ERROR_CODE) {
             return failure('unknown', err.message)
         }
     }
@@ -200,14 +198,16 @@ function errorMessage(err: unknown): string {
 }
 
 type Found =
-    | { kind: 'found'; baseUrl: string; identity: IdentifyResponse }
+    | { kind: 'found'; baseUrl: string; identity: RegisteredIdentity }
     | { kind: 'wrongHome' }
+    | { kind: 'unregistered' }
     | { kind: 'none' }
 
 /**
  * Asks every candidate who it is and picks this Home's Controller by
  * `controllerId`, never by whichever answers first (ADR-0008). Candidates
- * keep their order: the first one that is this Home wins.
+ * keep their order: the first one that is this Home wins. When only
+ * unregistered Controllers answer, one may be this Home still installing.
  */
 async function findHome(
     candidates: string[],
@@ -218,9 +218,11 @@ async function findHome(
         candidates.map((baseUrl) => identify(baseUrl))
     )
     let answered = false
+    let otherHome = false
     for (const [index, answer] of answers.entries()) {
         if (answer.status !== 'fulfilled') continue
         answered = true
+        if (!answer.value.registered) continue
         if (answer.value.controllerId === controllerId) {
             return {
                 kind: 'found',
@@ -228,8 +230,19 @@ async function findHome(
                 identity: answer.value,
             }
         }
+        otherHome = true
     }
-    return answered ? { kind: 'wrongHome' } : { kind: 'none' }
+    if (otherHome) return { kind: 'wrongHome' }
+    return answered ? { kind: 'unregistered' } : { kind: 'none' }
+}
+
+const NOT_FOUND_REASONS: Record<
+    Exclude<Found['kind'], 'found'>,
+    PairingFailureReason
+> = {
+    wrongHome: 'wrong_home',
+    unregistered: 'controller_unregistered',
+    none: 'not_on_home_network',
 }
 
 /**
@@ -317,13 +330,7 @@ export function createAccessClientPairing(
         }
         if (!current(id)) return
         if (found.kind !== 'found') {
-            set(
-                failure(
-                    found.kind === 'wrongHome'
-                        ? 'wrong_home'
-                        : 'not_on_home_network'
-                )
-            )
+            set(failure(NOT_FOUND_REASONS[found.kind]))
             return
         }
 

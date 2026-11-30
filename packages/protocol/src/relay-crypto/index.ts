@@ -30,6 +30,12 @@ export {
     verifyControllerSession,
 } from './controller-auth.ts'
 export {
+    CONTROLLER_ID_LABEL,
+    deriveControllerId,
+    isControllerId,
+    lanHostnameFor,
+} from './controller-id.ts'
+export {
     accessClientAssociatedData,
     CpaceError,
     type CpaceErrorCode,
@@ -102,7 +108,7 @@ export {
     LocalPairingError,
     type LocalPairingErrorCode as LocalPairingRejection,
     MAX_PAIRING_LABEL_BYTES,
-    MAX_SESSION_TOKEN_BYTES,
+    MAX_PAIRING_TOKEN_BYTES,
     openPairRequest,
     PAIR_PROOF_LABEL,
     PAIR_REQUEST_INFO,
