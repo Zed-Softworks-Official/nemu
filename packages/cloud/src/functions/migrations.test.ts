@@ -90,12 +90,16 @@ async function controllerIdsIn(t: TestConvex) {
     })
 }
 
-function stubVercel(records: { id: string; name: string; type: string }[]) {
+function stubVercel(
+    records: { id: string; name: string; type: string }[],
+    vercel: { failing: boolean } = { failing: false }
+) {
     vi.stubEnv('VERCEL_TOKEN', 'token')
     const deleted: string[] = []
     vi.stubGlobal(
         'fetch',
         vi.fn(async (url: string, init?: RequestInit) => {
+            if (vercel.failing) return new Response(null, { status: 500 })
             if (init?.method === 'DELETE') {
                 deleted.push(
                     decodeURIComponent(url.split('/records/')[1] ?? '')
@@ -146,5 +150,27 @@ describe('Deleting old-format Controller IDs', () => {
         await t.finishAllScheduledFunctions(vi.runAllTimers)
 
         expect(deleted.sort()).toEqual(['old-a', 'old-acme'])
+    })
+
+    test('keeps an old Controller until its DNS records are gone, so a rerun retries them', async () => {
+        const vercel = { failing: true }
+        const deleted = stubVercel(
+            [{ id: 'old-a', name: 'nemu-0123456789abcdef.lan', type: 'A' }],
+            vercel
+        )
+        const t = convexTest(schema, modules)
+        await seed(t, OLD_ID)
+
+        await t.mutation(internal.migrations.deleteOldFormatControllerIds, {})
+        await t.finishAllScheduledFunctions(vi.runAllTimers)
+
+        expect((await controllerIdsIn(t)).controllers).toEqual([OLD_ID])
+
+        vercel.failing = false
+        await t.mutation(internal.migrations.deleteOldFormatControllerIds, {})
+        await t.finishAllScheduledFunctions(vi.runAllTimers)
+
+        expect((await controllerIdsIn(t)).controllers).toEqual([])
+        expect(deleted).toEqual(['old-a'])
     })
 })
