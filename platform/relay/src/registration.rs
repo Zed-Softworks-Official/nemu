@@ -352,7 +352,7 @@ mod tests {
     use nemu_home::crypto::{ControllerEncryptionKey, ControllerKeypair, derive_controller_id};
     use nemu_home::identity::is_registered;
     use nemu_home::pairing::claim;
-    use nemu_home::test_support::{HOME_TABLES, clear_memberships, test_pool, unreachable_pool};
+    use nemu_home::test_support::{HOME_TABLES, clear_memberships, test_pool};
 
     /// Convex's side of the challenge, as `controllers.ts` does it: single-use
     /// nonces bound to a Controller ID, an ID that must derive from the
@@ -535,7 +535,8 @@ mod tests {
     #[tokio::test]
     async fn a_session_close_to_expiry_is_renewed() {
         let fake = FakeConvex::with_ttl(RENEW_BEFORE_MS - 1);
-        let core = sessions(&fake, ControllerKeypair::generate());
+        let keypair = ControllerKeypair::generate();
+        let core = sessions(&fake, keypair.clone());
         core.register_with_convex().await.unwrap();
 
         let renewed = core.token().await.unwrap();
@@ -546,7 +547,8 @@ mod tests {
     #[tokio::test]
     async fn an_invalidated_session_is_replaced_by_a_new_signed_challenge() {
         let fake = FakeConvex::with_ttl(60 * 60 * 1000);
-        let core = sessions(&fake, ControllerKeypair::generate());
+        let keypair = ControllerKeypair::generate();
+        let core = sessions(&fake, keypair.clone());
         core.register_with_convex().await.unwrap();
 
         core.invalidate().await;
@@ -560,17 +562,34 @@ mod tests {
     #[tokio::test]
     async fn a_key_the_controller_id_is_not_derived_from_cannot_register_it() {
         let fake = FakeConvex::with_ttl(60 * 60 * 1000);
-        sessions(&fake, ControllerKeypair::generate())
-            .register_with_convex()
-            .await
-            .unwrap();
-        let impostor = sessions(&fake, ControllerKeypair::generate());
+        let owner = ControllerKeypair::generate();
+        let impostor = sessions_as(&fake, id_of(&owner), ControllerKeypair::generate());
 
         assert_eq!(
             impostor.register_with_convex().await.unwrap_err(),
-            "key_mismatch"
+            "controller_id_mismatch"
         );
-        assert_eq!(impostor.token().await.unwrap_err(), "bad_signature");
+        assert_eq!(impostor.token().await.unwrap_err(), "unknown_controller");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn the_first_registration_records_the_controller_and_opens_its_claim_window() {
+        let _home = HOME_TABLES.lock().await;
+        let pool = test_pool();
+        clear_memberships(&pool).await;
+        let keypair = ControllerKeypair::generate();
+        let core = sessions(&FakeConvex::with_ttl(60 * 60 * 1000), keypair.clone());
+        assert!(!is_registered(&pool, &id_of(&keypair)).await.unwrap());
+
+        core.register(&pool).await.unwrap();
+
+        assert!(is_registered(&pool, &id_of(&keypair)).await.unwrap());
+        assert!(
+            claim::is_claimable(&pool, chrono::Utc::now())
+                .await
+                .unwrap()
+        );
     }
 
     #[test]
