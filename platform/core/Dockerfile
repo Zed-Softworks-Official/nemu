@@ -9,10 +9,12 @@ RUN apt-get update \
 # The build context is the repo root. Core is the `nemu` package of the
 # workspace in platform/ (ADR-0038). Cargo loads every workspace member, so
 # the Updater's manifest and sources come along even though only `nemu` is
-# built.
+# built. rust-toolchain.toml stays out: it would make rustup download clippy
+# and rustfmt on every build. The base image tag pins the toolchain instead,
+# and must match that file's channel.
 WORKDIR /src
 
-COPY platform/Cargo.toml platform/Cargo.lock platform/rust-toolchain.toml platform/
+COPY platform/Cargo.toml platform/Cargo.lock platform/
 COPY platform/core/Cargo.toml platform/core/
 COPY platform/core/src platform/core/src
 COPY platform/api/Cargo.toml platform/api/
