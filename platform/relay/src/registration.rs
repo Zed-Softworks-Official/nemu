@@ -344,11 +344,14 @@ mod tests {
     use base64::engine::general_purpose::STANDARD;
 
     use super::*;
-    use nemu_home::crypto::{ControllerEncryptionKey, ControllerKeypair};
+    use nemu_home::crypto::{ControllerEncryptionKey, ControllerKeypair, derive_controller_id};
+    use nemu_home::identity::is_registered;
+    use nemu_home::pairing::claim;
+    use nemu_home::test_support::{HOME_TABLES, clear_memberships, test_pool};
 
     /// Convex's side of the challenge, as `controllers.ts` does it: single-use
-    /// nonces bound to a Controller ID, a key bound on first registration,
-    /// and strict signatures.
+    /// nonces bound to a Controller ID, an ID that must derive from the
+    /// registering key (ADR-0041), and strict signatures.
     #[derive(Default)]
     struct FakeConvex {
         state: StdMutex<FakeState>,
@@ -425,12 +428,12 @@ mod tests {
                 if !controller_auth::verify(&key, &message, &signature) {
                     return Err("bad_signature".to_string());
                 }
+                if derive_controller_id(&key) != body.controller_id {
+                    return Err("controller_id_mismatch".to_string());
+                }
                 {
                     let mut state = self.0.state.lock().unwrap();
-                    let bound = *state.keys.entry(body.controller_id.clone()).or_insert(key);
-                    if bound != key {
-                        return Err("key_mismatch".to_string());
-                    }
+                    state.keys.insert(body.controller_id.clone(), key);
                     state.last_lan_ip = body.lan_ip.clone();
                 }
                 Ok(self.0.mint(&body.controller_id))
@@ -461,9 +464,13 @@ mod tests {
         }
     }
 
-    fn identity(keypair: ControllerKeypair) -> Arc<ControllerIdentity> {
+    fn id_of(keypair: &ControllerKeypair) -> String {
+        derive_controller_id(&keypair.signing_key.verifying_key().to_bytes())
+    }
+
+    fn identity(controller_id: String, keypair: ControllerKeypair) -> Arc<ControllerIdentity> {
         Arc::new(ControllerIdentity {
-            controller_id: "nemu_0123456789abcdef".to_string(),
+            controller_id,
             name: "Home".to_string(),
             keypair,
             encryption_key: ControllerEncryptionKey::generate(),
@@ -471,9 +478,17 @@ mod tests {
     }
 
     fn sessions(fake: &Arc<FakeConvex>, keypair: ControllerKeypair) -> ControllerSessions {
+        sessions_as(fake, id_of(&keypair), keypair)
+    }
+
+    fn sessions_as(
+        fake: &Arc<FakeConvex>,
+        controller_id: String,
+        keypair: ControllerKeypair,
+    ) -> ControllerSessions {
         ControllerSessions::new(
             Box::new(Shared(fake.clone())),
-            identity(keypair),
+            identity(controller_id, keypair),
             Some("192.168.1.20".to_string()),
         )
     }
@@ -481,11 +496,15 @@ mod tests {
     #[tokio::test]
     async fn registering_signs_a_fresh_challenge_and_keeps_the_session() {
         let fake = FakeConvex::with_ttl(60 * 60 * 1000);
-        let core = sessions(&fake, ControllerKeypair::generate());
+        let keypair = ControllerKeypair::generate();
+        let core = sessions(&fake, keypair.clone());
 
         core.register_with_convex().await.unwrap();
 
-        assert_eq!(core.token().await.unwrap(), "nemu_0123456789abcdef/1");
+        assert_eq!(
+            core.token().await.unwrap(),
+            format!("{}/1", id_of(&keypair))
+        );
         let state = fake.state.lock().unwrap();
         assert_eq!(state.issued, 1, "the registration session is reused");
         assert_eq!(state.last_lan_ip.as_deref(), Some("192.168.1.20"));
@@ -511,39 +530,61 @@ mod tests {
     #[tokio::test]
     async fn a_session_close_to_expiry_is_renewed() {
         let fake = FakeConvex::with_ttl(RENEW_BEFORE_MS - 1);
-        let core = sessions(&fake, ControllerKeypair::generate());
+        let keypair = ControllerKeypair::generate();
+        let core = sessions(&fake, keypair.clone());
         core.register_with_convex().await.unwrap();
 
         let renewed = core.token().await.unwrap();
 
-        assert_eq!(renewed, "nemu_0123456789abcdef/2");
+        assert_eq!(renewed, format!("{}/2", id_of(&keypair)));
     }
 
     #[tokio::test]
     async fn an_invalidated_session_is_replaced_by_a_new_signed_challenge() {
         let fake = FakeConvex::with_ttl(60 * 60 * 1000);
-        let core = sessions(&fake, ControllerKeypair::generate());
+        let keypair = ControllerKeypair::generate();
+        let core = sessions(&fake, keypair.clone());
         core.register_with_convex().await.unwrap();
 
         core.invalidate().await;
 
-        assert_eq!(core.token().await.unwrap(), "nemu_0123456789abcdef/2");
+        assert_eq!(
+            core.token().await.unwrap(),
+            format!("{}/2", id_of(&keypair))
+        );
     }
 
     #[tokio::test]
-    async fn another_key_cannot_take_over_a_registered_controller_id() {
+    async fn a_key_the_controller_id_is_not_derived_from_cannot_register_it() {
         let fake = FakeConvex::with_ttl(60 * 60 * 1000);
-        sessions(&fake, ControllerKeypair::generate())
-            .register_with_convex()
-            .await
-            .unwrap();
-        let impostor = sessions(&fake, ControllerKeypair::generate());
+        let owner = ControllerKeypair::generate();
+        let impostor = sessions_as(&fake, id_of(&owner), ControllerKeypair::generate());
 
         assert_eq!(
             impostor.register_with_convex().await.unwrap_err(),
-            "key_mismatch"
+            "controller_id_mismatch"
         );
-        assert_eq!(impostor.token().await.unwrap_err(), "bad_signature");
+        assert_eq!(impostor.token().await.unwrap_err(), "unknown_controller");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn the_first_registration_records_the_controller_and_opens_its_claim_window() {
+        let _home = HOME_TABLES.lock().await;
+        let pool = test_pool();
+        clear_memberships(&pool).await;
+        let keypair = ControllerKeypair::generate();
+        let core = sessions(&FakeConvex::with_ttl(60 * 60 * 1000), keypair.clone());
+        assert!(!is_registered(&pool, &id_of(&keypair)).await.unwrap());
+
+        core.register(&pool).await.unwrap();
+
+        assert!(is_registered(&pool, &id_of(&keypair)).await.unwrap());
+        assert!(
+            claim::is_claimable(&pool, chrono::Utc::now())
+                .await
+                .unwrap()
+        );
     }
 
     #[test]
