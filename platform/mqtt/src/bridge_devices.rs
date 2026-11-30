@@ -54,7 +54,8 @@ fn normalize(desc: Z2mDeviceDescriptor) -> DeviceDescriptor {
         .definition
         .as_ref()
         .and_then(|definition| definition.exposes.as_deref());
-    let device_type = device_type(desc.device_type.as_deref(), exposes);
+    let device_type =
+        device_type(desc.device_type.as_deref(), exposes).unwrap_or(DeviceType::Other);
     let limits = exposes.map(limits_from_exposes).unwrap_or_default();
     let model = desc
         .definition
@@ -70,10 +71,11 @@ fn normalize(desc: Z2mDeviceDescriptor) -> DeviceDescriptor {
 }
 
 /// A Device joined through a `device_joined` or `device_interview` event.
+/// `device_type` is `None` when the event names no type on the list.
 #[derive(Debug)]
 pub(crate) struct JoinedDevice<'a> {
     pub(crate) friendly_name: &'a str,
-    pub(crate) device_type: DeviceType,
+    pub(crate) device_type: Option<DeviceType>,
     pub(crate) model: Option<&'a str>,
 }
 
@@ -99,13 +101,12 @@ pub(crate) fn joined_device<'a>(data: &'a JsonValue, external_id: &'a str) -> Jo
     }
 }
 
-/// The bridge snapshot and the join path both map through here, so a newly
-/// joined Device never shows a type its snapshot entry would not.
-fn device_type(bridge_type: Option<&str>, exposes: Option<&[JsonValue]>) -> DeviceType {
-    exposes
-        .and_then(device_type_from_exposes)
-        .or_else(|| bridge_type.map(DeviceType::parse))
-        .unwrap_or(DeviceType::Other)
+fn device_type(bridge_type: Option<&str>, exposes: Option<&[JsonValue]>) -> Option<DeviceType> {
+    exposes.and_then(device_type_from_exposes).or_else(|| {
+        bridge_type
+            .map(DeviceType::parse)
+            .filter(|device_type| *device_type != DeviceType::Other)
+    })
 }
 
 fn device_type_from_exposes(exposes: &[JsonValue]) -> Option<DeviceType> {
@@ -283,7 +284,7 @@ mod tests {
         }));
         assert_eq!(
             joined_device(&interview, "0x1").device_type,
-            DeviceType::Light
+            Some(DeviceType::Light)
         );
         assert_eq!(snapshot.device_type, DeviceType::Light);
 
@@ -293,7 +294,7 @@ mod tests {
             "friendly_name": "0x2",
             "type": "Router"
         }));
-        assert_eq!(joined_device(&bare, "0x2").device_type, DeviceType::Other);
+        assert_eq!(joined_device(&bare, "0x2").device_type, None);
         assert_eq!(bare_snapshot.device_type, DeviceType::Other);
     }
 
@@ -311,7 +312,7 @@ mod tests {
         let joined = joined_device(&nested, "0x3");
         assert_eq!(joined.friendly_name, "Hall Plug");
         assert_eq!(joined.model, Some("P1"));
-        assert_eq!(joined.device_type, DeviceType::Strip);
+        assert_eq!(joined.device_type, Some(DeviceType::Strip));
         assert_eq!(joined_device(&json!({}), "0x4").friendly_name, "0x4");
     }
 

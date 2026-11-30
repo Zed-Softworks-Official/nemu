@@ -516,7 +516,6 @@ async fn resolve_topic_device(
     }
 }
 
-/// What the MQTT loop remembers between messages, for as long as Core runs.
 struct LoopState {
     was_online: BridgeOnlineFlags,
     zigbee_journal: ZigbeeJournal,
