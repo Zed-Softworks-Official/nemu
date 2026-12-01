@@ -99,14 +99,18 @@ impl Redactor {
     }
 }
 
-/// A run as long as a PEM body line's, in base64 but not hex. A snapshot that
-/// starts after a key's `BEGIN` marker sees no marker before its body lines.
+/// A run as long as a PEM body line's. A snapshot that starts after a key's
+/// `BEGIN` marker sees no marker before its body lines, so only a `sha256:`
+/// digest or a 40-character commit hash is let through.
 static PEM_BODY: LazyLock<Regex> = LazyLock::new(|| regex(r"[A-Za-z0-9+/=]{40,}"));
 
 fn journal(line: &str) -> Redacted {
-    let pem_body = PEM_BODY
-        .find_iter(line)
-        .any(|run| !run.as_str().chars().all(|char| char.is_ascii_hexdigit()));
+    let pem_body = PEM_BODY.find_iter(line).any(|run| {
+        let hex = run.as_str().chars().all(|char| char.is_ascii_hexdigit());
+        let digest = line[..run.start()].ends_with("sha256:") && run.len() == 64;
+        let commit = run.len() == 40;
+        !(hex && (digest || commit))
+    });
     if pem_body {
         return Err(Unredactable);
     }
