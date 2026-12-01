@@ -94,9 +94,23 @@ impl Redactor {
             Service::MqttBroker => mqtt_broker(&mut self.topic_list, line),
             Service::Zigbee => zigbee(line),
             Service::Matter => matter(line),
-            Service::Updater | Service::LogReader => Ok(line.to_string()),
+            Service::Updater | Service::LogReader => journal(line),
         }
     }
+}
+
+/// A run as long as a PEM body line's, in base64 but not hex. A snapshot that
+/// starts after a key's `BEGIN` marker sees no marker before its body lines.
+static PEM_BODY: LazyLock<Regex> = LazyLock::new(|| regex(r"[A-Za-z0-9+/=]{40,}"));
+
+fn journal(line: &str) -> Redacted {
+    let pem_body = PEM_BODY
+        .find_iter(line)
+        .any(|run| !run.as_str().chars().all(|char| char.is_ascii_hexdigit()));
+    if pem_body {
+        return Err(Unredactable);
+    }
+    Ok(line.to_string())
 }
 
 /// A line a rule recognises as carrying a payload but can't parse.
@@ -123,8 +137,8 @@ static CORE_PANIC: LazyLock<RegexSet> = LazyLock::new(|| {
 static FIELD: LazyLock<Regex> = LazyLock::new(|| regex(r"(?:^|\s)([A-Za-z_][\w.]*)="));
 static NEXT_FIELD: LazyLock<Regex> = LazyLock::new(|| regex(r" [A-Za-z_][\w.]*="));
 /// Fields whose values name no Device, Command or Device state. Every other
-/// field's value is masked.
-const SAFE_FIELDS: [&str; 17] = [
+/// field's value is masked, except `error`, whose quoted spans are.
+const SAFE_FIELDS: [&str; 16] = [
     "addr",
     "bridges",
     "cloud_url",
@@ -132,7 +146,6 @@ const SAFE_FIELDS: [&str; 17] = [
     "controller_id",
     "devices",
     "endpoint",
-    "error",
     "failures",
     "hostname",
     "lan_ip",
@@ -163,6 +176,14 @@ fn fields(line: &str) -> Redacted {
         let whole = field.get(0).expect("match");
         out.push_str(&rest[..whole.end()]);
         let value = &rest[whole.end()..];
+        let unquoted_end = NEXT_FIELD
+            .find(value)
+            .map_or(value.len(), |next| next.start());
+        if &field[1] == "error" {
+            out.push_str(&mask_spans(&value[..unquoted_end], &['"', '`']).ok_or(Unredactable)?);
+            rest = &value[unquoted_end..];
+            continue;
+        }
         if SAFE_FIELDS.contains(&&field[1]) {
             rest = value;
             continue;
@@ -171,9 +192,7 @@ fn fields(line: &str) -> Redacted {
         let end = if let Some(quoted) = value.strip_prefix('"') {
             1 + closing_quote(quoted).ok_or(Unredactable)? + 1
         } else {
-            NEXT_FIELD
-                .find(value)
-                .map_or(value.len(), |next| next.start())
+            unquoted_end
         };
         rest = &value[end..];
     }
@@ -181,13 +200,35 @@ fn fields(line: &str) -> Redacted {
     Ok(out)
 }
 
+/// Masks each span between a pair of the same quote, which may hold escaped
+/// quotes. `None` when a span doesn't close.
+fn mask_spans(text: &str, quotes: &[char]) -> Option<String> {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(open) = rest.find(quotes) {
+        let quote = rest[open..].chars().next().expect("quote");
+        let after = &rest[open + 1..];
+        let close = closing(after, quote)?;
+        out.push_str(&rest[..=open]);
+        out.push_str("[redacted]");
+        out.push(quote);
+        rest = &after[close + 1..];
+    }
+    out.push_str(rest);
+    Some(out)
+}
+
 fn closing_quote(text: &str) -> Option<usize> {
+    closing(text, '"')
+}
+
+fn closing(text: &str, quote: char) -> Option<usize> {
     let mut escaped = false;
     for (index, char) in text.char_indices() {
         match char {
             _ if escaped => escaped = false,
             '\\' => escaped = true,
-            '"' => return Some(index),
+            _ if char == quote => return Some(index),
             _ => {}
         }
     }
@@ -242,11 +283,25 @@ fn postgresql(line: &str) -> Redacted {
     postgresql_entry(line)
 }
 
+/// `LOG` messages that quote only a socket or a background worker.
+static POSTGRES_QUOTES_NO_VALUE: LazyLock<RegexSet> = LazyLock::new(|| {
+    RegexSet::new([
+        r#"^listening on (?:Unix socket "/[\w/.-]+"|IPv[46] address "[0-9A-Fa-f:.]+", port \d+)$"#,
+        r#"^background worker "[\w ]+" \(PID \d+\) exited with exit code \d+$"#,
+    ])
+    .expect("redaction pattern")
+});
+
+/// Other messages quote values from rows, as `invalid input syntax` does.
 fn postgresql_entry(line: &str) -> Redacted {
     let prefix = POSTGRES_PREFIX.captures(line).ok_or(Unredactable)?;
+    let message = &line[prefix[1].len()..];
     match &prefix[2] {
         "DETAIL" | "STATEMENT" | "CONTEXT" | "QUERY" => Ok(format!("{}[redacted]", &prefix[1])),
-        _ => Ok(line.to_string()),
+        "LOG" if POSTGRES_QUOTES_NO_VALUE.is_match(message) => Ok(line.to_string()),
+        _ => mask_spans(message, &['"'])
+            .map(|message| format!("{}{message}", &prefix[1]))
+            .ok_or(Unredactable),
     }
 }
 
@@ -501,6 +556,11 @@ static MATTER_ADAPTER: LazyLock<Regex> =
     LazyLock::new(|| regex(r"^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s+\w+ "));
 static MATTER_DEVICE: LazyLock<Regex> =
     LazyLock::new(|| regex(r"\b(set on|unknown device|handling) (?:([\w-]+)/)?\S+"));
+/// A bus topic after the adapter's base, whose first segment is a Device id
+/// such as `7` or `7:2`.
+static MATTER_BUS_TOPIC: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"\b(clear|publish|not publishing|meter observation for) ([^\s/]+?)(/|:? |:?$)")
+});
 static MATTER_JS: LazyLock<Regex> =
     LazyLock::new(|| regex(r"^\d{4}-\d{2}-\d{2} [\d:.]+ \w+\s+\S+\s+"));
 static MATTER_JS_VALUE: LazyLock<Regex> = LazyLock::new(|| regex(r" = .*$"));
@@ -534,10 +594,14 @@ fn matter_line(line: &str) -> Redacted {
     }
     if MATTER_ADAPTER.is_match(line) {
         let line = fields(line)?;
-        return Ok(MATTER_DEVICE
-            .replace_all(&line, |found: &Captures| match found.get(2) {
-                Some(base) => format!("{} {}/[device]", &found[1], base.as_str()),
-                None => format!("{} [device]", &found[1]),
+        let line = MATTER_DEVICE.replace_all(&line, |found: &Captures| match found.get(2) {
+            Some(base) => format!("{} {}/[device]", &found[1], base.as_str()),
+            None => format!("{} [device]", &found[1]),
+        });
+        return Ok(MATTER_BUS_TOPIC
+            .replace_all(&line, |found: &Captures| match &found[2] {
+                "bridge" => found[0].to_string(),
+                _ => format!("{} [device]{}", &found[1], &found[3]),
             })
             .into_owned());
     }
@@ -568,6 +632,9 @@ static MAC: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\b(?:[0-9a-f]{2}[:-])
 /// A Matter operational instance name: compressed fabric ID, then node ID.
 static MATTER_INSTANCE: LazyLock<Regex> =
     LazyLock::new(|| regex(r"(?i)\b[0-9a-f]{16}-[0-9a-f]{16}\b"));
+static UUID: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"(?i)\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
+});
 static MATTER_PEER: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)@\d+:(?:0x)?[0-9a-f]+\b"));
 static MATTER_NODE: LazyLock<Regex> =
     LazyLock::new(|| regex(r"(?i)\b(node(?:[ _-]?id)?)(\s*[=:]\s*|\s+)(?:0x[0-9a-f]+|\d+)\b"));
@@ -584,6 +651,7 @@ fn generic(line: &str) -> Redacted {
     let line = IEEE.replace_all(&line, "[ieee]");
     let line = EUI64.replace_all(&line, "[ieee]");
     let line = MAC.replace_all(&line, "[mac]");
+    let line = UUID.replace_all(&line, "[uuid]");
     let line = MATTER_INSTANCE.replace_all(&line, "[node-id]");
     let line = MATTER_PEER.replace_all(&line, "@[node-id]");
     let line = MATTER_NODE.replace_all(&line, "$1$2[node-id]");
