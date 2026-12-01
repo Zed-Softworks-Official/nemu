@@ -28,6 +28,8 @@ export type {
     AccessClientPairing,
     AccessClientPairingOptions,
     AccessClientPairingState,
+    LanPairingOptions,
+    LocalLinkPairingOptions,
     PairingFailureReason,
     PairingHome,
     PairingMethod,
@@ -67,6 +69,10 @@ export {
 } from './discovery.ts'
 export type { ControllerHttpOptions, LocalSessionAuth } from './http.ts'
 export { createControllerHttp, toApiError } from './http.ts'
+export {
+    pairOverLocalLink,
+    recoverOverLocalLink,
+} from './local-link-pairing.ts'
 export type {
     LocalPairingProgress,
     LocalPairingStep,
@@ -125,6 +131,23 @@ export {
     webUpdateMemoryStore,
 } from './storage.ts'
 export { LanTransport } from './transports/lan.ts'
+export type { LocalLinkOptions } from './transports/local-link.ts'
+export { LocalLink } from './transports/local-link.ts'
+export type {
+    ControllerOnYourNetwork,
+    LocalLinkSetup,
+    LocalLinkSetupApi,
+    OpenWebRtcLinkOptions,
+    OpenWebSocketLinkOptions,
+} from './transports/local-link-open.ts'
+export {
+    claimLinkControllerId,
+    controllersOnYourNetwork,
+    convexLocalLinkSetup,
+    localLinkUrl,
+    openWebRtcLink,
+    openWebSocketLink,
+} from './transports/local-link-open.ts'
 export type { RelayApi, RelayTransportOptions } from './transports/relay.ts'
 export { RelayTransport } from './transports/relay.ts'
 export type {
