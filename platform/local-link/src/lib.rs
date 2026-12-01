@@ -5,6 +5,7 @@
 //! the messages hold: the caller signs the [`Answer`] and owns the protocol.
 
 mod frame;
+mod route;
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -20,6 +21,7 @@ use webrtc::peer_connection::{
 };
 
 use frame::{FrameError, Reassembler};
+pub use route::{CandidateKind, Route, RouteEnd};
 
 const GATHERING_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -130,6 +132,7 @@ impl Endpoint {
         Ok((
             answer,
             Link {
+                pc,
                 inbound,
                 channel,
                 _close: close,
@@ -166,6 +169,7 @@ async fn answer(
 
 /// One browser's data channel. Dropping it closes the link.
 pub struct Link {
+    pc: Arc<dyn PeerConnection>,
     inbound: mpsc::UnboundedReceiver<Vec<u8>>,
     channel: watch::Receiver<Option<Arc<dyn DataChannel>>>,
     _close: oneshot::Sender<()>,
@@ -175,6 +179,13 @@ impl Link {
     /// The next whole message, or `None` once the link has closed.
     pub async fn recv(&mut self) -> Option<Vec<u8>> {
         self.inbound.recv().await
+    }
+
+    /// The route ICE selected, once the browser has connected.
+    pub async fn route(&self) -> Option<Route> {
+        let ice = self.pc.sctp().await?.transport().ice_transport();
+        let pair = ice.get_selected_candidate_pair().await.ok()??;
+        Route::from_pair(pair.local(), pair.remote())
     }
 
     /// Sends one whole message, waiting for the browser's channel to open.
