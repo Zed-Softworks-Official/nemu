@@ -62,6 +62,7 @@ pub(super) async fn empty_home() -> DbPool {
     .await
     .unwrap()
     .unwrap();
+    nemu_home::test_support::clear_health_trend(&pool).await;
     nemu_home::identity::write_setting(&pool, REGISTERED_CONTROLLER_ID_SETTING, CONTROLLER_ID)
         .await
         .unwrap();
@@ -107,6 +108,15 @@ impl Home {
     /// A Home reading `host` instead of the real one.
     pub(super) async fn on_host(host: Arc<dyn nemu_system::Host>) -> Self {
         let state = app_state_on_host(empty_home().await, host);
+        let app = router(state.clone());
+        Self { state, app }
+    }
+
+    /// The same Home after Core restarts on `host`: the database stays, and
+    /// everything Core keeps in memory starts over.
+    pub(super) fn restarted_on(&self, host: Arc<dyn nemu_system::Host>) -> Self {
+        let mut state = app_state_on_host(self.state.db.clone(), host);
+        state.identity = Arc::clone(&self.state.identity);
         let app = router(state.clone());
         Self { state, app }
     }

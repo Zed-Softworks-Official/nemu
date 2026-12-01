@@ -6,13 +6,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::{DateTime, Duration, Utc};
 use nemu_system::{CpuTimes, FilesystemUsage, Host, HostModel};
-use serde::Serialize;
 use serde::ser::SerializeStruct;
+use serde::{Deserialize, Serialize};
 
 use crate::caller::AuthenticatedClient;
 use crate::capabilities::history_budget::{self, free_space_floor};
 use crate::error::Result;
 use crate::health::check_db;
+use crate::health_trend::{HostSample, TrendRecorder};
 use crate::pairing::members::active_membership;
 use crate::state::Home;
 
@@ -52,6 +53,12 @@ pub enum Severity {
 pub struct Reading<T> {
     measured: Option<(T, Severity)>,
     unit: Unit,
+}
+
+impl<T: Copy> Reading<T> {
+    fn value(&self) -> Option<T> {
+        self.measured.map(|(value, _)| value)
+    }
 }
 
 impl<T> Reading<T> {
@@ -107,7 +114,7 @@ impl<T: Serialize> Serialize for Reading<T> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Service {
     Core,
@@ -121,7 +128,7 @@ pub enum Service {
     ConvexLink,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ServiceStatus {
     Up,
@@ -248,7 +255,7 @@ pub struct SystemMonitor {
     offset: Mutex<Duration>,
     cpu: Mutex<CpuTracker>,
     services: Mutex<HashMap<Service, (ServiceStatus, DateTime<Utc>)>>,
-    last_convex_success: Mutex<Option<DateTime<Utc>>>,
+    trend: tokio::sync::Mutex<TrendRecorder>,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -262,27 +269,7 @@ impl SystemMonitor {
             offset: Mutex::new(Duration::zero()),
             cpu: Mutex::default(),
             services: Mutex::default(),
-            last_convex_success: Mutex::default(),
-        }
-    }
-
-    /// Notes a successful Convex call: a Controller session issued or
-    /// renewed, or a Convex endpoint that answered with success.
-    pub fn record_convex_success(&self) {
-        *locked(&self.last_convex_success) = Some(self.now());
-    }
-
-    /// The Convex link, measured passively: the Controller sends Convex no
-    /// probes. A live Relay subscription is a Convex call still answering.
-    pub fn convex_link(&self, relay_subscribed: bool) -> ServiceStatus {
-        if relay_subscribed {
-            self.record_convex_success();
-        }
-        let now = self.now();
-        match *locked(&self.last_convex_success) {
-            Some(at) if now - at < CONVEX_DEGRADED_AFTER => ServiceStatus::Up,
-            Some(at) if now - at < CONVEX_DOWN_AFTER => ServiceStatus::Degraded,
-            _ => ServiceStatus::Down,
+            trend: tokio::sync::Mutex::default(),
         }
     }
 
@@ -348,12 +335,35 @@ async fn sample(home: &Home) -> (Reading<f64>, Vec<ServiceReport>) {
     (cpu.reading(now), monitor.observe_services(statuses, now))
 }
 
+/// One pass of Core's sampler: samples the host and services, and keeps
+/// the Health trend.
+pub async fn tick(home: &Home) {
+    let (cpu, services) = sample(home).await;
+    let readings = home.system.host.readings();
+    let host = HostSample {
+        cpu_percent: cpu.value(),
+        cpu_temperature_celsius: readings.temperature.ok().map(|celsius| celsius.0),
+        memory_used_bytes: readings.memory.ok().map(|memory| memory.used_bytes),
+        disk_used_bytes: home
+            .capabilities
+            .postgres_data_dir()
+            .usage()
+            .ok()
+            .map(|disk| disk.used_bytes),
+    };
+    let now = home.system.now();
+    let mut trend = home.system.trend.lock().await;
+    if let Err(error) = trend.record(&home.db, now, host, &services).await {
+        tracing::warn!(error = %error.message, "could not keep the Health trend");
+    }
+}
+
 pub fn spawn_sampler(home: Home) {
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(SAMPLE_INTERVAL);
         loop {
             interval.tick().await;
-            sample(&home).await;
+            tick(&home).await;
         }
     });
 }
