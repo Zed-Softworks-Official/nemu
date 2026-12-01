@@ -399,7 +399,8 @@ export const releaseStatusSchema = z.object({
 
 /**
  * The body of the Updater's unauthenticated LAN Update status endpoint (port
- * 6369, ADR-0043). It carries no Platform version, reason or Home data.
+ * 6369, ADR-0043). It carries no Platform version, reason or Home data: the
+ * copying steps' progress is a percentage, out of 100, not bytes.
  */
 export const lanUpdateStatusSchema = z.discriminatedUnion('updating', [
     z.object({

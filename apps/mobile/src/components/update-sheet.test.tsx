@@ -198,7 +198,7 @@ describe.each([
         await passUntil('Updated to 0.4.10')
         expect(rendered.getSegments().at(-1)).toBe('settings')
         expect(
-            await screen.findByText('Last update: installed Release 0.4.10.')
+            await screen.findByText('Last update: Installed Release 0.4.10.')
         ).toBeTruthy()
         expect(screen.getByText('This is the latest Release.')).toBeTruthy()
         expect(controller.releaseUpdates).toHaveLength(1)
@@ -233,10 +233,9 @@ describe.each([
         controller.finishReleaseUpdate('rolledBack')
         await passUntil('Rolled back')
         expect(
-            await screen.findByText(
-                'Last update: rolled back because an Owner asked for it.'
-            )
+            await screen.findByText('Last update: Rolled back.')
         ).toBeTruthy()
+        expect(screen.getByText('An Owner asked to roll back.')).toBeTruthy()
         expect(screen.getByText('0.4.8')).toBeTruthy()
     })
 

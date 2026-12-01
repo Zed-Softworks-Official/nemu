@@ -7,7 +7,8 @@
         ".": "./src/index.ts",
         "./energy": "./src/energy.ts",
         "./system": "./src/system.ts",
-        "./testing": "./src/testing.ts"
+        "./testing": "./src/testing.ts",
+        "./update-copy": "./src/update-copy.ts"
     },
     "scripts": {
         "check-types": "tsc --noEmit",

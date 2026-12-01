@@ -1,9 +1,9 @@
 import { useController } from '@nemu/controller'
-import type {
-    RollbackReason,
-    UpdateResult,
-    UpdateStatusResponse,
-} from '@nemu/protocol'
+import {
+    lastUpdateCopy,
+    rollbackReasonCopy,
+} from '@nemu/controller/update-copy'
+import type { UpdateResult, UpdateStatusResponse } from '@nemu/protocol'
 import { useRouter, useSegments } from 'expo-router'
 import { useState } from 'react'
 import { View } from 'react-native'
@@ -85,12 +85,10 @@ function InstalledRelease({
                 </Text>
             </View>
             {release.lastUpdateResult ? (
-                <Text className="text-muted-foreground text-sm">
-                    {describeLastUpdate(
-                        release.lastUpdateResult,
-                        role === 'owner'
-                    )}
-                </Text>
+                <LastUpdate
+                    owner={role === 'owner'}
+                    result={release.lastUpdateResult}
+                />
             ) : null}
             {release.newerReleaseAvailable ? (
                 <View className="gap-1">
@@ -210,26 +208,25 @@ function OwnerReleaseActions({
     )
 }
 
-const ROLLBACK_REASONS: Record<RollbackReason, string> = {
-    healthCheckFailed: 'the health check failed',
-    recreateFailed: 'a service could not be restarted',
-    snapshotFailed: 'the Home data could not be saved first',
-    ownerRequested: 'an Owner asked for it',
-    commitFailed: 'the new Release could not be kept',
-}
-
 /** Platform versions and reasons are for Owners only. */
-function describeLastUpdate(result: UpdateResult, owner: boolean): string {
-    switch (result.outcome) {
-        case 'installed':
-            return owner && result.platformVersion
-                ? `Last update: installed Release ${result.platformVersion}.`
-                : 'Last update: installed a new Release.'
-        case 'rolledBack':
-            return owner && result.reason
-                ? `Last update: rolled back because ${ROLLBACK_REASONS[result.reason]}.`
-                : 'Last update: rolled back.'
-        case 'rollbackStuck':
-            return 'Last update: the rollback could not finish.'
-    }
+function LastUpdate({
+    result,
+    owner,
+}: {
+    result: UpdateResult
+    owner: boolean
+}) {
+    const shown: UpdateResult = owner ? result : { outcome: result.outcome }
+    return (
+        <View className="gap-1">
+            <Text className="text-muted-foreground text-sm">
+                Last update: {lastUpdateCopy(shown)}.
+            </Text>
+            {shown.outcome === 'rolledBack' && shown.reason ? (
+                <Text className="text-muted-foreground text-sm">
+                    {rollbackReasonCopy[shown.reason]}
+                </Text>
+            ) : null}
+        </View>
+    )
 }

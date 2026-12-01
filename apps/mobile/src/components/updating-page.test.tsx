@@ -177,7 +177,7 @@ describe.each([
 
         controller.finishReleaseUpdate('installed')
         await pass()
-        expect(screen.getByText('Update installed')).toBeTruthy()
+        expect(screen.getByText('Updated')).toBeTruthy()
         expect(screen.queryByText(/0\.4\./)).toBeNull()
     })
 
@@ -293,9 +293,10 @@ describe('the last Update result in Release settings', () => {
             })
         )
         expect(
-            await screen.findByText(
-                'Last update: rolled back because the health check failed.'
-            )
+            await screen.findByText('Last update: Rolled back.')
+        ).toBeTruthy()
+        expect(
+            screen.getByText('The new Release didn’t pass its health check.')
         ).toBeTruthy()
     })
 
@@ -304,7 +305,7 @@ describe('the last Update result in Release settings', () => {
             lake('owner', { outcome: 'installed', platformVersion: '0.4.9' })
         )
         expect(
-            await screen.findByText('Last update: installed Release 0.4.9.')
+            await screen.findByText('Last update: Installed Release 0.4.9.')
         ).toBeTruthy()
     })
 
@@ -313,7 +314,7 @@ describe('the last Update result in Release settings', () => {
             lake('member', { outcome: 'rolledBack', reason: 'recreateFailed' })
         )
         expect(
-            await screen.findByText('Last update: rolled back.')
+            await screen.findByText('Last update: Rolled back.')
         ).toBeTruthy()
         expect(screen.queryByText(/because/)).toBeNull()
     })
@@ -322,7 +323,7 @@ describe('the last Update result in Release settings', () => {
         await openSettings(lake('member', { outcome: 'rollbackStuck' }))
         expect(
             await screen.findByText(
-                'Last update: the rollback could not finish.'
+                'Last update: The rollback could not finish.'
             )
         ).toBeTruthy()
     })
