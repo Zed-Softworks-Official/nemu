@@ -259,6 +259,9 @@ pub struct SystemMonitor {
     services: Mutex<HashMap<Service, (ServiceStatus, DateTime<Utc>)>>,
     trend: tokio::sync::Mutex<TrendRecorder>,
     last_convex_success: Mutex<Option<DateTime<Utc>>>,
+    /// The Platform version and Release channel the Updater last reported,
+    /// so the identity block keeps them while the Updater is down.
+    last_release: Mutex<Option<(String, String)>>,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -275,7 +278,19 @@ impl SystemMonitor {
             services: Mutex::default(),
             trend: tokio::sync::Mutex::new(TrendRecorder::new(TrendJournal::new(trend_journal))),
             last_convex_success: Mutex::default(),
+            last_release: Mutex::default(),
         }
+    }
+
+    fn remember_release(
+        &self,
+        release: &std::result::Result<ReleaseStatus, String>,
+    ) -> Option<(String, String)> {
+        let mut last = locked(&self.last_release);
+        if let Ok(release) = release {
+            *last = Some((release.platform_version.clone(), release.channel.clone()));
+        }
+        last.clone()
     }
 
     /// Notes a successful Convex call: a Controller session issued or
@@ -393,6 +408,7 @@ pub async fn tick(home: &Home) {
         monitor.record_convex_success();
     }
     let release = home.updater.status_check();
+    monitor.remember_release(&release);
     let statuses = service_statuses(home, &release).await;
     let readings = monitor.host.readings();
     let now = monitor.now();
@@ -436,7 +452,7 @@ pub async fn read_system_status(home: &Home, auth: &AuthenticatedClient) -> Resu
     let now = monitor.now();
     let services = monitor.observe_services(statuses, now);
     let cpu = locked(&monitor.cpu).reading(now);
-    let release = release.ok();
+    let release = monitor.remember_release(&release);
     let readings = monitor.host.readings();
     let disk = home.capabilities.postgres_data_dir().usage().ok();
     let history = history_budget::load_snapshot(home)
@@ -450,8 +466,8 @@ pub async fn read_system_status(home: &Home, auth: &AuthenticatedClient) -> Resu
     let memory = readings.memory.ok();
     Ok(SystemStatus {
         identity: Identity {
-            platform_version: release.as_ref().map(|r| r.platform_version.clone()),
-            release_channel: release.map(|r| r.channel),
+            platform_version: release.as_ref().map(|(version, _)| version.clone()),
+            release_channel: release.map(|(_, channel)| channel),
             core_uptime: seconds(readings.core_uptime.ok()),
             host_uptime: seconds(readings.host_uptime.ok()),
             controller_id: home.identity.controller_id.clone(),

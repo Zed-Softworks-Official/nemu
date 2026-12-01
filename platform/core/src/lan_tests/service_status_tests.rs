@@ -187,6 +187,27 @@ async fn the_updater_is_down_when_its_socket_does_not_answer() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_down_updater_keeps_the_last_release_it_reported() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let mut household = household().await;
+    let updater = AnsweringUpdater::start();
+    household.home.state.updater = Arc::new(SocketUpdater::new(&updater.path));
+    household.home = household.home.rebuilt();
+    assert_eq!(
+        household.status().await["identity"]["platformVersion"],
+        "0.4.9"
+    );
+
+    drop(updater);
+
+    let body = household.status().await;
+    assert_eq!(service(&body, "updater")["status"], "down");
+    assert_eq!(body["identity"]["platformVersion"], "0.4.9");
+    assert_eq!(body["identity"]["releaseChannel"], "stable");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_hung_manifest_download_leaves_the_updater_up_with_its_release() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let mut household = household().await;
