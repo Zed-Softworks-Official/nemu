@@ -137,3 +137,29 @@ describe('LanTransport Service log tail', () => {
         )
     })
 })
+
+describe('LanTransport Service log tail on a busy Controller', () => {
+    it('waits for a slow snapshot longer than for a Command', async () => {
+        transport.disconnect()
+        core.close()
+        core = new FakeSocketServer()
+        transport = new LanTransport({
+            baseUrl: await core.listen(),
+            reconnectBaseMs: 60_000,
+            commandTimeoutMs: 50,
+        })
+        await transport.connect()
+        core.answer = () => []
+        const { listener } = watching()
+
+        const tail = transport.tailServiceLog({ service: 'core' }, listener)
+        await until(() => core.received.length === 1)
+        await new Promise((resolve) => setTimeout(resolve, 150))
+        core.send(started(core.received[0]?.requestId, ['core started']))
+
+        assert.deepEqual((await tail).snapshot, {
+            lines: ['core started'],
+            truncated: false,
+        })
+    })
+})

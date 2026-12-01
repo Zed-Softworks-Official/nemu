@@ -10,14 +10,18 @@ use nemu_home::Home;
 use nemu_home::caller::AuthenticatedClient;
 use nemu_home::service_log::{LiveTail, ServiceLogRequest, start_service_log_tail};
 use serde_json::{Value, json};
+use tokio::task::{AbortHandle, JoinSet};
 use tokio::time::Instant;
 
 /// Tails end after the client sends nothing on their WebSocket for this long.
 pub(crate) const TAIL_IDLE: Duration = Duration::from_secs(30 * 60);
 
 /// The Service log tails one WebSocket runs, by `requestId`. Dropping it
-/// ends them all.
+/// ends them all. A tail starts off the socket's loop, since reading its
+/// snapshot can take seconds.
 pub(crate) struct SocketTails {
+    starting: JoinSet<(String, nemu_home::Result<LiveTail>)>,
+    starts: HashMap<String, AbortHandle>,
     running: HashMap<String, LiveTail>,
     outgoing: VecDeque<Value>,
     last_activity: Instant,
@@ -26,6 +30,8 @@ pub(crate) struct SocketTails {
 impl SocketTails {
     pub(crate) fn new() -> Self {
         Self {
+            starting: JoinSet::new(),
+            starts: HashMap::new(),
             running: HashMap::new(),
             outgoing: VecDeque::new(),
             last_activity: Instant::now(),
@@ -37,38 +43,38 @@ impl SocketTails {
         self.last_activity = Instant::now();
     }
 
-    /// Starts a tail and returns the reply: its snapshot, or the refusal.
-    pub(crate) async fn start(
+    /// Starts a tail. Its snapshot, or its refusal, comes from [`Self::next`];
+    /// a refusal that needs no Log reader comes back at once.
+    pub(crate) fn start(
         &mut self,
         home: &Home,
         auth: &AuthenticatedClient,
         request_id: String,
         request: ServiceLogRequest,
-    ) -> Value {
-        if self.running.contains_key(&request_id) {
-            return refusal(
+    ) -> Option<Value> {
+        if self.running.contains_key(&request_id) || self.starts.contains_key(&request_id) {
+            return Some(refusal(
                 &request_id,
                 "tail_already_running",
                 "A tail with this requestId is already running on this socket.",
-            );
+            ));
         }
-        match start_service_log_tail(home, auth, request).await {
-            Ok(tail) => {
-                let reply = json!({
-                    "type": "serviceLogTailStarted",
-                    "requestId": request_id,
-                    "lines": tail.snapshot.lines,
-                    "truncated": tail.snapshot.truncated,
-                });
-                self.running.insert(request_id, tail);
-                reply
-            }
-            Err(error) => refusal(&request_id, &error.code, &error.message),
-        }
+        let (home, auth, id) = (home.clone(), auth.clone(), request_id.clone());
+        let start = self.starting.spawn(async move {
+            let started = start_service_log_tail(&home, &auth, request).await;
+            (id, started)
+        });
+        self.starts.insert(request_id, start);
+        None
     }
 
-    /// Ends the client's tail. `None` when no such tail runs.
+    /// Ends the client's tail, or stops it starting. `None` when no such
+    /// tail runs.
     pub(crate) fn end(&mut self, request_id: &str) -> Option<Value> {
+        if let Some(start) = self.starts.remove(request_id) {
+            start.abort();
+            return Some(ended(request_id, "closed"));
+        }
         self.running
             .remove(request_id)
             .map(|_| ended(request_id, "closed"))
@@ -81,11 +87,31 @@ impl SocketTails {
             if let Some(message) = self.outgoing.pop_front() {
                 return message;
             }
-            if self.running.is_empty() {
+            if self.running.is_empty() && self.starting.is_empty() {
                 return std::future::pending().await;
             }
+            let idle_at = self.last_activity + TAIL_IDLE;
             tokio::select! {
-                () = tokio::time::sleep_until(self.last_activity + TAIL_IDLE) => {
+                Some(done) = self.starting.join_next(), if !self.starting.is_empty() => {
+                    let Ok((request_id, started)) = done else {
+                        continue;
+                    };
+                    self.starts.remove(&request_id);
+                    return match started {
+                        Ok(tail) => {
+                            let reply = json!({
+                                "type": "serviceLogTailStarted",
+                                "requestId": request_id,
+                                "lines": tail.snapshot.lines,
+                                "truncated": tail.snapshot.truncated,
+                            });
+                            self.running.insert(request_id, tail);
+                            reply
+                        }
+                        Err(error) => refusal(&request_id, &error.code, &error.message),
+                    };
+                }
+                () = tokio::time::sleep_until(idle_at), if !self.running.is_empty() => {
                     if self.last_activity + TAIL_IDLE <= Instant::now() {
                         for (request_id, _) in self.running.drain() {
                             self.outgoing.push_back(ended(&request_id, "idle"));
@@ -100,7 +126,7 @@ impl SocketTails {
                             Poll::Pending => None,
                         })
                         .unwrap_or(Poll::Pending)
-                }) => {
+                }), if !self.running.is_empty() => {
                     return match line {
                         Some(line) => json!({
                             "type": "serviceLogLine",

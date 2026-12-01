@@ -327,8 +327,9 @@ async fn handle_client_text(
             since,
         } => {
             let request = ServiceLogRequest { service, since };
-            let reply = tails.start(&state.home, auth, request_id, request).await;
-            send_json(sender, reply).await?;
+            if let Some(reply) = tails.start(&state.home, auth, request_id, request) {
+                send_json(sender, reply).await?;
+            }
         }
         ClientWsMessage::EndServiceLogTail { request_id } => {
             if let Some(reply) = tails.end(&request_id) {
