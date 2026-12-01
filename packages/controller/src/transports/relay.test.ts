@@ -703,7 +703,7 @@ describe('ControllerConnection over Relay', () => {
         }
     })
 
-    it('reports the Controller unreachable when only the Relay answers this device', async () => {
+    it('reports the Controller unreachable, Home network unknown, when only the Relay answers this device', async () => {
         const mailbox = new FakeRelayMailbox({ answer: () => undefined })
         await mailbox.pair()
         const connection = new ControllerConnection({
@@ -728,7 +728,7 @@ describe('ControllerConnection over Relay', () => {
         try {
             assert.equal(connection.getStatus().mode, 'offline')
             assert.deepEqual(connection.getUnreachable(), {
-                homeNetwork: false,
+                homeNetwork: 'unknown',
                 relay: true,
             })
         } finally {

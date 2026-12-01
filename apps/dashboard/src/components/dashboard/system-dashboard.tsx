@@ -1,6 +1,6 @@
 'use client'
 
-import { useController } from '@nemu/controller'
+import { type HomeNetworkReach, useController } from '@nemu/controller'
 import type {
     ReadingLevel,
     ServiceReport,
@@ -401,7 +401,7 @@ function UnreachableBanner({
     lastUpdated,
     onReconnect,
 }: {
-    homeNetwork: boolean
+    homeNetwork: HomeNetworkReach
     relay: boolean
     lastUpdated: string | null
     onReconnect: () => void
@@ -426,20 +426,23 @@ function UnreachableBanner({
     )
 }
 
+const reachabilityLabel = {
+    true: 'reachable from this device',
+    false: 'not reachable from this device',
+    unknown: 'unknown from this device',
+} as const
+
 function Reachability({
     label,
     reachable,
 }: {
     label: string
-    reachable: boolean
+    reachable: HomeNetworkReach
 }) {
     return (
         <li>
-            <Badge variant={reachable ? 'outline' : 'destructive'}>
-                {label}:{' '}
-                {reachable
-                    ? 'reachable from this device'
-                    : 'not reachable from this device'}
+            <Badge variant={reachable === false ? 'destructive' : 'outline'}>
+                {label}: {reachabilityLabel[`${reachable}`]}
             </Badge>
         </li>
     )
