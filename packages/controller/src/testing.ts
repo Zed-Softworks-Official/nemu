@@ -479,7 +479,7 @@ export class FakeController {
         return apply()
     }
 
-    /** @internal Like Core's `LAN_ONLY_ACTIONS`. */
+    /** @internal Like Core's `LocalLinkOnly` rule for Matter actions. */
     refuseLanOnly(type: string, via: TransportMode): void {
         const lanOnly = ['commissionMatter', 'getMatterWifi', 'saveMatterWifi']
         if (via === 'relay' && lanOnly.includes(type)) {

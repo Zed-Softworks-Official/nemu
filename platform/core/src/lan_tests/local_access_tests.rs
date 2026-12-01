@@ -1106,9 +1106,13 @@ async fn nothing_in_a_relay_envelope_authenticates_as_an_access_client() {
         &phone.signing,
     )
     .unwrap();
-    let response = nemu_relay::handler::handle_sealed_request(&home.relay(), &sealed)
-        .await
-        .unwrap();
+    let response = nemu_relay::handler::handle_sealed_request(
+        &home.relay(),
+        nemu_relay::handler::RequestPath::Relay,
+        &sealed,
+    )
+    .await
+    .unwrap();
     let reply: Value = serde_json::from_slice(
         &open_response(&response, &sealed, &keys, &phone.pinned.signing_key).unwrap(),
     )
@@ -1162,9 +1166,13 @@ async fn nothing_in_a_relay_envelope_authenticates_as_an_access_client() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
     // Replaying the stored request is refused before it runs again.
-    let replayed = nemu_relay::handler::handle_sealed_request(&home.relay(), &sealed)
-        .await
-        .unwrap();
+    let replayed = nemu_relay::handler::handle_sealed_request(
+        &home.relay(),
+        nemu_relay::handler::RequestPath::Relay,
+        &sealed,
+    )
+    .await
+    .unwrap();
     let refusal: Value = serde_json::from_slice(
         &open_response(&replayed, &sealed, &keys, &phone.pinned.signing_key).unwrap(),
     )

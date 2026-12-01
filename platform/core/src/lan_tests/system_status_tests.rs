@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 
 use super::local_access_tests::{CONTROLLER_ID, Client, Home, identity_body, open_session, pair};
 use nemu_home::relay_crypto::envelope::{RequestHeader, open_response, seal_request};
-use nemu_relay::handler::{INITIAL_IDENTITY_EPOCH, handle_sealed_request};
+use nemu_relay::handler::{INITIAL_IDENTITY_EPOCH, RequestPath, handle_sealed_request};
 
 pub(super) const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -500,7 +500,7 @@ pub(super) async fn relay_action(
         &client.signing,
     )
     .unwrap();
-    let reply = handle_sealed_request(&home.relay(), &sealed)
+    let reply = handle_sealed_request(&home.relay(), RequestPath::Relay, &sealed)
         .await
         .expect("Core answers over Relay");
     let plaintext = open_response(&reply, &sealed, &keys, &client.pinned.signing_key).unwrap();

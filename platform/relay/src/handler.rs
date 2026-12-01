@@ -1,6 +1,8 @@
-//! Core's handler for sealed Relay requests (ADR-0001, NEM-129).
+//! Core's handler for sealed requests (ADR-0001, NEM-129, ADR-0044).
 //!
-//! A request arrives from the Relay mailbox as a [`SealedRequest`]. Before
+//! A request arrives as a [`SealedRequest`] on a [`RequestPath`]: the Relay
+//! mailbox or a Local link. The path only decides which actions may run
+//! ([`dispatch::parse_action`]); everything else is the same on both. Before
 //! anything is decrypted, [`open_request`] rejects, in order: a wrong Home, a
 //! retired identity epoch, an expired envelope (60 seconds of clock skew), an
 //! unknown or tombstoned Access Client, a bad signature, and a counter that
@@ -42,13 +44,23 @@ use nemu_home::relay_crypto::envelope::{
 use nemu_home::relay_requests::{self, Claim};
 use nemu_protocol::relay_error;
 
-/// Handles one sealed request. Returns the sealed reply to post to the
-/// mailbox, or `None` when the request is dropped.
+/// The path a sealed request arrived on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RequestPath {
+    /// A direct connection over the Home network.
+    LocalLink,
+    /// The Relay mailbox in Convex.
+    Relay,
+}
+
+/// Handles one sealed request that arrived on `path`. Returns the sealed
+/// reply to send back on it, or `None` when the request is dropped.
 pub async fn handle_sealed_request(
     state: &RelayState,
+    path: RequestPath,
     sealed: &SealedRequest,
 ) -> Option<SealedResponse> {
-    match handle(state, sealed).await {
+    match handle(state, path, sealed).await {
         Ok(reply) => reply,
         Err(error) => {
             // The error never carries envelope contents.
@@ -65,6 +77,7 @@ struct Caller {
 
 async fn handle(
     state: &RelayState,
+    path: RequestPath,
     sealed: &SealedRequest,
 ) -> Result<Option<SealedResponse>, String> {
     let identity_epoch = current_identity_epoch(&state.home).await?;
@@ -106,7 +119,7 @@ async fn handle(
         return Ok(None);
     }
 
-    let reply = match dispatch::parse_action(&opened.plaintext) {
+    let reply = match dispatch::parse_action(&opened.plaintext, path) {
         Ok(action) => {
             run(
                 state,
