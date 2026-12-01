@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it, mock } from 'node:test'
-import type { SessionRole, UpdateStatusResponse } from '@nemu/protocol'
+import {
+    ApiError,
+    type SessionRole,
+    type UpdateStatusResponse,
+} from '@nemu/protocol'
 import { ControllerConnection } from './connection.ts'
 import {
     FakeController,
@@ -358,5 +362,39 @@ describe('Update follower', () => {
         await pass(UPDATE_POLL_MS)
 
         assert.deepEqual(connection.getFollowedUpdate(), { phase: 'idle' })
+    })
+
+    it('reads Release status as soon as a Command is refused for maintenance', async () => {
+        const controller = home()
+        const connection = connect(controller)
+        await connection.start()
+        controller.startReleaseUpdate('install', 'relay', '0.4.0')
+
+        const result = await connection.sendCommand({
+            deviceId: 'lamp',
+            payload: { on: true },
+        })
+        await settle()
+
+        assert.equal(result.error?.code, 'maintenance')
+        assert.equal(connection.getFollowedUpdate().phase, 'updating')
+    })
+
+    it('reads Release status as soon as a Command request is refused for maintenance', async () => {
+        const controller = home()
+        const connection = connect(controller)
+        await connection.start()
+        controller.startReleaseUpdate('install', 'relay', '0.4.0')
+        controller.commandResult = () => {
+            throw new ApiError('maintenance', 'the home is in maintenance', 409)
+        }
+
+        await assert.rejects(
+            connection.sendCommand({ deviceId: 'lamp', payload: {} }),
+            { code: 'maintenance' }
+        )
+        await settle()
+
+        assert.equal(connection.getFollowedUpdate().phase, 'updating')
     })
 })

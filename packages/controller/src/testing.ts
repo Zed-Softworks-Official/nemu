@@ -134,12 +134,25 @@ export class FakeController {
     lanSessionRefused = false
     /** Set false to act as a Controller that cannot answer a Rooms request. */
     roomsAvailable = true
-    /** Override to script Command outcomes. */
-    commandResult: (command: DeviceCommand) => CommandResult = () => ({
-        requestId: `request-${this.commands.length}`,
-        ok: true,
-        outcome: 'accepted',
-    })
+    /**
+     * Override to script Command outcomes. By default, Core refuses a new
+     * Command while an Update holds maintenance and accepts it otherwise.
+     */
+    commandResult: (command: DeviceCommand) => CommandResult = () =>
+        this.releaseStatus?.maintenanceMode
+            ? {
+                  requestId: `request-${this.commands.length}`,
+                  ok: false,
+                  error: {
+                      code: 'maintenance',
+                      message: 'the home is in maintenance',
+                  },
+              }
+            : {
+                  requestId: `request-${this.commands.length}`,
+                  ok: true,
+                  outcome: 'accepted',
+              }
     /** Commands received, in order, with the transport that carried them. */
     readonly commands: Array<{ command: DeviceCommand; via: TransportMode }> =
         []
