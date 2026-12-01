@@ -27,6 +27,7 @@ type Setup = FakeRelayMailboxOptions & {
     pair?: boolean
     counterStart?: number
     connectTimeoutMs?: number
+    controllerProbeTimeoutMs?: number
 }
 
 async function relayWith(setup: Setup = {}) {
@@ -41,6 +42,7 @@ async function relayWith(setup: Setup = {}) {
         pollIntervalMs: 1,
         commandTimeoutMs: setup.commandTimeoutMs ?? 2_000,
         connectTimeoutMs: setup.connectTimeoutMs ?? 2_000,
+        controllerProbeTimeoutMs: setup.controllerProbeTimeoutMs ?? 2_000,
         ...(setup.membershipRefreshMs === undefined
             ? {}
             : { membershipRefreshMs: setup.membershipRefreshMs }),
@@ -148,6 +150,7 @@ describe('RelayTransport seals every request', () => {
                 commandTimeoutMs: 5_000,
             },
             async ({ mailbox, relay }) => {
+                const connectedAt = mailbox.wire.length
                 const before = Date.now()
                 await relay.getRooms()
                 await relay.getRooms()
@@ -157,7 +160,7 @@ describe('RelayTransport seals every request', () => {
                     [...counters].sort((a, b) => a - b),
                     counters.map((_, i) => i + 1)
                 )
-                for (const { header } of mailbox.wire) {
+                for (const { header } of mailbox.wire.slice(connectedAt)) {
                     assert.ok(header.expiresAt >= before + 5_000)
                     assert.ok(header.expiresAt <= Date.now() + 5_000)
                 }
@@ -278,6 +281,7 @@ describe('RelayTransport keeps its keys whatever Convex does to a request', () =
                 answer: answering({ type: 'rooms', rooms }),
                 commandTimeoutMs: 200,
             })
+            const connection = await connectionOver(mailbox, relay)
             // Even a Controller that answers a bad signature, signed with
             // its real key, cannot answer the request the client sent.
             mailbox.answersBadSignatures = true
@@ -286,7 +290,6 @@ describe('RelayTransport keeps its keys whatever Convex does to a request', () =
                 mailbox.wire.at(-1)?.header.requestId
                     ? rewrite(sealed)
                     : sealed
-            const connection = await connectionOver(mailbox, relay)
             try {
                 await assert.rejects(connection.getRooms(), /timed out/)
                 assert.ok(
@@ -391,9 +394,9 @@ describe('RelayTransport recovers from signed refusals', () => {
                     type: 'room',
                     room: { id: 'den', name: 'Den' },
                 }),
-                identityEpoch: 2,
             },
             async ({ mailbox, relay }) => {
+                mailbox.identityEpoch = 2
                 await relay.createRoom({ name: 'Den' })
                 const sends = mailbox.wire.filter(
                     (s) =>
@@ -700,6 +703,39 @@ describe('ControllerConnection over Relay', () => {
         }
     })
 
+    it('reports the Controller unreachable when only the Relay answers this device', async () => {
+        const mailbox = new FakeRelayMailbox({ answer: () => undefined })
+        await mailbox.pair()
+        const connection = new ControllerConnection({
+            reprobeIntervalMs: 60_000,
+            controllerId: FAKE_HOME_ID,
+            accessClientKeyStore: mailbox.keyStore,
+            connectors: {
+                discover: async () => null,
+                createRelayTransport: ({ controllerId }) =>
+                    new RelayTransport({
+                        convex: mailbox.convex,
+                        api: FAKE_RELAY_API,
+                        controllerId,
+                        keyStore: mailbox.keyStore,
+                        counter: createMemoryRelayCounter(0),
+                        pollIntervalMs: 1,
+                        controllerProbeTimeoutMs: 50,
+                    }),
+            },
+        })
+        await connection.start()
+        try {
+            assert.equal(connection.getStatus().mode, 'offline')
+            assert.deepEqual(connection.getUnreachable(), {
+                homeNetwork: false,
+                relay: true,
+            })
+        } finally {
+            connection.stop()
+        }
+    })
+
     it('stays offline without keys for the Home', async () => {
         const mailbox = new FakeRelayMailbox()
         const connection = new ControllerConnection({
@@ -738,6 +774,22 @@ describe('Relay without a network', () => {
             })
             assert.deepEqual(mailbox.wire, [])
             assert.deepEqual(mailbox.watches, [])
+        } finally {
+            relay.disconnect()
+        }
+    })
+
+    it('refuses to connect while the Controller answers nothing', async () => {
+        const { mailbox, relay } = await relayWith({
+            answer: () => undefined,
+            controllerProbeTimeoutMs: 50,
+        })
+        try {
+            await assert.rejects(relay.connect(), /timed out/)
+            assert.deepEqual(
+                mailbox.opened.map((m) => m.type),
+                ['watchCapabilityChanges']
+            )
         } finally {
             relay.disconnect()
         }
@@ -990,9 +1042,6 @@ describe('RelayTransport outcomes, as on LAN', () => {
 describe('RelayTransport acknowledges Relay replies', () => {
     it('acknowledges a request’s reply once it has it, and only then', async () => {
         await withRelay({}, async ({ mailbox, relay }) => {
-            await until(() => mailbox.pendingRequestIds().length > 0)
-            const watch = mailbox.pendingRequestIds()[0] ?? ''
-            await mailbox.respond(watch, { type: 'capabilityWatchAck' })
             await until(() => mailbox.stored.length === 0)
 
             const result = relay.getRooms()
