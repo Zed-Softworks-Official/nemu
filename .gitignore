@@ -127,3 +127,6 @@ yarn-error.log*
 !infra/mosquitto/acl.conf
 
 .claude/worktrees
+
+# Core dev data (platform/core/scripts/dev.sh)
+/.nemu-dev/
