@@ -33,6 +33,8 @@ import {
     type RenameRoomRequest,
     type Room,
     type SaveMatterWifiRequest,
+    type ServiceLogRequest,
+    type ServiceLogSnapshot,
     type SessionResponse,
     type SwitchReleaseChannelResponse,
     type SystemStatus,
@@ -142,6 +144,8 @@ type ControllerContextValue = {
     getSession: () => Promise<SessionResponse>
     getSystemStatus: () => Promise<SystemStatus>
     getHealthTrend: (since?: string) => Promise<HealthTrend>
+    /** Owners only. Rejects with an `ApiError` coded by `serviceLogErrorCode`. */
+    getServiceLog: (request: ServiceLogRequest) => Promise<ServiceLogSnapshot>
     installRelease: (platformVersion?: string) => Promise<ApplyUpdateResponse>
     rollbackRelease: () => Promise<ApplyUpdateResponse>
     /** The install or rollback this client started, if any. */
@@ -387,6 +391,10 @@ export function ControllerProvider({
         (since?: string) => connection.getHealthTrend(since),
         [connection]
     )
+    const getServiceLog = useCallback(
+        (request: ServiceLogRequest) => connection.getServiceLog(request),
+        [connection]
+    )
     const installRelease = useCallback(
         (platformVersion?: string) =>
             connection.installRelease(platformVersion),
@@ -449,6 +457,7 @@ export function ControllerProvider({
             getReleaseStatus,
             getSystemStatus,
             getHealthTrend,
+            getServiceLog,
             installRelease,
             rollbackRelease,
             releaseUpdate,
@@ -494,6 +503,7 @@ export function ControllerProvider({
             getReleaseStatus,
             getSystemStatus,
             getHealthTrend,
+            getServiceLog,
             installRelease,
             rollbackRelease,
             releaseUpdate,
