@@ -389,7 +389,7 @@ export default function SettingsPage() {
                             </div>
                             <Separator />
                             <div className="grid gap-4 sm:grid-cols-2">
-                                <div className="min-w-0 sm:col-span-2">
+                                <div className="sm:col-span-2">
                                     <p className="text-muted-foreground text-xs">
                                         Local address
                                     </p>
@@ -400,7 +400,7 @@ export default function SettingsPage() {
                                         <FixInsecureLanButton align="start" />
                                     </div>
                                 </div>
-                                <div className="min-w-0 sm:col-span-2">
+                                <div className="sm:col-span-2">
                                     <p className="text-muted-foreground text-xs">
                                         Controller ID
                                     </p>
