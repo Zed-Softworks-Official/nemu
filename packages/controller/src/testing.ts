@@ -194,6 +194,8 @@ export class FakeController {
     healthTrend: HealthTrend = { samples: [], events: [] }
     /** The most samples one Health trend reply carries, as Core caps it. */
     healthTrendPageSize = 500
+    /** Set true to act as a Controller that answers but cannot read its trend. */
+    healthTrendUnreadable = false
     /** Health trend reads, with the transport and `since` each carried. */
     readonly healthTrendRequests: {
         via: TransportMode
@@ -581,6 +583,14 @@ export class FakeController {
                 'This Membership is not active',
                 403
             )
+        }
+        if (this.healthTrendUnreadable) {
+            // As each transport reports it: an HTTP 500 over LAN, a signed
+            // refusal with no HTTP status over Relay.
+            const [code, message] = ['internal', 'health trend query failed']
+            throw via === 'relay'
+                ? new SignedRefusal(code, message)
+                : new ApiError(code, message, 500)
         }
         this.healthTrendRequests.push({ via, since })
         const newer = ({ at }: { at: string }) =>

@@ -110,6 +110,22 @@ for (const via of ['lan', 'relay'] as const) {
             ])
         })
 
+        it('keeps the connection when the Controller answers with a refusal', async () => {
+            const controller = home()
+            const connection = await connected(via, controller)
+            const modes: string[] = []
+            connection.subscribeStatus((status) => modes.push(status.mode))
+            controller.healthTrendUnreadable = true
+
+            await assert.rejects(
+                connection.getHealthTrend(),
+                (error: unknown) =>
+                    error instanceof ApiError && error.code === 'internal'
+            )
+
+            assert.deepEqual(modes, [via])
+        })
+
         it('refuses an inactive Membership', async () => {
             const controller = home()
             const connection = await connected(via, controller)
