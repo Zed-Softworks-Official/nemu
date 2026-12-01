@@ -47,7 +47,8 @@ FROM debian:bookworm-slim AS runtime
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates libpq5 curl \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --system --create-home --uid 10001 nemu
+    && useradd --system --create-home --uid 10001 nemu \
+    && install -d -o nemu -g nemu /var/lib/nemu
 
 COPY --from=builder /usr/local/bin/nemu-core /usr/local/bin/nemu-core
 

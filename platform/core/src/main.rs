@@ -92,7 +92,10 @@ async fn main() {
         Some(firmware) => reader.with_firmware_at(firmware),
         None => reader,
     });
-    let system = Arc::new(nemu_home::system::SystemMonitor::new(Arc::clone(&host)));
+    let system = Arc::new(nemu_home::system::SystemMonitor::new(
+        Arc::clone(&host),
+        config.health_trend_journal_path.clone(),
+    ));
     let convex = match &config.convex_site_url {
         Some(site_url) => {
             match registration::ControllerSessions::http(

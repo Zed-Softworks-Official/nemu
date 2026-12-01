@@ -16,6 +16,9 @@ use serde_json::{Value, json};
 /// container. Compose bind-mounts the host's `/opt/nemu/run` here (ADR-0033).
 pub const DEFAULT_UPDATER_SOCKET: &str = "/run/nemu-updater/updater.sock";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(45);
+const STATUS_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
+/// What an Updater answers to an operation it does not know.
+const UNKNOWN_REQUEST: &str = "unknown request";
 const MAINTENANCE_TIMEOUT: Duration = Duration::from_secs(2);
 const MAINTENANCE_CACHE: Duration = Duration::from_secs(2);
 
@@ -74,11 +77,9 @@ impl SocketUpdater {
             _ => call(),
         }
     }
-}
 
-impl UpdaterControl for SocketUpdater {
-    fn status(&self) -> Result<ReleaseStatus, String> {
-        let value = self.request(json!({ "op": "status" }), REQUEST_TIMEOUT)?;
+    fn status_within(&self, op: &str, timeout: Duration) -> Result<ReleaseStatus, String> {
+        let value = self.request(json!({ "op": op }), timeout)?;
         let status = value
             .get("status")
             .ok_or_else(|| "the Updater sent no status".to_string())?;
@@ -99,6 +100,23 @@ impl UpdaterControl for SocketUpdater {
             rollback_snapshot_available: flag("rollbackSnapshotAvailable"),
             rollback_stuck: flag("rollbackStuck"),
         })
+    }
+}
+
+impl UpdaterControl for SocketUpdater {
+    fn status(&self) -> Result<ReleaseStatus, String> {
+        self.status_within("status", REQUEST_TIMEOUT)
+    }
+
+    /// Asks for the local status, which skips the channel manifest download.
+    /// An Updater that predates it gets the full status call instead.
+    fn status_check(&self) -> Result<ReleaseStatus, String> {
+        match self.status_within("localStatus", STATUS_CHECK_TIMEOUT) {
+            Err(error) if error == UNKNOWN_REQUEST => {
+                self.status_within("status", STATUS_CHECK_TIMEOUT)
+            }
+            checked => checked,
+        }
     }
 
     fn install(&self, platform_version: Option<&str>) -> Result<(), String> {
@@ -236,6 +254,37 @@ mod tests {
                 r#"{"op":"switchChannel","channel":"stable"}"#,
                 r#"{"op":"maintenance"}"#,
             ]
+        );
+    }
+
+    #[test]
+    fn the_status_check_asks_for_the_local_status() {
+        let (socket, server) = fake_updater_socket(vec![
+            r#"{"ok":true,"status":{"platformVersion":"0.1.1","channel":"canary"}}"#,
+        ]);
+        let updater = super::SocketUpdater::new(&socket);
+
+        let status = updater.status_check().expect("status check");
+
+        assert_eq!(status.platform_version, "0.1.1");
+        assert_eq!(status.channel, "canary");
+        assert_eq!(server.join().unwrap(), [r#"{"op":"localStatus"}"#]);
+    }
+
+    #[test]
+    fn the_status_check_falls_back_to_the_status_of_an_older_updater() {
+        let (socket, server) = fake_updater_socket(vec![
+            r#"{"ok":false,"error":"unknown request"}"#,
+            r#"{"ok":true,"status":{"platformVersion":"0.1.1","channel":"stable"}}"#,
+        ]);
+        let updater = super::SocketUpdater::new(&socket);
+
+        let status = updater.status_check().expect("status check");
+
+        assert_eq!(status.platform_version, "0.1.1");
+        assert_eq!(
+            server.join().unwrap(),
+            [r#"{"op":"localStatus"}"#, r#"{"op":"status"}"#]
         );
     }
 

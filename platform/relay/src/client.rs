@@ -48,6 +48,7 @@ async fn run_relay_loop(state: RelayState) {
         info!("NEMU_CONVEX_SITE_URL unset; relay client disabled");
         return;
     };
+    state.home.health.set_relay(false);
     let site_url = link.site_url;
     let convex = link.sessions;
     let cloud_url = convex_cloud_url(&site_url, link.cloud_url_override.as_deref());

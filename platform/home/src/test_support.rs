@@ -99,13 +99,42 @@ impl UpdaterControl for MissingUpdater {
 
 /// A History journal path no other test Home in this process shares.
 fn test_journal_path() -> std::path::PathBuf {
+    test_file(crate::config::HISTORY_JOURNAL_FILE)
+}
+
+/// A file no other test uses.
+pub fn test_file(name: &str) -> std::path::PathBuf {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    std::env::temp_dir().join(format!(
-        "nemu-test-{}-{n}-{}",
-        std::process::id(),
-        crate::config::HISTORY_JOURNAL_FILE
-    ))
+    std::env::temp_dir().join(format!("nemu-test-{}-{n}-{name}", std::process::id()))
+}
+
+/// The same Controller's monitor after Core restarts on `host`: what it
+/// kept in memory starts over, and its Health trend journal stays.
+pub fn system_restarted_on(
+    system: &crate::system::SystemMonitor,
+    host: Arc<dyn nemu_system::Host>,
+) -> crate::system::SystemMonitor {
+    crate::system::SystemMonitor::new(host, trend_journal_path(system))
+}
+
+/// The Health trend journal's entries, one JSON value a line.
+pub fn health_trend_journal(system: &crate::system::SystemMonitor) -> Vec<JsonValue> {
+    std::fs::read_to_string(trend_journal_path(system))
+        .unwrap_or_default()
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("a journal entry"))
+        .collect()
+}
+
+fn trend_journal_path(system: &crate::system::SystemMonitor) -> std::path::PathBuf {
+    system
+        .trend
+        .try_lock()
+        .expect("no tick is running")
+        .journal
+        .path
+        .clone()
 }
 
 /// A host whose readings a test scripts. A reading left `None` is
@@ -195,7 +224,10 @@ pub fn home_on_host(pool: DbPool, controller_id: &str, host: Arc<dyn nemu_system
         commands: Arc::new(NullPublisher),
         events: tokio::sync::broadcast::channel(8).0,
         health: Arc::new(HealthFlags::default()),
-        system: Arc::new(crate::system::SystemMonitor::new(host)),
+        system: Arc::new(crate::system::SystemMonitor::new(
+            host,
+            test_file(crate::config::HEALTH_TREND_JOURNAL_FILE),
+        )),
         identity: Arc::new(ControllerIdentity {
             controller_id: controller_id.to_string(),
             name: "Test Home".to_string(),
@@ -267,6 +299,25 @@ pub async fn clear_health_trend(pool: &DbPool) {
     on_test_database(pool, |conn| {
         diesel::delete(health_trend_samples::table).execute(conn)?;
         diesel::delete(health_trend_service_events::table).execute(conn)?;
+        Ok(())
+    })
+    .await;
+}
+
+/// Returns the Health trend to how it stood at `at`, as a rollback
+/// returns PostgreSQL to the snapshot taken before an install.
+pub async fn roll_back_health_trend(pool: &DbPool, at: chrono::DateTime<chrono::Utc>) {
+    use crate::db::schema::{health_trend_samples, health_trend_service_events};
+    use diesel::prelude::*;
+
+    on_test_database(pool, move |conn| {
+        diesel::delete(health_trend_samples::table.filter(health_trend_samples::sampled_at.gt(at)))
+            .execute(conn)?;
+        diesel::delete(
+            health_trend_service_events::table
+                .filter(health_trend_service_events::changed_at.gt(at)),
+        )
+        .execute(conn)?;
         Ok(())
     })
     .await;

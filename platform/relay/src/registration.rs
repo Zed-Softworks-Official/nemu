@@ -518,7 +518,10 @@ mod tests {
             Box::new(Shared(fake.clone())),
             identity(controller_id, keypair),
             Some("192.168.1.20".to_string()),
-            Arc::new(SystemMonitor::new(Arc::new(FakeHost::default()))),
+            Arc::new(SystemMonitor::new(
+                Arc::new(FakeHost::default()),
+                nemu_home::test_support::test_file("health-trend.journal"),
+            )),
         )
     }
 

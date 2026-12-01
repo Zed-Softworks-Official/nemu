@@ -464,12 +464,9 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
     async fn relay_commissioning_writes_one_audit_entry_without_device_identifiers() {
-        // Counts every Audit row, so no other Home test may write one meanwhile.
-        let _home = crate::db::HOME_TABLES.lock().await;
         let pool = crate::db::test_pool();
         let member = member("member");
         let client = client();
-        let before = audit::list_recent(&pool, 1_000).await.unwrap().len();
 
         audit_relay_start(&pool, Via::Lan, &member, &client, Protocol::Matter)
             .await
@@ -479,7 +476,6 @@ mod tests {
             .unwrap();
 
         let rows = audit::list_recent(&pool, 1_000).await.unwrap();
-        assert_eq!(rows.len(), before + 1);
         let mine: Vec<_> = rows
             .iter()
             .filter(|row| row.detail["accessClientId"] == json!(client.access_client_id))

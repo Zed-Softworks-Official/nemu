@@ -1,5 +1,5 @@
 import { FakeController } from '@nemu/controller/testing'
-import type { SystemStatus } from '@nemu/protocol'
+import type { HealthTrendSample, SystemStatus } from '@nemu/protocol'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -8,6 +8,7 @@ import {
     renderWithController,
 } from '~/test/render-with-controller'
 import { SYSTEM_STATUS_POLL_MS, SystemDashboard } from './system-dashboard'
+import { HEALTH_TREND_POLL_MS } from './system-health-trend'
 
 const gib = 1024 ** 3
 
@@ -27,6 +28,33 @@ function reading(label: string): HTMLElement {
         throw new Error(`No reading labelled ${label}`)
     }
     return container
+}
+
+function sample(
+    at: string,
+    readings?: Partial<Omit<HealthTrendSample, 'at'>>
+): HealthTrendSample {
+    return {
+        at,
+        cpuPercent: 20,
+        cpuTemperatureCelsius: 50,
+        memoryUsedBytes: 4 * gib,
+        diskUsedBytes: 100 * gib,
+        ...readings,
+    }
+}
+
+function trendFigure(name: string): HTMLElement {
+    return screen.getByRole('figure', { name })
+}
+
+function timeline(service: string): string[] {
+    return within(screen.getByRole('list', { name: `${service} timeline` }))
+        .getAllByRole('listitem')
+        .map(
+            (segment) =>
+                `${segment.getAttribute('data-status')}: ${segment.textContent}`
+        )
 }
 
 function ClosablePage() {
@@ -252,5 +280,166 @@ describe('System page', () => {
                 screen.queryByText('System status could not be refreshed')
             ).not.toBeInTheDocument()
         )
+    })
+
+    describe('Health trend', () => {
+        it('charts the four series and a timeline of service status changes', async () => {
+            vi.useFakeTimers({ toFake: ['Date'] })
+            vi.setSystemTime(new Date('2026-11-30T14:05:00Z'))
+            const controller = home()
+            controller.healthTrend = {
+                samples: [
+                    sample('2026-11-30T14:02:00Z'),
+                    sample('2026-11-30T14:03:00Z'),
+                    sample('2026-11-30T14:04:00Z', {
+                        cpuPercent: 37.5,
+                        cpuTemperatureCelsius: null,
+                        memoryUsedBytes: 6 * gib,
+                        diskUsedBytes: 120 * gib,
+                    }),
+                ],
+                events: [
+                    {
+                        service: 'core',
+                        status: 'up',
+                        at: '2026-11-29T10:00:00Z',
+                    },
+                    {
+                        service: 'zigbee',
+                        status: 'down',
+                        at: '2026-11-30T13:00:00Z',
+                    },
+                    {
+                        service: 'zigbee',
+                        status: 'up',
+                        at: '2026-11-30T13:30:00Z',
+                    },
+                ],
+            }
+            renderWithController(<SystemDashboard />, controller)
+
+            expect(
+                await within(
+                    await screen.findByRole('figure', { name: 'CPU trend' })
+                ).findByText('Latest 37.5%')
+            ).toBeInTheDocument()
+            expect(
+                within(trendFigure('CPU temperature trend')).getByText(
+                    'Latest Unavailable'
+                )
+            ).toBeInTheDocument()
+            expect(
+                within(trendFigure('Memory trend')).getByText('Latest 6.0 GB')
+            ).toBeInTheDocument()
+            expect(
+                within(trendFigure('Disk trend')).getByText('Latest 120.0 GB')
+            ).toBeInTheDocument()
+
+            expect(timeline('Zigbee')).toEqual([
+                'unknown: No record for 22 h 55 min',
+                'down: Down for 30 min',
+                'up: Up for 35 min',
+            ])
+            expect(timeline('Core')).toEqual(['up: Up for 1 d'])
+            expect(timeline('PostgreSQL')).toEqual(['up: Up for 1 d'])
+            expect(controller.healthTrendRequests).toEqual([
+                { via: 'lan', since: undefined },
+            ])
+        })
+
+        it('appends only points newer than the last one it has, once a minute', async () => {
+            vi.useFakeTimers({
+                toFake: ['Date', 'setInterval', 'clearInterval'],
+            })
+            vi.setSystemTime(new Date('2026-11-30T14:04:30Z'))
+            const controller = home()
+            controller.healthTrend = {
+                samples: [
+                    sample('2026-11-30T14:03:00Z'),
+                    sample('2026-11-30T14:04:00Z', { cpuPercent: 30 }),
+                ],
+                events: [],
+            }
+            renderWithController(<SystemDashboard />, controller)
+            expect(
+                await within(
+                    await screen.findByRole('figure', { name: 'CPU trend' })
+                ).findByText('Latest 30%')
+            ).toBeInTheDocument()
+
+            controller.healthTrend.samples.push(
+                sample('2026-11-30T14:05:00Z', { cpuPercent: 45 })
+            )
+            controller.healthTrend.events.push({
+                service: 'zigbee',
+                status: 'degraded',
+                at: '2026-11-30T14:05:10Z',
+            })
+            await act(async () => {
+                vi.advanceTimersByTime(HEALTH_TREND_POLL_MS)
+            })
+
+            expect(
+                await within(trendFigure('CPU trend')).findByText('Latest 45%')
+            ).toBeInTheDocument()
+            expect(controller.healthTrendRequests).toEqual([
+                { via: 'lan', since: undefined },
+                { via: 'lan', since: '2026-11-30T14:04:00Z' },
+            ])
+            expect(timeline('Zigbee').at(-1)).toBe(
+                'degraded: Degraded for under a minute'
+            )
+        })
+
+        it('says when the Health trend could not be read, and recovers on a later poll', async () => {
+            vi.useFakeTimers({
+                toFake: ['Date', 'setInterval', 'clearInterval'],
+            })
+            vi.setSystemTime(new Date('2026-11-30T14:04:30Z'))
+            const controller = home()
+            controller.healthTrend = {
+                samples: [sample('2026-11-30T14:04:00Z', { cpuPercent: 30 })],
+                events: [],
+            }
+            controller.membershipActive = false
+            renderWithController(<SystemDashboard />, controller)
+
+            const trend = await screen.findByRole('region', {
+                name: 'Health trend',
+            })
+            expect(
+                await within(trend).findByText(
+                    'The Health trend could not be read'
+                )
+            ).toBeInTheDocument()
+            expect(within(trend).queryByRole('figure')).not.toBeInTheDocument()
+
+            controller.membershipActive = true
+            await act(async () => {
+                vi.advanceTimersByTime(HEALTH_TREND_POLL_MS)
+            })
+
+            expect(
+                await within(trendFigure('CPU trend')).findByText('Latest 30%')
+            ).toBeInTheDocument()
+            expect(
+                within(trend).queryByText('The Health trend could not be read')
+            ).not.toBeInTheDocument()
+        })
+
+        it('shows an empty Health trend, as after a restore, as an empty state', async () => {
+            const controller = home()
+            renderWithController(<SystemDashboard />, controller)
+
+            const trend = await screen.findByRole('region', {
+                name: 'Health trend',
+            })
+            expect(
+                await within(trend).findByText('No Health trend yet')
+            ).toBeInTheDocument()
+            expect(within(trend).queryByRole('figure')).not.toBeInTheDocument()
+            expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+            expect(timeline('Zigbee')).toEqual(['up: Up for 1 d'])
+        })
     })
 })

@@ -2,6 +2,7 @@
 //! sees it (amended ADR-0006). LAN and Relay both call [`read_system_status`].
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::{DateTime, Duration, Utc};
@@ -13,9 +14,10 @@ use crate::caller::AuthenticatedClient;
 use crate::capabilities::history_budget::{self, free_space_floor};
 use crate::error::Result;
 use crate::health::check_db;
-use crate::health_trend::{HostSample, TrendRecorder};
+use crate::health_trend::{HostSample, TrendJournal, TrendRecorder};
 use crate::pairing::members::active_membership;
 use crate::state::Home;
+use crate::updater_control::ReleaseStatus;
 
 const TEMPERATURE_WARNING_CELSIUS: f64 = 70.0;
 const TEMPERATURE_CRITICAL_CELSIUS: f64 = 80.0;
@@ -255,7 +257,7 @@ pub struct SystemMonitor {
     offset: Mutex<Duration>,
     cpu: Mutex<CpuTracker>,
     services: Mutex<HashMap<Service, (ServiceStatus, DateTime<Utc>)>>,
-    trend: tokio::sync::Mutex<TrendRecorder>,
+    pub(crate) trend: tokio::sync::Mutex<TrendRecorder>,
     last_convex_success: Mutex<Option<DateTime<Utc>>>,
 }
 
@@ -264,13 +266,14 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl SystemMonitor {
-    pub fn new(host: Arc<dyn Host>) -> Self {
+    /// `trend_journal` is where the Health trend's journal lives.
+    pub fn new(host: Arc<dyn Host>, trend_journal: PathBuf) -> Self {
         Self {
             host,
             offset: Mutex::new(Duration::zero()),
             cpu: Mutex::default(),
             services: Mutex::default(),
-            trend: tokio::sync::Mutex::default(),
+            trend: tokio::sync::Mutex::new(TrendRecorder::new(TrendJournal::new(trend_journal))),
             last_convex_success: Mutex::default(),
         }
     }
@@ -283,15 +286,17 @@ impl SystemMonitor {
 
     /// The Convex link, measured passively: the Controller sends Convex no
     /// probes. A live Relay subscription is a Convex call still answering.
-    pub fn convex_link(&self, relay_subscribed: bool) -> ServiceStatus {
-        if relay_subscribed {
+    /// `None` while Convex has never answered and no Relay is configured.
+    pub fn convex_link(&self, relay_link: Option<bool>) -> Option<ServiceStatus> {
+        if relay_link == Some(true) {
             self.record_convex_success();
         }
         let now = self.now();
         match *locked(&self.last_convex_success) {
-            Some(at) if now - at < CONVEX_DEGRADED_AFTER => ServiceStatus::Up,
-            Some(at) if now - at < CONVEX_DOWN_AFTER => ServiceStatus::Degraded,
-            _ => ServiceStatus::Down,
+            Some(at) if now - at < CONVEX_DEGRADED_AFTER => Some(ServiceStatus::Up),
+            Some(at) if now - at < CONVEX_DOWN_AFTER => Some(ServiceStatus::Degraded),
+            Some(_) => Some(ServiceStatus::Down),
+            None => relay_link.map(|_| ServiceStatus::Down),
         }
     }
 
@@ -329,38 +334,59 @@ impl SystemMonitor {
     }
 }
 
-async fn service_statuses(home: &Home) -> Vec<(Service, ServiceStatus)> {
+/// A service whose source has never reported is left out.
+async fn service_statuses(
+    home: &Home,
+    release: &std::result::Result<ReleaseStatus, String>,
+) -> Vec<(Service, ServiceStatus)> {
     let flag = ServiceStatus::from_flag;
-    let relay = home.health.relay();
-    vec![
-        (Service::Core, ServiceStatus::Up),
-        (Service::Postgresql, flag(check_db(home).await)),
-        (Service::MqttBroker, flag(home.health.mqtt())),
-        (Service::Zigbee, flag(home.health.zigbee())),
-        (Service::Matter, flag(home.health.matter())),
-        (Service::Wifi, flag(home.health.wifi())),
-        (Service::Updater, flag(home.updater.status().is_ok())),
-        (Service::RelayLink, flag(relay)),
-        (Service::ConvexLink, home.system.convex_link(relay)),
+    let health = &home.health;
+    [
+        (Service::Core, Some(ServiceStatus::Up)),
+        (Service::Postgresql, Some(flag(check_db(home).await))),
+        (Service::MqttBroker, Some(flag(health.mqtt()))),
+        (Service::Zigbee, Some(flag(health.zigbee()))),
+        (Service::Matter, Some(flag(health.matter()))),
+        (Service::Wifi, health.wifi().map(flag)),
+        (Service::Updater, Some(flag(release.is_ok()))),
+        (Service::RelayLink, health.relay_link().map(flag)),
+        (
+            Service::ConvexLink,
+            home.system.convex_link(health.relay_link()),
+        ),
     ]
+    .into_iter()
+    .filter_map(|(service, status)| Some((service, status?)))
+    .collect()
+}
+
+struct Sample {
+    cpu: Reading<f64>,
+    services: Vec<ServiceReport>,
+    release: Option<ReleaseStatus>,
 }
 
 /// Samples the CPU and services, so the sustained-CPU rule and each
 /// service's `since` hold even while nobody reads the System status.
-async fn sample(home: &Home) -> (Reading<f64>, Vec<ServiceReport>) {
+async fn sample(home: &Home) -> Sample {
     let monitor = &home.system;
-    let statuses = service_statuses(home).await;
+    let release = home.updater.status_check();
+    let statuses = service_statuses(home, &release).await;
     let cpu_times = monitor.host.readings().cpu.ok();
     let now = monitor.now();
     let mut cpu = locked(&monitor.cpu);
     cpu.observe(cpu_times, now);
-    (cpu.reading(now), monitor.observe_services(statuses, now))
+    Sample {
+        cpu: cpu.reading(now),
+        services: monitor.observe_services(statuses, now),
+        release: release.ok(),
+    }
 }
 
 /// One pass of Core's sampler: samples the host and services, and keeps
 /// the Health trend.
 pub async fn tick(home: &Home) {
-    let (cpu, services) = sample(home).await;
+    let Sample { cpu, services, .. } = sample(home).await;
     let readings = home.system.host.readings();
     let host = HostSample {
         cpu_percent: cpu.value(),
@@ -392,14 +418,21 @@ pub fn spawn_sampler(home: Home) {
 
 pub async fn read_system_status(home: &Home, auth: &AuthenticatedClient) -> Result<SystemStatus> {
     active_membership(&home.db, auth).await?;
-    let (cpu, services) = sample(home).await;
+    let Sample {
+        cpu,
+        services,
+        release,
+    } = sample(home).await;
     let readings = home.system.host.readings();
     let disk = home.capabilities.postgres_data_dir().usage().ok();
-    let release = home.updater.status().ok();
     let history = history_budget::load_snapshot(home)
         .await
         .ok()
         .map(|snapshot| snapshot.view());
+    let history_usage = match &history {
+        Some(view) => Some(view.usage_bytes),
+        None => history_budget::history_usage(home).await.ok(),
+    };
     let memory = readings.memory.ok();
     Ok(SystemStatus {
         identity: Identity {
@@ -430,7 +463,8 @@ pub async fn read_system_status(home: &Home, auth: &AuthenticatedClient) -> Resu
         storage: storage(
             disk,
             history_budget::database_size_bytes(home).await.ok(),
-            history,
+            history_usage,
+            history.map(|view| view.budget_bytes),
         ),
         services,
     })
@@ -439,7 +473,8 @@ pub async fn read_system_status(home: &Home, auth: &AuthenticatedClient) -> Resu
 fn storage(
     disk: Option<FilesystemUsage>,
     database_size: Option<u64>,
-    history: Option<history_budget::HistoryBudgetView>,
+    history_usage: Option<u64>,
+    history_budget: Option<u64>,
 ) -> Storage {
     let floor = disk.map(|disk| free_space_floor(disk.total_bytes, 0));
     let level = disk.map_or(Severity::Ok, |disk| disk_level(disk, floor.unwrap_or(0)));
@@ -448,8 +483,8 @@ fn storage(
         disk_used: Reading::from_option(disk.map(|disk| disk.used_bytes), Unit::Bytes, |_| level),
         disk_free: Reading::from_option(disk.map(|disk| disk.free_bytes), Unit::Bytes, |_| level),
         database_size: bytes(database_size),
-        history_usage: bytes(history.as_ref().map(|view| view.usage_bytes)),
-        history_budget: bytes(history.as_ref().map(|view| view.budget_bytes)),
+        history_usage: bytes(history_usage),
+        history_budget: bytes(history_budget),
         free_space_floor: bytes(floor),
     }
 }
@@ -491,7 +526,7 @@ fn memory_level(used: u64, total: u64) -> Severity {
 }
 
 fn disk_level(disk: FilesystemUsage, floor: u64) -> Severity {
-    if disk.free_bytes < floor {
+    if history_budget::admission_blocked(disk.free_bytes, floor) {
         return Severity::Critical;
     }
     share_level(

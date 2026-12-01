@@ -1,10 +1,16 @@
 import { useController } from '@nemu/controller'
-import type {
-    Reading,
-    ServiceReport,
-    ServiceStatus,
-    SystemStatus,
-} from '@nemu/protocol'
+import {
+    formatReading,
+    formatReadingAge,
+    formatSince,
+    formatUsage,
+    levelLabel,
+    levelTone,
+    type ReadingTone,
+    serviceLabel,
+    serviceStatusLabel,
+} from '@nemu/controller/system'
+import type { Reading, ServiceReport, SystemStatus } from '@nemu/protocol'
 import { cn } from '@nemu/ui/lib/utils'
 import { useEffect, useState } from 'react'
 import { ActivityIndicator, ScrollView, View } from 'react-native'
@@ -14,8 +20,6 @@ import { colors } from '~/constants/colors'
 import { errorMessage } from '~/lib/connection'
 
 const REFRESH_EVERY_MS = 5_000
-
-type Level = Reading['level']
 
 type LastRead = { status: SystemStatus; readAt: Date }
 
@@ -134,7 +138,8 @@ function Readings({
         <View className={cn('gap-6', stale && 'opacity-60')}>
             {stale ? (
                 <Text className="text-muted-foreground text-sm">
-                    Last updated {formatAgo(last.readAt, at)}
+                    Last updated{' '}
+                    {formatReadingAge(last.readAt.getTime(), at.getTime())}
                 </Text>
             ) : null}
             <Section title="Host">
@@ -193,7 +198,7 @@ function Readings({
             <Section title="Controller">
                 <Row
                     label="Platform version"
-                    value={identity.platformVersion ?? 'Unknown'}
+                    value={identity.platformVersion ?? 'Unavailable'}
                 />
                 <Row
                     label="Release channel"
@@ -212,7 +217,7 @@ function Readings({
                 <Row label="Controller ID" value={identity.controllerId} />
                 <Row
                     label="Hardware"
-                    value={identity.hardware?.name ?? 'Unknown'}
+                    value={identity.hardware?.name ?? 'Unavailable'}
                 />
             </Section>
         </View>
@@ -248,20 +253,16 @@ function ReadingRow({
     stale: boolean
 }) {
     const value =
-        reading.value === null
-            ? 'Unavailable'
-            : of && of.value !== null
-              ? `${formatValue(reading.value, reading.unit)} of ${formatValue(of.value, of.unit)}`
-              : formatValue(reading.value, reading.unit)
+        (of ? formatUsage(reading, of) : formatReading(reading)) ??
+        levelLabel.unavailable
     return (
-        <Row label={label} level={reading.level} stale={stale} value={value} />
+        <Row
+            label={label}
+            stale={stale}
+            tone={levelTone(reading.level)}
+            value={value}
+        />
     )
-}
-
-const SERVICE_STATUS: Record<ServiceStatus, string> = {
-    up: 'Up',
-    degraded: 'Degraded',
-    down: 'Down',
 }
 
 function ServiceRow({
@@ -273,21 +274,19 @@ function ServiceRow({
     at: Date
     stale: boolean
 }) {
-    const since = new Date(report.since)
-    const value = Number.isNaN(since.getTime())
-        ? SERVICE_STATUS[report.status]
-        : `${SERVICE_STATUS[report.status]} for ${formatDuration((at.getTime() - since.getTime()) / 1000)}`
+    const status = serviceStatusLabel[report.status]
+    const duration = formatSince(report.since, at.getTime())
     return (
         <Row
             label={serviceLabel(report.service)}
-            level={report.level}
             stale={stale}
-            value={value}
+            tone={levelTone(report.level)}
+            value={duration === null ? status : `${status} for ${duration}`}
         />
     )
 }
 
-const LEVEL_TONE: Record<Level, string> = {
+const TONE_TEXT: Record<ReadingTone, string> = {
     ok: 'text-foreground',
     warning: 'text-warning',
     critical: 'text-destructive',
@@ -297,16 +296,16 @@ const LEVEL_TONE: Record<Level, string> = {
 function Row({
     label,
     value,
-    level = 'ok',
+    tone = 'ok',
     stale = false,
 }: {
     label: string
     value: string
-    level?: Level
+    tone?: ReadingTone
     stale?: boolean
 }) {
     const qualifiers = [
-        level === 'warning' || level === 'critical' ? level : null,
+        tone === 'warning' || tone === 'critical' ? tone : null,
         stale ? 'last known' : null,
     ].filter((qualifier) => qualifier !== null)
     const spoken = [`${label}: ${value}`, ...qualifiers].join(', ')
@@ -320,7 +319,7 @@ function Row({
             <Text
                 className={cn(
                     'shrink text-right text-sm',
-                    stale ? 'text-muted-foreground' : LEVEL_TONE[level]
+                    stale ? TONE_TEXT.unavailable : TONE_TEXT[tone]
                 )}
                 testID={`${label} value`}
             >
@@ -330,70 +329,7 @@ function Row({
     )
 }
 
-const SERVICE_LABELS: Record<string, string> = {
-    core: 'Core',
-    postgresql: 'PostgreSQL',
-    mqttBroker: 'MQTT broker',
-    zigbee: 'Zigbee',
-    matter: 'Matter adapter',
-    wifi: 'Wi-Fi adapter',
-    updater: 'Updater',
-    relayLink: 'Relay link',
-    convexLink: 'Convex link',
-}
-
-/** A service this app doesn't know yet still shows, under its own name. */
-function serviceLabel(service: string): string {
-    const known = SERVICE_LABELS[service]
-    if (known) return known
-    const words = service.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase()
-    return words.charAt(0).toUpperCase() + words.slice(1)
-}
-
 function channelLabel(channel: string | null): string {
-    if (channel === null) return 'Unknown'
+    if (channel === null) return 'Unavailable'
     return channel.charAt(0).toUpperCase() + channel.slice(1)
-}
-
-function formatValue(value: number, unit: Reading['unit']): string {
-    switch (unit) {
-        case 'percent':
-            return `${round1(value)}%`
-        case 'celsius':
-            return `${round1(value)} °C`
-        case 'bytes':
-            return formatBytes(value)
-        case 'seconds':
-            return formatDuration(value)
-        default: {
-            const _exhaustive: never = unit
-            return String(_exhaustive)
-        }
-    }
-}
-
-function round1(value: number): string {
-    return (Math.round(value * 10) / 10).toString()
-}
-
-function formatBytes(bytes: number): string {
-    if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`
-    if (bytes >= 1e6) return `${Math.round(bytes / 1e6)} MB`
-    if (bytes >= 1e3) return `${Math.round(bytes / 1e3)} KB`
-    return `${Math.round(bytes)} B`
-}
-
-function formatDuration(seconds: number): string {
-    const minutes = Math.floor(seconds / 60)
-    if (minutes < 1) return 'under a minute'
-    const hours = Math.floor(minutes / 60)
-    if (hours < 1) return `${minutes} min`
-    const days = Math.floor(hours / 24)
-    if (days < 1) return `${hours} h ${minutes % 60} min`
-    return `${days} d ${hours % 24} h`
-}
-
-function formatAgo(readAt: Date, at: Date): string {
-    const seconds = (at.getTime() - readAt.getTime()) / 1000
-    return seconds < 60 ? 'just now' : `${formatDuration(seconds)} ago`
 }
