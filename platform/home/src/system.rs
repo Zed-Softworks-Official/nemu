@@ -344,24 +344,27 @@ impl SystemMonitor {
         }
     }
 
+    /// Statuses gathered from `gathered` on. A snapshot older than a
+    /// change already recorded leaves that change, and reports it.
     fn observe_services(
         &self,
         statuses: Vec<(Service, ServiceStatus)>,
-        now: DateTime<Utc>,
+        gathered: DateTime<Utc>,
     ) -> Vec<ServiceReport> {
         let mut known = locked(&self.services);
         statuses
             .into_iter()
             .map(|(service, status)| {
-                let entry = known.entry(service).or_insert((status, now));
-                if entry.0 != status {
-                    *entry = (status, now);
+                let entry = known.entry(service).or_insert((status, gathered));
+                if entry.0 != status && gathered > entry.1 {
+                    *entry = (status, gathered);
                 }
+                let (status, since) = *entry;
                 ServiceReport {
                     service,
                     status,
                     level: status.level(),
-                    since: entry.1,
+                    since,
                 }
             })
             .collect()
@@ -407,6 +410,7 @@ pub async fn tick(home: &Home) {
     if home.health.relay_link() == Some(true) {
         monitor.record_convex_success();
     }
+    let gathered = monitor.now();
     let release = home.updater.status_check();
     monitor.remember_release(&release);
     let statuses = service_statuses(home, &release).await;
@@ -417,7 +421,7 @@ pub async fn tick(home: &Home) {
         cpu.observe(readings.cpu.ok(), now);
         cpu.reading(now)
     };
-    let services = monitor.observe_services(statuses, now);
+    let services = monitor.observe_services(statuses, gathered);
     let host = HostSample {
         cpu_percent: cpu.value(),
         cpu_temperature_celsius: readings.temperature.ok().map(|celsius| celsius.0),
@@ -447,10 +451,11 @@ pub fn spawn_sampler(home: Home) {
 pub async fn read_system_status(home: &Home, auth: &AuthenticatedClient) -> Result<SystemStatus> {
     active_membership(&home.db, auth).await?;
     let monitor = &home.system;
+    let gathered = monitor.now();
     let release = home.updater.status_check();
     let statuses = service_statuses(home, &release).await;
     let now = monitor.now();
-    let services = monitor.observe_services(statuses, now);
+    let services = monitor.observe_services(statuses, gathered);
     let cpu = locked(&monitor.cpu).reading(now);
     let release = monitor.remember_release(&release);
     let readings = monitor.host.readings();
@@ -565,4 +570,28 @@ fn disk_level(disk: FilesystemUsage, floor: u64) -> Severity {
         DISK_WARNING_PERCENT,
         DISK_CRITICAL_PERCENT,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::FakeHost;
+
+    #[test]
+    fn a_snapshot_gathered_before_a_newer_one_does_not_overwrite_it() {
+        let monitor = SystemMonitor::new(Arc::new(FakeHost::default()), PathBuf::new());
+        let gathered = monitor.now();
+        let newer = gathered + Duration::seconds(3);
+        monitor.observe_services(
+            vec![(Service::Zigbee, ServiceStatus::Down)],
+            gathered - Duration::minutes(1),
+        );
+        monitor.observe_services(vec![(Service::Zigbee, ServiceStatus::Up)], newer);
+
+        let reports =
+            monitor.observe_services(vec![(Service::Zigbee, ServiceStatus::Down)], gathered);
+
+        assert_eq!(reports[0].status, ServiceStatus::Up);
+        assert_eq!(reports[0].since, newer);
+    }
 }
