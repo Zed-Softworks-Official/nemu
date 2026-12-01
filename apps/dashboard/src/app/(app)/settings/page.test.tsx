@@ -319,6 +319,41 @@ describe('Settings page', () => {
         ).not.toBeInTheDocument()
     })
 
+    it('shows an Owner how the last Update ended, with the reason in plain words', async () => {
+        const controller = home()
+        if (controller.releaseStatus) {
+            controller.releaseStatus.lastUpdateResult = {
+                outcome: 'rolledBack',
+                reason: 'healthCheckFailed',
+            }
+        }
+        renderWithController(<SettingsPage />, controller)
+
+        expect(await screen.findByText('Rolled back')).toBeInTheDocument()
+        expect(
+            screen.getByText('The new Release didn’t pass its health check.')
+        ).toBeInTheDocument()
+    })
+
+    it('shows a Member how the last Update ended, without the reason', async () => {
+        const controller = home({ members: [CLEO, { ...ADA, role: 'member' }] })
+        if (controller.releaseStatus) {
+            controller.releaseStatus.lastUpdateResult = {
+                outcome: 'rolledBack',
+                reason: 'healthCheckFailed',
+            }
+        }
+        renderWithController(<SettingsPage />, controller)
+
+        expect(await screen.findByText('Rolled back')).toBeInTheDocument()
+        expect(
+            await within(card('People')).findByText('Cleo Vance')
+        ).toBeInTheDocument()
+        expect(
+            screen.queryByText('The new Release didn’t pass its health check.')
+        ).not.toBeInTheDocument()
+    })
+
     it('shows the Relay connection when the Controller is away from the LAN', async () => {
         renderWithController(<SettingsPage />, home({ lanReachable: false }))
 
