@@ -1,8 +1,7 @@
-import { updateKindSchema } from '@nemu/protocol'
 import { isControllerId } from '@nemu/protocol/relay-crypto'
-import { z } from 'zod'
 import {
     createMemoryUpdateMemoryStore,
+    lastSeenUpdateSchema,
     type UpdateMemoryStore,
 } from './update-follower.ts'
 
@@ -77,11 +76,6 @@ export function discardLegacyClientTokens(): void {
     }
     for (const key of legacy) localStorage.removeItem(key)
 }
-
-const lastSeenUpdateSchema = z.object({
-    kind: updateKindSchema,
-    heardAt: z.number(),
-})
 
 /** The last-seen Update in `localStorage`, or in memory where there is none. */
 export function webUpdateMemoryStore(): UpdateMemoryStore {

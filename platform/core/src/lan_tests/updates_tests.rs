@@ -1,9 +1,3 @@
-//! NEM-306: the Release status an Owner and a Member read through Core's
-//! HTTP router. Only Owners see Update versions and the rollback reason.
-//!
-//! These tests need the isolated test PostgreSQL
-//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
-
 use std::sync::Arc;
 
 use axum::http::StatusCode;
@@ -15,7 +9,6 @@ use serde_json::{Value, json};
 
 use super::system_status_tests::{Household, household};
 
-/// An Updater that always reports `status`.
 struct ReportingUpdater {
     status: ReleaseStatus,
 }

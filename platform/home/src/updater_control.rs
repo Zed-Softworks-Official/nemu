@@ -40,8 +40,6 @@ pub struct ReleaseStatus {
 }
 
 impl ReleaseStatus {
-    /// What a Member may read: the Update's progress and the result's outcome,
-    /// without Platform versions in them or the rollback reason.
     fn without_owner_details(mut self) -> Self {
         if let Some(update) = &mut self.update {
             update.target_platform_version = None;
@@ -140,8 +138,6 @@ pub enum UpdateResult {
     RollbackStuck,
 }
 
-/// A newer Updater may send a value this Core doesn't know. Only that field
-/// becomes unknown; the rest of the Update stays readable.
 fn unknown_as_none<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -187,10 +183,6 @@ pub const UPDATER_UNAVAILABLE: &str =
 /// Forwards a status read to the Updater for any active Owner or Member.
 /// Installing, rolling back and switching channel stay Owner-only.
 /// An inactive Membership is refused. A status read is not an audited update.
-///
-/// Clients poll this during an Update, so the Updater's local status answers
-/// then; the full status, which fetches the channel manifest, answers only
-/// when no Update runs.
 pub(crate) fn forward_release_status(
     role: &str,
     member_status: &str,

@@ -140,6 +140,7 @@ export type {
 } from './update-follower.ts'
 export {
     createMemoryUpdateMemoryStore,
+    lastSeenUpdateSchema,
     UPDATE_POLL_MS,
     UPDATE_SILENCE_LIMIT_MS,
 } from './update-follower.ts'

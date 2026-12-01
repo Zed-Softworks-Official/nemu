@@ -105,7 +105,6 @@ const pass = (ms = 5_000) =>
         await jest.advanceTimersByTimeAsync(ms)
     })
 
-/** Lets time pass a second at a time until `text` shows, for up to 30 s. */
 async function passUntil(text: string) {
     for (let waited = 0; waited < 30_000; waited += 1_000) {
         if (screen.queryByText(text)) return
@@ -198,7 +197,7 @@ describe.each([
         await passUntil('Updated to 0.4.10')
         expect(rendered.getSegments().at(-1)).toBe('settings')
         expect(
-            await screen.findByText('Last update: installed Release 0.4.10.')
+            await screen.findByText('Last update: Installed Release 0.4.10.')
         ).toBeTruthy()
         expect(screen.getByText('This is the latest Release.')).toBeTruthy()
         expect(controller.releaseUpdates).toHaveLength(1)
@@ -233,10 +232,9 @@ describe.each([
         controller.finishReleaseUpdate('rolledBack')
         await passUntil('Rolled back')
         expect(
-            await screen.findByText(
-                'Last update: rolled back because an Owner asked for it.'
-            )
+            await screen.findByText('Last update: Rolled back.')
         ).toBeTruthy()
+        expect(screen.getByText('An Owner asked to roll back.')).toBeTruthy()
         expect(screen.getByText('0.4.8')).toBeTruthy()
     })
 

@@ -18,13 +18,6 @@ const KEY_TLS_SAN: &str = "tls_san";
 const KEY_TLS_LE_CERT: &str = "tls_le_cert_pem";
 const KEY_TLS_LE_KEY: &str = "tls_le_key_pem";
 
-/// The LAN certificate Core serves, and the copy it hands the Updater.
-///
-/// The Updater serves Update status on its own LAN port with the same
-/// certificate while PostgreSQL is paused (ADR-0043), so the certificate Core
-/// serves is also written to `updater_copy`: the chain then the key, mode
-/// 0600, in a directory the Updater gives to Core's user. Hard rule 5 holds:
-/// the key stays on the Controller host.
 #[derive(Clone)]
 pub struct LanTls {
     served: SharedTls,
@@ -45,9 +38,7 @@ impl LanTls {
         Arc::clone(&self.served)
     }
 
-    /// Serves `config`, built from these PEMs. A copy the Updater can't
-    /// receive only costs it the LAN status endpoint.
-    pub fn install(&self, config: ServerConfig, cert_pem: &str, key_pem: &str) {
+    pub async fn install(&self, config: ServerConfig, cert_pem: &str, key_pem: &str) {
         match self.served.write() {
             Ok(mut guard) => *guard = Some(Arc::new(config)),
             Err(poisoned) => *poisoned.into_inner() = Some(Arc::new(config)),
@@ -57,14 +48,11 @@ impl LanTls {
             Ok(mut guard) => *guard = pems,
             Err(poisoned) => *poisoned.into_inner() = pems,
         }
-        self.share_with_updater();
+        self.share_with_updater().await;
     }
 
-    /// Writes the Updater's copy when it is missing or differs from the
-    /// certificate served. The Updater may create its directory after Core
-    /// starts, so the TLS sync runs this every round.
-    pub fn share_with_updater(&self) {
-        let Some(path) = &self.updater_copy else {
+    pub async fn share_with_updater(&self) {
+        let Some(path) = self.updater_copy.clone() else {
             return;
         };
         let pems = match self.served_pems.read() {
@@ -74,24 +62,29 @@ impl LanTls {
         let Some(pems) = pems else {
             return;
         };
-        if std::fs::read_to_string(path).is_ok_and(|copy| copy == pems) {
-            return;
-        }
-        match write_private(path, &pems) {
-            Ok(()) => {
-                info!(path = %path.display(), "shared the LAN certificate with the Updater");
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                debug!(path = %path.display(), "no Updater LAN certificate directory; not sharing the certificate");
-            }
-            Err(error) => {
-                warn!(path = %path.display(), %error, "could not share the LAN certificate with the Updater");
-            }
+        if let Err(error) = tokio::task::spawn_blocking(move || share(&path, &pems)).await {
+            warn!(%error, "could not share the LAN certificate with the Updater");
         }
     }
 }
 
-/// Replaces `path` by rename, so the Updater never reads half a file.
+fn share(path: &Path, pems: &str) {
+    if std::fs::read_to_string(path).is_ok_and(|copy| copy == pems) {
+        return;
+    }
+    match write_private(path, pems) {
+        Ok(()) => {
+            info!(path = %path.display(), "shared the LAN certificate with the Updater");
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            debug!(path = %path.display(), "no Updater LAN certificate directory; not sharing the certificate");
+        }
+        Err(error) => {
+            warn!(path = %path.display(), %error, "could not share the LAN certificate with the Updater");
+        }
+    }
+}
+
 fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
     let staged = path.with_extension("next");
     let mut file = std::fs::OpenOptions::new()
@@ -135,7 +128,7 @@ pub async fn load_server_config(
     };
 
     let config = server_config_from_pem(&cert_pem, &key_pem)?;
-    tls.install(config, &cert_pem, &key_pem);
+    tls.install(config, &cert_pem, &key_pem).await;
     Ok(())
 }
 
@@ -424,14 +417,14 @@ mod tests {
         assert!(!copy.exists());
 
         std::fs::create_dir(&updater_dir).unwrap();
-        tls.share_with_updater();
+        tls.share_with_updater().await;
         assert_eq!(
             std::fs::read_to_string(&copy).unwrap(),
             format!("{cert}{key}")
         );
 
         std::fs::write(&copy, "stale").unwrap();
-        tls.share_with_updater();
+        tls.share_with_updater().await;
         assert_eq!(
             std::fs::read_to_string(&copy).unwrap(),
             format!("{cert}{key}")

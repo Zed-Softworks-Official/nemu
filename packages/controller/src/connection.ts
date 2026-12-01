@@ -44,6 +44,7 @@ import {
     type SystemStatus,
     serviceLogErrorCode,
     statusFromMode,
+    type UpdateKind,
     type UpdateStatusResponse,
 } from '@nemu/protocol'
 import type { ConvexReactClient } from 'convex/react'
@@ -227,7 +228,6 @@ export class ControllerConnection {
     private readonly connectors: ControllerConnectors
     /** Controller adopted from LAN identify when no Home is selected. */
     private identifiedControllerId: string | null = null
-    /** Whatever Update the Controller reports, whoever started it. */
     private readonly updates: UpdateFollower
     private pairingLoss: PairingLoss | null = null
     private readonly pairingLossListeners = new Set<PairingLossListener>()
@@ -416,7 +416,6 @@ export class ControllerConnection {
         if (probe) {
             if (await this.attachLan(probe, signal)) return
         }
-        // Core may be down for an Update while the Updater still answers.
         void this.updates.suspect()
         if (probe) {
             // A reachable local core beats relay to a paired prod controller.
@@ -700,16 +699,10 @@ export class ControllerConnection {
             )
         }
         const status = await transport.getReleaseStatus()
-        // A read that outlives its transport belongs to a stopped follower.
         if (this.transport === transport) void this.updates.observe(status)
         return status
     }
 
-    /**
-     * The follower's read. A silent path is dropped, as for a Command: LAN
-     * falls back to Relay, and Relay goes offline until the reprobe loop
-     * reaches the Controller again after its restart.
-     */
     private async readReleaseStatus(): Promise<UpdateStatusResponse> {
         try {
             return await this.getReleaseStatus()
@@ -725,7 +718,6 @@ export class ControllerConnection {
         }
     }
 
-    /** The first LAN status endpoint that answers, or null. */
     private async probeLanUpdateStatus(): Promise<LanUpdateStatus | null> {
         const remembered = this.rememberedBaseUrl()
         const baseUrls = remembered
@@ -736,9 +728,7 @@ export class ControllerConnection {
             if (!url) continue
             try {
                 return await this.connectors.probeLanUpdateStatus(url)
-            } catch {
-                // try the next host
-            }
+            } catch {}
         }
         return null
     }
@@ -833,6 +823,7 @@ export class ControllerConnection {
             throw new Error('Install is not supported by this controller')
         }
         return this.expectingUpdate(
+            'install',
             await transport.installRelease(platformVersion)
         )
     }
@@ -842,17 +833,20 @@ export class ControllerConnection {
         if (!transport.rollbackRelease) {
             throw new Error('Rollback is not supported by this controller')
         }
-        return this.expectingUpdate(await transport.rollbackRelease())
+        return this.expectingUpdate(
+            'rollback',
+            await transport.rollbackRelease()
+        )
     }
 
     private expectingUpdate(
+        kind: UpdateKind,
         response: ApplyUpdateResponse
     ): ApplyUpdateResponse {
-        if (response.started) this.updates.expectUpdate()
+        if (response.started) this.updates.expectUpdate(kind)
         return response
     }
 
-    /** The Update the Controller reports; see `UpdateFollower`. */
     getFollowedUpdate(): FollowedUpdate {
         return this.updates.current()
     }

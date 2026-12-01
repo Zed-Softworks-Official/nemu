@@ -262,6 +262,11 @@ export class FakeController {
      * answers while Core restarts, to a client on the Home network.
      */
     updaterServing = true
+    /**
+     * Set false to act as a Controller that predates Update records: Release
+     * status carries no Update or result, and no LAN status endpoint answers.
+     */
+    reportsUpdates = true
     /** Installs and rollbacks that reached this Controller. */
     readonly releaseUpdates: Array<{
         type: UpdateKind
@@ -525,7 +530,10 @@ export class FakeController {
             )
         }
         this.releaseStatusRequests.push(via)
-        return structuredClone(this.releaseStatus)
+        const release = structuredClone(this.releaseStatus)
+        if (this.reportsUpdates) return release
+        const { update: _update, lastUpdateResult: _result, ...older } = release
+        return older
     }
 
     /**
@@ -573,7 +581,6 @@ export class FakeController {
         return { started: true }
     }
 
-    /** The running Update moves to `step`, with `stepProgress` done. */
     advanceUpdate(step: UpdateStep, stepProgress: StepProgress): void {
         const { update } = this.requireReleaseStatus()
         if (!update) throw new Error('No Update is running')
@@ -581,12 +588,13 @@ export class FakeController {
         update.stepProgress = stepProgress
     }
 
-    /**
-     * The Updater's LAN Update status body: the kind and step only.
-     * @internal
-     */
+    /** @internal */
     readLanUpdateStatus(): LanUpdateStatus {
-        if (!this.clientNetwork.homeNetwork || !this.updaterServing) {
+        if (
+            !this.clientNetwork.homeNetwork ||
+            !this.updaterServing ||
+            !this.reportsUpdates
+        ) {
             throw new ApiError('network_error', 'Network Error')
         }
         const update = this.releaseStatus?.update
@@ -1475,7 +1483,6 @@ export function healthySystemStatus(): SystemStatus {
     }
 }
 
-/** The steps the Updater runs for each kind of Update. */
 const FAKE_UPDATE_STEPS: Record<UpdateKind, [UpdateStep, ...UpdateStep[]]> = {
     install: ['preparing', 'installing', 'checkingHealth'],
     rollback: ['rollingBack', 'checkingHealth'],

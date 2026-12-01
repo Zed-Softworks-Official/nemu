@@ -1,57 +1,42 @@
 'use client'
 
-import { type FollowedUpdate, useController } from '@nemu/controller'
-import type { StepProgress, UpdateResult, UpdateStep } from '@nemu/protocol'
+import { useController } from '@nemu/controller'
+import {
+    isShownUpdate,
+    type ShownUpdate,
+    stepMeasured,
+    stepPercent,
+    stepProgressCopy,
+    updateFinishedNotice,
+    updateStepLabel,
+} from '@nemu/controller/update-copy'
+import type {
+    StepProgress,
+    UpdateKind,
+    UpdateResult,
+    UpdateStep,
+} from '@nemu/protocol'
 import { Button } from '@nemu/ui/components/button'
 import { cn } from '@nemu/ui/lib/utils'
 import { CircleCheckIcon, LoaderCircleIcon, XIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
-import {
-    stepPercent,
-    stepProgressCopy,
-    UPDATE_KIND_TITLES,
-    UPDATE_STEP_LABELS,
-    updateFinishedNotice,
-} from '~/lib/update-copy'
-
-/**
- * How often the dashboard reads Release status to notice an Update started
- * elsewhere: by another device, or the Updater's hourly check.
- */
-export const UPDATE_CHECK_MS = 60_000
 const FINISHED_NOTICE_MS = 10_000
 
-type ShownUpdate = Extract<
-    FollowedUpdate,
-    { phase: 'updating' | 'restarting' | 'rollbackStuck' }
->
-
-function isShown(update: FollowedUpdate): update is ShownUpdate {
-    return (
-        update.phase === 'updating' ||
-        update.phase === 'restarting' ||
-        update.phase === 'rollbackStuck'
-    )
+const UPDATE_KIND_TITLES: Record<UpdateKind, string> = {
+    install: 'Installing an update',
+    rollback: 'Rolling back to the previous Release',
 }
 
-/**
- * Replaces the whole app with the Updating page while the Controller runs an
- * Update, and hands it back with a short notice when the Update ends.
- */
 export function UpdateGate(props: { children: React.ReactNode }) {
     const { status, followedUpdate, getReleaseStatus } = useController()
     const connected = status.mode === 'lan' || status.mode === 'relay'
 
     useEffect(() => {
-        if (!connected) return
-        const read = () => void getReleaseStatus().catch(() => {})
-        read()
-        const timer = setInterval(read, UPDATE_CHECK_MS)
-        return () => clearInterval(timer)
-    }, [connected, getReleaseStatus])
+        if (connected) void getReleaseStatus().catch(() => {})
+    }, [connected, getReleaseStatus, status.mode])
 
-    if (isShown(followedUpdate)) {
+    if (isShownUpdate(followedUpdate)) {
         return <UpdatingPage update={followedUpdate} />
     }
     return (
@@ -134,8 +119,8 @@ function StepBar(props: {
     stepCount: number
     progress: StepProgress
 }) {
-    const label = UPDATE_STEP_LABELS[props.step]
-    const measured = props.progress.total > 0
+    const label = updateStepLabel[props.step]
+    const measured = stepMeasured(props.progress)
     return (
         <div className="space-y-2">
             <div className="flex items-baseline justify-between gap-3 text-sm">
@@ -156,7 +141,6 @@ function StepBar(props: {
     )
 }
 
-/** A step's bar; `null` while the step has measured nothing yet. */
 function Bar({ label, percent }: { label: string; percent: number | null }) {
     return (
         <div

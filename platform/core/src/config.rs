@@ -8,7 +8,6 @@ use nemu_home::config::{HEALTH_TREND_JOURNAL_FILE, HISTORY_JOURNAL_FILE, HomeCon
 use nemu_home::devices::Protocol;
 use nemu_mqtt::{BridgeConfig, MqttConfig};
 
-/// The Updater's `run/lan-tls/lan-tls.pem`, through the `./run` mount.
 const DEFAULT_UPDATER_LAN_TLS_FILE: &str = "/run/nemu-updater/lan-tls/lan-tls.pem";
 
 fn env_truthy(name: &str, default: bool) -> bool {

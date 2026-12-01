@@ -7,7 +7,7 @@ import {
     DASHBOARD_ACCESS_CLIENT_ID,
     renderWithController,
 } from '~/test/render-with-controller'
-import { UPDATE_CHECK_MS, UpdateGate } from './update-gate'
+import { UpdateGate } from './update-gate'
 
 function home(role: SessionRole) {
     const controller = new FakeController({
@@ -188,17 +188,18 @@ describe('The Updating page', () => {
         })
     }
 
-    it('notices an Update another device started', async () => {
+    it('reads Release status once on connect and not again while idle', async () => {
         vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
         const controller = home('owner')
         renderApp(controller)
         expect(await screen.findByText('Home')).toBeInTheDocument()
+        await vi.waitFor(() =>
+            expect(controller.releaseStatusRequests.length).toBeGreaterThan(0)
+        )
+        const reads = controller.releaseStatusRequests.length
 
-        controller.startReleaseUpdate('install', 'relay', '2026.12.0')
-        await act(() => vi.advanceTimersByTimeAsync(UPDATE_CHECK_MS))
+        await act(() => vi.advanceTimersByTimeAsync(10 * 60_000))
 
-        expect(
-            await screen.findByRole('heading', { name: 'Installing an update' })
-        ).toBeInTheDocument()
+        expect(controller.releaseStatusRequests).toHaveLength(reads)
     })
 })

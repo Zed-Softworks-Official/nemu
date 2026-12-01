@@ -12,6 +12,10 @@ import {
     useAccessClientApprovalDecisions,
     useController,
 } from '@nemu/controller'
+import {
+    lastUpdateCopy,
+    rollbackReasonCopy,
+} from '@nemu/controller/update-copy'
 import type {
     AccessClient,
     AccessClientApproval,
@@ -45,7 +49,6 @@ import { PageHeader } from '~/components/dashboard/page-header'
 import { FixInsecureLanButton } from '~/components/header/fix-insecure-lan'
 import { env } from '~/env'
 import { dashboardKeyStore } from '~/lib/access-client-keys'
-import { ROLLBACK_REASON_WORDS, updateResultCopy } from '~/lib/update-copy'
 
 type ReleaseReadState =
     | { kind: 'idle' }
@@ -434,7 +437,7 @@ export default function SettingsPage() {
                                     </p>
                                     <p className="mt-1 text-sm">
                                         {lastUpdateResult
-                                            ? updateResultCopy(lastUpdateResult)
+                                            ? lastUpdateCopy(lastUpdateResult)
                                             : '—'}
                                     </p>
                                     {isOwner &&
@@ -443,7 +446,7 @@ export default function SettingsPage() {
                                     lastUpdateResult.reason ? (
                                         <p className="text-muted-foreground text-xs">
                                             {
-                                                ROLLBACK_REASON_WORDS[
+                                                rollbackReasonCopy[
                                                     lastUpdateResult.reason
                                                 ]
                                             }

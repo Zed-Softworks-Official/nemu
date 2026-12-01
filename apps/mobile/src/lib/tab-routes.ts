@@ -5,11 +5,14 @@
  */
 export type Tab = '(home)' | '(devices)' | '(energy)'
 
-const TABS: readonly string[] = ['(home)', '(devices)', '(energy)']
+const TABS: readonly Tab[] = ['(home)', '(devices)', '(energy)']
+
+function isTab(segment: string): segment is Tab {
+    return TABS.some((tab) => tab === segment)
+}
 
 export function activeTab(segments: readonly string[]): Tab {
-    const tab = segments.find((segment) => TABS.includes(segment))
-    return (tab as Tab | undefined) ?? '(home)'
+    return segments.find(isTab) ?? '(home)'
 }
 
 /** The Device sheet for one Device, on the active tab's Stack. */
@@ -41,4 +44,31 @@ export function createRoomSheetHref(segments: readonly string[]) {
 /** The add-Device sheet, on the active tab's Stack. */
 export function addDeviceHref(segments: readonly string[]) {
     return `/(app)/(tabs)/${activeTab(segments)}/add-device` as const
+}
+
+const TAB_ROOTS = {
+    '(home)': '/(app)/(tabs)/(home)',
+    '(devices)': '/(app)/(tabs)/(devices)/devices',
+    '(energy)': '/(app)/(tabs)/(energy)/energy',
+} as const satisfies Record<Tab, string>
+
+type StackScreen = 'account' | 'rooms' | 'settings' | 'system'
+
+const STACK_SCREENS: readonly StackScreen[] = [
+    'account',
+    'rooms',
+    'settings',
+    'system',
+]
+
+function isStackScreen(segment: string | undefined): segment is StackScreen {
+    return STACK_SCREENS.some((screen) => screen === segment)
+}
+
+export function openScreenOrTabRootHref(segments: readonly string[]) {
+    const tab = activeTab(segments)
+    const screen = segments.at(-1)
+    return isStackScreen(screen)
+        ? (`/(app)/(tabs)/${tab}/${screen}` as const)
+        : TAB_ROOTS[tab]
 }

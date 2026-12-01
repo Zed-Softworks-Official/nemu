@@ -2,9 +2,9 @@ import {
     type AccessClientKeyStore,
     createSecretAccessClientKeyStore,
     type LastSeenUpdate,
+    lastSeenUpdateSchema,
     type UpdateMemoryStore,
 } from '@nemu/controller'
-import { updateKindSchema } from '@nemu/protocol'
 import { isControllerId } from '@nemu/protocol/relay-crypto'
 import * as SecureStore from 'expo-secure-store'
 
@@ -119,18 +119,8 @@ export function createSecureHomeSubnetStore(
     }
 }
 
-/**
- * How stale a kept `heardAt` may get. The follower hears of a running Update
- * every few seconds; a keychain write that often is wasted, and after an app
- * restart a minute of staleness only brings the 45-minute limit closer.
- */
 const UPDATE_MEMORY_WRITE_EVERY_MS = 60_000
 
-/**
- * The last Update this phone saw for each Home, so the Updating page is back
- * after the app restarts while Core is quiet. It holds only the kind and a
- * time, no Home data.
- */
 export function createSecureUpdateMemoryStore(
     accountId: string
 ): UpdateMemoryStore {
@@ -142,11 +132,8 @@ export function createSecureUpdateMemoryStore(
             const raw = SecureStore.getItem(key(controllerId))
             if (!raw) return null
             try {
-                const parsed = JSON.parse(raw) as Partial<LastSeenUpdate>
-                const kind = updateKindSchema.safeParse(parsed.kind)
-                return kind.success && typeof parsed.heardAt === 'number'
-                    ? { kind: kind.data, heardAt: parsed.heardAt }
-                    : null
+                const parsed = lastSeenUpdateSchema.safeParse(JSON.parse(raw))
+                return parsed.success ? parsed.data : null
             } catch {
                 return null
             }
@@ -157,6 +144,8 @@ export function createSecureUpdateMemoryStore(
                 update !== null &&
                 last != null &&
                 last.kind === update.kind &&
+                last.expectedUntil === update.expectedUntil &&
+                last.platformVersion === update.platformVersion &&
                 update.heardAt - last.heardAt < UPDATE_MEMORY_WRITE_EVERY_MS
             if (fresh || (update === null && last === null)) return
             written.set(controllerId, update)
