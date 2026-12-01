@@ -13,6 +13,7 @@ use crate::devices::Protocol;
 use crate::identity::ControllerIdentity;
 use crate::service_log::{
     LogReaderFailure, LoggedService, ServiceLogFuture, ServiceLogReader, ServiceLogSnapshot,
+    ServiceLogTail,
 };
 use crate::state::{DbPool, HealthFlags, Home};
 use crate::updater_control::{
@@ -111,6 +112,14 @@ impl ServiceLogReader for MissingLogReader {
         _service: LoggedService,
         _since: Option<chrono::DateTime<chrono::Utc>>,
     ) -> ServiceLogFuture<'_, ServiceLogSnapshot> {
+        Box::pin(async { Err(LogReaderFailure::Unavailable) })
+    }
+
+    fn tail(
+        &self,
+        _service: LoggedService,
+        _since: Option<chrono::DateTime<chrono::Utc>>,
+    ) -> ServiceLogFuture<'_, ServiceLogTail> {
         Box::pin(async { Err(LogReaderFailure::Unavailable) })
     }
 
@@ -239,6 +248,9 @@ pub fn home_on_host(pool: DbPool, controller_id: &str, host: Arc<dyn nemu_system
         }),
         updater: Arc::new(MissingUpdater),
         service_log: Arc::new(MissingLogReader),
+        service_log_tail_slots: Arc::new(tokio::sync::Semaphore::new(
+            crate::service_log::MAX_TAILS,
+        )),
         pairing_runs: Arc::default(),
         local_sessions: Arc::default(),
         approvals: Arc::default(),
