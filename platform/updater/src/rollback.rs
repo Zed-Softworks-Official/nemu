@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::build_identity::{decline_build, installed_build};
 use crate::install::{
-    self, BINARY_DIR, GENERATION_FILE, GateRequirements, InstallEnv, InstallError,
+    self, BINARY_DIR, GENERATION_FILE, GateRequirements, ImagePull, InstallEnv, InstallError,
     MATTER_TRUST_ROOT_SCRIPT, PREVIOUS_LOG_READER, RunningService, SNAPSHOT_DIR, SNAPSHOT_TREES,
     STACK_FILES,
 };
@@ -361,7 +361,7 @@ fn restore_binary(
 fn recreate_previous(env: &InstallEnv<'_>, runtime: &SnapshotRuntime) -> Result<(), RollbackError> {
     for service in &runtime.services {
         env.runtime
-            .recreate(&service.service, &service.digest)
+            .recreate(&service.service, &service.digest, ImagePull::Missing)
             .map_err(RollbackError::Unavailable)?;
     }
     Ok(())

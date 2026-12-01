@@ -11,7 +11,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use ed25519_dalek::SigningKey;
 
 use crate::install::{
-    BINARY_DIR, GENERATION_FILE, HealthView, InstallEnv, InstallError, MAINTENANCE_FILE,
+    BINARY_DIR, GENERATION_FILE, HealthView, ImagePull, InstallEnv, InstallError, MAINTENANCE_FILE,
     RunningService, SNAPSHOT_DIR, SpaceReport, UpdaterArch, hourly_check, install,
 };
 use crate::manifest::{
@@ -82,6 +82,9 @@ pub(crate) struct World {
     pub(crate) recreated: Mutex<Vec<(String, String)>>,
     pub(crate) resume_failures: AtomicU64,
     pub(crate) recreate_failures: AtomicU64,
+    pub(crate) pull_failures: AtomicU64,
+    /// Digests whose image is not on the host.
+    pub(crate) missing_images: Mutex<Vec<String>>,
     pub(crate) reran_trust_roots: AtomicBool,
     pub(crate) log: Mutex<Vec<String>>,
     pub(crate) before: Mutex<HealthView>,
@@ -103,6 +106,8 @@ impl World {
             recreated: Mutex::new(Vec::new()),
             resume_failures: AtomicU64::new(0),
             recreate_failures: AtomicU64::new(0),
+            pull_failures: AtomicU64::new(0),
+            missing_images: Mutex::new(Vec::new()),
             reran_trust_roots: AtomicBool::new(false),
             log: Mutex::new(Vec::new()),
             before: Mutex::new(healthy()),
@@ -181,8 +186,34 @@ impl crate::install::ContainerRuntime for World {
         Ok(())
     }
 
-    fn recreate(&self, service: &str, digest: &str) -> Result<(), String> {
+    fn pull(&self, reference: &str) -> Result<(), String> {
+        self.note(&format!("pull {reference}"));
+        if self.pull_failures.load(Ordering::SeqCst) > 0 {
+            self.pull_failures.fetch_sub(1, Ordering::SeqCst);
+            return Err("pull failed".to_string());
+        }
+        if let Some((_, digest)) = reference.split_once('@') {
+            self.missing_images
+                .lock()
+                .expect("missing images")
+                .retain(|missing| missing != digest);
+        }
+        Ok(())
+    }
+
+    fn recreate(&self, service: &str, digest: &str, pull: ImagePull) -> Result<(), String> {
         self.note(&format!("recreate {service}"));
+        let mut missing = self.missing_images.lock().expect("missing images");
+        if missing.iter().any(|image| image == digest) {
+            if pull == ImagePull::Never {
+                return Err(format!("no image {digest} on the host"));
+            }
+            missing.retain(|image| image != digest);
+            drop(missing);
+            self.note(&format!("pull {service}@{digest}"));
+        } else {
+            drop(missing);
+        }
         if self.recreate_failures.load(Ordering::SeqCst) > 0 {
             self.recreate_failures.fetch_sub(1, Ordering::SeqCst);
             return Err("recreate failed".to_string());
