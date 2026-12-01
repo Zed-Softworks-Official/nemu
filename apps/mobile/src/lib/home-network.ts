@@ -61,10 +61,10 @@ export function createHomeNetwork(
         },
         async check() {
             const lan = await localLan()
-            if (lan === 'off') return false
+            if (lan === 'off') return 'unreached'
             const homeSubnet = controllerId ? subnets.get(controllerId) : null
             if (lan === 'unknown' || homeSubnet === null) return 'unknown'
-            return lan.subnet === homeSubnet
+            return lan.subnet === homeSubnet ? 'reached' : 'unreached'
         },
     }
 }

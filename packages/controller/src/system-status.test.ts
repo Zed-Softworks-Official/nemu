@@ -109,7 +109,7 @@ describe('System status while unreachable', () => {
         await assert.rejects(connection.getSystemStatus())
         assert.equal(connection.getStatus().mode, 'offline')
         assert.deepEqual(connection.getUnreachable(), {
-            homeNetwork: true,
+            homeNetwork: 'reached',
             relay: true,
         })
     })
@@ -121,7 +121,7 @@ describe('System status while unreachable', () => {
         await assert.rejects(connection.getSystemStatus())
         assert.equal(connection.getStatus().mode, 'offline')
         assert.deepEqual(connection.getUnreachable(), {
-            homeNetwork: true,
+            homeNetwork: 'reached',
             relay: true,
         })
     })

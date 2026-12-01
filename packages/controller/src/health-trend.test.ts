@@ -128,7 +128,7 @@ describe('Health trend while unreachable', () => {
             await assert.rejects(connection.getHealthTrend())
             assert.equal(connection.getStatus().mode, 'offline')
             assert.deepEqual(connection.getUnreachable(), {
-                homeNetwork: true,
+                homeNetwork: 'reached',
                 relay: true,
             })
         })

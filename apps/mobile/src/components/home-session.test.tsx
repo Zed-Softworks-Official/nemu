@@ -419,7 +419,7 @@ describe('Home-network reach while the Controller is unreachable', () => {
         await screen.findByText('via lan')
         network.ip = '192.168.1.40'
         await loseController(controller)
-        expect(await screen.findByText('Home network: true')).toBeTruthy()
+        expect(await screen.findByText('Home network: reached')).toBeTruthy()
     })
 
     it('is false on another Wi-Fi subnet', async () => {
@@ -428,7 +428,7 @@ describe('Home-network reach while the Controller is unreachable', () => {
         await screen.findByText('via lan')
         network.ip = '10.0.0.5'
         await loseController(controller)
-        expect(await screen.findByText('Home network: false')).toBeTruthy()
+        expect(await screen.findByText('Home network: unreached')).toBeTruthy()
     })
 
     it('is false on cellular', async () => {
@@ -437,7 +437,7 @@ describe('Home-network reach while the Controller is unreachable', () => {
         await screen.findByText('via lan')
         network.type = NetworkStateType.CELLULAR
         await loseController(controller)
-        expect(await screen.findByText('Home network: false')).toBeTruthy()
+        expect(await screen.findByText('Home network: unreached')).toBeTruthy()
     })
 
     it('is true on the remembered subnet after an app restart with the Controller silent', async () => {
@@ -451,7 +451,7 @@ describe('Home-network reach while the Controller is unreachable', () => {
         controller.goOffline()
         network.ip = '192.168.1.40'
         await openApp(services, network)
-        expect(await screen.findByText('Home network: true')).toBeTruthy()
+        expect(await screen.findByText('Home network: reached')).toBeTruthy()
     })
 
     it('forgets the subnet with the Home', async () => {

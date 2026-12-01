@@ -160,7 +160,7 @@ export type ControllerUnreachable = {
 }
 
 /** Whether this device is on the Home network, or `unknown` without a signal. */
-export type HomeNetworkReach = boolean | 'unknown'
+export type HomeNetworkReach = 'reached' | 'unreached' | 'unknown'
 
 type StatusListener = (status: ConnectionStatus) => void
 type PairingLossListener = (loss: PairingLoss | null) => void
@@ -418,7 +418,9 @@ export class ControllerConnection {
     ): Promise<void> {
         if (seen.relay === 'attached') return
         if (seen.relay === 'unpaired') return this.goOffline(signal)
-        const homeNetwork = seen.lanAnswered || (await this.homeNetworkReach())
+        const homeNetwork = seen.lanAnswered
+            ? 'reached'
+            : await this.homeNetworkReach()
         if (signal.aborted) return
         this.setUnreachable({
             homeNetwork,
