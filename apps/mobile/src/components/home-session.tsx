@@ -12,6 +12,7 @@ import {
     lanUrlsFromHostnames,
     type PairAgainReason,
     type RelayApi,
+    type UpdateMemoryStore,
     useController,
 } from '@nemu/controller'
 import type { IdentifyResponse } from '@nemu/protocol'
@@ -73,6 +74,8 @@ export type HomeSessionServices = {
     accessClientKeyStore: AccessClientKeyStore
     activeHomeStore: ActiveHomeStore
     homeSubnetStore: HomeSubnetStore
+    /** The last Update seen per Home, kept across app restarts. */
+    updateMemoryStore?: UpdateMemoryStore
     /** Override Controller network access (tests only). */
     connectors?: Partial<ControllerConnectors>
     /** This phone's network state; expo-network by default. */
@@ -220,6 +223,7 @@ export function HomeSessionProvider({
         accessClientKeyStore,
         activeHomeStore,
         homeSubnetStore,
+        updateMemoryStore,
         connectors,
         network,
     } = services
@@ -448,6 +452,7 @@ export function HomeSessionProvider({
                 lanCandidates={lanCandidates}
                 relayAllowed={relayAllowed}
                 relayApi={relayApi}
+                updateMemoryStore={updateMemoryStore}
             >
                 {activeHome && paired ? (
                     <PairAgainWatcher home={activeHome} onLost={clearPairing} />

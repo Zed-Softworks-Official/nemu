@@ -4,23 +4,22 @@ import { useEffect, useState } from 'react'
 import { errorMessage, isConnected } from '~/lib/connection'
 
 /**
- * Release status, read again when the transport changes or an update this
- * phone started finishes. The last read stays while the Controller is
- * unreachable, so the screen keeps its layout.
+ * Release status, read again when the transport changes. The Updating page
+ * replaces the screen during an Update, so a read after one is fresh. The
+ * last read stays while the Controller is unreachable, so the screen keeps
+ * its layout.
  */
 export function useReleaseStatus(): {
     release: UpdateStatusResponse | null
     error: string | null
 } {
-    const { status, getReleaseStatus, releaseUpdate } = useController()
+    const { status, getReleaseStatus } = useController()
     const live = isConnected(status)
-    const updating = releaseUpdate?.phase === 'updating'
     const [release, setRelease] = useState<UpdateStatusResponse | null>(null)
     const [error, setError] = useState<string | null>(null)
 
     useEffect(() => {
-        // The connection reads it for an update it is following.
-        if (!live || updating) return
+        if (!live) return
         let current = true
         getReleaseStatus().then(
             (read) => {
@@ -38,7 +37,7 @@ export function useReleaseStatus(): {
         return () => {
             current = false
         }
-    }, [live, updating, getReleaseStatus, status.mode])
+    }, [live, getReleaseStatus, status.mode])
 
     return { release, error }
 }
