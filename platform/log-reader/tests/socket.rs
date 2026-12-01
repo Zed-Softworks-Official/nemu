@@ -254,11 +254,15 @@ fn core_masks_device_identifiers_payloads_and_credentials() {
             "2026-11-30T12:00:00.200000Z  INFO database migrations applied; pool ready",
             "2026-11-30T12:00:01.000000Z  INFO removed device missing from bridge/devices protocol=zigbee external_id=[redacted]",
             "2026-11-30T12:00:02.000000Z  WARN mqtt message handling error topic=[redacted] error=invalid payload [payload]",
-            "2026-11-30T12:00:03.000000Z  WARN failed to record command publication error=connection refused command_id=7d0c6f1e-3b7a-4a59-9d2b-2f6f1d7c8e11",
+            "2026-11-30T12:00:03.000000Z  WARN failed to record command publication error=connection refused command_id=[uuid]",
             "2026-11-30T12:00:04.000000Z  WARN initial Convex registration failed; will retry from relay loop error=HTTP 401 token=[redacted]",
             "2026-11-30T12:00:05.000000Z  WARN failed to connect error=postgres://[redacted]@postgres:5432/nemu refused",
             "[redacted line]",
             "2026-11-30T12:00:07.000000Z DEBUG failed to refresh device state protocol=matter topic_id=[redacted] error=timed out",
+            "2026-11-30T12:00:08.000000Z  WARN failed to remove Device that left protocol=zigbee external_id=[redacted] error=failed to tombstone Device [uuid]: pool timed out",
+            "2026-11-30T12:00:09.000000Z  WARN mqtt message handling error topic=[redacted] error=invalid Capability observations: invalid type: string \"[redacted]\", expected a boolean at line 1 column 20",
+            "2026-11-30T12:00:10.000000Z  WARN mqtt message handling error topic=[redacted] error=invalid Capability observations: unknown variant `[redacted]`, expected `[redacted]` or `[redacted]` at line 1 column 15",
+            "2026-11-30T12:00:11.000000Z  WARN access client approval sweep failed error=\"[redacted]\"",
         ]
     );
 }
@@ -281,11 +285,11 @@ fn postgresql_masks_statements_and_row_details() {
         [
             "2026-11-30 12:00:00.000 UTC [1] LOG:  starting PostgreSQL 16.4 on x86_64-pc-linux-musl",
             "2026-11-30 12:00:00.100 UTC [1] LOG:  database system is ready to accept connections",
-            "2026-11-30 12:00:01.000 UTC [57] ERROR:  duplicate key value violates unique constraint \"devices_protocol_external_id_key\"",
+            "2026-11-30 12:00:01.000 UTC [57] ERROR:  duplicate key value violates unique constraint \"[redacted]\"",
             "2026-11-30 12:00:01.000 UTC [57] DETAIL:  [redacted]",
             "2026-11-30 12:00:01.000 UTC [57] STATEMENT:  [redacted]",
             "[redacted line]",
-            "2026-11-30 12:00:02.000 UTC [58] FATAL:  password authentication failed for user \"nemu\"",
+            "2026-11-30 12:00:02.000 UTC [58] FATAL:  password authentication failed for user \"[redacted]\"",
             "2026-11-30 12:00:03.000 UTC [59] ERROR:  invalid input syntax for type json",
             "2026-11-30 12:00:03.000 UTC [59] CONTEXT:  [redacted]",
             "",
@@ -294,6 +298,8 @@ fn postgresql_masks_statements_and_row_details() {
             "[redacted line]",
             "[redacted line]",
             "[redacted line]",
+            "[redacted line]",
+            "2026-11-30 12:00:04.000 UTC [60] ERROR:  invalid input syntax for type uuid: \"[redacted]\"",
             "[redacted line]",
         ]
     );
@@ -436,6 +442,12 @@ fn matter_masks_node_ids_device_ids_pairing_discriminators_and_attribute_values(
             "[redacted line]",
             "[redacted line]",
             "2026-11-30 12:01:21.000 ERROR Unhandled Cannot bind [payload]:5540 because port is already in use",
+            "2026-11-30T12:01:30.000Z WARN matter publish [device]/observations failed: Error: connection closed",
+            "2026-11-30T12:01:31.000Z WARN matter clear [device]/capabilities failed: Error: connection closed",
+            "2026-11-30T12:01:32.000Z WARN matter skipped a meter observation for [device]: the clock is unavailable",
+            "2026-11-30T12:01:33.000Z WARN matter publish [device] failed: Error: connection closed",
+            "2026-11-30T12:01:34.000Z ERROR matter not publishing [device]/observations: payload fails the protocol schema: [",
+            "2026-11-30T12:01:35.000Z WARN matter publish bridge/state failed: Error: connection closed",
         ]
     );
 }
@@ -450,6 +462,25 @@ fn the_updater_masks_tokens_passwords_and_keys() {
             "2026-11-30T12:00:06+0000 nemu-controller updater[812]: updater: hourly check failed: registry login: password: [redacted]",
             "2026-11-30T12:00:07+0000 nemu-controller updater[812]: updater: pull failed: Authorization: [redacted]",
             "[redacted line]",
+        ]
+    );
+}
+
+#[test]
+fn a_snapshot_that_starts_inside_a_private_key_masks_its_body_lines() {
+    let source = Recorded::with(
+        Service::Updater,
+        vec![
+            "2026-11-30T12:00:09+0000 nemu-controller updater[812]: MC4CAQAwBQYDK2VwBCIEIHN5bnRoZXRpYyBrZXkgYm9keSBmb3IgYSB0ZXN0".to_string(),
+            "2026-11-30T12:00:10+0000 nemu-controller updater[812]: updater: pulled ghcr.io/nemu/core@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
+        ],
+    );
+    let replies = request(&source, json!({"op": "snapshot", "service": "updater"}));
+    assert_eq!(
+        lines_of(&replies[0]),
+        [
+            "[redacted line]",
+            "2026-11-30T12:00:10+0000 nemu-controller updater[812]: updater: pulled ghcr.io/nemu/core@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
         ]
     );
 }

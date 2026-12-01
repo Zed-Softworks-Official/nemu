@@ -41,3 +41,9 @@ Node.js v22.22.0
   missing Kitchen light: {"onOff":true}
     at Kitchen light = true
 2026-11-30 12:01:21.000 ERROR Unhandled Cannot bind {12:34}:5540 because port is already in use
+2026-11-30T12:01:30.000Z WARN matter publish 4886718345/observations failed: Error: connection closed
+2026-11-30T12:01:31.000Z WARN matter clear 7:2/capabilities failed: Error: connection closed
+2026-11-30T12:01:32.000Z WARN matter skipped a meter observation for 7:2: the clock is unavailable
+2026-11-30T12:01:33.000Z WARN matter publish 7:2 failed: Error: connection closed
+2026-11-30T12:01:34.000Z ERROR matter not publishing 4886718345/observations: payload fails the protocol schema: [
+2026-11-30T12:01:35.000Z WARN matter publish bridge/state failed: Error: connection closed
