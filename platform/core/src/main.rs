@@ -12,6 +12,7 @@ use tracing_subscriber::EnvFilter;
 
 mod cli;
 mod config;
+mod lan_address;
 #[cfg(test)]
 mod lan_tests;
 mod listen;
@@ -82,7 +83,7 @@ async fn main() {
         "controller identity ready"
     );
 
-    let lan_ip = tls::detect_lan_ipv4(&config.tls_extra_sans);
+    let lan_ip = lan_address::detect_lan_ipv4(&config.tls_extra_sans);
     if let Some(ip) = &lan_ip {
         info!(lan_ip = %ip, "detected LAN IPv4 for trusted hostname");
     }
