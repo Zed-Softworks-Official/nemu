@@ -127,6 +127,7 @@ pub enum Service {
     Matter,
     Wifi,
     Updater,
+    LogReader,
     RelayLink,
     ConvexLink,
 }
@@ -432,6 +433,10 @@ async fn service_statuses(
         (Service::Matter, Some(flag(health.matter()))),
         (Service::Wifi, health.wifi().map(flag)),
         (Service::Updater, Some(flag(release.is_ok()))),
+        (
+            Service::LogReader,
+            Some(flag(home.service_log.answers().await)),
+        ),
         (Service::RelayLink, health.relay_link().map(flag)),
         (
             Service::ConvexLink,

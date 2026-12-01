@@ -15,6 +15,7 @@ mod config;
 #[cfg(test)]
 mod lan_tests;
 mod listen;
+mod log_reader;
 mod retention;
 mod tls;
 mod tls_sync;
@@ -198,6 +199,9 @@ async fn main() {
         approvals: Arc::default(),
         account_verifier,
         updater: Arc::new(SocketUpdater::new(config.updater_socket.clone())),
+        service_log: Arc::new(log_reader::SocketLogReader::new(
+            config.log_reader_socket.clone(),
+        )),
     };
     if let Err(error) = capabilities::history_budget::resolve_data_directory(&home).await {
         warn!(%error, "postgres data directory was not resolved");

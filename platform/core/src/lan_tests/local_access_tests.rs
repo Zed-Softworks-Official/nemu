@@ -150,6 +150,15 @@ impl Home {
         RelayState::new(self.state.clone(), None)
     }
 
+    /// The same Home, reading Service logs from `reader`.
+    pub(super) fn with_service_log(
+        mut self,
+        reader: Arc<dyn nemu_home::service_log::ServiceLogReader>,
+    ) -> Self {
+        self.state.service_log = reader;
+        self.rebuilt()
+    }
+
     /// The same Home, serving its (changed) state.
     pub(super) fn rebuilt(self) -> Self {
         let app = router(self.state.clone());
