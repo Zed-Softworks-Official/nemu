@@ -25,6 +25,10 @@ const DISK_WARNING_PERCENT: u64 = 85;
 const DISK_CRITICAL_PERCENT: u64 = 95;
 const CPU_BUSY_PERCENT: f64 = 90.0;
 const CPU_BUSY_SUSTAINED: Duration = Duration::minutes(5);
+/// The Controller session lasts an hour, but while Convex is reachable the
+/// Relay subscription or its reconnects reach Convex far more often.
+const CONVEX_DEGRADED_AFTER: Duration = Duration::minutes(5);
+const CONVEX_DOWN_AFTER: Duration = Duration::minutes(15);
 const SAMPLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -118,7 +122,10 @@ pub enum Service {
     MqttBroker,
     Zigbee,
     Matter,
+    Wifi,
+    Updater,
     RelayLink,
+    ConvexLink,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -249,6 +256,7 @@ pub struct SystemMonitor {
     cpu: Mutex<CpuTracker>,
     services: Mutex<HashMap<Service, (ServiceStatus, DateTime<Utc>)>>,
     trend: tokio::sync::Mutex<TrendRecorder>,
+    last_convex_success: Mutex<Option<DateTime<Utc>>>,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -263,6 +271,27 @@ impl SystemMonitor {
             cpu: Mutex::default(),
             services: Mutex::default(),
             trend: tokio::sync::Mutex::default(),
+            last_convex_success: Mutex::default(),
+        }
+    }
+
+    /// Notes a successful Convex call: a Controller session issued or
+    /// renewed, or a Convex endpoint that answered with success.
+    pub fn record_convex_success(&self) {
+        *locked(&self.last_convex_success) = Some(self.now());
+    }
+
+    /// The Convex link, measured passively: the Controller sends Convex no
+    /// probes. A live Relay subscription is a Convex call still answering.
+    pub fn convex_link(&self, relay_subscribed: bool) -> ServiceStatus {
+        if relay_subscribed {
+            self.record_convex_success();
+        }
+        let now = self.now();
+        match *locked(&self.last_convex_success) {
+            Some(at) if now - at < CONVEX_DEGRADED_AFTER => ServiceStatus::Up,
+            Some(at) if now - at < CONVEX_DOWN_AFTER => ServiceStatus::Degraded,
+            _ => ServiceStatus::Down,
         }
     }
 
@@ -302,13 +331,17 @@ impl SystemMonitor {
 
 async fn service_statuses(home: &Home) -> Vec<(Service, ServiceStatus)> {
     let flag = ServiceStatus::from_flag;
+    let relay = home.health.relay();
     vec![
         (Service::Core, ServiceStatus::Up),
         (Service::Postgresql, flag(check_db(home).await)),
         (Service::MqttBroker, flag(home.health.mqtt())),
         (Service::Zigbee, flag(home.health.zigbee())),
         (Service::Matter, flag(home.health.matter())),
-        (Service::RelayLink, flag(home.health.relay())),
+        (Service::Wifi, flag(home.health.wifi())),
+        (Service::Updater, flag(home.updater.status().is_ok())),
+        (Service::RelayLink, flag(relay)),
+        (Service::ConvexLink, home.system.convex_link(relay)),
     ]
 }
 

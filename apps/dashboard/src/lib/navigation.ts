@@ -3,6 +3,7 @@ import {
     DoorOpenIcon,
     HomeIcon,
     type LucideIcon,
+    ServerIcon,
     ZapIcon,
 } from 'lucide-react'
 
@@ -32,5 +33,10 @@ export const navigation: NavigationItem[] = [
         label: 'Energy',
         icon: ZapIcon,
         href: '/energy',
+    },
+    {
+        label: 'System',
+        icon: ServerIcon,
+        href: '/system',
     },
 ]
