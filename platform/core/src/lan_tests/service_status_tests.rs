@@ -256,13 +256,40 @@ async fn a_hung_updater_is_down_within_seconds_after_one_call() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn without_a_relay_the_convex_link_is_listed_once_convex_succeeds() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+    let reachable = Arc::new(AtomicBool::new(false));
+    let sessions = sessions_with(&household, &reachable);
+    assert!(!listed(&household.status().await, "convexLink"));
+
+    assert!(sessions.token().await.is_err());
+    assert!(!listed(&household.status().await, "convexLink"));
+
+    reachable.store(true, Ordering::SeqCst);
+    renew(&sessions).await.unwrap();
+    assert_eq!(status_of(&household, "convexLink").await, "up");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_configured_relay_with_no_convex_success_shows_the_convex_link_down() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+
+    household.home.state.health.set_relay(false);
+
+    assert_eq!(status_of(&household, "convexLink").await, "down");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn the_convex_link_goes_degraded_then_down_as_session_renewals_go_stale() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let household = household().await;
     let clock = &household.home.state.system;
     let reachable = Arc::new(AtomicBool::new(true));
     let sessions = sessions_with(&household, &reachable);
-    assert_eq!(status_of(&household, "convexLink").await, "down");
 
     sessions.token().await.unwrap();
     assert_eq!(status_of(&household, "convexLink").await, "up");

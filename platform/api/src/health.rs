@@ -31,7 +31,8 @@ pub(crate) async fn health_check(State(state): State<ApiState>) -> Json<HealthRe
     let mqtt = state.home.health.mqtt();
     let zigbee = state.home.health.zigbee();
     let matter = state.home.health.matter();
-    let cloud = state.home.system.convex_link(state.home.health.relay()) == ServiceStatus::Up;
+    let convex_link = state.home.system.convex_link(state.home.health.relay_link());
+    let cloud = convex_link == Some(ServiceStatus::Up);
 
     Json(HealthResponse {
         status: overall_status(db_ok, mqtt).to_string(),

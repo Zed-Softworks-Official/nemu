@@ -117,10 +117,6 @@ impl HealthFlags {
         self.relay_connected.set(connected);
     }
 
-    pub fn relay(&self) -> bool {
-        self.relay_link() == Some(true)
-    }
-
     /// `None` while no Relay is configured.
     pub fn relay_link(&self) -> Option<bool> {
         self.relay_connected.get()
