@@ -71,6 +71,9 @@ pub struct RunningService {
     pub service: String,
     pub digest: String,
     pub mounted_stack_files: Vec<String>,
+    /// The hash of the compose definition the container was created from.
+    /// `None` when the container does not carry one.
+    pub definition_hash: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,6 +106,9 @@ pub trait ContainerRuntime {
     fn quiesce(&self) -> Result<(), String>;
     fn resume(&self) -> Result<(), String>;
     fn recreate(&self, service: &str, digest: &str) -> Result<(), String>;
+    /// The hash of each service's definition in the stack files now on disk,
+    /// comparable to [`RunningService::definition_hash`].
+    fn definition_hashes(&self) -> Result<Vec<(String, String)>, String>;
     fn rerun_matter_trust_roots(&self, script: &Path) -> Result<(), String>;
     fn restart_log_reader(&self) -> Result<(), String>;
 }
@@ -418,6 +424,10 @@ fn apply_release(
 ) -> Result<(), InstallError> {
     write_stack_files(controller_dir, manifest)?;
     migrate_zigbee(controller_dir, manifest)?;
+    let defined = env
+        .runtime
+        .definition_hashes()
+        .map_err(InstallError::Unavailable)?;
     for service in &manifest.services {
         let current = running.iter().find(|item| item.service == service.service);
         let digest_changed = current
@@ -430,7 +440,17 @@ fn apply_release(
                     .any(|path| changed_stacks.iter().any(|changed| changed == path))
             })
             .unwrap_or(false);
-        if digest_changed || mount_changed {
+        // Compared with what the container was created from, not with the
+        // previous stack file: an older Updater may have written this
+        // definition without recreating the service.
+        let definition_changed = current
+            .and_then(|item| item.definition_hash.as_deref())
+            .is_some_and(|created_from| {
+                defined
+                    .iter()
+                    .any(|(name, hash)| name == &service.service && hash.as_str() != created_from)
+            });
+        if digest_changed || mount_changed || definition_changed {
             env.runtime
                 .recreate(&service.service, &service.digest)
                 .map_err(InstallError::Unavailable)?;
@@ -927,6 +947,31 @@ mod tests {
             ));
         }
 
+        /// Stands in for compose's config hash: the service's block in the
+        /// compose file now on disk.
+        fn defined(&self, service: &str) -> Option<String> {
+            let compose = fs::read_to_string(self.home.join("docker-compose.yml")).ok()?;
+            let block = crate::host::service_block(&compose, service);
+            (!block.is_empty()).then_some(block)
+        }
+
+        /// Marks every running container as created from the stack on disk.
+        fn created_from_stack_on_disk(&self) {
+            let mut services = self.services.lock().expect("services");
+            for running in services.iter_mut() {
+                running.definition_hash = self.defined(&running.service);
+            }
+        }
+
+        fn running_definition(&self, service: &str) -> Option<String> {
+            self.services
+                .lock()
+                .expect("services")
+                .iter()
+                .find(|running| running.service == service)
+                .and_then(|running| running.definition_hash.clone())
+        }
+
         fn recreated_services(&self) -> Vec<String> {
             self.recreated
                 .lock()
@@ -966,7 +1011,27 @@ mod tests {
                 .lock()
                 .expect("recreated")
                 .push((service.to_string(), digest.to_string()));
+            let definition = self.defined(service);
+            if let Some(running) = self
+                .services
+                .lock()
+                .expect("services")
+                .iter_mut()
+                .find(|running| running.service == service)
+            {
+                running.definition_hash = definition;
+            }
             Ok(())
+        }
+
+        fn definition_hashes(&self) -> Result<Vec<(String, String)>, String> {
+            Ok(RELEASE_SERVICES
+                .iter()
+                .filter_map(|service| {
+                    self.defined(service)
+                        .map(|hash| ((*service).to_string(), hash))
+                })
+                .collect())
         }
 
         fn rerun_matter_trust_roots(&self, script: &Path) -> Result<(), String> {
@@ -1097,6 +1162,7 @@ mod tests {
                     service: service.service,
                     digest: service.digest,
                     mounted_stack_files: mounted,
+                    definition_hash: None,
                 }
             })
             .collect()
@@ -2048,6 +2114,113 @@ devices:
 
         run_install(home.path(), &world, &host).expect("matter only");
         assert_eq!(world.recreated_services(), vec!["nemu-matter".to_string()]);
+    }
+
+    const COMPOSE_BEFORE_LOG_CAPS: &str = "\
+services:
+  mosquitto:
+    image: example/mosquitto
+  postgres:
+    image: example/postgres
+volumes:
+  core-data:
+";
+
+    const COMPOSE_WITH_LOG_CAPS: &str = "\
+services:
+  mosquitto:
+    image: example/mosquitto
+  postgres:
+    image: example/postgres
+    logging:
+      driver: json-file
+volumes:
+  core-data:
+";
+
+    fn log_caps_release() -> ReleaseManifest {
+        let mut manifest = release_manifest(pinned_services(9), false);
+        manifest.stack_files[0].contents = COMPOSE_WITH_LOG_CAPS.to_string();
+        manifest.stack_files[1].contents = "listener 1883\n".to_string();
+        manifest
+    }
+
+    #[test]
+    fn a_service_whose_compose_definition_changed_is_recreated_and_the_rest_are_not() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        fs::write(
+            home.path().join("docker-compose.yml"),
+            COMPOSE_BEFORE_LOG_CAPS,
+        )
+        .unwrap();
+        let world = World::new(home.path());
+        *world.services.lock().unwrap() = running_like_release(9);
+        world.created_from_stack_on_disk();
+        let host = host_for(signed_with(&log_caps_release(), &release_signing_key()));
+
+        run_install(home.path(), &world, &host).expect("install");
+        assert_eq!(world.recreated_services(), vec!["postgres".to_string()]);
+        assert!(
+            world
+                .running_definition("postgres")
+                .is_some_and(|definition| definition.contains("logging:"))
+        );
+    }
+
+    #[test]
+    fn a_service_still_running_a_definition_an_older_updater_replaced_is_recreated() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        fs::write(
+            home.path().join("docker-compose.yml"),
+            COMPOSE_BEFORE_LOG_CAPS,
+        )
+        .unwrap();
+        let world = World::new(home.path());
+        *world.services.lock().unwrap() = running_like_release(9);
+        world.created_from_stack_on_disk();
+        fs::write(
+            home.path().join("docker-compose.yml"),
+            COMPOSE_WITH_LOG_CAPS,
+        )
+        .unwrap();
+        let host = host_for(signed_with(&log_caps_release(), &release_signing_key()));
+
+        run_install(home.path(), &world, &host).expect("install");
+        assert_eq!(world.recreated_services(), vec!["postgres".to_string()]);
+    }
+
+    #[test]
+    fn a_failed_health_gate_puts_back_the_previous_compose_definition() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        fs::write(
+            home.path().join("docker-compose.yml"),
+            COMPOSE_BEFORE_LOG_CAPS,
+        )
+        .unwrap();
+        let world = World::new(home.path());
+        world
+            .horizon
+            .store(HEALTH_GATE_LIMIT_SECS + 200, Ordering::SeqCst);
+        *world.services.lock().unwrap() = running_like_release(9);
+        world.created_from_stack_on_disk();
+        let previous = world.running_definition("postgres");
+        let mut down = healthy();
+        down.postgres_ok = false;
+        *world.during.lock().unwrap() = vec![(0, down), (HEALTH_GATE_LIMIT_SECS + 1, healthy())];
+        let host = host_for(signed_with(&log_caps_release(), &release_signing_key()));
+
+        let error = run_install(home.path(), &world, &host).expect_err("gate");
+        assert_eq!(error, InstallError::HealthGate);
+        assert_eq!(
+            fs::read_to_string(home.path().join("docker-compose.yml")).unwrap(),
+            COMPOSE_BEFORE_LOG_CAPS
+        );
+        assert!(previous.is_some());
+        assert_eq!(world.running_definition("postgres"), previous);
+        assert!(!home.path().join(MAINTENANCE_FILE).is_file());
     }
 
     fn matter_digests(world: &World) -> Vec<String> {
