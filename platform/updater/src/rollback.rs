@@ -11,8 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::build_identity::{decline_build, installed_build};
 use crate::install::{
-    self, BINARY_DIR, GENERATION_FILE, InstallEnv, InstallError, MATTER_TRUST_ROOT_SCRIPT,
-    RunningService, SNAPSHOT_DIR, SNAPSHOT_TREES, STACK_FILES,
+    self, BINARY_DIR, GENERATION_FILE, GateRequirements, InstallEnv, InstallError,
+    MATTER_TRUST_ROOT_SCRIPT, PREVIOUS_LOG_READER, RunningService, SNAPSHOT_DIR, SNAPSHOT_TREES,
+    STACK_FILES,
 };
 use crate::{StoredRelease, installed_release_path, read_stored_release, write_stored_release};
 
@@ -155,17 +156,31 @@ fn finish_restore(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), Rol
     if let Err(error) = env.runtime.quiesce() {
         return enter_stuck(controller_dir, RollbackError::Unavailable(error));
     }
-    if let Err(error) = restore_files(controller_dir, &root, &runtime, declined_build.as_deref()) {
-        let _ = env.runtime.resume();
-        return enter_stuck(controller_dir, error);
-    }
+    let log_reader_replaced =
+        match restore_files(controller_dir, &root, &runtime, declined_build.as_deref()) {
+            Ok(replaced) => replaced,
+            Err(error) => {
+                let _ = env.runtime.resume();
+                return enter_stuck(controller_dir, error);
+            }
+        };
     if let Err(error) = env.runtime.resume() {
         return enter_stuck(controller_dir, RollbackError::Unavailable(error));
     }
     if let Err(error) = recreate_previous(env, &runtime) {
         return enter_stuck(controller_dir, error);
     }
-    if install::wait_for_health(env, runtime.zigbee_required, runtime.matter_required).is_err() {
+    if log_reader_replaced && let Err(error) = env.runtime.restart_log_reader() {
+        return enter_stuck(controller_dir, RollbackError::Unavailable(error));
+    }
+    // The previous Release's Log reader is restored but not required: a Home
+    // that predates it, or whose Log reader is broken, can still roll back.
+    let gate = GateRequirements {
+        zigbee: runtime.zigbee_required,
+        matter: runtime.matter_required,
+        log_reader: false,
+    };
+    if install::wait_for_health(env, gate).is_err() {
         return enter_stuck(controller_dir, RollbackError::Unhealthy);
     }
     if let Err(error) = mark_consumed(&root) {
@@ -181,7 +196,7 @@ fn restore_files(
     snapshot_root: &Path,
     runtime: &SnapshotRuntime,
     declined_build: Option<&str>,
-) -> Result<(), RollbackError> {
+) -> Result<bool, RollbackError> {
     for (live_rel, snap_rel) in SNAPSHOT_TREES {
         let from = snapshot_root.join(snap_rel);
         let to = controller_dir.join(live_rel);
@@ -195,7 +210,18 @@ fn restore_files(
     restore_stack(controller_dir, snapshot_root)?;
     restore_release_file(controller_dir, snapshot_root, declined_build)?;
     restore_binary(controller_dir, snapshot_root, runtime.generation)?;
-    Ok(())
+    restore_log_reader(controller_dir, snapshot_root)
+}
+
+/// `true` when the snapshot's Log reader replaced a different one. A snapshot
+/// taken before the Home had a Log reader leaves the current one in place.
+fn restore_log_reader(controller_dir: &Path, snapshot_root: &Path) -> Result<bool, RollbackError> {
+    let previous = snapshot_root.join(PREVIOUS_LOG_READER);
+    if !previous.is_file() {
+        return Ok(false);
+    }
+    let bytes = std::fs::read(&previous).map_err(|_| RollbackError::RestoreFailed)?;
+    install::place_log_reader(controller_dir, &bytes).map_err(|_| RollbackError::RestoreFailed)
 }
 
 fn restore_stack(controller_dir: &Path, snapshot_root: &Path) -> Result<(), RollbackError> {
