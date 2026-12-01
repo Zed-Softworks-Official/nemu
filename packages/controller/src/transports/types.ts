@@ -27,6 +27,8 @@ import type {
     RenameRoomRequest,
     Room,
     SaveMatterWifiRequest,
+    ServiceLogRequest,
+    ServiceLogSnapshot,
     SessionResponse,
     SwitchReleaseChannelResponse,
     SystemStatus,
@@ -114,6 +116,8 @@ export interface ControllerTransport {
     getSystemStatus?(): Promise<SystemStatus>
     /** The same for every Membership; `since` returns only newer points. */
     getHealthTrend?(since?: string): Promise<HealthTrendPage>
+    /** Owners only; the same snapshot over LAN and Relay. */
+    getServiceLog?(request: ServiceLogRequest): Promise<ServiceLogSnapshot>
 }
 
 export interface ControllerTransport {

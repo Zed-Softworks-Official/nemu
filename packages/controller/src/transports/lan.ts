@@ -58,10 +58,13 @@ import {
     roomSchema,
     roomsResponseSchema,
     type SaveMatterWifiRequest,
+    type ServiceLogRequest,
+    type ServiceLogSnapshot,
     type SessionResponse,
     type SwitchReleaseChannelResponse,
     type SystemStatus,
     saveMatterWifiRequestSchema,
+    serviceLogSnapshotSchema,
     sessionResponseSchema,
     switchReleaseChannelRequestSchema,
     switchReleaseChannelResponseSchema,
@@ -392,6 +395,16 @@ export class LanTransport implements ControllerTransport {
             params: since === undefined ? undefined : { since },
         })
         return healthTrendPageSchema.parse(data)
+    }
+
+    async getServiceLog({
+        service,
+        since,
+    }: ServiceLogRequest): Promise<ServiceLogSnapshot> {
+        const { data } = await this.http.get(`/api/system/logs/${service}`, {
+            params: since === undefined ? undefined : { since },
+        })
+        return serviceLogSnapshotSchema.parse(data)
     }
 
     async installRelease(
