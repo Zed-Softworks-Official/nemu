@@ -244,6 +244,23 @@ describe('System screen while the Controller is unreachable', () => {
         expect(controller.systemStatusRequests).toEqual([])
     })
 
+    it("says when this phone can't tell whether it is on the Home network", async () => {
+        const controller = lake('member', {
+            lanReachable: false,
+            relayReachable: false,
+        })
+        controller.clientNetwork.homeNetworkSignal = false
+        await renderSystem(controller)
+
+        expect(await screen.findByText('Controller unreachable')).toBeTruthy()
+        expect(
+            screen.getByText(
+                'This phone can’t tell whether it is on the Home network.'
+            )
+        ).toBeTruthy()
+        expect(screen.getByText('This phone reaches the Relay.')).toBeTruthy()
+    })
+
     it('goes live again once the Controller answers', async () => {
         const controller = lake('member', { lanReachable: true })
         await renderSystem(controller)
