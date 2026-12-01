@@ -7,8 +7,7 @@ import { UpdatingGate } from '~/components/updating-page'
 /**
  * The drawer holds only the tabs. Rooms, Account and Settings are pushed
  * onto the active tab's Stack (see `(tabs)/(home,devices,energy)`), so the
- * native tab bar stays visible on every signed-in screen. While the
- * Controller runs an Update, the Updating page replaces all of it.
+ * native tab bar stays visible on every signed-in screen.
  */
 export default function AppDrawerLayout() {
     return (

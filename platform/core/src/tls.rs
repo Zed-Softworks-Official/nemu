@@ -18,13 +18,6 @@ const KEY_TLS_SAN: &str = "tls_san";
 const KEY_TLS_LE_CERT: &str = "tls_le_cert_pem";
 const KEY_TLS_LE_KEY: &str = "tls_le_key_pem";
 
-/// The LAN certificate Core serves, and the copy it hands the Updater.
-///
-/// The Updater serves Update status on its own LAN port with the same
-/// certificate while PostgreSQL is paused (ADR-0043), so the certificate Core
-/// serves is also written to `updater_copy`: the chain then the key, mode
-/// 0600, in a directory the Updater gives to Core's user. Hard rule 5 holds:
-/// the key stays on the Controller host.
 #[derive(Clone)]
 pub struct LanTls {
     served: SharedTls,
@@ -45,8 +38,6 @@ impl LanTls {
         Arc::clone(&self.served)
     }
 
-    /// Serves `config`, built from these PEMs. A copy the Updater can't
-    /// receive only costs it the LAN status endpoint.
     pub async fn install(&self, config: ServerConfig, cert_pem: &str, key_pem: &str) {
         match self.served.write() {
             Ok(mut guard) => *guard = Some(Arc::new(config)),
@@ -60,9 +51,6 @@ impl LanTls {
         self.share_with_updater().await;
     }
 
-    /// Writes the Updater's copy when it is missing or differs from the
-    /// certificate served. The Updater may create its directory after Core
-    /// starts, so the TLS sync runs this every round.
     pub async fn share_with_updater(&self) {
         let Some(path) = self.updater_copy.clone() else {
             return;
@@ -97,7 +85,6 @@ fn share(path: &Path, pems: &str) {
     }
 }
 
-/// Replaces `path` by rename, so the Updater never reads half a file.
 fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
     let staged = path.with_extension("next");
     let mut file = std::fs::OpenOptions::new()

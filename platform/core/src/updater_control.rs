@@ -184,8 +184,6 @@ fn available_release(status: &Value) -> Option<AvailableRelease> {
     readable(status, "availableRelease")
 }
 
-/// A field an older Updater does not send, or one this Core cannot read, is
-/// unknown rather than an error (ADR-0016).
 fn readable<T: DeserializeOwned>(status: &Value, name: &str) -> Option<T> {
     serde_json::from_value(status.get(name)?.clone()).ok()
 }

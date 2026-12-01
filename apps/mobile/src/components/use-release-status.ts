@@ -3,12 +3,6 @@ import type { UpdateStatusResponse } from '@nemu/protocol'
 import { useEffect, useState } from 'react'
 import { errorMessage, isConnected } from '~/lib/connection'
 
-/**
- * Release status, read again when the transport changes. The Updating page
- * replaces the screen during an Update, so a read after one is fresh. The
- * last read stays while the Controller is unreachable, so the screen keeps
- * its layout.
- */
 export function useReleaseStatus(): {
     release: UpdateStatusResponse | null
     error: string | null

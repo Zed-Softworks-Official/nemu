@@ -228,7 +228,7 @@ fn installed_status(controller_dir: &Path) -> Result<(StoredRelease, ReleaseStat
         maintenance_mode: install::maintenance_mode(controller_dir),
         rollback_snapshot_available: install::snapshot_kept(controller_dir),
         rollback_stuck: rollback::rollback_stuck(controller_dir),
-        update: update::current(controller_dir),
+        update: update::current_in_maintenance(controller_dir),
         last_update_result: update::last_result(controller_dir),
     };
     Ok((stored, report))

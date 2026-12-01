@@ -94,7 +94,6 @@ function deferred<T>(): {
     return { promise, resolve }
 }
 
-/** A follower whose Release status and role reads finish when the test says. */
 function heldFollower() {
     const statusRead = deferred<UpdateStatusResponse>()
     const roleRead = deferred<SessionRole>()
@@ -112,7 +111,6 @@ function heldFollower() {
     return { follower, statusRead, roleRead, heard }
 }
 
-/** The Updater pauses Core as it accepts, before Core can report the Update. */
 function pauseCoreOnAccept(controller: FakeController): void {
     const start = controller.startReleaseUpdate.bind(controller)
     controller.startReleaseUpdate = (...args) => {
@@ -128,7 +126,6 @@ async function settle(): Promise<void> {
     }
 }
 
-/** Lets `ms` pass a second at a time, so every timer runs in order. */
 async function pass(ms: number): Promise<void> {
     for (let left = ms; left > 0; left -= 1_000) {
         mock.timers.tick(Math.min(1_000, left))

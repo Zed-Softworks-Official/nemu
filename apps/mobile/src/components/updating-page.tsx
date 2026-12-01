@@ -18,19 +18,15 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { useHomeSession } from '~/components/home-session'
 import { Text } from '~/components/ui/text'
 import { isConnected } from '~/lib/connection'
-import { openScreenHref } from '~/lib/tab-routes'
+import { openScreenOrTabRootHref } from '~/lib/tab-routes'
 
 const StyledSafeAreaView = styled(SafeAreaView)
 
-/** How long the notice that an Update ended stays up. */
 const UPDATE_NOTICE_MS = 8_000
 
 /**
- * Replaces the whole app with the Updating page while the Controller runs an
- * Update, whoever started it, and hands back with a short notice when it
- * ends. The page has no way out: the Controller refuses Commands meanwhile.
- * Replacing, rather than covering, also closes any open sheet, which a
- * native sheet would otherwise keep above the page.
+ * Replaces the app rather than covering it: a native `formSheet` stays above
+ * any overlay, so only unmounting it gets the page on top.
  */
 export function UpdatingGate({ children }: { children: ReactNode }) {
     const { followedUpdate } = useController()
@@ -48,15 +44,13 @@ export function UpdatingGate({ children }: { children: ReactNode }) {
     )
 }
 
-/**
- * The navigators remount when the page hands back, so this returns to the
- * screen that was open when the page took over.
- */
 function useReturnAfterUpdate(shown: boolean) {
     const router = useRouter()
     const segments = useSegments()
-    const open = useRef(openScreenHref(segments))
-    const returnTo = useRef<ReturnType<typeof openScreenHref> | null>(null)
+    const open = useRef(openScreenOrTabRootHref(segments))
+    const returnTo = useRef<ReturnType<typeof openScreenOrTabRootHref> | null>(
+        null
+    )
     useEffect(() => {
         if (shown) {
             returnTo.current ??= open.current
@@ -65,17 +59,14 @@ function useReturnAfterUpdate(shown: boolean) {
         if (returnTo.current !== null) {
             const screen = returnTo.current
             returnTo.current = null
-            if (screen !== openScreenHref(segments)) router.replace(screen)
+            if (screen !== openScreenOrTabRootHref(segments))
+                router.replace(screen)
             return
         }
-        open.current = openScreenHref(segments)
+        open.current = openScreenOrTabRootHref(segments)
     }, [shown, segments, router])
 }
 
-/**
- * The follower learns of an Update from Release status reads. Reading on
- * every connect shows one the hourly check started while the app was away.
- */
 function useReleaseStatusOnConnect() {
     const { status, getReleaseStatus } = useController()
     const live = isConnected(status)
@@ -206,7 +197,6 @@ function StepBar({ progress }: { progress: StepProgress }) {
     )
 }
 
-/** Says how the Update ended, then goes. Members see no Platform version. */
 function UpdateNotice({ result }: { result: UpdateResult }) {
     const [shown, setShown] = useState(true)
     useEffect(() => {

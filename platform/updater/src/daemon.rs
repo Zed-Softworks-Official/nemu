@@ -3,9 +3,7 @@
 //! It runs the hourly Release check and answers Owner requests that Core
 //! forwards over a Unix socket under the Controller directory. Core enforces
 //! Owner and Member roles before it forwards; the socket's file ownership
-//! keeps anything other than `nemu-core` out. There is no token. Its only TCP
-//! port is the read-only Update status in `lan_status` (ADR-0043), which
-//! reaches none of these operations.
+//! keeps anything other than `nemu-core` out. There is no token.
 //!
 //! Each connection carries one JSON request line and gets one JSON response
 //! line. Install and rollback are started in the background and answered
@@ -565,7 +563,6 @@ mod tests {
             serde_json::to_value(response).unwrap()["status"].clone()
         }
 
-        /// A Release that changes every service's image.
         fn every_service_changes() -> FakeHost {
             let services = pinned_services(9)
                 .into_iter()
@@ -606,7 +603,6 @@ mod tests {
                 FakeDaemon::new(self.home.path(), Arc::clone(&self.world), host)
             }
 
-            /// Each Update reported while the host worked, without repeats.
             fn updates(&self) -> Vec<Value> {
                 let mut updates: Vec<Value> = Vec::new();
                 for status in self.seen.lock().unwrap().iter() {
@@ -682,12 +678,10 @@ mod tests {
                 assert!(rises_from_zero(&progress), "{step}: {progress:?}");
             }
             assert!(ends_full(&progress_in(&updates, "preparing")));
-            // Seen before each recreate: five services change.
             assert_eq!(
                 progress_in(&updates, "installing"),
                 [(0, 5), (1, 5), (2, 5), (3, 5), (4, 5)]
             );
-            // Seen as each one-second sample is taken.
             assert_eq!(
                 progress_in(&updates, "checkingHealth"),
                 (0..60).map(|second| (second, 60)).collect::<Vec<_>>()
@@ -842,7 +836,6 @@ mod tests {
             handle_line(r#"{"op":"install"}"#, &daemon);
             *driven.world.during.lock().unwrap() = vec![(0, core_down())];
             handle_line(r#"{"op":"rollback"}"#, &daemon);
-            // An Updater that predates Update records leaves neither file.
             std::fs::remove_file(driven.home.path().join("updater/update.json")).unwrap();
             std::fs::remove_file(driven.home.path().join("updater/update-result.json")).unwrap();
             driven.seen.lock().unwrap().clear();
@@ -868,8 +861,6 @@ mod tests {
             let daemon = driven.daemon(every_service_changes());
             handle_line(r#"{"op":"install"}"#, &daemon);
             handle_line(r#"{"op":"rollback"}"#, &daemon);
-            // An Updater that predates Update records restored the snapshot
-            // and stopped before it left Maintenance mode.
             std::fs::remove_file(driven.home.path().join("updater/update-result.json")).unwrap();
             std::fs::write(driven.home.path().join("updater/maintenance"), b"1\n").unwrap();
 
@@ -895,8 +886,6 @@ mod tests {
                 }
             }));
             handle_line(r#"{"op":"install"}"#, &daemon);
-            // The Updater stopped after it left Maintenance mode and before
-            // it removed the record.
             std::fs::write(
                 driven.home.path().join("updater/update.json"),
                 left.lock().unwrap().clone().unwrap(),
@@ -906,10 +895,7 @@ mod tests {
             let after = local_status(&daemon);
             assert_eq!(after["maintenanceMode"], false);
             assert_eq!(after["update"], Value::Null);
-            assert_eq!(
-                crate::lan_status::lan_status(driven.home.path()).updating,
-                false
-            );
+            assert!(!crate::lan_status::lan_status(driven.home.path()).updating);
         }
 
         #[test]
@@ -940,7 +926,6 @@ mod tests {
             );
         }
 
-        /// A Release whose `nemu-matter` image is the only one to change.
         fn matter_changes(platform_version: &str, matter: u8) -> FakeHost {
             let mut manifest = release_manifest(pinned_services(matter), false);
             manifest.platform_version = platform_version.to_string();
@@ -974,8 +959,6 @@ mod tests {
                 .position(|op| op.starts_with("quiesce "))
                 .unwrap();
             assert!(pulled < quiesced, "{log:?}");
-            // Mosquitto's config changes but its image does not, so it is
-            // recreated without a download.
             assert_eq!(
                 driven.world.recreated_services(),
                 ["mosquitto", "nemu-matter"]

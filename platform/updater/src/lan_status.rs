@@ -1,16 +1,3 @@
-//! Update status on the LAN (ADR-0043).
-//!
-//! While Core is paused or recreated it can't answer, so the Updater serves
-//! one unauthenticated, read-only HTTPS GET on its own port: whether an
-//! Update is running, its kind, its step and the step's progress. Nothing
-//! else leaves: no Platform version, no reason, no Home data, and nothing
-//! reaches the control socket.
-//!
-//! It serves Core's LAN certificate. Core copies the chain and key into a
-//! directory under `run/` that the Updater gives to Core's user; the file is
-//! read on every connection, so a renewal is picked up, and while it is
-//! missing the endpoint completes no handshake.
-
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
@@ -27,12 +14,8 @@ use crate::daemon::chown;
 use crate::update::{self, StepProgress, UpdateKind, UpdateStep};
 
 pub const LAN_STATUS_PORT: u16 = 6369;
-/// Core's copy of its LAN certificate chain and key, relative to the
-/// Controller directory. Core sees `run/` as `/run/nemu-updater`.
 pub const LAN_TLS_FILE: &str = "run/lan-tls/lan-tls.pem";
 
-/// Starts the endpoint on its own thread. An Updater that can't bind the
-/// port keeps running without it: the control socket matters more.
 pub fn spawn(controller_dir: &Path, client_uid: u32) {
     if let Err(error) = prepare_tls_dir(controller_dir, client_uid) {
         eprintln!("updater: could not prepare the LAN certificate directory: {error}");
@@ -49,8 +32,6 @@ pub fn spawn(controller_dir: &Path, client_uid: u32) {
     std::thread::spawn(move || serve(listener, controller_dir));
 }
 
-/// What one unauthenticated client may hold of the root process: a thread,
-/// for at most `deadline` from accept to the answer.
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
     pub deadline: Duration,
@@ -62,12 +43,10 @@ const LIMITS: Limits = Limits {
     connections: 16,
 };
 
-/// Serves requests until the process exits, one thread per connection.
 pub fn serve(listener: TcpListener, controller_dir: PathBuf) {
     serve_with(listener, controller_dir, LIMITS);
 }
 
-/// A connection past `limits.connections` is closed unanswered.
 pub fn serve_with(listener: TcpListener, controller_dir: PathBuf, limits: Limits) {
     let certificate = Arc::new(CertificateFile::new(controller_dir.join(LAN_TLS_FILE)));
     let controller_dir = Arc::new(controller_dir);
@@ -92,7 +71,6 @@ pub fn serve_with(listener: TcpListener, controller_dir: PathBuf, limits: Limits
     }
 }
 
-/// One of the open connections `serve_with` allows; freed when dropped.
 struct Slot(Arc<AtomicUsize>);
 
 impl Slot {
@@ -108,8 +86,6 @@ impl Drop for Slot {
     }
 }
 
-/// A socket whose every read and write ends by one instant, however slowly
-/// the client sends.
 struct Deadline {
     stream: TcpStream,
     until: Instant,
@@ -142,8 +118,6 @@ impl Write for Deadline {
     }
 }
 
-/// Makes the directory Core writes its certificate file into. `run/` belongs
-/// to root, so the Updater hands this one to Core's user, private to it.
 pub fn prepare_tls_dir(controller_dir: &Path, client_uid: u32) -> std::io::Result<()> {
     let path = controller_dir.join(LAN_TLS_FILE);
     let Some(dir) = path.parent() else {
@@ -154,7 +128,6 @@ pub fn prepare_tls_dir(controller_dir: &Path, client_uid: u32) -> std::io::Resul
     chown(dir, client_uid)
 }
 
-/// Core's certificate file, parsed again only when its bytes change.
 struct CertificateFile {
     path: PathBuf,
     loaded: Mutex<Option<(Vec<u8>, Arc<ServerConfig>)>>,
@@ -228,8 +201,6 @@ fn answer(stream: Deadline, config: Arc<ServerConfig>, controller_dir: &Path) {
     let _ = tls.flush();
 }
 
-/// Reads up to the blank line that ends the request head. A body, which no
-/// answered request has, is never read.
 fn read_head(stream: &mut impl Read) -> Option<String> {
     let mut head = Vec::new();
     let mut chunk = [0u8; 1024];
@@ -257,18 +228,17 @@ pub struct LanStatus {
 }
 
 pub fn lan_status(controller_dir: &Path) -> LanStatus {
-    let update = update::current(controller_dir);
+    let update = update::current_in_maintenance(controller_dir);
     LanStatus {
         updating: update.is_some(),
         kind: update.as_ref().map(|update| update.kind),
         step: update.as_ref().map(|update| update.step),
-        step_progress: update.map(|update| shown_progress(update.step, update.step_progress)),
+        step_progress: update
+            .map(|update| progress_without_data_size(update.step, update.step_progress)),
     }
 }
 
-/// Copying steps count bytes of Home data, which an unauthenticated reader
-/// must not learn, so they are served as a percentage.
-fn shown_progress(step: UpdateStep, progress: StepProgress) -> StepProgress {
+fn progress_without_data_size(step: UpdateStep, progress: StepProgress) -> StepProgress {
     match step {
         UpdateStep::Preparing | UpdateStep::RollingBack if progress.total > 0 => StepProgress {
             done: progress.done.saturating_mul(100) / progress.total,
@@ -278,7 +248,6 @@ fn shown_progress(step: UpdateStep, progress: StepProgress) -> StepProgress {
     }
 }
 
-/// The response to one request head, as raw HTTP/1.1 bytes.
 pub fn respond(request_head: &str, controller_dir: &Path) -> Vec<u8> {
     let mut lines = request_head.lines();
     let mut request_line = lines.next().unwrap_or_default().split(' ');
@@ -325,7 +294,6 @@ pub fn respond(request_head: &str, controller_dir: &Path) -> Vec<u8> {
 
 const ALLOWED_METHODS: &str = "GET, OPTIONS";
 
-/// The origins Core's LAN API allows (`nemu_api::router::cors_layer`).
 fn allowed_origin(origin: &str) -> bool {
     [
         "http://localhost:",
@@ -446,7 +414,6 @@ mod tests {
         );
     }
 
-    /// A Release that changes every service's image.
     fn every_service_changes() -> FakeHost {
         let services = pinned_services(9)
             .into_iter()
@@ -462,8 +429,6 @@ mod tests {
         ))
     }
 
-    /// Runs an install whose health gate fails, so it also rolls back, and
-    /// returns each (`localStatus` update, 6369 body) pair seen meanwhile.
     fn install_then_roll_back() -> Vec<(Value, Value)> {
         let home = TempHome::new();
         seed_home(home.path());
@@ -710,7 +675,6 @@ mod tests {
             addr
         }
 
-        /// The first bytes a TLS client sends, so a server waits for the rest.
         fn client_hello() -> Vec<u8> {
             let config = rustls::ClientConfig::builder_with_provider(Arc::new(
                 rustls::crypto::ring::default_provider(),
@@ -726,7 +690,6 @@ mod tests {
             hello
         }
 
-        /// Whether the server closes `socket` within `within`.
         fn closed_within(socket: &mut TcpStream, within: std::time::Duration) -> bool {
             socket.set_read_timeout(Some(within)).unwrap();
             let started = std::time::Instant::now();
@@ -876,7 +839,6 @@ mod tests {
             let dir = dir.parent().unwrap();
             let mode = std::fs::metadata(dir).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o700);
-            // Running it again on a later start is harmless.
             prepare_tls_dir(home.path(), DEFAULT_TEST_UID).unwrap();
         }
 

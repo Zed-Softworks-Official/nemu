@@ -15,9 +15,6 @@ import { errorMessage } from '~/lib/connection'
 
 /**
  * Confirms installing the available Release: its version and release notes.
- * Install only sends the request: once the Controller accepts it the sheet
- * closes, and the Updating page shows the Update when the Controller reports
- * it. While the Controller is unreachable the sheet stays open, disabled.
  */
 export function UpdateSheet({ onClose }: { onClose: () => void }) {
     const { release, error } = useReleaseStatus()

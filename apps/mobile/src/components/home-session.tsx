@@ -74,7 +74,6 @@ export type HomeSessionServices = {
     accessClientKeyStore: AccessClientKeyStore
     activeHomeStore: ActiveHomeStore
     homeSubnetStore: HomeSubnetStore
-    /** The last Update seen per Home, kept across app restarts. */
     updateMemoryStore?: UpdateMemoryStore
     /** Override Controller network access (tests only). */
     connectors?: Partial<ControllerConnectors>

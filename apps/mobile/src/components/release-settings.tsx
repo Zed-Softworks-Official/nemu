@@ -208,7 +208,6 @@ function OwnerReleaseActions({
     )
 }
 
-/** Platform versions and reasons are for Owners only. */
 function LastUpdate({
     result,
     owner,

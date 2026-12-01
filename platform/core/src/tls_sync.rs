@@ -78,9 +78,6 @@ pub struct CsrClock {
     last_sent: Option<Instant>,
 }
 
-/// Each round re-shares the served certificate with the Updater, then, unless
-/// the operator supplies the certificate or the Home has no cloud link, syncs
-/// it with Convex.
 pub fn spawn_tls_sync(state: RelayState, tls: LanTls, operator_files: bool, lan_zone: &str) {
     let cloud = match (&state.convex, operator_files) {
         (_, true) => {
@@ -686,7 +683,6 @@ mod tests {
                 .unwrap(),
             SyncOutcome::Installed
         );
-        // The Updater serves the renewed certificate too (ADR-0043).
         assert_eq!(
             std::fs::read_to_string(&copy).unwrap(),
             format!("{renewed}{renewal_key}")

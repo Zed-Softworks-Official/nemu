@@ -274,10 +274,6 @@ export async function discoverController(
     return null
 }
 
-/**
- * The Updater's LAN Update status endpoint on the host of a Controller base
- * URL: always HTTPS, on port 6369 (ADR-0043).
- */
 export function lanUpdateStatusUrl(baseUrl: string): string | null {
     try {
         return `https://${new URL(baseUrl).hostname}:6369`
@@ -286,7 +282,6 @@ export function lanUpdateStatusUrl(baseUrl: string): string | null {
     }
 }
 
-/** Asks the Updater, without credentials, whether an Update runs. */
 export async function probeLanUpdateStatus(
     url: string,
     timeoutMs = 2_000
