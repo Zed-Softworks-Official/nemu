@@ -1,0 +1,374 @@
+'use client'
+
+import { useController } from '@nemu/controller'
+import type {
+    HealthTrend,
+    HealthTrendSample,
+    ServiceReport,
+} from '@nemu/protocol'
+import {
+    Card,
+    CardContent,
+    CardDescription,
+    CardHeader,
+    CardTitle,
+} from '@nemu/ui/components/card'
+import {
+    type ChartConfig,
+    ChartContainer,
+    ChartTooltip,
+    ChartTooltipContent,
+} from '@nemu/ui/components/chart'
+import { Skeleton } from '@nemu/ui/components/skeleton'
+import { cn } from '@nemu/ui/lib/utils'
+import { useEffect, useRef, useState } from 'react'
+import { CartesianGrid, Line, LineChart, XAxis, YAxis } from 'recharts'
+import {
+    appendHealthTrend,
+    formatDuration,
+    formatValue,
+    HEALTH_TREND_WINDOW_MS,
+    healthTrendCursor,
+    levelLabel,
+    serviceLabel,
+    serviceTimelines,
+    type TimelineSegment,
+    type TimelineStatus,
+} from '~/lib/system-presentation'
+
+export const HEALTH_TREND_POLL_MS = 60_000
+
+type SeriesKey = Exclude<keyof HealthTrendSample, 'at'>
+
+const SERIES: {
+    key: SeriesKey
+    title: string
+    unit: 'percent' | 'celsius' | 'bytes'
+    color: string
+}[] = [
+    {
+        key: 'cpuPercent',
+        title: 'CPU',
+        unit: 'percent',
+        color: 'var(--chart-1)',
+    },
+    {
+        key: 'cpuTemperatureCelsius',
+        title: 'CPU temperature',
+        unit: 'celsius',
+        color: 'var(--chart-2)',
+    },
+    {
+        key: 'memoryUsedBytes',
+        title: 'Memory',
+        unit: 'bytes',
+        color: 'var(--chart-3)',
+    },
+    {
+        key: 'diskUsedBytes',
+        title: 'Disk',
+        unit: 'bytes',
+        color: 'var(--chart-4)',
+    },
+]
+
+const timelineLabel: Record<TimelineStatus, string> = {
+    up: 'Up',
+    degraded: 'Degraded',
+    down: 'Down',
+    unknown: 'No record',
+}
+
+const timelineColor: Record<TimelineStatus, string> = {
+    up: 'bg-primary/70',
+    degraded: 'bg-warning',
+    down: 'bg-destructive',
+    unknown: 'bg-muted',
+}
+
+export function SystemHealthTrend({
+    services,
+    stale,
+    now,
+}: {
+    services: ServiceReport[]
+    stale: boolean
+    now: number
+}) {
+    const read = useHealthTrend()
+    return (
+        <Card
+            aria-label="Health trend"
+            className={cn(
+                'transition-opacity',
+                stale && 'opacity-50 grayscale'
+            )}
+            role="region"
+        >
+            <CardHeader>
+                <CardTitle>Health trend</CardTitle>
+                <CardDescription>
+                    The last 24 hours at one-minute resolution. New minutes
+                    appear while this page is open.
+                </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-6">
+                {read.kind === 'loading' ? (
+                    <Skeleton className="h-64" />
+                ) : read.kind === 'failed' ? (
+                    <TrendNotice
+                        description="Nemu tries again every minute."
+                        title="The Health trend could not be read"
+                    />
+                ) : (
+                    <>
+                        {read.trend.samples.length === 0 ? (
+                            <TrendNotice
+                                description="The Controller records a sample every minute. The trend starts empty after a restore."
+                                title="No Health trend yet"
+                            />
+                        ) : (
+                            <div className="grid gap-6 md:grid-cols-2">
+                                {SERIES.map((series) => (
+                                    <TrendChart
+                                        key={series.key}
+                                        samples={read.trend.samples}
+                                        series={series}
+                                    />
+                                ))}
+                            </div>
+                        )}
+                        <ServiceTimelineList
+                            now={now}
+                            services={services}
+                            trend={read.trend}
+                        />
+                    </>
+                )}
+            </CardContent>
+        </Card>
+    )
+}
+
+type TrendRead =
+    | { kind: 'loading' }
+    | { kind: 'failed' }
+    | { kind: 'loaded'; trend: HealthTrend }
+
+function useHealthTrend(): TrendRead {
+    const { status, getHealthTrend } = useController()
+    const connected = status.mode === 'lan' || status.mode === 'relay'
+    const [read, setRead] = useState<TrendRead>({ kind: 'loading' })
+    const latest = useRef<HealthTrend | null>(null)
+
+    useEffect(() => {
+        if (!connected) return
+        let cancelled = false
+        const fetchNewer = () => {
+            const current = latest.current
+            const since = current ? healthTrendCursor(current) : undefined
+            getHealthTrend(since).then(
+                (newer) => {
+                    if (cancelled) return
+                    const next = appendHealthTrend(
+                        latest.current ?? { samples: [], events: [] },
+                        newer,
+                        Date.now()
+                    )
+                    latest.current = next
+                    setRead({ kind: 'loaded', trend: next })
+                },
+                () => {
+                    if (!cancelled && latest.current === null) {
+                        setRead({ kind: 'failed' })
+                    }
+                }
+            )
+        }
+        fetchNewer()
+        const timer = setInterval(fetchNewer, HEALTH_TREND_POLL_MS)
+        return () => {
+            cancelled = true
+            clearInterval(timer)
+        }
+    }, [connected, getHealthTrend])
+
+    return read
+}
+
+function TrendNotice({
+    title,
+    description,
+}: {
+    title: string
+    description: string
+}) {
+    return (
+        <div className="flex min-h-40 flex-col items-center justify-center px-6 text-center">
+            <p className="font-heading font-medium">{title}</p>
+            <p className="mt-1 max-w-sm text-muted-foreground text-sm leading-relaxed">
+                {description}
+            </p>
+        </div>
+    )
+}
+
+function TrendChart({
+    samples,
+    series,
+}: {
+    samples: HealthTrendSample[]
+    series: (typeof SERIES)[number]
+}) {
+    const rows = samples.map((sample) => ({
+        at: Date.parse(sample.at),
+        [series.key]: sample[series.key],
+    }))
+    const newest = samples.at(-1)?.[series.key] ?? null
+    const config = {
+        [series.key]: { label: series.title, color: series.color },
+    } satisfies ChartConfig
+    return (
+        <figure aria-label={`${series.title} trend`} className="min-w-0">
+            <figcaption className="mb-2 flex items-baseline justify-between gap-2">
+                <span className="font-medium text-sm">{series.title}</span>
+                <span className="text-muted-foreground text-xs tabular-nums">
+                    Latest{' '}
+                    {newest === null
+                        ? levelLabel.unavailable
+                        : formatValue(newest, series.unit)}
+                </span>
+            </figcaption>
+            <ChartContainer
+                className="aspect-auto h-48 w-full min-w-0"
+                config={config}
+            >
+                <LineChart
+                    accessibilityLayer
+                    data={rows}
+                    margin={{ left: 0, right: 8, top: 8 }}
+                >
+                    <CartesianGrid vertical={false} />
+                    <XAxis
+                        axisLine={false}
+                        dataKey="at"
+                        domain={['dataMin', 'dataMax']}
+                        minTickGap={32}
+                        scale="time"
+                        tickFormatter={formatClock}
+                        tickLine={false}
+                        tickMargin={10}
+                        type="number"
+                    />
+                    <YAxis
+                        axisLine={false}
+                        domain={
+                            series.unit === 'percent'
+                                ? [0, 100]
+                                : ['auto', 'auto']
+                        }
+                        tickFormatter={(value: number) =>
+                            formatValue(value, series.unit)
+                        }
+                        tickLine={false}
+                        width={64}
+                    />
+                    <ChartTooltip
+                        content={
+                            <ChartTooltipContent
+                                formatter={(value) =>
+                                    typeof value === 'number'
+                                        ? formatValue(value, series.unit)
+                                        : levelLabel.unavailable
+                                }
+                                indicator="line"
+                                labelFormatter={(_, payload) =>
+                                    formatClock(payload[0]?.payload?.at)
+                                }
+                            />
+                        }
+                        cursor={false}
+                    />
+                    <Line
+                        connectNulls={false}
+                        dataKey={series.key}
+                        dot={false}
+                        stroke={`var(--color-${series.key})`}
+                        strokeWidth={2}
+                        type="monotone"
+                    />
+                </LineChart>
+            </ChartContainer>
+        </figure>
+    )
+}
+
+function ServiceTimelineList({
+    trend,
+    services,
+    now,
+}: {
+    trend: HealthTrend
+    services: ServiceReport[]
+    now: number
+}) {
+    const timelines = serviceTimelines(trend.events, services, now)
+    return (
+        <div className="flex flex-col gap-3">
+            <div className="flex items-baseline justify-between gap-2">
+                <p className="font-medium text-sm">Service status</p>
+                <p className="text-muted-foreground text-xs">
+                    {formatClock(now - HEALTH_TREND_WINDOW_MS)} to now
+                </p>
+            </div>
+            <ul aria-label="Service timeline" className="flex flex-col gap-2">
+                {timelines.map(({ service, segments }) => {
+                    const label = serviceLabel(service)
+                    return (
+                        <li
+                            className="grid grid-cols-[8rem_1fr] items-center gap-3"
+                            key={service}
+                        >
+                            <span className="truncate text-sm">{label}</span>
+                            <ol
+                                aria-label={`${label} timeline`}
+                                className="flex h-4 overflow-hidden rounded-sm"
+                            >
+                                {segments.map((segment) => (
+                                    <TimelineBar
+                                        key={segment.start}
+                                        segment={segment}
+                                    />
+                                ))}
+                            </ol>
+                        </li>
+                    )
+                })}
+            </ul>
+        </div>
+    )
+}
+
+function TimelineBar({ segment }: { segment: TimelineSegment }) {
+    const text = `${timelineLabel[segment.status]} for ${formatDuration(
+        (segment.end - segment.start) / 1000
+    )}`
+    return (
+        <li
+            className={cn('h-full min-w-px', timelineColor[segment.status])}
+            data-status={segment.status}
+            style={{ flexGrow: segment.end - segment.start }}
+            title={`${text}, from ${formatClock(segment.start)}`}
+        >
+            <span className="sr-only">{text}</span>
+        </li>
+    )
+}
+
+function formatClock(timestamp: unknown): string {
+    if (typeof timestamp !== 'number' || !Number.isFinite(timestamp)) return ''
+    return new Intl.DateTimeFormat('en', {
+        hour: 'numeric',
+        minute: '2-digit',
+    }).format(timestamp)
+}

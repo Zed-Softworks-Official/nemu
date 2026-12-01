@@ -34,6 +34,7 @@ import {
     serviceLabel,
 } from '~/lib/system-presentation'
 import { PageHeader } from './page-header'
+import { SystemHealthTrend } from './system-health-trend'
 
 export const SYSTEM_STATUS_POLL_MS = 5_000
 
@@ -112,6 +113,13 @@ export function SystemDashboard() {
             ) : stale ? null : (
                 <SystemSkeleton />
             )}
+            {connected || snapshot ? (
+                <SystemHealthTrend
+                    now={now}
+                    services={snapshot?.status.services ?? []}
+                    stale={stale}
+                />
+            ) : null}
         </div>
     )
 }
