@@ -151,4 +151,19 @@ export default defineSchema({
     })
         .index('by_controller', ['controllerId'])
         .index('by_delete_at', ['deleteAt']),
+
+    /**
+     * Controllers whose Claim window is open (ADR-0044), with the public
+     * network they reach Convex from, so a browser on that network can list
+     * them. A row exists only while the window is open.
+     */
+    openClaimWindows: defineTable({
+        controllerId: v.string(),
+        /** An IPv4 address, or an IPv6 address's /64 prefix. */
+        publicNetwork: v.string(),
+        expiresAt: v.number(),
+    })
+        .index('by_controller', ['controllerId'])
+        .index('by_public_network', ['publicNetwork'])
+        .index('by_expires_at', ['expiresAt']),
 })

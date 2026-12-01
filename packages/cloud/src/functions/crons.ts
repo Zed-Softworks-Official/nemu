@@ -11,7 +11,7 @@ crons.interval(
 )
 
 crons.interval(
-    'cleanup connection-setup offers',
+    'cleanup connection setup',
     { minutes: 1 },
     internal.setup.cleanup,
     {}
