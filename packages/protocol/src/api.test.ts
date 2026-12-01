@@ -145,6 +145,29 @@ describe('the Update in Release status', () => {
         assert.equal(parsed.update, undefined)
         assert.equal(parsed.lastUpdateResult, undefined)
     })
+
+    it('drops only a reason this client does not know', () => {
+        const update = {
+            kind: 'rollback',
+            steps: ['rollingBack', 'checkingHealth'],
+            step: 'rollingBack',
+            stepProgress: { done: 3, total: 9 },
+            stuck: false,
+            targetPlatformVersion: '0.4.9',
+            previousPlatformVersion: '0.4.10',
+        } as const
+        const parsed = updateStatusResponseSchema.parse({
+            ...idle,
+            maintenanceMode: true,
+            update: { ...update, reason: 'solarFlare' },
+            lastUpdateResult: { outcome: 'rolledBack', reason: 'solarFlare' },
+        })
+        assert.deepEqual(parsed.update, { ...update, reason: undefined })
+        assert.deepEqual(parsed.lastUpdateResult, {
+            outcome: 'rolledBack',
+            reason: undefined,
+        })
+    })
 })
 
 describe('the LAN Update status body', () => {

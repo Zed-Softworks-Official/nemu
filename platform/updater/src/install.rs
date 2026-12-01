@@ -387,11 +387,11 @@ pub fn hourly_check(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<bool,
             mark_hourly_check(controller_dir, now)?;
             Ok(false)
         }
-        Err(InstallError::InsufficientSpace) => {
-            // Space rarely frees itself within a minute; wait for the next
-            // interval instead of re-downloading the manifest every tick.
+        Err(error @ (InstallError::InsufficientSpace | InstallError::PullFailed(_))) => {
+            // Neither free space nor a network outage recovers within a
+            // minute; wait for the next interval instead of retrying every tick.
             mark_hourly_check(controller_dir, now)?;
-            Err(InstallError::InsufficientSpace)
+            Err(error)
         }
         Err(InstallError::HealthGate) => {
             if !maintenance_mode(controller_dir) {
@@ -1233,6 +1233,30 @@ mod tests {
             run_hourly(home.path(), &world, &host),
             Err(InstallError::InsufficientSpace)
         );
+        assert_eq!(read_stored(home.path()).last_hourly_check, Some(7200));
+        assert_eq!(
+            read_stored(home.path()).platform_version.as_deref(),
+            Some("0.4.9")
+        );
+    }
+
+    #[test]
+    fn an_hourly_check_whose_image_download_fails_waits_for_the_next_interval() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        let world = World::new(home.path());
+        world.pull_failures.store(1, Ordering::SeqCst);
+        world.now.store(7200, Ordering::SeqCst);
+        *world.services.lock().unwrap() = running_like_release(3);
+        let host = host_for(signed_with(
+            &release_manifest(pinned_services(9), false),
+            &release_signing_key(),
+        ));
+
+        assert!(matches!(
+            run_hourly(home.path(), &world, &host),
+            Err(InstallError::PullFailed(_))
+        ));
         assert_eq!(read_stored(home.path()).last_hourly_check, Some(7200));
         assert_eq!(
             read_stored(home.path()).platform_version.as_deref(),
