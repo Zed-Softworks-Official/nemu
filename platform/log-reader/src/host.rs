@@ -1,15 +1,21 @@
 use std::io::{BufRead, BufReader};
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::{Followed, LogSource, Origin, Recent, Service};
 
 const JOURNAL_CURSOR: &str = "-- cursor: ";
+/// How long Docker or journald may take to read a snapshot. Core waits a
+/// little longer for the reply.
+pub const READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub struct HostSource {
     controller_dir: PathBuf,
+    read_timeout: Duration,
 }
 
 /// Where a snapshot of a host log ended: the arguments that follow the log
@@ -31,6 +37,14 @@ impl HostSource {
     pub fn new(controller_dir: impl Into<PathBuf>) -> Self {
         Self {
             controller_dir: controller_dir.into(),
+            read_timeout: READ_TIMEOUT,
+        }
+    }
+
+    pub fn with_read_timeout(self, read_timeout: Duration) -> Self {
+        Self {
+            read_timeout,
+            ..self
         }
     }
 
@@ -115,11 +129,10 @@ impl LogSource for HostSource {
         let moment = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
-        let output = self
-            .recent_command(service, since, limit)
-            .stdin(Stdio::null())
-            .output()
-            .map_err(|error| format!("could not read the log: {error}"))?;
+        let output = bounded(
+            self.recent_command(service, since, limit),
+            self.read_timeout,
+        )?;
         if !output.status.success() {
             return Err(format!(
                 "could not read the log: {}",
@@ -182,6 +195,7 @@ impl LogSource for HostSource {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
+            .process_group(0)
             .spawn()
             .map_err(|error| format!("could not follow the log: {error}"))?;
         let stdout = child
@@ -214,9 +228,41 @@ impl LogSource for HostSource {
     }
 }
 
+/// Runs `command` in its own process group, and kills the group if it takes
+/// longer than `timeout`.
+fn bounded(mut command: Command, timeout: Duration) -> Result<Output, String> {
+    let child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .map_err(|error| format!("could not read the log: {error}"))?;
+    let group = child.id();
+    let (finished, output) = channel();
+    std::thread::spawn(move || finished.send(child.wait_with_output()));
+    let output = match output.recv_timeout(timeout) {
+        Ok(output) => output,
+        Err(_) => {
+            kill_group(group);
+            return Err(format!("could not read the log within {timeout:?}"));
+        }
+    };
+    output.map_err(|error| format!("could not read the log: {error}"))
+}
+
+/// Docker runs `compose` as a child of its CLI, so the whole group goes.
+fn kill_group(group: u32) {
+    let Ok(group) = libc::pid_t::try_from(group) else {
+        return;
+    };
+    // SAFETY: `killpg` takes plain integers and touches no memory.
+    unsafe { libc::killpg(group, libc::SIGKILL) };
+}
+
 fn stop(child: &Mutex<Child>) {
     if let Ok(mut child) = child.lock() {
-        let _ = child.kill();
+        kill_group(child.id());
         let _ = child.wait();
     }
 }

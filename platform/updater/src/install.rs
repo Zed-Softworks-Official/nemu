@@ -110,6 +110,8 @@ pub trait ContainerRuntime {
     /// comparable to [`RunningService::definition_hash`].
     fn definition_hashes(&self) -> Result<Vec<(String, String)>, String>;
     fn rerun_matter_trust_roots(&self, script: &Path) -> Result<(), String>;
+    /// Installs and enables `nemu-logs.service` as the installer does, then
+    /// restarts it.
     fn restart_log_reader(&self) -> Result<(), String>;
 }
 
@@ -230,6 +232,7 @@ pub fn install(
         controller_dir,
         &manifest,
         log_reader.as_deref(),
+        before.log_reader_answers,
         &running,
         &changed_stacks,
         env,
@@ -418,6 +421,7 @@ fn apply_release(
     controller_dir: &Path,
     manifest: &ReleaseManifest,
     log_reader: Option<&[u8]>,
+    log_reader_answered: bool,
     running: &[RunningService],
     changed_stacks: &[String],
     env: &InstallEnv<'_>,
@@ -467,7 +471,7 @@ fn apply_release(
     if let Some(bytes) = log_reader {
         let replaced = place_log_reader(controller_dir, bytes)
             .map_err(|error| InstallError::Unavailable(error.to_string()))?;
-        if replaced {
+        if replaced || !log_reader_answered {
             env.runtime
                 .restart_log_reader()
                 .map_err(InstallError::Unavailable)?;
@@ -1866,6 +1870,23 @@ devices:
         run_install(home.path(), &world, &host).expect("install");
 
         assert_eq!(log_reader_restarts(&world), 0);
+    }
+
+    #[test]
+    fn a_log_reader_already_in_place_that_does_not_answer_is_started() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        fs::create_dir_all(home.path().join("log-reader")).unwrap();
+        fs::write(home.path().join(LOG_READER_BINARY), AMD64_LOG_READER).unwrap();
+        let world = World::new(home.path());
+        *world.before.lock().unwrap() = log_reader_silent();
+        *world.services.lock().unwrap() = running_like_release(3);
+        let manifest = with_log_reader(release_manifest(pinned_services(9), false));
+        let host = host_for(signed_with(&manifest, &release_signing_key()));
+
+        run_install(home.path(), &world, &host).expect("install");
+
+        assert_eq!(log_reader_restarts(&world), 1);
     }
 
     #[test]

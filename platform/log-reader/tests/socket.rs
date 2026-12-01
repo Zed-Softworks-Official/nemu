@@ -98,7 +98,10 @@ impl LogSource for Recorded {
 
     fn follow(&self, service: Service, after: usize) -> Result<Followed, String> {
         if self.service != Some(service) {
-            return Err("no such container".into());
+            return Err(
+                "Error response from daemon: topic zigbee2mqtt/Porch light 0x00124b0029a1b2c3"
+                    .into(),
+            );
         }
         let (follower, lines) = channel();
         let written = {
@@ -500,13 +503,13 @@ fn a_tail_sends_the_snapshot_then_new_redacted_lines_until_the_client_closes() {
 
 #[test]
 fn a_tail_ends_when_the_service_log_ends() {
-    let source = Recorded::with(Service::Core, numbered(2, 4));
+    let source = Recorded::with(Service::Updater, numbered(2, 4));
     let live = source.live.clone();
     let (mut client, server) = UnixStream::pair().unwrap();
     std::thread::scope(|scope| {
         scope.spawn(|| handle_connection(server, &source));
         client
-            .write_all(b"{\"op\":\"tail\",\"service\":\"core\"}\n")
+            .write_all(b"{\"op\":\"tail\",\"service\":\"updater\"}\n")
             .unwrap();
         let mut reader = BufReader::new(client.try_clone().unwrap());
         assert_eq!(lines_of(&reply(&mut reader)).len(), 2);
@@ -519,14 +522,14 @@ fn a_tail_ends_when_the_service_log_ends() {
 
 #[test]
 fn a_line_written_as_a_tail_starts_arrives_once() {
-    let source = Recorded::with(Service::Core, numbered(2, 4));
+    let source = Recorded::with(Service::Updater, numbered(2, 4));
     let live = source.live.clone();
     live.write_on_first_read("0002 INFO steady line");
     let (mut client, server) = UnixStream::pair().unwrap();
     std::thread::scope(|scope| {
         scope.spawn(|| handle_connection(server, &source));
         client
-            .write_all(b"{\"op\":\"tail\",\"service\":\"core\"}\n")
+            .write_all(b"{\"op\":\"tail\",\"service\":\"updater\"}\n")
             .unwrap();
         let mut reader = BufReader::new(client.try_clone().unwrap());
         let mut seen = lines_of(&reply(&mut reader));
@@ -541,13 +544,16 @@ fn a_line_written_as_a_tail_starts_arrives_once() {
 }
 
 #[test]
-fn a_tail_of_an_unreadable_log_reports_the_source_unavailable() {
+fn a_tail_of_an_unreadable_log_reports_the_source_unavailable_without_its_output() {
     let source = Recorded::default();
     let replies = request(&source, json!({"op": "tail", "service": "matter"}));
     assert_eq!(replies.len(), 1);
     assert_eq!(replies[0]["ok"], false);
     assert_eq!(replies[0]["error"], "sourceUnavailable");
-    assert_eq!(replies[0]["message"], "no such container");
+    assert_eq!(
+        replies[0]["message"],
+        "Docker or journald could not read this Service log."
+    );
 }
 
 #[test]
@@ -573,13 +579,13 @@ fn the_socket_serves_each_connection_and_only_its_owner_can_open_it() {
     // SAFETY: `getuid` takes no arguments and cannot fail.
     let uid = unsafe { libc::getuid() };
     let listener = log_reader::bind(&socket, uid).expect("bind");
-    let source = Arc::new(Recorded::with(Service::Core, numbered(2, 4)));
+    let source = Arc::new(Recorded::with(Service::Updater, numbered(2, 4)));
     std::thread::spawn(move || log_reader::serve(listener, source));
 
     for _ in 0..2 {
         let mut stream = UnixStream::connect(&socket).expect("connect");
         stream
-            .write_all(b"{\"op\":\"snapshot\",\"service\":\"core\"}\n")
+            .write_all(b"{\"op\":\"snapshot\",\"service\":\"updater\"}\n")
             .unwrap();
         let replies: Vec<String> = BufReader::new(&stream)
             .lines()
@@ -623,6 +629,180 @@ fn matter_masks_setup_passcodes_and_pairing_codes() {
             "2026-11-30T12:02:01.000Z INFO matter commissioning with setup code: [redacted]",
             "2026-11-30T12:02:02.000Z INFO matter commissioning with pairingCode [redacted]",
             "2026-11-30T12:02:03.000Z INFO matter scanned [redacted]",
+        ]
+    );
+}
+
+fn journal(lines: &[&str]) -> Vec<String> {
+    lines
+        .iter()
+        .map(|line| format!("2026-11-30T12:00:00+0000 nemu-controller updater[812]: {line}"))
+        .collect()
+}
+
+#[test]
+fn a_private_key_is_masked_from_its_begin_marker_to_its_end_marker() {
+    let source = Recorded::with(
+        Service::Updater,
+        journal(&[
+            "updater: read key",
+            "-----BEGIN EC PRIVATE KEY-----",
+            "MHcCAQEEIBvSyntheticSyntheticSyntheticSyntheticoAoGCCqGSM49",
+            "AwEHoUQDQgAESyntheticSyntheticSyntheticSynthetic==",
+            "-----END EC PRIVATE KEY-----",
+            "updater: key loaded",
+        ]),
+    );
+    let replies = request(&source, json!({"op": "snapshot", "service": "updater"}));
+    let redacted = "[redacted line]";
+    assert_eq!(
+        lines_of(&replies[0]),
+        [
+            "2026-11-30T12:00:00+0000 nemu-controller updater[812]: updater: read key",
+            redacted,
+            redacted,
+            redacted,
+            redacted,
+            "2026-11-30T12:00:00+0000 nemu-controller updater[812]: updater: key loaded",
+        ]
+    );
+}
+
+#[test]
+fn a_snapshot_that_starts_inside_a_private_key_masks_up_to_its_end_marker() {
+    let mut lines = journal(&["MHcCAQEEIBvSyntheticSyntheticSyntheticSyntheticoAoGCCqGSM49"]);
+    lines.extend(journal(&[
+        "-----END PRIVATE KEY-----",
+        "updater: key loaded",
+    ]));
+    let source = Recorded::with(Service::Updater, lines);
+    let replies = request(&source, json!({"op": "snapshot", "service": "updater"}));
+    assert_eq!(
+        lines_of(&replies[0]),
+        [
+            "[redacted line]",
+            "[redacted line]",
+            "2026-11-30T12:00:00+0000 nemu-controller updater[812]: updater: key loaded",
+        ]
+    );
+}
+
+#[test]
+fn a_private_key_that_begins_in_a_tail_snapshot_stays_masked_in_appended_lines() {
+    let source = Recorded::with(Service::Core, vec!["-----BEGIN PRIVATE KEY-----".into()]);
+    let live = source.live.clone();
+    let (mut client, server) = UnixStream::pair().unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| handle_connection(server, &source));
+        client
+            .write_all(b"{\"op\":\"tail\",\"service\":\"core\"}\n")
+            .unwrap();
+        let mut reader = BufReader::new(client.try_clone().unwrap());
+        assert_eq!(lines_of(&reply(&mut reader)), ["[redacted line]"]);
+        live.write("MC4CAQAwBQYDK2VwBCIEISyntheticSyntheticSynthetic");
+        live.write("-----END PRIVATE KEY-----");
+        live.write("2026-11-30T12:00:08.000000Z  INFO key loaded");
+        live.end();
+        let rest: Vec<String> = reader.lines().map(Result::unwrap).collect();
+        assert_eq!(
+            rest,
+            [
+                r#"{"line":"[redacted line]"}"#,
+                r#"{"line":"[redacted line]"}"#,
+                r#"{"line":"2026-11-30T12:00:08.000000Z  INFO key loaded"}"#,
+            ]
+        );
+    });
+}
+
+fn snapshot_of(service: Service, wire_name: &str, lines: &[&str]) -> Vec<String> {
+    let source = Recorded::with(service, lines.iter().map(ToString::to_string).collect());
+    let replies = request(&source, json!({"op": "snapshot", "service": wire_name}));
+    lines_of(&replies[0])
+}
+
+#[test]
+fn the_mqtt_broker_masks_subscription_topics() {
+    assert_eq!(
+        snapshot_of(
+            Service::MqttBroker,
+            "mqttBroker",
+            &[
+                "1764504010: Received SUBSCRIBE from nemu-core",
+                "1764504010: \tzigbee2mqtt/Porch light (QoS 1)",
+                "1764504010: nemu-core 1 zigbee2mqtt/Porch light",
+                "1764504010: Sending SUBACK to nemu-core",
+                "1764504011: Received UNSUBSCRIBE from nemu-core",
+                "1764504011: \tzigbee2mqtt/Porch light",
+                "1764504011: nemu-core zigbee2mqtt/Porch light",
+                "zigbee2mqtt/Porch light",
+            ],
+        ),
+        [
+            "1764504010: Received SUBSCRIBE from nemu-core",
+            "1764504010: \t[topic] (QoS 1)",
+            "1764504010: nemu-core 1 [topic]",
+            "1764504010: Sending SUBACK to nemu-core",
+            "1764504011: Received UNSUBSCRIBE from nemu-core",
+            "1764504011: \t[topic]",
+            "1764504011: nemu-core [topic]",
+            "[redacted line]",
+        ]
+    );
+}
+
+#[test]
+fn zigbee_masks_a_device_name_that_holds_an_apostrophe() {
+    assert_eq!(
+        snapshot_of(
+            Service::Zigbee,
+            "zigbee",
+            &[
+                "[2026-11-30 12:02:00] info: \tz2m: Device 'Sam's lamp' joined",
+                "[2026-11-30 12:02:01] info: \tz2m: Device 'Kids' lamp' joined",
+            ],
+        ),
+        [
+            "[2026-11-30 12:02:00] info: \tz2m: Device '[redacted]' joined",
+            "[redacted line]",
+        ]
+    );
+}
+
+#[test]
+fn core_masks_every_field_it_does_not_know_to_be_safe() {
+    assert_eq!(
+        snapshot_of(
+            Service::Core,
+            "core",
+            &[
+                "2026-11-30T12:03:00.000000Z  WARN renamed device protocol=zigbee name=Porch light error=timed out",
+                "2026-11-30T12:03:01.000000Z  INFO room changed room=\"Sam's room\" devices=2",
+            ],
+        ),
+        [
+            "2026-11-30T12:03:00.000000Z  WARN renamed device protocol=zigbee name=[redacted] error=timed out",
+            "2026-11-30T12:03:01.000000Z  INFO room changed room=[redacted] devices=2",
+        ]
+    );
+}
+
+#[test]
+fn core_masks_a_line_that_continues_a_message_but_keeps_a_panic_header() {
+    assert_eq!(
+        snapshot_of(
+            Service::Core,
+            "core",
+            &[
+                "thread 'tokio-runtime-worker' panicked at home/src/devices.rs:120:9:",
+                "device Porch light has no endpoint",
+                "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace",
+            ],
+        ),
+        [
+            "thread 'tokio-runtime-worker' panicked at home/src/devices.rs:120:9:",
+            "[redacted line]",
+            "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace",
         ]
     );
 }

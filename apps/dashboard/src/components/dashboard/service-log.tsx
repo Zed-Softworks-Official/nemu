@@ -1,13 +1,16 @@
 'use client'
 
 import { type ServiceLogTail, useController } from '@nemu/controller'
-import { serviceLabel } from '@nemu/controller/system'
 import {
-    ApiError,
-    type LoggedService,
-    type ServiceLogSnapshot,
-    type ServiceLogTailEndReason,
-    serviceLogErrorCode,
+    SERVICE_LOG_MAX_LINES,
+    type ServiceLogFailure,
+    serviceLabel,
+    serviceLogFailureOf,
+} from '@nemu/controller/system'
+import type {
+    LoggedService,
+    ServiceLogSnapshot,
+    ServiceLogTailEndReason,
 } from '@nemu/protocol'
 import { Button } from '@nemu/ui/components/button'
 import { Card, CardContent } from '@nemu/ui/components/card'
@@ -33,9 +36,6 @@ import { PageHeader } from './page-header'
 
 const MINUTE_MS = 60_000
 
-/** The most lines the page keeps; a long tail drops the oldest. */
-const MAX_LINES = 2_000
-
 const SINCE_RANGES = [
     { label: '15 min', ms: 15 * MINUTE_MS },
     { label: '1 h', ms: 60 * MINUTE_MS },
@@ -44,13 +44,6 @@ const SINCE_RANGES = [
 ] as const
 
 type SinceRange = (typeof SINCE_RANGES)[number]
-
-type Failure =
-    | 'ownerRequired'
-    | 'logReaderUnavailable'
-    | 'tailLimitReached'
-    | 'tailNeedsLan'
-    | 'unreadable'
 
 /**
  * Where the shown lines come from: a snapshot read over Relay, or over LAN
@@ -72,7 +65,7 @@ type Read =
           dropped: boolean
           feed: Feed
       }
-    | { kind: 'failed'; failure: Failure }
+    | { kind: 'failed'; failure: ServiceLogFailure }
 
 /** How a read starts, fixed from the transport it is made over. */
 type Start = Extract<Feed, { kind: 'snapshot' | 'live' }>
@@ -80,14 +73,16 @@ type Start = Extract<Feed, { kind: 'snapshot' | 'live' }>
 type ReadEvent =
     | { type: 'loading' }
     | { type: 'loaded'; snapshot: ServiceLogSnapshot; start: Start }
-    | { type: 'failed'; failure: Failure }
+    | { type: 'failed'; failure: ServiceLogFailure }
     | { type: 'line'; line: string }
     | { type: 'ended'; reason: ServiceLogTailEndReason }
     | { type: 'pause' }
     | { type: 'resume' }
 
 function kept(lines: string[]): string[] {
-    return lines.length > MAX_LINES ? lines.slice(-MAX_LINES) : lines
+    return lines.length > SERVICE_LOG_MAX_LINES
+        ? lines.slice(-SERVICE_LOG_MAX_LINES)
+        : lines
 }
 
 function readReducer(read: Read, event: ReadEvent): Read {
@@ -101,7 +96,7 @@ function readReducer(read: Read, event: ReadEvent): Read {
                 kind: 'loaded',
                 lines: kept(event.snapshot.lines),
                 truncated: event.snapshot.truncated,
-                dropped: event.snapshot.lines.length > MAX_LINES,
+                dropped: event.snapshot.lines.length > SERVICE_LOG_MAX_LINES,
                 feed: event.start,
             }
     }
@@ -113,7 +108,8 @@ function readReducer(read: Read, event: ReadEvent): Read {
     const shown = (lines: string[], next: Feed): Read => ({
         ...read,
         lines: kept(lines),
-        dropped: read.dropped || heldDropped || lines.length > MAX_LINES,
+        dropped:
+            read.dropped || heldDropped || lines.length > SERVICE_LOG_MAX_LINES,
         feed: next,
     })
     switch (event.type) {
@@ -146,22 +142,6 @@ function readReducer(read: Read, event: ReadEvent): Read {
             return feed.kind === 'paused'
                 ? shown([...read.lines, ...held], { kind: 'live' })
                 : read
-    }
-}
-
-function failureOf(error: unknown): Failure {
-    if (!(error instanceof ApiError)) return 'unreadable'
-    switch (error.code) {
-        case serviceLogErrorCode.ownerRequired:
-            return 'ownerRequired'
-        case serviceLogErrorCode.logReaderUnavailable:
-            return 'logReaderUnavailable'
-        case serviceLogErrorCode.tailLimitReached:
-            return 'tailLimitReached'
-        case serviceLogErrorCode.tailNeedsLan:
-            return 'tailNeedsLan'
-        default:
-            return 'unreadable'
     }
 }
 
@@ -229,7 +209,10 @@ export function ServiceLog({ service }: { service: LoggedService }) {
             },
             (error: unknown) => {
                 if (!cancelled) {
-                    dispatch({ type: 'failed', failure: failureOf(error) })
+                    dispatch({
+                        type: 'failed',
+                        failure: serviceLogFailureOf(error),
+                    })
                 }
             }
         )
@@ -397,7 +380,7 @@ function lineCount(
         ? `${shown.length.toLocaleString('en-US')} of ${total} lines`
         : `${total} lines`
     return loaded.dropped
-        ? `${count} · older lines dropped to keep the latest ${MAX_LINES.toLocaleString('en-US')}`
+        ? `${count} · older lines dropped to keep the latest ${SERVICE_LOG_MAX_LINES.toLocaleString('en-US')}`
         : count
 }
 
@@ -515,7 +498,7 @@ function FailureNotice({
     service,
     onRetry,
 }: {
-    failure: Failure
+    failure: ServiceLogFailure
     service: LoggedService
     onRetry: () => void
 }) {

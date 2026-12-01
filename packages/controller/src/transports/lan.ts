@@ -168,6 +168,12 @@ type StartingTail = {
     timer: ReturnType<typeof setTimeout>
 }
 
+/**
+ * How long a Service log snapshot may take: Core waits 15 s for the Log
+ * reader, which gives Docker or journald 10 s.
+ */
+const SERVICE_LOG_TIMEOUT_MS = 20_000
+
 export type LanTransportOptions = {
     baseUrl: string
     /**
@@ -432,6 +438,7 @@ export class LanTransport implements ControllerTransport {
     }: ServiceLogRequest): Promise<ServiceLogSnapshot> {
         const { data } = await this.http.get(`/api/system/logs/${service}`, {
             params: since === undefined ? undefined : { since },
+            timeout: SERVICE_LOG_TIMEOUT_MS,
         })
         return serviceLogSnapshotSchema.parse(data)
     }
@@ -460,7 +467,7 @@ export class LanTransport implements ControllerTransport {
                     this.tailsStarting.delete(requestId)
                     this.sendTailEnd(requestId)
                     reject(new Error('Service log tail timed out'))
-                }, this.commandTimeoutMs)
+                }, SERVICE_LOG_TIMEOUT_MS)
                 this.tailsStarting.set(requestId, {
                     listener,
                     resolve,

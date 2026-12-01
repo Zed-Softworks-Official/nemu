@@ -217,6 +217,28 @@ describe('Service log sheet on the Home network', () => {
         expect(screen.getByText('core started')).toBeTruthy()
     })
 
+    it('keeps lines that arrive with the tail start', async () => {
+        const controller = lake('owner')
+        controller.serviceLogTailBurst = { lines: ['zigbee joined'] }
+        await openCoreLog(controller)
+        await live()
+
+        expect(await screen.findByText('zigbee joined')).toBeTruthy()
+        expect(screen.getByText('core started')).toBeTruthy()
+    })
+
+    it('freezes when the tail ends as it starts', async () => {
+        const controller = lake('owner')
+        controller.serviceLogTailBurst = {
+            lines: ['last words'],
+            end: 'closed',
+        }
+        await openCoreLog(controller)
+
+        expect(await screen.findByText('Live tail ended')).toBeTruthy()
+        expect(screen.getByText('last words')).toBeTruthy()
+    })
+
     it('freezes with “Live tail needs the Home network” when LAN is lost', async () => {
         const controller = lake('owner')
         await openCoreLog(controller)

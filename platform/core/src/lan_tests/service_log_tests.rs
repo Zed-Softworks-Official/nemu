@@ -29,6 +29,8 @@ struct FakeLogReader {
     snapshot: Mutex<Result<ServiceLogSnapshot, LogReaderFailure>>,
     asked: Mutex<Vec<(LoggedService, Option<DateTime<Utc>>)>>,
     tails: Mutex<Vec<tokio::sync::mpsc::Sender<String>>>,
+    /// A service whose tail doesn't start until the test releases it.
+    slow: Mutex<Option<(LoggedService, Arc<tokio::sync::Notify>)>>,
 }
 
 impl FakeLogReader {
@@ -40,6 +42,7 @@ impl FakeLogReader {
             })),
             asked: Mutex::default(),
             tails: Mutex::default(),
+            slow: Mutex::default(),
         })
     }
 
@@ -48,6 +51,7 @@ impl FakeLogReader {
             snapshot: Mutex::new(Err(failure)),
             asked: Mutex::default(),
             tails: Mutex::default(),
+            slow: Mutex::default(),
         })
     }
 
@@ -61,6 +65,14 @@ impl FakeLogReader {
         for tail in tails {
             let _ = tail.send(line.to_string()).await;
         }
+    }
+
+    /// Holds `service`'s next tail start until the returned handle is
+    /// notified, as a busy Docker would.
+    fn slow_to_start(&self, service: LoggedService) -> Arc<tokio::sync::Notify> {
+        let release = Arc::new(tokio::sync::Notify::new());
+        *self.slow.lock().unwrap() = Some((service, release.clone()));
+        release
     }
 
     /// How many tails Core still reads.
@@ -96,7 +108,18 @@ impl ServiceLogReader for FakeLogReader {
             self.tails.lock().unwrap().push(sender);
             ServiceLogTail { snapshot, lines }
         });
-        Box::pin(async move { answer })
+        let slow = self
+            .slow
+            .lock()
+            .unwrap()
+            .take_if(|(held, _)| *held == service)
+            .map(|(_, release)| release);
+        Box::pin(async move {
+            if let Some(release) = slow {
+                release.notified().await;
+            }
+            answer
+        })
     }
 
     fn answers(&self) -> std::pin::Pin<Box<dyn Future<Output = bool> + Send + '_>> {
@@ -636,4 +659,27 @@ async fn a_tail_ends_after_thirty_minutes_without_a_word_from_its_client() {
         json!({ "type": "serviceLogTailEnded", "requestId": "tail-1", "reason": "idle" })
     );
     assert_eq!(logs.live_tails(), 0);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_slow_tail_start_holds_up_nothing_else_on_its_socket() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let logs = FakeLogReader::answering(&["started"], false);
+    let release = logs.slow_to_start(LoggedService::Core);
+    let household = reading_logs(logs.clone()).await;
+    let mut socket = household.home.websocket(&household.owner_session).await;
+
+    send(
+        &mut socket,
+        json!({ "type": "tailServiceLog", "requestId": "slow", "service": "core" }),
+    )
+    .await;
+    assert_eq!(
+        start_tail(&mut socket, "quick", "zigbee").await,
+        started("quick", &["started"])
+    );
+    release.notify_one();
+
+    assert_eq!(next_reply(&mut socket).await, started("slow", &["started"]));
 }
