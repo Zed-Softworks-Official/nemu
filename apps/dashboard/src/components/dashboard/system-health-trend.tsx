@@ -1,6 +1,12 @@
 'use client'
 
 import { useController } from '@nemu/controller'
+import {
+    formatDuration,
+    formatValue,
+    levelLabel,
+    serviceLabel,
+} from '@nemu/controller/system'
 import type {
     HealthTrend,
     HealthTrendSample,
@@ -25,12 +31,8 @@ import { useEffect, useRef, useState } from 'react'
 import { CartesianGrid, Line, LineChart, XAxis, YAxis } from 'recharts'
 import {
     appendHealthTrend,
-    formatDuration,
-    formatValue,
     HEALTH_TREND_WINDOW_MS,
     healthTrendCursor,
-    levelLabel,
-    serviceLabel,
     serviceTimelines,
     type TimelineSegment,
     type TimelineStatus,
