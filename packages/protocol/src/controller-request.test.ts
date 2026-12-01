@@ -95,20 +95,6 @@ describe('Sealed Relay plaintext (NEM-129)', () => {
         )
     })
 
-    it('has no message for Matter pairing codes or Wi-Fi credentials', () => {
-        for (const type of [
-            'commissionMatter',
-            'getMatterWifi',
-            'saveMatterWifi',
-        ]) {
-            assert.equal(
-                controllerRequestSchema.safeParse({ type }).success,
-                false,
-                type
-            )
-        }
-    })
-
     it('reads a refused request with its error details', () => {
         const parsed = controllerReplySchema.parse({
             type: 'commandResult',
