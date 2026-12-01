@@ -188,3 +188,13 @@ fn the_device_tree_model_is_read_from_firmware_mounted_elsewhere() {
         HostModel::Model("Raspberry Pi 5 Model B Rev 1.0".into())
     );
 }
+
+#[test]
+fn amd64_host_with_only_k10temp_reports_its_hottest_cpu_sensor() {
+    assert_eq!(read("amd64-k10temp").temperature.unwrap(), Celsius(66.5));
+}
+
+#[test]
+fn amd64_host_with_only_coretemp_reports_its_hottest_core_or_package() {
+    assert_eq!(read("amd64-coretemp").temperature.unwrap(), Celsius(61.0));
+}

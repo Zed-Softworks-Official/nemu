@@ -177,37 +177,81 @@ impl HostReader {
         }
     }
 
+    /// The hottest CPU thermal zone, or, on a host without one, the hottest CPU hwmon sensor.
     fn temperature(&self) -> Result<Celsius, Unavailable> {
-        let mut zones: Vec<String> = std::fs::read_dir(self.root.join(THERMAL_ZONES))
-            .map_err(|_| Unavailable::NoSensor)?
-            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-            .filter(|name| name.starts_with("thermal_zone"))
-            .collect();
-        zones.sort();
-        let mut hottest: Option<Celsius> = None;
-        let mut failure = None;
-        for zone in zones {
-            let is_cpu = self
-                .read(&format!("{THERMAL_ZONES}/{zone}/type"))
-                .is_ok_and(|(_, kind)| is_cpu_zone(kind.trim()));
-            if !is_cpu {
-                continue;
-            }
-            match self.zone_temperature(&zone) {
-                Ok(reading) => {
-                    hottest = Some(hottest.map_or(reading, |best| Celsius(best.0.max(reading.0))))
-                }
-                Err(error) => failure = failure.or(Some(error)),
-            }
+        match self.thermal_zone_temperature() {
+            Err(Unavailable::NoSensor) => self.hwmon_temperature(),
+            reading => reading,
         }
-        hottest.ok_or(failure.unwrap_or(Unavailable::NoSensor))
     }
 
-    fn zone_temperature(&self, zone: &str) -> Result<Celsius, Unavailable> {
-        let (path, text) = self.read(&format!("{THERMAL_ZONES}/{zone}/temp"))?;
+    fn thermal_zone_temperature(&self) -> Result<Celsius, Unavailable> {
+        let zones = self.entries(THERMAL_ZONES, |name| name.starts_with("thermal_zone"));
+        hottest(
+            zones
+                .iter()
+                .filter(|zone| {
+                    self.read(&format!("{THERMAL_ZONES}/{zone}/type"))
+                        .is_ok_and(|(_, kind)| is_cpu_zone(kind.trim()))
+                })
+                .map(|zone| self.millidegrees(&format!("{THERMAL_ZONES}/{zone}/temp"))),
+        )
+    }
+
+    fn hwmon_temperature(&self) -> Result<Celsius, Unavailable> {
+        let sensors = self.entries(HWMON, |name| name.starts_with("hwmon"));
+        hottest(
+            sensors
+                .iter()
+                .filter(|sensor| {
+                    self.read(&format!("{HWMON}/{sensor}/name"))
+                        .is_ok_and(|(_, name)| CPU_HWMON_DRIVERS.contains(&name.trim()))
+                })
+                .flat_map(|sensor| {
+                    let dir = format!("{HWMON}/{sensor}");
+                    self.entries(&dir, is_temperature_input)
+                        .into_iter()
+                        .map(move |input| format!("{dir}/{input}"))
+                })
+                .map(|input| self.millidegrees(&input)),
+        )
+    }
+
+    /// The sorted names in the directory at `relative` that `keep` accepts; none when it can't
+    /// be listed.
+    fn entries(&self, relative: &str, keep: impl Fn(&str) -> bool) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(self.root.join(relative))
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .filter(|name| keep(name))
+            .collect();
+        names.sort();
+        names
+    }
+
+    fn millidegrees(&self, relative: &str) -> Result<Celsius, Unavailable> {
+        let (path, text) = self.read(relative)?;
         let millidegrees: i32 = text.trim().parse().map_err(|_| malformed(path))?;
         Ok(Celsius(f64::from(millidegrees) / 1000.0))
     }
+}
+
+/// `NoSensor` when there are no readings; otherwise the first failure if none succeeded.
+fn hottest(
+    readings: impl Iterator<Item = Result<Celsius, Unavailable>>,
+) -> Result<Celsius, Unavailable> {
+    let mut hottest: Option<Celsius> = None;
+    let mut failure = None;
+    for reading in readings {
+        match reading {
+            Ok(reading) => {
+                hottest = Some(hottest.map_or(reading, |best| Celsius(best.0.max(reading.0))))
+            }
+            Err(error) => failure = failure.or(Some(error)),
+        }
+    }
+    hottest.ok_or(failure.unwrap_or(Unavailable::NoSensor))
 }
 
 fn read_file(path: PathBuf) -> Result<(PathBuf, String), Unavailable> {
@@ -221,6 +265,13 @@ fn read_file(path: PathBuf) -> Result<(PathBuf, String), Unavailable> {
 }
 
 const THERMAL_ZONES: &str = "sys/class/thermal";
+const HWMON: &str = "sys/class/hwmon";
+/// AMD's and Intel's on-die CPU sensors, for hosts that expose no CPU thermal zone.
+const CPU_HWMON_DRIVERS: [&str; 2] = ["k10temp", "coretemp"];
+
+fn is_temperature_input(name: &str) -> bool {
+    name.starts_with("temp") && name.ends_with("_input")
+}
 
 fn is_cpu_zone(kind: &str) -> bool {
     kind == "x86_pkg_temp" || kind.to_ascii_lowercase().contains("cpu")
