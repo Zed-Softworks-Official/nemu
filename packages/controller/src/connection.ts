@@ -667,7 +667,15 @@ export class ControllerConnection {
         if (!transport.getSystemStatus) {
             throw new Error('System status is not supported by this controller')
         }
-        return await transport.getSystemStatus()
+        try {
+            return await transport.getSystemStatus()
+        } catch (err) {
+            if (err instanceof ApiError && err.status !== undefined) throw err
+            if (this.status.mode === 'lan') {
+                await this.fallbackToRelayOrOffline()
+            }
+            throw err
+        }
     }
 
     async installRelease(
