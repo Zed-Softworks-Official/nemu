@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { relayReplyMessageSchema, relayRequestMessageSchema } from './relay.ts'
+import {
+    controllerReplySchema,
+    controllerRequestSchema,
+} from './controller-request.ts'
 
 describe('Leaving a Home and Access Client revocation over Relay', () => {
     it('sends leaveHome and revokeCurrent with no arguments', () => {
         for (const type of ['leaveHome', 'revokeCurrent'] as const) {
-            assert.deepEqual(relayRequestMessageSchema.parse({ type }), {
+            assert.deepEqual(controllerRequestSchema.parse({ type }), {
                 type,
             })
         }
@@ -16,17 +19,17 @@ describe('Leaving a Home and Access Client revocation over Relay', () => {
 describe('Access Clients over Relay (NEM-131)', () => {
     it('lists and revokes Access Clients by Access Client ID', () => {
         assert.deepEqual(
-            relayRequestMessageSchema.parse({ type: 'listAccessClients' }),
+            controllerRequestSchema.parse({ type: 'listAccessClients' }),
             { type: 'listAccessClients' }
         )
         assert.deepEqual(
-            relayRequestMessageSchema.parse({
+            controllerRequestSchema.parse({
                 type: 'revokeAccessClient',
                 accessClientId: 'ac-1',
             }),
             { type: 'revokeAccessClient', accessClientId: 'ac-1' }
         )
-        const reply = relayReplyMessageSchema.parse({
+        const reply = controllerReplySchema.parse({
             type: 'accessClients',
             accessClients: [
                 {
@@ -47,13 +50,13 @@ describe('Access Clients over Relay (NEM-131)', () => {
             { type: 'revokeToken', tokenId: 'ac-1' },
         ]) {
             assert.equal(
-                relayRequestMessageSchema.safeParse(message).success,
+                controllerRequestSchema.safeParse(message).success,
                 false,
                 message.type
             )
         }
         assert.equal(
-            relayReplyMessageSchema.safeParse({ type: 'tokens', tokens: [] })
+            controllerReplySchema.safeParse({ type: 'tokens', tokens: [] })
                 .success,
             false
         )
@@ -62,7 +65,7 @@ describe('Access Clients over Relay (NEM-131)', () => {
 
 describe('First-Owner bootstrap', () => {
     it('is not a Relay action: it pairs on the home network (NEM-126)', () => {
-        const parsed = relayRequestMessageSchema.safeParse({
+        const parsed = controllerRequestSchema.safeParse({
             type: 'bootstrapOwner',
             userId: 'u',
             email: 'owner@example.com',
@@ -74,7 +77,7 @@ describe('First-Owner bootstrap', () => {
 describe('Sealed Relay plaintext (NEM-129)', () => {
     it('has no session mint request or result: no bearer token crosses Relay', () => {
         assert.equal(
-            relayRequestMessageSchema.safeParse({
+            controllerRequestSchema.safeParse({
                 type: 'sessionMint',
                 userId: 'u',
                 email: 'a@example.com',
@@ -83,7 +86,7 @@ describe('Sealed Relay plaintext (NEM-129)', () => {
             false
         )
         assert.equal(
-            relayReplyMessageSchema.safeParse({
+            controllerReplySchema.safeParse({
                 type: 'sessionMintResult',
                 clientToken: 'secret',
                 controllerId: 'nemu_1',
@@ -92,22 +95,8 @@ describe('Sealed Relay plaintext (NEM-129)', () => {
         )
     })
 
-    it('has no message for Matter pairing codes or Wi-Fi credentials', () => {
-        for (const type of [
-            'commissionMatter',
-            'getMatterWifi',
-            'saveMatterWifi',
-        ]) {
-            assert.equal(
-                relayRequestMessageSchema.safeParse({ type }).success,
-                false,
-                type
-            )
-        }
-    })
-
     it('reads a refused request with its error details', () => {
-        const parsed = relayReplyMessageSchema.parse({
+        const parsed = controllerReplySchema.parse({
             type: 'commandResult',
             ok: false,
             error: {
@@ -137,6 +126,6 @@ describe('Sealed Relay plaintext (NEM-129)', () => {
             },
             lastUpdateResult: { outcome: 'rollbackStuck' },
         }
-        assert.deepEqual(relayReplyMessageSchema.parse(reply), reply)
+        assert.deepEqual(controllerReplySchema.parse(reply), reply)
     })
 })

@@ -25,6 +25,8 @@ use nemu_home::relay_crypto::hpke;
 use nemu_home::relay_crypto::wire::{b64url_decode, b64url_encode};
 use nemu_home::test_support;
 
+mod service_log;
+
 const CONTROLLER_ID: &str = "nemu_00000000cafef00d";
 
 async fn empty_home() -> DbPool {
@@ -138,8 +140,30 @@ impl Home {
         }
     }
 
+    /// A Home whose adapters are `commands`.
+    async fn with_commands(commands: Arc<dyn nemu_home::CommandPublisher>) -> Self {
+        Self::configured(|home| home.commands = commands).await
+    }
+
+    /// A Home that `configure` set up.
+    async fn configured(configure: impl FnOnce(&mut nemu_home::Home)) -> Self {
+        let mut home = test_support::home(empty_home().await, CONTROLLER_ID);
+        home.identity = controller_identity();
+        configure(&mut home);
+        Self {
+            mailbox: Mailbox {
+                state: RelayState::new(home, None),
+            },
+        }
+    }
+
     fn state(&self) -> &RelayState {
         &self.mailbox.state
+    }
+
+    /// A path on a Local link nobody reads pushes from.
+    fn local_link(&self) -> RequestPath {
+        RequestPath::LocalLink(self.state().open_links.open().0)
     }
 
     /// Restarts Core on the same database and keys.
@@ -538,6 +562,35 @@ async fn a_tampered_request_earns_no_reply_its_sender_accepts() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn one_counter_spans_both_paths() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let link = home.local_link();
+    let first = client.seal(
+        "first",
+        json!({ "type": "createRoom", "name": "Path Room" }),
+    );
+    let second = client.seal("second", json!({ "type": "getSession" }));
+
+    // Sent in order, but the Local link delivers first: within the replay
+    // window, the later counter does not shut out the earlier one.
+    assert_eq!(
+        home.exchange_on(link, &client, &second).await["type"],
+        "session"
+    );
+    assert_eq!(home.exchange(&client, &first).await["type"], "room");
+
+    // A request replayed on the other path is refused.
+    let replayed = home.exchange_on(link, &client, &first).await;
+    assert_eq!(error_code(&replayed), "replayed", "{replayed}");
+    let replayed = home.exchange(&client, &second).await;
+    assert_eq!(error_code(&replayed), "replayed", "{replayed}");
+    assert_eq!(home.count_rooms("Path Room").await, 1);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_replayed_counter_is_refused_even_after_a_restart() {
     let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
@@ -696,26 +749,192 @@ async fn local_link_only_actions_are_refused_over_the_relay_and_pass_on_a_local_
         ),
     ];
     for (action, (code, message)) in cases {
-        let sent = client.seal("relay", action.clone());
+        let sent = client.seal("relay", action);
         let refused = home.exchange_on(RequestPath::Relay, &client, &sent).await;
         assert_eq!(error_code(&refused), code, "{refused}");
         assert_eq!(refused["error"]["message"], message, "{refused}");
         for secret in ["34970112332", "hunter2"] {
             assert!(!refused.to_string().contains(secret), "{refused}");
         }
-
-        let sent = client.seal("local-link", action);
-        let passed = home
-            .exchange_on(RequestPath::LocalLink, &client, &sent)
-            .await;
-        assert_ne!(passed["error"]["message"], message, "{passed}");
     }
+}
+
+/// A Matter adapter that records what it is asked to commission.
+#[derive(Default)]
+struct RecordingMatter {
+    commissioned: std::sync::Mutex<Vec<Value>>,
+    renamed: std::sync::Mutex<Vec<(String, String)>>,
+}
+
+impl nemu_home::command_publisher::CommandPublisher for RecordingMatter {
+    fn publish_set<'a>(
+        &'a self,
+        _protocol: nemu_home::devices::Protocol,
+        _topic_id: &'a str,
+        _payload: &'a Value,
+        _command_id: &'a str,
+    ) -> nemu_home::command_publisher::PublishFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn permit_join(&self, _seconds: u32) -> nemu_home::command_publisher::PublishFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn rename_device<'a>(
+        &'a self,
+        _protocol: nemu_home::devices::Protocol,
+        from: &'a str,
+        to: &'a str,
+    ) -> nemu_home::command_publisher::PublishFuture<'a, ()> {
+        self.renamed
+            .lock()
+            .unwrap()
+            .push((from.to_string(), to.to_string()));
+        Box::pin(async { Ok(()) })
+    }
+
+    fn remove_device<'a>(
+        &'a self,
+        _protocol: nemu_home::devices::Protocol,
+        _external_id: &'a str,
+    ) -> nemu_home::command_publisher::PublishFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn commission(&self, payload: Value) -> nemu_home::command_publisher::PublishFuture<'_, Value> {
+        self.commissioned.lock().unwrap().push(payload);
+        Box::pin(async { Ok(json!({ "status": "ok" })) })
+    }
+
+    fn cancel_commission(&self) -> nemu_home::command_publisher::PublishFuture<'_, Value> {
+        Box::pin(async { Ok(json!({ "status": "ok" })) })
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn matter_commissioning_on_a_local_link_hands_the_code_to_the_matter_adapter() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let matter = Arc::new(RecordingMatter::default());
+    let home = Home::with_commands(matter.clone()).await;
+    let mut client = home.client("user_member", "member", 1).await;
+
+    let sent = client.seal(
+        "commission",
+        json!({
+            "type": "commissionMatter",
+            "code": " 34970112332 ",
+            "wifiSsid": "home",
+            "wifiPassword": "hunter22",
+        }),
+    );
+    let reply = home.exchange_on(home.local_link(), &client, &sent).await;
+
+    assert_eq!(reply, json!({ "type": "commissionMatter", "ok": true }));
+    assert_eq!(
+        *matter.commissioned.lock().unwrap(),
+        vec![json!({ "code": "34970112332", "wifiSsid": "home", "wifiPassword": "hunter22" })]
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_device_is_read_patched_and_its_outlet_renamed_on_either_path() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let matter = Arc::new(RecordingMatter::default());
+    let home = Home::with_commands(matter.clone()).await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let external_id = format!("strip-{}", Uuid::new_v4());
+    let strip = home
+        .state()
+        .home
+        .registry
+        .upsert_from_join(
+            &home.state().home,
+            nemu_home::devices::Protocol::Matter,
+            &external_id,
+            "Strip",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    let device_id = strip.id.to_string();
+    let sent = client.seal("room", json!({ "type": "createRoom", "name": "Den" }));
+    let room = home.exchange(&client, &sent).await;
+    let room_id = room["room"]["id"].as_str().unwrap().to_string();
+
+    for (path, name) in [
+        (RequestPath::Relay, "Desk strip"),
+        (home.local_link(), "Shelf strip"),
+    ] {
+        let sent = client.seal("get", json!({ "type": "getDevice", "deviceId": device_id }));
+        let read = home.exchange_on(path, &client, &sent).await;
+        assert_eq!(read["type"], "device", "{read}");
+        assert_eq!(read["device"]["id"], device_id, "{read}");
+
+        let sent = client.seal(
+            &format!("patch-{name}"),
+            json!({ "type": "patchDevice", "deviceId": device_id, "name": name, "roomId": room_id }),
+        );
+        let patched = home.exchange_on(path, &client, &sent).await;
+        assert_eq!(patched["type"], "device", "{patched}");
+        assert_eq!(patched["device"]["name"], name, "{patched}");
+        assert_eq!(patched["device"]["roomId"], room_id.as_str(), "{patched}");
+
+        let sent = client.seal(
+            &format!("outlet-{name}"),
+            json!({ "type": "patchOutlet", "deviceId": device_id, "outletId": "2", "name": name }),
+        );
+        let renamed = home.exchange_on(path, &client, &sent).await;
+        assert_eq!(renamed, json!({ "type": "commandResult", "ok": true }));
+        assert_eq!(
+            matter.renamed.lock().unwrap().last(),
+            Some(&(format!("{external_id}#2"), name.to_string()))
+        );
+    }
+
+    let sent = client.seal(
+        "unassign",
+        json!({ "type": "patchDevice", "deviceId": device_id, "roomId": null }),
+    );
+    let unassigned = home.exchange(&client, &sent).await;
+    assert_eq!(unassigned["device"]["name"], "Shelf strip", "{unassigned}");
+    assert!(unassigned["device"].get("roomId").is_none(), "{unassigned}");
+
+    let sent = client.seal(
+        "missing",
+        json!({ "type": "getDevice", "deviceId": Uuid::new_v4().to_string() }),
+    );
+    let missing = home.exchange(&client, &sent).await;
+    assert_eq!(error_code(&missing), "device_not_found", "{missing}");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn matter_wifi_is_saved_and_read_on_a_local_link_without_its_password() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+
+    let sent = client.seal(
+        "save",
+        json!({ "type": "saveMatterWifi", "wifiSsid": "attic", "wifiPassword": "hunter22" }),
+    );
+    let saved = home.exchange_on(home.local_link(), &client, &sent).await;
+    let expected = json!({ "type": "matterWifi", "configured": true, "networkName": "attic" });
+    assert_eq!(saved, expected);
+
+    let sent = client.seal("read", json!({ "type": "getMatterWifi" }));
+    let read = home.exchange_on(home.local_link(), &client, &sent).await;
+    assert_eq!(read, expected);
 }
 
 // ---------------------------------------------------------------------------
 // Capability-watch pushes (NEM-132)
 
-use crate::watches::{CAPABILITY_WATCH_TTL, CapabilityPushes};
+use crate::watches::{CAPABILITY_WATCH_TTL, CapabilityPushes, Push};
 use nemu_home::relay_crypto::envelope::{SealedPush, open_push};
 use nemu_home::relay_crypto::replay::ReplayWindow;
 
@@ -728,13 +947,24 @@ struct Watching {
 
 impl Client {
     async fn watch(&mut self, home: &Home, request_id: &str, renews: Option<&str>) -> Watching {
+        self.watch_on(home, RequestPath::Relay, request_id, renews)
+            .await
+    }
+
+    async fn watch_on(
+        &mut self,
+        home: &Home,
+        path: RequestPath,
+        request_id: &str,
+        renews: Option<&str>,
+    ) -> Watching {
         let mut action = json!({ "type": "watchCapabilityChanges" });
         if let Some(renews) = renews {
             action["renews"] = json!(renews);
         }
         let sent = self.seal(request_id, action);
         assert_eq!(
-            home.exchange(self, &sent).await,
+            home.exchange_on(path, self, &sent).await,
             json!({ "type": "capabilityWatchAck" })
         );
         Watching {
@@ -764,9 +994,16 @@ fn change(home: &Home) -> nemu_home::events::DeviceEvent {
     )
 }
 
-fn pushes_on<'a>(pushes: &'a [SealedPush], watching: &Watching) -> Vec<&'a SealedPush> {
+fn pushes_on<'a>(pushes: &'a [Push], watching: &Watching) -> Vec<&'a SealedPush> {
+    on_watch(pushes.iter().map(|push| &push.sealed), watching)
+}
+
+fn on_watch<'a>(
+    pushes: impl IntoIterator<Item = &'a SealedPush>,
+    watching: &Watching,
+) -> Vec<&'a SealedPush> {
     pushes
-        .iter()
+        .into_iter()
         .filter(|push| push.header.request_id == watching.sent.sealed.header.request_id)
         .collect()
 }
@@ -781,8 +1018,11 @@ async fn each_change_is_sealed_to_the_watch_with_a_rising_counter() {
     let mut watching = client.watch(&home, "w1", None).await;
     let event = change(&home);
 
-    let first = pushes.seal(&event).await;
-    let second = pushes.seal(&event).await;
+    let only_sealed = |pushes: Vec<Push>| -> Vec<SealedPush> {
+        pushes.into_iter().map(|push| push.sealed).collect()
+    };
+    let first = only_sealed(pushes.seal(&event).await);
+    let second = only_sealed(pushes.seal(&event).await);
     assert_eq!((first.len(), second.len()), (1, 1));
     assert_eq!(first[0].header.counter, 1);
     assert_eq!(second[0].header.counter, 2);
@@ -937,6 +1177,62 @@ fn adapter_step(home: &Home, payload: Value) {
         .emit(DeviceEvent::CommissioningStep(progress));
 }
 
+const STEPS: [&str; 3] = ["discovering", "connecting", "verifying"];
+
+fn step(n: usize) -> Value {
+    json!({ "status": "active", "step": STEPS[n] })
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_push_goes_down_an_open_local_link_and_never_also_over_the_relay() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut phone = home.client("user_owner", "owner", 1).await;
+    let mut laptop = home.client("user_member", "member", 2).await;
+    let mut relay = push_loop(&home);
+    let mut phone_on_relay = phone.watch(&home, "phone-relay", None).await;
+    let mut laptop_on_relay = laptop.watch(&home, "laptop-relay", None).await;
+    let (link, mut link_pushes) = home.state().open_links.open();
+    let mut phone_on_link = phone
+        .watch_on(&home, RequestPath::LocalLink(link), "phone-link", None)
+        .await;
+
+    for (n, name) in STEPS.iter().enumerate().take(2) {
+        adapter_step(&home, step(n));
+        let on_link = next_push(&mut link_pushes).await;
+        assert_eq!(phone.open_push(&mut phone_on_link, &on_link)["step"], *name);
+        // The laptop has no Local link, so its push still goes over the Relay.
+        let on_relay = next_push(&mut relay).await;
+        assert_eq!(on_relay.header.request_id, "laptop-relay");
+        assert_eq!(
+            laptop.open_push(&mut laptop_on_relay, &on_relay)["step"],
+            *name
+        );
+    }
+    assert!(
+        relay.try_recv().is_err(),
+        "the phone's push also went over the Relay"
+    );
+
+    // Once the link closes, the phone's pushes go over the Relay again.
+    drop(link_pushes);
+    adapter_step(&home, step(2));
+    let mut by_watch = std::collections::HashMap::new();
+    for _ in 0..2 {
+        let push = next_push(&mut relay).await;
+        by_watch.insert(push.header.request_id.clone(), push);
+    }
+    assert_eq!(
+        phone.open_push(&mut phone_on_relay, &by_watch["phone-relay"])["step"],
+        STEPS[2]
+    );
+    assert_eq!(
+        laptop.open_push(&mut laptop_on_relay, &by_watch["laptop-relay"])["step"],
+        STEPS[2]
+    );
+}
+
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn commissioning_progress_is_sealed_on_the_capability_watch() {
@@ -969,8 +1265,8 @@ async fn commissioning_progress_is_sealed_on_the_capability_watch() {
     for _ in 0..4 {
         pushes.push(next_push(&mut sealed).await);
     }
-    let on_owner = pushes_on(&pushes, &owner_watch);
-    let on_member = pushes_on(&pushes, &member_watch);
+    let on_owner = on_watch(&pushes, &owner_watch);
+    let on_member = on_watch(&pushes, &member_watch);
     assert_eq!((on_owner.len(), on_member.len()), (2, 2));
     // Each watch's own counter, as capability changes use.
     assert_eq!(

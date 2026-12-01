@@ -12,7 +12,6 @@ use axum::routing::get;
 
 use super::{Carrier, is_home_network, serve};
 use nemu_relay::RelayState;
-use nemu_relay::handler::RequestPath;
 
 /// The largest message the app may send, as for a browser's data channel.
 const MAX_MESSAGE_BYTES: usize = 32 * 1024 * 1024;
@@ -30,19 +29,23 @@ async fn upgrade(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    let path = if is_home_network(peer.ip()) {
-        RequestPath::LocalLink
-    } else {
-        RequestPath::Relay
-    };
+    let home_network = is_home_network(peer.ip());
     upgrade
         .max_message_size(MAX_MESSAGE_BYTES)
-        .on_upgrade(move |socket| serve(relay, WsCarrier { socket, path }))
+        .on_upgrade(move |socket| {
+            serve(
+                relay,
+                WsCarrier {
+                    socket,
+                    home_network,
+                },
+            )
+        })
 }
 
 struct WsCarrier {
     socket: WebSocket,
-    path: RequestPath,
+    home_network: bool,
 }
 
 impl Carrier for WsCarrier {
@@ -66,7 +69,7 @@ impl Carrier for WsCarrier {
             .map_err(|_| ())
     }
 
-    fn path(&self) -> impl Future<Output = RequestPath> + Send {
-        std::future::ready(self.path)
+    fn on_home_network(&self) -> impl Future<Output = bool> + Send {
+        std::future::ready(self.home_network)
     }
 }

@@ -15,7 +15,7 @@ use tokio::sync::{Semaphore, mpsc};
 
 use nemu_relay::RelayState;
 use nemu_relay::handler::RequestPath;
-use nemu_relay::link::handle_link_message;
+use nemu_relay::link::{handle_link_message, push_message};
 
 pub use webrtc::{LocalLinks, endpoint_config};
 pub use ws::routes;
@@ -30,13 +30,16 @@ trait Carrier: Send {
     /// The next whole message, or `None` once the link has closed.
     fn recv(&mut self) -> impl Future<Output = Option<Vec<u8>>> + Send;
     fn send(&mut self, message: Vec<u8>) -> impl Future<Output = Result<(), ()>> + Send;
-    /// The path a message arriving now came over.
-    fn path(&self) -> impl Future<Output = RequestPath> + Send;
+    /// Whether a message arriving now came from the Home network, which
+    /// makes this a Local link; otherwise it counts as a Relay request.
+    fn on_home_network(&self) -> impl Future<Output = bool> + Send;
 }
 
 /// Serves one link until it closes. Requests run concurrently, and each
-/// reply goes back on the link it came from.
+/// reply goes back on the link it came from. Pushes for Access Clients
+/// whose pushes go down this link are sent as they arrive.
 async fn serve(relay: RelayState, mut carrier: impl Carrier) {
+    let (link, mut pushes) = relay.open_links.open();
     let in_flight = Arc::new(Semaphore::new(IN_FLIGHT_PER_LINK));
     let (replies_tx, mut replies) = mpsc::unbounded_channel::<Vec<u8>>();
     loop {
@@ -44,7 +47,11 @@ async fn serve(relay: RelayState, mut carrier: impl Carrier) {
             message = carrier.recv() => {
                 let Some(message) = message else { return };
                 let Ok(permit) = in_flight.clone().acquire_owned().await else { return };
-                let path = carrier.path().await;
+                let path = if carrier.on_home_network().await {
+                    RequestPath::LocalLink(link)
+                } else {
+                    RequestPath::Relay
+                };
                 let relay = relay.clone();
                 let replies_tx = replies_tx.clone();
                 tokio::spawn(async move {
@@ -56,6 +63,12 @@ async fn serve(relay: RelayState, mut carrier: impl Carrier) {
             }
             Some(reply) = replies.recv() => {
                 if carrier.send(reply).await.is_err() {
+                    return;
+                }
+            }
+            Some(push) = pushes.recv() => {
+                let Some(message) = push_message(push) else { continue };
+                if carrier.send(message).await.is_err() {
                     return;
                 }
             }

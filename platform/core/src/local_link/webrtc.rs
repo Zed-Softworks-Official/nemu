@@ -13,7 +13,6 @@ const LOCAL_LINK_PORT: u16 = 6368;
 use nemu_home::relay_crypto::local_link_answer::{SignedAnswer, sign_answer};
 use nemu_local_link::{ClientKey, Endpoint, EndpointConfig, Link};
 use nemu_relay::RelayState;
-use nemu_relay::handler::RequestPath;
 use nemu_relay::link::{LinkOffer, LinkOffers};
 
 /// Core's endpoint: every link shares UDP 6368, on every interface.
@@ -92,10 +91,10 @@ impl Carrier for LinkCarrier {
         self.0.send(&message).await.map_err(|_| ())
     }
 
-    async fn path(&self) -> RequestPath {
-        match self.0.route().await {
-            Some(route) if route.is_lan_host_route() => RequestPath::LocalLink,
-            _ => RequestPath::Relay,
-        }
+    async fn on_home_network(&self) -> bool {
+        self.0
+            .route()
+            .await
+            .is_some_and(|route| route.is_lan_host_route())
     }
 }

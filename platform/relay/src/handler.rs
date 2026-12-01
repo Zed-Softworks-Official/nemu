@@ -27,7 +27,8 @@ use serde_json::{Value as JsonValue, json};
 use tracing::warn;
 use uuid::Uuid;
 
-use crate::dispatch::{self, RelayAction};
+use crate::dispatch::{self, ControllerRequest};
+pub use crate::open_links::LocalLinkId;
 use crate::state::RelayState;
 use crate::store;
 use nemu_home::caller::AuthenticatedClient;
@@ -44,11 +45,12 @@ use nemu_home::relay_crypto::envelope::{
 use nemu_home::relay_requests::{self, Claim};
 use nemu_protocol::relay_error;
 
-/// The path a sealed request arrived on.
+/// The path a sealed request arrived on. A push for its Access Client goes
+/// down an open Local link if it has one, otherwise over the Relay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RequestPath {
     /// A direct connection over the Home network.
-    LocalLink,
+    LocalLink(LocalLinkId),
     /// The Relay mailbox in Convex.
     Relay,
 }
@@ -68,6 +70,13 @@ pub async fn handle_sealed_request(
             reply_without_opening(state, sealed, &internal_error())
         }
     }
+}
+
+/// Handles one pairing handshake message that arrived on `path`, from a
+/// client with no Access grant yet, and returns the reply. It isn't sealed,
+/// and runs only on a Local link ([`crate::handshake`]).
+pub async fn handle_handshake(state: &RelayState, path: RequestPath, message: &[u8]) -> JsonValue {
+    crate::handshake::handle(state, path, message).await
 }
 
 struct Caller {
@@ -124,6 +133,7 @@ async fn handle(
             run(
                 state,
                 &caller,
+                path,
                 (&opened.header, &opened.keys),
                 &opened.plaintext,
                 action,
@@ -165,14 +175,17 @@ async fn lookup(
 async fn run(
     state: &RelayState,
     caller: &Caller,
+    path: RequestPath,
     request: (&RequestHeader, &RequestKeys),
     plaintext: &[u8],
-    action: RelayAction,
+    action: ControllerRequest,
 ) -> Result<JsonValue, String> {
     let request_id = request.0.request_id.as_str();
     let ledger_id = store::command_ledger_id(caller.id, request_id);
     if action.is_read() {
-        return Ok(dispatch::dispatch(state, &caller.auth, request, &ledger_id, action).await);
+        return Ok(
+            dispatch::dispatch(state, &caller.auth, path, request, &ledger_id, action).await,
+        );
     }
 
     let claim = relay_requests::claim(
@@ -194,7 +207,7 @@ async fn run(
         // A Command's outcome lives in the Command ledger, which answers its
         // retry without dispatching again.
         Claim::Retry(None) if action.is_command() => {
-            Ok(dispatch::dispatch(state, &caller.auth, request, &ledger_id, action).await)
+            Ok(dispatch::dispatch(state, &caller.auth, path, request, &ledger_id, action).await)
         }
         Claim::Retry(None) => Ok(dispatch::error_message(
             relay_error::OUTCOME_UNKNOWN,
@@ -202,7 +215,8 @@ async fn run(
         )),
         Claim::New => {
             let command = action.is_command();
-            let reply = dispatch::dispatch(state, &caller.auth, request, &ledger_id, action).await;
+            let reply =
+                dispatch::dispatch(state, &caller.auth, path, request, &ledger_id, action).await;
             if !command {
                 relay_requests::save_outcome(
                     &state.home.db,
@@ -297,5 +311,5 @@ fn reply_without_opening(
 }
 
 #[cfg(test)]
-#[path = "handler_tests.rs"]
+#[path = "handler_tests/mod.rs"]
 mod tests;

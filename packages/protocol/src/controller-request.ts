@@ -4,15 +4,20 @@ import {
     applyUpdateRequestSchema,
     applyUpdateResponseSchema,
     assignRoomRequestSchema,
+    commissionRequestSchema,
     commissionResponseSchema,
     createRoomRequestSchema,
     deleteRoomRequestSchema,
     householdMemberSchema,
+    matterWifiResponseSchema,
+    patchDeviceMessageSchema,
+    patchOutletRequestSchema,
     permitJoinRequestSchema,
     permitJoinResponseSchema,
     releaseChannelSchema,
     releaseStatusSchema,
     renameDeviceRequestSchema,
+    saveMatterWifiRequestSchema,
     sessionResponseSchema,
     switchReleaseChannelResponseSchema,
 } from './api.ts'
@@ -43,6 +48,9 @@ import {
 import {
     serviceLogRequestSchema,
     serviceLogSnapshotSchema,
+    serviceLogTailPushSchemas,
+    serviceLogTailReplySchemas,
+    serviceLogTailRequestSchemas,
 } from './service-log.ts'
 import { systemStatusSchema } from './system-status.ts'
 
@@ -71,7 +79,14 @@ const relaySnapshotMessageSchema = z.object({
 })
 
 /** Device and Room setup. Same requests and outcomes as LAN (ADR-0023). */
-const setupRelayMessageSchemas = [
+const setupRequestSchemas = [
+    z.object({ type: z.literal('getDevice'), deviceId: z.string().min(1) }),
+    patchDeviceMessageSchema,
+    patchOutletRequestSchema.extend({
+        type: z.literal('patchOutlet'),
+        deviceId: z.string().min(1),
+        outletId: z.string().trim().min(1),
+    }),
     renameDeviceRequestSchema.extend({ type: z.literal('renameDevice') }),
     assignRoomRequestSchema.extend({ type: z.literal('assignRoom') }),
     z.object({ type: z.literal('removeDevice'), deviceId: z.string().min(1) }),
@@ -89,19 +104,25 @@ const setupRelayMessageSchemas = [
 ] as const
 
 /**
- * Commissioning every Membership may do over Relay (ADR-0034). Starting
- * Matter commissioning and reading or saving Matter Wi-Fi have no Relay
- * message: ADR-0034's interim limit keeps pairing codes and Wi-Fi
- * credentials off Relay until NEM-98 lifts it, even though envelopes are now
- * sealed end to end. Cancelling Matter carries neither, so a commissioning
- * started over LAN can still be stopped.
+ * Commissioning (ADR-0034). Starting Matter commissioning and reading or
+ * saving Matter Wi-Fi carry pairing codes and Wi-Fi credentials, so the
+ * Controller runs them only on a Local link until NEM-98 lifts ADR-0034's
+ * interim limit. Cancelling Matter carries neither, so a commissioning
+ * started on a Local link can still be stopped over the Relay.
  */
-const commissioningRelayMessageSchemas = [
+const commissioningRequestSchemas = [
+    commissionRequestSchema.extend({ type: z.literal('commissionMatter') }),
+    z.object({ type: z.literal('getMatterWifi') }),
+    saveMatterWifiRequestSchema.extend({ type: z.literal('saveMatterWifi') }),
     z.object({ type: z.literal('cancelMatterCommission') }),
     permitJoinRequestSchema.extend({ type: z.literal('permitJoin') }),
 ] as const
 
-const commissioningRelayResultSchemas = [
+const commissioningReplySchemas = [
+    commissionResponseSchema.extend({
+        type: z.literal('commissionMatter'),
+    }),
+    matterWifiResponseSchema.extend({ type: z.literal('matterWifi') }),
     commissionResponseSchema.extend({
         type: z.literal('cancelMatterCommission'),
     }),
@@ -109,13 +130,14 @@ const commissioningRelayResultSchemas = [
 ] as const
 
 /**
- * One action, as a sealed Relay request's plaintext (`JSON.stringify` of
- * it, encrypted to the Controller). The clear header carries the requestId;
- * nothing else is in the clear (ADR-0001).
+ * One Controller request, as a sealed request's plaintext (`JSON.stringify`
+ * of it, encrypted to the Controller), the same on a Local link and over
+ * the Relay. The clear header carries the requestId; nothing else is in the
+ * clear (ADR-0001, ADR-0044).
  */
-export const relayRequestMessageSchema = z.union([
-    ...setupRelayMessageSchemas,
-    ...commissioningRelayMessageSchemas,
+export const controllerRequestSchema = z.union([
+    ...setupRequestSchemas,
+    ...commissioningRequestSchemas,
     relayCommandMessageSchema,
     z.object({ type: z.literal('getDevices') }),
     z.object({ type: z.literal('getRooms') }),
@@ -165,12 +187,27 @@ export const relayRequestMessageSchema = z.union([
         since: z.string().optional(),
     }),
     serviceLogRequestSchema.extend({ type: z.literal('getServiceLog') }),
+    ...serviceLogTailRequestSchemas,
 ])
 
-export type RelayRequestMessage = z.infer<typeof relayRequestMessageSchema>
+export type ControllerRequest = z.infer<typeof controllerRequestSchema>
 
-/** One reply, as a sealed Relay response's plaintext. */
-export const relayReplyMessageSchema = z.union([
+/**
+ * Controller requests the Controller runs only on a Local link (ADR-0044),
+ * as `LocalLinkOnly` in Core: Matter pairing codes and Wi-Fi credentials
+ * (ADR-0034, until NEM-98), and a Service log tail, which streams. A client
+ * never seals one for the Relay.
+ */
+export const LOCAL_LINK_ONLY_REQUESTS: ReadonlySet<ControllerRequest['type']> =
+    new Set<ControllerRequest['type']>([
+        'commissionMatter',
+        'getMatterWifi',
+        'saveMatterWifi',
+        'tailServiceLog',
+    ])
+
+/** One reply, as a sealed response's plaintext. */
+export const controllerReplySchema = z.union([
     relayCommandResultMessageSchema,
     relaySnapshotMessageSchema,
     z.object({
@@ -216,24 +253,34 @@ export const relayReplyMessageSchema = z.union([
     switchReleaseChannelResponseSchema.extend({
         type: z.literal('switchReleaseChannel'),
     }),
-    ...commissioningRelayResultSchemas,
+    ...commissioningReplySchemas,
     sessionResponseSchema.extend({ type: z.literal('session') }),
     systemStatusSchema.extend({ type: z.literal('systemStatus') }),
     healthTrendPageSchema.extend({ type: z.literal('healthTrend') }),
     serviceLogSnapshotSchema.extend({
         type: z.literal('serviceLogSnapshot'),
     }),
+    ...serviceLogTailReplySchemas,
 ])
-export type RelayReplyMessage = z.infer<typeof relayReplyMessageSchema>
+export type ControllerReply = z.infer<typeof controllerReplySchema>
 
 /**
- * One push, as a sealed Relay push's plaintext. Pushes ride the capability
- * watch: its changes and snapshots, and commissioning progress. Progress
- * never answers a request, so it is not a reply.
+ * One push on a capability watch: its changes and snapshots, and
+ * commissioning progress.
  */
-export const relayPushMessageSchema = z.union([
+export const capabilityWatchPushSchema = z.union([
     capabilityChangeEventSchema,
     capabilitySnapshotEventSchema,
     commissioningStepEventSchema,
 ])
-export type RelayPushMessage = z.infer<typeof relayPushMessageSchema>
+export type CapabilityWatchPush = z.infer<typeof capabilityWatchPushSchema>
+
+/**
+ * One push, as a sealed push's plaintext: on a capability watch, or on a
+ * Service log tail. A push never answers a request, so it is not a reply.
+ */
+export const controllerPushSchema = z.union([
+    ...capabilityWatchPushSchema.options,
+    ...serviceLogTailPushSchemas,
+])
+export type ControllerPush = z.infer<typeof controllerPushSchema>

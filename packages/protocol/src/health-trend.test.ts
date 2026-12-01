@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-
+import {
+    controllerReplySchema,
+    controllerRequestSchema,
+} from './controller-request.ts'
 import { healthTrendSchema } from './health-trend.ts'
-import { relayReplyMessageSchema, relayRequestMessageSchema } from './relay.ts'
 
 const first = {
     at: '2026-11-30T12:00:00Z',
@@ -65,12 +67,12 @@ describe('Health trend', () => {
 
     it('travels over the Relay with and without since', () => {
         assert.deepEqual(
-            relayRequestMessageSchema.parse({ type: 'getHealthTrend' }),
+            controllerRequestSchema.parse({ type: 'getHealthTrend' }),
             { type: 'getHealthTrend' }
         )
         const since = { type: 'getHealthTrend', since: '2026-11-30T12:00:00Z' }
-        assert.deepEqual(relayRequestMessageSchema.parse(since), since)
+        assert.deepEqual(controllerRequestSchema.parse(since), since)
         const reply = { type: 'healthTrend', ...trend, more: true }
-        assert.deepEqual(relayReplyMessageSchema.parse(reply), reply)
+        assert.deepEqual(controllerReplySchema.parse(reply), reply)
     })
 })

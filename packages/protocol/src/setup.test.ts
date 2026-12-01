@@ -2,8 +2,11 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { assignRoomRequestSchema, deleteRoomRequestSchema } from './api.ts'
+import {
+    controllerReplySchema,
+    controllerRequestSchema,
+} from './controller-request.ts'
 import { deviceSchema } from './device.ts'
-import { relayReplyMessageSchema, relayRequestMessageSchema } from './relay.ts'
 
 const lamp = {
     id: 'lamp',
@@ -14,7 +17,7 @@ const lamp = {
     componentRooms: { l2: 'hall' },
 }
 
-describe('Device and Room setup requests over Relay', () => {
+describe('Device and Room setup Controller requests', () => {
     for (const message of [
         { type: 'renameDevice', deviceId: 'lamp', name: 'Desk lamp' },
         { type: 'assignRoom', deviceId: 'lamp', roomId: 'den' },
@@ -30,16 +33,31 @@ describe('Device and Room setup requests over Relay', () => {
         { type: 'updateRoom', roomId: 'den', name: 'Study' },
         { type: 'deleteRoom', roomId: 'den', destinationRoomId: 'hall' },
         { type: 'deleteRoom', roomId: 'den', destinationRoomId: null },
+        { type: 'getDevice', deviceId: 'lamp' },
+        { type: 'patchDevice', deviceId: 'lamp', name: 'Desk lamp' },
+        { type: 'patchDevice', deviceId: 'lamp', roomId: null },
+        {
+            type: 'patchDevice',
+            deviceId: 'lamp',
+            name: 'Desk lamp',
+            roomId: 'den',
+        },
+        {
+            type: 'patchOutlet',
+            deviceId: 'strip',
+            outletId: '2',
+            name: 'Left',
+        },
     ]) {
         it(`carries ${message.type} unchanged`, () => {
-            const envelope = relayRequestMessageSchema.parse(message)
+            const envelope = controllerRequestSchema.parse(message)
             assert.deepEqual(envelope, message)
         })
     }
 
     it('rejects a Room deletion without a destination', () => {
         assert.equal(
-            relayRequestMessageSchema.safeParse({
+            controllerRequestSchema.safeParse({
                 type: 'deleteRoom',
                 roomId: 'den',
             }).success,
@@ -47,9 +65,19 @@ describe('Device and Room setup requests over Relay', () => {
         )
     })
 
+    it('rejects a Device patch that changes nothing', () => {
+        assert.equal(
+            controllerRequestSchema.safeParse({
+                type: 'patchDevice',
+                deviceId: 'lamp',
+            }).success,
+            false
+        )
+    })
+
     it('rejects a rename without a name', () => {
         assert.equal(
-            relayRequestMessageSchema.safeParse({
+            controllerRequestSchema.safeParse({
                 type: 'renameDevice',
                 deviceId: 'lamp',
                 name: ' ',
@@ -61,7 +89,7 @@ describe('Device and Room setup requests over Relay', () => {
 
 describe('Device and Room setup outcomes over Relay', () => {
     it('returns the updated Device in the same shape as LAN', () => {
-        const parsed = relayReplyMessageSchema.parse({
+        const parsed = controllerReplySchema.parse({
             type: 'device',
             device: lamp,
         })
@@ -73,7 +101,7 @@ describe('Device and Room setup outcomes over Relay', () => {
     })
 
     it('returns the created or renamed Room', () => {
-        const parsed = relayReplyMessageSchema.parse({
+        const parsed = controllerReplySchema.parse({
             type: 'room',
             room: { id: 'den', name: 'Den', sortOrder: 0 },
         })

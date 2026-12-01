@@ -1,5 +1,5 @@
-//! Capability watches over Relay, and their sealed pushes (ADR-0001,
-//! NEM-132, NEM-123).
+//! Capability watches, and their sealed pushes (ADR-0001, NEM-132,
+//! NEM-123, ADR-0044).
 //!
 //! An Access Client registers a watch with a sealed `watchCapabilityChanges`
 //! request. The watch keeps that request's header and the push key exported
@@ -17,6 +17,11 @@
 //! (`commissioning_progress.rs`), so it carries no pairing code, passcode or
 //! Wi-Fi credential. Starting commissioning stays LAN-only (NEM-98).
 //!
+//! A watch is registered on a path, a Local link or the Relay, and its
+//! pushes go back down it. An Access Client gets each push on one path: its
+//! watches on an open Local link if it has any, otherwise its Relay watches.
+//! A watch on a closed Local link ends.
+//!
 //! A watch ends when its TTL passes, when the Access Client renews it (the
 //! renewal names the watch it replaces), and at once when the Access Client
 //! is revoked: Leaving a Home, removing a Member, or revoking a device all
@@ -31,6 +36,8 @@ use tokio::sync::{broadcast, mpsc};
 use tracing::{debug, warn};
 use uuid::Uuid;
 
+use crate::handler::RequestPath;
+use crate::open_links::OpenLinks;
 use crate::state::RelayState;
 use nemu_home::capabilities::CapabilityChange;
 use nemu_home::events::DeviceEvent;
@@ -48,6 +55,7 @@ pub(crate) const MAX_WATCHES_PER_ACCESS_CLIENT: usize = 8;
 
 struct Watch {
     access_client_id: Uuid,
+    path: RequestPath,
     header: RequestHeader,
     keys: RequestKeys,
     /// The counter of the last push sealed on this watch; pushes start at 1.
@@ -72,6 +80,7 @@ impl CapabilityWatches {
     pub(crate) fn register(
         &self,
         access_client_id: Uuid,
+        path: RequestPath,
         header: RequestHeader,
         keys: RequestKeys,
         renews: Option<&str>,
@@ -97,6 +106,7 @@ impl CapabilityWatches {
         }
         watches.push(Watch {
             access_client_id,
+            path,
             header,
             keys,
             last_counter: 0,
@@ -121,21 +131,65 @@ impl CapabilityWatches {
         ids
     }
 
-    /// Seals `plaintext` once per watch live at `now`, each under its own
-    /// push key and next counter.
-    fn seal(&self, plaintext: &[u8], signing_key: &SigningKey, now: Instant) -> Vec<SealedPush> {
+    /// Seals `plaintext` once per watch live at `now` on its Access
+    /// Client's chosen path, each under its own push key and next counter.
+    fn seal(
+        &self,
+        plaintext: &[u8],
+        signing_key: &SigningKey,
+        links: &OpenLinks,
+        now: Instant,
+    ) -> Vec<Push> {
         let mut watches = self.lock();
-        watches.retain(|watch| watch.expires_at > now);
+        watches.retain(|watch| {
+            watch.expires_at > now
+                && match watch.path {
+                    RequestPath::LocalLink(link) => links.is_open(link),
+                    RequestPath::Relay => true,
+                }
+        });
+        let linked: Vec<Uuid> = watches
+            .iter()
+            .filter(|watch| matches!(watch.path, RequestPath::LocalLink(_)))
+            .map(|watch| watch.access_client_id)
+            .collect();
         watches
             .iter_mut()
+            .filter(|watch| {
+                matches!(watch.path, RequestPath::LocalLink(_))
+                    || !linked.contains(&watch.access_client_id)
+            })
             .filter_map(|watch| {
                 let counter = watch.last_counter + 1;
                 let sealed =
                     seal_push(&watch.header, &watch.keys, counter, plaintext, signing_key).ok()?;
                 watch.last_counter = counter;
-                Some(sealed)
+                Some(Push {
+                    path: watch.path,
+                    sealed,
+                })
             })
             .collect()
+    }
+}
+
+/// One sealed push, and the path it goes down.
+pub(crate) struct Push {
+    pub(crate) path: RequestPath,
+    pub(crate) sealed: SealedPush,
+}
+
+impl Push {
+    /// Sends the push down its path: over the Relay to `relay`, or to its
+    /// Local link. Returns `false` once `relay` is closed.
+    pub(crate) async fn deliver(self, links: &OpenLinks, relay: &mpsc::Sender<SealedPush>) -> bool {
+        match self.path {
+            RequestPath::Relay => relay.send(self.sealed).await.is_ok(),
+            RequestPath::LocalLink(link) => {
+                links.send(link, self.sealed);
+                true
+            }
+        }
     }
 }
 
@@ -144,12 +198,14 @@ impl CapabilityWatches {
 pub(crate) async fn register(
     state: &RelayState,
     access_client_id: Uuid,
+    path: RequestPath,
     header: &RequestHeader,
     keys: &RequestKeys,
     renews: Option<&str>,
 ) -> Result<(), String> {
     state.capability_watches.register(
         access_client_id,
+        path,
         header.clone(),
         keys.clone(),
         renews,
@@ -185,12 +241,13 @@ impl CapabilityPushes {
         }
     }
 
-    /// The sealed pushes of `event`, one per live watch.
-    pub(crate) async fn seal(&mut self, event: &DeviceEvent) -> Vec<SealedPush> {
+    /// The sealed pushes of `event`, one per live watch on its Access
+    /// Client's chosen path.
+    pub(crate) async fn seal(&mut self, event: &DeviceEvent) -> Vec<Push> {
         self.seal_at(event, Instant::now()).await
     }
 
-    pub(crate) async fn seal_at(&mut self, event: &DeviceEvent, now: Instant) -> Vec<SealedPush> {
+    pub(crate) async fn seal_at(&mut self, event: &DeviceEvent, now: Instant) -> Vec<Push> {
         self.end_revoked().await;
         let Ok(plaintext) = serde_json::to_vec(event) else {
             return Vec::new();
@@ -198,6 +255,7 @@ impl CapabilityPushes {
         self.state.capability_watches.seal(
             &plaintext,
             &self.state.home.identity.keypair.signing_key,
+            &self.state.open_links,
             now,
         )
     }
@@ -229,8 +287,9 @@ impl CapabilityPushes {
     }
 
     /// Seals every capability change and commissioning step until the
-    /// service stops, handing each push to `out` in order. A revocation ends
-    /// its watches as it arrives.
+    /// service stops, handing each Relay push to `out` and each Local link
+    /// push to its link, in order. A revocation ends its watches as it
+    /// arrives.
     pub(crate) async fn run(mut self, out: mpsc::Sender<SealedPush>) {
         let mut revocations_open = true;
         let mut events_open = true;
@@ -268,7 +327,7 @@ impl CapabilityPushes {
                 },
             };
             for push in self.seal(&event).await {
-                if out.send(push).await.is_err() {
+                if !push.deliver(&self.state.open_links, &out).await {
                     return;
                 }
             }

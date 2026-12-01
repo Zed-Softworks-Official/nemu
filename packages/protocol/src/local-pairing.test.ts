@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-
+import {
+    controllerReplySchema,
+    controllerRequestSchema,
+} from './controller-request.ts'
 import {
     accessClientApprovalStatusSchema,
     accessClientApprovalsResponseSchema,
@@ -8,11 +11,12 @@ import {
     deviceEventSchema,
     isLocalPairingErrorCode,
     LOCAL_PAIRING_ERROR_CODES,
+    pairingHandshakeReplySchema,
+    pairingHandshakeSchema,
     pairResponseSchema,
     sealedPairRequestSchema,
     signedPairingStartSchema,
 } from './index.ts'
-import { relayReplyMessageSchema, relayRequestMessageSchema } from './relay.ts'
 
 const grant = {
     controllerId: 'nemu_0123456789abcdef',
@@ -148,7 +152,7 @@ describe('Local pairing without a Pairing code (ADR-0039)', () => {
 
     it('lists and decides approval requests over Relay', () => {
         assert.deepEqual(
-            relayRequestMessageSchema.parse({
+            controllerRequestSchema.parse({
                 type: 'listAccessClientApprovals',
             }),
             { type: 'listAccessClientApprovals' }
@@ -158,16 +162,16 @@ describe('Local pairing without a Pairing code (ADR-0039)', () => {
             approvalId: 'apr_1',
             decision: 'approve',
         }
-        assert.deepEqual(relayRequestMessageSchema.parse(decide), decide)
+        assert.deepEqual(controllerRequestSchema.parse(decide), decide)
         assert.deepEqual(
-            relayReplyMessageSchema.parse({
+            controllerReplySchema.parse({
                 type: 'accessClientApprovals',
                 approvals: [approval],
             }),
             { type: 'accessClientApprovals', approvals: [approval] }
         )
         assert.deepEqual(
-            relayReplyMessageSchema.parse({
+            controllerReplySchema.parse({
                 type: 'accessClientApproval',
                 approval: { ...approval, state: 'approved' },
             }),
@@ -176,5 +180,85 @@ describe('Local pairing without a Pairing code (ADR-0039)', () => {
                 approval: { ...approval, state: 'approved' },
             }
         )
+    })
+})
+
+describe('Pairing handshakes on a Local link', () => {
+    const grant = {
+        controllerId: 'nemu_00000000feedbeef',
+        accessClientId: 'ac-1',
+        membershipId: 'm-1',
+        grant: 'header.payload.signature',
+    }
+
+    it('reads every handshake a client with no Access grant sends', () => {
+        for (const message of [
+            { type: 'startPairing' },
+            { type: 'startPairing', secret: 'recoveryKey' },
+            {
+                type: 'pair',
+                request: { runId: 'run-1', enc: 'e', ciphertext: 'c' },
+            },
+            {
+                type: 'exchangePairingKeys',
+                runId: 'run-1',
+                ya: 'ya',
+                adA: 'ad',
+                clientLabel: 'phone',
+                pairingToken: 'token',
+            },
+            { type: 'confirmPairing', runId: 'run-1', tagA: 'tag' },
+            { type: 'getApprovalStatus', approvalId: 'approval-1' },
+        ]) {
+            assert.deepEqual(pairingHandshakeSchema.parse(message), message)
+        }
+    })
+
+    it('refuses a handshake with fields Core does not read', () => {
+        assert.equal(
+            pairingHandshakeSchema.safeParse({
+                type: 'startPairing',
+                userId: 'owner-1',
+            }).success,
+            false
+        )
+    })
+
+    it('reads every reply Core sends', () => {
+        for (const reply of [
+            {
+                type: 'signedPairingStart',
+                runId: 'run-1',
+                controllerId: 'nemu_00000000feedbeef',
+                nonce: 'n',
+                signingKey: 's',
+                encryptionKey: 'e',
+                signature: 'sig',
+            },
+            {
+                type: 'recoveryPairingStart',
+                runId: 'run-1',
+                sid: 'sid',
+                controllerId: 'nemu_00000000feedbeef',
+            },
+            { type: 'pairOutcome', outcome: 'paired', ...grant },
+            {
+                type: 'pairOutcome',
+                outcome: 'awaitingApproval',
+                approvalId: 'approval-1',
+                expiresAt: '2026-12-01T10:00:00Z',
+            },
+            { type: 'pairingKeys', yb: 'yb', adB: 'ad', tagB: 'tag' },
+            { type: 'paired', ...grant },
+            { type: 'approvalStatus', state: 'approved', ...grant },
+            { type: 'approvalStatus', state: 'denied' },
+            {
+                type: 'commandResult',
+                ok: false,
+                error: { code: 'needs_local_link', message: 'At home.' },
+            },
+        ]) {
+            assert.deepEqual(pairingHandshakeReplySchema.parse(reply), reply)
+        }
     })
 })
