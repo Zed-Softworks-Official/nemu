@@ -3,6 +3,7 @@
 import { type FollowedUpdate, useController } from '@nemu/controller'
 import type { StepProgress, UpdateResult, UpdateStep } from '@nemu/protocol'
 import { Button } from '@nemu/ui/components/button'
+import { cn } from '@nemu/ui/lib/utils'
 import { CircleCheckIcon, LoaderCircleIcon, XIcon } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
@@ -163,12 +164,13 @@ function Bar({ label, percent }: { label: string; percent: number | null }) {
             aria-valuemax={100}
             aria-valuemin={0}
             aria-valuenow={percent ?? undefined}
-            className="h-2 overflow-hidden rounded-full bg-muted"
+            className={cn(
+                'h-2 overflow-hidden rounded-full bg-muted',
+                percent === null && 'animate-pulse'
+            )}
             role="progressbar"
         >
-            {percent === null ? (
-                <div className="h-full w-1/3 animate-pulse rounded-full bg-primary/50" />
-            ) : (
+            {percent === null ? null : (
                 <div
                     className="h-full rounded-full bg-primary transition-[width] duration-500"
                     style={{ width: `${percent}%` }}
