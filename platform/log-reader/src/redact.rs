@@ -171,11 +171,26 @@ static Z2M_RECEIVED: LazyLock<Regex> =
 static Z2M_DEVICE_ROW: LazyLock<Regex> = LazyLock::new(|| regex(r"^.+ \(0x[0-9a-fA-F]{16}\): "));
 static QUOTED: LazyLock<Regex> = LazyLock::new(|| regex(r"'[^']*'"));
 
-/// Zigbee2MQTT quotes friendly names, topics and payloads.
+/// What the image's entrypoint prints around a start, and the `)` that ends
+/// the version line's commit hash.
+static Z2M_ENTRYPOINT: LazyLock<RegexSet> = LazyLock::new(|| {
+    RegexSet::new([
+        r"^Using '/[\w/.-]+' as data directory$",
+        r"^Starting Zigbee2MQTT without watchdog\.$",
+        r"^Migration notes written in /[\w/.-]+\.log$",
+        r"^Onboarding page is available at http://[\d.]+:\d+/$",
+        r"^\)$",
+    ])
+    .expect("redaction pattern")
+});
+
+/// Zigbee2MQTT quotes friendly names, topics and payloads. Any other line
+/// without the prefix may continue a multi-line message.
 fn zigbee(line: &str) -> Redacted {
-    let Some(parts) = Z2M_PREFIX.captures(line) else {
+    if Z2M_ENTRYPOINT.is_match(line) {
         return Ok(line.to_string());
-    };
+    }
+    let parts = Z2M_PREFIX.captures(line).ok_or(Unredactable)?;
     let (prefix, message) = (&parts[1], &parts[2]);
     let message = if message.starts_with("MQTT publish: ") {
         Z2M_PUBLISH.captures(message).map(|publish| {

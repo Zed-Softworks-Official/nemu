@@ -1,0 +1,13 @@
+Using '/app/data' as data directory
+Starting Zigbee2MQTT without watchdog.
+Migration notes written in /app/data/migration-4-to-5.log
+[2026-12-01 04:54:24] info: 	z2m: Logging to console
+[2026-12-01 04:54:24] info: 	z2m: Starting Zigbee2MQTT version 2.10.1 (commit #94751abaacb66989e688f21d8ac3773cf5d754a9
+)
+[2026-12-01 04:54:24] info: 	z2m: Starting zigbee-herdsman (10.0.7)
+[2026-12-01 04:54:24] error: 	z2m: Error while starting zigbee-herdsman
+[2026-12-01 04:54:24] error: 	z2m: Failed to start zigbee-herdsman
+[2026-12-01 04:54:24] error: 	z2m: Check https://www.zigbee2mqtt.io/guide/installation/20_zigbee2mqtt-fails-to-start_crashes-runtime.html for possible solutions
+[2026-12-01 04:54:24] error: 	z2m: Exiting...
+[2026-12-01 04:54:24] error: 	z2m: Error: Error: No such file or directory, cannot open /dev/ttyNONE
+Onboarding page is available at http://0.0.0.0:8080/
