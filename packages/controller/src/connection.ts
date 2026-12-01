@@ -76,6 +76,7 @@ import { LanTransport } from './transports/lan.ts'
 import { type RelayApi, RelayTransport } from './transports/relay.ts'
 import type {
     ControllerTransport,
+    LanSocket,
     ServiceLogTail,
     ServiceLogTailListener,
 } from './transports/types.ts'
@@ -171,7 +172,12 @@ export type ControllerUnreachable = {
 /** Whether this device is on the Home network, or `unknown` without a signal. */
 export type HomeNetworkReach = 'reached' | 'unreached' | 'unknown'
 
-type StatusListener = (status: ConnectionStatus) => void
+/** On LAN, also whether its WebSocket is open or dropped and reconnecting. */
+export type ControllerConnectionStatus = ConnectionStatus & {
+    lanSocket?: LanSocket
+}
+
+type StatusListener = (status: ControllerConnectionStatus) => void
 type PairingLossListener = (loss: PairingLoss | null) => void
 type UnreachableListener = (unreachable: ControllerUnreachable | null) => void
 
@@ -191,12 +197,13 @@ type RelayAttempt =
  * and upgrade back to LAN when the controller becomes reachable again.
  */
 export class ControllerConnection {
-    private status: ConnectionStatus = statusFromMode('probing')
+    private status: ControllerConnectionStatus = statusFromMode('probing')
     private transport: ControllerTransport | null = null
     private readonly statusListeners = new Set<StatusListener>()
     private readonly eventListeners = new Set<(event: DeviceEvent) => void>()
     private eventUnsub: (() => void) | null = null
-    private reopenUnsub: (() => void) | null = null
+    private socketUnsub: (() => void) | null = null
+    private lanSocket: LanSocket | null = null
     private backgroundErrorUnsub: (() => void) | null = null
     private reprobeTimer: ReturnType<typeof setInterval> | null = null
     private readonly options: ControllerConnectionOptions
@@ -272,7 +279,7 @@ export class ControllerConnection {
         return this.lanAddresses.get(selected) ?? null
     }
 
-    getStatus(): ConnectionStatus {
+    getStatus(): ControllerConnectionStatus {
         return this.status
     }
 
@@ -1016,6 +1023,7 @@ export class ControllerConnection {
                 ...statusFromMode('lan'),
                 baseUrl: probe.baseUrl,
                 controllerId,
+                ...(this.lanSocket && { lanSocket: this.lanSocket }),
             })
             return true
         } catch {
@@ -1160,11 +1168,18 @@ export class ControllerConnection {
             transport.onBackgroundError?.((error) => {
                 if (this.transport === transport) this.noticeAccessError(error)
             }) ?? null
-        this.reopenUnsub =
-            transport.onSocketReopen?.(() => {
-                this.capabilitySession.connect(() =>
-                    this.requestCapabilitySnapshot()
-                )
+        this.socketUnsub =
+            transport.subscribeSocket?.((socket) => {
+                const reopened = this.lanSocket === 'dropped'
+                this.lanSocket = socket
+                if (this.status.mode === 'lan') {
+                    this.setStatus({ ...this.status, lanSocket: socket })
+                }
+                if (reopened && socket === 'open') {
+                    this.capabilitySession.connect(() =>
+                        this.requestCapabilitySnapshot()
+                    )
+                }
             }) ?? null
         this.capabilitySession.connect(() => this.requestCapabilitySnapshot())
     }
@@ -1176,8 +1191,9 @@ export class ControllerConnection {
     private teardownTransport(): void {
         this.eventUnsub?.()
         this.eventUnsub = null
-        this.reopenUnsub?.()
-        this.reopenUnsub = null
+        this.socketUnsub?.()
+        this.socketUnsub = null
+        this.lanSocket = null
         this.backgroundErrorUnsub?.()
         this.backgroundErrorUnsub = null
         this.capabilitySession.disconnect()
@@ -1196,7 +1212,7 @@ export class ControllerConnection {
         for (const listener of this.unreachableListeners) listener(unreachable)
     }
 
-    private setStatus(status: ConnectionStatus): void {
+    private setStatus(status: ControllerConnectionStatus): void {
         this.status = status
         for (const listener of this.statusListeners) {
             listener(status)

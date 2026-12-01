@@ -81,6 +81,7 @@ import { createControllerHttp, type LocalSessionAuth } from '../http.ts'
 import { isLoopbackHostname, isMixedContentUrl } from '../mixedContent.ts'
 import type {
     ControllerTransport,
+    LanSocket,
     ServiceLogTail,
     ServiceLogTailListener,
 } from './types.ts'
@@ -106,6 +107,16 @@ async function setupRequest<T>(request: Promise<T>): Promise<T> {
         }
         throw error
     }
+}
+
+function refusal(
+    error: { code: string; message: string } | undefined,
+    fallback: string
+): ApiError {
+    return new ApiError(
+        error?.code ?? 'unknown_error',
+        error?.message ?? fallback
+    )
 }
 
 function toWsUrl(baseUrl: string): string {
@@ -183,8 +194,8 @@ export class LanTransport implements ControllerTransport {
     private reconnectAttempt = 0
     private reconnectTimer: ReturnType<typeof setTimeout> | null = null
     private readonly listeners = new Set<(event: DeviceEvent) => void>()
-    private readonly reopenListeners = new Set<() => void>()
-    private socketGeneration = 0
+    private readonly socketListeners = new Set<(socket: LanSocket) => void>()
+    private socket: LanSocket | null = null
     private readonly pending = new Map<string, PendingCommand>()
     private readonly historyPending = new Map<string, PendingHistory>()
     private readonly designationPending = new Map<string, PendingDesignation>()
@@ -605,11 +616,18 @@ export class LanTransport implements ControllerTransport {
         }
     }
 
-    onSocketReopen(cb: () => void): () => void {
-        this.reopenListeners.add(cb)
+    subscribeSocket(cb: (socket: LanSocket) => void): () => void {
+        this.socketListeners.add(cb)
+        if (this.socket) cb(this.socket)
         return () => {
-            this.reopenListeners.delete(cb)
+            this.socketListeners.delete(cb)
         }
+    }
+
+    private setSocket(socket: LanSocket): void {
+        if (this.socket === socket) return
+        this.socket = socket
+        for (const listener of this.socketListeners) listener(socket)
     }
 
     requestCapabilitySnapshot(): void {
@@ -738,15 +756,9 @@ export class LanTransport implements ControllerTransport {
             this.ws = ws
 
             const onOpen = () => {
-                const reopened = this.socketGeneration > 0
-                this.socketGeneration += 1
                 this.reconnectAttempt = 0
                 cleanup()
-                if (reopened) {
-                    for (const listener of this.reopenListeners) {
-                        listener()
-                    }
-                }
+                this.setSocket('open')
                 resolve()
             }
             const onError = () => {
@@ -818,11 +830,7 @@ export class LanTransport implements ControllerTransport {
                 clearTimeout(starting.timer)
                 this.tailsStarting.delete(event.requestId)
                 starting.reject(
-                    new ApiError(
-                        event.error?.code ?? 'unknown_error',
-                        event.error?.message ??
-                            'The Service log tail was refused'
-                    )
+                    refusal(event.error, 'The Service log tail was refused')
                 )
                 return
             }
@@ -833,9 +841,7 @@ export class LanTransport implements ControllerTransport {
                 clearTimeout(designationPending.timer)
                 this.designationPending.delete(event.requestId)
                 designationPending.reject(
-                    new Error(
-                        event.error?.message ?? 'Home meter designation failed'
-                    )
+                    refusal(event.error, 'Home meter designation failed')
                 )
                 return
             }
@@ -844,7 +850,7 @@ export class LanTransport implements ControllerTransport {
                 clearTimeout(historyPending.timer)
                 this.historyPending.delete(event.requestId)
                 historyPending.reject(
-                    new Error(event.error?.message ?? 'History query failed')
+                    refusal(event.error, 'History query failed')
                 )
                 return
             }
@@ -870,6 +876,7 @@ export class LanTransport implements ControllerTransport {
         this.ws = null
         this.endTails('lanLost')
         if (this.intentionalClose) return
+        this.setSocket('dropped')
 
         const delay = Math.min(
             this.reconnectBaseMs * 2 ** this.reconnectAttempt,

@@ -8,7 +8,8 @@ import { colors } from '~/constants/colors'
  * Rooms, System, Account and Settings live here once and are pushed onto the
  * active tab's Stack, so the native tab bar stays visible under them.
  *
- * Sheet routes (Device, Room, create Room, add Device, update confirmation)
+ * Sheet routes (Device, Room, create Room, add Device, update confirmation,
+ * Service log)
  * belong in this Stack as `Stack.Screen`s with
  * `presentation: 'formSheet'` and `sheetAllowedDetents`: they open above
  * the tab bar and hand it back when dismissed.
@@ -45,6 +46,7 @@ export default function TabStackLayout() {
             <Stack.Screen name="update" options={sheetOptions} />
             <Stack.Screen name="room/[roomId]" options={sheetOptions} />
             <Stack.Screen name="room/new" options={sheetOptions} />
+            <Stack.Screen name="service-log/[service]" options={sheetOptions} />
         </Stack>
     )
 }
