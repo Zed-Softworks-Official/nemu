@@ -200,16 +200,11 @@ pub(crate) fn abandoned(controller_dir: &Path, reason: RollbackReason) {
     );
 }
 
-/// Ends the rollback the record holds, with the reason it started for.
+/// Ends the rollback with the reason the record holds. A rollback an Updater
+/// that predates Update records began has no record, so no reason.
 pub(crate) fn rolled_back(controller_dir: &Path) {
-    if let Some(update) = current(controller_dir) {
-        finish(
-            controller_dir,
-            &UpdateResult::RolledBack {
-                reason: update.reason,
-            },
-        );
-    }
+    let reason = current(controller_dir).and_then(|update| update.reason);
+    finish(controller_dir, &UpdateResult::RolledBack { reason });
 }
 
 /// The rollback cannot finish. The Update stays, marked stuck, until a retry
