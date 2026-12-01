@@ -513,13 +513,13 @@ export default function SetupPage() {
                         </p>
                     ) : null}
                     {claim.kind === 'checking' ? (
-                        <output className="block rounded-xl border border-border/80 bg-muted/30 p-4 text-sm">
+                        <output className="block break-words rounded-xl border border-border/80 bg-muted/30 p-4 text-sm">
                             Checking the controller at {claim.baseUrl}…
                         </output>
                     ) : null}
                     {claim.kind === 'unreachable' ? (
                         <div className="space-y-2 rounded-xl border border-border/80 bg-muted/30 p-4 text-sm">
-                            <p className="font-medium">
+                            <p className="break-words font-medium">
                                 Can’t reach the controller at {claim.baseUrl}
                             </p>
                             <p className="text-muted-foreground text-xs leading-relaxed">
@@ -577,7 +577,7 @@ export default function SetupPage() {
                                     ? 'This controller has no Owner yet. Claim it to make it your Home and become its Owner.'
                                     : 'This controller already has an Owner. Pair to join it if you are invited or already a Member.'}
                             </p>
-                            <p className="font-mono text-muted-foreground text-xs">
+                            <p className="break-all font-mono text-muted-foreground text-xs">
                                 {claim.baseUrl}
                             </p>
                             <Button
