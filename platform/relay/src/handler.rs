@@ -62,7 +62,33 @@ pub async fn handle_sealed_request(
     path: RequestPath,
     sealed: &SealedRequest,
 ) -> Option<SealedResponse> {
-    match handle(state, path, sealed).await {
+    let link = match path {
+        RequestPath::LocalLink(link) => Some(link),
+        RequestPath::Relay => None,
+    };
+    handle_on(state, path, link, sealed).await
+}
+
+/// Handles one sealed request that arrived on Local link `link`, which
+/// counts as `path`. The first Access Client authenticated on the link
+/// claims it, and a client past its link limit has the link closed and the
+/// request dropped.
+pub(crate) async fn handle_link_request(
+    state: &RelayState,
+    link: LocalLinkId,
+    path: RequestPath,
+    sealed: &SealedRequest,
+) -> Option<SealedResponse> {
+    handle_on(state, path, Some(link), sealed).await
+}
+
+async fn handle_on(
+    state: &RelayState,
+    path: RequestPath,
+    link: Option<LocalLinkId>,
+    sealed: &SealedRequest,
+) -> Option<SealedResponse> {
+    match handle(state, path, link, sealed).await {
         Ok(reply) => reply,
         Err(error) => {
             // The error never carries envelope contents.
@@ -87,6 +113,7 @@ struct Caller {
 async fn handle(
     state: &RelayState,
     path: RequestPath,
+    link: Option<LocalLinkId>,
     sealed: &SealedRequest,
 ) -> Result<Option<SealedResponse>, String> {
     let identity_epoch = current_identity_epoch(&state.home).await?;
@@ -123,6 +150,11 @@ async fn handle(
     let Some(caller) = caller else {
         return Ok(None);
     };
+    if let Some(link) = link
+        && !state.open_links.claim(link, caller.id)
+    {
+        return Ok(None);
+    }
     if !relay_requests::advance_window(&state.home.db, caller.id, window, opened.window).await? {
         // Another delivery of a request moved the window first.
         return Ok(None);

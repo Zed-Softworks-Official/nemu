@@ -125,6 +125,121 @@ async fn a_request_over_the_app_websocket_reaches_the_handler_as_a_local_link() 
     assert_ne!(reply["error"]["message"], RELAY_REFUSAL, "{reply}");
 }
 
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_pairing_handshake_over_the_app_websocket_is_answered_on_it() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let address = serve_core(&home).await;
+    let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{address}/link"))
+        .await
+        .expect("Core upgrades the app's WebSocket");
+
+    let start = json!({ "type": "handshake", "message": { "type": "startPairing" } });
+    socket.send(Message::text(start.to_string())).await.unwrap();
+
+    let reply: Value = serde_json::from_slice(&next_message(&mut socket).await).unwrap();
+    assert_eq!(reply["type"], "handshake", "{reply}");
+    assert_eq!(reply["message"]["type"], "signedPairingStart", "{reply}");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_service_log_tail_pushes_its_lines_down_the_app_websocket() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let logs = FakeLogReader::answering(&["core started"], false);
+    let home = Home::new().await.with_service_log(logs.clone());
+    let client = pair(&home, 42, identity_body("user-1", "owner@example.com")).await;
+    let address = serve_core(&home).await;
+    let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{address}/link"))
+        .await
+        .expect("Core upgrades the app's WebSocket");
+
+    let tail = seal(
+        &client,
+        1,
+        &json!({ "type": "tailServiceLog", "service": "core" }),
+    );
+    socket
+        .send(Message::binary(request_message(&tail)))
+        .await
+        .unwrap();
+    let started = open(&client, &tail, &next_message(&mut socket).await);
+    assert_eq!(started["type"], "serviceLogTailStarted", "{started}");
+
+    logs.append("coordinator ready").await;
+    let message: Value = serde_json::from_slice(&next_message(&mut socket).await).unwrap();
+    assert_eq!(message["type"], "push", "{message}");
+    let push: SealedPush = serde_json::from_value(message["sealed"].clone()).unwrap();
+    let (line, _) = open_push(
+        &push,
+        &tail.sealed.header,
+        &tail.keys,
+        &client.pinned.signing_key,
+        &ReplayWindow::default(),
+    )
+    .expect("the push opens with the tail request's keys");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&line).unwrap(),
+        json!({ "type": "serviceLogLine", "requestId": "link-1", "line": "coordinator ready" })
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_access_client_gets_only_as_many_app_websockets_as_the_limit() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let client = pair(&home, 43, identity_body("user-1", "owner@example.com")).await;
+    let address = serve_core(&home).await;
+    let mut counter = 0;
+    let mut get_rooms = async |socket: &mut tokio_tungstenite::WebSocketStream<_>| {
+        counter += 1;
+        let rooms = seal(&client, counter, &json!({ "type": "getRooms" }));
+        socket
+            .send(Message::binary(request_message(&rooms)))
+            .await
+            .unwrap();
+        tokio::time::timeout(WAIT, socket.next())
+            .await
+            .expect("Core answers or closes")
+            .and_then(Result::ok)
+            .filter(|message| message.is_binary() || message.is_text())
+    };
+    let connect = async || {
+        tokio_tungstenite::connect_async(format!("ws://{address}/link"))
+            .await
+            .expect("Core upgrades the app's WebSocket")
+            .0
+    };
+
+    let mut open_links = Vec::new();
+    for _ in 0..nemu_relay::MAX_LINKS_PER_CLIENT {
+        let mut socket = connect().await;
+        assert!(get_rooms(&mut socket).await.is_some());
+        open_links.push(socket);
+    }
+    let mut extra = connect().await;
+    assert_eq!(
+        get_rooms(&mut extra).await,
+        None,
+        "a link past the limit was answered"
+    );
+
+    open_links.pop().unwrap().close(None).await.unwrap();
+    let mut socket = connect().await;
+    let mut answered = None;
+    for _ in 0..50 {
+        answered = get_rooms(&mut socket).await;
+        if answered.is_some() {
+            break;
+        }
+        socket = connect().await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(answered.is_some(), "a closed link did not free its place");
+}
+
 async fn next_message<S>(socket: &mut tokio_tungstenite::WebSocketStream<S>) -> Vec<u8>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,

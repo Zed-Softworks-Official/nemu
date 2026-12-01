@@ -23,6 +23,7 @@ pub fn endpoint_config() -> EndpointConfig {
             SocketAddr::from(([0, 0, 0, 0], LOCAL_LINK_PORT)),
             SocketAddr::from(([0u16; 8], LOCAL_LINK_PORT)),
         ],
+        max_links_per_client: nemu_relay::MAX_LINKS_PER_CLIENT,
         ..EndpointConfig::default()
     }
 }

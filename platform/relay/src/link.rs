@@ -17,7 +17,7 @@ use std::pin::Pin;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
-use crate::handler::{RequestPath, handle_sealed_request};
+use crate::handler::{LocalLinkId, RequestPath, handle_handshake, handle_link_request};
 use crate::state::RelayState;
 use nemu_home::relay_crypto::envelope::{SealedRequest, SealedResponse};
 
@@ -34,16 +34,23 @@ enum Outbound {
     Response { sealed: SealedResponse },
 }
 
-/// Handles one message that arrived on a Local link over `path`. Returns
-/// the message to send back on the same link, if any.
+/// Handles one message that arrived on Local link `link`. It counts as a
+/// Local link request only `on_home_network`, and as a Relay request
+/// otherwise. Returns the message to send back on the same link, if any.
 pub async fn handle_link_message(
     state: &RelayState,
-    path: RequestPath,
+    link: LocalLinkId,
+    on_home_network: bool,
     message: &[u8],
 ) -> Option<Vec<u8>> {
+    let path = if on_home_network {
+        RequestPath::LocalLink(link)
+    } else {
+        RequestPath::Relay
+    };
     let reply = match serde_json::from_slice::<Inbound>(message).ok()? {
         Inbound::Request { sealed } => Outbound::Response {
-            sealed: handle_sealed_request(state, path, &sealed).await?,
+            sealed: handle_link_request(state, link, path, &sealed).await?,
         },
         Inbound::Handshake(body) => handshake(path, body)?,
     };
