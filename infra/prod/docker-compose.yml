@@ -99,18 +99,18 @@ services:
       # The Health trend journal (NEM-249). Rollback snapshots copy Home data
       # under this directory, so the journal is on a volume outside it.
       NEMU_HEALTH_TREND_JOURNAL_PATH: /var/lib/nemu/health-trend.journal
+      # Disk readings and the History budget measure the filesystem that holds
+      # PostgreSQL's data, which only the postgres container sees otherwise.
+      NEMU_POSTGRES_DATA_DIR: /run/nemu-host/postgres
     ports:
       - "6368:6368"
     volumes:
       - ./run:/run/nemu-updater
       - core-data:/var/lib/nemu
-      # Host readings for the System status. Docker masks /sys/firmware, so
-      # the device-tree model is mounted elsewhere. The thermal zones and hwmon
-      # sensors are already visible through the read-only /sys; the mounts keep
-      # them so.
+      - ./volumes/postgres:/run/nemu-host/postgres:ro
+      # Docker masks /sys/firmware, so the device-tree model is mounted
+      # elsewhere. The thermal zones and hwmon sensors are already visible.
       - /sys/firmware:/run/nemu-host/firmware:ro
-      - /sys/class/thermal:/sys/class/thermal:ro
-      - /sys/class/hwmon:/sys/class/hwmon:ro
     networks:
       - nemu
 
