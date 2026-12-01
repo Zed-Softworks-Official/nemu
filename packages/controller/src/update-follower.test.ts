@@ -1,0 +1,261 @@
+import assert from 'node:assert/strict'
+import { afterEach, beforeEach, describe, it, mock } from 'node:test'
+import type { UpdateStatusResponse } from '@nemu/protocol'
+import { ControllerConnection } from './connection.ts'
+import {
+    FakeController,
+    fakeAccessClientKeyStore,
+    fakeControllerConnectors,
+} from './testing.ts'
+import {
+    createMemoryUpdateMemoryStore,
+    UPDATE_POLL_MS,
+    type UpdateMemoryStore,
+} from './update-follower.ts'
+
+const HOME = `nemu_${'a'.repeat(32)}`
+const MINUTE = 60_000
+
+const connections: ControllerConnection[] = []
+
+beforeEach(() =>
+    mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] })
+)
+afterEach(() => {
+    for (const connection of connections.splice(0)) connection.stop()
+    mock.timers.reset()
+})
+
+function release(
+    overrides: Partial<UpdateStatusResponse> = {}
+): UpdateStatusResponse {
+    return {
+        platformVersion: '0.3.0',
+        channel: 'stable',
+        newerReleaseAvailable: true,
+        availableRelease: { platformVersion: '0.4.0' },
+        maintenanceMode: false,
+        rollbackSnapshotAvailable: false,
+        rollbackStuck: false,
+        ...overrides,
+    }
+}
+
+function home(
+    options: Partial<ConstructorParameters<typeof FakeController>[0]> = {}
+): FakeController {
+    const controller = new FakeController({
+        controllerId: HOME,
+        acceptedAccessClients: ['client-a'],
+        role: 'owner',
+        ...options,
+    })
+    controller.releaseStatus = release()
+    return controller
+}
+
+function connect(
+    controller: FakeController,
+    updateMemoryStore: UpdateMemoryStore = createMemoryUpdateMemoryStore()
+): ControllerConnection {
+    const connection = new ControllerConnection({
+        controllerId: HOME,
+        accessClientKeyStore: fakeAccessClientKeyStore({ [HOME]: 'client-a' }),
+        lanCandidates: [controller.baseUrl],
+        reprobeIntervalMs: 1_000,
+        updateMemoryStore,
+        connectors: fakeControllerConnectors(controller),
+    })
+    connections.push(connection)
+    return connection
+}
+
+async function settle(): Promise<void> {
+    for (let i = 0; i < 20; i++) {
+        await new Promise((resolve) => setImmediate(resolve))
+    }
+}
+
+/** Lets `ms` pass a second at a time, so every timer runs in order. */
+async function pass(ms: number): Promise<void> {
+    for (let left = ms; left > 0; left -= 1_000) {
+        mock.timers.tick(Math.min(1_000, left))
+        await settle()
+    }
+}
+
+describe('Update follower', () => {
+    it('follows an Update from Core, the LAN status endpoint and back to its result', async () => {
+        const controller = home()
+        const connection = connect(controller)
+        await connection.start()
+        assert.deepEqual(connection.getFollowedUpdate(), { phase: 'idle' })
+
+        await connection.installRelease('0.4.0')
+        await settle()
+        assert.deepEqual(connection.getFollowedUpdate(), {
+            phase: 'updating',
+            kind: 'install',
+            steps: ['preparing', 'installing', 'checkingHealth'],
+            step: 'preparing',
+            stepProgress: { done: 0, total: 0 },
+            ownerDetails: {
+                targetPlatformVersion: '0.4.0',
+                previousPlatformVersion: '0.3.0',
+            },
+        })
+
+        controller.restart()
+        controller.updaterServing = false
+        await pass(UPDATE_POLL_MS)
+        assert.deepEqual(connection.getFollowedUpdate(), {
+            phase: 'restarting',
+            kind: 'install',
+        })
+
+        controller.updaterServing = true
+        controller.advanceUpdate('installing', { done: 2, total: 5 })
+        await pass(UPDATE_POLL_MS)
+        assert.deepEqual(connection.getFollowedUpdate(), {
+            phase: 'updating',
+            kind: 'install',
+            steps: ['preparing', 'installing', 'checkingHealth'],
+            step: 'installing',
+            stepProgress: { done: 2, total: 5 },
+            ownerDetails: {
+                targetPlatformVersion: '0.4.0',
+                previousPlatformVersion: '0.3.0',
+            },
+        })
+
+        controller.finishReleaseUpdate('rollbackStuck')
+        await pass(UPDATE_POLL_MS + 10_000)
+        assert.deepEqual(connection.getFollowedUpdate(), {
+            phase: 'rollbackStuck',
+        })
+
+        controller.finishReleaseUpdate('rolledBack')
+        await pass(UPDATE_POLL_MS)
+        assert.deepEqual(connection.getFollowedUpdate(), {
+            phase: 'finished',
+            result: { outcome: 'rolledBack', reason: 'healthCheckFailed' },
+        })
+    })
+
+    it('reports the Controller unreachable after 45 minutes of silence during an Update', async () => {
+        const controller = home()
+        const connection = connect(controller)
+        await connection.start()
+        await connection.installRelease('0.4.0')
+        await settle()
+
+        controller.restart()
+        controller.updaterServing = false
+        await pass(44 * MINUTE)
+        assert.deepEqual(connection.getFollowedUpdate(), {
+            phase: 'restarting',
+            kind: 'install',
+        })
+
+        await pass(MINUTE + UPDATE_POLL_MS)
+        assert.deepEqual(connection.getFollowedUpdate(), {
+            phase: 'unreachable',
+        })
+
+        controller.finishReleaseUpdate('installed')
+        await pass(UPDATE_POLL_MS + 10_000)
+        assert.deepEqual(connection.getFollowedUpdate(), {
+            phase: 'finished',
+            result: { outcome: 'installed', platformVersion: '0.4.0' },
+        })
+    })
+
+    it('starts in restarting over Relay after an app restart during an Update', async () => {
+        const store = createMemoryUpdateMemoryStore()
+        const first = home({ lanReachable: false })
+        const before = connect(first, store)
+        await before.start()
+        await before.installRelease('0.4.0')
+        await settle()
+        before.stop()
+
+        const controller = home({ lanReachable: false })
+        controller.restart()
+        const connection = connect(controller, store)
+        await connection.start()
+
+        assert.deepEqual(connection.getFollowedUpdate(), {
+            phase: 'restarting',
+            kind: 'install',
+        })
+    })
+
+    it('shows the Update on first connect at home while Core does not answer', async () => {
+        const controller = home()
+        controller.startReleaseUpdate('install', 'lan', '0.4.0')
+        controller.restart()
+        const connection = connect(controller)
+
+        await connection.start()
+
+        assert.deepEqual(connection.getFollowedUpdate(), {
+            phase: 'updating',
+            kind: 'install',
+            steps: ['preparing', 'installing', 'checkingHealth'],
+            step: 'preparing',
+            stepProgress: { done: 0, total: 0 },
+        })
+    })
+
+    it('never shows a Member the Owner details, even when a response carries them', async () => {
+        const controller = home({ role: 'member' })
+        controller.releaseStatus = release({
+            maintenanceMode: true,
+            update: {
+                kind: 'install',
+                steps: ['preparing', 'installing', 'checkingHealth'],
+                step: 'checkingHealth',
+                stepProgress: { done: 12, total: 60 },
+                stuck: false,
+                targetPlatformVersion: '0.4.0',
+                previousPlatformVersion: '0.3.0',
+            },
+        })
+        const connection = connect(controller)
+        await connection.start()
+
+        await connection.getReleaseStatus()
+        await settle()
+        assert.deepEqual(connection.getFollowedUpdate(), {
+            phase: 'updating',
+            kind: 'install',
+            steps: ['preparing', 'installing', 'checkingHealth'],
+            step: 'checkingHealth',
+            stepProgress: { done: 12, total: 60 },
+        })
+
+        controller.releaseStatus = release({
+            lastUpdateResult: {
+                outcome: 'rolledBack',
+                reason: 'recreateFailed',
+            },
+        })
+        await pass(UPDATE_POLL_MS)
+        assert.deepEqual(connection.getFollowedUpdate(), {
+            phase: 'finished',
+            result: { outcome: 'rolledBack' },
+        })
+    })
+
+    it('stays idle for a Controller that predates the Update fields', async () => {
+        const controller = home()
+        controller.releaseStatus = release({ maintenanceMode: true })
+        const connection = connect(controller)
+        await connection.start()
+
+        await connection.getReleaseStatus()
+        await pass(UPDATE_POLL_MS)
+
+        assert.deepEqual(connection.getFollowedUpdate(), { phase: 'idle' })
+    })
+})

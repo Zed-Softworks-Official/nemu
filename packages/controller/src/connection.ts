@@ -23,6 +23,7 @@ import {
     type HouseholdMember,
     type IdentifyResponse,
     type LanSocket,
+    type LanUpdateStatus,
     type MatterWifiResponse,
     NOT_CONNECTED_ERROR_CODE,
     type PatchDeviceRequest,
@@ -58,7 +59,10 @@ import {
     identifyController,
     isLocalDevDashboard,
     isLoopbackControllerUrl,
+    lanDiscoveryCandidates,
+    lanUpdateStatusUrl,
     type ProbeResult,
+    probeLanUpdateStatus,
 } from './discovery.ts'
 import type { LocalSessionAuth } from './http.ts'
 import { LocalSession } from './local-session.ts'
@@ -72,6 +76,7 @@ import {
     getRememberedControllerId,
     setRememberedBaseUrl,
     setRememberedControllerId,
+    webUpdateMemoryStore,
 } from './storage.ts'
 import { LanTransport } from './transports/lan.ts'
 import { type RelayApi, RelayTransport } from './transports/relay.ts'
@@ -80,6 +85,11 @@ import type {
     ServiceLogTail,
     ServiceLogTailListener,
 } from './transports/types.ts'
+import {
+    type FollowedUpdate,
+    UpdateFollower,
+    type UpdateMemoryStore,
+} from './update-follower.ts'
 
 /**
  * How the connection reaches Controllers. Defaults use real HTTP,
@@ -121,6 +131,8 @@ export type ControllerConnectors = {
      * `unknown`.
      */
     onHomeNetwork?: () => Promise<HomeNetworkReach>
+    /** The Updater's unauthenticated LAN Update status at `url` (6369). */
+    probeLanUpdateStatus: (url: string) => Promise<LanUpdateStatus>
 }
 
 /**
@@ -157,6 +169,11 @@ export type ControllerConnectionOptions = {
      * still connects. Callers use it so `relay:send` waits for Convex auth.
      */
     relayAllowed?: () => boolean
+    /**
+     * Keeps the last-seen Update across app restarts. Defaults to
+     * `localStorage` where there is one, else memory only.
+     */
+    updateMemoryStore?: UpdateMemoryStore
     connectors?: Partial<ControllerConnectors>
 }
 
@@ -216,6 +233,8 @@ export class ControllerConnection {
     private identifiedControllerId: string | null = null
     /** An update this client started and follows. */
     private readonly releaseUpdates: ReleaseUpdateFollower
+    /** Whatever Update the Controller reports, whoever started it. */
+    private readonly updates: UpdateFollower
     private pairingLoss: PairingLoss | null = null
     private readonly pairingLossListeners = new Set<PairingLossListener>()
     private unreachable: ControllerUnreachable | null = null
@@ -242,6 +261,7 @@ export class ControllerConnection {
                     keyStore: accessClientKeyStore,
                 })
             },
+            probeLanUpdateStatus: (url) => probeLanUpdateStatus(url),
             ...options.connectors,
         }
         this.releaseUpdates = new ReleaseUpdateFollower({
@@ -249,6 +269,15 @@ export class ControllerConnection {
             installRelease: (version) => this.installRelease(version),
             rollbackRelease: () => this.rollbackRelease(),
             reconnect: () => this.runAttempt((signal) => this.connect(signal)),
+        })
+        this.updates = new UpdateFollower({
+            store: options.updateMemoryStore ?? webUpdateMemoryStore(),
+            source: {
+                controllerId: () => this.activeControllerId(),
+                readReleaseStatus: () => this.readReleaseStatus(),
+                probeLan: () => this.probeLanUpdateStatus(),
+                readRole: async () => (await this.getSession()).role,
+            },
         })
     }
 
@@ -346,6 +375,7 @@ export class ControllerConnection {
         if (this.started) return
         this.started = true
         this.startReprobeLoop()
+        await this.updates.resume()
         await this.reprobe()
     }
 
@@ -358,6 +388,7 @@ export class ControllerConnection {
             this.reprobeTimer = null
         }
         this.releaseUpdates.stop()
+        this.updates.stop()
         this.teardownTransport()
         this.setUnreachable(null)
         this.setStatus(statusFromMode('offline'))
@@ -397,6 +428,10 @@ export class ControllerConnection {
         const probe = await this.discover()
         if (probe) {
             if (await this.attachLan(probe, signal)) return
+        }
+        // Core may be down for an Update while the Updater still answers.
+        void this.updates.suspect()
+        if (probe) {
             // A reachable local core beats relay to a paired prod controller.
             if (
                 isLocalDevDashboard() &&
@@ -668,7 +703,39 @@ export class ControllerConnection {
                 'Installed Release is not supported by this controller'
             )
         }
-        return await transport.getReleaseStatus()
+        const status = await transport.getReleaseStatus()
+        void this.updates.observe(status)
+        return status
+    }
+
+    /** The follower's read: a LAN that stops answering falls back. */
+    private async readReleaseStatus(): Promise<UpdateStatusResponse> {
+        try {
+            return await this.getReleaseStatus()
+        } catch (error) {
+            if (this.status.mode === 'lan' && !controllerAnswered(error)) {
+                await this.fallbackToRelayOrOffline()
+            }
+            throw error
+        }
+    }
+
+    /** The first LAN status endpoint that answers, or null. */
+    private async probeLanUpdateStatus(): Promise<LanUpdateStatus | null> {
+        const remembered = this.rememberedBaseUrl()
+        const baseUrls = remembered
+            ? [remembered]
+            : (this.options.lanCandidates ?? lanDiscoveryCandidates())
+        const urls = new Set(baseUrls.map(lanUpdateStatusUrl))
+        for (const url of urls) {
+            if (!url) continue
+            try {
+                return await this.connectors.probeLanUpdateStatus(url)
+            } catch {
+                // try the next host
+            }
+        }
+        return null
     }
 
     /** The Controller's own health, the same for every Membership, over LAN and Relay. */
@@ -760,7 +827,9 @@ export class ControllerConnection {
         if (!transport.installRelease) {
             throw new Error('Install is not supported by this controller')
         }
-        return await transport.installRelease(platformVersion)
+        return this.expectingUpdate(
+            await transport.installRelease(platformVersion)
+        )
     }
 
     async rollbackRelease(): Promise<ApplyUpdateResponse> {
@@ -768,7 +837,23 @@ export class ControllerConnection {
         if (!transport.rollbackRelease) {
             throw new Error('Rollback is not supported by this controller')
         }
-        return await transport.rollbackRelease()
+        return this.expectingUpdate(await transport.rollbackRelease())
+    }
+
+    private expectingUpdate(
+        response: ApplyUpdateResponse
+    ): ApplyUpdateResponse {
+        if (response.started) this.updates.expectUpdate()
+        return response
+    }
+
+    /** The Update the Controller reports; see `UpdateFollower`. */
+    getFollowedUpdate(): FollowedUpdate {
+        return this.updates.current()
+    }
+
+    subscribeFollowedUpdate(cb: (update: FollowedUpdate) => void): () => void {
+        return this.updates.subscribe(cb)
     }
 
     getReleaseUpdate(): ReleaseUpdate | null {
