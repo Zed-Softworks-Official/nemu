@@ -152,7 +152,7 @@ pub async fn leave_home(state: &Home, caller: &AuthenticatedClient) -> Result<()
         .map_err(|e| Error::internal(format!("leave failed: {e}")))?;
     let access_client_ids = outcome.map_err(AccessExitError::into_error)?;
     for id in access_client_ids {
-        state.local_sessions.drop_access_client(id);
+        state.drop_access_client(id);
     }
     Ok(())
 }
@@ -174,9 +174,7 @@ pub async fn revoke_current(state: &Home, caller: &AuthenticatedClient) -> Resul
     let deleted = delete_access_client(&state.db, caller.access_client_id, audit)
         .await
         .map_err(Error::internal)?;
-    state
-        .local_sessions
-        .drop_access_client(caller.access_client_id);
+    state.drop_access_client(caller.access_client_id);
     if deleted {
         Ok(())
     } else {

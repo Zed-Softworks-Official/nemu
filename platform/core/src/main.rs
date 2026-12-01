@@ -196,6 +196,7 @@ async fn main() {
         identity,
         pairing_runs: Arc::default(),
         local_sessions: Arc::default(),
+        revocations: Arc::default(),
         approvals: Arc::default(),
         account_verifier,
         updater: Arc::new(SocketUpdater::new(config.updater_socket.clone())),
