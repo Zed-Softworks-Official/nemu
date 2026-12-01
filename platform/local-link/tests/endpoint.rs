@@ -1,7 +1,11 @@
 mod common;
 
 use common::{Browser, loopback_endpoint};
+use std::net::{IpAddr, Ipv4Addr};
+
 use nemu_local_link::{CandidateKind, ClientKey};
+
+const LOOPBACK: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_browser_and_the_endpoint_exchange_messages_both_ways() {
@@ -59,8 +63,20 @@ async fn the_answer_offers_only_host_candidates() {
         .collect();
     assert!(!candidates.is_empty(), "no candidates in {}", answer.sdp);
     for candidate in candidates {
-        assert!(candidate.contains(" typ host"), "{candidate}");
-        assert!(!candidate.contains(".local "), "{candidate}");
+        let fields: Vec<&str> = candidate.split_whitespace().collect();
+        let [_, _, protocol, _, address, port, "typ", "host"] = fields[..] else {
+            panic!("not a plain host candidate: {candidate}");
+        };
+        assert_eq!(protocol, "udp", "{candidate}");
+        assert_eq!(
+            address.parse::<IpAddr>().ok(),
+            Some(LOOPBACK),
+            "{candidate}"
+        );
+        assert!(
+            port.parse::<u16>().is_ok_and(|port| port != 0),
+            "{candidate}"
+        );
     }
     assert!(
         answer
