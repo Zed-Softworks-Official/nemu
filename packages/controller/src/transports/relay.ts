@@ -186,6 +186,8 @@ export type RelayTransportOptions = {
     membershipRefreshMs?: number
     /** How long `connect()` waits for Convex to be reachable. */
     connectTimeoutMs?: number
+    /** How long `connect()` then waits for the Controller to answer. */
+    controllerProbeTimeoutMs?: number
 }
 
 function relayDisconnected(): ApiError {
@@ -252,6 +254,7 @@ export class RelayTransport implements ControllerTransport {
     private readonly watchRenewalMs: number
     private readonly membershipRefreshMs: number
     private readonly connectTimeoutMs: number
+    private readonly controllerProbeTimeoutMs: number
     /** When the projection was last read, in ms; never at first. */
     private membershipReadAt = Number.NEGATIVE_INFINITY
     private connected = false
@@ -273,6 +276,8 @@ export class RelayTransport implements ControllerTransport {
         this.watchRenewalMs = options.watchRenewalMs ?? 20_000
         this.membershipRefreshMs = options.membershipRefreshMs ?? 30_000
         this.connectTimeoutMs = options.connectTimeoutMs ?? 5_000
+        this.controllerProbeTimeoutMs =
+            options.controllerProbeTimeoutMs ?? 10_000
     }
 
     async connect(): Promise<void> {
@@ -284,14 +289,20 @@ export class RelayTransport implements ControllerTransport {
         await this.syncMembership(record, { force: true }).catch(() => {})
         if (this.closed.signal.aborted) throw relayDisconnected()
         this.connected = true
+        // Reaching Convex says nothing of the Controller. Its answer to the
+        // first watch, signed with its pinned key, proves it is there.
+        try {
+            await this.renewCapabilityWatch(this.controllerProbeTimeoutMs)
+        } catch (error) {
+            this.connected = false
+            throw this.closed.signal.aborted ? relayDisconnected() : error
+        }
+        if (!this.connected) throw relayDisconnected()
         this.watchTimer = setInterval(() => {
             void this.renewCapabilityWatch().catch(() => {
                 // The next renewal retries.
             })
         }, this.watchRenewalMs)
-        void this.renewCapabilityWatch().catch(() => {
-            // The renewal interval retries.
-        })
         this.schedulePushPoll()
     }
 
@@ -839,7 +850,8 @@ export class RelayTransport implements ControllerTransport {
 
     /** Sends one request and returns its final attempt with the reply. */
     private async exchange(
-        message: RelayRequestMessage
+        message: RelayRequestMessage,
+        timeoutMs = this.commandTimeoutMs
     ): Promise<RelayExchange> {
         const action = relayRequestMessageSchema.parse(message)
         let record = await this.syncMembership(await this.record())
@@ -855,7 +867,7 @@ export class RelayTransport implements ControllerTransport {
         const plaintext = utf8Encode(JSON.stringify(action))
         // The socket can still drop before Convex takes the request. The
         // Controller refuses it once we stopped waiting.
-        const deadline = Date.now() + this.commandTimeoutMs
+        const deadline = Date.now() + timeoutMs
         let enrollment = record.enrollment
         this.counter ??= createWebRelayCounter({
             controllerId: this.controllerId,
@@ -966,13 +978,18 @@ export class RelayTransport implements ControllerTransport {
      * it replaces so every tab holds one watch. A Controller that refuses
      * this Access Client (revoked or unknown) ends the watch.
      */
-    private async renewCapabilityWatch(): Promise<void> {
+    private async renewCapabilityWatch(
+        timeoutMs = this.commandTimeoutMs
+    ): Promise<void> {
         if (!this.connected) return
         const current = this.watches.at(-1)
-        const sent = await this.exchange({
-            type: 'watchCapabilityChanges',
-            ...(current ? { renews: current.header.requestId } : {}),
-        })
+        const sent = await this.exchange(
+            {
+                type: 'watchCapabilityChanges',
+                ...(current ? { renews: current.header.requestId } : {}),
+            },
+            timeoutMs
+        )
         if (!this.connected) return
         const { message } = sent.reply
         if (message.type === 'capabilityWatchAck') {
