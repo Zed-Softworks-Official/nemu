@@ -319,3 +319,48 @@ pub async fn set_member_role(pool: &DbPool, user_id: &str, role: &str) {
     })
     .await;
 }
+
+/// Stores a full minute of readings at each of `at`, and a `wifi` status
+/// change at each of `changes`, as the sampler would have.
+pub async fn seed_health_trend(
+    pool: &DbPool,
+    at: Vec<chrono::DateTime<chrono::Utc>>,
+    changes: Vec<chrono::DateTime<chrono::Utc>>,
+) {
+    use crate::db::schema::{health_trend_samples, health_trend_service_events};
+    use crate::health_trend::TrendSample;
+    use diesel::prelude::*;
+
+    on_test_database(pool, move |conn| {
+        let samples: Vec<TrendSample> = at
+            .into_iter()
+            .map(|sampled_at| TrendSample {
+                sampled_at,
+                cpu_percent: Some(12.345_678_901_234_567),
+                cpu_temperature_celsius: Some(54.321_098_765_432_1),
+                memory_used_bytes: Some(3_987_654_321),
+                disk_used_bytes: Some(123_456_789_012),
+            })
+            .collect();
+        for chunk in samples.chunks(1_000) {
+            diesel::insert_into(health_trend_samples::table)
+                .values(chunk)
+                .execute(conn)?;
+        }
+        let events: Vec<_> = changes
+            .into_iter()
+            .map(|at| {
+                (
+                    health_trend_service_events::service.eq("wifi"),
+                    health_trend_service_events::status.eq("degraded"),
+                    health_trend_service_events::changed_at.eq(at),
+                )
+            })
+            .collect();
+        diesel::insert_into(health_trend_service_events::table)
+            .values(&events)
+            .execute(conn)?;
+        Ok(())
+    })
+    .await;
+}

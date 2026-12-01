@@ -16,11 +16,13 @@ import {
     type Device,
     type DeviceCommand,
     type DeviceEvent,
+    type HealthTrendPage,
     type HistoryQuery,
     type HistoryQueryRead,
     type HomeMeterDesignation,
     type HomeMeterDesignationSelection,
     type HouseholdMember,
+    healthTrendPageSchema,
     historyQueryReadSchema,
     homeMeterDesignationResultSchema,
     householdMemberSchema,
@@ -477,7 +479,7 @@ export class RelayTransport implements ControllerTransport {
         throw new Error('Unexpected relay response for getSystemStatus')
     }
 
-    async getHealthTrend(since?: string): Promise<HealthTrend> {
+    async getHealthTrend(since?: string): Promise<HealthTrendPage> {
         const parsed = await this.request(
             since === undefined
                 ? { type: 'getHealthTrend' }
@@ -485,7 +487,7 @@ export class RelayTransport implements ControllerTransport {
         )
         if (parsed.message.type === 'healthTrend') {
             const { type: _, ...trend } = parsed.message
-            return healthTrendSchema.parse(trend)
+            return healthTrendPageSchema.parse(trend)
         }
         this.throwIfCommandError(parsed, 'read the Health trend')
         throw new Error('Unexpected relay response for getHealthTrend')

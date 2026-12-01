@@ -11,6 +11,7 @@ import type {
     Device,
     DeviceCommand,
     DeviceEvent,
+    HealthTrendPage,
     HistoryQuery,
     HistoryQueryRead,
     HomeMeterDesignation,
@@ -112,7 +113,7 @@ export interface ControllerTransport {
     /** The same for every Membership (amended ADR-0006). */
     getSystemStatus?(): Promise<SystemStatus>
     /** The same for every Membership; `since` returns only newer points. */
-    getHealthTrend?(since?: string): Promise<HealthTrend>
+    getHealthTrend?(since?: string): Promise<HealthTrendPage>
 }
 
 export interface ControllerTransport {
