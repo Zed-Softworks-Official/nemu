@@ -8,40 +8,54 @@ import {
 import type { FakeLanController } from '../fake-lan-controller.ts'
 import type { FakeRelayMailbox } from './fake-relay-mailbox.ts'
 import { MAX_FRAME_BYTES } from './link-frames.ts'
-import { dataChannelPipe, type LinkDataChannel } from './link-pipes.ts'
+import { dataChannelPipe } from './link-pipes.ts'
 import type { LinkPipe } from './local-link.ts'
+import type {
+    LinkPeerConnection,
+    OpeningDataChannel,
+} from './local-link-open.ts'
 
 type Listener = (event: { data: unknown }) => void
 
 /**
  * One end of an in-memory data channel. Like a browser's, it refuses any
- * message larger than its maximum and delivers the rest in order.
+ * message larger than its maximum and delivers the rest in order. An end
+ * made alone stays `connecting` until a Controller attaches to it.
  */
-export class FakeDataChannel implements LinkDataChannel {
+export class FakeDataChannel implements OpeningDataChannel {
     peer: FakeDataChannel | null = null
+    binaryType = 'blob'
+    readyState: 'connecting' | 'open' | 'closed' = 'connecting'
     /** The largest message sent from this end, in bytes. */
     largest = 0
     /** Messages refused for their size. */
     refused = 0
-    private open = true
-    private readonly maxMessageBytes: number
-    private readonly messageListeners: Listener[] = []
-    private readonly closeListeners: Array<() => void> = []
+    readonly maxMessageBytes: number
+    private readonly listeners = {
+        message: [] as Listener[],
+        open: [] as Array<() => void>,
+        error: [] as Array<() => void>,
+        close: [] as Array<() => void>,
+    }
 
     constructor(maxMessageBytes: number) {
         this.maxMessageBytes = maxMessageBytes
     }
 
-    static pair(maxMessageBytes: number): [FakeDataChannel, FakeDataChannel] {
-        const a = new FakeDataChannel(maxMessageBytes)
-        const b = new FakeDataChannel(maxMessageBytes)
+    /** Joins two ends into one open channel. */
+    static join(a: FakeDataChannel, b: FakeDataChannel): void {
         a.peer = b
         b.peer = a
-        return [a, b]
+        for (const end of [a, b]) {
+            end.readyState = 'open'
+            queueMicrotask(() => {
+                for (const listener of end.listeners.open) listener()
+            })
+        }
     }
 
     send(data: Uint8Array<ArrayBuffer>): void {
-        if (!this.open) throw new Error('InvalidStateError')
+        if (this.readyState !== 'open') throw new Error('InvalidStateError')
         if (data.byteLength > this.maxMessageBytes) {
             this.refused += 1
             throw new Error('OperationError: message too large')
@@ -50,8 +64,8 @@ export class FakeDataChannel implements LinkDataChannel {
         const copy = data.slice().buffer
         const peer = this.peer
         queueMicrotask(() => {
-            if (!peer?.open) return
-            for (const listener of peer.messageListeners) {
+            if (peer?.readyState !== 'open') return
+            for (const listener of peer.listeners.message) {
                 listener({ data: copy })
             }
         })
@@ -59,19 +73,71 @@ export class FakeDataChannel implements LinkDataChannel {
 
     close(): void {
         for (const end of [this, this.peer]) {
-            if (!end?.open) continue
-            end.open = false
+            if (!end || end.readyState === 'closed') continue
+            end.readyState = 'closed'
             queueMicrotask(() => {
-                for (const listener of end.closeListeners) listener()
+                for (const listener of end.listeners.close) listener()
             })
         }
     }
 
     addEventListener(type: 'message', listener: Listener): void
-    addEventListener(type: 'close', listener: () => void): void
-    addEventListener(type: 'message' | 'close', listener: Listener): void {
-        if (type === 'message') this.messageListeners.push(listener)
-        else this.closeListeners.push(() => listener({ data: undefined }))
+    addEventListener(
+        type: 'open' | 'error' | 'close',
+        listener: () => void
+    ): void
+    addEventListener(
+        type: 'message' | 'open' | 'error' | 'close',
+        listener: Listener
+    ): void {
+        if (type === 'message') this.listeners.message.push(listener)
+        else this.listeners[type].push(() => listener({ data: undefined }))
+    }
+}
+
+/**
+ * A browser's peer connection to a fake Core: its offer is never parsed,
+ * and once it takes an answer its data channel opens to `core`, if Core
+ * can be reached.
+ */
+export class FakePeerConnection implements LinkPeerConnection {
+    localDescription: { sdp: string } | null = null
+    readonly iceGatheringState = 'complete'
+    remoteAnswer: string | null = null
+    closed = false
+    private channel: FakeDataChannel | null = null
+    private readonly core: FakeLinkController
+
+    constructor(core: FakeLinkController) {
+        this.core = core
+    }
+
+    createDataChannel(): FakeDataChannel {
+        this.channel = new FakeDataChannel(this.core.maxMessageBytes)
+        return this.channel
+    }
+
+    async createOffer(): Promise<{ type: RTCSdpType; sdp: string }> {
+        return {
+            type: 'offer',
+            sdp: `v=0\r\no=- ${crypto.randomUUID()} 2 IN IP4 127.0.0.1\r\n`,
+        }
+    }
+
+    async setLocalDescription(description: { sdp?: string }): Promise<void> {
+        this.localDescription = { sdp: description.sdp ?? '' }
+    }
+
+    addEventListener(): void {}
+
+    async setRemoteDescription(description: { sdp: string }): Promise<void> {
+        this.remoteAnswer = description.sdp
+        if (this.channel) this.core.attach(this.channel)
+    }
+
+    close(): void {
+        this.closed = true
+        this.channel?.close()
     }
 }
 
@@ -184,10 +250,21 @@ export class FakeLinkController {
     /** Opens a link and returns the client's end of its data channel. */
     connect(): FakeDataChannel {
         if (!this.reachable) throw new Error('No route to the Controller')
-        const [client, core] = FakeDataChannel.pair(this.maxMessageBytes)
+        const client = new FakeDataChannel(this.maxMessageBytes)
+        this.attach(client)
+        return client
+    }
+
+    /**
+     * Opens `client`'s channel, as Core does once the browser takes its
+     * answer. An unreachable Controller leaves it connecting forever.
+     */
+    attach(client: FakeDataChannel): void {
+        if (!this.reachable) return
+        const core = new FakeDataChannel(this.maxMessageBytes)
+        FakeDataChannel.join(client, core)
         this.channels.push(client)
         this.ends.add(new FakeLinkEnd(this, core))
-        return client
     }
 
     /** Core closes every link, as its idle close or a restart does. */

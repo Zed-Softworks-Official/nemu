@@ -18,6 +18,7 @@ import {
 import {
     LocalPairingError,
     type PairingStart,
+    type SealedPairRequest,
     sealPairRequest,
     verifyPairingStart,
 } from '@nemu/protocol/relay-crypto'
@@ -68,6 +69,37 @@ export type PairLocallyInput = LocalPairingProgress & {
 export type PairLocallyResult = {
     baseUrl: string
     enrollment: AccessClientEnrollment
+}
+
+/**
+ * Where a pairing run's messages go: the LAN HTTP routes, or a Local
+ * link's handshakes. Each returns Core's answer unparsed, or throws its
+ * refusal as an `ApiError` carrying Core's code.
+ */
+export type PairingChannel = {
+    start(): Promise<unknown>
+    pair(request: SealedPairRequest): Promise<unknown>
+    approvalStatus(approvalId: string): Promise<unknown>
+}
+
+function httpPairingChannel(baseUrl: string): PairingChannel {
+    const http = createControllerHttp(baseUrl, { timeoutMs: 8_000 })
+    return {
+        start: async () => (await http.post('/api/pairing/runs')).data,
+        pair: async (request) =>
+            (
+                await http.post(
+                    `/api/pairing/runs/${encodeURIComponent(request.runId)}/pair`,
+                    request
+                )
+            ).data,
+        approvalStatus: async (approvalId) =>
+            (
+                await http.get(
+                    `/api/pairing/approvals/${encodeURIComponent(approvalId)}`
+                )
+            ).data,
+    }
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 2_000
@@ -150,12 +182,20 @@ export async function pairLocally(
     baseUrl: string,
     input: PairLocallyInput
 ): Promise<PairLocallyResult> {
-    const { signal } = input
     const normalized = baseUrl.replace(/\/$/, '')
-    const http = createControllerHttp(normalized, { timeoutMs: 8_000 })
+    const enrollment = await pairOver(httpPairingChannel(normalized), input)
+    return { baseUrl: normalized, enrollment }
+}
+
+/** Runs the steps of `pairLocally` over `channel`. */
+export async function pairOver(
+    channel: PairingChannel,
+    input: PairLocallyInput
+): Promise<AccessClientEnrollment> {
+    const { signal } = input
 
     input.onStep?.({ step: 'verifyingController' })
-    const { data: started } = await http.post('/api/pairing/runs')
+    const started = await channel.start()
     throwIfAborted(signal)
 
     let start: PairingStart
@@ -183,10 +223,7 @@ export async function pairLocally(
         accessClientSigner: keys.signer,
     })
     throwIfAborted(signal)
-    const { data: answered } = await http.post(
-        `/api/pairing/runs/${encodeURIComponent(start.runId)}/pair`,
-        sealed
-    )
+    const answered = await channel.pair(sealed)
     throwIfAborted(signal)
     const reply = pairResponseSchema.parse(answered)
 
@@ -194,16 +231,13 @@ export async function pairLocally(
         reply.outcome === 'paired'
             ? reply
             : await awaitApproval(
-                  http,
+                  channel,
                   reply.approvalId,
                   reply.expiresAt,
                   input
               )
 
-    return {
-        baseUrl: normalized,
-        enrollment: await keep(paired, start, keys, input.keyStore),
-    }
+    return await keep(paired, start, keys, input.keyStore)
 }
 
 async function keep(
@@ -223,14 +257,13 @@ async function keep(
 }
 
 async function awaitApproval(
-    http: ReturnType<typeof createControllerHttp>,
+    channel: PairingChannel,
     approvalId: string,
     expiresAt: string,
     input: PairLocallyInput
 ): Promise<PairingGrant> {
     const { signal } = input
     const interval = input.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS
-    const path = `/api/pairing/approvals/${encodeURIComponent(approvalId)}`
     let deadline = Date.parse(expiresAt) + APPROVAL_EXPIRY_GRACE_MS
     input.onStep?.({ step: 'awaitingApproval', approvalId, expiresAt })
 
@@ -238,8 +271,9 @@ async function awaitApproval(
         await sleep(interval, signal)
         let status: AccessClientApprovalStatus
         try {
-            const { data } = await http.get(path)
-            status = accessClientApprovalStatusSchema.parse(data)
+            status = accessClientApprovalStatusSchema.parse(
+                await channel.approvalStatus(approvalId)
+            )
         } catch (error) {
             throwIfAborted(signal)
             // A phone that drops off Wi-Fi for a moment keeps waiting.
