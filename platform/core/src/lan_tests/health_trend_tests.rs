@@ -81,7 +81,8 @@ const FIRST_SEEN: &[(&str, &str)] = &[
     ("mqttBroker", "down"),
     ("zigbee", "down"),
     ("matter", "down"),
-    ("relayLink", "down"),
+    ("updater", "down"),
+    ("convexLink", "down"),
 ];
 
 /// The tick reads the clock a moment after the test does.
