@@ -102,6 +102,18 @@ describe('System status while unreachable', () => {
         )
     })
 
+    it('reports the Controller unreachable when a read over the Relay finds it silent', async () => {
+        const controller = home()
+        const connection = await connected('relay', controller)
+        controller.goOffline()
+        await assert.rejects(connection.getSystemStatus())
+        assert.equal(connection.getStatus().mode, 'offline')
+        assert.deepEqual(connection.getUnreachable(), {
+            homeNetwork: true,
+            relay: true,
+        })
+    })
+
     it('reports the Controller unreachable when a read over LAN fails and the Relay finds nothing', async () => {
         const controller = home()
         const connection = await connected('lan', controller)
