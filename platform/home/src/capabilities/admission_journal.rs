@@ -819,7 +819,7 @@ fn parse_time(value: &str) -> Option<DateTime<Utc>> {
         .map(|time| time.with_timezone(&Utc))
 }
 
-fn write_fsynced(path: &Path, contents: &str) -> std::io::Result<()> {
+pub(crate) fn write_fsynced(path: &Path, contents: &str) -> std::io::Result<()> {
     let parent = match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
