@@ -467,7 +467,7 @@ async fn a_home_restored_from_a_backup_starts_with_an_empty_health_trend() {
 
     let session = open_session(&restored_on, &household.owner).await.unwrap();
     let body = trend(&restored_on, &session, None).await;
-    assert_eq!(body, json!({ "samples": [], "events": [] }));
+    assert_eq!(body, json!({ "samples": [], "events": [], "more": false }));
 
     restored_on.state.system.advance(Duration::minutes(1));
     let first_tick = restored_on.state.system.now();

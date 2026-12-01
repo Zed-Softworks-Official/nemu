@@ -25,6 +25,7 @@ import {
     type DeviceCommand,
     type DeviceEvent,
     type HealthTrend,
+    type HealthTrendPage,
     type HistoryQuery,
     type HistoryQueryRead,
     type HomeMeterDesignation,
@@ -191,6 +192,8 @@ export class FakeController {
     readonly systemStatusRequests: TransportMode[] = []
     /** The stored Health trend Core returns, the same for every Membership. */
     healthTrend: HealthTrend = { samples: [], events: [] }
+    /** The most samples one Health trend reply carries, as Core caps it. */
+    healthTrendPageSize = 500
     /** Health trend reads, with the transport and `since` each carried. */
     readonly healthTrendRequests: {
         via: TransportMode
@@ -571,7 +574,7 @@ export class FakeController {
      * The Health trend Core would return: only points newer than `since`.
      * @internal
      */
-    readHealthTrend(via: TransportMode, since?: string): HealthTrend {
+    readHealthTrend(via: TransportMode, since?: string): HealthTrendPage {
         if (!this.membershipActive) {
             throw new ApiError(
                 'inactive_membership',
@@ -582,9 +585,16 @@ export class FakeController {
         this.healthTrendRequests.push({ via, since })
         const newer = ({ at }: { at: string }) =>
             since === undefined || Date.parse(at) > Date.parse(since)
+        const samples = this.healthTrend.samples.filter(newer)
+        const more = samples.length > this.healthTrendPageSize
+        const page = samples.slice(0, this.healthTrendPageSize)
+        const last = page.at(-1)?.at
+        const upToLast = ({ at }: { at: string }) =>
+            !more || last === undefined || Date.parse(at) <= Date.parse(last)
         return structuredClone({
-            samples: this.healthTrend.samples.filter(newer),
-            events: this.healthTrend.events.filter(newer),
+            samples: page,
+            events: this.healthTrend.events.filter(newer).filter(upToLast),
+            more,
         })
     }
 
@@ -1000,7 +1010,7 @@ export class FakeTransport implements ControllerTransport {
         return this.controller.readSystemStatus(this.mode)
     }
 
-    async getHealthTrend(since?: string): Promise<HealthTrend> {
+    async getHealthTrend(since?: string): Promise<HealthTrendPage> {
         this.authorize()
         return this.controller.readHealthTrend(this.mode, since)
     }

@@ -96,6 +96,20 @@ for (const via of ['lan', 'relay'] as const) {
             ])
         })
 
+        it('reads every page of a trend longer than one reply', async () => {
+            const controller = home()
+            controller.healthTrendPageSize = 2
+            const connection = await connected(via, controller)
+
+            const trend = await connection.getHealthTrend()
+
+            assert.deepEqual(trend, recorded)
+            assert.deepEqual(controller.healthTrendRequests, [
+                { via, since: undefined },
+                { via, since: recorded.samples[1]?.at },
+            ])
+        })
+
         it('refuses an inactive Membership', async () => {
             const controller = home()
             const connection = await connected(via, controller)

@@ -70,7 +70,7 @@ describe('Health trend', () => {
         )
         const since = { type: 'getHealthTrend', since: '2026-11-30T12:00:00Z' }
         assert.deepEqual(relayRequestMessageSchema.parse(since), since)
-        const reply = { type: 'healthTrend', ...trend }
+        const reply = { type: 'healthTrend', ...trend, more: true }
         assert.deepEqual(relayReplyMessageSchema.parse(reply), reply)
     })
 })

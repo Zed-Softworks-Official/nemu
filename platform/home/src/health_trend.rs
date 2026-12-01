@@ -28,6 +28,9 @@ const SAMPLE_INTERVAL: Duration = Duration::minutes(1);
 /// tick still takes the sample, so samples don't slip to 75 s apart.
 const SAMPLE_EARLY_BY: Duration = Duration::seconds(5);
 const KEPT_FOR: Duration = Duration::hours(24);
+/// About 80 KB of samples, so a reply sealed for the Relay stays well
+/// under the size Convex accepts.
+const SAMPLES_PER_REPLY: usize = 500;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Queryable, Insertable)]
 #[diesel(table_name = samples)]
@@ -56,6 +59,8 @@ pub struct ServiceEvent {
 pub struct HealthTrend {
     pub samples: Vec<TrendSample>,
     pub events: Vec<ServiceEvent>,
+    /// More is newer than the last sample: read again with it as `since`.
+    pub more: bool,
 }
 
 /// Each service's last recorded status and when it changed.
@@ -291,7 +296,16 @@ pub async fn read_health_trend(
             sample_query = sample_query.filter(samples::sampled_at.gt(since));
             event_query = event_query.filter(events::changed_at.gt(since));
         }
-        let samples = sample_query.load::<TrendSample>(conn)?;
+        let mut samples = sample_query
+            .limit(i64::try_from(SAMPLES_PER_REPLY + 1).unwrap_or(i64::MAX))
+            .load::<TrendSample>(conn)?;
+        let more = samples.len() > SAMPLES_PER_REPLY;
+        if more {
+            samples.truncate(SAMPLES_PER_REPLY);
+            if let Some(last) = samples.last() {
+                event_query = event_query.filter(events::changed_at.le(last.sampled_at));
+            }
+        }
         let events = event_query
             .load::<(String, String, DateTime<Utc>)>(conn)?
             .into_iter()
@@ -304,7 +318,11 @@ pub async fn read_health_trend(
                 })
             })
             .collect();
-        Ok(HealthTrend { samples, events })
+        Ok(HealthTrend {
+            samples,
+            events,
+            more,
+        })
     })
     .await
 }

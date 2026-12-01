@@ -667,14 +667,26 @@ export class ControllerConnection {
         return await this.readingHealth(read)
     }
 
-    /** The stored 24-hour Health trend, or only what is newer than `since`. */
+    /**
+     * The stored 24-hour Health trend, or only what is newer than `since`,
+     * read a page at a time.
+     */
     async getHealthTrend(since?: string): Promise<HealthTrend> {
         const transport = this.requireConnectedTransport('Health trend')
         const read = transport.getHealthTrend?.bind(transport)
         if (!read) {
             throw new Error('Health trend is not supported by this controller')
         }
-        return await this.readingHealth(() => read(since))
+        const trend: HealthTrend = { samples: [], events: [] }
+        let cursor = since
+        for (;;) {
+            const page = await this.readingHealth(() => read(cursor))
+            trend.samples.push(...page.samples)
+            trend.events.push(...page.events)
+            const last = page.samples.at(-1)
+            if (!page.more || !last) return trend
+            cursor = last.at
+        }
     }
 
     /**
