@@ -10,7 +10,6 @@ mod ws;
 
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::time::Duration;
 
 use tokio::sync::{Semaphore, mpsc};
 
@@ -21,11 +20,9 @@ use nemu_relay::link::handle_link_message;
 pub use webrtc::{LocalLinks, endpoint_config};
 pub use ws::routes;
 
-/// A link that receives nothing for this long is closed. Matches the WebRTC
-/// endpoint's default.
-const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 /// Requests one link may have in flight. Past this the link is read no
-/// further until one finishes.
+/// further until one finishes. Replies queue unbounded, so a finished
+/// request never waits on the link it is answering.
 const IN_FLIGHT_PER_LINK: usize = 8;
 
 /// One Local link, whatever carries it.
@@ -37,22 +34,22 @@ trait Carrier: Send {
     fn path(&self) -> impl Future<Output = RequestPath> + Send;
 }
 
-/// Serves one link until it closes or goes idle. Requests run concurrently,
-/// and each reply goes back on the link it came from.
-async fn serve(relay: RelayState, mut carrier: impl Carrier, idle_timeout: Duration) {
+/// Serves one link until it closes. Requests run concurrently, and each
+/// reply goes back on the link it came from.
+async fn serve(relay: RelayState, mut carrier: impl Carrier) {
     let in_flight = Arc::new(Semaphore::new(IN_FLIGHT_PER_LINK));
-    let (replies_tx, mut replies) = mpsc::channel::<Vec<u8>>(IN_FLIGHT_PER_LINK);
+    let (replies_tx, mut replies) = mpsc::unbounded_channel::<Vec<u8>>();
     loop {
         tokio::select! {
-            message = tokio::time::timeout(idle_timeout, carrier.recv()) => {
-                let Ok(Some(message)) = message else { return };
+            message = carrier.recv() => {
+                let Some(message) = message else { return };
                 let Ok(permit) = in_flight.clone().acquire_owned().await else { return };
                 let path = carrier.path().await;
                 let relay = relay.clone();
                 let replies_tx = replies_tx.clone();
                 tokio::spawn(async move {
                     if let Some(reply) = handle_link_message(&relay, path, &message).await {
-                        let _ = replies_tx.send(reply).await;
+                        let _ = replies_tx.send(reply);
                     }
                     drop(permit);
                 });
