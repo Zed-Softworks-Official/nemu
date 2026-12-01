@@ -188,6 +188,7 @@ export class ControllerConnection {
     private readonly eventListeners = new Set<(event: DeviceEvent) => void>()
     private eventUnsub: (() => void) | null = null
     private reopenUnsub: (() => void) | null = null
+    private backgroundErrorUnsub: (() => void) | null = null
     private reprobeTimer: ReturnType<typeof setInterval> | null = null
     private readonly options: ControllerConnectionOptions
     private started = false
@@ -1085,6 +1086,10 @@ export class ControllerConnection {
                 listener(event)
             }
         })
+        this.backgroundErrorUnsub =
+            transport.onBackgroundError?.((error) => {
+                if (this.transport === transport) this.noticeAccessError(error)
+            }) ?? null
         this.reopenUnsub =
             transport.onSocketReopen?.(() => {
                 this.capabilitySession.connect(() =>
@@ -1103,6 +1108,8 @@ export class ControllerConnection {
         this.eventUnsub = null
         this.reopenUnsub?.()
         this.reopenUnsub = null
+        this.backgroundErrorUnsub?.()
+        this.backgroundErrorUnsub = null
         this.capabilitySession.disconnect()
         this.transport?.disconnect()
         this.transport = null
