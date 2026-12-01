@@ -863,6 +863,25 @@ mod tests {
         }
 
         #[test]
+        fn a_finished_rollback_an_older_updater_left_in_maintenance_reports_its_result() {
+            let driven = Driven::new();
+            let daemon = driven.daemon(every_service_changes());
+            handle_line(r#"{"op":"install"}"#, &daemon);
+            handle_line(r#"{"op":"rollback"}"#, &daemon);
+            // An Updater that predates Update records restored the snapshot
+            // and stopped before it left Maintenance mode.
+            std::fs::remove_file(driven.home.path().join("updater/update-result.json")).unwrap();
+            std::fs::write(driven.home.path().join("updater/maintenance"), b"1\n").unwrap();
+
+            daemon.hourly();
+
+            let after = local_status(&daemon);
+            assert_eq!(after["update"], Value::Null);
+            assert_eq!(after["maintenanceMode"], false);
+            assert_eq!(after["lastUpdateResult"], json!({"outcome": "rolledBack"}));
+        }
+
+        #[test]
         fn the_update_result_outlives_a_restart_until_the_next_update_starts() {
             let driven = Driven::new();
             let daemon = driven.daemon(every_service_changes());
