@@ -30,7 +30,10 @@ import {
 import { PairHomeScreen } from '~/components/pair-home-screen'
 import { SelectHomeScreen } from '~/components/select-home-screen'
 import { Button } from '~/components/ui/button'
-import { pairedServices } from '~/test/home-session-services'
+import {
+    createMemoryHomeSubnetStore,
+    pairedServices,
+} from '~/test/home-session-services'
 
 const LAKE: MobileHome = {
     controllerId: 'lake',
@@ -80,6 +83,7 @@ function setup(options?: {
                 selected = null
             },
         },
+        homeSubnetStore: createMemoryHomeSubnetStore(),
         connectors: {
             ...fakeControllerConnectors(controller),
             discover: async () =>
@@ -349,30 +353,31 @@ describe('pairAgainNotice', () => {
 describe('Home-network reach while the Controller is unreachable', () => {
     function Reach() {
         const { status, unreachable, reprobe } = useController()
+        const { route, clearPairing } = useHomeSession()
         return (
             <>
-                <Text>via {status.mode}</Text>
+                <Text>via {route === 'app' ? status.mode : route}</Text>
                 <Text>
                     Home network:{' '}
                     {unreachable ? String(unreachable.homeNetwork) : 'n/a'}
                 </Text>
                 <Button onPress={() => void reprobe()} title="Reconnect" />
+                <Button
+                    onPress={() => clearPairing()}
+                    title="Remove this phone"
+                />
             </>
         )
     }
 
-    async function phoneAt(network: {
+    type PhoneNetwork = {
         type: NetworkStateType
         ip: string
         lanReachable?: boolean
-    }) {
-        const controller = new FakeController({
-            controllerId: 'lake',
-            baseUrl: 'https://lake.lan.nemu.sh:6368',
-        })
-        controller.lanReachable = network.lanReachable ?? true
-        const { services } = await pairedServices(controller)
-        await render(
+    }
+
+    function openApp(services: HomeSessionServices, network: PhoneNetwork) {
+        return render(
             <HomeSessionProvider
                 homes={[LAKE]}
                 services={{
@@ -389,7 +394,17 @@ describe('Home-network reach while the Controller is unreachable', () => {
                 <Reach />
             </HomeSessionProvider>
         )
-        return controller
+    }
+
+    async function phoneAt(network: PhoneNetwork) {
+        const controller = new FakeController({
+            controllerId: 'lake',
+            baseUrl: 'https://lake.lan.nemu.sh:6368',
+        })
+        controller.lanReachable = network.lanReachable ?? true
+        const { services, keyStore } = await pairedServices(controller)
+        await openApp(services, network)
+        return { controller, services, keyStore }
     }
 
     async function loseController(controller: FakeController) {
@@ -400,7 +415,7 @@ describe('Home-network reach while the Controller is unreachable', () => {
 
     it('is true on the Wi-Fi subnet this phone reached the Controller from', async () => {
         const network = { type: NetworkStateType.WIFI, ip: '192.168.1.23' }
-        const controller = await phoneAt(network)
+        const { controller } = await phoneAt(network)
         await screen.findByText('via lan')
         network.ip = '192.168.1.40'
         await loseController(controller)
@@ -409,7 +424,7 @@ describe('Home-network reach while the Controller is unreachable', () => {
 
     it('is false on another Wi-Fi subnet', async () => {
         const network = { type: NetworkStateType.WIFI, ip: '192.168.1.23' }
-        const controller = await phoneAt(network)
+        const { controller } = await phoneAt(network)
         await screen.findByText('via lan')
         network.ip = '10.0.0.5'
         await loseController(controller)
@@ -418,15 +433,47 @@ describe('Home-network reach while the Controller is unreachable', () => {
 
     it('is false on cellular', async () => {
         const network = { type: NetworkStateType.WIFI, ip: '192.168.1.23' }
-        const controller = await phoneAt(network)
+        const { controller } = await phoneAt(network)
         await screen.findByText('via lan')
         network.type = NetworkStateType.CELLULAR
         await loseController(controller)
         expect(await screen.findByText('Home network: false')).toBeTruthy()
     })
 
+    it('is true on the remembered subnet after an app restart with the Controller silent', async () => {
+        const network = { type: NetworkStateType.WIFI, ip: '192.168.1.23' }
+        const { controller, services } = await phoneAt(network)
+        await screen.findByText('via lan')
+        await waitFor(() =>
+            expect(services.homeSubnetStore.get('lake')).toBe('192.168.1')
+        )
+        await screen.unmount()
+        controller.goOffline()
+        network.ip = '192.168.1.40'
+        await openApp(services, network)
+        expect(await screen.findByText('Home network: true')).toBeTruthy()
+    })
+
+    it('forgets the subnet with the Home', async () => {
+        const network = { type: NetworkStateType.WIFI, ip: '192.168.1.23' }
+        const { controller, services, keyStore } = await phoneAt(network)
+        await screen.findByText('via lan')
+        await waitFor(() =>
+            expect(services.homeSubnetStore.get('lake')).toBe('192.168.1')
+        )
+        fireEvent.press(screen.getByText('Remove this phone'))
+        await screen.findByText('via pair')
+        await screen.unmount()
+        await pairFakeAccessClient(controller, keyStore, {
+            accessClientId: 'phone-again',
+        })
+        controller.goOffline()
+        await openApp(services, network)
+        expect(await screen.findByText('Home network: unknown')).toBeTruthy()
+    })
+
     it('is unknown on Wi-Fi before this phone has reached the Controller over LAN', async () => {
-        const controller = await phoneAt({
+        const { controller } = await phoneAt({
             type: NetworkStateType.WIFI,
             ip: '192.168.1.23',
             lanReachable: false,

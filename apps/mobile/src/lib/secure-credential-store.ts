@@ -6,6 +6,7 @@ import { isControllerId } from '@nemu/protocol/relay-crypto'
 import * as SecureStore from 'expo-secure-store'
 
 import type { MobileHome } from '~/components/home-session'
+import type { HomeSubnetStore } from '~/lib/home-network'
 
 /** SecureStore keys allow only alphanumerics, `.`, `-`, and `_`. */
 function secureSegment(value: string): string {
@@ -94,6 +95,23 @@ export function createSecureActiveHomeStore(
         clear() {
             cached = null
             void SecureStore.deleteItemAsync(key)
+        },
+    }
+}
+
+/** Each Home's remembered subnet: a network hint that stays on this phone. */
+export function createSecureHomeSubnetStore(
+    accountId: string
+): HomeSubnetStore {
+    const key = (controllerId: string) =>
+        accountKey(accountId, `home-subnet.${secureSegment(controllerId)}`)
+    return {
+        get: (controllerId) => SecureStore.getItem(key(controllerId)),
+        set(controllerId, subnet) {
+            SecureStore.setItem(key(controllerId), subnet)
+        },
+        clear(controllerId) {
+            void SecureStore.deleteItemAsync(key(controllerId))
         },
     }
 }

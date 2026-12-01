@@ -21,6 +21,7 @@ import {
     createSecureAccessClientKeyStore,
     createSecureActiveHomeStore,
     createSecureHomeListStore,
+    createSecureHomeSubnetStore,
     forgetOldControllerIds,
 } from '~/lib/secure-credential-store'
 
@@ -93,6 +94,7 @@ function AccountHomes(props: { accountId: string; children: React.ReactNode }) {
         () => ({
             accessClientKeyStore: createSecureAccessClientKeyStore(accountId),
             activeHomeStore: createSecureActiveHomeStore(accountId),
+            homeSubnetStore: createSecureHomeSubnetStore(accountId),
             browseLan: browseMdns,
             // Local pairing (ADR-0039): the Controller proves itself with the
             // key its Controller ID derives from, this phone proves its
