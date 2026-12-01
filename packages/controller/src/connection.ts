@@ -41,11 +41,13 @@ import {
     type UpdateStatusResponse,
 } from '@nemu/protocol'
 import type { ConvexReactClient } from 'convex/react'
+import { ZodError } from 'zod'
 import {
     type AccessClientKeyStore,
     keysRefused,
     type PairAgainReason,
     pairAgainReason,
+    SignedRefusal,
 } from './access-client-keys.ts'
 import {
     discoverController,
@@ -417,7 +419,10 @@ export class ControllerConnection {
         seen: { lanAnswered: boolean; relay: RelayAttempt }
     ): Promise<void> {
         if (seen.relay === 'attached') return
-        if (seen.relay === 'unpaired') return this.goOffline(signal)
+        if (seen.relay === 'unpaired') {
+            if (!signal.aborted) this.setUnreachable(null)
+            return this.goOffline(signal)
+        }
         const homeNetwork = seen.lanAnswered
             ? 'reached'
             : await this.homeNetworkReach()
@@ -667,26 +672,39 @@ export class ControllerConnection {
         return await this.readingHealth(read)
     }
 
-    /** The stored 24-hour Health trend, or only what is newer than `since`. */
+    /**
+     * The stored 24-hour Health trend, or only what is newer than `since`,
+     * read a page at a time.
+     */
     async getHealthTrend(since?: string): Promise<HealthTrend> {
         const transport = this.requireConnectedTransport('Health trend')
         const read = transport.getHealthTrend?.bind(transport)
         if (!read) {
             throw new Error('Health trend is not supported by this controller')
         }
-        return await this.readingHealth(() => read(since))
+        const trend: HealthTrend = { samples: [], events: [] }
+        let cursor = since
+        for (;;) {
+            const page = await this.readingHealth(() => read(cursor))
+            trend.samples.push(...page.samples)
+            trend.events.push(...page.events)
+            const last = page.samples.at(-1)
+            if (!page.more || !last) return trend
+            cursor = last.at
+        }
     }
 
     /**
      * A health read the Controller did not answer leaves the path it took:
      * LAN falls back to Relay, and either ends unreachable when the
-     * Controller answers on neither.
+     * Controller answers on neither. A refusal, or a reply this client
+     * cannot read, came from a Controller on a working path.
      */
     private async readingHealth<T>(read: () => Promise<T>): Promise<T> {
         try {
             return await read()
         } catch (err) {
-            if (err instanceof ApiError && err.status !== undefined) throw err
+            if (controllerAnswered(err)) throw err
             if (this.status.mode === 'lan' || this.status.mode === 'relay') {
                 await this.fallbackToRelayOrOffline()
             }
@@ -1217,4 +1235,9 @@ class LanBackoff {
         this.refusals = 0
         this.skip = 0
     }
+}
+
+function controllerAnswered(err: unknown): boolean {
+    if (err instanceof SignedRefusal || err instanceof ZodError) return true
+    return err instanceof ApiError && err.status !== undefined
 }

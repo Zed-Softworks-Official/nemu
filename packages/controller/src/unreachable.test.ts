@@ -25,14 +25,15 @@ function home() {
 
 async function connected(
     controller: FakeController,
-    connectors: Partial<ControllerConnectors> = {}
+    connectors: Partial<ControllerConnectors> = {},
+    keyStore = fakeAccessClientKeyStore({
+        [controller.controllerId]: 'client-a',
+    })
 ) {
     const connection = new ControllerConnection({
         controllerId: controller.controllerId,
         reprobeIntervalMs: 60_000,
-        accessClientKeyStore: fakeAccessClientKeyStore({
-            [controller.controllerId]: 'client-a',
-        }),
+        accessClientKeyStore: keyStore,
         lanCandidates: [controller.baseUrl],
         connectors: { ...fakeControllerConnectors(controller), ...connectors },
     })
@@ -162,6 +163,23 @@ describe('An unreachable Controller', () => {
         controller.revokeAccessClient('client-a')
         await connection.reprobe()
         assert.notEqual(connection.getPairingLoss(), null)
+        assert.equal(connection.getUnreachable(), null)
+    })
+
+    it('clears once this client holds no keys for the Home', async () => {
+        const controller = home()
+        controller.lanReachable = false
+        controller.relayReachable = false
+        const keyStore = fakeAccessClientKeyStore({
+            [controller.controllerId]: 'client-a',
+        })
+        const connection = await connected(controller, {}, keyStore)
+        assert.notEqual(connection.getUnreachable(), null)
+
+        await keyStore.clear(controller.controllerId)
+        await connection.reprobe()
+
+        assert.equal(connection.getStatus().mode, 'offline')
         assert.equal(connection.getUnreachable(), null)
     })
 })

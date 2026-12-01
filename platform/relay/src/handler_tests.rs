@@ -269,6 +269,70 @@ async fn a_member_reads_the_health_trend_over_the_relay() {
     assert_eq!(newer["events"], json!([]), "{newer}");
 }
 
+/// Convex refuses a Relay reply whose ciphertext is longer than this.
+const MAX_OPAQUE_CHARS: usize = 256 * 1024;
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_full_day_of_health_trend_arrives_in_replies_convex_accepts() {
+    use chrono::{Duration, DurationRound, Utc};
+
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut member = home.client("user_member", "member", 2).await;
+    let start = (Utc::now() - Duration::hours(24))
+        .duration_trunc(Duration::minutes(1))
+        .unwrap();
+    let day: Vec<_> = (0..24 * 60)
+        .map(|minute| start + Duration::minutes(minute))
+        .collect();
+    // A change at every sample's instant puts one on each page's edge.
+    test_support::seed_health_trend(&home.state().home.db, day.clone(), day.clone()).await;
+
+    let (mut samples, mut events) = (Vec::new(), Vec::new());
+    let mut since = Value::Null;
+    for page in 0.. {
+        assert!(page < 10, "the trend never finished paging");
+        let sent = member.seal(
+            &format!("r{page}"),
+            json!({ "type": "getHealthTrend", "since": since }),
+        );
+        let sealed = home.mailbox.deliver(&sent.sealed).await;
+        let ciphertext = serde_json::to_value(&sealed).unwrap()["ciphertext"]
+            .as_str()
+            .unwrap()
+            .len();
+        assert!(
+            ciphertext <= MAX_OPAQUE_CHARS,
+            "page {page}: {ciphertext} chars"
+        );
+        let reply = member.open(&sent, sealed);
+        assert_eq!(reply["type"], "healthTrend", "{reply}");
+        samples.extend(
+            reply["samples"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s["at"].clone()),
+        );
+        events.extend(
+            reply["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e["at"].clone()),
+        );
+        if reply["more"] != json!(true) {
+            break;
+        }
+        since = samples.last().unwrap().clone();
+    }
+
+    let expected: Vec<Value> = day.iter().map(|at| json!(at)).collect();
+    assert_eq!(samples, expected);
+    assert_eq!(events, expected);
+}
+
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn the_role_is_read_on_every_request() {

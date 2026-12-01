@@ -96,6 +96,36 @@ for (const via of ['lan', 'relay'] as const) {
             ])
         })
 
+        it('reads every page of a trend longer than one reply', async () => {
+            const controller = home()
+            controller.healthTrendPageSize = 2
+            const connection = await connected(via, controller)
+
+            const trend = await connection.getHealthTrend()
+
+            assert.deepEqual(trend, recorded)
+            assert.deepEqual(controller.healthTrendRequests, [
+                { via, since: undefined },
+                { via, since: recorded.samples[1]?.at },
+            ])
+        })
+
+        it('keeps the connection when the Controller answers with a refusal', async () => {
+            const controller = home()
+            const connection = await connected(via, controller)
+            const modes: string[] = []
+            connection.subscribeStatus((status) => modes.push(status.mode))
+            controller.healthTrendUnreadable = true
+
+            await assert.rejects(
+                connection.getHealthTrend(),
+                (error: unknown) =>
+                    error instanceof ApiError && error.code === 'internal'
+            )
+
+            assert.deepEqual(modes, [via])
+        })
+
         it('refuses an inactive Membership', async () => {
             const controller = home()
             const connection = await connected(via, controller)
