@@ -201,7 +201,7 @@ describe('RelayTransport checks every reply against the pinned key', () => {
             async ({ mailbox, relay }) => {
                 mailbox.tamper = (sealed) => ({
                     ...sealed,
-                    ciphertext: `A${sealed.ciphertext.slice(1)}`,
+                    ciphertext: `${sealed.ciphertext.startsWith('A') ? 'B' : 'A'}${sealed.ciphertext.slice(1)}`,
                 })
                 await assert.rejects(relay.getRooms(), /timed out/)
             }
