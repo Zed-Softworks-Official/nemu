@@ -736,6 +736,71 @@ describe('ControllerConnection over Relay', () => {
         }
     })
 
+    function relayConnection(mailbox: FakeRelayMailbox) {
+        return new ControllerConnection({
+            reprobeIntervalMs: 60_000,
+            controllerId: FAKE_HOME_ID,
+            accessClientKeyStore: mailbox.keyStore,
+            connectors: {
+                discover: async () => null,
+                createRelayTransport: ({ controllerId }) =>
+                    new RelayTransport({
+                        convex: mailbox.convex,
+                        api: FAKE_RELAY_API,
+                        controllerId,
+                        keyStore: mailbox.keyStore,
+                        counter: createMemoryRelayCounter(0),
+                        pollIntervalMs: 1,
+                        controllerProbeTimeoutMs: 2_000,
+                    }),
+            },
+        })
+    }
+
+    it('reports pairing loss when the Controller refuses a revoked Access Client on attach', async () => {
+        const mailbox = new FakeRelayMailbox({
+            answer: answering({ type: 'rooms', rooms }),
+        })
+        await mailbox.pair()
+        mailbox.revoke()
+        const connection = relayConnection(mailbox)
+        await connection.start()
+        try {
+            assert.equal(connection.getStatus().mode, 'offline')
+            assert.deepEqual(connection.getPairingLoss(), {
+                controllerId: FAKE_HOME_ID,
+                reason: 'unknown_access_client',
+            })
+            assert.equal(connection.getUnreachable(), null)
+            assert.equal(await mailbox.keyStore.load(FAKE_HOME_ID), null)
+        } finally {
+            connection.stop()
+        }
+    })
+
+    it('still attaches when the Controller refuses the first watch for another reason', async () => {
+        const mailbox = new FakeRelayMailbox({
+            answer: (message) =>
+                message.type === 'watchCapabilityChanges'
+                    ? {
+                          type: 'commandResult',
+                          ok: false,
+                          error: { code: 'rate_limited', message: 'Slow down' },
+                      }
+                    : { type: 'rooms', rooms },
+        })
+        await mailbox.pair()
+        const connection = relayConnection(mailbox)
+        await connection.start()
+        try {
+            assert.equal(connection.getStatus().mode, 'relay')
+            assert.equal(connection.getPairingLoss(), null)
+            assert.deepEqual(await connection.getRooms(), rooms)
+        } finally {
+            connection.stop()
+        }
+    })
+
     it('stays offline without keys for the Home', async () => {
         const mailbox = new FakeRelayMailbox()
         const connection = new ControllerConnection({
