@@ -5,6 +5,7 @@
 mod client;
 mod dispatch;
 pub mod handler;
+mod local_links;
 mod outbox_sink;
 pub mod registration;
 mod state;
@@ -12,4 +13,5 @@ pub mod store;
 mod watches;
 
 pub use client::spawn_relay_loop;
+pub use local_links::{LocalLinkId, LocalLinks};
 pub use state::{ConvexLink, RelayState};

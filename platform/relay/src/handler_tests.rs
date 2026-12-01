@@ -154,6 +154,11 @@ impl Home {
         &self.mailbox.state
     }
 
+    /// A path on a Local link nobody reads pushes from.
+    fn local_link(&self) -> RequestPath {
+        RequestPath::LocalLink(self.state().local_links.open().0)
+    }
+
     /// Restarts Core on the same database and keys.
     fn restart(&self) -> Self {
         let state = self.state();
@@ -788,9 +793,7 @@ async fn matter_commissioning_on_a_local_link_hands_the_code_to_the_matter_adapt
             "wifiPassword": "hunter22",
         }),
     );
-    let reply = home
-        .exchange_on(RequestPath::LocalLink, &client, &sent)
-        .await;
+    let reply = home.exchange_on(home.local_link(), &client, &sent).await;
 
     assert_eq!(reply, json!({ "type": "commissionMatter", "ok": true }));
     assert_eq!(
@@ -828,7 +831,7 @@ async fn a_device_is_read_patched_and_its_outlet_renamed_on_either_path() {
 
     for (path, name) in [
         (RequestPath::Relay, "Desk strip"),
-        (RequestPath::LocalLink, "Shelf strip"),
+        (home.local_link(), "Shelf strip"),
     ] {
         let sent = client.seal("get", json!({ "type": "getDevice", "deviceId": device_id }));
         let read = home.exchange_on(path, &client, &sent).await;
@@ -883,23 +886,19 @@ async fn matter_wifi_is_saved_and_read_on_a_local_link_without_its_password() {
         "save",
         json!({ "type": "saveMatterWifi", "wifiSsid": "attic", "wifiPassword": "hunter22" }),
     );
-    let saved = home
-        .exchange_on(RequestPath::LocalLink, &client, &sent)
-        .await;
+    let saved = home.exchange_on(home.local_link(), &client, &sent).await;
     let expected = json!({ "type": "matterWifi", "configured": true, "networkName": "attic" });
     assert_eq!(saved, expected);
 
     let sent = client.seal("read", json!({ "type": "getMatterWifi" }));
-    let read = home
-        .exchange_on(RequestPath::LocalLink, &client, &sent)
-        .await;
+    let read = home.exchange_on(home.local_link(), &client, &sent).await;
     assert_eq!(read, expected);
 }
 
 // ---------------------------------------------------------------------------
 // Capability-watch pushes (NEM-132)
 
-use crate::watches::{CAPABILITY_WATCH_TTL, CapabilityPushes};
+use crate::watches::{CAPABILITY_WATCH_TTL, CapabilityPushes, Push};
 use nemu_home::relay_crypto::envelope::{SealedPush, open_push};
 use nemu_home::relay_crypto::replay::ReplayWindow;
 
@@ -912,13 +911,24 @@ struct Watching {
 
 impl Client {
     async fn watch(&mut self, home: &Home, request_id: &str, renews: Option<&str>) -> Watching {
+        self.watch_on(home, RequestPath::Relay, request_id, renews)
+            .await
+    }
+
+    async fn watch_on(
+        &mut self,
+        home: &Home,
+        path: RequestPath,
+        request_id: &str,
+        renews: Option<&str>,
+    ) -> Watching {
         let mut action = json!({ "type": "watchCapabilityChanges" });
         if let Some(renews) = renews {
             action["renews"] = json!(renews);
         }
         let sent = self.seal(request_id, action);
         assert_eq!(
-            home.exchange(self, &sent).await,
+            home.exchange_on(path, self, &sent).await,
             json!({ "type": "capabilityWatchAck" })
         );
         Watching {
@@ -948,9 +958,16 @@ fn change(home: &Home) -> nemu_home::events::DeviceEvent {
     )
 }
 
-fn pushes_on<'a>(pushes: &'a [SealedPush], watching: &Watching) -> Vec<&'a SealedPush> {
+fn pushes_on<'a>(pushes: &'a [Push], watching: &Watching) -> Vec<&'a SealedPush> {
+    on_watch(pushes.iter().map(|push| &push.sealed), watching)
+}
+
+fn on_watch<'a>(
+    pushes: impl IntoIterator<Item = &'a SealedPush>,
+    watching: &Watching,
+) -> Vec<&'a SealedPush> {
     pushes
-        .iter()
+        .into_iter()
         .filter(|push| push.header.request_id == watching.sent.sealed.header.request_id)
         .collect()
 }
@@ -965,8 +982,11 @@ async fn each_change_is_sealed_to_the_watch_with_a_rising_counter() {
     let mut watching = client.watch(&home, "w1", None).await;
     let event = change(&home);
 
-    let first = pushes.seal(&event).await;
-    let second = pushes.seal(&event).await;
+    let only_sealed = |pushes: Vec<Push>| -> Vec<SealedPush> {
+        pushes.into_iter().map(|push| push.sealed).collect()
+    };
+    let first = only_sealed(pushes.seal(&event).await);
+    let second = only_sealed(pushes.seal(&event).await);
     assert_eq!((first.len(), second.len()), (1, 1));
     assert_eq!(first[0].header.counter, 1);
     assert_eq!(second[0].header.counter, 2);
@@ -1121,6 +1141,65 @@ fn adapter_step(home: &Home, payload: Value) {
         .emit(DeviceEvent::CommissioningStep(progress));
 }
 
+const STEPS: [&str; 3] = ["discovering", "connecting", "verifying"];
+
+fn step(n: usize) -> Value {
+    json!({ "status": "active", "step": STEPS[n] })
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_push_goes_down_an_open_local_link_and_never_also_over_the_relay() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut phone = home.client("user_owner", "owner", 1).await;
+    let mut laptop = home.client("user_member", "member", 2).await;
+    let mut relay = push_loop(&home);
+    let mut phone_on_relay = phone.watch(&home, "phone-relay", None).await;
+    let mut laptop_on_relay = laptop.watch(&home, "laptop-relay", None).await;
+    let (link, mut link_pushes) = home.state().local_links.open();
+    let mut phone_on_link = phone
+        .watch_on(&home, RequestPath::LocalLink(link), "phone-link", None)
+        .await;
+
+    for n in 0..2 {
+        adapter_step(&home, step(n));
+        let on_link = next_push(&mut link_pushes).await;
+        assert_eq!(
+            phone.open_push(&mut phone_on_link, &on_link)["step"],
+            STEPS[n]
+        );
+        // The laptop has no Local link, so its push still goes over the Relay.
+        let on_relay = next_push(&mut relay).await;
+        assert_eq!(on_relay.header.request_id, "laptop-relay");
+        assert_eq!(
+            laptop.open_push(&mut laptop_on_relay, &on_relay)["step"],
+            STEPS[n]
+        );
+    }
+    assert!(
+        relay.try_recv().is_err(),
+        "the phone's push also went over the Relay"
+    );
+
+    // Once the link closes, the phone's pushes go over the Relay again.
+    drop(link_pushes);
+    adapter_step(&home, step(2));
+    let mut by_watch = std::collections::HashMap::new();
+    for _ in 0..2 {
+        let push = next_push(&mut relay).await;
+        by_watch.insert(push.header.request_id.clone(), push);
+    }
+    assert_eq!(
+        phone.open_push(&mut phone_on_relay, &by_watch["phone-relay"])["step"],
+        STEPS[2]
+    );
+    assert_eq!(
+        laptop.open_push(&mut laptop_on_relay, &by_watch["laptop-relay"])["step"],
+        STEPS[2]
+    );
+}
+
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn commissioning_progress_is_sealed_on_the_capability_watch() {
@@ -1153,8 +1232,8 @@ async fn commissioning_progress_is_sealed_on_the_capability_watch() {
     for _ in 0..4 {
         pushes.push(next_push(&mut sealed).await);
     }
-    let on_owner = pushes_on(&pushes, &owner_watch);
-    let on_member = pushes_on(&pushes, &member_watch);
+    let on_owner = on_watch(&pushes, &owner_watch);
+    let on_member = on_watch(&pushes, &member_watch);
     assert_eq!((on_owner.len(), on_member.len()), (2, 2));
     // Each watch's own counter, as capability changes use.
     assert_eq!(

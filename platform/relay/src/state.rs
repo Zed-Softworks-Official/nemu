@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use nemu_home::Home;
 
+use crate::local_links::LocalLinks;
 use crate::registration::ControllerSessions;
 use crate::watches::CapabilityWatches;
 
@@ -26,8 +27,10 @@ pub struct RelayState {
     pub home: Home,
     /// `None` without a usable Convex site URL.
     pub convex: Option<ConvexLink>,
-    /// Live capability watches over Relay (NEM-132). Memory only.
+    /// Live capability watches on either path (NEM-132). Memory only.
     pub capability_watches: Arc<CapabilityWatches>,
+    /// The open Local links, where their Access Clients' pushes go.
+    pub local_links: Arc<LocalLinks>,
 }
 
 impl RelayState {
@@ -36,6 +39,7 @@ impl RelayState {
             home,
             convex,
             capability_watches: Arc::default(),
+            local_links: Arc::default(),
         }
     }
 }
