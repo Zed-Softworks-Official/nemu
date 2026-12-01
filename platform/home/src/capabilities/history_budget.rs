@@ -367,6 +367,20 @@ pub async fn load_snapshot(home: &crate::Home) -> Result<BudgetSnapshot, String>
         .map_err(|error| error.to_string())?
 }
 
+/// History usage alone, which needs no disk reading.
+pub(crate) async fn history_usage(home: &crate::Home) -> Result<u64, String> {
+    let conn = home.db.get().await.map_err(|error| error.to_string())?;
+    let rows = conn
+        .interact(|conn| relation_sizes(conn, HISTORY_RELATIONS))
+        .await
+        .map_err(|error| error.to_string())??;
+    let reported: Vec<(&str, u64)> = rows
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), *bytes))
+        .collect();
+    Ok(history_usage_bytes(&reported))
+}
+
 pub(crate) async fn database_size_bytes(home: &crate::Home) -> Result<u64, String> {
     let conn = home.db.get().await.map_err(|error| error.to_string())?;
     let row = conn

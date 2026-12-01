@@ -393,6 +393,10 @@ pub async fn read_system_status(home: &Home, auth: &AuthenticatedClient) -> Resu
         .await
         .ok()
         .map(|snapshot| snapshot.view());
+    let history_usage = match &history {
+        Some(view) => Some(view.usage_bytes),
+        None => history_budget::history_usage(home).await.ok(),
+    };
     let memory = readings.memory.ok();
     Ok(SystemStatus {
         identity: Identity {
@@ -423,7 +427,8 @@ pub async fn read_system_status(home: &Home, auth: &AuthenticatedClient) -> Resu
         storage: storage(
             disk,
             history_budget::database_size_bytes(home).await.ok(),
-            history,
+            history_usage,
+            history.map(|view| view.budget_bytes),
         ),
         services,
     })
@@ -432,7 +437,8 @@ pub async fn read_system_status(home: &Home, auth: &AuthenticatedClient) -> Resu
 fn storage(
     disk: Option<FilesystemUsage>,
     database_size: Option<u64>,
-    history: Option<history_budget::HistoryBudgetView>,
+    history_usage: Option<u64>,
+    history_budget: Option<u64>,
 ) -> Storage {
     let floor = disk.map(|disk| free_space_floor(disk.total_bytes, 0));
     let level = disk.map_or(Severity::Ok, |disk| disk_level(disk, floor.unwrap_or(0)));
@@ -441,8 +447,8 @@ fn storage(
         disk_used: Reading::from_option(disk.map(|disk| disk.used_bytes), Unit::Bytes, |_| level),
         disk_free: Reading::from_option(disk.map(|disk| disk.free_bytes), Unit::Bytes, |_| level),
         database_size: bytes(database_size),
-        history_usage: bytes(history.as_ref().map(|view| view.usage_bytes)),
-        history_budget: bytes(history.as_ref().map(|view| view.budget_bytes)),
+        history_usage: bytes(history_usage),
+        history_budget: bytes(history_budget),
         free_space_floor: bytes(floor),
     }
 }
@@ -484,7 +490,7 @@ fn memory_level(used: u64, total: u64) -> Severity {
 }
 
 fn disk_level(disk: FilesystemUsage, floor: u64) -> Severity {
-    if disk.free_bytes < floor {
+    if history_budget::admission_blocked(disk.free_bytes, floor) {
         return Severity::Critical;
     }
     share_level(
