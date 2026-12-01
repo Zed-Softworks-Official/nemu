@@ -291,7 +291,11 @@ The Controller's part of Product analytics: scrubbed, pseudonymous runtime error
 _Avoid_: Observability, telemetry, crash reporting
 
 **Controller health metrics**:
-Controller-local operational readings such as CPU temperature, memory and disk use, database size, History budget, and service health. They support maintenance and updates and are distinct from Product analytics.
+Controller-local operational readings such as CPU temperature, CPU and memory use, disk use, database size, History budget, the status of each Controller service, and the Controller's Relay and Convex links. Every Membership can read them. They support maintenance and updates and are distinct from Product analytics.
+
+**Health trend**:
+The Controller's 24-hour record of its own Controller health metrics and service-status changes. It is not History, does not count toward the History budget, and is not part of a Home backup.
+_Avoid_: Health history, metrics history
 
 **Audit log**:
 An Owner-only, Controller-local record of security and administrative changes. Audit records follow explicit retention rules and are not Product analytics.
