@@ -41,6 +41,19 @@ describe('Health trend', () => {
         )
     })
 
+    it('refuses a sample or an event whose time is not an instant', () => {
+        const badSample = {
+            ...trend,
+            samples: [{ ...trend.samples[0], at: 'now' }],
+        }
+        const badEvent = {
+            ...trend,
+            events: [{ ...trend.events[0], at: 'now' }],
+        }
+        assert.equal(healthTrendSchema.safeParse(badSample).success, false)
+        assert.equal(healthTrendSchema.safeParse(badEvent).success, false)
+    })
+
     it('refuses an event with an unknown status', () => {
         assert.throws(() =>
             healthTrendSchema.parse({

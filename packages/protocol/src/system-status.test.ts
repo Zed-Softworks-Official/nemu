@@ -66,6 +66,25 @@ describe('System status', () => {
         assert.equal(systemStatusSchema.safeParse(withZero).success, false)
     })
 
+    it('refuses a service whose since is not an instant', () => {
+        const withBadSince = {
+            ...status,
+            services: [{ ...status.services[0], since: 'yesterday' }],
+        }
+        assert.equal(systemStatusSchema.safeParse(withBadSince).success, false)
+    })
+
+    it('refuses a Release channel no Controller publishes', () => {
+        const withUnknownChannel = {
+            ...status,
+            identity: { ...status.identity, releaseChannel: 'nightly' },
+        }
+        assert.equal(
+            systemStatusSchema.safeParse(withUnknownChannel).success,
+            false
+        )
+    })
+
     it('refuses a reading without a value that claims a level', () => {
         const withoutValue = {
             ...status,

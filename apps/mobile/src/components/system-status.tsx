@@ -5,12 +5,16 @@ import {
     formatSince,
     formatUsage,
     levelLabel,
-    levelTone,
-    type ReadingTone,
+    releaseChannelLabel,
     serviceLabel,
     serviceStatusLabel,
 } from '@nemu/controller/system'
-import type { Reading, ServiceReport, SystemStatus } from '@nemu/protocol'
+import type {
+    Reading,
+    ReadingLevel,
+    ServiceReport,
+    SystemStatus,
+} from '@nemu/protocol'
 import { cn } from '@nemu/ui/lib/utils'
 import { useEffect, useState } from 'react'
 import { ActivityIndicator, ScrollView, View } from 'react-native'
@@ -204,7 +208,11 @@ function Readings({
                 />
                 <Row
                     label="Release channel"
-                    value={channelLabel(identity.releaseChannel)}
+                    value={
+                        identity.releaseChannel
+                            ? releaseChannelLabel[identity.releaseChannel]
+                            : 'Unavailable'
+                    }
                 />
                 <ReadingRow
                     label="Core uptime"
@@ -258,12 +266,7 @@ function ReadingRow({
         (of ? formatUsage(reading, of) : formatReading(reading)) ??
         levelLabel.unavailable
     return (
-        <Row
-            label={label}
-            stale={stale}
-            tone={levelTone(reading.level)}
-            value={value}
-        />
+        <Row label={label} stale={stale} tone={reading.level} value={value} />
     )
 }
 
@@ -282,13 +285,13 @@ function ServiceRow({
         <Row
             label={serviceLabel(report.service)}
             stale={stale}
-            tone={levelTone(report.level)}
-            value={duration === null ? status : `${status} for ${duration}`}
+            tone={report.level}
+            value={`${status} for ${duration}`}
         />
     )
 }
 
-const TONE_TEXT: Record<ReadingTone, string> = {
+const TONE_TEXT: Record<ReadingLevel, string> = {
     ok: 'text-foreground',
     warning: 'text-warning',
     critical: 'text-destructive',
@@ -303,7 +306,7 @@ function Row({
 }: {
     label: string
     value: string
-    tone?: ReadingTone
+    tone?: ReadingLevel
     stale?: boolean
 }) {
     const qualifiers = [
@@ -329,9 +332,4 @@ function Row({
             </Text>
         </View>
     )
-}
-
-function channelLabel(channel: string | null): string {
-    if (channel === null) return 'Unavailable'
-    return channel.charAt(0).toUpperCase() + channel.slice(1)
 }

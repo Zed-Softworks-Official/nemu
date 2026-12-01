@@ -7,7 +7,6 @@ import {
     formatSince,
     formatUsage,
     levelLabel,
-    levelTone,
     serviceLabel,
     serviceStatusLabel,
 } from './system.ts'
@@ -75,7 +74,6 @@ describe('System reading formatting', () => {
             formatSince('2026-11-30T12:00:30.000Z', now),
             'under a minute'
         )
-        assert.equal(formatSince('not a time', now), null)
     })
 
     it('names the known services and spells out ones it does not know', () => {
@@ -89,18 +87,13 @@ describe('System reading formatting', () => {
         })
     })
 
-    it('gives every level its own tone and label', () => {
-        assert.deepEqual(
-            (['ok', 'warning', 'critical', 'unavailable'] as const).map(
-                (level) => [levelTone(level), levelLabel[level]]
-            ),
-            [
-                ['ok', 'OK'],
-                ['warning', 'Warning'],
-                ['critical', 'Critical'],
-                ['unavailable', 'Unavailable'],
-            ]
-        )
+    it('gives every level its own label', () => {
+        assert.deepEqual(levelLabel, {
+            ok: 'OK',
+            warning: 'Warning',
+            critical: 'Critical',
+            unavailable: 'Unavailable',
+        })
     })
 
     it('says how old the last readings are', () => {
