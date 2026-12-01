@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it, mock } from 'node:test'
-import type { UpdateStatusResponse } from '@nemu/protocol'
+import type { SessionRole, UpdateStatusResponse } from '@nemu/protocol'
 import { ControllerConnection } from './connection.ts'
 import {
     FakeController,
@@ -10,6 +10,7 @@ import {
 import {
     createMemoryUpdateMemoryStore,
     UPDATE_POLL_MS,
+    UpdateFollower,
     type UpdateMemoryStore,
 } from './update-follower.ts'
 
@@ -68,6 +69,43 @@ function connect(
     })
     connections.push(connection)
     return connection
+}
+
+const RUNNING_INSTALL: UpdateStatusResponse['update'] = {
+    kind: 'install',
+    steps: ['preparing', 'installing', 'checkingHealth'],
+    step: 'installing',
+    stepProgress: { done: 1, total: 5 },
+    stuck: false,
+}
+
+function deferred<T>(): {
+    promise: Promise<T>
+    resolve: (value: T) => void
+} {
+    let resolve: (value: T) => void = () => {}
+    const promise = new Promise<T>((done) => {
+        resolve = done
+    })
+    return { promise, resolve }
+}
+
+/** A follower whose Release status and role reads finish when the test says. */
+function heldFollower() {
+    const statusRead = deferred<UpdateStatusResponse>()
+    const roleRead = deferred<SessionRole>()
+    const follower = new UpdateFollower({
+        store: createMemoryUpdateMemoryStore(),
+        source: {
+            controllerId: () => HOME,
+            readReleaseStatus: () => statusRead.promise,
+            probeLan: async () => null,
+            readRole: () => roleRead.promise,
+        },
+    })
+    const heard: string[] = []
+    follower.subscribe((update) => heard.push(update.phase))
+    return { follower, statusRead, roleRead, heard }
 }
 
 async function settle(): Promise<void> {
@@ -277,6 +315,46 @@ describe('Update follower', () => {
         await connection.start()
 
         await connection.getReleaseStatus()
+        await pass(UPDATE_POLL_MS)
+
+        assert.deepEqual(connection.getFollowedUpdate(), { phase: 'idle' })
+    })
+
+    it('ignores a Release status read that finishes after it stops', async () => {
+        const { follower, statusRead, roleRead, heard } = heldFollower()
+        follower.expectUpdate()
+        follower.stop()
+
+        statusRead.resolve(release({ update: RUNNING_INSTALL }))
+        roleRead.resolve('owner')
+        await pass(UPDATE_POLL_MS)
+
+        assert.deepEqual(follower.current(), { phase: 'idle' })
+        assert.deepEqual(heard, ['idle', 'idle'])
+    })
+
+    it('ignores a role read that finishes after it stops', async () => {
+        const { follower, roleRead, heard } = heldFollower()
+        void follower.observe(release({ update: RUNNING_INSTALL }))
+        await settle()
+        follower.stop()
+
+        roleRead.resolve('owner')
+        await pass(UPDATE_POLL_MS)
+
+        assert.deepEqual(follower.current(), { phase: 'idle' })
+        assert.deepEqual(heard, ['idle', 'idle'])
+    })
+
+    it('ignores an app Release status read that finishes after the connection stops', async () => {
+        const controller = home()
+        controller.releaseStatus = release({ update: RUNNING_INSTALL })
+        const connection = connect(controller)
+        await connection.start()
+
+        const read = connection.getReleaseStatus()
+        connection.stop()
+        await read
         await pass(UPDATE_POLL_MS)
 
         assert.deepEqual(connection.getFollowedUpdate(), { phase: 'idle' })
