@@ -37,6 +37,7 @@ import {
     homeMeterDesignationResultSchema,
     householdMemberSchema,
     inviteMemberRequestSchema,
+    type LanSocket,
     type MatterWifiResponse,
     matterWifiResponseSchema,
     membersResponseSchema,
@@ -81,7 +82,6 @@ import { createControllerHttp, type LocalSessionAuth } from '../http.ts'
 import { isLoopbackHostname, isMixedContentUrl } from '../mixedContent.ts'
 import type {
     ControllerTransport,
-    LanSocket,
     ServiceLogTail,
     ServiceLogTailListener,
 } from './types.ts'

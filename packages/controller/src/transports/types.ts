@@ -17,6 +17,7 @@ import type {
     HomeMeterDesignation,
     HomeMeterDesignationSelection,
     HouseholdMember,
+    LanSocket,
     MatterWifiResponse,
     PatchDeviceRequest,
     PatchOutletRequest,
@@ -35,9 +36,6 @@ import type {
     SystemStatus,
     UpdateStatusResponse,
 } from '@nemu/protocol'
-
-/** The LAN WebSocket, which carries events and live tails, or its loss. */
-export type LanSocket = 'open' | 'dropped'
 
 export interface ControllerTransport {
     readonly mode: 'lan' | 'relay'

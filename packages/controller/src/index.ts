@@ -40,7 +40,6 @@ export {
 } from './commissioning-progress.ts'
 export type {
     ControllerConnectionOptions,
-    ControllerConnectionStatus,
     ControllerConnectors,
     ControllerUnreachable,
     HomeNetworkReach,
@@ -134,7 +133,6 @@ export type { RelayApi, RelayTransportOptions } from './transports/relay.ts'
 export { RelayTransport } from './transports/relay.ts'
 export type {
     ControllerTransport,
-    LanSocket,
     ServiceLogTail,
     ServiceLogTailListener,
 } from './transports/types.ts'
