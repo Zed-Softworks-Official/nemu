@@ -89,6 +89,11 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
         'signature',
         'deleteAt',
     ],
+    /**
+     * Connection-setup offers and answers (ADR-0044): short-lived traffic
+     * metadata, deleted within minutes.
+     */
+    setupOffers: ['controllerId', 'accountId', 'offer', 'answer', 'deleteAt'],
 }
 
 const CREDENTIAL_NAME = /token|session|grant|password|secret|bearer/i

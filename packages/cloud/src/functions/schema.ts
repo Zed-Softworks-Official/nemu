@@ -135,4 +135,20 @@ export default defineSchema({
         .index('by_controller_and_kind', ['controllerId', 'kind'])
         .index('by_request', ['controllerId', 'accessClientId', 'requestId'])
         .index('by_delete_at', ['deleteAt']),
+
+    /**
+     * Connection-setup mailbox (ADR-0044): an Account's Local link offer for
+     * one Controller, and that Controller's signed answer. Short-lived
+     * traffic metadata; Convex never parses either side.
+     */
+    setupOffers: defineTable({
+        controllerId: v.string(),
+        /** The poster's identity reference (its Clerk subject). */
+        accountId: v.string(),
+        offer: v.string(),
+        answer: v.optional(v.string()),
+        deleteAt: v.number(),
+    })
+        .index('by_controller', ['controllerId'])
+        .index('by_delete_at', ['deleteAt']),
 })
