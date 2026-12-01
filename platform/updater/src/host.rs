@@ -16,8 +16,8 @@ use ed25519_dalek::VerifyingKey;
 
 use crate::ReleaseChannel;
 use crate::install::{
-    Clock, ContainerRuntime, CoreHealth, FreeSpace, HealthView, InstallEnv, InstallError,
-    LOG_READER_BINARY, RunningService, SpaceReport, UpdaterArch, install,
+    Clock, ContainerRuntime, CoreHealth, FreeSpace, HealthView, ImagePull, InstallEnv,
+    InstallError, LOG_READER_BINARY, RunningService, SpaceReport, UpdaterArch, install,
 };
 use crate::manifest::{ManifestHost, ManifestHostError};
 
@@ -451,16 +451,23 @@ impl ContainerRuntime for DockerComposeRuntime {
         ])
     }
 
-    fn recreate(&self, service: &str, _digest: &str) -> Result<(), String> {
-        self.compose(&[
-            "up",
-            "-d",
-            "--no-deps",
-            "--force-recreate",
-            "--pull",
-            "missing",
-            service,
-        ])
+    fn pull(&self, reference: &str) -> Result<(), String> {
+        let output = Command::new("docker")
+            .args(["pull", "--quiet", reference])
+            .output()
+            .map_err(|error| format!("container runtime is unavailable: {error}"))?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(format!(
+                "could not download {reference}: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ))
+        }
+    }
+
+    fn recreate(&self, service: &str, _digest: &str, pull: ImagePull) -> Result<(), String> {
+        self.compose(&recreate_args(service, pull))
     }
 
     fn definition_hashes(&self) -> Result<Vec<(String, String)>, String> {
@@ -607,6 +614,22 @@ fn parse_config_hashes(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+fn recreate_args(service: &str, pull: ImagePull) -> [&str; 7] {
+    let policy = match pull {
+        ImagePull::Never => "never",
+        ImagePull::Missing => "missing",
+    };
+    [
+        "up",
+        "-d",
+        "--no-deps",
+        "--force-recreate",
+        "--pull",
+        policy,
+        service,
+    ]
+}
+
 fn digest_from_reference(image: &str) -> Option<String> {
     image
         .split_once('@')
@@ -685,8 +708,9 @@ mod tests {
 
     use super::{
         config_hash_label, digest_from_reference, install_log_reader_unit, log_reader_answers,
-        mounted_stack_files, parse_config_hashes, parse_health,
+        mounted_stack_files, parse_config_hashes, parse_health, recreate_args,
     };
+    use crate::install::ImagePull;
 
     /// The unit `scripts/install.sh` writes for a Home under `controller_dir`.
     fn installer_log_reader_unit(controller_dir: &str) -> String {
@@ -777,6 +801,34 @@ services:
         );
         assert!(mounted_stack_files(compose, "postgres").is_empty());
         assert!(mounted_stack_files(compose, "nemu-matter").is_empty());
+    }
+
+    #[test]
+    fn an_install_recreate_never_downloads_and_a_rollback_recreate_fetches_a_missing_image() {
+        assert_eq!(
+            recreate_args("nemu-core", ImagePull::Never),
+            [
+                "up",
+                "-d",
+                "--no-deps",
+                "--force-recreate",
+                "--pull",
+                "never",
+                "nemu-core"
+            ]
+        );
+        assert_eq!(
+            recreate_args("nemu-core", ImagePull::Missing),
+            [
+                "up",
+                "-d",
+                "--no-deps",
+                "--force-recreate",
+                "--pull",
+                "missing",
+                "nemu-core"
+            ]
+        );
     }
 
     #[test]

@@ -104,11 +104,22 @@ pub struct SpaceReport {
     pub free_bytes: u64,
 }
 
+/// Whether recreating a service may download its image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImagePull {
+    /// An install pulled the Release's images before Maintenance mode.
+    Never,
+    /// A rollback's previous images may have been pruned since.
+    Missing,
+}
+
 pub trait ContainerRuntime {
     fn services(&self) -> Result<Vec<RunningService>, String>;
     fn quiesce(&self) -> Result<(), String>;
     fn resume(&self) -> Result<(), String>;
-    fn recreate(&self, service: &str, digest: &str) -> Result<(), String>;
+    /// Downloads `image@digest` without touching the running stack.
+    fn pull(&self, reference: &str) -> Result<(), String>;
+    fn recreate(&self, service: &str, digest: &str, pull: ImagePull) -> Result<(), String>;
     /// The hash of each service's definition in the stack files now on disk,
     /// comparable to [`RunningService::definition_hash`].
     fn definition_hashes(&self) -> Result<Vec<(String, String)>, String>;
@@ -158,6 +169,8 @@ pub enum InstallError {
     InsufficientSpace,
     #[error("the home is already in maintenance")]
     InMaintenance,
+    #[error("a Release image could not be downloaded: {0}")]
+    PullFailed(String),
     #[error("the snapshot could not be taken")]
     SnapshotFailed,
     #[error("the health gate did not pass")]
@@ -209,11 +222,13 @@ pub fn install(
         return Err(InstallError::InsufficientSpace);
     }
 
+    let running = env.runtime.services().map_err(InstallError::Unavailable)?;
+    pull_changed_images(&manifest, &running, env)?;
+
     let before = env.health.before_install();
     let core_was_up = before.answered;
     let zigbee_required = core_was_up && before.zigbee_online;
     let matter_required = core_was_up && before.matter_online;
-    let running = env.runtime.services().map_err(InstallError::Unavailable)?;
     let changed_stacks = changed_stack_files(controller_dir, &manifest);
     let previous = read_stored_release(controller_dir)
         .ok()
@@ -294,6 +309,26 @@ pub fn install(
     }
     set_maintenance(controller_dir, false)?;
     update::installed(controller_dir, &manifest.platform_version);
+    Ok(())
+}
+
+/// Downloads each image the Release changes while the Home still runs, so a
+/// failed download refuses the Release before Maintenance mode.
+fn pull_changed_images(
+    manifest: &ReleaseManifest,
+    running: &[RunningService],
+    env: &InstallEnv<'_>,
+) -> Result<(), InstallError> {
+    let changed = manifest.services.iter().filter(|service| {
+        !running
+            .iter()
+            .any(|running| running.service == service.service && running.digest == service.digest)
+    });
+    for service in changed {
+        env.runtime
+            .pull(&format!("{}@{}", service.image, service.digest))
+            .map_err(InstallError::PullFailed)?;
+    }
     Ok(())
 }
 
@@ -486,7 +521,7 @@ fn apply_release(
         update::enter(controller_dir, UpdateStep::Installing, changed.len() as u64);
     for service in changed {
         env.runtime
-            .recreate(&service.service, &service.digest)
+            .recreate(&service.service, &service.digest, ImagePull::Never)
             .map_err(InstallError::Unavailable)?;
         installing.add(1);
     }
