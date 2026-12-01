@@ -484,6 +484,18 @@ pub(super) async fn relay_action(
     counter: u64,
     action: Value,
 ) -> Value {
+    request_on(home, RequestPath::Relay, client, counter, action).await
+}
+
+/// `action` sealed by `client` with `counter` and sent on `path`, and the
+/// opened reply.
+pub(super) async fn request_on(
+    home: &Home,
+    path: RequestPath,
+    client: &Client,
+    counter: u64,
+    action: Value,
+) -> Value {
     let header = RequestHeader {
         controller_id: CONTROLLER_ID.into(),
         identity_epoch: INITIAL_IDENTITY_EPOCH,
@@ -500,9 +512,9 @@ pub(super) async fn relay_action(
         &client.signing,
     )
     .unwrap();
-    let reply = handle_sealed_request(&home.relay(), RequestPath::Relay, &sealed)
+    let reply = handle_sealed_request(&home.relay(), path, &sealed)
         .await
-        .expect("Core answers over Relay");
+        .expect("Core answers");
     let plaintext = open_response(&reply, &sealed, &keys, &client.pinned.signing_key).unwrap();
     serde_json::from_slice(&plaintext).unwrap()
 }

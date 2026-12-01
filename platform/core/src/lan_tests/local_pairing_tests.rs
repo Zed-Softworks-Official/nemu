@@ -119,6 +119,11 @@ impl Started {
 pub(super) async fn start(home: &Home) -> Started {
     let (status, body) = home.call("POST", "/api/pairing/runs", None, None).await;
     assert_eq!(status, StatusCode::CREATED);
+    started_from(home, &body)
+}
+
+/// The signed start in `body`, checked as the Access Client checks it.
+pub(super) fn started_from(home: &Home, body: &Value) -> Started {
     let field = |name: &str| body[name].as_str().unwrap().to_string();
     let started = Started {
         run_id: field("runId"),

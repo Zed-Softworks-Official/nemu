@@ -5,6 +5,7 @@
 mod client;
 mod dispatch;
 pub mod handler;
+mod handshake;
 mod local_links;
 mod outbox_sink;
 pub mod registration;

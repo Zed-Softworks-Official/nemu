@@ -11,7 +11,17 @@
 
 import { z } from 'zod'
 
-import { pairingConfirmResponseSchema } from './api.ts'
+import {
+    pairingConfirmResponseSchema,
+    pairingExchangeRequestSchema,
+    pairingExchangeResponseSchema,
+    pairingSecretSchema,
+    startPairingResponseSchema,
+} from './api.ts'
+import {
+    sealedPairRequestSchema,
+    signedPairingStartSchema,
+} from './relay-crypto/local-pairing.ts'
 
 export {
     type SealedPairRequest,
@@ -175,3 +185,65 @@ export const accessClientApprovalRelayReplySchemas = [
         type: z.literal('accessClientApproval'),
     }),
 ] as const
+
+/**
+ * Pairing on a Local link (ADR-0039, ADR-0044): what a client with no
+ * Access grant yet sends, so it is not sealed. Core runs these only on a
+ * Local link. A signed run starts with `startPairing` and ends with `pair`;
+ * a Recovery Key run starts with `startPairing` naming the secret, then
+ * exchanges keys and confirms. A waiting Access Client reads its approval.
+ */
+export const pairingHandshakeSchema = z.discriminatedUnion('type', [
+    z.strictObject({
+        type: z.literal('startPairing'),
+        secret: pairingSecretSchema.optional(),
+    }),
+    z.strictObject({
+        type: z.literal('pair'),
+        request: sealedPairRequestSchema,
+    }),
+    pairingExchangeRequestSchema.strict().extend({
+        type: z.literal('exchangePairingKeys'),
+        runId: z.string().min(1),
+    }),
+    z.strictObject({
+        type: z.literal('confirmPairing'),
+        runId: z.string().min(1),
+        tagA: z.string(),
+    }),
+    z.strictObject({
+        type: z.literal('getApprovalStatus'),
+        approvalId: z.string().min(1),
+    }),
+])
+export type PairingHandshake = z.infer<typeof pairingHandshakeSchema>
+
+const pairingRefusalSchema = z.object({
+    type: z.literal('commandResult'),
+    ok: z.literal(false),
+    error: z.object({
+        code: z.string(),
+        message: z.string(),
+        details: z.unknown().optional(),
+    }),
+})
+
+/** Core's reply to a pairing handshake, or its refusal. */
+export const pairingHandshakeReplySchema = z.union([
+    signedPairingStartSchema.extend({
+        type: z.literal('signedPairingStart'),
+    }),
+    startPairingResponseSchema.extend({
+        type: z.literal('recoveryPairingStart'),
+    }),
+    ...pairResponseSchema.options.map((outcome) =>
+        outcome.extend({ type: z.literal('pairOutcome') })
+    ),
+    pairingExchangeResponseSchema.extend({ type: z.literal('pairingKeys') }),
+    pairingGrantSchema.extend({ type: z.literal('paired') }),
+    ...accessClientApprovalStatusSchema.options.map((status) =>
+        status.extend({ type: z.literal('approvalStatus') })
+    ),
+    pairingRefusalSchema,
+])
+export type PairingHandshakeReply = z.infer<typeof pairingHandshakeReplySchema>

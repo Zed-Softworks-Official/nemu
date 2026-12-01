@@ -562,6 +562,35 @@ async fn a_tampered_request_earns_no_reply_its_sender_accepts() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn one_counter_spans_both_paths() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let link = home.local_link();
+    let first = client.seal(
+        "first",
+        json!({ "type": "createRoom", "name": "Path Room" }),
+    );
+    let second = client.seal("second", json!({ "type": "getSession" }));
+
+    // Sent in order, but the Local link delivers first: within the replay
+    // window, the later counter does not shut out the earlier one.
+    assert_eq!(
+        home.exchange_on(link, &client, &second).await["type"],
+        "session"
+    );
+    assert_eq!(home.exchange(&client, &first).await["type"], "room");
+
+    // A request replayed on the other path is refused.
+    let replayed = home.exchange_on(link, &client, &first).await;
+    assert_eq!(error_code(&replayed), "replayed", "{replayed}");
+    let replayed = home.exchange(&client, &second).await;
+    assert_eq!(error_code(&replayed), "replayed", "{replayed}");
+    assert_eq!(home.count_rooms("Path Room").await, 1);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_replayed_counter_is_refused_even_after_a_restart() {
     let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
