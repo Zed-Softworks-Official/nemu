@@ -2,8 +2,8 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
@@ -70,6 +70,7 @@ impl ManifestHost for FakeHost {
 }
 
 pub(crate) type DuringGateHook = Box<dyn Fn(u64) + Send>;
+pub(crate) type Observer = Box<dyn Fn() + Send>;
 
 pub(crate) struct World {
     pub(crate) home: PathBuf,
@@ -86,6 +87,8 @@ pub(crate) struct World {
     pub(crate) before: Mutex<HealthView>,
     pub(crate) during: Mutex<Vec<(u64, HealthView)>>,
     pub(crate) during_hook: Mutex<Option<DuringGateHook>>,
+    /// Called after each host operation the world records.
+    pub(crate) observer: Mutex<Option<Observer>>,
 }
 
 impl World {
@@ -105,6 +108,7 @@ impl World {
             before: Mutex::new(healthy()),
             during: Mutex::new(vec![(0, healthy())]),
             during_hook: Mutex::new(None),
+            observer: Mutex::new(None),
         }
     }
 
@@ -118,6 +122,9 @@ impl World {
         self.log.lock().expect("log").push(format!(
             "{phase} maintenance={maintenance} snapshot={snapshot} generation={generation}"
         ));
+        if let Some(observer) = self.observer.lock().expect("observer").as_ref() {
+            observer();
+        }
     }
 
     /// Stands in for compose's config hash: the service's block in the
@@ -565,4 +572,94 @@ pub(crate) fn run_rollback(
             arch: UpdaterArch::Amd64,
         },
     )
+}
+
+/// The daemon's operations run synchronously against the fake world, so a
+/// test drives an Update through [`crate::handle_line`].
+#[derive(Clone)]
+pub(crate) struct FakeDaemon {
+    pub(crate) home: PathBuf,
+    pub(crate) world: Arc<World>,
+    pub(crate) host: Arc<FakeHost>,
+}
+
+impl FakeDaemon {
+    pub(crate) fn new(home: &Path, world: Arc<World>, host: FakeHost) -> Self {
+        Self {
+            home: home.to_path_buf(),
+            world,
+            host: Arc::new(host),
+        }
+    }
+
+    /// A daemon that only reads the Home, as a restarted one would before
+    /// its next operation.
+    pub(crate) fn reader(home: &Path) -> Self {
+        Self::new(
+            home,
+            Arc::new(World::new(home)),
+            FakeHost {
+                manifests: Vec::new(),
+            },
+        )
+    }
+
+    fn with_env<T>(&self, run: impl FnOnce(&InstallEnv<'_>) -> T) -> T {
+        let key = release_signing_key().verifying_key();
+        run(&InstallEnv {
+            manifests: self.host.as_ref(),
+            release_key: Some(&key),
+            runtime: self.world.as_ref(),
+            health: self.world.as_ref(),
+            space: self.world.as_ref(),
+            clock: self.world.as_ref(),
+            arch: UpdaterArch::Amd64,
+        })
+    }
+
+    /// The hourly tick the daemon runs on its own.
+    pub(crate) fn hourly(&self) {
+        let _ = self.with_env(|env| hourly_check(&self.home, env));
+    }
+}
+
+impl crate::UpdaterOps for FakeDaemon {
+    fn status(&self) -> Result<crate::ReleaseStatus, String> {
+        let key = release_signing_key().verifying_key();
+        crate::status(
+            &self.home,
+            self.host.as_ref(),
+            Some(&key),
+            UpdaterArch::Amd64,
+        )
+        .map_err(|error| error.to_string())
+    }
+
+    fn local_status(&self) -> Result<crate::ReleaseStatus, String> {
+        crate::local_status(&self.home).map_err(|error| error.to_string())
+    }
+
+    fn maintenance_mode(&self) -> bool {
+        crate::maintenance_mode(&self.home)
+    }
+
+    fn start_install(&self, platform_version: Option<&str>) -> Result<(), String> {
+        let _ = self.with_env(|env| install(&self.home, env, platform_version));
+        Ok(())
+    }
+
+    fn start_rollback(&self) -> Result<(), String> {
+        let _ = self.with_env(|env| crate::rollback::rollback(&self.home, env));
+        Ok(())
+    }
+
+    fn switch_channel(&self, channel: ReleaseChannel) -> Result<crate::SwitchOutcome, String> {
+        let switched = self
+            .with_env(|env| crate::switch_channel(&self.home, channel, env))
+            .map_err(|error| error.to_string())?;
+        Ok(crate::SwitchOutcome {
+            channel: switched.channel,
+            installed: switched.installed,
+        })
+    }
 }
