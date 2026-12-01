@@ -36,6 +36,7 @@ declare -A allowed=(
   [nemu-db]=""
   [nemu-system]=""
   [updater]=""
+  [log-reader]=""
 )
 
 if [ "$#" -ge 1 ]; then
