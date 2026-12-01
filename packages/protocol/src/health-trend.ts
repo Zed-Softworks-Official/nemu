@@ -1,0 +1,31 @@
+import { z } from 'zod'
+
+import { serviceStatusSchema } from './system-status.ts'
+
+// The Health trend: 24 hours of the Controller's own health, the same for
+// every Membership. LAN `GET /api/system/trend?since=` and Relay
+// `getHealthTrend` return this shape. `since` returns only newer points.
+
+/** One minute's readings. A reading the host could not take is null, never 0. */
+export const healthTrendSampleSchema = z.object({
+    at: z.string(),
+    cpuPercent: z.number().nullable(),
+    cpuTemperatureCelsius: z.number().nullable(),
+    memoryUsedBytes: z.number().nullable(),
+    diskUsedBytes: z.number().nullable(),
+})
+export type HealthTrendSample = z.infer<typeof healthTrendSampleSchema>
+
+/** A service's status changed at `at`. */
+export const serviceStatusEventSchema = z.object({
+    service: z.string(),
+    status: serviceStatusSchema,
+    at: z.string(),
+})
+export type ServiceStatusEvent = z.infer<typeof serviceStatusEventSchema>
+
+export const healthTrendSchema = z.object({
+    samples: z.array(healthTrendSampleSchema),
+    events: z.array(serviceStatusEventSchema),
+})
+export type HealthTrend = z.infer<typeof healthTrendSchema>

@@ -25,6 +25,7 @@ import {
     type DeviceCommand,
     type DeviceEvent,
     type HealthSummary,
+    type HealthTrend,
     type HistoryQuery,
     type HistoryQueryRead,
     type HomeMeterDesignation,
@@ -208,6 +209,13 @@ export class FakeController {
     systemStatus: SystemStatus = healthySystemStatus()
     /** Transports that carried a System status read. */
     readonly systemStatusRequests: TransportMode[] = []
+    /** The stored Health trend Core returns, the same for every Membership. */
+    healthTrend: HealthTrend = { samples: [], events: [] }
+    /** Health trend reads, with the transport and `since` each carried. */
+    readonly healthTrendRequests: {
+        via: TransportMode
+        since: string | undefined
+    }[] = []
     /** Transports that carried a Release status read. */
     readonly releaseStatusRequests: TransportMode[] = []
     /** The Release a rollback returns to. */
@@ -609,6 +617,27 @@ export class FakeController {
         }
         this.systemStatusRequests.push(via)
         return structuredClone(this.systemStatus)
+    }
+
+    /**
+     * The Health trend Core would return: only points newer than `since`.
+     * @internal
+     */
+    readHealthTrend(via: TransportMode, since?: string): HealthTrend {
+        if (!this.membershipActive) {
+            throw new ApiError(
+                'inactive_membership',
+                'This Membership is not active',
+                403
+            )
+        }
+        this.healthTrendRequests.push({ via, since })
+        const newer = ({ at }: { at: string }) =>
+            since === undefined || Date.parse(at) > Date.parse(since)
+        return structuredClone({
+            samples: this.healthTrend.samples.filter(newer),
+            events: this.healthTrend.events.filter(newer),
+        })
     }
 
     /** Replace Devices and tell clients to refetch inventory. */
@@ -1026,6 +1055,11 @@ export class FakeTransport implements ControllerTransport {
     async getSystemStatus(): Promise<SystemStatus> {
         this.authorize()
         return this.controller.readSystemStatus(this.mode)
+    }
+
+    async getHealthTrend(since?: string): Promise<HealthTrend> {
+        this.authorize()
+        return this.controller.readHealthTrend(this.mode, since)
     }
 
     async designateHomeMeter(): Promise<HomeMeterDesignation> {
