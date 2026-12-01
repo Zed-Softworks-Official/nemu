@@ -419,6 +419,10 @@ impl ContainerRuntime for DockerComposeRuntime {
                 service: service.to_string(),
                 digest,
                 mounted_stack_files: mounted_stack_files(&compose, service),
+                definition_hash: row
+                    .get("Labels")
+                    .and_then(|value| value.as_str())
+                    .and_then(config_hash_label),
             });
         }
         Ok(services)
@@ -456,6 +460,23 @@ impl ContainerRuntime for DockerComposeRuntime {
             "missing",
             service,
         ])
+    }
+
+    fn definition_hashes(&self) -> Result<Vec<(String, String)>, String> {
+        let output = Command::new("docker")
+            .args(["compose", "config", "--hash", "*"])
+            .current_dir(&self.dir)
+            .output()
+            .map_err(|error| format!("container runtime is unavailable: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "could not read the stack's service definitions: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        Ok(parse_config_hashes(&String::from_utf8_lossy(
+            &output.stdout,
+        )))
     }
 
     fn rerun_matter_trust_roots(&self, script: &Path) -> Result<(), String> {
@@ -523,6 +544,28 @@ fn compose_ps_rows(text: &str) -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// The `com.docker.compose.config-hash` label from `docker compose ps`'s
+/// comma-joined labels. Other label values may contain commas; this one is
+/// hex.
+fn config_hash_label(labels: &str) -> Option<String> {
+    labels
+        .split(',')
+        .find_map(|label| label.strip_prefix("com.docker.compose.config-hash="))
+        .map(|hash| hash.trim().to_string())
+        .filter(|hash| !hash.is_empty())
+}
+
+/// `docker compose config --hash '*'` prints one `service hash` per line,
+/// the same hash compose labels a container with when it creates it.
+fn parse_config_hashes(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let (service, hash) = line.trim().split_once(' ')?;
+            Some((service.to_string(), hash.trim().to_string()))
+        })
+        .collect()
+}
+
 fn digest_from_reference(image: &str) -> Option<String> {
     image
         .split_once('@')
@@ -570,6 +613,10 @@ pub(crate) fn service_block(compose: &str, service: &str) -> String {
     let mut lines = Vec::new();
     let mut inside = false;
     for line in compose.lines() {
+        let top_level = !line.is_empty() && !line.starts_with(' ') && !line.starts_with('#');
+        if inside && top_level {
+            break;
+        }
         let header = line.starts_with("  ")
             && !line.starts_with("   ")
             && line.trim_end().ends_with(':')
@@ -595,7 +642,17 @@ mod tests {
     use std::os::unix::net::UnixListener;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    use super::{digest_from_reference, log_reader_answers, mounted_stack_files, parse_health};
+    use super::{
+        config_hash_label, digest_from_reference, log_reader_answers, mounted_stack_files,
+        parse_config_hashes, parse_health,
+    };
+
+    #[test]
+    fn the_last_service_does_not_claim_mounts_from_a_top_level_section_after_it() {
+        let compose = "services:\n  nemu-core:\n    image: core\n  zigbee2mqtt:\n    image: z2m\nx-broker-config: ./mosquitto/mosquitto.conf\n";
+
+        assert!(mounted_stack_files(compose, "zigbee2mqtt").is_empty());
+    }
 
     #[test]
     fn the_log_reader_is_up_when_its_socket_answers_and_down_when_it_is_missing() {
@@ -682,5 +739,36 @@ services:
         .expect("health");
         assert!(!unreached.convex_reachable);
         assert!(!unreached.internet_reachable);
+    }
+
+    #[test]
+    fn a_container_was_created_from_the_config_hash_in_its_compose_label() {
+        let labels = "com.docker.compose.config-hash=9a6d20ae0b707411ac7357c756376a58f12984d5f7f73abda4a40cc7ed7ab185,com.docker.compose.project.config_files=/opt/nemu/docker-compose.yml,/opt/nemu/docker-compose.override.yml,com.docker.compose.service=postgres";
+        assert_eq!(
+            config_hash_label(labels).as_deref(),
+            Some("9a6d20ae0b707411ac7357c756376a58f12984d5f7f73abda4a40cc7ed7ab185")
+        );
+        assert_eq!(
+            config_hash_label("com.docker.compose.service=postgres"),
+            None
+        );
+    }
+
+    #[test]
+    fn compose_config_hashes_are_one_service_and_hash_per_line() {
+        let text = "a c7117225e02ab228ecd48c5748456b8b50a5a06b7f46c6ba7e785d5c0c940853\nb 1401a92039735b8870d9d445faadb5d72e9aa67ac7e0da35dfd665f96546bc41\n";
+        assert_eq!(
+            parse_config_hashes(text),
+            vec![
+                (
+                    "a".to_string(),
+                    "c7117225e02ab228ecd48c5748456b8b50a5a06b7f46c6ba7e785d5c0c940853".to_string()
+                ),
+                (
+                    "b".to_string(),
+                    "1401a92039735b8870d9d445faadb5d72e9aa67ac7e0da35dfd665f96546bc41".to_string()
+                ),
+            ]
+        );
     }
 }
