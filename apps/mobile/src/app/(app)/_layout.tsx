@@ -2,6 +2,7 @@ import { Drawer } from 'expo-router/drawer'
 
 import { AppDrawerContent } from '~/components/app-drawer-content'
 import { HomeControlProvider } from '~/components/home-control'
+import { UpdatingGate } from '~/components/updating-page'
 
 /**
  * The drawer holds only the tabs. Rooms, Account and Settings are pushed
@@ -11,24 +12,26 @@ import { HomeControlProvider } from '~/components/home-control'
 export default function AppDrawerLayout() {
     return (
         <HomeControlProvider>
-            <Drawer
-                drawerContent={(props) => <AppDrawerContent {...props} />}
-                screenOptions={{
-                    drawerPosition: 'right',
-                    headerShown: false,
-                    drawerType: 'front',
-                    drawerStyle: {
-                        width: 304,
-                        backgroundColor: 'transparent',
-                    },
-                    sceneStyle: {
-                        backgroundColor: 'transparent',
-                    },
-                    overlayColor: 'rgba(0, 0, 0, 0.45)',
-                }}
-            >
-                <Drawer.Screen name="(tabs)" />
-            </Drawer>
+            <UpdatingGate>
+                <Drawer
+                    drawerContent={(props) => <AppDrawerContent {...props} />}
+                    screenOptions={{
+                        drawerPosition: 'right',
+                        headerShown: false,
+                        drawerType: 'front',
+                        drawerStyle: {
+                            width: 304,
+                            backgroundColor: 'transparent',
+                        },
+                        sceneStyle: {
+                            backgroundColor: 'transparent',
+                        },
+                        overlayColor: 'rgba(0, 0, 0, 0.45)',
+                    }}
+                >
+                    <Drawer.Screen name="(tabs)" />
+                </Drawer>
+            </UpdatingGate>
         </HomeControlProvider>
     )
 }

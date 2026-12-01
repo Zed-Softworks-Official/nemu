@@ -111,6 +111,8 @@ A claimed Controller refuses `claim open` and any further claim. Over the LAN, `
 
 Controller API: `http://<host-ip>:6368` and `https://<host-ip>:6368` on the same port (opportunistic TLS). Pair from [https://app.nemu.sh](https://app.nemu.sh). After the controller registers, the dashboard prefers `https://{controllerId}.lan.nemu.sh:6368` with a Let's Encrypt certificate (your home LAN address is published under that hostname so the browser can trust it). The controller makes that certificate's private key itself and keeps it; Nemu cloud only receives a certificate signing request and orders the certificate. Until that cert is issued, the first HTTPS visit uses a self-signed certificate — continue past the browser warning once so the dashboard can use `wss://`.
 
+Update status: `https://<host-ip>:6369`, served by the host Updater with the same LAN certificate. It is read-only and unauthenticated, and returns only whether an Update is running, its kind, its step and the step's progress, so LAN clients can follow an Update while Core restarts (ADR-0043). If a firewall restricts port 6368 on the host, open 6369 the same way. Core copies its certificate and key to `/opt/nemu/run/lan-tls/` (`NEMU_UPDATER_LAN_TLS_FILE` in the container; empty turns it off); until that file exists, port 6369 completes no TLS handshake.
+
 ## Updates
 
 A Home installs one **Release** at a time from its **Release channel**. A Release is a signed manifest naming the Platform version, the digest of every service image, the stack files, and the Updater and Log reader binaries. Moving the `:latest` or `:canary` image tags does not update a Home.

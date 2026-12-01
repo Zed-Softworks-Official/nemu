@@ -3,6 +3,8 @@ import {
     healthResponseSchema,
     type IdentifyResponse,
     identifyResponseSchema,
+    type LanUpdateStatus,
+    lanUpdateStatusSchema,
 } from '@nemu/protocol'
 import { createControllerHttp } from './http.ts'
 import {
@@ -270,4 +272,21 @@ export async function discoverController(
         }
     }
     return null
+}
+
+export function lanUpdateStatusUrl(baseUrl: string): string | null {
+    try {
+        return `https://${new URL(baseUrl).hostname}:6369`
+    } catch {
+        return null
+    }
+}
+
+export async function probeLanUpdateStatus(
+    url: string,
+    timeoutMs = 2_000
+): Promise<LanUpdateStatus> {
+    const http = createControllerHttp(url, { timeoutMs })
+    const { data } = await http.get('/')
+    return lanUpdateStatusSchema.parse(data)
 }

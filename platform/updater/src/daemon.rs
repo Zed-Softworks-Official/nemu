@@ -3,8 +3,7 @@
 //! It runs the hourly Release check and answers Owner requests that Core
 //! forwards over a Unix socket under the Controller directory. Core enforces
 //! Owner and Member roles before it forwards; the socket's file ownership
-//! keeps anything other than `nemu-core` out. There is no TCP port and no
-//! token.
+//! keeps anything other than `nemu-core` out. There is no token.
 //!
 //! Each connection carries one JSON request line and gets one JSON response
 //! line. Install and rollback are started in the background and answered
@@ -142,7 +141,7 @@ pub fn bind(socket: &Path, client_uid: u32) -> std::io::Result<UnixListener> {
     Ok(listener)
 }
 
-fn chown(path: &Path, uid: u32) -> std::io::Result<()> {
+pub(crate) fn chown(path: &Path, uid: u32) -> std::io::Result<()> {
     let bytes = std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str());
     let path = std::ffi::CString::new(bytes)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
@@ -347,6 +346,8 @@ mod tests {
             maintenance_mode: false,
             rollback_snapshot_available: false,
             rollback_stuck: false,
+            update: None,
+            last_update_result: None,
         }
     }
 
@@ -507,13 +508,14 @@ mod tests {
 
     #[test]
     fn the_socket_answers_one_line_per_connection() {
-        let dir = std::env::temp_dir().join(format!(
-            "nemu-updater-sock-{}-{}",
+        // A Unix socket path must fit in 104 bytes; macOS TMPDIR is too long.
+        let dir = std::path::Path::new("/tmp").join(format!(
+            "nemu-sock-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
-                .as_nanos()
+                .subsec_nanos()
         ));
         let socket = dir.join("run/updater.sock");
         // SAFETY: `getuid` takes no arguments and cannot fail.
@@ -545,5 +547,507 @@ mod tests {
             0o600
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    mod updates {
+        use std::sync::atomic::Ordering;
+        use std::sync::{Arc, Mutex};
+
+        use serde_json::{Value, json};
+
+        use super::super::{UpdaterOps, handle_line};
+        use crate::test_support::*;
+
+        fn local_status(daemon: &dyn UpdaterOps) -> Value {
+            let response = handle_line(r#"{"op":"localStatus"}"#, daemon);
+            serde_json::to_value(response).unwrap()["status"].clone()
+        }
+
+        fn every_service_changes() -> FakeHost {
+            let services = pinned_services(9)
+                .into_iter()
+                .enumerate()
+                .map(|(index, mut service)| {
+                    service.digest = digest(0x40 + index as u8);
+                    service
+                })
+                .collect();
+            host_for(signed_with(
+                &release_manifest(services, false),
+                &release_signing_key(),
+            ))
+        }
+
+        struct Driven {
+            home: TempHome,
+            world: Arc<World>,
+            seen: Arc<Mutex<Vec<Value>>>,
+        }
+
+        impl Driven {
+            fn new() -> Self {
+                let home = TempHome::new();
+                seed_home(home.path());
+                let world = Arc::new(World::new(home.path()));
+                *world.services.lock().unwrap() = running_like_release(3);
+                let seen = Arc::new(Mutex::new(Vec::new()));
+                let reader = FakeDaemon::reader(home.path());
+                let record = Arc::clone(&seen);
+                *world.observer.lock().unwrap() = Some(Box::new(move || {
+                    record.lock().unwrap().push(local_status(&reader));
+                }));
+                Self { home, world, seen }
+            }
+
+            fn daemon(&self, host: FakeHost) -> FakeDaemon {
+                FakeDaemon::new(self.home.path(), Arc::clone(&self.world), host)
+            }
+
+            fn updates(&self) -> Vec<Value> {
+                let mut updates: Vec<Value> = Vec::new();
+                for status in self.seen.lock().unwrap().iter() {
+                    let update = status["update"].clone();
+                    if !update.is_null() && updates.last() != Some(&update) {
+                        updates.push(update);
+                    }
+                }
+                updates
+            }
+        }
+
+        fn steps_seen(updates: &[Value]) -> Vec<String> {
+            let mut steps: Vec<String> = Vec::new();
+            for update in updates {
+                let step = update["step"].as_str().unwrap().to_string();
+                if steps.last() != Some(&step) {
+                    steps.push(step);
+                }
+            }
+            steps
+        }
+
+        fn progress_in(updates: &[Value], step: &str) -> Vec<(u64, u64)> {
+            updates
+                .iter()
+                .filter(|update| update["step"] == step)
+                .map(|update| {
+                    (
+                        update["stepProgress"]["done"].as_u64().unwrap(),
+                        update["stepProgress"]["total"].as_u64().unwrap(),
+                    )
+                })
+                .collect()
+        }
+
+        fn rises_from_zero(progress: &[(u64, u64)]) -> bool {
+            progress.len() > 1
+                && progress.windows(2).all(|pair| pair[0].0 < pair[1].0)
+                && progress.first().is_some_and(|(done, _)| *done == 0)
+        }
+
+        fn ends_full(progress: &[(u64, u64)]) -> bool {
+            progress
+                .last()
+                .is_some_and(|(done, total)| done == total && *total > 0)
+        }
+
+        #[test]
+        fn an_install_reports_its_steps_in_order_with_rising_progress() {
+            let driven = Driven::new();
+            let daemon = driven.daemon(every_service_changes());
+
+            handle_line(r#"{"op":"install"}"#, &daemon);
+
+            let updates = driven.updates();
+            assert_eq!(
+                steps_seen(&updates),
+                ["preparing", "installing", "checkingHealth"]
+            );
+            for update in &updates {
+                assert_eq!(update["kind"], "install");
+                assert_eq!(
+                    update["steps"],
+                    json!(["preparing", "installing", "checkingHealth"])
+                );
+                assert_eq!(update["targetPlatformVersion"], "0.4.10");
+                assert_eq!(update["previousPlatformVersion"], "0.4.9");
+                assert_eq!(update["stuck"], false);
+            }
+            for step in ["preparing", "installing", "checkingHealth"] {
+                let progress = progress_in(&updates, step);
+                assert!(rises_from_zero(&progress), "{step}: {progress:?}");
+            }
+            assert!(ends_full(&progress_in(&updates, "preparing")));
+            assert_eq!(
+                progress_in(&updates, "installing"),
+                [(0, 5), (1, 5), (2, 5), (3, 5), (4, 5)]
+            );
+            assert_eq!(
+                progress_in(&updates, "checkingHealth"),
+                (0..60).map(|second| (second, 60)).collect::<Vec<_>>()
+            );
+
+            let after = local_status(&daemon);
+            assert_eq!(after["update"], Value::Null);
+            assert_eq!(after["maintenanceMode"], false);
+            assert_eq!(
+                after["lastUpdateResult"],
+                json!({"outcome": "installed", "platformVersion": "0.4.10"})
+            );
+        }
+
+        fn core_down() -> crate::install::HealthView {
+            let mut down = healthy();
+            down.postgres_ok = false;
+            down
+        }
+
+        fn steps_of_kind(updates: &[Value], kind: &str) -> Vec<String> {
+            let of_kind: Vec<Value> = updates
+                .iter()
+                .filter(|update| update["kind"] == kind)
+                .cloned()
+                .collect();
+            steps_seen(&of_kind)
+        }
+
+        #[test]
+        fn health_gate_seconds_restart_when_a_service_flaps() {
+            let driven = Driven::new();
+            let mut zigbee_down = healthy();
+            zigbee_down.zigbee_online = false;
+            *driven.world.during.lock().unwrap() =
+                vec![(0, healthy()), (20, zigbee_down), (22, healthy())];
+            let daemon = driven.daemon(every_service_changes());
+
+            handle_line(r#"{"op":"install"}"#, &daemon);
+
+            let expected: Vec<(u64, u64)> =
+                (0..20).chain(0..60).map(|second| (second, 60)).collect();
+            assert_eq!(progress_in(&driven.updates(), "checkingHealth"), expected);
+            assert_eq!(
+                local_status(&daemon)["lastUpdateResult"]["outcome"],
+                "installed"
+            );
+        }
+
+        #[test]
+        fn a_failed_health_gate_becomes_a_rollback_and_ends_rolled_back() {
+            let driven = Driven::new();
+            *driven.world.during.lock().unwrap() = vec![(0, core_down()), (700, healthy())];
+            let daemon = driven.daemon(every_service_changes());
+
+            handle_line(r#"{"op":"install"}"#, &daemon);
+
+            let updates = driven.updates();
+            assert_eq!(
+                steps_of_kind(&updates, "install"),
+                ["preparing", "installing", "checkingHealth"]
+            );
+            assert_eq!(
+                steps_of_kind(&updates, "rollback"),
+                ["rollingBack", "checkingHealth"]
+            );
+            let first_rollback = updates
+                .iter()
+                .position(|update| update["kind"] == "rollback")
+                .unwrap();
+            assert!(
+                updates[first_rollback..]
+                    .iter()
+                    .all(|update| update["kind"] == "rollback")
+            );
+            let rollback = &updates[first_rollback];
+            assert_eq!(rollback["steps"], json!(["rollingBack", "checkingHealth"]));
+            assert_eq!(rollback["targetPlatformVersion"], "0.4.9");
+            assert_eq!(rollback["previousPlatformVersion"], "0.4.10");
+            assert_eq!(rollback["reason"], "healthCheckFailed");
+            let restoring = progress_in(&updates, "rollingBack");
+            assert!(rises_from_zero(&restoring), "{restoring:?}");
+            assert!(ends_full(&restoring));
+
+            let after = local_status(&daemon);
+            assert_eq!(after["update"], Value::Null);
+            assert_eq!(after["maintenanceMode"], false);
+            assert_eq!(
+                after["lastUpdateResult"],
+                json!({"outcome": "rolledBack", "reason": "healthCheckFailed"})
+            );
+        }
+
+        #[test]
+        fn an_owner_rollback_ends_rolled_back_as_owner_requested() {
+            let driven = Driven::new();
+            let daemon = driven.daemon(every_service_changes());
+            handle_line(r#"{"op":"install"}"#, &daemon);
+            driven.seen.lock().unwrap().clear();
+
+            handle_line(r#"{"op":"rollback"}"#, &daemon);
+
+            let updates = driven.updates();
+            assert_eq!(steps_seen(&updates), ["rollingBack", "checkingHealth"]);
+            for update in &updates {
+                assert_eq!(update["kind"], "rollback");
+                assert_eq!(update["targetPlatformVersion"], "0.4.9");
+                assert_eq!(update["previousPlatformVersion"], "0.4.10");
+            }
+            assert_eq!(
+                local_status(&daemon)["lastUpdateResult"],
+                json!({"outcome": "rolledBack", "reason": "ownerRequested"})
+            );
+        }
+
+        #[test]
+        fn a_stuck_rollback_reports_stuck_until_a_retry_finishes_it() {
+            let driven = Driven::new();
+            let daemon = driven.daemon(every_service_changes());
+            handle_line(r#"{"op":"install"}"#, &daemon);
+            *driven.world.during.lock().unwrap() = vec![(0, core_down())];
+
+            handle_line(r#"{"op":"rollback"}"#, &daemon);
+
+            let stuck = local_status(&daemon);
+            assert_eq!(stuck["update"]["kind"], "rollback");
+            assert_eq!(stuck["update"]["stuck"], true);
+            assert_eq!(stuck["rollbackStuck"], true);
+            assert_eq!(stuck["maintenanceMode"], true);
+            assert_eq!(
+                stuck["lastUpdateResult"],
+                json!({"outcome": "rollbackStuck"})
+            );
+
+            *driven.world.during.lock().unwrap() = vec![(0, healthy())];
+            daemon.hourly();
+
+            let after = local_status(&daemon);
+            assert_eq!(after["update"], Value::Null);
+            assert_eq!(after["rollbackStuck"], false);
+            assert_eq!(after["maintenanceMode"], false);
+            assert_eq!(
+                after["lastUpdateResult"],
+                json!({"outcome": "rolledBack", "reason": "ownerRequested"})
+            );
+        }
+
+        #[test]
+        fn a_retried_rollback_left_stuck_by_an_older_updater_reports_its_update() {
+            let driven = Driven::new();
+            let daemon = driven.daemon(every_service_changes());
+            handle_line(r#"{"op":"install"}"#, &daemon);
+            *driven.world.during.lock().unwrap() = vec![(0, core_down())];
+            handle_line(r#"{"op":"rollback"}"#, &daemon);
+            std::fs::remove_file(driven.home.path().join("updater/update.json")).unwrap();
+            std::fs::remove_file(driven.home.path().join("updater/update-result.json")).unwrap();
+            driven.seen.lock().unwrap().clear();
+
+            *driven.world.during.lock().unwrap() = vec![(0, healthy())];
+            daemon.hourly();
+
+            let updates = driven.updates();
+            assert_eq!(steps_seen(&updates), ["rollingBack", "checkingHealth"]);
+            for update in &updates {
+                assert_eq!(update["kind"], "rollback");
+                assert_eq!(update["reason"], Value::Null);
+            }
+            let after = local_status(&daemon);
+            assert_eq!(after["update"], Value::Null);
+            assert_eq!(after["rollbackStuck"], false);
+            assert_eq!(after["lastUpdateResult"], json!({"outcome": "rolledBack"}));
+        }
+
+        #[test]
+        fn a_finished_rollback_an_older_updater_left_in_maintenance_reports_its_result() {
+            let driven = Driven::new();
+            let daemon = driven.daemon(every_service_changes());
+            handle_line(r#"{"op":"install"}"#, &daemon);
+            handle_line(r#"{"op":"rollback"}"#, &daemon);
+            std::fs::remove_file(driven.home.path().join("updater/update-result.json")).unwrap();
+            std::fs::write(driven.home.path().join("updater/maintenance"), b"1\n").unwrap();
+
+            daemon.hourly();
+
+            let after = local_status(&daemon);
+            assert_eq!(after["update"], Value::Null);
+            assert_eq!(after["maintenanceMode"], false);
+            assert_eq!(after["lastUpdateResult"], json!({"outcome": "rolledBack"}));
+        }
+
+        #[test]
+        fn an_update_record_left_after_maintenance_ended_reports_no_update() {
+            let driven = Driven::new();
+            let daemon = driven.daemon(every_service_changes());
+            let left = Arc::new(Mutex::new(None));
+            let reader = FakeDaemon::reader(driven.home.path());
+            let keep = Arc::clone(&left);
+            let record = driven.home.path().join("updater/update.json");
+            *driven.world.observer.lock().unwrap() = Some(Box::new(move || {
+                if local_status(&reader)["update"]["step"] == "checkingHealth" {
+                    *keep.lock().unwrap() = std::fs::read(&record).ok();
+                }
+            }));
+            handle_line(r#"{"op":"install"}"#, &daemon);
+            std::fs::write(
+                driven.home.path().join("updater/update.json"),
+                left.lock().unwrap().clone().unwrap(),
+            )
+            .unwrap();
+
+            let after = local_status(&daemon);
+            assert_eq!(after["maintenanceMode"], false);
+            assert_eq!(after["update"], Value::Null);
+            assert!(!crate::lan_status::lan_status(driven.home.path()).updating);
+        }
+
+        #[test]
+        fn the_update_result_outlives_a_restart_until_the_next_update_starts() {
+            let driven = Driven::new();
+            let daemon = driven.daemon(every_service_changes());
+            handle_line(r#"{"op":"install"}"#, &daemon);
+
+            let restarted = FakeDaemon::reader(driven.home.path());
+            assert_eq!(
+                local_status(&restarted)["lastUpdateResult"],
+                json!({"outcome": "installed", "platformVersion": "0.4.10"})
+            );
+
+            driven.seen.lock().unwrap().clear();
+            handle_line(r#"{"op":"rollback"}"#, &daemon);
+
+            let during = driven.seen.lock().unwrap().clone();
+            assert!(!during.is_empty());
+            assert!(
+                during
+                    .iter()
+                    .all(|status| status["lastUpdateResult"].is_null())
+            );
+            assert_eq!(
+                local_status(&restarted)["lastUpdateResult"]["outcome"],
+                "rolledBack"
+            );
+        }
+
+        fn matter_changes(platform_version: &str, matter: u8) -> FakeHost {
+            let mut manifest = release_manifest(pinned_services(matter), false);
+            manifest.platform_version = platform_version.to_string();
+            host_for(signed_with(&manifest, &release_signing_key()))
+        }
+
+        fn host_log(world: &World) -> Vec<String> {
+            world.log.lock().unwrap().clone()
+        }
+
+        #[test]
+        fn every_changed_image_is_pulled_before_maintenance_mode_starts() {
+            let driven = Driven::new();
+            *driven.world.missing_images.lock().unwrap() = vec![digest(9)];
+            let daemon = driven.daemon(matter_changes("0.4.10", 9));
+
+            handle_line(r#"{"op":"install"}"#, &daemon);
+
+            let log = host_log(&driven.world);
+            let pulls: Vec<&String> = log.iter().filter(|op| op.starts_with("pull ")).collect();
+            assert_eq!(
+                pulls,
+                [&format!(
+                    "pull example/nemu-matter@{} maintenance=false snapshot=false generation=1",
+                    digest(9)
+                )]
+            );
+            let pulled = log.iter().position(|op| op.starts_with("pull ")).unwrap();
+            let quiesced = log
+                .iter()
+                .position(|op| op.starts_with("quiesce "))
+                .unwrap();
+            assert!(pulled < quiesced, "{log:?}");
+            assert_eq!(
+                driven.world.recreated_services(),
+                ["mosquitto", "nemu-matter"]
+            );
+            assert_eq!(
+                local_status(&daemon)["lastUpdateResult"],
+                json!({"outcome": "installed", "platformVersion": "0.4.10"})
+            );
+        }
+
+        #[test]
+        fn a_failed_pull_refuses_the_release_before_maintenance_mode() {
+            let driven = Driven::new();
+            handle_line(
+                r#"{"op":"install"}"#,
+                &driven.daemon(matter_changes("0.4.10", 9)),
+            );
+            let before = local_status(&FakeDaemon::reader(driven.home.path()));
+            driven.world.log.lock().unwrap().clear();
+            driven.seen.lock().unwrap().clear();
+            driven.world.pull_failures.store(1, Ordering::SeqCst);
+            let daemon = driven.daemon(matter_changes("0.4.11", 10));
+
+            handle_line(r#"{"op":"install"}"#, &daemon);
+
+            let log = host_log(&driven.world);
+            assert!(
+                log.iter().all(|op| op.contains("maintenance=false")),
+                "{log:?}"
+            );
+            assert!(!log.iter().any(|op| op.starts_with("quiesce ")), "{log:?}");
+            assert!(driven.updates().is_empty());
+            let after = local_status(&daemon);
+            assert_eq!(after["update"], Value::Null);
+            assert_eq!(after["maintenanceMode"], false);
+            assert_eq!(after["lastUpdateResult"], before["lastUpdateResult"]);
+            assert_eq!(after["platformVersion"], "0.4.10");
+        }
+
+        #[test]
+        fn a_rollback_downloads_a_previous_image_that_was_pruned() {
+            let driven = Driven::new();
+            let daemon = driven.daemon(matter_changes("0.4.10", 9));
+            handle_line(r#"{"op":"install"}"#, &daemon);
+            *driven.world.missing_images.lock().unwrap() = vec![digest(3)];
+
+            handle_line(r#"{"op":"rollback"}"#, &daemon);
+
+            let after = local_status(&daemon);
+            assert_eq!(after["rollbackStuck"], false);
+            assert_eq!(after["maintenanceMode"], false);
+            assert_eq!(after["platformVersion"], "0.4.9");
+            assert_eq!(
+                after["lastUpdateResult"],
+                json!({"outcome": "rolledBack", "reason": "ownerRequested"})
+            );
+            assert!(driven.world.missing_images.lock().unwrap().is_empty());
+        }
+
+        #[test]
+        fn status_reports_the_same_update_fields_as_local_status() {
+            let driven = Driven::new();
+            let compared = Arc::new(Mutex::new(0));
+            let reader = FakeDaemon::reader(driven.home.path());
+            let count = Arc::clone(&compared);
+            *driven.world.observer.lock().unwrap() = Some(Box::new(move || {
+                let local = local_status(&reader);
+                let response = handle_line(r#"{"op":"status"}"#, &reader);
+                let full = serde_json::to_value(response).unwrap()["status"].clone();
+                for field in [
+                    "update",
+                    "lastUpdateResult",
+                    "maintenanceMode",
+                    "rollbackStuck",
+                ] {
+                    assert_eq!(full[field], local[field], "{field}");
+                }
+                if !local["update"].is_null() {
+                    *count.lock().unwrap() += 1;
+                }
+            }));
+            let daemon = driven.daemon(every_service_changes());
+
+            handle_line(r#"{"op":"install"}"#, &daemon);
+
+            assert!(*compared.lock().unwrap() > 0);
+            let response = handle_line(r#"{"op":"status"}"#, &daemon);
+            let full = serde_json::to_value(response).unwrap()["status"].clone();
+            assert_eq!(full["lastUpdateResult"]["outcome"], "installed");
+        }
     }
 }

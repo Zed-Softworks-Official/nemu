@@ -438,6 +438,7 @@ function slowSession(home: FakeController) {
             const relay = fake.createRelayTransport(options)
             return relay && slow(relay)
         },
+        probeLanUpdateStatus: fake.probeLanUpdateStatus,
     }
     const connection = connect({
         controllerId: home.controllerId,

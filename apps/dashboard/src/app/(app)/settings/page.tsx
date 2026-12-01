@@ -12,11 +12,16 @@ import {
     useAccessClientApprovalDecisions,
     useController,
 } from '@nemu/controller'
+import {
+    lastUpdateCopy,
+    rollbackReasonCopy,
+} from '@nemu/controller/update-copy'
 import type {
     AccessClient,
     AccessClientApproval,
     HouseholdMember,
     ReleaseChannel,
+    UpdateResult,
 } from '@nemu/protocol'
 import { Badge } from '@nemu/ui/components/badge'
 import { Button } from '@nemu/ui/components/button'
@@ -51,6 +56,9 @@ type ReleaseReadState =
     | { kind: 'current' }
     | { kind: 'newer'; platformVersion?: string }
     | { kind: 'error'; message: string }
+
+const UPDATE_NOT_STARTED = 'The Controller did not start the update'
+const ROLLBACK_NOT_STARTED = 'The Controller did not start the rollback'
 
 export default function SettingsPage() {
     const router = useRouter()
@@ -92,6 +100,8 @@ export default function SettingsPage() {
     const [copied, setCopied] = useState(false)
     const [platformVersion, setPlatformVersion] = useState<string | null>(null)
     const [releaseChannel, setReleaseChannel] = useState<string | null>(null)
+    const [lastUpdateResult, setLastUpdateResult] =
+        useState<UpdateResult | null>(null)
     const [updateState, setUpdateState] = useState<ReleaseReadState>({
         kind: 'idle',
     })
@@ -151,6 +161,7 @@ export default function SettingsPage() {
             const report = await getReleaseStatus()
             setPlatformVersion(report.platformVersion)
             setReleaseChannel(report.channel)
+            setLastUpdateResult(report.lastUpdateResult ?? null)
             setRollbackSnapshotAvailable(report.rollbackSnapshotAvailable)
             setRollbackStuck(report.rollbackStuck)
             setUpdateState(
@@ -165,6 +176,7 @@ export default function SettingsPage() {
         } catch (err) {
             setPlatformVersion(null)
             setReleaseChannel(null)
+            setLastUpdateResult(null)
             setRollbackSnapshotAvailable(false)
             setRollbackStuck(false)
             setUpdateState({
@@ -185,12 +197,12 @@ export default function SettingsPage() {
         setBusyInstall(true)
         setInstallError(null)
         try {
-            await installRelease(
+            const { started } = await installRelease(
                 updateState.kind === 'newer'
                     ? updateState.platformVersion
                     : undefined
             )
-            await readRelease()
+            if (!started) setInstallError(UPDATE_NOT_STARTED)
         } catch (err) {
             setInstallError(
                 err instanceof Error
@@ -206,8 +218,8 @@ export default function SettingsPage() {
         setBusyRollback(true)
         setRollbackError(null)
         try {
-            await rollbackRelease()
-            await readRelease()
+            const { started } = await rollbackRelease()
+            if (!started) setRollbackError(ROLLBACK_NOT_STARTED)
         } catch (err) {
             setRollbackError(
                 err instanceof Error
@@ -423,6 +435,28 @@ export default function SettingsPage() {
                                     <p className="mt-1 text-sm">
                                         {releaseChannelLabel(releaseChannel)}
                                     </p>
+                                </div>
+                                <div className="sm:col-span-2">
+                                    <p className="text-muted-foreground text-xs">
+                                        Last update
+                                    </p>
+                                    <p className="mt-1 text-sm">
+                                        {lastUpdateResult
+                                            ? lastUpdateCopy(lastUpdateResult)
+                                            : '—'}
+                                    </p>
+                                    {isOwner &&
+                                    lastUpdateResult?.outcome ===
+                                        'rolledBack' &&
+                                    lastUpdateResult.reason ? (
+                                        <p className="text-muted-foreground text-xs">
+                                            {
+                                                rollbackReasonCopy[
+                                                    lastUpdateResult.reason
+                                                ]
+                                            }
+                                        </p>
+                                    ) : null}
                                 </div>
                             </div>
                             {isOwner && connected ? (

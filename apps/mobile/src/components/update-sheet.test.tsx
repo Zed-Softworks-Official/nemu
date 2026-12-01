@@ -105,6 +105,14 @@ const pass = (ms = 5_000) =>
         await jest.advanceTimersByTimeAsync(ms)
     })
 
+async function passUntil(text: string) {
+    for (let waited = 0; waited < 30_000; waited += 1_000) {
+        if (screen.queryByText(text)) return
+        await pass(1_000)
+    }
+    expect(screen.getByText(text)).toBeTruthy()
+}
+
 beforeEach(() => jest.useFakeTimers())
 afterEach(() => jest.useRealTimers())
 
@@ -173,37 +181,26 @@ describe.each([
         ).toBeTruthy()
     })
 
-    it('shows Updating…, reconnects after the restart, and reports the install', async () => {
+    it('sends the install, and the Updating page follows it to its result', async () => {
         const controller = lake()
         const rendered = await openSheet(controller)
         await press('Install now')
 
-        await screen.findByText('Updating…')
-        expect(rendered.getSegments().at(-1)).toBe('settings')
+        expect(await screen.findByText('Updating Lake House')).toBeTruthy()
         expect(controller.releaseUpdates).toEqual([
             { type: 'install', via, platformVersion: '0.4.10' },
         ])
-        expect(screen.queryByText('Install update')).toBeNull()
 
         controller.restart()
-        await pass()
-        expect(
-            screen.getByText(
-                'The Controller is restarting. Reconnecting to Lake House…'
-            )
-        ).toBeTruthy()
-        await pass()
-        expect(screen.getByText('Updating…')).toBeTruthy()
-
+        await pass(15_000)
         controller.finishReleaseUpdate('installed')
-        await pass(10_000)
-        expect(screen.getByText('Release 0.4.10 was installed.')).toBeTruthy()
-        expect(screen.getByText('0.4.10')).toBeTruthy()
+        await passUntil('Updated to 0.4.10')
+        expect(rendered.getSegments().at(-1)).toBe('settings')
+        expect(
+            await screen.findByText('Last update: Installed Release 0.4.10.')
+        ).toBeTruthy()
         expect(screen.getByText('This is the latest Release.')).toBeTruthy()
         expect(controller.releaseUpdates).toHaveLength(1)
-
-        await press('Dismiss')
-        expect(screen.queryByText('Release 0.4.10 was installed.')).toBeNull()
     })
 
     it('refuses when the channel serves another Release by then', async () => {
@@ -221,53 +218,7 @@ describe.each([
         expect(controller.releaseStatus.maintenanceMode).toBe(false)
     })
 
-    it('does not claim a rollback from a snapshot that was already there', async () => {
-        const controller = lake('owner', { rollbackSnapshotAvailable: true })
-        await openSheet(controller)
-        await press('Install now')
-        await pass()
-        controller.restart()
-        await pass()
-        controller.finishReleaseUpdate('rolledBack')
-        await pass(10_000)
-        expect(
-            screen.getByText(
-                'The update did not complete. The Controller still runs Release 0.4.9.'
-            )
-        ).toBeTruthy()
-    })
-
-    it('keeps Updating… while the Controller is back but still in maintenance', async () => {
-        const controller = lake()
-        await openSheet(controller)
-        await press('Install now')
-        controller.restart()
-        await pass()
-        controller.finishRestart()
-        await pass(10_000)
-        expect(screen.getByText('Updating…')).toBeTruthy()
-    })
-
-    it('reports a failed install that rolled back', async () => {
-        const controller = lake('owner', {
-            rollbackSnapshotAvailable: false,
-        })
-        await openSheet(controller)
-        await press('Install now')
-        await pass()
-        controller.restart()
-        await pass()
-        controller.finishReleaseUpdate('rolledBack')
-        await pass(10_000)
-        expect(
-            screen.getByText(
-                'The new Release did not stay healthy, so the Controller rolled back to Release 0.4.9.'
-            )
-        ).toBeTruthy()
-        expect(isDisabled('Install update')).toBe(false)
-    })
-
-    it('rolls back after a confirmation and reports the previous Release', async () => {
+    it('rolls back after a confirmation and shows why it rolled back', async () => {
         const controller = lake()
         await openSettings(controller)
         await press('Roll back')
@@ -276,36 +227,34 @@ describe.each([
         await press('Roll back')
         await press('Roll back now')
 
-        await screen.findByText('Rolling back…')
+        expect(await screen.findByText('Rolling back Lake House')).toBeTruthy()
         expect(controller.releaseUpdates).toEqual([{ type: 'rollback', via }])
-        controller.restart()
-        await pass()
         controller.finishReleaseUpdate('rolledBack')
-        await pass(10_000)
-        expect(screen.getByText('Rolled back to Release 0.4.8.')).toBeTruthy()
+        await passUntil('Rolled back')
+        expect(
+            await screen.findByText('Last update: Rolled back.')
+        ).toBeTruthy()
+        expect(screen.getByText('An Owner asked to roll back.')).toBeTruthy()
+        expect(screen.getByText('0.4.8')).toBeTruthy()
     })
 
-    it('reports a rollback that could not finish and lets the Owner retry it', async () => {
-        const controller = lake()
+    it('lets the Owner retry a stuck rollback on a Controller that predates Updates', async () => {
+        const controller = lake('owner', {
+            maintenanceMode: true,
+            rollbackStuck: true,
+        })
         await openSettings(controller)
-        await press('Roll back')
-        await press('Roll back now')
-        await pass()
-        controller.finishReleaseUpdate('rollbackStuck')
-        await pass(10_000)
         expect(
             screen.getByText(
-                'The rollback could not finish. The Controller is in maintenance.'
+                'A rollback could not finish. The Controller keeps retrying, or you can retry it now.'
             )
         ).toBeTruthy()
-        expect(isDisabled('Roll back')).toBe(false)
         expect(isDisabled('Install update')).toBe(true)
+        expect(isDisabled('Roll back')).toBe(false)
 
         await press('Roll back')
         await press('Roll back now')
-        controller.finishReleaseUpdate('rolledBack')
-        await pass(10_000)
-        expect(screen.getByText('Rolled back to Release 0.4.8.')).toBeTruthy()
+        expect(controller.releaseUpdates).toEqual([{ type: 'rollback', via }])
     })
 
     it('shows the Controller’s refusal and starts nothing', async () => {

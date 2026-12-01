@@ -114,11 +114,6 @@ export {
     type RelayCounter,
     type WebRelayCounterOptions,
 } from './relay-counter.ts'
-export type {
-    ReleaseUpdate,
-    ReleaseUpdateKind,
-    ReleaseUpdateOutcome,
-} from './release-update.ts'
 export {
     clearRememberedBaseUrl,
     clearRememberedControllerId,
@@ -127,6 +122,7 @@ export {
     getRememberedControllerId,
     setRememberedBaseUrl,
     setRememberedControllerId,
+    webUpdateMemoryStore,
 } from './storage.ts'
 export { LanTransport } from './transports/lan.ts'
 export type { RelayApi, RelayTransportOptions } from './transports/relay.ts'
@@ -136,6 +132,18 @@ export type {
     ServiceLogTail,
     ServiceLogTailListener,
 } from './transports/types.ts'
+export type {
+    FollowedUpdate,
+    LastSeenUpdate,
+    UpdateMemoryStore,
+    UpdateOwnerDetails,
+} from './update-follower.ts'
+export {
+    createMemoryUpdateMemoryStore,
+    lastSeenUpdateSchema,
+    UPDATE_POLL_MS,
+    UPDATE_SILENCE_LIMIT_MS,
+} from './update-follower.ts'
 export type {
     AccessClientKeyDatabase,
     PersistentStorage,

@@ -1,5 +1,9 @@
-import { type ReleaseUpdate, useController } from '@nemu/controller'
-import type { UpdateStatusResponse } from '@nemu/protocol'
+import { useController } from '@nemu/controller'
+import {
+    lastUpdateCopy,
+    rollbackReasonCopy,
+} from '@nemu/controller/update-copy'
+import type { UpdateResult, UpdateStatusResponse } from '@nemu/protocol'
 import { useRouter, useSegments } from 'expo-router'
 import { useState } from 'react'
 import { View } from 'react-native'
@@ -24,7 +28,7 @@ const CHANNEL_LABELS: Record<UpdateStatusResponse['channel'], string> = {
  */
 export function ReleaseSettings() {
     const { activeHome } = useHomeSession()
-    const { status, releaseUpdate } = useController()
+    const { status } = useController()
     const { release, error } = useReleaseStatus()
     const live = isConnected(status)
     const home = activeHome?.name ?? 'this Home'
@@ -34,35 +38,22 @@ export function ReleaseSettings() {
             <Text className="font-semibold text-foreground text-lg">
                 Release
             </Text>
-            {releaseUpdate?.phase === 'updating' ? (
-                <Updating home={home} update={releaseUpdate} />
-            ) : (
-                <>
-                    {releaseUpdate ? (
-                        <UpdateResult update={releaseUpdate} />
-                    ) : null}
-                    {live ? null : (
-                        <Text className="text-muted-foreground text-sm">
-                            Connect to {home} to see its installed Release.
-                        </Text>
-                    )}
-                    {live && error ? (
-                        <Text accessibilityRole="alert" className="text-sm">
-                            {error}
-                        </Text>
-                    ) : release ? (
-                        <InstalledRelease
-                            home={home}
-                            live={live}
-                            release={release}
-                        />
-                    ) : live ? (
-                        <Text className="text-muted-foreground text-sm">
-                            Reading the installed Release…
-                        </Text>
-                    ) : null}
-                </>
+            {live ? null : (
+                <Text className="text-muted-foreground text-sm">
+                    Connect to {home} to see its installed Release.
+                </Text>
             )}
+            {live && error ? (
+                <Text accessibilityRole="alert" className="text-sm">
+                    {error}
+                </Text>
+            ) : release ? (
+                <InstalledRelease home={home} live={live} release={release} />
+            ) : live ? (
+                <Text className="text-muted-foreground text-sm">
+                    Reading the installed Release…
+                </Text>
+            ) : null}
         </View>
     )
 }
@@ -93,6 +84,12 @@ function InstalledRelease({
                     {CHANNEL_LABELS[release.channel]}
                 </Text>
             </View>
+            {release.lastUpdateResult ? (
+                <LastUpdate
+                    owner={role === 'owner'}
+                    result={release.lastUpdateResult}
+                />
+            ) : null}
             {release.newerReleaseAvailable ? (
                 <View className="gap-1">
                     <Text className="text-foreground text-sm">
@@ -116,6 +113,8 @@ function InstalledRelease({
     )
 }
 
+const ROLLBACK_NOT_STARTED = 'The Controller did not start the rollback'
+
 /** Hidden for Members; the Controller refuses them either way. */
 function OwnerReleaseActions({
     live,
@@ -126,7 +125,7 @@ function OwnerReleaseActions({
 }) {
     const router = useRouter()
     const segments = useSegments()
-    const { startReleaseUpdate } = useController()
+    const { rollbackRelease } = useController()
     const [confirming, setConfirming] = useState(false)
     const [starting, setStarting] = useState(false)
     const [error, setError] = useState<string | null>(null)
@@ -140,11 +139,10 @@ function OwnerReleaseActions({
         setStarting(true)
         setError(null)
         try {
-            await startReleaseUpdate('rollback')
+            const { started } = await rollbackRelease()
+            if (!started) throw new Error(ROLLBACK_NOT_STARTED)
         } catch (cause) {
-            setError(
-                errorMessage(cause, 'The Controller did not start the rollback')
-            )
+            setError(errorMessage(cause, ROLLBACK_NOT_STARTED))
             setConfirming(false)
         } finally {
             setStarting(false)
@@ -210,71 +208,24 @@ function OwnerReleaseActions({
     )
 }
 
-function Updating({
-    home,
-    update,
+function LastUpdate({
+    result,
+    owner,
 }: {
-    home: string
-    update: Extract<ReleaseUpdate, { phase: 'updating' }>
+    result: UpdateResult
+    owner: boolean
 }) {
+    const shown: UpdateResult = owner ? result : { outcome: result.outcome }
     return (
-        <View accessibilityLiveRegion="polite" className="gap-1">
-            <Text className="text-foreground text-sm">
-                {update.kind === 'install' ? 'Updating…' : 'Rolling back…'}
-            </Text>
+        <View className="gap-1">
             <Text className="text-muted-foreground text-sm">
-                {update.reconnecting
-                    ? `The Controller is restarting. Reconnecting to ${home}…`
-                    : 'The Controller restarts during this. Nemu reconnects on its own.'}
+                Last update: {lastUpdateCopy(shown)}.
             </Text>
+            {shown.outcome === 'rolledBack' && shown.reason ? (
+                <Text className="text-muted-foreground text-sm">
+                    {rollbackReasonCopy[shown.reason]}
+                </Text>
+            ) : null}
         </View>
     )
-}
-
-function UpdateResult({
-    update,
-}: {
-    update: Extract<ReleaseUpdate, { phase: 'finished' }>
-}) {
-    const { dismissReleaseUpdate } = useController()
-    return (
-        <View className="gap-2">
-            <Text accessibilityRole="alert" className="text-foreground text-sm">
-                {describeResult(update)}
-            </Text>
-            <View className="flex-row">
-                <Button
-                    onPress={dismissReleaseUpdate}
-                    title="Dismiss"
-                    variant="ghost"
-                />
-            </View>
-        </View>
-    )
-}
-
-function describeResult({
-    kind,
-    outcome,
-    release,
-}: Extract<ReleaseUpdate, { phase: 'finished' }>): string {
-    const version = release?.platformVersion
-    switch (outcome) {
-        case 'installed':
-            return `Release ${version} was installed.`
-        case 'rolledBack':
-            return kind === 'install'
-                ? `The new Release did not stay healthy, so the Controller rolled back to Release ${version}.`
-                : `Rolled back to Release ${version}.`
-        case 'rollbackStuck':
-            return 'The rollback could not finish. The Controller is in maintenance.'
-        case 'notCompleted':
-            return `The update did not complete. The Controller still runs Release ${version}.`
-        case 'notApplied':
-            return kind === 'install'
-                ? `The update was not installed. The Controller still runs Release ${version}.`
-                : `Nothing was rolled back. The Controller still runs Release ${version}.`
-        case 'unknown':
-            return 'The Controller did not report how it ended. Check the installed Release.'
-    }
 }

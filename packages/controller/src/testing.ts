@@ -32,6 +32,8 @@ import {
     type HouseholdMember,
     type IdentifyResponse,
     type LanSocket,
+    type LanUpdateStatus,
+    MAINTENANCE_ERROR_CODE,
     type MatterWifiResponse,
     type PatchDeviceRequest,
     type PatchRoomRequest,
@@ -48,9 +50,12 @@ import {
     type ServiceReport,
     type SessionResponse,
     type SessionRole,
+    type StepProgress,
     type SystemStatus,
     serviceLogErrorCode,
+    type UpdateKind,
     type UpdateStatusResponse,
+    type UpdateStep,
 } from '@nemu/protocol'
 import {
     type AccessClientKeyStore,
@@ -61,7 +66,6 @@ import {
 } from './access-client-keys.ts'
 import type { ControllerConnectors } from './connection.ts'
 import type { ProbeResult } from './discovery.ts'
-import type { ReleaseUpdateKind } from './release-update.ts'
 import type {
     ControllerTransport,
     ServiceLogTail,
@@ -131,12 +135,25 @@ export class FakeController {
     lanSessionRefused = false
     /** Set false to act as a Controller that cannot answer a Rooms request. */
     roomsAvailable = true
-    /** Override to script Command outcomes. */
-    commandResult: (command: DeviceCommand) => CommandResult = () => ({
-        requestId: `request-${this.commands.length}`,
-        ok: true,
-        outcome: 'accepted',
-    })
+    /**
+     * Override to script Command outcomes. By default, Core refuses a new
+     * Command while an Update holds maintenance and accepts it otherwise.
+     */
+    commandResult: (command: DeviceCommand) => CommandResult = () =>
+        this.releaseStatus?.maintenanceMode
+            ? {
+                  requestId: `request-${this.commands.length}`,
+                  ok: false,
+                  error: {
+                      code: MAINTENANCE_ERROR_CODE,
+                      message: 'the home is in maintenance',
+                  },
+              }
+            : {
+                  requestId: `request-${this.commands.length}`,
+                  ok: true,
+                  outcome: 'accepted',
+              }
     /** Commands received, in order, with the transport that carried them. */
     readonly commands: Array<{ command: DeviceCommand; via: TransportMode }> =
         []
@@ -240,9 +257,19 @@ export class FakeController {
     readonly releaseStatusRequests: TransportMode[] = []
     /** The Release a rollback returns to. */
     previousPlatformVersion = '0.0.0'
+    /**
+     * Whether the Updater serves its LAN Update status (port 6369). It
+     * answers while Core restarts, to a client on the Home network.
+     */
+    updaterServing = true
+    /**
+     * Set false to act as a Controller that predates Update records: Release
+     * status carries no Update or result, and no LAN status endpoint answers.
+     */
+    reportsUpdates = true
     /** Installs and rollbacks that reached this Controller. */
     readonly releaseUpdates: Array<{
-        type: ReleaseUpdateKind
+        type: UpdateKind
         via: TransportMode
         /** The confirmed Release, when the client sent one. */
         platformVersion?: string
@@ -503,7 +530,10 @@ export class FakeController {
             )
         }
         this.releaseStatusRequests.push(via)
-        return structuredClone(this.releaseStatus)
+        const release = structuredClone(this.releaseStatus)
+        if (this.reportsUpdates) return release
+        const { update: _update, lastUpdateResult: _result, ...older } = release
+        return older
     }
 
     /**
@@ -512,7 +542,7 @@ export class FakeController {
      * @internal
      */
     startReleaseUpdate(
-        type: ReleaseUpdateKind,
+        type: UpdateKind,
         via: TransportMode,
         platformVersion?: string
     ): ApplyUpdateResponse {
@@ -535,7 +565,47 @@ export class FakeController {
         }
         this.releaseUpdates.push({ type, via, platformVersion })
         release.maintenanceMode = true
+        const steps = FAKE_UPDATE_STEPS[type]
+        release.update = {
+            kind: type,
+            steps,
+            step: steps[0],
+            stepProgress: { done: 0, total: 0 },
+            stuck: false,
+            targetPlatformVersion:
+                type === 'install'
+                    ? (available ?? 'unknown')
+                    : this.previousPlatformVersion,
+            previousPlatformVersion: release.platformVersion,
+        }
         return { started: true }
+    }
+
+    advanceUpdate(step: UpdateStep, stepProgress: StepProgress): void {
+        const { update } = this.requireReleaseStatus()
+        if (!update) throw new Error('No Update is running')
+        update.step = step
+        update.stepProgress = stepProgress
+    }
+
+    /** @internal */
+    readLanUpdateStatus(): LanUpdateStatus {
+        if (
+            !this.clientNetwork.homeNetwork ||
+            !this.updaterServing ||
+            !this.reportsUpdates
+        ) {
+            throw new ApiError('network_error', 'Network Error')
+        }
+        const update = this.releaseStatus?.update
+        return update
+            ? {
+                  updating: true,
+                  kind: update.kind,
+                  step: update.step,
+                  stepProgress: { ...update.stepProgress },
+              }
+            : { updating: false, kind: null, step: null, stepProgress: null }
     }
 
     /** The Controller restarts: nothing answers over LAN or Relay. */
@@ -575,6 +645,31 @@ export class FakeController {
             release.platformVersion = this.previousPlatformVersion
         }
         if (outcome !== 'notApplied') release.rollbackSnapshotAvailable = true
+        release.update =
+            outcome === 'rollbackStuck'
+                ? {
+                      kind: 'rollback',
+                      steps: FAKE_UPDATE_STEPS.rollback,
+                      step: 'rollingBack',
+                      stepProgress: { done: 0, total: 0 },
+                      stuck: true,
+                  }
+                : undefined
+        if (outcome === 'installed') {
+            release.lastUpdateResult = {
+                outcome,
+                platformVersion: release.platformVersion,
+            }
+        }
+        if (outcome === 'rolledBack') {
+            release.lastUpdateResult = {
+                outcome,
+                reason:
+                    type === 'rollback'
+                        ? 'ownerRequested'
+                        : 'healthCheckFailed',
+            }
+        }
         release.rollbackStuck = outcome === 'rollbackStuck'
         release.maintenanceMode = outcome === 'rollbackStuck'
         this.finishRestart()
@@ -1388,6 +1483,11 @@ export function healthySystemStatus(): SystemStatus {
     }
 }
 
+const FAKE_UPDATE_STEPS: Record<UpdateKind, [UpdateStep, ...UpdateStep[]]> = {
+    install: ['preparing', 'installing', 'checkingHealth'],
+    rollback: ['rollingBack', 'checkingHealth'],
+}
+
 /**
  * Connectors that route discovery, identify, LAN, and Relay to fake
  * Controllers. Discovery returns the first reachable Controller whose
@@ -1443,6 +1543,16 @@ export function fakeControllerConnectors(
                 (candidate) => candidate.controllerId === controllerId
             )
             return controller?.createTransport('relay', accessClientId) ?? null
+        },
+        async probeLanUpdateStatus(url) {
+            const hostname = new URL(url).hostname
+            const controller = controllers.find(
+                (candidate) => new URL(candidate.baseUrl).hostname === hostname
+            )
+            if (!controller) {
+                throw new ApiError('network_error', 'Network Error')
+            }
+            return controller.readLanUpdateStatus()
         },
         async onHomeNetwork() {
             if (controllers.some((c) => !c.clientNetwork.homeNetworkSignal)) {

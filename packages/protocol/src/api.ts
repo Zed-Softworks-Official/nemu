@@ -34,6 +34,9 @@ export class ApiError extends Error {
 /** The client holds no connection to the Home, so nothing was sent. */
 export const NOT_CONNECTED_ERROR_CODE = 'not_connected'
 
+/** Core refuses a new Command with this while an Update holds maintenance. */
+export const MAINTENANCE_ERROR_CODE = 'maintenance'
+
 /** This device is not connected to the Relay, whatever the Controller does. */
 export const RELAY_DISCONNECTED_ERROR_CODE = 'relay_disconnected'
 
@@ -318,6 +321,64 @@ export const availableReleaseSchema = z.object({
 })
 export type AvailableRelease = z.infer<typeof availableReleaseSchema>
 
+export const updateKindSchema = z.enum(['install', 'rollback'])
+export type UpdateKind = z.infer<typeof updateKindSchema>
+
+export const updateStepSchema = z.enum([
+    'preparing',
+    'installing',
+    'checkingHealth',
+    'rollingBack',
+])
+export type UpdateStep = z.infer<typeof updateStepSchema>
+
+/**
+ * Progress through one step, in that step's unit: bytes copied or restored,
+ * services recreated, or seconds of the 60-second health check.
+ */
+export const stepProgressSchema = z.object({
+    done: z.number().int().nonnegative(),
+    total: z.number().int().nonnegative(),
+})
+export type StepProgress = z.infer<typeof stepProgressSchema>
+
+export const rollbackReasonSchema = z.enum([
+    'healthCheckFailed',
+    'recreateFailed',
+    'snapshotFailed',
+    'ownerRequested',
+    'commitFailed',
+])
+export type RollbackReason = z.infer<typeof rollbackReasonSchema>
+
+/** The Update the Controller is running. Versions and reason are Owner-only. */
+export const updateSchema = z.object({
+    kind: updateKindSchema,
+    steps: z.array(updateStepSchema),
+    step: updateStepSchema,
+    stepProgress: stepProgressSchema,
+    /** True while a rollback could not finish and is waiting for a retry. */
+    stuck: z.boolean(),
+    targetPlatformVersion: z.string().optional(),
+    previousPlatformVersion: z.string().optional(),
+    reason: rollbackReasonSchema.optional().catch(undefined),
+})
+export type Update = z.infer<typeof updateSchema>
+
+/** How the last Update ended. The version and reason are Owner-only. */
+export const updateResultSchema = z.discriminatedUnion('outcome', [
+    z.object({
+        outcome: z.literal('installed'),
+        platformVersion: z.string().optional(),
+    }),
+    z.object({
+        outcome: z.literal('rolledBack'),
+        reason: rollbackReasonSchema.optional().catch(undefined),
+    }),
+    z.object({ outcome: z.literal('rollbackStuck') }),
+])
+export type UpdateResult = z.infer<typeof updateResultSchema>
+
 export const releaseStatusSchema = z.object({
     platformVersion: z.string(),
     channel: releaseChannelSchema,
@@ -327,7 +388,35 @@ export const releaseStatusSchema = z.object({
     maintenanceMode: z.boolean(),
     rollbackSnapshotAvailable: z.boolean(),
     rollbackStuck: z.boolean(),
+    /**
+     * The Update running now. Absent when none runs, from Controllers that
+     * predate it, or when this client cannot read it: all mean unknown.
+     */
+    update: updateSchema.optional().catch(undefined),
+    /** How the last Update ended, until the next starts. Absent means unknown. */
+    lastUpdateResult: updateResultSchema.optional().catch(undefined),
 })
+
+/**
+ * The body of the Updater's unauthenticated LAN Update status endpoint (port
+ * 6369, ADR-0043). It carries no Platform version, reason or Home data: the
+ * copying steps' progress is a percentage, out of 100, not bytes.
+ */
+export const lanUpdateStatusSchema = z.discriminatedUnion('updating', [
+    z.object({
+        updating: z.literal(true),
+        kind: updateKindSchema,
+        step: updateStepSchema,
+        stepProgress: stepProgressSchema,
+    }),
+    z.object({
+        updating: z.literal(false),
+        kind: z.null(),
+        step: z.null(),
+        stepProgress: z.null(),
+    }),
+])
+export type LanUpdateStatus = z.infer<typeof lanUpdateStatusSchema>
 
 const legacyLanUpdateStatusSchema = z
     .object({

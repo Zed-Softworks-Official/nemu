@@ -1,5 +1,7 @@
 # Run the Updater as a systemd service behind a Unix socket
 
+ADR-0043 adds a read-only LAN endpoint for Update status.
+
 The Updater (ADR-0028) runs on the Controller host as `nemu-updater.service`. systemd starts the Updater wrapper, and the wrapper runs the installed Updater binary as a long-lived daemon. If that binary fails its startup check or crash-loops, the wrapper starts the previous binary. The daemon runs the hourly Release check and listens on a Unix socket under the Controller directory (`/opt/nemu/run/updater.sock`). Only `nemu-core` bind-mounts that socket. Owner status, install, rollback, and Release channel requests reach the Updater through Core over LAN or Relay. Members cannot make them.
 
 ## Considered options

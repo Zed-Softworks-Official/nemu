@@ -1,6 +1,9 @@
 import {
     type AccessClientKeyStore,
     createSecretAccessClientKeyStore,
+    type LastSeenUpdate,
+    lastSeenUpdateSchema,
+    type UpdateMemoryStore,
 } from '@nemu/controller'
 import { isControllerId } from '@nemu/protocol/relay-crypto'
 import * as SecureStore from 'expo-secure-store'
@@ -112,6 +115,45 @@ export function createSecureHomeSubnetStore(
         },
         clear(controllerId) {
             void SecureStore.deleteItemAsync(key(controllerId))
+        },
+    }
+}
+
+const UPDATE_MEMORY_WRITE_EVERY_MS = 60_000
+
+export function createSecureUpdateMemoryStore(
+    accountId: string
+): UpdateMemoryStore {
+    const key = (controllerId: string) =>
+        accountKey(accountId, `last-update.${secureSegment(controllerId)}`)
+    const written = new Map<string, LastSeenUpdate | null>()
+    return {
+        async load(controllerId) {
+            const raw = SecureStore.getItem(key(controllerId))
+            if (!raw) return null
+            try {
+                const parsed = lastSeenUpdateSchema.safeParse(JSON.parse(raw))
+                return parsed.success ? parsed.data : null
+            } catch {
+                return null
+            }
+        },
+        async save(controllerId, update) {
+            const last = written.get(controllerId)
+            const fresh =
+                update !== null &&
+                last != null &&
+                last.kind === update.kind &&
+                last.expectedUntil === update.expectedUntil &&
+                last.platformVersion === update.platformVersion &&
+                update.heardAt - last.heardAt < UPDATE_MEMORY_WRITE_EVERY_MS
+            if (fresh || (update === null && last === null)) return
+            written.set(controllerId, update)
+            if (update) {
+                SecureStore.setItem(key(controllerId), JSON.stringify(update))
+            } else {
+                await SecureStore.deleteItemAsync(key(controllerId))
+            }
         },
     }
 }

@@ -1,5 +1,6 @@
 import {
     type CommandResult,
+    MAINTENANCE_ERROR_CODE,
     NOT_CONNECTED_ERROR_CODE,
     NOT_PAIRED_ERROR_CODE,
 } from '@nemu/protocol'
@@ -16,7 +17,7 @@ const REJECTED_MESSAGES: Record<string, string> = {
     unavailable:
         'The Device is unavailable, so the Controller did not send this.',
     device_not_found: 'The Controller no longer has this Device.',
-    maintenance:
+    [MAINTENANCE_ERROR_CODE]:
         'The Home is being updated, so the Controller did not send this.',
     unauthorized: 'This phone is no longer allowed to control this Home.',
     forbidden: 'This phone is not allowed to control this Device.',

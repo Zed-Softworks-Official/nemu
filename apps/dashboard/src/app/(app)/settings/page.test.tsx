@@ -285,6 +285,29 @@ describe('Settings page', () => {
         )
     })
 
+    it('tells the Owner when the Controller does not start the Update', async () => {
+        const controller = home()
+        controller.role = 'owner'
+        if (controller.releaseStatus) {
+            controller.releaseStatus.availableRelease = {
+                platformVersion: '2026.12.0',
+            }
+            controller.releaseStatus.rollbackSnapshotAvailable = true
+        }
+        vi.spyOn(controller, 'startReleaseUpdate').mockReturnValue({
+            started: false,
+        })
+        renderWithController(<SettingsPage />, controller)
+        fireEvent.click(await screen.findByRole('button', { name: 'Install' }))
+        expect(
+            await screen.findByText('The Controller did not start the update')
+        ).toBeInTheDocument()
+        fireEvent.click(screen.getByRole('button', { name: 'Roll back' }))
+        expect(
+            await screen.findByText('The Controller did not start the rollback')
+        ).toBeInTheDocument()
+    })
+
     it('shows a Member the installed Release but hides Owner-only actions', async () => {
         const adaAsMember: HouseholdMember = { ...ADA, role: 'member' }
         renderWithController(
@@ -316,6 +339,41 @@ describe('Settings page', () => {
         ).not.toBeInTheDocument()
         expect(
             screen.queryByRole('button', { name: 'Install' })
+        ).not.toBeInTheDocument()
+    })
+
+    it('shows an Owner how the last Update ended, with the reason in plain words', async () => {
+        const controller = home()
+        if (controller.releaseStatus) {
+            controller.releaseStatus.lastUpdateResult = {
+                outcome: 'rolledBack',
+                reason: 'healthCheckFailed',
+            }
+        }
+        renderWithController(<SettingsPage />, controller)
+
+        expect(await screen.findByText('Rolled back')).toBeInTheDocument()
+        expect(
+            screen.getByText('The new Release didn’t pass its health check.')
+        ).toBeInTheDocument()
+    })
+
+    it('shows a Member how the last Update ended, without the reason', async () => {
+        const controller = home({ members: [CLEO, { ...ADA, role: 'member' }] })
+        if (controller.releaseStatus) {
+            controller.releaseStatus.lastUpdateResult = {
+                outcome: 'rolledBack',
+                reason: 'healthCheckFailed',
+            }
+        }
+        renderWithController(<SettingsPage />, controller)
+
+        expect(await screen.findByText('Rolled back')).toBeInTheDocument()
+        expect(
+            await within(card('People')).findByText('Cleo Vance')
+        ).toBeInTheDocument()
+        expect(
+            screen.queryByText('The new Release didn’t pass its health check.')
         ).not.toBeInTheDocument()
     })
 
