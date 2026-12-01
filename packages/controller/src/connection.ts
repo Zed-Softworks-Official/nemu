@@ -44,6 +44,7 @@ import {
     type SystemStatus,
     serviceLogErrorCode,
     statusFromMode,
+    type UpdateKind,
     type UpdateStatusResponse,
 } from '@nemu/protocol'
 import type { ConvexReactClient } from 'convex/react'
@@ -833,6 +834,7 @@ export class ControllerConnection {
             throw new Error('Install is not supported by this controller')
         }
         return this.expectingUpdate(
+            'install',
             await transport.installRelease(platformVersion)
         )
     }
@@ -842,13 +844,17 @@ export class ControllerConnection {
         if (!transport.rollbackRelease) {
             throw new Error('Rollback is not supported by this controller')
         }
-        return this.expectingUpdate(await transport.rollbackRelease())
+        return this.expectingUpdate(
+            'rollback',
+            await transport.rollbackRelease()
+        )
     }
 
     private expectingUpdate(
+        kind: UpdateKind,
         response: ApplyUpdateResponse
     ): ApplyUpdateResponse {
-        if (response.started) this.updates.expectUpdate()
+        if (response.started) this.updates.expectUpdate(kind)
         return response
     }
 

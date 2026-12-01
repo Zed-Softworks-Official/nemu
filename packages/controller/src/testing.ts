@@ -262,6 +262,11 @@ export class FakeController {
      * answers while Core restarts, to a client on the Home network.
      */
     updaterServing = true
+    /**
+     * Set false to act as a Controller that predates Update records: Release
+     * status carries no Update or result, and no LAN status endpoint answers.
+     */
+    reportsUpdates = true
     /** Installs and rollbacks that reached this Controller. */
     readonly releaseUpdates: Array<{
         type: UpdateKind
@@ -525,7 +530,10 @@ export class FakeController {
             )
         }
         this.releaseStatusRequests.push(via)
-        return structuredClone(this.releaseStatus)
+        const release = structuredClone(this.releaseStatus)
+        if (this.reportsUpdates) return release
+        const { update: _update, lastUpdateResult: _result, ...older } = release
+        return older
     }
 
     /**
@@ -586,7 +594,11 @@ export class FakeController {
      * @internal
      */
     readLanUpdateStatus(): LanUpdateStatus {
-        if (!this.clientNetwork.homeNetwork || !this.updaterServing) {
+        if (
+            !this.clientNetwork.homeNetwork ||
+            !this.updaterServing ||
+            !this.reportsUpdates
+        ) {
             throw new ApiError('network_error', 'Network Error')
         }
         const update = this.releaseStatus?.update

@@ -2,9 +2,9 @@ import {
     type AccessClientKeyStore,
     createSecretAccessClientKeyStore,
     type LastSeenUpdate,
+    lastSeenUpdateSchema,
     type UpdateMemoryStore,
 } from '@nemu/controller'
-import { updateKindSchema } from '@nemu/protocol'
 import { isControllerId } from '@nemu/protocol/relay-crypto'
 import * as SecureStore from 'expo-secure-store'
 
@@ -142,11 +142,8 @@ export function createSecureUpdateMemoryStore(
             const raw = SecureStore.getItem(key(controllerId))
             if (!raw) return null
             try {
-                const parsed = JSON.parse(raw) as Partial<LastSeenUpdate>
-                const kind = updateKindSchema.safeParse(parsed.kind)
-                return kind.success && typeof parsed.heardAt === 'number'
-                    ? { kind: kind.data, heardAt: parsed.heardAt }
-                    : null
+                const parsed = lastSeenUpdateSchema.safeParse(JSON.parse(raw))
+                return parsed.success ? parsed.data : null
             } catch {
                 return null
             }
@@ -157,6 +154,8 @@ export function createSecureUpdateMemoryStore(
                 update !== null &&
                 last != null &&
                 last.kind === update.kind &&
+                last.expectedUntil === update.expectedUntil &&
+                last.platformVersion === update.platformVersion &&
                 update.heardAt - last.heardAt < UPDATE_MEMORY_WRITE_EVERY_MS
             if (fresh || (update === null && last === null)) return
             written.set(controllerId, update)
