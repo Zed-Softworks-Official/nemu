@@ -259,6 +259,19 @@ pub async fn clear_rooms(pool: &DbPool) {
     .await;
 }
 
+/// Empties the Health trend, as on a Controller that has recorded nothing.
+pub async fn clear_health_trend(pool: &DbPool) {
+    use crate::db::schema::{health_trend_samples, health_trend_service_events};
+    use diesel::prelude::*;
+
+    on_test_database(pool, |conn| {
+        diesel::delete(health_trend_samples::table).execute(conn)?;
+        diesel::delete(health_trend_service_events::table).execute(conn)?;
+        Ok(())
+    })
+    .await;
+}
+
 /// Changes a Member's role behind the Controller's back, as another
 /// Controller process sharing the database would.
 pub async fn set_member_role(pool: &DbPool, user_id: &str, role: &str) {
