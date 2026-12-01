@@ -93,7 +93,9 @@ pub enum UpdateResult {
         platform_version: String,
     },
     RolledBack {
-        reason: RollbackReason,
+        /// Absent for a rollback an Updater that predates Update records began.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<RollbackReason>,
     },
     RollbackStuck,
 }
@@ -125,12 +127,15 @@ pub(crate) fn begin_install<'a>(
     enter(controller_dir, UpdateStep::Preparing, snapshot_bytes)
 }
 
-/// Starts an Owner's rollback. Its steps begin when the restore does.
-pub(crate) fn begin_owner_rollback(
+/// Starts a rollback: an Owner's, or, without a reason, the retry of one an
+/// Updater that predates Update records left stuck. Its steps begin when the
+/// restore does.
+pub(crate) fn begin_rollback(
     controller_dir: &Path,
     target: Option<String>,
     previous: Option<String>,
     started_at: u64,
+    reason: Option<RollbackReason>,
 ) {
     begin(
         controller_dir,
@@ -138,7 +143,7 @@ pub(crate) fn begin_owner_rollback(
         target,
         previous,
         started_at,
-        Some(RollbackReason::OwnerRequested),
+        reason,
     );
 }
 
@@ -187,13 +192,23 @@ pub(crate) fn installed(controller_dir: &Path, platform_version: &str) {
 
 /// Ends an install that stopped before it changed the Release.
 pub(crate) fn abandoned(controller_dir: &Path, reason: RollbackReason) {
-    finish(controller_dir, &UpdateResult::RolledBack { reason });
+    finish(
+        controller_dir,
+        &UpdateResult::RolledBack {
+            reason: Some(reason),
+        },
+    );
 }
 
 /// Ends the rollback the record holds, with the reason it started for.
 pub(crate) fn rolled_back(controller_dir: &Path) {
-    if let Some(reason) = current(controller_dir).and_then(|update| update.reason) {
-        finish(controller_dir, &UpdateResult::RolledBack { reason });
+    if let Some(update) = current(controller_dir) {
+        finish(
+            controller_dir,
+            &UpdateResult::RolledBack {
+                reason: update.reason,
+            },
+        );
     }
 }
 
