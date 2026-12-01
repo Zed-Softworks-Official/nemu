@@ -23,6 +23,7 @@ import {
     type IdentifyResponse,
     type LanSocket,
     type LanUpdateStatus,
+    MAINTENANCE_ERROR_CODE,
     type MatterWifiResponse,
     NOT_CONNECTED_ERROR_CODE,
     type PatchDeviceRequest,
@@ -1319,9 +1320,6 @@ function notConnected(message: string): ApiError {
 }
 
 const MAX_SKIPPED_TICKS = 31
-
-/** Core refuses a new Command with this while an Update holds maintenance. */
-const MAINTENANCE_ERROR_CODE = 'maintenance'
 
 /** Skips twice as many re-probe ticks after each LAN refusal in a row. */
 class LanBackoff {
