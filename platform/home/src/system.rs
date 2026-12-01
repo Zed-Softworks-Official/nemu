@@ -15,6 +15,7 @@ use crate::error::Result;
 use crate::health::check_db;
 use crate::pairing::members::active_membership;
 use crate::state::Home;
+use crate::updater_control::ReleaseStatus;
 
 const TEMPERATURE_WARNING_CELSIUS: f64 = 70.0;
 const TEMPERATURE_CRITICAL_CELSIUS: f64 = 80.0;
@@ -321,7 +322,10 @@ impl SystemMonitor {
 }
 
 /// A service whose source has never reported is left out.
-async fn service_statuses(home: &Home) -> Vec<(Service, ServiceStatus)> {
+async fn service_statuses(
+    home: &Home,
+    release: &std::result::Result<ReleaseStatus, String>,
+) -> Vec<(Service, ServiceStatus)> {
     let flag = ServiceStatus::from_flag;
     let health = &home.health;
     [
@@ -331,7 +335,7 @@ async fn service_statuses(home: &Home) -> Vec<(Service, ServiceStatus)> {
         (Service::Zigbee, Some(flag(health.zigbee()))),
         (Service::Matter, Some(flag(health.matter()))),
         (Service::Wifi, health.wifi().map(flag)),
-        (Service::Updater, Some(flag(home.updater.status().is_ok()))),
+        (Service::Updater, Some(flag(release.is_ok()))),
         (Service::RelayLink, health.relay_link().map(flag)),
         (
             Service::ConvexLink,
@@ -343,16 +347,27 @@ async fn service_statuses(home: &Home) -> Vec<(Service, ServiceStatus)> {
     .collect()
 }
 
+struct Sample {
+    cpu: Reading<f64>,
+    services: Vec<ServiceReport>,
+    release: Option<ReleaseStatus>,
+}
+
 /// Samples the CPU and services, so the sustained-CPU rule and each
 /// service's `since` hold even while nobody reads the System status.
-async fn sample(home: &Home) -> (Reading<f64>, Vec<ServiceReport>) {
+async fn sample(home: &Home) -> Sample {
     let monitor = &home.system;
-    let statuses = service_statuses(home).await;
+    let release = home.updater.status_check();
+    let statuses = service_statuses(home, &release).await;
     let cpu_times = monitor.host.readings().cpu.ok();
     let now = monitor.now();
     let mut cpu = locked(&monitor.cpu);
     cpu.observe(cpu_times, now);
-    (cpu.reading(now), monitor.observe_services(statuses, now))
+    Sample {
+        cpu: cpu.reading(now),
+        services: monitor.observe_services(statuses, now),
+        release: release.ok(),
+    }
 }
 
 pub fn spawn_sampler(home: Home) {
@@ -367,10 +382,13 @@ pub fn spawn_sampler(home: Home) {
 
 pub async fn read_system_status(home: &Home, auth: &AuthenticatedClient) -> Result<SystemStatus> {
     active_membership(&home.db, auth).await?;
-    let (cpu, services) = sample(home).await;
+    let Sample {
+        cpu,
+        services,
+        release,
+    } = sample(home).await;
     let readings = home.system.host.readings();
     let disk = home.capabilities.postgres_data_dir().usage().ok();
-    let release = home.updater.status().ok();
     let history = history_budget::load_snapshot(home)
         .await
         .ok()

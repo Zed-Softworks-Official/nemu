@@ -48,6 +48,10 @@ pub struct SwitchChannelOutcome {
 
 pub trait UpdaterControl: Send + Sync {
     fn status(&self) -> Result<ReleaseStatus, String>;
+    /// [`Self::status`] for the System status, which waits only briefly.
+    fn status_check(&self) -> Result<ReleaseStatus, String> {
+        self.status()
+    }
     /// Installs the newer Release. With `platform_version`, the Updater refuses
     /// any other one.
     fn install(&self, platform_version: Option<&str>) -> Result<(), String>;
