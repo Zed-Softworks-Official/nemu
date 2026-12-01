@@ -88,3 +88,24 @@ async fn a_link_on_a_lan_host_route_reports_itself_as_one() {
     assert!(route.remote.address.ip().is_loopback());
     assert!(route.is_lan_host_route());
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_browser_offering_only_an_mdns_name_still_connects_on_a_lan_host_route() {
+    let endpoint = loopback_endpoint();
+    let mut browser = Browser::offer().await;
+    let offer = browser.offer_hiding_addresses();
+    assert!(offer.contains(".local "), "{offer}");
+    assert!(!offer.contains("127.0.0.1 "), "{offer}");
+
+    let (answer, mut link) = endpoint
+        .accept(ClientKey::new("client-a"), &offer)
+        .await
+        .unwrap();
+    browser.accept_answer(&answer.sdp).await;
+    browser.send(b"hello from a hidden address").await;
+    assert_eq!(link.recv().await.unwrap(), b"hello from a hidden address");
+
+    let route = link.route().await.expect("a connected link has a route");
+    assert_eq!(route.remote.kind, CandidateKind::PeerReflexive);
+    assert!(route.is_lan_host_route());
+}
