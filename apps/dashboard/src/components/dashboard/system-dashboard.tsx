@@ -69,7 +69,7 @@ export function SystemDashboard() {
         }
     }, [attempt, connected, getSystemStatus])
 
-    const stale = unreachable !== null || readFailed
+    const stale = !connected || unreachable !== null || readFailed
 
     return (
         <div className="mx-auto flex w-full max-w-7xl flex-col gap-6">
