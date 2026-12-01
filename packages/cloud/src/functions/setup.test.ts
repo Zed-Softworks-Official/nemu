@@ -3,6 +3,7 @@ import { convexTest } from 'convex-test'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { CONTROLLER_JWT_ISSUER } from '../lib/controllerAuth'
 import {
+    CLAIM_WINDOW_MS,
     MAX_SETUP_CHARS,
     SETUP_ACCOUNT_LIMIT,
     SETUP_CONTROLLER_LIMIT,
@@ -28,14 +29,14 @@ type TestConvex = ReturnType<typeof newConvex>
 
 function setup() {
     const t = newConvex()
-    return { t, client: account(t, USER_ID), controller: controller(t) }
+    return { t, client: account(t, USER_ID), controller: asController(t) }
 }
 
 function account(t: TestConvex, subject: string) {
     return t.withIdentity({ subject, issuer: 'https://clerk.nemu.test' })
 }
 
-function controller(t: TestConvex, controllerId = CONTROLLER_ID) {
+function asController(t: TestConvex, controllerId = CONTROLLER_ID) {
     return t.withIdentity({
         subject: controllerId,
         issuer: CONTROLLER_JWT_ISSUER,
@@ -88,7 +89,7 @@ describe('Connection-setup mailbox', () => {
         const { t, client } = setup()
         await seedController(t)
         await seedController(t, 'controller-2')
-        const other = controller(t, 'controller-2')
+        const other = asController(t, 'controller-2')
         const setupId = await client.mutation(api.setup.postOffer, {
             controllerId: CONTROLLER_ID,
             offer: OFFER,
@@ -279,5 +280,164 @@ describe('Connection-setup mailbox', () => {
             controllerId: 'controller-2',
             offer: OFFER,
         })
+    })
+})
+
+describe('Claim window and "on your network"', () => {
+    const HOME_IP = '203.0.113.7'
+
+    async function reportWindow(
+        caller: TestConvex | ReturnType<TestConvex['withIdentity']>,
+        body: unknown,
+        forwardedFor = HOME_IP
+    ) {
+        return await caller.fetch('/controllers/claim-window', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Forwarded-For': forwardedFor,
+            },
+            body: JSON.stringify(body),
+        })
+    }
+
+    async function onNetwork(
+        caller: TestConvex | ReturnType<TestConvex['withIdentity']>,
+        forwardedFor = HOME_IP
+    ) {
+        return await caller.fetch('/controllers/on-your-network', {
+            method: 'GET',
+            headers: { 'X-Forwarded-For': forwardedFor },
+        })
+    }
+
+    async function listed(
+        caller: ReturnType<TestConvex['withIdentity']>,
+        forwardedFor = HOME_IP
+    ) {
+        const response = await onNetwork(caller, forwardedFor)
+        expect(response.status).toBe(200)
+        return ((await response.json()) as { controllers: unknown[] })
+            .controllers
+    }
+
+    function closesIn(ms: number) {
+        return { open: true, closesAt: Date.now() + ms }
+    }
+
+    async function storedWindows(t: TestConvex) {
+        return await t.run(async (ctx) =>
+            ctx.db.query('openClaimWindows').collect()
+        )
+    }
+
+    test("a browser on the Controller's public network lists it while its Claim window is open", async () => {
+        const { t, client, controller } = setup()
+        await seedController(t)
+
+        expect(await listed(client)).toEqual([])
+        const response = await reportWindow(controller, closesIn(10 * 60_000))
+        expect(response.status).toBe(200)
+
+        expect(await listed(client)).toEqual([
+            { controllerId: CONTROLLER_ID, name: `Home ${CONTROLLER_ID}` },
+        ])
+        expect(await listed(client, '198.51.100.20')).toEqual([])
+    })
+
+    test('closing the Claim window clears the public IP', async () => {
+        const { t, client, controller } = setup()
+        await seedController(t)
+        await reportWindow(controller, closesIn(10 * 60_000))
+
+        const response = await reportWindow(controller, { open: false })
+        expect(response.status).toBe(200)
+
+        expect(await listed(client)).toEqual([])
+        expect(await storedWindows(t)).toEqual([])
+    })
+
+    test('an expired Claim window is not listed and its public IP is deleted', async () => {
+        const { t, client, controller } = setup()
+        await seedController(t)
+        await reportWindow(controller, closesIn(10 * 60_000))
+
+        vi.advanceTimersByTime(10 * 60_000 + 1)
+        expect(await listed(client)).toEqual([])
+        await t.mutation(internal.setup.cleanup, {})
+        expect(await storedWindows(t)).toEqual([])
+    })
+
+    test('a reported window never outlasts the Claim window length', async () => {
+        const { t, client, controller } = setup()
+        await seedController(t)
+        await reportWindow(controller, closesIn(2 * CLAIM_WINDOW_MS))
+
+        vi.advanceTimersByTime(CLAIM_WINDOW_MS + 1)
+        expect(await listed(client)).toEqual([])
+    })
+
+    test('an IPv6 network matches on its /64 prefix', async () => {
+        const { t, client, controller } = setup()
+        await seedController(t)
+        await reportWindow(controller, closesIn(60_000), '2001:db8:1:2::10')
+
+        expect(await listed(client, '2001:DB8:1:2:abcd::1')).toHaveLength(1)
+        expect(await listed(client, '2001:db8:1:3::10')).toEqual([])
+    })
+
+    test('the address Convex appends to X-Forwarded-For counts, not one a caller sent', async () => {
+        const { t, client, controller } = setup()
+        await seedController(t)
+        await reportWindow(
+            controller,
+            closesIn(60_000),
+            `198.51.100.9, ${HOME_IP}`
+        )
+
+        expect(await listed(client)).toHaveLength(1)
+        expect(await listed(client, `${HOME_IP}, 198.51.100.20`)).toEqual([])
+    })
+
+    test('only an Account lists, and only a known Controller reports its window', async () => {
+        const { t, client, controller } = setup()
+        await seedController(t)
+
+        expect((await onNetwork(t)).status).toBe(401)
+        expect((await onNetwork(controller)).status).toBe(401)
+        expect((await reportWindow(t, closesIn(60_000))).status).toBe(401)
+        expect((await reportWindow(client, closesIn(60_000))).status).toBe(401)
+        expect(
+            (
+                await reportWindow(
+                    asController(t, 'controller-unknown'),
+                    closesIn(60_000)
+                )
+            ).status
+        ).toBe(404)
+        expect((await reportWindow(controller, { open: 'yes' })).status).toBe(
+            400
+        )
+        expect(
+            (await reportWindow(controller, closesIn(60_000), '')).status
+        ).toBe(400)
+        expect(await storedWindows(t)).toEqual([])
+    })
+
+    test('the dashboard may call the listing from another origin', async () => {
+        const { t } = setup()
+        const response = await t.fetch('/controllers/on-your-network', {
+            method: 'OPTIONS',
+            headers: {
+                Origin: 'https://app.nemu.sh',
+                'Access-Control-Request-Method': 'GET',
+                'Access-Control-Request-Headers': 'authorization',
+            },
+        })
+        expect(response.status).toBe(204)
+        expect(response.headers.get('Access-Control-Allow-Origin')).toBe('*')
+        expect(
+            response.headers.get('Access-Control-Allow-Headers')?.toLowerCase()
+        ).toContain('authorization')
     })
 })
