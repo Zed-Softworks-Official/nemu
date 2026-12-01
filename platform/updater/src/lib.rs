@@ -37,9 +37,9 @@ pub use manifest::{
 };
 
 pub use publish::{
-    BuildInputs, ChannelVersions, CutRelease, ImageTag, PublishAction, PublishDecision,
-    PublishError, PublishPlan, PublishRequest, PublishSource, ReleaseRequest, ResolvedService,
-    decide, plan_publish, signing_key_from_base64,
+    BuildInputs, ChannelVersions, CutRelease, ImageTag, LogReaderBinaries, PublishAction,
+    PublishDecision, PublishError, PublishPlan, PublishRequest, PublishSource, ReleaseRequest,
+    ResolvedService, decide, plan_publish, signing_key_from_base64,
 };
 
 use version::PlatformVersion;

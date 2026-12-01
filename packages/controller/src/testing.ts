@@ -225,6 +225,8 @@ export class FakeController {
         transport: FakeTransport
         listener: ServiceLogTailListener
     }>()
+    /** Transports that carried a session read. */
+    readonly sessionRequests: TransportMode[] = []
     /** Transports that carried a Release status read. */
     readonly releaseStatusRequests: TransportMode[] = []
     /** The Release a rollback returns to. */
@@ -1106,6 +1108,7 @@ export class FakeTransport implements ControllerTransport {
 
     async getSession(): Promise<SessionResponse> {
         this.authorize()
+        this.controller.sessionRequests.push(this.mode)
         return this.controller.session()
     }
 

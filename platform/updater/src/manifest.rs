@@ -4,6 +4,7 @@ use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
 use crate::ReleaseChannel;
+use crate::install::UpdaterArch;
 
 /// Compose services a Release pins by digest.
 ///
@@ -18,6 +19,18 @@ pub const RELEASE_SERVICES: [&str; 5] = [
 ];
 
 pub(crate) const STACK_FILES: [&str; 2] = ["docker-compose.yml", "mosquitto/mosquitto.conf"];
+
+/// Where a Release carries the Log reader binary for `arch`, base64-encoded.
+///
+/// It rides as a stack file, not a manifest field: every Updater since 0.1.0
+/// skips a stack path it does not know, but rejects a field it does not know.
+/// No Updater writes it to the Controller directory.
+pub fn log_reader_stack_path(arch: UpdaterArch) -> &'static str {
+    match arch {
+        UpdaterArch::Amd64 => "log-reader/amd64.base64",
+        UpdaterArch::Arm64 => "log-reader/arm64.base64",
+    }
+}
 
 /// One service image, pinned by digest. `image` is the repository without a tag.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

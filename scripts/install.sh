@@ -1,10 +1,11 @@
 #!/usr/bin/env sh
 # Nemu controller installer for Ubuntu Server (amd64 / arm64).
 #
-# Installs the host Updater (nemu-updater.service) and the Home's Release
-# channel's signed Release, then starts the stack. After that the Home updates
-# through the Updater. Re-running it on an existing Home installs the Updater,
-# removes Watchtower, and keeps .env, the Zigbee serial override, and Home data.
+# Installs the host Updater (nemu-updater.service), the host Log reader
+# (nemu-logs.service), and the Home's Release channel's signed Release, then
+# starts the stack. After that the Home updates through the Updater. Re-running
+# it on an existing Home installs the Updater and the Log reader, removes
+# Watchtower, and keeps .env, the Zigbee serial override, and Home data.
 #
 # Environment variables must be passed to `sh`, not `curl`. `sudo` resets the
 # environment, so prefix vars on the `sudo … sh` side (or pass flags after `--`).
@@ -50,6 +51,8 @@ WRAPPER="${UPDATER_DIR}/wrapper"
 PIN_FILE="${UPDATER_DIR}/release-public-key"
 INSTALLED_RELEASE="${UPDATER_DIR}/installed-release.json"
 UNIT_FILE="/etc/systemd/system/nemu-updater.service"
+LOG_READER_BIN="${INSTALL_DIR}/log-reader/nemu-logs"
+LOG_READER_UNIT_FILE="/etc/systemd/system/nemu-logs.service"
 
 # Release-signing public key (base64 of the 32-byte ed25519 key). It is the
 # first wrapper pin on a new Home. A Home that already has a pin keeps it: a
@@ -600,6 +603,17 @@ fetch_release() {
   if ! "${work}/updater" version 2>/dev/null | grep -q '^nemu-updater'; then
     die "The ${channel} Release (${RELEASE_VERSION}) predates the host Updater and cannot be installed by this script. Wait for a newer ${channel} Release."
   fi
+
+  # The Log reader rides as a stack file that no Updater writes to disk.
+  # A Release published before it existed has none.
+  log_reader_path="log-reader/${arch}.base64"
+  if jq -e --arg path "${log_reader_path}" \
+    'any(.stackFiles[]; .path == $path and (.contents | length > 0))' "${work}/signed.json" >/dev/null; then
+    jq -jer --arg path "${log_reader_path}" \
+      'first(.stackFiles[] | select(.path == $path)) | .contents' "${work}/signed.json" \
+      | base64 -d >"${work}/log-reader" 2>/dev/null \
+      || die "the ${channel} Release has an unreadable Log reader for ${arch}"
+  fi
 }
 
 # Stops a Watchtower-era stack before its compose file is replaced. Named
@@ -710,7 +724,8 @@ prepare_home_data() {
   mkdir -p "${INSTALL_DIR}/volumes/postgres" "${INSTALL_DIR}/mosquitto/data" "${INSTALL_DIR}/volumes/matter"
   # nemu-matter runs as uid 1000.
   chown -R 1000:1000 "${INSTALL_DIR}/volumes/matter"
-  # The Updater socket directory. The daemon sets its mode and the socket owner.
+  # The Updater and Log reader socket directory. Each daemon sets its own
+  # socket's mode and owner.
   mkdir -p "${INSTALL_DIR}/run"
 }
 
@@ -759,6 +774,39 @@ EOF
   systemctl restart nemu-updater.service
 }
 
+# Installs the Log reader the Release carries and (re)starts nemu-logs.service.
+# It runs as root to read Docker's and journald's logs, and hands its socket
+# under run/ to nemu-core's uid (ADR-0042).
+install_log_reader() {
+  work="$1"
+  if [ ! -s "${work}/log-reader" ]; then
+    warn "The ${CHANNEL} Release (${RELEASE_VERSION}) has no Log reader; the Updater installs it with a later Release."
+    return 0
+  fi
+  log "Installing nemu-logs.service"
+  mkdir -p "$(dirname "${LOG_READER_BIN}")"
+  install -m 0755 "${work}/log-reader" "${LOG_READER_BIN}"
+  cat >"${LOG_READER_UNIT_FILE}" <<UNIT
+[Unit]
+Description=Nemu Log reader
+Documentation=https://github.com/Zed-Softworks-Official/nemu/blob/master/docs/deployment/install.md
+After=docker.service
+
+[Service]
+Type=simple
+Environment=NEMU_DIR=${INSTALL_DIR}
+ExecStart=${LOG_READER_BIN}
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  systemctl daemon-reload
+  systemctl enable nemu-logs.service >/dev/null 2>&1
+  systemctl restart nemu-logs.service
+}
+
 install_matter_trust_roots() {
   fetch_script="${INSTALL_DIR}/fetch-matter-roots.sh"
   manifest="${INSTALL_DIR}/matter-roots.sha256"
@@ -800,17 +848,18 @@ start_stack() {
   docker compose up -d --remove-orphans
 }
 
-wait_for_updater() {
+# wait_for_socket <socket under run/> <service name> <systemd unit>
+wait_for_socket() {
   i=0
   while [ "$i" -lt 15 ]; do
-    if [ -S "${INSTALL_DIR}/run/updater.sock" ]; then
-      log "The Updater is running"
+    if [ -S "${INSTALL_DIR}/run/$1" ]; then
+      log "The $2 is running"
       return 0
     fi
     i=$((i + 1))
     sleep 1
   done
-  warn "The Updater socket did not appear. Check: journalctl -u nemu-updater"
+  warn "The $2 socket did not appear. Check: journalctl -u $3"
   return 1
 }
 
@@ -897,7 +946,8 @@ Nemu is installed.
 Release channel: ${CHANNEL} (Platform ${INSTALLED_VERSION:-unknown})
 The Updater (systemctl status nemu-updater) checks hourly and installs newer
 Releases on that channel. Owners can install, roll back, and switch channel in
-dashboard Settings.
+dashboard Settings. The Log reader (systemctl status nemu-logs) shows Owners
+each service's log on the dashboard and mobile.
 
 EOF
 }
@@ -1020,13 +1070,17 @@ main() {
   write_files
   prepare_home_data
   install_updater "${work}" "${CHANNEL}"
+  install_log_reader "${work}"
   INSTALLED_VERSION="$(jq -r '.platformVersion // empty' "${INSTALLED_RELEASE}" 2>/dev/null || true)"
   install_matter_trust_roots
   start_stack
   install_updater_service
   wait_for_health || true
   advertise_mdns || true
-  wait_for_updater || true
+  wait_for_socket updater.sock Updater nemu-updater || true
+  if [ -s "${work}/log-reader" ]; then
+    wait_for_socket logs.sock "Log reader" nemu-logs || true
+  fi
   print_next_steps
   print_claim || true
 }

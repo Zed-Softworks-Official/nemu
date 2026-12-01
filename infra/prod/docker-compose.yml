@@ -1,7 +1,14 @@
+# Docker keeps each service's log, capped so it cannot fill the disk. Nemu
+# stores no Service log; the Log reader reads these (ADR-0042).
 services:
   mosquitto:
     image: eclipse-mosquitto:2
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
     volumes:
       - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - ./mosquitto/data:/mosquitto/data
@@ -15,6 +22,11 @@ services:
   zigbee2mqtt:
     image: koenkk/zigbee2mqtt
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
     volumes:
       - ./zigbee2mqtt:/app/data
     # USB serial is attached via docker-compose.override.yml written by the installer
@@ -29,6 +41,11 @@ services:
   nemu-matter:
     image: ghcr.io/zed-softworks-official/nemu-matter:latest
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
     network_mode: host # mDNS + IPv6 + Bluetooth, non-negotiable
     depends_on:
       - mosquitto
@@ -55,6 +72,11 @@ services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-nemu}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
@@ -74,6 +96,11 @@ services:
   nemu-core:
     image: ghcr.io/zed-softworks-official/nemu-core:latest
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
     depends_on:
       postgres:
         condition: service_healthy
@@ -94,6 +121,9 @@ services:
       NEMU_LAN_ZONE: ${NEMU_LAN_ZONE:-}
       # Host Updater control socket (ADR-0033). Only nemu-core mounts it.
       NEMU_UPDATER_SOCKET: /run/nemu-updater/updater.sock
+      # Host Log reader socket (ADR-0042), in the same mount. Only nemu-core
+      # mounts it.
+      NEMU_LOG_READER_SOCKET: /run/nemu-updater/logs.sock
       # The System status reads the device-tree model from here (NEM-236).
       NEMU_HOST_FIRMWARE: /run/nemu-host/firmware
       # The Health trend journal (NEM-249). Rollback snapshots copy Home data

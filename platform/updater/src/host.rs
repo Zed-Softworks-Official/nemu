@@ -5,8 +5,9 @@
 //! directory, free space is the filesystem, and service recreation goes through
 //! the container runtime. Nothing here is sent to Convex.
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -21,6 +22,8 @@ use crate::install::{
 use crate::manifest::{ManifestHost, ManifestHostError};
 
 const MANIFEST_DIR: &str = "updater/manifests";
+/// Where `nemu-logs.service` listens, unless `NEMU_LOG_READER_SOCKET` says.
+const LOG_READER_SOCKET: &str = "run/logs.sock";
 
 /// Channel manifests read from `updater/manifests/{channel}.json`.
 ///
@@ -178,7 +181,7 @@ pub fn with_host_env<T>(controller_dir: &Path, use_env: impl FnOnce(&InstallEnv<
     let manifests = RemoteManifestHost::from_env(controller_dir);
     let release_key = load_release_key(controller_dir);
     let runtime = DockerComposeRuntime::new(controller_dir);
-    let health = HttpCoreHealth::from_env();
+    let health = HttpCoreHealth::from_env(controller_dir);
     let space = PosixFreeSpace::new(controller_dir);
     let clock = SystemClock;
     use_env(&InstallEnv {
@@ -244,23 +247,36 @@ impl FreeSpace for PosixFreeSpace {
     }
 }
 
+/// Core's health endpoint, and the Log reader's socket beside it.
 struct HttpCoreHealth {
     url: String,
+    log_reader_socket: PathBuf,
 }
 
 impl HttpCoreHealth {
-    fn from_env() -> Self {
+    fn from_env(controller_dir: &Path) -> Self {
         let url = std::env::var("NEMU_HEALTH_URL")
             .ok()
             .filter(|url| !url.is_empty())
             .unwrap_or_else(|| "http://127.0.0.1:6368/api/health".to_string());
-        Self { url }
+        let log_reader_socket = std::env::var_os("NEMU_LOG_READER_SOCKET")
+            .filter(|socket| !socket.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| controller_dir.join(LOG_READER_SOCKET));
+        Self {
+            url,
+            log_reader_socket,
+        }
     }
 
     fn fetch(&self) -> HealthView {
-        http_get(&self.url)
+        let view = http_get(&self.url)
             .and_then(|body| parse_health(&body))
-            .unwrap_or_else(unanswered)
+            .unwrap_or_else(unanswered);
+        HealthView {
+            log_reader_answers: log_reader_answers(&self.log_reader_socket),
+            ..view
+        }
     }
 }
 
@@ -284,6 +300,7 @@ fn unanswered() -> HealthView {
         internet_reachable: false,
         convex_reachable: false,
         devices_online: false,
+        log_reader_answers: false,
     }
 }
 
@@ -304,6 +321,7 @@ fn parse_health(body: &str) -> Option<HealthView> {
         internet_reachable: flag("internet"),
         convex_reachable: flag("convex"),
         devices_online: false,
+        log_reader_answers: false,
     })
 }
 
@@ -455,6 +473,40 @@ impl ContainerRuntime for DockerComposeRuntime {
             ))
         }
     }
+
+    fn restart_log_reader(&self) -> Result<(), String> {
+        let output = Command::new("systemctl")
+            .args(["restart", "nemu-logs.service"])
+            .output()
+            .map_err(|error| format!("could not restart the Log reader: {error}"))?;
+        if output.status.success() {
+            Ok(())
+        } else {
+            Err(format!(
+                "could not restart the Log reader: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ))
+        }
+    }
+}
+
+/// The Log reader is up when its socket answers anything: an empty request
+/// draws a refusal, which is enough.
+pub(crate) fn log_reader_answers(socket: &Path) -> bool {
+    let Ok(mut stream) = UnixStream::connect(socket) else {
+        return false;
+    };
+    let timeout = Some(Duration::from_secs(2));
+    if stream.set_read_timeout(timeout).is_err()
+        || stream.set_write_timeout(timeout).is_err()
+        || stream.write_all(b"\n").is_err()
+    {
+        return false;
+    }
+    let mut reply = String::new();
+    BufReader::new(stream)
+        .read_line(&mut reply)
+        .is_ok_and(|read| read > 0)
 }
 
 fn compose_ps_rows(text: &str) -> Vec<serde_json::Value> {
@@ -514,7 +566,7 @@ pub(crate) fn mounted_stack_files(compose: &str, service: &str) -> Vec<String> {
     .collect()
 }
 
-fn service_block(compose: &str, service: &str) -> String {
+pub(crate) fn service_block(compose: &str, service: &str) -> String {
     let mut lines = Vec::new();
     let mut inside = false;
     for line in compose.lines() {
@@ -539,7 +591,36 @@ fn service_block(compose: &str, service: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{digest_from_reference, mounted_stack_files, parse_health};
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixListener;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::{digest_from_reference, log_reader_answers, mounted_stack_files, parse_health};
+
+    #[test]
+    fn the_log_reader_is_up_when_its_socket_answers_and_down_when_it_is_missing() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("nemu-updater-log-reader-{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("logs.sock");
+        assert!(!log_reader_answers(&socket));
+
+        let listener = UnixListener::bind(&socket).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            stream
+                .write_all(b"{\"result\":\"refused\",\"error\":\"badRequest\"}\n")
+                .unwrap();
+        });
+        assert!(log_reader_answers(&socket));
+        server.join().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_service_mounts_only_the_stack_file_named_in_its_block() {
