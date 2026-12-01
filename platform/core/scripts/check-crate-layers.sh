@@ -6,9 +6,10 @@
 #   api      -> home, protocol
 #   relay    -> home, protocol
 #   mqtt     -> home
-#   home     -> db
+#   home     -> db, system
 #   protocol -> (none)
 #   db       -> (none)
+#   system   -> (none)
 #   updater  -> (none)
 #
 # Every dependency kind counts (normal, build and dev), so a transport can't
@@ -30,9 +31,10 @@ declare -A allowed=(
   [nemu-api]="nemu-home nemu-protocol"
   [nemu-relay]="nemu-home nemu-protocol"
   [nemu-mqtt]="nemu-home"
-  [nemu-home]="nemu-db"
+  [nemu-home]="nemu-db nemu-system"
   [nemu-protocol]=""
   [nemu-db]=""
+  [nemu-system]=""
   [updater]=""
 )
 

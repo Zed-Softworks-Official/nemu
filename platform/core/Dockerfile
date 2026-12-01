@@ -29,6 +29,8 @@ COPY platform/protocol/Cargo.toml platform/protocol/
 COPY platform/protocol/src platform/protocol/src
 COPY platform/relay/Cargo.toml platform/relay/
 COPY platform/relay/src platform/relay/src
+COPY platform/system/Cargo.toml platform/system/
+COPY platform/system/src platform/system/src
 COPY platform/updater/Cargo.toml platform/updater/
 COPY platform/updater/src platform/updater/src
 

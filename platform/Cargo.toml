@@ -4,7 +4,7 @@
 # TypeScript and stays outside it.
 [workspace]
 resolver = "3"
-members = ["core", "api", "protocol", "home", "relay", "mqtt", "db", "updater"]
+members = ["core", "api", "protocol", "home", "relay", "mqtt", "db", "system", "updater"]
 
 [workspace.package]
 edition = "2024"
