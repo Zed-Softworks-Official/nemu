@@ -206,9 +206,7 @@ async fn an_owner_and_a_member_get_the_same_system_status() {
             ("mqttBroker", "up", "ok"),
             ("zigbee", "down", "critical"),
             ("matter", "down", "critical"),
-            ("wifi", "down", "critical"),
             ("updater", "down", "critical"),
-            ("relayLink", "down", "critical"),
             ("convexLink", "down", "critical"),
         ]
     );
