@@ -67,11 +67,6 @@ import {
 import type { LocalSessionAuth } from './http.ts'
 import { LocalSession } from './local-session.ts'
 import {
-    type ReleaseUpdate,
-    ReleaseUpdateFollower,
-    type ReleaseUpdateKind,
-} from './release-update.ts'
-import {
     getRememberedBaseUrl,
     getRememberedControllerId,
     setRememberedBaseUrl,
@@ -231,8 +226,6 @@ export class ControllerConnection {
     private readonly connectors: ControllerConnectors
     /** Controller adopted from LAN identify when no Home is selected. */
     private identifiedControllerId: string | null = null
-    /** An update this client started and follows. */
-    private readonly releaseUpdates: ReleaseUpdateFollower
     /** Whatever Update the Controller reports, whoever started it. */
     private readonly updates: UpdateFollower
     private pairingLoss: PairingLoss | null = null
@@ -264,12 +257,6 @@ export class ControllerConnection {
             probeLanUpdateStatus: (url) => probeLanUpdateStatus(url),
             ...options.connectors,
         }
-        this.releaseUpdates = new ReleaseUpdateFollower({
-            getReleaseStatus: () => this.getReleaseStatus(),
-            installRelease: (version) => this.installRelease(version),
-            rollbackRelease: () => this.rollbackRelease(),
-            reconnect: () => this.runAttempt((signal) => this.connect(signal)),
-        })
         this.updates = new UpdateFollower({
             store: options.updateMemoryStore ?? webUpdateMemoryStore(),
             source: {
@@ -387,7 +374,6 @@ export class ControllerConnection {
             clearInterval(this.reprobeTimer)
             this.reprobeTimer = null
         }
-        this.releaseUpdates.stop()
         this.updates.stop()
         this.teardownTransport()
         this.setUnreachable(null)
@@ -864,36 +850,6 @@ export class ControllerConnection {
         return this.updates.subscribe(cb)
     }
 
-    getReleaseUpdate(): ReleaseUpdate | null {
-        return this.releaseUpdates.current()
-    }
-
-    subscribeReleaseUpdate(
-        cb: (update: ReleaseUpdate | null) => void
-    ): () => void {
-        return this.releaseUpdates.subscribe(cb)
-    }
-
-    /** Forget a finished update's outcome. A running one is kept. */
-    dismissReleaseUpdate(): void {
-        this.releaseUpdates.dismiss()
-    }
-
-    /**
-     * Installs the available Release, or rolls back the last one, and treats
-     * the Controller's restart as expected: it reconnects over LAN or Relay,
-     * then reads Release status to report the outcome. Resolves once the
-     * Controller has started; follow it with `subscribeReleaseUpdate`.
-     * With `confirmedVersion`, no other Release is installed. Nothing is sent,
-     * or queued, while the Controller is unreachable.
-     */
-    async startReleaseUpdate(
-        kind: ReleaseUpdateKind,
-        confirmedVersion?: string
-    ): Promise<void> {
-        await this.releaseUpdates.start(kind, confirmedVersion)
-    }
-
     async switchReleaseChannel(
         channel: ReleaseChannel
     ): Promise<SwitchReleaseChannelResponse> {
@@ -1310,8 +1266,6 @@ export class ControllerConnection {
     private startReprobeLoop(): void {
         const interval = this.options.reprobeIntervalMs ?? 10_000
         this.reprobeTimer = setInterval(() => {
-            // Following an update reconnects on its own.
-            if (this.releaseUpdates.current()?.phase === 'updating') return
             if (this.attempt) return
             if (
                 this.status.mode === 'relay' ||

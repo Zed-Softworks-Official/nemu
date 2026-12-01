@@ -52,6 +52,7 @@ import {
     type StepProgress,
     type SystemStatus,
     serviceLogErrorCode,
+    type UpdateKind,
     type UpdateStatusResponse,
     type UpdateStep,
 } from '@nemu/protocol'
@@ -64,7 +65,6 @@ import {
 } from './access-client-keys.ts'
 import type { ControllerConnectors } from './connection.ts'
 import type { ProbeResult } from './discovery.ts'
-import type { ReleaseUpdateKind } from './release-update.ts'
 import type {
     ControllerTransport,
     ServiceLogTail,
@@ -250,7 +250,7 @@ export class FakeController {
     updaterServing = true
     /** Installs and rollbacks that reached this Controller. */
     readonly releaseUpdates: Array<{
-        type: ReleaseUpdateKind
+        type: UpdateKind
         via: TransportMode
         /** The confirmed Release, when the client sent one. */
         platformVersion?: string
@@ -520,7 +520,7 @@ export class FakeController {
      * @internal
      */
     startReleaseUpdate(
-        type: ReleaseUpdateKind,
+        type: UpdateKind,
         via: TransportMode,
         platformVersion?: string
     ): ApplyUpdateResponse {
@@ -1462,10 +1462,7 @@ export function healthySystemStatus(): SystemStatus {
 }
 
 /** The steps the Updater runs for each kind of Update. */
-const FAKE_UPDATE_STEPS: Record<
-    ReleaseUpdateKind,
-    [UpdateStep, ...UpdateStep[]]
-> = {
+const FAKE_UPDATE_STEPS: Record<UpdateKind, [UpdateStep, ...UpdateStep[]]> = {
     install: ['preparing', 'installing', 'checkingHealth'],
     rollback: ['rollingBack', 'checkingHealth'],
 }
