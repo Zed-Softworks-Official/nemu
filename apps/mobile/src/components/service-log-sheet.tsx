@@ -1,11 +1,14 @@
 import { type ServiceLogTail, useController } from '@nemu/controller'
-import { serviceLabel } from '@nemu/controller/system'
 import {
-    ApiError,
-    type LoggedService,
-    type ServiceLogSnapshot,
-    type ServiceLogTailEndReason,
-    serviceLogErrorCode,
+    SERVICE_LOG_MAX_LINES,
+    type ServiceLogFailure,
+    serviceLabel,
+    serviceLogFailureOf,
+} from '@nemu/controller/system'
+import type {
+    LoggedService,
+    ServiceLogSnapshot,
+    ServiceLogTailEndReason,
 } from '@nemu/protocol'
 import { useEffect, useRef, useState } from 'react'
 import {
@@ -20,17 +23,8 @@ import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 import { isConnected } from '~/lib/connection'
 
-/** The most lines the sheet keeps while tailing; older ones drop off. */
-const MAX_LINES = 2_000
 /** How close to the last line still counts as following the tail. */
 const FOLLOW_SLACK_PX = 48
-
-type Failure =
-    | 'ownerRequired'
-    | 'logReaderUnavailable'
-    | 'tailLimitReached'
-    | 'tailNeedsLan'
-    | 'unreadable'
 
 /**
  * How the sheet reads, fixed when it starts: a tail, or a snapshot read over
@@ -43,29 +37,13 @@ type Feed = Start | ServiceLogTailEndReason
 
 type Read =
     | { kind: 'reading' }
-    | { kind: 'failed'; failure: Failure }
+    | { kind: 'failed'; failure: ServiceLogFailure }
     | { kind: 'shown'; lines: string[]; truncated: boolean; feed: Feed }
-
-function failureOf(error: unknown): Failure {
-    if (!(error instanceof ApiError)) return 'unreadable'
-    switch (error.code) {
-        case serviceLogErrorCode.ownerRequired:
-            return 'ownerRequired'
-        case serviceLogErrorCode.logReaderUnavailable:
-            return 'logReaderUnavailable'
-        case serviceLogErrorCode.tailLimitReached:
-            return 'tailLimitReached'
-        case serviceLogErrorCode.tailNeedsLan:
-            return 'tailNeedsLan'
-        default:
-            return 'unreadable'
-    }
-}
 
 function shown(snapshot: ServiceLogSnapshot, feed: Feed): Read {
     return {
         kind: 'shown',
-        lines: snapshot.lines.slice(-MAX_LINES),
+        lines: snapshot.lines.slice(-SERVICE_LOG_MAX_LINES),
         truncated: snapshot.truncated,
         feed,
     }
@@ -104,7 +82,8 @@ export function ServiceLogSheet({
         let current = true
         let tail: ServiceLogTail | null = null
         const fail = (error: unknown) => {
-            if (current) setRead({ kind: 'failed', failure: failureOf(error) })
+            if (current)
+                setRead({ kind: 'failed', failure: serviceLogFailureOf(error) })
         }
         if (start !== 'tailing') {
             getServiceLog({ service }).then((snapshot) => {
@@ -133,7 +112,7 @@ export function ServiceLogSheet({
                                     ? {
                                           ...last,
                                           lines: [...last.lines, line].slice(
-                                              -MAX_LINES
+                                              -SERVICE_LOG_MAX_LINES
                                           ),
                                       }
                                     : last
@@ -367,7 +346,7 @@ function FailureNotice({
     label,
     onRetry,
 }: {
-    failure: Failure
+    failure: ServiceLogFailure
     label: string
     onRetry: () => void
 }) {
