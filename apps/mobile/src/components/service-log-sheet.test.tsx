@@ -261,16 +261,17 @@ describe('Service log sheet on the Home network', () => {
         await press(await screen.findByRole('button', { name: /^Core: Up/ }))
 
         expect(await screen.findByText('listening on :8443')).toBeTruthy()
+        expect(screen.getByText('Live tail is reconnecting')).toBeTruthy()
         expect(
-            screen.getByText('Live tail needs the Home network')
-        ).toBeTruthy()
+            screen.queryByText('Live tail needs the Home network')
+        ).toBeNull()
         expect(controller.serviceLogRequests).toEqual([
             { via: 'lan', service: 'core' },
         ])
-        expect(controller.serviceLogTailRequests).toEqual([])
 
         await happen(() => controller.reopenLanSocket())
-        await press(screen.getByRole('button', { name: 'Refresh' }))
+        expect(controller.serviceLogTailRequests).toEqual([])
+        await press(screen.getByRole('button', { name: 'Try again' }))
 
         expect(await live()).toBeTruthy()
         expect(
