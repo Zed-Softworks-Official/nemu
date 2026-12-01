@@ -57,6 +57,9 @@ type ReleaseReadState =
     | { kind: 'newer'; platformVersion?: string }
     | { kind: 'error'; message: string }
 
+const UPDATE_NOT_STARTED = 'The Controller did not start the update'
+const ROLLBACK_NOT_STARTED = 'The Controller did not start the rollback'
+
 export default function SettingsPage() {
     const router = useRouter()
     const { user } = useUser()
@@ -194,11 +197,12 @@ export default function SettingsPage() {
         setBusyInstall(true)
         setInstallError(null)
         try {
-            await installRelease(
+            const { started } = await installRelease(
                 updateState.kind === 'newer'
                     ? updateState.platformVersion
                     : undefined
             )
+            if (!started) setInstallError(UPDATE_NOT_STARTED)
         } catch (err) {
             setInstallError(
                 err instanceof Error
@@ -214,7 +218,8 @@ export default function SettingsPage() {
         setBusyRollback(true)
         setRollbackError(null)
         try {
-            await rollbackRelease()
+            const { started } = await rollbackRelease()
+            if (!started) setRollbackError(ROLLBACK_NOT_STARTED)
         } catch (err) {
             setRollbackError(
                 err instanceof Error
