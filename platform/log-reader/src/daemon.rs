@@ -44,7 +44,7 @@ fn chown_if_root(path: &Path, uid: u32) -> std::io::Result<()> {
 }
 
 /// Answers each connection on its own thread until the process exits.
-pub fn serve(listener: UnixListener, source: Arc<dyn LogSource>) {
+pub fn serve<S: LogSource + 'static>(listener: UnixListener, source: Arc<S>) {
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
         let source = Arc::clone(&source);

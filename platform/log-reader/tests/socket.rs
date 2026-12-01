@@ -1,45 +1,68 @@
-use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 
-use log_reader::{Followed, LogSource, Service, handle_connection};
+use log_reader::{Followed, LogSource, Recent, Service, handle_connection};
 use serde_json::{Value, json};
 
 #[derive(Default)]
 struct Recorded {
-    logs: HashMap<Service, Vec<String>>,
+    service: Option<Service>,
     asked: Mutex<Vec<(Service, Option<u64>, usize)>>,
     live: Live,
 }
 
+/// The followed service's log: every line written is kept and sent on to
+/// whoever follows it.
 #[derive(Default, Clone)]
 struct Live {
-    writer: Arc<Mutex<Option<Sender<String>>>>,
+    log: Arc<Mutex<Log>>,
     stopped: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+struct Log {
+    lines: Vec<String>,
+    follower: Option<Sender<String>>,
+    written_on_first_read: Option<String>,
 }
 
 impl Live {
     fn write(&self, line: &str) {
-        let writer = self.writer.lock().unwrap();
-        writer
-            .as_ref()
-            .expect("following")
-            .send(line.into())
-            .unwrap();
+        let mut log = self.log.lock().unwrap();
+        log.lines.push(line.into());
+        if let Some(follower) = &log.follower {
+            let _ = follower.send(line.into());
+        }
     }
 
     fn end(&self) {
-        self.writer.lock().unwrap().take();
+        self.log.lock().unwrap().follower.take();
+    }
+
+    /// Writes `line` just after the Log reader's first read of the log, as
+    /// if the service wrote it while a tail was starting.
+    fn write_on_first_read(&self, line: &str) {
+        self.log.lock().unwrap().written_on_first_read = Some(line.into());
+    }
+
+    fn first_read_done(&self) {
+        let line = self.log.lock().unwrap().written_on_first_read.take();
+        if let Some(line) = line {
+            self.write(&line);
+        }
     }
 }
 
 impl Recorded {
     fn with(service: Service, lines: Vec<String>) -> Self {
-        let mut recorded = Self::default();
-        recorded.logs.insert(service, lines);
+        let recorded = Self {
+            service: Some(service),
+            ..Self::default()
+        };
+        recorded.live.log.lock().unwrap().lines = lines;
         recorded
     }
 
@@ -51,27 +74,42 @@ impl Recorded {
 }
 
 impl LogSource for Recorded {
+    type Cursor = usize;
+
     fn recent(
         &self,
         service: Service,
         since: Option<u64>,
         limit: usize,
-    ) -> Result<Vec<String>, String> {
+    ) -> Result<Recent<usize>, String> {
         self.asked.lock().unwrap().push((service, since, limit));
-        let lines = self.logs.get(&service).cloned().unwrap_or_default();
+        let lines = if self.service == Some(service) {
+            self.live.log.lock().unwrap().lines.clone()
+        } else {
+            Vec::new()
+        };
         let skip = lines.len().saturating_sub(limit);
-        Ok(lines[skip..].to_vec())
+        self.live.first_read_done();
+        Ok(Recent {
+            lines: lines[skip..].to_vec(),
+            end: lines.len(),
+        })
     }
 
-    fn follow(&self, service: Service) -> Result<Followed, String> {
-        if !self.logs.contains_key(&service) {
+    fn follow(&self, service: Service, after: usize) -> Result<Followed, String> {
+        if self.service != Some(service) {
             return Err("no such container".into());
         }
-        let (writer, lines) = channel();
-        *self.live.writer.lock().unwrap() = Some(writer);
+        let (follower, lines) = channel();
+        let written = {
+            let mut log = self.live.log.lock().unwrap();
+            log.follower = Some(follower);
+            log.lines[after..].to_vec()
+        };
+        self.live.first_read_done();
         let live = self.live.clone();
         Ok(Followed {
-            lines: Box::new(lines.into_iter()),
+            lines: Box::new(written.into_iter().chain(lines)),
             stop: Box::new(move || {
                 live.stopped.store(true, Ordering::SeqCst);
                 live.end();
@@ -80,7 +118,7 @@ impl LogSource for Recorded {
     }
 }
 
-fn request(source: &dyn LogSource, request: Value) -> Vec<Value> {
+fn request(source: &impl LogSource, request: Value) -> Vec<Value> {
     let (mut client, server) = UnixStream::pair().unwrap();
     std::thread::scope(|scope| {
         scope.spawn(|| handle_connection(server, source));
@@ -248,8 +286,34 @@ fn postgresql_masks_statements_and_row_details() {
             "2026-11-30 12:00:03.000 UTC [59] ERROR:  invalid input syntax for type json",
             "2026-11-30 12:00:03.000 UTC [59] CONTEXT:  [redacted]",
             "",
+            "PostgreSQL Database directory appears to contain a database; Skipping initialization",
+            "[redacted line]",
+            "[redacted line]",
+            "[redacted line]",
+            "[redacted line]",
             "[redacted line]",
         ]
+    );
+}
+
+#[test]
+fn postgresql_first_start_output_comes_back_unchanged() {
+    let path = format!(
+        "{}/tests/fixtures/postgresql-first-start.log",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let recorded: Vec<String> = std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(
+        redacted(
+            Service::Postgresql,
+            "postgresql",
+            "postgresql-first-start.log"
+        ),
+        recorded
     );
 }
 
@@ -285,6 +349,14 @@ fn zigbee_masks_device_names_ieee_addresses_and_payloads() {
             "[2026-11-30 12:00:07] info: \tzh:ember: [STACK STATUS] Network up. eui64 [ieee]",
             "[2026-11-30 12:00:08] info: \tz2m: Coordinator MAC [mac], network_key: [redacted]",
             "[2026-11-30 12:00:09] warning: \tz2m: Failed to ping '[redacted]' (attempt 1/2, ZCL command [ieee]/1 genBasic.read([\"zclVersion\"], [payload]))",
+            "Using '/app/data' as data directory",
+            "[2026-11-30 12:00:10] info: \tz2m: Starting Zigbee2MQTT version 2.10.1 (commit #94751abaacb66989e688f21d8ac3773cf5d754a9",
+            ")",
+            "[2026-11-30 12:00:11] info: \tz2m: Coordinator firmware version: ConBee2/RaspBee2, revision 0x26780700",
+            "[2026-11-30 12:00:12] info: \tzh:controller: Wrote coordinator backup to '/app/data/coordinator_backup.json'",
+            "[2026-11-30 12:00:13] error: \tz2m: Publish '[redacted]' '[redacted]' to '[redacted]' failed: '[redacted]'",
+            "[2026-11-30 12:00:14] info: \tz2m: Coordinator firmware version: '[redacted]'",
+            "[2026-11-30 12:00:15] info: \tzh:controller: Wrote coordinator backup to '[redacted]'",
         ]
     );
 }
@@ -307,6 +379,35 @@ fn matter_masks_node_ids_device_ids_and_attribute_values() {
             "2026-10-24T04:05:00.000000Z  INFO nemu_matter::service: publishing commissioned Matter node node_id=[redacted] devices=1",
             "2026-10-24T04:06:00.000000Z  WARN nemu_matter::service: invoke failed error=operational error: connect to node [node-id] failed: operational error: node forgotten device_id=[redacted] endpoint=3",
             "2026-10-24T04:07:00.000000Z  WARN nemu_matter::service: wildcard read failed error=operational error: connect to node [node-id] failed: driver error: device discovery failed: operational node [node-id] not found via mDNS",
+            "2026-11-30T12:01:00.000Z INFO matter archived the Rust adapter's adopted-nodes.json, names.json in rust-adapter-archive; 2 old Device(s) leave the Home",
+            "2026-11-30T12:01:00.005Z INFO matter trust store: 0 PAA roots, 0 CD signers; test certificates refused",
+            "2026-11-30T12:01:00.010Z INFO matter BLE commissioning on hci0",
+            "2026-11-30 12:01:00.050 WARN BasicInformationServer Using development values for some BasicInformation attributes: vendorId: 65521 vendorName: Matter.js Test Vendor productId: 32768 productName: Matter.js Test Product hardwareVersion: 0 softwareVersion: 0",
+            "2026-11-30 12:01:00.085 WARN DeviceTypeConformance [nemu-matter] Endpoint nemu-matter violates device type requirements:",
+            "  missing RootNode NetworkCommissioning: Mandatory server cluster NetworkCommissioning is missing",
+            "2026-11-30T12:01:00.100Z INFO matter mqtt connected to 127.0.0.1:1883",
+            "2026-11-30T12:01:00.200Z INFO matter announced 2 Rust-era Device(s) as gone",
+            "2026-11-30T12:01:05.000Z INFO matter commissioned node [node-id]",
+            "2026-11-30T12:01:06.000Z INFO matter node [node-id] is Reconnecting",
+            "2026-11-30T12:01:07.000Z INFO matter node [node-id] is Connected",
+            "2026-11-30T12:01:08.000Z INFO matter removed node [node-id] (forgotten)",
+            "2026-11-30T12:01:09.000Z INFO matter commissioning over BLE with home Wi-Fi",
+            "2026-11-30T12:01:10.000Z INFO matter BLE commission failed; trying on-network: discovery of node with discriminator 15 failed: No commissionable device was discovered",
+            "2026-11-30T12:01:11.000Z INFO matter on-network commission failed: discovery of node with discriminator 15 failed: No commissionable device was discovered",
+            "2026-11-30T12:01:11.000Z WARN matter commissioning failed: Put the device back in pairing mode and keep it near the controller.",
+            "2026-11-30T12:01:12.000Z INFO matter SIGTERM: stopping",
+            "2026-11-30 12:01:12.100 WARN NodeJsDirectoryLock Storage \"nemu-matter\" was not closed before process exit; removing orphaned lock. Please close any opened storage during shutdown.",
+            "2026-11-30 12:01:20.000 FATAL Unhandled Unhandled error detected: [address-in-use] Cannot bind [payload]:5540 because port is already in use",
+            "[redacted line]",
+            "[redacted line]",
+            "[redacted line]",
+            "    at Socket.handleBindError (file:///app/node_modules/.pnpm/@matter+nodejs@0.18.0/node_modules/@matter/nodejs/dist/esm/net/NodeJsUdpSocket.js:93:19)",
+            "    at Socket.emit (node:events:514:20)",
+            "    at node:dgram:417:14",
+            "    at process.processTicksAndRejections (node:internal/process/task_queues:91:21)",
+            "Node.js v22.22.0",
+            "[redacted line]",
+            "[redacted line]",
         ]
     );
 }
@@ -357,7 +458,7 @@ fn a_tail_sends_the_snapshot_then_new_redacted_lines_until_the_client_closes() {
         let snapshot = reply(&mut reader);
         assert_eq!(snapshot["ok"], true);
         assert_eq!(snapshot["truncated"], false);
-        assert_eq!(lines_of(&snapshot).len(), 11);
+        assert_eq!(lines_of(&snapshot).len(), 19);
 
         live.write("[2026-11-30 12:01:00] info: \tz2m: Device 'Porch light' left the network");
         live.write("[2026-11-30 12:01:01] info: \tz2m:mqtt: MQTT publish: topic 'zigbee2mqtt/Porch light', payload '{\"state\":\"OFF\"}'");
@@ -397,6 +498,29 @@ fn a_tail_ends_when_the_service_log_ends() {
 }
 
 #[test]
+fn a_line_written_as_a_tail_starts_arrives_once() {
+    let source = Recorded::with(Service::Core, numbered(2, 4));
+    let live = source.live.clone();
+    live.write_on_first_read("0002 INFO steady line");
+    let (mut client, server) = UnixStream::pair().unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| handle_connection(server, &source));
+        client
+            .write_all(b"{\"op\":\"tail\",\"service\":\"core\"}\n")
+            .unwrap();
+        let mut reader = BufReader::new(client.try_clone().unwrap());
+        let mut seen = lines_of(&reply(&mut reader));
+        live.write("0003 INFO steady line");
+        live.end();
+        seen.extend(reader.lines().map(|line| {
+            let appended: Value = serde_json::from_str(&line.unwrap()).unwrap();
+            appended["line"].as_str().unwrap().to_string()
+        }));
+        assert_eq!(seen, numbered(4, 4));
+    });
+}
+
+#[test]
 fn a_tail_of_an_unreadable_log_reports_the_source_unavailable() {
     let source = Recorded::default();
     let replies = request(&source, json!({"op": "tail", "service": "matter"}));
@@ -429,7 +553,7 @@ fn the_socket_serves_each_connection_and_only_its_owner_can_open_it() {
     // SAFETY: `getuid` takes no arguments and cannot fail.
     let uid = unsafe { libc::getuid() };
     let listener = log_reader::bind(&socket, uid).expect("bind");
-    let source: Arc<dyn LogSource> = Arc::new(Recorded::with(Service::Core, numbered(2, 4)));
+    let source = Arc::new(Recorded::with(Service::Core, numbered(2, 4)));
     std::thread::spawn(move || log_reader::serve(listener, source));
 
     for _ in 0..2 {
