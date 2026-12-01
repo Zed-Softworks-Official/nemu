@@ -96,10 +96,14 @@ services:
       NEMU_UPDATER_SOCKET: /run/nemu-updater/updater.sock
       # The System status reads the device-tree model from here (NEM-236).
       NEMU_HOST_FIRMWARE: /run/nemu-host/firmware
+      # The Health trend journal (NEM-249). Rollback snapshots copy Home data
+      # under this directory, so the journal is on a volume outside it.
+      NEMU_HEALTH_TREND_JOURNAL_PATH: /var/lib/nemu/health-trend.journal
     ports:
       - "6368:6368"
     volumes:
       - ./run:/run/nemu-updater
+      - core-data:/var/lib/nemu
       # Host readings for the System status. Docker masks /sys/firmware, so
       # the device-tree model is mounted elsewhere. The thermal zones and hwmon
       # sensors are already visible through the read-only /sys; the mounts keep
@@ -109,6 +113,10 @@ services:
       - /sys/class/hwmon:/sys/class/hwmon:ro
     networks:
       - nemu
+
+volumes:
+  # A named volume starts with the image's ownership, so Core can write it.
+  core-data:
 
 networks:
   nemu:

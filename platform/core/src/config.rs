@@ -4,7 +4,7 @@
 use std::env;
 use std::path::PathBuf;
 
-use nemu_home::config::{HISTORY_JOURNAL_FILE, HomeConfig};
+use nemu_home::config::{HEALTH_TREND_JOURNAL_FILE, HISTORY_JOURNAL_FILE, HomeConfig};
 use nemu_home::devices::Protocol;
 use nemu_mqtt::{BridgeConfig, MqttConfig};
 
@@ -46,6 +46,9 @@ pub struct Config {
     /// site URL. Read as set, even when empty; the Relay ignores an unusable
     /// value with a warning.
     pub convex_url_override: Option<String>,
+    /// Where the Health trend journal lives: outside every Rollback snapshot
+    /// tree and the Home backup.
+    pub health_trend_journal_path: PathBuf,
     pub home: HomeConfig,
 }
 
@@ -105,8 +108,12 @@ impl Config {
                 .ok()
                 .filter(|zone| !zone.is_empty())
                 .unwrap_or_else(|| "nemu.sh".to_string()),
+            health_trend_journal_path: data_file(
+                "NEMU_HEALTH_TREND_JOURNAL_PATH",
+                HEALTH_TREND_JOURNAL_FILE,
+            ),
             home: HomeConfig {
-                history_journal_path: history_journal_path(),
+                history_journal_path: data_file("NEMU_HISTORY_JOURNAL_PATH", HISTORY_JOURNAL_FILE),
                 postgres_data_dir: env::var_os("NEMU_POSTGRES_DATA_DIR")
                     .filter(|value| !value.is_empty())
                     .map(PathBuf::from),
@@ -124,16 +131,16 @@ impl Config {
     }
 }
 
-/// `NEMU_HISTORY_JOURNAL_PATH`, or the journal file in `NEMU_DATA_DIR`
-/// (default the working directory).
-fn history_journal_path() -> PathBuf {
-    if let Ok(path) = env::var("NEMU_HISTORY_JOURNAL_PATH")
+/// The path in `variable`, or `file` in `NEMU_DATA_DIR` (default the
+/// working directory).
+fn data_file(variable: &str, file: &str) -> PathBuf {
+    if let Ok(path) = env::var(variable)
         && !path.is_empty()
     {
         return PathBuf::from(path);
     }
     let dir = env::var("NEMU_DATA_DIR").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(dir).join(HISTORY_JOURNAL_FILE)
+    PathBuf::from(dir).join(file)
 }
 
 /// Zigbee is always on. Matter defaults to base topic `matter`; set

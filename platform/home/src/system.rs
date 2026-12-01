@@ -2,6 +2,7 @@
 //! sees it (amended ADR-0006). LAN and Relay both call [`read_system_status`].
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::{DateTime, Duration, Utc};
@@ -13,7 +14,7 @@ use crate::caller::AuthenticatedClient;
 use crate::capabilities::history_budget::{self, free_space_floor};
 use crate::error::Result;
 use crate::health::check_db;
-use crate::health_trend::{HostSample, TrendRecorder};
+use crate::health_trend::{HostSample, TrendJournal, TrendRecorder};
 use crate::pairing::members::active_membership;
 use crate::state::Home;
 
@@ -255,7 +256,7 @@ pub struct SystemMonitor {
     offset: Mutex<Duration>,
     cpu: Mutex<CpuTracker>,
     services: Mutex<HashMap<Service, (ServiceStatus, DateTime<Utc>)>>,
-    trend: tokio::sync::Mutex<TrendRecorder>,
+    pub(crate) trend: tokio::sync::Mutex<TrendRecorder>,
     last_convex_success: Mutex<Option<DateTime<Utc>>>,
 }
 
@@ -264,13 +265,14 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl SystemMonitor {
-    pub fn new(host: Arc<dyn Host>) -> Self {
+    /// `trend_journal` is where the Health trend's journal lives.
+    pub fn new(host: Arc<dyn Host>, trend_journal: PathBuf) -> Self {
         Self {
             host,
             offset: Mutex::new(Duration::zero()),
             cpu: Mutex::default(),
             services: Mutex::default(),
-            trend: tokio::sync::Mutex::default(),
+            trend: tokio::sync::Mutex::new(TrendRecorder::new(TrendJournal::new(trend_journal))),
             last_convex_success: Mutex::default(),
         }
     }
