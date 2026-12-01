@@ -1,3 +1,4 @@
+import { useController } from '@nemu/controller'
 import { FakeController } from '@nemu/controller/testing'
 import type { HealthTrendSample, SystemStatus } from '@nemu/protocol'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -55,6 +56,15 @@ function timeline(service: string): string[] {
             (segment) =>
                 `${segment.getAttribute('data-status')}: ${segment.textContent}`
         )
+}
+
+function ReadDevices() {
+    const { getDevices } = useController()
+    return (
+        <button onClick={() => void getDevices().catch(() => {})} type="button">
+            Read devices
+        </button>
+    )
 }
 
 function ClosablePage() {
@@ -215,6 +225,28 @@ describe('System page', () => {
         const readings = screen.getByRole('region', { name: 'System readings' })
         expect(readings).toHaveAttribute('data-stale', 'true')
         expect(within(readings).getByText('12.5%')).toBeInTheDocument()
+    })
+
+    it('greys the last-known readings once disconnected, even without an unreachable report', async () => {
+        const controller = home()
+        renderWithController(
+            <>
+                <SystemDashboard />
+                <ReadDevices />
+            </>,
+            controller
+        )
+        await screen.findByText('12.5%')
+
+        controller.revokeAccessClient(DASHBOARD_ACCESS_CLIENT_ID)
+        fireEvent.click(screen.getByRole('button', { name: 'Read devices' }))
+
+        await waitFor(() =>
+            expect(
+                screen.getByRole('region', { name: 'System readings' })
+            ).toHaveAttribute('data-stale', 'true')
+        )
+        expect(screen.queryByText('Controller unreachable')).toBeNull()
     })
 
     it("shows Home-network reach as unknown when this device can't tell", async () => {
