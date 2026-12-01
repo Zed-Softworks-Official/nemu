@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::{DateTime, Duration, Utc};
@@ -256,12 +257,30 @@ pub struct SystemMonitor {
     /// Added to the wall clock. Tests move time forward with it.
     offset: Mutex<Duration>,
     cpu: Mutex<CpuTracker>,
-    services: Mutex<HashMap<Service, (ServiceStatus, DateTime<Utc>)>>,
+    services: Mutex<HashMap<Service, KnownService>>,
+    gatherings: AtomicU64,
     trend: tokio::sync::Mutex<TrendRecorder>,
     last_convex_success: Mutex<Option<DateTime<Utc>>>,
     /// The Platform version and Release channel the Updater last reported,
     /// so the identity block keeps them while the Updater is down.
     last_release: Mutex<Option<(String, String)>>,
+}
+
+/// When a read of the services started: `order` says which of two reads
+/// is newer, whatever the wall clock did; `at` is only the `since` it gives.
+#[derive(Debug, Clone, Copy)]
+struct Gathering {
+    order: u64,
+    at: DateTime<Utc>,
+}
+
+/// A service's status, when it changed, and the read that saw the change.
+/// A status seeded from the Health trend has order 0, so any read replaces it.
+#[derive(Debug, Clone, Copy)]
+struct KnownService {
+    status: ServiceStatus,
+    since: DateTime<Utc>,
+    order: u64,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -276,6 +295,7 @@ impl SystemMonitor {
             offset: Mutex::new(Duration::zero()),
             cpu: Mutex::default(),
             services: Mutex::default(),
+            gatherings: AtomicU64::new(0),
             trend: tokio::sync::Mutex::new(TrendRecorder::new(TrendJournal::new(trend_journal))),
             last_convex_success: Mutex::default(),
             last_release: Mutex::default(),
@@ -337,29 +357,51 @@ impl SystemMonitor {
 
     fn seed_services(&self, latest: LastChanges) {
         let mut known = locked(&self.services);
-        for (service, (status, at)) in latest {
-            if known.get(&service).is_none_or(|(seen, _)| *seen == status) {
-                known.insert(service, (status, at));
+        for (service, (status, since)) in latest {
+            let seen = known.get(&service);
+            if seen.is_none_or(|seen| seen.status == status) {
+                let order = seen.map_or(0, |seen| seen.order);
+                known.insert(
+                    service,
+                    KnownService {
+                        status,
+                        since,
+                        order,
+                    },
+                );
             }
         }
     }
 
-    /// Statuses gathered from `gathered` on. A snapshot older than a
-    /// change already recorded leaves that change, and reports it.
+    /// Taken before reading the services.
+    fn start_gathering(&self) -> Gathering {
+        Gathering {
+            order: self.gatherings.fetch_add(1, Ordering::Relaxed) + 1,
+            at: self.now(),
+        }
+    }
+
+    /// Statuses read since `gathering` started. A read older than a change
+    /// already recorded leaves that change, and reports it.
     fn observe_services(
         &self,
         statuses: Vec<(Service, ServiceStatus)>,
-        gathered: DateTime<Utc>,
+        gathering: Gathering,
     ) -> Vec<ServiceReport> {
         let mut known = locked(&self.services);
         statuses
             .into_iter()
             .map(|(service, status)| {
-                let entry = known.entry(service).or_insert((status, gathered));
-                if entry.0 != status && gathered > entry.1 {
-                    *entry = (status, gathered);
+                let changed = KnownService {
+                    status,
+                    since: gathering.at,
+                    order: gathering.order,
+                };
+                let entry = known.entry(service).or_insert(changed);
+                if entry.status != status && gathering.order > entry.order {
+                    *entry = changed;
                 }
-                let (status, since) = *entry;
+                let KnownService { status, since, .. } = *entry;
                 ServiceReport {
                     service,
                     status,
@@ -410,7 +452,7 @@ pub async fn tick(home: &Home) {
     if home.health.relay_link() == Some(true) {
         monitor.record_convex_success();
     }
-    let gathered = monitor.now();
+    let gathering = monitor.start_gathering();
     let release = home.updater.status_check();
     monitor.remember_release(&release);
     let statuses = service_statuses(home, &release).await;
@@ -421,7 +463,7 @@ pub async fn tick(home: &Home) {
         cpu.observe(readings.cpu.ok(), now);
         cpu.reading(now)
     };
-    let services = monitor.observe_services(statuses, gathered);
+    let services = monitor.observe_services(statuses, gathering);
     let host = HostSample {
         cpu_percent: cpu.value(),
         cpu_temperature_celsius: readings.temperature.ok().map(|celsius| celsius.0),
@@ -451,11 +493,11 @@ pub fn spawn_sampler(home: Home) {
 pub async fn read_system_status(home: &Home, auth: &AuthenticatedClient) -> Result<SystemStatus> {
     active_membership(&home.db, auth).await?;
     let monitor = &home.system;
-    let gathered = monitor.now();
+    let gathering = monitor.start_gathering();
     let release = home.updater.status_check();
     let statuses = service_statuses(home, &release).await;
     let now = monitor.now();
-    let services = monitor.observe_services(statuses, gathered);
+    let services = monitor.observe_services(statuses, gathering);
     let cpu = locked(&monitor.cpu).reading(now);
     let release = monitor.remember_release(&release);
     let readings = monitor.host.readings();
@@ -580,18 +622,32 @@ mod tests {
     #[test]
     fn a_snapshot_gathered_before_a_newer_one_does_not_overwrite_it() {
         let monitor = SystemMonitor::new(Arc::new(FakeHost::default()), PathBuf::new());
-        let gathered = monitor.now();
-        let newer = gathered + Duration::seconds(3);
-        monitor.observe_services(
-            vec![(Service::Zigbee, ServiceStatus::Down)],
-            gathered - Duration::minutes(1),
-        );
+        let oldest = monitor.start_gathering();
+        let older = monitor.start_gathering();
+        let newer = monitor.start_gathering();
+        monitor.observe_services(vec![(Service::Zigbee, ServiceStatus::Down)], oldest);
         monitor.observe_services(vec![(Service::Zigbee, ServiceStatus::Up)], newer);
 
-        let reports =
-            monitor.observe_services(vec![(Service::Zigbee, ServiceStatus::Down)], gathered);
+        let reports = monitor.observe_services(vec![(Service::Zigbee, ServiceStatus::Down)], older);
 
         assert_eq!(reports[0].status, ServiceStatus::Up);
-        assert_eq!(reports[0].since, newer);
+        assert_eq!(reports[0].since, newer.at);
+    }
+
+    #[test]
+    fn a_status_seeded_with_a_future_change_still_takes_a_live_change() {
+        let monitor = SystemMonitor::new(Arc::new(FakeHost::default()), PathBuf::new());
+        let ahead = monitor.now() + Duration::hours(1);
+        monitor.seed_services(HashMap::from([(
+            Service::Zigbee,
+            (ServiceStatus::Up, ahead),
+        )]));
+        let gathering = monitor.start_gathering();
+
+        let reports =
+            monitor.observe_services(vec![(Service::Zigbee, ServiceStatus::Down)], gathering);
+
+        assert_eq!(reports[0].status, ServiceStatus::Down);
+        assert_eq!(reports[0].since, gathering.at);
     }
 }
