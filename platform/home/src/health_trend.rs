@@ -4,12 +4,15 @@
 //!
 //! It is not History. Its tables are outside the History budget, the Home
 //! backup carries none of it, and a restore starts with an empty series.
+//! Core also keeps it in a [`journal`] that a rollback leaves alone.
 
-use std::collections::HashMap;
+mod journal;
+
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use diesel::prelude::*;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::caller::AuthenticatedClient;
 use crate::db::schema::{health_trend_samples as samples, health_trend_service_events as events};
@@ -17,11 +20,13 @@ use crate::error::{Error, Result};
 use crate::pairing::members::active_membership;
 use crate::state::{DbPool, Home};
 use crate::system::{Service, ServiceReport, ServiceStatus};
+use journal::Entry;
+pub(crate) use journal::TrendJournal;
 
 const SAMPLE_INTERVAL: Duration = Duration::minutes(1);
 const KEPT_FOR: Duration = Duration::hours(24);
 
-#[derive(Debug, Clone, PartialEq, Serialize, Queryable, Insertable)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Queryable, Insertable)]
 #[diesel(table_name = samples)]
 #[serde(rename_all = "camelCase")]
 pub struct TrendSample {
@@ -35,7 +40,7 @@ pub struct TrendSample {
     pub disk_used_bytes: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceEvent {
     pub service: Service,
@@ -61,13 +66,22 @@ pub(crate) struct HostSample {
 
 /// What this Core has written: when it last sampled, and each service's
 /// last recorded status, read from the database on first use.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct TrendRecorder {
+    pub(crate) journal: TrendJournal,
     last_sampled: Option<DateTime<Utc>>,
     recorded: Option<HashMap<Service, ServiceStatus>>,
 }
 
 impl TrendRecorder {
+    pub(crate) fn new(journal: TrendJournal) -> Self {
+        Self {
+            journal,
+            last_sampled: None,
+            recorded: None,
+        }
+    }
+
     /// Stores a sample when a minute has passed since the last one, and an
     /// event for each service whose status differs from the last recorded.
     pub(crate) async fn record(
@@ -80,7 +94,7 @@ impl TrendRecorder {
         let now = to_stored_precision(now);
         let recorded = match self.recorded.take() {
             Some(recorded) => recorded,
-            None => interact(pool, latest_statuses).await?,
+            None => self.start(pool).await?,
         };
         let changed: Vec<ServiceEvent> = services
             .iter()
@@ -95,17 +109,78 @@ impl TrendRecorder {
             .last_sampled
             .is_none_or(|last| now - last >= SAMPLE_INTERVAL);
         let sample = due.then(|| stored_sample(now, host));
-        let mut next = recorded;
+        let mut next = recorded.clone();
         next.extend(changed.iter().map(|event| (event.service, event.status)));
-        let written = interact(pool, move |conn| write(conn, now, sample, &changed)).await;
-        if written.is_ok() {
-            if due {
-                self.last_sampled = Some(now);
+        let written = interact(pool, move |conn| {
+            write(conn, now, sample.as_ref(), &changed).map(|()| (sample, changed))
+        })
+        .await;
+        let (sample, changed) = match written {
+            Ok(written) => written,
+            Err(error) => {
+                self.recorded = Some(recorded);
+                return Err(error);
             }
-            self.recorded = Some(next);
+        };
+        if due {
+            self.last_sampled = Some(now);
         }
-        written
+        self.recorded = Some(next);
+        let entries = sample
+            .into_iter()
+            .map(Entry::Sample)
+            .chain(changed.into_iter().map(Entry::Event))
+            .collect();
+        if let Err(error) = self.journal.append(now, entries) {
+            tracing::warn!(%error, "could not keep the Health trend journal");
+        }
+        Ok(())
     }
+
+    /// Restores what a rollback took from the trend, and forgets Core's
+    /// recorded status so that this start shows on the timeline.
+    async fn start(&self, pool: &DbPool) -> Result<HashMap<Service, ServiceStatus>> {
+        let journaled = self.journal.read().unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not read the Health trend journal");
+            Vec::new()
+        });
+        let mut recorded = interact(pool, move |conn| {
+            restore(conn, journaled)?;
+            latest_statuses(conn)
+        })
+        .await?;
+        recorded.remove(&Service::Core);
+        Ok(recorded)
+    }
+}
+
+/// Adds the journaled samples and events PostgreSQL doesn't have.
+fn restore(conn: &mut PgConnection, journaled: Vec<Entry>) -> QueryResult<()> {
+    conn.transaction(|conn| {
+        let stored: HashSet<(String, String, DateTime<Utc>)> = events::table
+            .select((events::service, events::status, events::changed_at))
+            .load(conn)?
+            .into_iter()
+            .collect();
+        let mut missing = Vec::new();
+        for entry in journaled {
+            match entry {
+                Entry::Sample(sample) => {
+                    diesel::insert_into(samples::table)
+                        .values(&sample)
+                        .on_conflict_do_nothing()
+                        .execute(conn)?;
+                }
+                Entry::Event(event) => {
+                    let row = (text(&event.service), text(&event.status), event.at);
+                    if !stored.contains(&row) {
+                        missing.push(row);
+                    }
+                }
+            }
+        }
+        insert_events(conn, missing)
+    })
 }
 
 fn stored_sample(at: DateTime<Utc>, host: HostSample) -> TrendSample {
@@ -127,45 +202,69 @@ fn to_stored_precision(at: DateTime<Utc>) -> DateTime<Utc> {
 fn write(
     conn: &mut PgConnection,
     now: DateTime<Utc>,
-    sample: Option<TrendSample>,
+    sample: Option<&TrendSample>,
     changed: &[ServiceEvent],
 ) -> QueryResult<()> {
     conn.transaction(|conn| {
+        let rows = changed
+            .iter()
+            .map(|event| (text(&event.service), text(&event.status), event.at))
+            .collect();
+        insert_events(conn, rows)?;
         if let Some(sample) = sample {
             diesel::insert_into(samples::table)
-                .values(&sample)
+                .values(sample)
                 .on_conflict_do_nothing()
                 .execute(conn)?;
             let oldest = now - KEPT_FOR;
             diesel::delete(samples::table.filter(samples::sampled_at.lt(oldest))).execute(conn)?;
-            diesel::delete(events::table.filter(events::changed_at.lt(oldest))).execute(conn)?;
-        }
-        let rows: Vec<_> = changed
-            .iter()
-            .map(|event| {
-                (
-                    events::service.eq(text(&event.service)),
-                    events::status.eq(text(&event.status)),
-                    events::changed_at.eq(event.at),
-                )
-            })
-            .collect();
-        diesel::insert_into(events::table)
-            .values(&rows)
+            let current: Vec<i64> = latest_events().select(events::id).load(conn)?;
+            diesel::delete(
+                events::table
+                    .filter(events::changed_at.lt(oldest))
+                    .filter(events::id.ne_all(current)),
+            )
             .execute(conn)?;
+        }
         Ok(())
     })
 }
 
-fn latest_statuses(conn: &mut PgConnection) -> QueryResult<HashMap<Service, ServiceStatus>> {
-    let rows: Vec<(String, String)> = events::table
-        .select((events::service, events::status))
+fn insert_events(
+    conn: &mut PgConnection,
+    rows: Vec<(String, String, DateTime<Utc>)>,
+) -> QueryResult<()> {
+    let rows: Vec<_> = rows
+        .into_iter()
+        .map(|(service, status, at)| {
+            (
+                events::service.eq(service),
+                events::status.eq(status),
+                events::changed_at.eq(at),
+            )
+        })
+        .collect();
+    diesel::insert_into(events::table)
+        .values(&rows)
+        .execute(conn)?;
+    Ok(())
+}
+
+/// Each service's newest event, which gives its current status.
+fn latest_events() -> events::BoxedQuery<'static, diesel::pg::Pg> {
+    events::table
         .order((
             events::service,
             events::changed_at.desc(),
             events::id.desc(),
         ))
         .distinct_on(events::service)
+        .into_boxed()
+}
+
+fn latest_statuses(conn: &mut PgConnection) -> QueryResult<HashMap<Service, ServiceStatus>> {
+    let rows: Vec<(String, String)> = latest_events()
+        .select((events::service, events::status))
         .load(conn)?;
     Ok(rows
         .into_iter()

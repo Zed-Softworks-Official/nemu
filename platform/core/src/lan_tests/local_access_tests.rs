@@ -115,6 +115,17 @@ impl Home {
     /// The same Home after Core restarts on `host`: the database stays, and
     /// everything Core keeps in memory starts over.
     pub(super) fn restarted_on(&self, host: Arc<dyn nemu_system::Host>) -> Self {
+        let mut home = self.moved_to_new_hardware(Arc::clone(&host));
+        home.state.system = Arc::new(nemu_home::test_support::system_restarted_on(
+            &self.state.system,
+            host,
+        ));
+        home.rebuilt()
+    }
+
+    /// The same Home on another Controller: the database comes along, but
+    /// nothing kept on the old Controller's disk outside it.
+    pub(super) fn moved_to_new_hardware(&self, host: Arc<dyn nemu_system::Host>) -> Self {
         let mut state = app_state_on_host(self.state.db.clone(), host);
         state.identity = Arc::clone(&self.state.identity);
         let app = router(state.clone());

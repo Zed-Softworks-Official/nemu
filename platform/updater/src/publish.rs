@@ -1787,6 +1787,9 @@ mod tests {
         assert!(!compose.contains("watchtower"));
         // Core reaches the host Updater only through its socket (ADR-0033).
         assert!(compose.contains("./run:/run/nemu-updater"));
+        // The Health trend journal outlives a rollback: no snapshot tree holds it.
+        assert!(compose.contains("- core-data:/var/lib/nemu\n"));
+        assert!(compose.contains("NEMU_HEALTH_TREND_JOURNAL_PATH: /var/lib/nemu/"));
     }
 
     #[test]

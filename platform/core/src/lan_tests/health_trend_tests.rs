@@ -177,7 +177,7 @@ async fn a_missing_sensor_is_stored_as_null_never_zero() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn samples_and_events_older_than_24_hours_are_dropped() {
+async fn samples_and_events_older_than_24_hours_are_dropped_except_each_services_latest() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let household = household().await;
     tick(&household.home).await;
@@ -195,12 +195,50 @@ async fn samples_and_events_older_than_24_hours_are_dropped() {
     assert_eq!(times.len(), 2, "{body}");
     assert_close(times[0], kept);
     assert_close(times[1], latest);
-    assert_eq!(events(&body), pairs(&[("mqttBroker", "up")]));
+    let mut expected: Vec<_> = pairs(FIRST_SEEN)
+        .into_iter()
+        .filter(|(service, _)| service != "mqttBroker")
+        .collect();
+    expected.push(("mqttBroker".to_string(), "up".to_string()));
+    assert_eq!(
+        events(&body),
+        expected,
+        "each service keeps the event that gives its current status"
+    );
 }
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn the_health_trend_survives_restarting_the_home() {
+async fn the_journal_holds_the_same_24_hours_as_the_trend() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+    tick(&household.home).await;
+    household.advance(Duration::hours(23));
+    household.home.state.health.set_mqtt(true);
+    tick(&household.home).await;
+    household.advance(Duration::hours(1) + Duration::seconds(1));
+    tick(&household.home).await;
+
+    let body = household.trend().await;
+    let journal = nemu_home::test_support::health_trend_journal(&household.home.state.system);
+    let journaled = |kind: &str| -> Vec<Value> {
+        journal
+            .iter()
+            .filter_map(|entry| entry.get(kind).cloned())
+            .collect()
+    };
+    assert_eq!(Value::Array(journaled("sample")), body["samples"]);
+    let mut journal_events = journaled("event");
+    let mut trend_events = body["events"].as_array().unwrap().clone();
+    let by_service = |event: &Value| event["service"].as_str().unwrap().to_string();
+    journal_events.sort_by_key(by_service);
+    trend_events.sort_by_key(by_service);
+    assert_eq!(journal_events, trend_events);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn the_health_trend_survives_restarting_the_home_and_marks_each_core_start() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let household = household().await;
     tick(&household.home).await;
@@ -210,6 +248,7 @@ async fn the_health_trend_survives_restarting_the_home() {
 
     let restarted = household.home.restarted_on(household.host.clone());
     restarted.state.system.advance(Duration::minutes(2));
+    let started = restarted.state.system.now();
     nemu_home::system::tick(&restarted.state).await;
 
     let session = open_session(&restarted, &household.owner).await.unwrap();
@@ -217,9 +256,72 @@ async fn the_health_trend_survives_restarting_the_home() {
     assert_eq!(after["samples"].as_array().unwrap().len(), 3, "{after}");
     assert_eq!(after["samples"][0], before["samples"][0]);
     assert_eq!(after["samples"][1], before["samples"][1]);
+    let mut expected = pairs(FIRST_SEEN);
+    expected.push(("core".to_string(), "up".to_string()));
     assert_eq!(
-        after["events"], before["events"],
-        "no service changed, so the restart records no event"
+        events(&after),
+        expected,
+        "only Core's start is new: no other service changed"
+    );
+    assert_close(
+        at(after["events"].as_array().unwrap().last().unwrap()),
+        started,
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_tick_that_cannot_reach_postgresql_is_not_a_core_start() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+    tick(&household.home).await;
+    let mut cut_off = household.home.state.clone();
+    cut_off.db = nemu_home::test_support::unreachable_pool();
+
+    household.advance(Duration::minutes(1));
+    nemu_home::system::tick(&cut_off).await;
+    household.advance(Duration::minutes(1));
+    tick(&household.home).await;
+
+    assert_eq!(events(&household.trend().await), pairs(FIRST_SEEN));
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn after_a_rollback_core_restores_the_newer_trend_from_its_journal() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+    tick(&household.home).await;
+    let snapshot_taken = household.now();
+    household.advance(Duration::minutes(1));
+    household.home.state.health.set_mqtt(true);
+    tick(&household.home).await;
+    household.advance(Duration::minutes(1));
+    household.home.state.health.set_mqtt(false);
+    tick(&household.home).await;
+    let before = household.trend().await;
+    assert_eq!(before["samples"].as_array().unwrap().len(), 3, "{before}");
+
+    nemu_home::test_support::roll_back_health_trend(&household.home.state.db, snapshot_taken).await;
+    let restarted = household.home.restarted_on(household.host.clone());
+    restarted.state.system.advance(Duration::minutes(3));
+    nemu_home::system::tick(&restarted.state).await;
+
+    let session = open_session(&restarted, &household.owner).await.unwrap();
+    let after = trend(&restarted, &session, None).await;
+    let samples = after["samples"].as_array().unwrap();
+    assert_eq!(samples.len(), 4, "{after}");
+    assert_eq!(samples[..3], before["samples"].as_array().unwrap()[..]);
+    let mut expected = pairs(FIRST_SEEN);
+    expected.extend(pairs(&[
+        ("mqttBroker", "up"),
+        ("mqttBroker", "down"),
+        ("core", "up"),
+    ]));
+    assert_eq!(events(&after), expected);
+    assert_eq!(
+        after["events"].as_array().unwrap()[..expected.len() - 1],
+        before["events"].as_array().unwrap()[..]
     );
 }
 
@@ -303,7 +405,7 @@ async fn a_home_restored_from_a_backup_starts_with_an_empty_health_trend() {
     let new_hardware = Arc::new(nemu_home::test_support::FakeHost::new(
         super::system_status_tests::healthy_host(),
     ));
-    let restored_on = household.home.restarted_on(new_hardware);
+    let restored_on = household.home.moved_to_new_hardware(new_hardware);
     nemu_home::test_support::clear_health_trend(&restored_on.state.db).await;
     let restored = relay_action(
         &restored_on,
@@ -317,4 +419,17 @@ async fn a_home_restored_from_a_backup_starts_with_an_empty_health_trend() {
     let session = open_session(&restored_on, &household.owner).await.unwrap();
     let body = trend(&restored_on, &session, None).await;
     assert_eq!(body, json!({ "samples": [], "events": [] }));
+
+    restored_on.state.system.advance(Duration::minutes(1));
+    let first_tick = restored_on.state.system.now();
+    nemu_home::system::tick(&restored_on.state).await;
+    let body = trend(&restored_on, &session, None).await;
+    let times = sample_times(&body);
+    assert_eq!(
+        times.len(),
+        1,
+        "the old Controller's journal stays behind: {body}"
+    );
+    assert_close(times[0], first_tick);
+    assert_eq!(events(&body), pairs(FIRST_SEEN));
 }
