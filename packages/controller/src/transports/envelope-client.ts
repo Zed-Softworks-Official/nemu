@@ -9,13 +9,13 @@ import {
     accessClientSchema,
     applyUpdateResponseSchema,
     assignRoomRequestSchema,
+    type CapabilityWatchPush,
     type CommandResult,
     type CommissionResponse,
-    type ControllerPush,
     type ControllerReply,
     type ControllerRequest,
     type CreateRoomRequest,
-    controllerPushSchema,
+    capabilityWatchPushSchema,
     controllerReplySchema,
     controllerRequestSchema,
     createRoomRequestSchema,
@@ -32,6 +32,7 @@ import {
     historyQueryReadSchema,
     homeMeterDesignationResultSchema,
     householdMemberSchema,
+    LOCAL_LINK_ONLY_REQUESTS,
     type PatchDeviceRequest,
     type PatchRoomRequest,
     type PermitJoinResponse,
@@ -713,6 +714,15 @@ export class EnvelopeClient implements ControllerTransport {
         timeoutMs = this.commandTimeoutMs
     ): Promise<RelayExchange> {
         const action = controllerRequestSchema.parse(message)
+        if (
+            this.carrier.mode === 'relay' &&
+            LOCAL_LINK_ONLY_REQUESTS.has(action.type)
+        ) {
+            throw new ApiError(
+                'needs_local_link',
+                `${action.type} needs this device on the Home network.`
+            )
+        }
         let record = await this.carrier.current(await this.record())
         // A carrier can hold a send while disconnected and deliver it on
         // reconnect. A write must not happen later (ADR-0015).
@@ -998,7 +1008,7 @@ export class EnvelopeClient implements ControllerTransport {
 function openWatchPush(
     watch: LiveWatch,
     sealed: SealedPush
-): ControllerPush | null {
+): CapabilityWatchPush | null {
     const counter = sealed.header?.counter
     // A counter at or below the highest applied is a replay or arrived out
     // of order; applying it would roll the state back.
@@ -1017,7 +1027,7 @@ function openWatchPush(
         if (text === null) return null
         // Strict: a commissioning step with anything but its enums (a
         // pairing code, passcode or Wi-Fi credential) is refused.
-        const parsed = controllerPushSchema.safeParse(JSON.parse(text))
+        const parsed = capabilityWatchPushSchema.safeParse(JSON.parse(text))
         if (!parsed.success) return null
         watch.window = opened.window
         return parsed.data

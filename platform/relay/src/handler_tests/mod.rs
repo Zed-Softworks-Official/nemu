@@ -25,6 +25,8 @@ use nemu_home::relay_crypto::hpke;
 use nemu_home::relay_crypto::wire::{b64url_decode, b64url_encode};
 use nemu_home::test_support;
 
+mod service_log;
+
 const CONTROLLER_ID: &str = "nemu_00000000cafef00d";
 
 async fn empty_home() -> DbPool {
@@ -140,9 +142,14 @@ impl Home {
 
     /// A Home whose adapters are `commands`.
     async fn with_commands(commands: Arc<dyn nemu_home::CommandPublisher>) -> Self {
+        Self::configured(|home| home.commands = commands).await
+    }
+
+    /// A Home that `configure` set up.
+    async fn configured(configure: impl FnOnce(&mut nemu_home::Home)) -> Self {
         let mut home = test_support::home(empty_home().await, CONTROLLER_ID);
         home.identity = controller_identity();
-        home.commands = commands;
+        configure(&mut home);
         Self {
             mailbox: Mailbox {
                 state: RelayState::new(home, None),
@@ -1162,19 +1169,16 @@ async fn a_push_goes_down_an_open_local_link_and_never_also_over_the_relay() {
         .watch_on(&home, RequestPath::LocalLink(link), "phone-link", None)
         .await;
 
-    for n in 0..2 {
+    for (n, name) in STEPS.iter().enumerate().take(2) {
         adapter_step(&home, step(n));
         let on_link = next_push(&mut link_pushes).await;
-        assert_eq!(
-            phone.open_push(&mut phone_on_link, &on_link)["step"],
-            STEPS[n]
-        );
+        assert_eq!(phone.open_push(&mut phone_on_link, &on_link)["step"], *name);
         // The laptop has no Local link, so its push still goes over the Relay.
         let on_relay = next_push(&mut relay).await;
         assert_eq!(on_relay.header.request_id, "laptop-relay");
         assert_eq!(
             laptop.open_push(&mut laptop_on_relay, &on_relay)["step"],
-            STEPS[n]
+            *name
         );
     }
     assert!(

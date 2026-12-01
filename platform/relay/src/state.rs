@@ -4,6 +4,7 @@ use nemu_home::Home;
 
 use crate::local_links::LocalLinks;
 use crate::registration::ControllerSessions;
+use crate::tails::ServiceLogTails;
 use crate::watches::CapabilityWatches;
 
 /// The cloud link to Convex. It exists only whole: a site URL whose
@@ -31,6 +32,8 @@ pub struct RelayState {
     pub capability_watches: Arc<CapabilityWatches>,
     /// The open Local links, where their Access Clients' pushes go.
     pub local_links: Arc<LocalLinks>,
+    /// Service log tails, each on the Local link it started on.
+    pub service_log_tails: Arc<ServiceLogTails>,
 }
 
 impl RelayState {
@@ -40,6 +43,7 @@ impl RelayState {
             convex,
             capability_watches: Arc::default(),
             local_links: Arc::default(),
+            service_log_tails: Arc::default(),
         }
     }
 }

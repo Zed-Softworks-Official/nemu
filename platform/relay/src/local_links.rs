@@ -55,6 +55,16 @@ impl LocalLinks {
             .is_some_and(|link| !link.is_closed())
     }
 
+    /// Resolves once the link is closed.
+    pub(crate) fn closed(&self, id: LocalLinkId) -> impl Future<Output = ()> + use<> {
+        let link = self.lock().links.get(&id).cloned();
+        async move {
+            if let Some(link) = link {
+                link.closed().await;
+            }
+        }
+    }
+
     /// Hands `push` to the link. Returns `false` once the link is closed.
     pub(crate) fn send(&self, id: LocalLinkId, push: SealedPush) -> bool {
         let Some(link) = self.lock().links.get(&id).cloned() else {

@@ -642,8 +642,11 @@ describe('Matter pairing codes and Wi-Fi credentials', () => {
             { type: 'commissionMatter', code: '34970112332' },
             { type: 'getMatterWifi' },
             { type: 'saveMatterWifi', wifiSsid: 'home', wifiPassword: 'pw' },
+            { type: 'tailServiceLog', service: 'core' },
         ]) {
-            await assert.rejects(forced.request(message))
+            await assert.rejects(forced.request(message), {
+                code: 'needs_local_link',
+            })
         }
         assert.deepEqual(mailbox.wire, [])
 
