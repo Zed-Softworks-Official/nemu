@@ -66,7 +66,8 @@ async fn serve(relay: RelayState, mut carrier: impl Carrier) {
                     return;
                 }
             }
-            Some(push) = pushes.recv() => {
+            push = pushes.recv() => {
+                let Some(push) = push else { return };
                 let Some(message) = push_message(push) else { continue };
                 if carrier.send(message).await.is_err() {
                     return;
