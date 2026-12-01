@@ -357,7 +357,26 @@ fn zigbee_masks_device_names_ieee_addresses_and_payloads() {
             "[2026-11-30 12:00:13] error: \tz2m: Publish '[redacted]' '[redacted]' to '[redacted]' failed: '[redacted]'",
             "[2026-11-30 12:00:14] info: \tz2m: Coordinator firmware version: '[redacted]'",
             "[2026-11-30 12:00:15] info: \tzh:controller: Wrote coordinator backup to '[redacted]'",
+            "[redacted line]",
+            "[redacted line]",
         ]
+    );
+}
+
+#[test]
+fn zigbee_startup_output_comes_back_unchanged() {
+    let path = format!(
+        "{}/tests/fixtures/zigbee-startup.log",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let recorded: Vec<String> = std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(
+        redacted(Service::Zigbee, "zigbee", "zigbee-startup.log"),
+        recorded
     );
 }
 
@@ -458,7 +477,7 @@ fn a_tail_sends_the_snapshot_then_new_redacted_lines_until_the_client_closes() {
         let snapshot = reply(&mut reader);
         assert_eq!(snapshot["ok"], true);
         assert_eq!(snapshot["truncated"], false);
-        assert_eq!(lines_of(&snapshot).len(), 19);
+        assert_eq!(lines_of(&snapshot).len(), 21);
 
         live.write("[2026-11-30 12:01:00] info: \tz2m: Device 'Porch light' left the network");
         live.write("[2026-11-30 12:01:01] info: \tz2m:mqtt: MQTT publish: topic 'zigbee2mqtt/Porch light', payload '{\"state\":\"OFF\"}'");
