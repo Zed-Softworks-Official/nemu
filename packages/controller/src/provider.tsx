@@ -63,6 +63,7 @@ import {
 import {
     ControllerConnection,
     type ControllerConnectors,
+    type ControllerUnreachable,
     type PairingLoss,
 } from './connection.ts'
 import type { ReleaseUpdate, ReleaseUpdateKind } from './release-update.ts'
@@ -76,6 +77,11 @@ type ControllerContextValue = {
      * the Controller revoked or no longer knows it. Needs a key store.
      */
     pairingLoss: PairingLoss | null
+    /**
+     * Set while neither the Home network nor the Relay reaches the
+     * Controller, with what this device itself could reach.
+     */
+    unreachable: ControllerUnreachable | null
     reprobe: () => Promise<void>
     getDevices: () => Promise<Device[]>
     queryHistory: (query: HistoryQuery) => Promise<HistoryQueryRead>
@@ -231,6 +237,15 @@ export function ControllerProvider({
         () => connection.subscribePairingLoss(setPairingLoss),
         [connection]
     )
+
+    const [unreachable, setUnreachable] =
+        useState<ControllerUnreachable | null>(() =>
+            connection.getUnreachable()
+        )
+    useEffect(() => {
+        setUnreachable(connection.getUnreachable())
+        return connection.subscribeUnreachable(setUnreachable)
+    }, [connection])
 
     useEffect(() => {
         const unsub = connection.subscribeStatus(setStatus)
@@ -395,6 +410,7 @@ export function ControllerProvider({
             connection,
             status,
             pairingLoss,
+            unreachable,
             reprobe,
             getDevices,
             queryHistory,
@@ -438,6 +454,7 @@ export function ControllerProvider({
             connection,
             status,
             pairingLoss,
+            unreachable,
             reprobe,
             getDevices,
             queryHistory,
