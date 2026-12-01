@@ -600,3 +600,29 @@ fn the_socket_serves_each_connection_and_only_its_owner_can_open_it() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn matter_masks_setup_passcodes_and_pairing_codes() {
+    let source = Recorded::with(
+        Service::Matter,
+        [
+            "2026-11-30T12:02:00.000Z INFO matter commissioning with passcode=20202021",
+            "2026-11-30T12:02:01.000Z INFO matter commissioning with setup code: 34970112332",
+            "2026-11-30T12:02:02.000Z INFO matter commissioning with pairingCode 3497-011-2332",
+            "2026-11-30T12:02:03.000Z INFO matter scanned MT:Y.K9042C00KA0648G00",
+        ]
+        .map(str::to_string)
+        .to_vec(),
+    );
+    let replies = request(&source, json!({"op": "snapshot", "service": "matter"}));
+
+    assert_eq!(
+        lines_of(&replies[0]),
+        [
+            "2026-11-30T12:02:00.000Z INFO matter commissioning with passcode=[redacted]",
+            "2026-11-30T12:02:01.000Z INFO matter commissioning with setup code: [redacted]",
+            "2026-11-30T12:02:02.000Z INFO matter commissioning with pairingCode [redacted]",
+            "2026-11-30T12:02:03.000Z INFO matter scanned [redacted]",
+        ]
+    );
+}

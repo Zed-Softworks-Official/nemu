@@ -313,6 +313,13 @@ static CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
         r#"(?i)\b([\w.-]*(?:key|token|secret|password|passwd|pwd|credentials?|authorization|cookie))(\s*[=:]\s*)(?:"[^"]*"|'[^']*'|\[[^\]]*\]|(?:bearer|basic)\s+\S+|[^\s&,;]+)"#,
     )
 });
+/// A Matter setup passcode or manual pairing code, and an `MT:` QR payload.
+static PAIRING_CODE: LazyLock<Regex> = LazyLock::new(|| {
+    regex(
+        r"(?i)\b(passcode|pin[ _-]?code|(?:setup|pairing|manual)[ _-]?(?:pin[ _-]?)?code)(\s*[=:]\s*|\s+)[0-9][0-9-]*",
+    )
+});
+static MATTER_QR: LazyLock<Regex> = LazyLock::new(|| regex(r"\bMT:[A-Z0-9.-]+"));
 static IEEE: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\b0x[0-9a-f]{16}\b"));
 static EUI64: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\b(?:[0-9a-f]{2}:){7}[0-9a-f]{2}\b"));
 static MAC: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b"));
@@ -329,6 +336,8 @@ fn generic(line: &str) -> Redacted {
     }
     let line = URL_USERINFO.replace_all(line, "$1[redacted]@");
     let line = CREDENTIAL.replace_all(&line, "$1$2[redacted]");
+    let line = PAIRING_CODE.replace_all(&line, "$1$2[redacted]");
+    let line = MATTER_QR.replace_all(&line, "[redacted]");
     let line = mask_json(&line)?;
     let line = IEEE.replace_all(&line, "[ieee]");
     let line = EUI64.replace_all(&line, "[ieee]");
