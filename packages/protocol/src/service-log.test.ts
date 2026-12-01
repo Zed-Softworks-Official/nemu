@@ -1,9 +1,28 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
 
 import { clientWsMessageSchema } from './events.ts'
 import { relayReplyMessageSchema, relayRequestMessageSchema } from './relay.ts'
-import { serviceLogTailEventSchema } from './service-log.ts'
+import {
+    loggedServiceSchema,
+    serviceLogTailEventSchema,
+} from './service-log.ts'
+
+// The Log reader's `Service` and Core's `LoggedService` read the same file.
+const LOGGED_SERVICES_URL = new URL(
+    '../../testdata/service-log/logged-services.json',
+    import.meta.url
+)
+
+describe('Logged services', () => {
+    it('names the services the Log reader and Core name', () => {
+        const names: unknown = JSON.parse(
+            readFileSync(LOGGED_SERVICES_URL, 'utf8')
+        )
+        assert.deepEqual(loggedServiceSchema.options, names)
+    })
+})
 
 describe('Service log over Relay', () => {
     it('asks for a service that runs as a process, optionally since an instant', () => {

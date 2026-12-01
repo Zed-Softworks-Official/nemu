@@ -181,3 +181,48 @@ fn unread(failure: LogReaderFailure) -> Error {
 fn no_log() -> Error {
     Error::not_found("no_service_log", "This service has no Service log.")
 }
+
+#[cfg(test)]
+mod logged_service_names {
+    use super::LoggedService;
+    use crate::system::Service;
+
+    /// Every variant. The match makes a new one fail to compile until it is
+    /// listed here, and then fail the test until the shared file names it.
+    fn every() -> Vec<LoggedService> {
+        use LoggedService::*;
+        let every = vec![
+            Core, Postgresql, MqttBroker, Zigbee, Matter, Updater, LogReader,
+        ];
+        for service in &every {
+            match service {
+                Core | Postgresql | MqttBroker | Zigbee | Matter | Updater | LogReader => {}
+            }
+        }
+        every
+    }
+
+    /// The Log reader's `Service` and the protocol's `loggedServiceSchema`
+    /// read the same file.
+    #[test]
+    fn names_the_services_the_log_reader_and_the_protocol_name() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../packages/protocol/testdata/service-log/logged-services.json"
+        );
+        let text = std::fs::read_to_string(path).expect("logged services are checked in");
+        let names: Vec<serde_json::Value> =
+            serde_json::from_str(&text).expect("a JSON list of names");
+
+        let ours: Vec<serde_json::Value> = every()
+            .into_iter()
+            .map(|service| serde_json::to_value(service).expect("a name"))
+            .collect();
+        assert_eq!(ours, names);
+        for name in names {
+            let service: Service = serde_json::from_value(name.clone()).expect("a Service");
+            let logged = LoggedService::of(service).expect("a logged Service");
+            assert_eq!(serde_json::to_value(logged).expect("a name"), name);
+        }
+    }
+}
