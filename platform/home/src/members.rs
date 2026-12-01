@@ -144,7 +144,7 @@ pub async fn remove_member(
     .await
     .map_err(Error::internal)?;
     for access_client in access_clients {
-        state.local_sessions.drop_access_client(access_client);
+        state.drop_access_client(access_client);
     }
     if deleted {
         Ok(())

@@ -135,4 +135,35 @@ export default defineSchema({
         .index('by_controller_and_kind', ['controllerId', 'kind'])
         .index('by_request', ['controllerId', 'accessClientId', 'requestId'])
         .index('by_delete_at', ['deleteAt']),
+
+    /**
+     * Connection-setup mailbox (ADR-0044): an Account's Local link offer for
+     * one Controller, and that Controller's signed answer. Short-lived
+     * traffic metadata; Convex never parses either side.
+     */
+    setupOffers: defineTable({
+        controllerId: v.string(),
+        /** The poster's identity reference (its Clerk subject). */
+        accountId: v.string(),
+        offer: v.string(),
+        answer: v.optional(v.string()),
+        deleteAt: v.number(),
+    })
+        .index('by_controller', ['controllerId'])
+        .index('by_delete_at', ['deleteAt']),
+
+    /**
+     * Controllers whose Claim window is open (ADR-0044), with the public
+     * network they reach Convex from, so a browser on that network can list
+     * them. A row exists only while the window is open.
+     */
+    openClaimWindows: defineTable({
+        controllerId: v.string(),
+        /** An IPv4 address, or an IPv6 address's /64 prefix. */
+        publicNetwork: v.string(),
+        expiresAt: v.number(),
+    })
+        .index('by_controller', ['controllerId'])
+        .index('by_public_network', ['publicNetwork'])
+        .index('by_expires_at', ['expiresAt']),
 })

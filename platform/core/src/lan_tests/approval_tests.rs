@@ -19,7 +19,7 @@ use nemu_home::relay_crypto::cpace::PartyKeys;
 use nemu_home::relay_crypto::envelope::{RequestHeader, open_response, seal_request};
 use nemu_home::relay_crypto::grant::verify_grant;
 use nemu_home::relay_crypto::wire::b64url_decode;
-use nemu_relay::handler::{INITIAL_IDENTITY_EPOCH, handle_sealed_request};
+use nemu_relay::handler::{INITIAL_IDENTITY_EPOCH, RequestPath, handle_sealed_request};
 
 /// An Access Client already paired to `member`, with a Local session.
 struct Approver {
@@ -374,7 +374,7 @@ impl RelayClient {
             &self.signing,
         )
         .unwrap();
-        let reply = handle_sealed_request(&home.relay(), &sealed)
+        let reply = handle_sealed_request(&home.relay(), RequestPath::Relay, &sealed)
             .await
             .expect("Core answers over Relay");
         let plaintext = open_response(&reply, &sealed, &keys, &pinned.signing_key).unwrap();

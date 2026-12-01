@@ -47,20 +47,9 @@ struct Inner {
     sessions: HashMap<String, Session>,
 }
 
+#[derive(Default)]
 pub struct LocalSessions {
     inner: Mutex<Inner>,
-    /// Access Clients whose sessions were just dropped, so open WebSockets
-    /// authorized by them close at once.
-    revoked: tokio::sync::broadcast::Sender<Uuid>,
-}
-
-impl Default for LocalSessions {
-    fn default() -> Self {
-        Self {
-            inner: Mutex::default(),
-            revoked: tokio::sync::broadcast::channel(64).0,
-        }
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -141,18 +130,11 @@ impl LocalSessions {
             .map(|session| session.access_client_id)
     }
 
-    /// Ends every Local session of an Access Client, and tells open
-    /// WebSockets it authorized to close.
+    /// Ends every Local session of an Access Client.
     pub(crate) fn drop_access_client(&self, access_client_id: Uuid) {
         self.lock()
             .sessions
             .retain(|_, session| session.access_client_id != access_client_id);
-        let _ = self.revoked.send(access_client_id);
-    }
-
-    /// Access Client IDs as their sessions are dropped.
-    pub fn revocations(&self) -> tokio::sync::broadcast::Receiver<Uuid> {
-        self.revoked.subscribe()
     }
 }
 
@@ -256,14 +238,14 @@ pub async fn authenticate(state: &Home, session: &str) -> Result<AuthenticatedCl
         .await
         .map_err(Error::internal)?;
     if status == AccessClientStatus::Tombstoned {
-        state.local_sessions.drop_access_client(id);
+        state.drop_access_client(id);
         return Err(revoked());
     }
     let Some((access_client, member)) = find_access_client(&state.db, id)
         .await
         .map_err(Error::internal)?
     else {
-        state.local_sessions.drop_access_client(id);
+        state.drop_access_client(id);
         return Err(invalid());
     };
     Ok(AuthenticatedClient {

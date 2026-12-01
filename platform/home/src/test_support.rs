@@ -253,6 +253,7 @@ pub fn home_on_host(pool: DbPool, controller_id: &str, host: Arc<dyn nemu_system
         )),
         pairing_runs: Arc::default(),
         local_sessions: Arc::default(),
+        revocations: Arc::default(),
         approvals: Arc::default(),
         account_verifier: None,
     }
