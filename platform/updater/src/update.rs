@@ -100,7 +100,16 @@ pub enum UpdateResult {
     RollbackStuck,
 }
 
+/// The Update running now. Maintenance mode is released before the record is
+/// removed, so a record without maintenance is one a stopped Updater left.
 pub(crate) fn current(controller_dir: &Path) -> Option<Update> {
+    if !crate::install::maintenance_mode(controller_dir) {
+        return None;
+    }
+    record(controller_dir)
+}
+
+fn record(controller_dir: &Path) -> Option<Update> {
     read(&controller_dir.join(UPDATE_FILE))
 }
 
@@ -203,14 +212,14 @@ pub(crate) fn abandoned(controller_dir: &Path, reason: RollbackReason) {
 /// Ends the rollback with the reason the record holds. A rollback an Updater
 /// that predates Update records began has no record, so no reason.
 pub(crate) fn rolled_back(controller_dir: &Path) {
-    let reason = current(controller_dir).and_then(|update| update.reason);
+    let reason = record(controller_dir).and_then(|update| update.reason);
     finish(controller_dir, &UpdateResult::RolledBack { reason });
 }
 
 /// The rollback cannot finish. The Update stays, marked stuck, until a retry
 /// ends it.
 pub(crate) fn stuck(controller_dir: &Path) {
-    if current(controller_dir).is_none() {
+    if record(controller_dir).is_none() {
         return;
     }
     modify(controller_dir, |update| update.stuck = true);

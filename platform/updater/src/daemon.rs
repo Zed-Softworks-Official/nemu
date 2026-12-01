@@ -882,6 +882,37 @@ mod tests {
         }
 
         #[test]
+        fn an_update_record_left_after_maintenance_ended_reports_no_update() {
+            let driven = Driven::new();
+            let daemon = driven.daemon(every_service_changes());
+            let left = Arc::new(Mutex::new(None));
+            let reader = FakeDaemon::reader(driven.home.path());
+            let keep = Arc::clone(&left);
+            let record = driven.home.path().join("updater/update.json");
+            *driven.world.observer.lock().unwrap() = Some(Box::new(move || {
+                if local_status(&reader)["update"]["step"] == "checkingHealth" {
+                    *keep.lock().unwrap() = std::fs::read(&record).ok();
+                }
+            }));
+            handle_line(r#"{"op":"install"}"#, &daemon);
+            // The Updater stopped after it left Maintenance mode and before
+            // it removed the record.
+            std::fs::write(
+                driven.home.path().join("updater/update.json"),
+                left.lock().unwrap().clone().unwrap(),
+            )
+            .unwrap();
+
+            let after = local_status(&daemon);
+            assert_eq!(after["maintenanceMode"], false);
+            assert_eq!(after["update"], Value::Null);
+            assert_eq!(
+                crate::lan_status::lan_status(driven.home.path()).updating,
+                false
+            );
+        }
+
+        #[test]
         fn the_update_result_outlives_a_restart_until_the_next_update_starts() {
             let driven = Driven::new();
             let daemon = driven.daemon(every_service_changes());
