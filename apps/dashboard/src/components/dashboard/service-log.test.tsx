@@ -161,6 +161,36 @@ describe('Service log page', () => {
             expect(controller.serviceLogTailRequests).toHaveLength(1)
         })
 
+        it('counts every line held while paused past 2,000, and says on resume that the oldest were dropped', async () => {
+            const controller = home()
+            controller.serviceLog = { lines: [], truncated: false }
+            renderWithController(<ServiceLog service="core" />, controller)
+            await screen.findByText('Live')
+
+            fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+            act(() => {
+                for (let n = 1; n <= 2_500; n++) {
+                    controller.appendServiceLog(`held ${n}`)
+                }
+            })
+
+            expect(
+                screen.getByText('Paused · 2,500 new lines')
+            ).toBeInTheDocument()
+
+            fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+
+            const lines = await shownLines()
+            expect(lines).toHaveLength(2_000)
+            expect(lines[0]).toBe('held 501')
+            expect(lines.at(-1)).toBe('held 2500')
+            expect(
+                screen.getByText(
+                    '2,000 lines · older lines dropped to keep the latest 2,000'
+                )
+            ).toBeInTheDocument()
+        })
+
         it('keeps the latest 2,000 lines and drops the oldest', async () => {
             const controller = home()
             controller.serviceLog = {
@@ -240,6 +270,49 @@ describe('Service log page', () => {
                     'Snapshot. Live tail works on your Home network.'
                 )
             ).toBeInTheDocument()
+        })
+
+        it('reads a snapshot over LAN while the LAN socket reconnects, then tails again once it is back', async () => {
+            const controller = home()
+            controller.serviceLog = {
+                lines: ['core started'],
+                truncated: false,
+            }
+            renderWithController(<ServiceLog service="core" />, controller)
+            await shownLines()
+            const range = screen.getByRole('group', { name: 'Since' })
+
+            act(() => controller.dropLanSocket())
+            const frozen = await screen.findByRole('status')
+            expect(
+                within(frozen).getByText('Live tail needs the Home network')
+            ).toBeInTheDocument()
+            fireEvent.click(within(range).getByRole('button', { name: '1 h' }))
+
+            await waitFor(() =>
+                expect(
+                    screen.getByText(
+                        'Snapshot. Live tail works on your Home network.'
+                    )
+                ).toBeInTheDocument()
+            )
+            expect(controller.serviceLogRequests).toEqual([
+                {
+                    via: 'lan',
+                    service: 'core',
+                    since: '2026-11-30T13:05:00.000Z',
+                },
+            ])
+
+            act(() => controller.reopenLanSocket())
+            fireEvent.click(within(range).getByRole('button', { name: '6 h' }))
+
+            await waitFor(() =>
+                expect(screen.getByText('Live')).toBeInTheDocument()
+            )
+            expect(
+                controller.serviceLogTailRequests.map((request) => request.via)
+            ).toEqual(['lan', 'lan'])
         })
 
         it('freezes after 30 minutes without activity, and resumes with a new tail', async () => {

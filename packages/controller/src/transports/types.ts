@@ -36,6 +36,9 @@ import type {
     UpdateStatusResponse,
 } from '@nemu/protocol'
 
+/** The LAN WebSocket, which carries events and live tails, or its loss. */
+export type LanSocket = 'open' | 'dropped'
+
 export interface ControllerTransport {
     readonly mode: 'lan' | 'relay'
     connect(): Promise<void>
@@ -57,8 +60,11 @@ export interface ControllerTransport {
     ): Promise<HomeMeterDesignation>
     subscribeEvents(cb: (event: DeviceEvent) => void): () => void
     requestCapabilitySnapshot?(): void | Promise<void>
-    /** Fires after a dropped LAN socket opens again. */
-    onSocketReopen?(cb: () => void): () => void
+    /**
+     * LAN only. Calls `cb` with the socket's state now, if it has one, and on
+     * every change. A transport without a socket never calls it.
+     */
+    subscribeSocket?(cb: (socket: LanSocket) => void): () => void
     /** Fires when work the transport runs on its own, like a watch renewal, fails. */
     onBackgroundError?(cb: (error: unknown) => void): () => void
     permitJoin?(seconds: number): Promise<PermitJoinResponse>

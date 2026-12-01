@@ -60,7 +60,7 @@ type Failure =
 type Feed =
     | { kind: 'snapshot' }
     | { kind: 'live' }
-    | { kind: 'paused'; held: string[] }
+    | { kind: 'paused'; held: string[]; arrived: number }
     | { kind: 'ended'; reason: ServiceLogTailEndReason }
 
 type Read =
@@ -104,13 +104,15 @@ function readReducer(read: Read, event: ReadEvent): Read {
     }
     if (read.kind !== 'loaded') return read
     const { feed } = read
+    const held = feed.kind === 'paused' ? feed.held : []
+    const heldDropped =
+        feed.kind === 'paused' && feed.arrived > feed.held.length
     const shown = (lines: string[], next: Feed): Read => ({
         ...read,
         lines: kept(lines),
-        dropped: read.dropped || lines.length > MAX_LINES,
+        dropped: read.dropped || heldDropped || lines.length > MAX_LINES,
         feed: next,
     })
-    const held = feed.kind === 'paused' ? feed.held : []
     switch (event.type) {
         case 'line':
             if (feed.kind === 'live') {
@@ -119,7 +121,11 @@ function readReducer(read: Read, event: ReadEvent): Read {
             if (feed.kind === 'paused') {
                 return {
                     ...read,
-                    feed: { kind: 'paused', held: kept([...held, event.line]) },
+                    feed: {
+                        kind: 'paused',
+                        held: kept([...held, event.line]),
+                        arrived: feed.arrived + 1,
+                    },
                 }
             }
             return read
@@ -131,7 +137,7 @@ function readReducer(read: Read, event: ReadEvent): Read {
             })
         case 'pause':
             return feed.kind === 'live'
-                ? { ...read, feed: { kind: 'paused', held: [] } }
+                ? { ...read, feed: { kind: 'paused', held: [], arrived: 0 } }
                 : read
         case 'resume':
             return feed.kind === 'paused'
@@ -186,7 +192,7 @@ export function ServiceLog({ service }: { service: LoggedService }) {
             service,
             since: new Date(Date.now() - range.ms).toISOString(),
         }
-        const live = reached.getStatus().mode === 'lan'
+        const live = reached.getStatus().lanSocket === 'open'
         dispatch({ type: 'loading' })
         const snapshot = live
             ? reached
@@ -418,8 +424,8 @@ function FeedControls({
                 <div className="flex items-center gap-2">
                     <span className="text-muted-foreground text-xs">
                         Paused
-                        {feed.held.length > 0
-                            ? ` · ${feed.held.length.toLocaleString('en-US')} new ${feed.held.length === 1 ? 'line' : 'lines'}`
+                        {feed.arrived > 0
+                            ? ` · ${feed.arrived.toLocaleString('en-US')} new ${feed.arrived === 1 ? 'line' : 'lines'}`
                             : ''}
                     </span>
                     <Button onClick={onResume} size="sm" variant="outline">

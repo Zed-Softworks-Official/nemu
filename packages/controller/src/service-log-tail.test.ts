@@ -102,6 +102,36 @@ describe('Service log tail', () => {
         assert.deepEqual(controller.serviceLogRequests, [])
     })
 
+    it('reports a dropped LAN socket in the status until it reopens, keeping LAN for requests', async () => {
+        const controller = home()
+        const connection = await connected('lan', controller)
+        const seen: (string | undefined)[] = []
+        connection.subscribeStatus((status) =>
+            seen.push(`${status.mode}:${status.lanSocket}`)
+        )
+
+        controller.dropLanSocket()
+        await connection.getDevices()
+        const whileDropped = connection.getStatus()
+        await assert.rejects(
+            connection.tailServiceLog({ service: 'core' }, watching().listener),
+            refusedWith('tail_needs_lan')
+        )
+        controller.reopenLanSocket()
+        await connection.tailServiceLog(
+            { service: 'core' },
+            watching().listener
+        )
+
+        assert.equal(whileDropped.mode, 'lan')
+        assert.equal(whileDropped.lanSocket, 'dropped')
+        assert.equal(connection.getStatus().lanSocket, 'open')
+        assert.deepEqual(seen, ['lan:open', 'lan:dropped', 'lan:open'])
+        assert.deepEqual(controller.serviceLogTailRequests, [
+            { via: 'lan', service: 'core' },
+        ])
+    })
+
     it('is not offered over Relay', async () => {
         const controller = home()
         const connection = await connected('relay', controller)

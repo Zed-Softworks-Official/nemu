@@ -65,6 +65,7 @@ import {
 } from './commissioning-progress.ts'
 import {
     ControllerConnection,
+    type ControllerConnectionStatus,
     type ControllerConnectors,
     type ControllerUnreachable,
     type PairingLoss,
@@ -74,7 +75,7 @@ import type { RelayApi } from './transports/relay.ts'
 
 type ControllerContextValue = {
     connection: ControllerConnection
-    status: ConnectionStatus
+    status: ControllerConnectionStatus
     /**
      * Set when this client must pair again at home: its keys are lost, or
      * the Controller revoked or no longer knows it. Needs a key store.
@@ -225,7 +226,7 @@ export function ControllerProvider({
         ]
     )
 
-    const [status, setStatus] = useState<ConnectionStatus>(
+    const [status, setStatus] = useState<ControllerConnectionStatus>(
         statusFromMode('probing')
     )
 
