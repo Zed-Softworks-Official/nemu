@@ -566,7 +566,7 @@ pub(crate) fn mounted_stack_files(compose: &str, service: &str) -> Vec<String> {
     .collect()
 }
 
-fn service_block(compose: &str, service: &str) -> String {
+pub(crate) fn service_block(compose: &str, service: &str) -> String {
     let mut lines = Vec::new();
     let mut inside = false;
     for line in compose.lines() {
