@@ -17,6 +17,7 @@ import type {
     AccessClientApproval,
     HouseholdMember,
     ReleaseChannel,
+    UpdateResult,
 } from '@nemu/protocol'
 import { Badge } from '@nemu/ui/components/badge'
 import { Button } from '@nemu/ui/components/button'
@@ -44,6 +45,7 @@ import { PageHeader } from '~/components/dashboard/page-header'
 import { FixInsecureLanButton } from '~/components/header/fix-insecure-lan'
 import { env } from '~/env'
 import { dashboardKeyStore } from '~/lib/access-client-keys'
+import { ROLLBACK_REASON_WORDS, updateResultCopy } from '~/lib/update-copy'
 
 type ReleaseReadState =
     | { kind: 'idle' }
@@ -92,6 +94,8 @@ export default function SettingsPage() {
     const [copied, setCopied] = useState(false)
     const [platformVersion, setPlatformVersion] = useState<string | null>(null)
     const [releaseChannel, setReleaseChannel] = useState<string | null>(null)
+    const [lastUpdateResult, setLastUpdateResult] =
+        useState<UpdateResult | null>(null)
     const [updateState, setUpdateState] = useState<ReleaseReadState>({
         kind: 'idle',
     })
@@ -151,6 +155,7 @@ export default function SettingsPage() {
             const report = await getReleaseStatus()
             setPlatformVersion(report.platformVersion)
             setReleaseChannel(report.channel)
+            setLastUpdateResult(report.lastUpdateResult ?? null)
             setRollbackSnapshotAvailable(report.rollbackSnapshotAvailable)
             setRollbackStuck(report.rollbackStuck)
             setUpdateState(
@@ -165,6 +170,7 @@ export default function SettingsPage() {
         } catch (err) {
             setPlatformVersion(null)
             setReleaseChannel(null)
+            setLastUpdateResult(null)
             setRollbackSnapshotAvailable(false)
             setRollbackStuck(false)
             setUpdateState({
@@ -190,7 +196,6 @@ export default function SettingsPage() {
                     ? updateState.platformVersion
                     : undefined
             )
-            await readRelease()
         } catch (err) {
             setInstallError(
                 err instanceof Error
@@ -207,7 +212,6 @@ export default function SettingsPage() {
         setRollbackError(null)
         try {
             await rollbackRelease()
-            await readRelease()
         } catch (err) {
             setRollbackError(
                 err instanceof Error
@@ -423,6 +427,28 @@ export default function SettingsPage() {
                                     <p className="mt-1 text-sm">
                                         {releaseChannelLabel(releaseChannel)}
                                     </p>
+                                </div>
+                                <div className="sm:col-span-2">
+                                    <p className="text-muted-foreground text-xs">
+                                        Last update
+                                    </p>
+                                    <p className="mt-1 text-sm">
+                                        {lastUpdateResult
+                                            ? updateResultCopy(lastUpdateResult)
+                                            : '—'}
+                                    </p>
+                                    {isOwner &&
+                                    lastUpdateResult?.outcome ===
+                                        'rolledBack' &&
+                                    lastUpdateResult.reason ? (
+                                        <p className="text-muted-foreground text-xs">
+                                            {
+                                                ROLLBACK_REASON_WORDS[
+                                                    lastUpdateResult.reason
+                                                ]
+                                            }
+                                        </p>
+                                    ) : null}
                                 </div>
                             </div>
                             {isOwner && connected ? (
