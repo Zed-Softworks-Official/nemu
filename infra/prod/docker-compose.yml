@@ -101,10 +101,12 @@ services:
     volumes:
       - ./run:/run/nemu-updater
       # Host readings for the System status. Docker masks /sys/firmware, so
-      # the device-tree model is mounted elsewhere. The thermal zones are
-      # already visible through the read-only /sys; the mount keeps them so.
+      # the device-tree model is mounted elsewhere. The thermal zones and hwmon
+      # sensors are already visible through the read-only /sys; the mounts keep
+      # them so.
       - /sys/firmware:/run/nemu-host/firmware:ro
       - /sys/class/thermal:/sys/class/thermal:ro
+      - /sys/class/hwmon:/sys/class/hwmon:ro
     networks:
       - nemu
 
