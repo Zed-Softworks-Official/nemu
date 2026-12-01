@@ -20,9 +20,10 @@ import {
     x25519PublicKey,
 } from '@nemu/protocol/relay-crypto'
 import { convexTest } from 'convex-test'
-import { describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import { CONTROLLER_JWT_ISSUER } from '../lib/controllerAuth'
-import { api } from './_generated/api'
+import { SETUP_TTL_MS } from '../lib/setup'
+import { api, internal } from './_generated/api'
 import schema from './schema'
 
 const modules = import.meta.glob('./**/*.*s')
@@ -89,6 +90,13 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
         'signature',
         'deleteAt',
     ],
+    /**
+     * Connection-setup offers and answers (ADR-0044): short-lived traffic
+     * metadata, deleted within minutes.
+     */
+    setupOffers: ['controllerId', 'accountId', 'offer', 'answer', 'deleteAt'],
+    /** A public network, kept only while the Claim window is open. */
+    openClaimWindows: ['controllerId', 'publicNetwork', 'expiresAt'],
 }
 
 const CREDENTIAL_NAME = /token|session|grant|password|secret|bearer/i
@@ -265,6 +273,71 @@ describe('A sealed Relay exchange', () => {
                     fieldNames(JSON.parse(await everyRow(t)))
             )
         ).toBe(false)
+    })
+})
+
+describe('Connection setup', () => {
+    afterEach(() => {
+        vi.useRealTimers()
+    })
+
+    test('leaves no offer, answer or public IP behind once it is over', async () => {
+        vi.useFakeTimers()
+        const t = convexTest(schema, modules)
+        rateLimiter.register(t)
+        const client = t.withIdentity({
+            subject: USER_ID,
+            issuer: 'https://clerk.nemu.test',
+        })
+        const controller = t.withIdentity({
+            subject: CONTROLLER_ID,
+            issuer: CONTROLLER_JWT_ISSUER,
+        })
+        await t.run(async (ctx) => {
+            await ctx.db.insert('controllers', {
+                controllerId: CONTROLLER_ID,
+                publicKey: 'public-key',
+                name: 'Home',
+                registeredAt: Date.now(),
+            })
+        })
+        const publicIp = '203.0.113.7'
+        const offer = 'v=0 offer-with-a-host-candidate'
+        const answer = 'signed-answer-with-a-host-candidate'
+
+        await controller.fetch('/controllers/claim-window', {
+            method: 'POST',
+            headers: { 'X-Forwarded-For': publicIp },
+            body: JSON.stringify({
+                open: true,
+                closesAt: Date.now() + 10 * 60_000,
+            }),
+        })
+        const setupId = await client.mutation(api.setup.postOffer, {
+            controllerId: CONTROLLER_ID,
+            offer,
+        })
+        await controller.mutation(api.setup.answerAsController, {
+            setupId,
+            answer,
+        })
+        const during = await everyRow(t)
+        for (const value of [publicIp, offer, answer]) {
+            expect(during).toContain(value)
+        }
+        expect(CREDENTIAL_NAME.test(fieldNames(JSON.parse(during)))).toBe(false)
+
+        await controller.fetch('/controllers/claim-window', {
+            method: 'POST',
+            body: JSON.stringify({ open: false }),
+        })
+        vi.advanceTimersByTime(SETUP_TTL_MS + 1)
+        await t.mutation(internal.setup.cleanup, {})
+
+        const after = await everyRow(t)
+        for (const value of [publicIp, offer, answer]) {
+            expect(after.includes(value), value).toBe(false)
+        }
     })
 })
 
