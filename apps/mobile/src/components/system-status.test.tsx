@@ -190,6 +190,20 @@ describe('System screen refresh', () => {
         expect(await screen.findByLabelText('CPU: 95%, warning')).toBeTruthy()
     })
 
+    it('reads once per refresh interval on its own clock', async () => {
+        const controller = lake('member', { lanReachable: true })
+        const { services } = await pairedServices(controller)
+        await render(
+            <HomeSessionProvider homes={[LAKE]} services={services}>
+                <SystemStatusView />
+            </HomeSessionProvider>
+        )
+        expect(await screen.findByLabelText('CPU: 12.5%')).toBeTruthy()
+        await new Promise((resolve) => setTimeout(resolve, 100))
+
+        expect(controller.systemStatusRequests).toEqual(['lan'])
+    })
+
     it('does not read while the screen is not in focus', async () => {
         const controller = lake('member', { lanReachable: true })
         const { services } = await pairedServices(controller)
@@ -224,6 +238,20 @@ describe('System screen while the Controller is unreachable', () => {
         expect(screen.getByLabelText('CPU: 12.5%, last known')).toBeTruthy()
         expect(tone('CPU')).toContain('text-muted-foreground')
         expect(screen.queryByLabelText('CPU: 12.5%')).toBeNull()
+    })
+
+    it('keeps the age of the last readings current', async () => {
+        const controller = lake('member', { lanReachable: true })
+        const clock = { now: READ_AT }
+        await renderSystem(controller, { clock, refreshEveryMs: 20 })
+        expect(await screen.findByLabelText('CPU: 12.5%')).toBeTruthy()
+        controller.goOffline()
+        await fireEvent.press(screen.getByText('Reprobe'))
+        expect(await screen.findByText('Controller unreachable')).toBeTruthy()
+
+        clock.now = new Date('2026-11-30T12:10:00Z')
+
+        expect(await screen.findByText('Last updated 5 min ago')).toBeTruthy()
     })
 
     it('says when this phone reaches neither network', async () => {
