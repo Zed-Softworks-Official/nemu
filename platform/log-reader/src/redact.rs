@@ -248,9 +248,24 @@ static MATTER_JS: LazyLock<Regex> =
     LazyLock::new(|| regex(r"^\d{4}-\d{2}-\d{2} [\d:.]+ \w+\s+\S+\s+"));
 static MATTER_JS_VALUE: LazyLock<Regex> = LazyLock::new(|| regex(r" = .*$"));
 
-/// A line in neither format continues a multi-line structure, which may hold
-/// Device state.
+/// Lines that continue a matter.js warning or a Node.js crash without naming
+/// a Device: a missing cluster, a stack frame, the Node.js version.
+static MATTER_SAFE_CONTINUATION: LazyLock<RegexSet> = LazyLock::new(|| {
+    RegexSet::new([
+        r"^  missing \w+ \w+: Mandatory (?:server|client) cluster \w+ is missing$",
+        r"^    at [\w$.<>\[\] ]+ \((?:file://|node:)[\w@+./:-]+:\d+:\d+\)$",
+        r"^    at (?:file://|node:)[\w@+./:-]+:\d+:\d+$",
+        r"^Node\.js v[\d.]+$",
+    ])
+    .expect("redaction pattern")
+});
+
+/// Any other line in neither format continues a multi-line structure, which
+/// may hold Device state.
 fn matter(line: &str) -> Redacted {
+    if MATTER_SAFE_CONTINUATION.is_match(line) {
+        return Ok(line.to_string());
+    }
     if MATTER_ADAPTER.is_match(line) {
         let line = core(line)?;
         return Ok(MATTER_DEVICE
