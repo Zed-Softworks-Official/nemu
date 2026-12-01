@@ -4,12 +4,14 @@
  * a level to its own styles.
  */
 import {
+    ApiError,
     type LoggedService,
     loggedServiceSchema,
     type Reading,
     type ReadingLevel,
     type ReleaseChannel,
     type ServiceStatus,
+    serviceLogErrorCode,
 } from '@nemu/protocol'
 
 export const levelLabel: Record<ReadingLevel, string> = {
@@ -45,6 +47,33 @@ const SERVICE_LABELS: Record<string, string> = {
 /** Whether the service runs as a process, so has a Service log. */
 export function hasServiceLog(service: string): service is LoggedService {
     return loggedServiceSchema.safeParse(service).success
+}
+
+/** The most lines a Service log view keeps while tailing; older ones drop off. */
+export const SERVICE_LOG_MAX_LINES = 2_000
+
+/** Why a Service log couldn't be shown, as each surface words it. */
+export type ServiceLogFailure =
+    | 'ownerRequired'
+    | 'logReaderUnavailable'
+    | 'tailLimitReached'
+    | 'tailNeedsLan'
+    | 'unreadable'
+
+export function serviceLogFailureOf(error: unknown): ServiceLogFailure {
+    if (!(error instanceof ApiError)) return 'unreadable'
+    switch (error.code) {
+        case serviceLogErrorCode.ownerRequired:
+            return 'ownerRequired'
+        case serviceLogErrorCode.logReaderUnavailable:
+            return 'logReaderUnavailable'
+        case serviceLogErrorCode.tailLimitReached:
+            return 'tailLimitReached'
+        case serviceLogErrorCode.tailNeedsLan:
+            return 'tailNeedsLan'
+        default:
+            return 'unreadable'
+    }
 }
 
 /** A service this client doesn't know yet still shows, under its own name. */
