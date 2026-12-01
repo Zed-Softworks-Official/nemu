@@ -438,8 +438,14 @@ mod tests {
         prune_before_history(&home, now).await.unwrap();
 
         let marker = "payload->>'marker'";
-        assert_eq!(count_matching(&pool, &older, "diagnostic_events", marker).await, 0);
-        assert_eq!(count_matching(&pool, &newest, "diagnostic_events", marker).await, 1);
+        assert_eq!(
+            count_matching(&pool, &older, "diagnostic_events", marker).await,
+            0
+        );
+        assert_eq!(
+            count_matching(&pool, &newest, "diagnostic_events", marker).await,
+            1
+        );
     }
 
     #[tokio::test]
