@@ -65,6 +65,11 @@ export interface ControllerTransport {
     subscribeSocket?(cb: (socket: LanSocket) => void): () => void
     /** Fires when work the transport runs on its own, like a watch renewal, fails. */
     onBackgroundError?(cb: (error: unknown) => void): () => void
+    /**
+     * Fires once when the path under the transport is gone for good, like a
+     * Local link Core closed. A Relay transport never fires it.
+     */
+    onClosed?(cb: () => void): () => void
     permitJoin?(seconds: number): Promise<PermitJoinResponse>
     /** Matter commissioning, over LAN or Relay (ADR-0034). */
     /** LAN only, like Matter Wi-Fi: the Relay transport has neither. */
@@ -140,25 +145,4 @@ export type ServiceLogTailListener = {
 export type ServiceLogTail = {
     snapshot: ServiceLogSnapshot
     close(): void
-}
-
-export interface ControllerTransport {
-    readonly mode: 'lan' | 'relay'
-    connect(): Promise<void>
-    disconnect(): void
-    getDevices(): Promise<Device[]>
-    sendCommand(cmd: DeviceCommand): Promise<CommandResult>
-    subscribeEvents(cb: (event: DeviceEvent) => void): () => void
-    permitJoin?(seconds: number): Promise<PermitJoinResponse>
-    getRooms?(): Promise<Room[]>
-    createRoom?(request: CreateRoomRequest): Promise<Room>
-    patchRoom?(roomId: string, patch: PatchRoomRequest): Promise<Room>
-    deleteRoom?(roomId: string, destinationRoomId: string | null): Promise<void>
-    patchDevice?(deviceId: string, patch: PatchDeviceRequest): Promise<Device>
-    patchOutlet?(
-        deviceId: string,
-        outletId: string,
-        patch: PatchOutletRequest
-    ): Promise<void>
-    forgetDevice?(deviceId: string): Promise<void>
 }
