@@ -22,6 +22,7 @@ import {
 } from './capability.ts'
 import { commissioningStepEventSchema } from './commissioning-progress.ts'
 import { deviceSchema, deviceStateSchema, roomSchema } from './device.ts'
+import { healthTrendSchema } from './health-trend.ts'
 import {
     designateHomeMeterMessageSchema,
     exportHistoryBackupMessageSchema,
@@ -155,6 +156,10 @@ export const relayRequestMessageSchema = z.union([
     }),
     z.object({ type: z.literal('getSession') }),
     z.object({ type: z.literal('getSystemStatus') }),
+    z.object({
+        type: z.literal('getHealthTrend'),
+        since: z.string().optional(),
+    }),
 ])
 
 export type RelayRequestMessage = z.infer<typeof relayRequestMessageSchema>
@@ -209,6 +214,7 @@ export const relayReplyMessageSchema = z.union([
     ...commissioningRelayResultSchemas,
     sessionResponseSchema.extend({ type: z.literal('session') }),
     systemStatusSchema.extend({ type: z.literal('systemStatus') }),
+    healthTrendSchema.extend({ type: z.literal('healthTrend') }),
 ])
 export type RelayReplyMessage = z.infer<typeof relayReplyMessageSchema>
 

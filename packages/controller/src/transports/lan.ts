@@ -26,11 +26,13 @@ import {
     deviceEventSchema,
     deviceSchema,
     devicesResponseSchema,
+    type HealthTrend,
     type HistoryQuery,
     type HistoryQueryRead,
     type HomeMeterDesignation,
     type HomeMeterDesignationSelection,
     type HouseholdMember,
+    healthTrendSchema,
     historyQueryReadSchema,
     homeMeterDesignationResultSchema,
     householdMemberSchema,
@@ -383,6 +385,13 @@ export class LanTransport implements ControllerTransport {
     async getSystemStatus(): Promise<SystemStatus> {
         const { data } = await this.http.get('/api/system/status')
         return systemStatusSchema.parse(data)
+    }
+
+    async getHealthTrend(since?: string): Promise<HealthTrend> {
+        const { data } = await this.http.get('/api/system/trend', {
+            params: since === undefined ? undefined : { since },
+        })
+        return healthTrendSchema.parse(data)
     }
 
     async installRelease(

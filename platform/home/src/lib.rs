@@ -23,6 +23,7 @@ pub mod diagnostics;
 mod error;
 pub mod events;
 pub mod health;
+pub mod health_trend;
 pub mod identity;
 pub mod ledger;
 pub mod members;

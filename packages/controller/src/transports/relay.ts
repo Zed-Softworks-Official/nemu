@@ -16,11 +16,13 @@ import {
     type Device,
     type DeviceCommand,
     type DeviceEvent,
+    type HealthTrend,
     type HistoryQuery,
     type HistoryQueryRead,
     type HomeMeterDesignation,
     type HomeMeterDesignationSelection,
     type HouseholdMember,
+    healthTrendSchema,
     historyQueryReadSchema,
     homeMeterDesignationResultSchema,
     householdMemberSchema,
@@ -221,6 +223,7 @@ const RELAY_READS: ReadonlySet<RelayRequestMessage['type']> = new Set<
     'releaseStatus',
     'getSession',
     'getSystemStatus',
+    'getHealthTrend',
 ])
 
 /**
@@ -467,6 +470,20 @@ export class RelayTransport implements ControllerTransport {
         }
         this.throwIfCommandError(parsed, 'read the System status')
         throw new Error('Unexpected relay response for getSystemStatus')
+    }
+
+    async getHealthTrend(since?: string): Promise<HealthTrend> {
+        const parsed = await this.request(
+            since === undefined
+                ? { type: 'getHealthTrend' }
+                : { type: 'getHealthTrend', since }
+        )
+        if (parsed.message.type === 'healthTrend') {
+            const { type: _, ...trend } = parsed.message
+            return healthTrendSchema.parse(trend)
+        }
+        this.throwIfCommandError(parsed, 'read the Health trend')
+        throw new Error('Unexpected relay response for getHealthTrend')
     }
 
     async installRelease(
