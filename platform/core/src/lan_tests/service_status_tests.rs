@@ -127,7 +127,8 @@ async fn the_wifi_adapter_is_listed_once_it_reports_and_then_follows_its_health(
     assert_eq!(status_of(&household, "wifi").await, "down");
 }
 
-/// An Updater control socket that answers every status call.
+/// An Updater control socket that answers the local status check at once
+/// and never finishes a status call, as when the manifest download hangs.
 struct AnsweringUpdater {
     path: PathBuf,
 }
@@ -141,10 +142,15 @@ impl AnsweringUpdater {
         ));
         let listener = UnixListener::bind(&path).unwrap();
         std::thread::spawn(move || {
+            let mut downloading = Vec::new();
             for stream in listener.incoming() {
                 let Ok(mut stream) = stream else { return };
                 let mut request = String::new();
                 if BufReader::new(&stream).read_line(&mut request).is_err() {
+                    continue;
+                }
+                if request.trim() != r#"{"op":"localStatus"}"# {
+                    downloading.push(stream);
                     continue;
                 }
                 let reply = json!({
@@ -177,6 +183,24 @@ async fn the_updater_is_down_when_its_socket_does_not_answer() {
     drop(updater);
 
     assert_eq!(status_of(&household, "updater").await, "down");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_hung_manifest_download_leaves_the_updater_up_with_its_release() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let mut household = household().await;
+    let updater = AnsweringUpdater::start();
+    household.home.state.updater = Arc::new(SocketUpdater::new(&updater.path));
+    household.home = household.home.rebuilt();
+
+    let started = std::time::Instant::now();
+    let body = household.status().await;
+
+    assert!(started.elapsed() < std::time::Duration::from_secs(5));
+    assert_eq!(service(&body, "updater")["status"], "up");
+    assert_eq!(body["identity"]["platformVersion"], "0.4.9");
+    assert_eq!(body["identity"]["releaseChannel"], "stable");
 }
 
 /// An Updater control socket that takes every call and never answers.
@@ -232,13 +256,40 @@ async fn a_hung_updater_is_down_within_seconds_after_one_call() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn without_a_relay_the_convex_link_is_listed_once_convex_succeeds() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+    let reachable = Arc::new(AtomicBool::new(false));
+    let sessions = sessions_with(&household, &reachable);
+    assert!(!listed(&household.status().await, "convexLink"));
+
+    assert!(sessions.token().await.is_err());
+    assert!(!listed(&household.status().await, "convexLink"));
+
+    reachable.store(true, Ordering::SeqCst);
+    renew(&sessions).await.unwrap();
+    assert_eq!(status_of(&household, "convexLink").await, "up");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_configured_relay_with_no_convex_success_shows_the_convex_link_down() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+
+    household.home.state.health.set_relay(false);
+
+    assert_eq!(status_of(&household, "convexLink").await, "down");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn the_convex_link_goes_degraded_then_down_as_session_renewals_go_stale() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let household = household().await;
     let clock = &household.home.state.system;
     let reachable = Arc::new(AtomicBool::new(true));
     let sessions = sessions_with(&household, &reachable);
-    assert_eq!(status_of(&household, "convexLink").await, "down");
 
     sessions.token().await.unwrap();
     assert_eq!(status_of(&household, "convexLink").await, "up");
