@@ -115,26 +115,7 @@ pub fn system_restarted_on(
     system: &crate::system::SystemMonitor,
     host: Arc<dyn nemu_system::Host>,
 ) -> crate::system::SystemMonitor {
-    crate::system::SystemMonitor::new(host, trend_journal_path(system))
-}
-
-/// The Health trend journal's entries, one JSON value a line.
-pub fn health_trend_journal(system: &crate::system::SystemMonitor) -> Vec<JsonValue> {
-    std::fs::read_to_string(trend_journal_path(system))
-        .unwrap_or_default()
-        .lines()
-        .map(|line| serde_json::from_str(line).expect("a journal entry"))
-        .collect()
-}
-
-fn trend_journal_path(system: &crate::system::SystemMonitor) -> std::path::PathBuf {
-    system
-        .trend
-        .try_lock()
-        .expect("no tick is running")
-        .journal
-        .path
-        .clone()
+    system.restarted_on(host)
 }
 
 /// A host whose readings a test scripts. A reading left `None` is

@@ -257,7 +257,7 @@ pub struct SystemMonitor {
     offset: Mutex<Duration>,
     cpu: Mutex<CpuTracker>,
     services: Mutex<HashMap<Service, (ServiceStatus, DateTime<Utc>)>>,
-    pub(crate) trend: tokio::sync::Mutex<TrendRecorder>,
+    trend: tokio::sync::Mutex<TrendRecorder>,
     last_convex_success: Mutex<Option<DateTime<Utc>>>,
 }
 
@@ -312,6 +312,14 @@ impl SystemMonitor {
 
     /// A service whose status is still the one last recorded keeps the
     /// time it last changed, across Core restarts.
+    /// This Controller's monitor after Core restarts on `host`: what it
+    /// kept in memory starts over, and its Health trend journal stays.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn restarted_on(&self, host: Arc<dyn Host>) -> Self {
+        let trend = self.trend.try_lock().expect("no tick is running");
+        Self::new(host, trend.journal_path().to_path_buf())
+    }
+
     fn seed_services(&self, latest: LastChanges) {
         let mut known = locked(&self.services);
         for (service, (status, at)) in latest {
