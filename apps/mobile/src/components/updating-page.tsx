@@ -1,6 +1,15 @@
 import { type FollowedUpdate, useController } from '@nemu/controller'
-import type { StepProgress, UpdateResult, UpdateStep } from '@nemu/protocol'
-import { type Href, usePathname, useRouter } from 'expo-router'
+import {
+    isShownUpdate,
+    type ShownUpdate,
+    stepMeasured,
+    stepPercent,
+    stepProgressCopy,
+    updateFinishedNotice,
+    updateStepLabel,
+} from '@nemu/controller/update-copy'
+import type { StepProgress, UpdateResult } from '@nemu/protocol'
+import { useRouter, useSegments } from 'expo-router'
 import { styled } from 'nativewind'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { View } from 'react-native'
@@ -9,31 +18,12 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 import { useHomeSession } from '~/components/home-session'
 import { Text } from '~/components/ui/text'
 import { isConnected } from '~/lib/connection'
+import { openScreenHref } from '~/lib/tab-routes'
 
 const StyledSafeAreaView = styled(SafeAreaView)
 
 /** How long the notice that an Update ended stays up. */
 const UPDATE_NOTICE_MS = 8_000
-
-const STEP_LABELS: Record<UpdateStep, string> = {
-    preparing: 'Preparing',
-    installing: 'Installing',
-    checkingHealth: 'Checking health',
-    rollingBack: 'Rolling back',
-}
-
-type ShownUpdate = Extract<
-    FollowedUpdate,
-    { phase: 'updating' | 'restarting' | 'rollbackStuck' }
->
-
-function isShown(update: FollowedUpdate): update is ShownUpdate {
-    return (
-        update.phase === 'updating' ||
-        update.phase === 'restarting' ||
-        update.phase === 'rollbackStuck'
-    )
-}
 
 /**
  * Replaces the whole app with the Updating page while the Controller runs an
@@ -44,7 +34,7 @@ function isShown(update: FollowedUpdate): update is ShownUpdate {
  */
 export function UpdatingGate({ children }: { children: ReactNode }) {
     const { followedUpdate } = useController()
-    const shown = isShown(followedUpdate)
+    const shown = isShownUpdate(followedUpdate)
     useReleaseStatusOnConnect()
     useReturnAfterUpdate(shown)
     if (shown) return <UpdatingPage update={followedUpdate} />
@@ -64,22 +54,22 @@ export function UpdatingGate({ children }: { children: ReactNode }) {
  */
 function useReturnAfterUpdate(shown: boolean) {
     const router = useRouter()
-    const pathname = usePathname()
-    const open = useRef(pathname)
-    const returnTo = useRef<string | null>(null)
+    const segments = useSegments()
+    const open = useRef(openScreenHref(segments))
+    const returnTo = useRef<ReturnType<typeof openScreenHref> | null>(null)
     useEffect(() => {
         if (shown) {
             returnTo.current ??= open.current
             return
         }
         if (returnTo.current !== null) {
-            const path = returnTo.current
+            const screen = returnTo.current
             returnTo.current = null
-            if (path !== pathname) router.replace(path as Href)
+            if (screen !== openScreenHref(segments)) router.replace(screen)
             return
         }
-        open.current = pathname
-    }, [shown, pathname, router])
+        open.current = openScreenHref(segments)
+    }, [shown, segments, router])
 }
 
 /**
@@ -97,12 +87,7 @@ function useReleaseStatusOnConnect() {
 function UpdatingPage({ update }: { update: ShownUpdate }) {
     const { activeHome } = useHomeSession()
     const home = activeHome?.name ?? 'your Home'
-    const heading =
-        update.phase === 'rollbackStuck'
-            ? 'A rollback is stuck'
-            : update.kind === 'install'
-              ? `Updating ${home}`
-              : `Rolling back ${home}`
+    const heading = pageHeading(update, home)
 
     return (
         <View className="flex-1 bg-background">
@@ -114,22 +99,7 @@ function UpdatingPage({ update }: { update: ShownUpdate }) {
                     {heading}
                 </Text>
                 <View accessibilityLiveRegion="polite" className="gap-3">
-                    {update.phase === 'updating' ? (
-                        <UpdateProgress update={update} />
-                    ) : update.phase === 'restarting' ? (
-                        <>
-                            <Text className="text-foreground">Restarting…</Text>
-                            <Text className="text-muted-foreground text-sm">
-                                The Controller is restarting. Nemu reconnects on
-                                its own.
-                            </Text>
-                        </>
-                    ) : (
-                        <Text className="text-foreground">
-                            The rollback could not finish. The Controller keeps
-                            retrying it.
-                        </Text>
-                    )}
+                    <UpdateState update={update} />
                 </View>
                 <Text className="text-muted-foreground text-sm">
                     Controls are paused until the update finishes.
@@ -137,6 +107,50 @@ function UpdatingPage({ update }: { update: ShownUpdate }) {
             </StyledSafeAreaView>
         </View>
     )
+}
+
+function pageHeading(update: ShownUpdate, home: string): string {
+    switch (update.phase) {
+        case 'rollbackStuck':
+            return 'A rollback is stuck'
+        case 'updating':
+        case 'restarting':
+            return update.kind === 'install'
+                ? `Updating ${home}`
+                : `Rolling back ${home}`
+        default: {
+            const _exhaustive: never = update
+            return _exhaustive
+        }
+    }
+}
+
+function UpdateState({ update }: { update: ShownUpdate }) {
+    switch (update.phase) {
+        case 'updating':
+            return <UpdateProgress update={update} />
+        case 'restarting':
+            return (
+                <>
+                    <Text className="text-foreground">Restarting…</Text>
+                    <Text className="text-muted-foreground text-sm">
+                        The Controller is restarting. Nemu reconnects on its
+                        own.
+                    </Text>
+                </>
+            )
+        case 'rollbackStuck':
+            return (
+                <Text className="text-foreground">
+                    The rollback could not finish. The Controller keeps retrying
+                    it.
+                </Text>
+            )
+        default: {
+            const _exhaustive: never = update
+            return _exhaustive
+        }
+    }
 }
 
 function UpdateProgress({
@@ -157,13 +171,13 @@ function UpdateProgress({
                 </Text>
             ) : null}
             <Text className="text-foreground">
-                Step {index} of {steps.length}: {STEP_LABELS[step]}
+                Step {index} of {steps.length}: {updateStepLabel[step]}
             </Text>
-            {stepProgress.total > 0 ? (
+            {stepMeasured(stepProgress) ? (
                 <>
                     <StepBar progress={stepProgress} />
                     <Text className="text-muted-foreground text-sm">
-                        {describeProgress(step, stepProgress)}
+                        {stepProgressCopy(step, stepProgress)}
                     </Text>
                 </>
             ) : null}
@@ -172,34 +186,24 @@ function UpdateProgress({
 }
 
 function StepBar({ progress }: { progress: StepProgress }) {
-    const { done, total } = progress
-    const percent = Math.min(100, Math.round((done / total) * 100))
     return (
         <View
             accessibilityLabel="Step progress"
             accessibilityRole="progressbar"
-            accessibilityValue={{ min: 0, max: total, now: done }}
+            accessibilityValue={{
+                min: 0,
+                max: progress.total,
+                now: progress.done,
+            }}
             accessible
             className="h-2 overflow-hidden rounded-full bg-muted"
         >
             <View
                 className="h-full rounded-full bg-primary"
-                style={{ width: `${percent}%` }}
+                style={{ width: `${stepPercent(progress)}%` }}
             />
         </View>
     )
-}
-
-function describeProgress(step: UpdateStep, { done, total }: StepProgress) {
-    switch (step) {
-        case 'checkingHealth':
-            return `${done} of ${total} seconds healthy`
-        case 'installing':
-            return `${done} of ${total} services restarted`
-        case 'preparing':
-        case 'rollingBack':
-            return `${Math.min(100, Math.round((done / total) * 100))}% copied`
-    }
 }
 
 /** Says how the Update ended, then goes. Members see no Platform version. */
@@ -217,21 +221,8 @@ function UpdateNotice({ result }: { result: UpdateResult }) {
             pointerEvents="none"
         >
             <Text accessibilityRole="alert" className="text-background">
-                {describeEnd(result)}
+                {updateFinishedNotice(result)}
             </Text>
         </View>
     )
-}
-
-function describeEnd(result: UpdateResult): string {
-    switch (result.outcome) {
-        case 'installed':
-            return result.platformVersion
-                ? `Updated to ${result.platformVersion}`
-                : 'Update installed'
-        case 'rolledBack':
-            return 'Rolled back'
-        case 'rollbackStuck':
-            return 'The rollback could not finish'
-    }
 }
