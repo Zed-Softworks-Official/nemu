@@ -108,6 +108,16 @@ async function setupRequest<T>(request: Promise<T>): Promise<T> {
     }
 }
 
+function refusal(
+    error: { code: string; message: string } | undefined,
+    fallback: string
+): ApiError {
+    return new ApiError(
+        error?.code ?? 'unknown_error',
+        error?.message ?? fallback
+    )
+}
+
 function toWsUrl(baseUrl: string): string {
     const url = new URL(baseUrl)
     url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
@@ -818,11 +828,7 @@ export class LanTransport implements ControllerTransport {
                 clearTimeout(starting.timer)
                 this.tailsStarting.delete(event.requestId)
                 starting.reject(
-                    new ApiError(
-                        event.error?.code ?? 'unknown_error',
-                        event.error?.message ??
-                            'The Service log tail was refused'
-                    )
+                    refusal(event.error, 'The Service log tail was refused')
                 )
                 return
             }
@@ -833,9 +839,7 @@ export class LanTransport implements ControllerTransport {
                 clearTimeout(designationPending.timer)
                 this.designationPending.delete(event.requestId)
                 designationPending.reject(
-                    new Error(
-                        event.error?.message ?? 'Home meter designation failed'
-                    )
+                    refusal(event.error, 'Home meter designation failed')
                 )
                 return
             }
@@ -844,7 +848,7 @@ export class LanTransport implements ControllerTransport {
                 clearTimeout(historyPending.timer)
                 this.historyPending.delete(event.requestId)
                 historyPending.reject(
-                    new Error(event.error?.message ?? 'History query failed')
+                    refusal(event.error, 'History query failed')
                 )
                 return
             }
