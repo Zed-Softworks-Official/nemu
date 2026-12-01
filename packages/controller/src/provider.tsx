@@ -18,7 +18,6 @@ import {
     type DeviceEvent,
     type DeviceProtocol,
     deviceEventRefreshesInventory,
-    type HealthSummary,
     type HistoryQuery,
     type HistoryQueryRead,
     type HomeMeterDesignation,
@@ -141,7 +140,6 @@ type ControllerContextValue = {
     getReleaseStatus: () => Promise<UpdateStatusResponse>
     /** The caller's Membership role, only for deciding what to show. */
     getSession: () => Promise<SessionResponse>
-    getHealthSummary: () => Promise<HealthSummary>
     getSystemStatus: () => Promise<SystemStatus>
     installRelease: (platformVersion?: string) => Promise<ApplyUpdateResponse>
     rollbackRelease: () => Promise<ApplyUpdateResponse>
@@ -380,10 +378,6 @@ export function ControllerProvider({
         () => connection.getReleaseStatus(),
         [connection]
     )
-    const getHealthSummary = useCallback(
-        () => connection.getHealthSummary(),
-        [connection]
-    )
     const getSystemStatus = useCallback(
         () => connection.getSystemStatus(),
         [connection]
@@ -448,7 +442,6 @@ export function ControllerProvider({
             leaveHome,
             getSession,
             getReleaseStatus,
-            getHealthSummary,
             getSystemStatus,
             installRelease,
             rollbackRelease,
@@ -493,7 +486,6 @@ export function ControllerProvider({
             leaveHome,
             getSession,
             getReleaseStatus,
-            getHealthSummary,
             getSystemStatus,
             installRelease,
             rollbackRelease,
