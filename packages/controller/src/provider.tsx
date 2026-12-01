@@ -71,6 +71,7 @@ import {
 } from './connection.ts'
 import type { ReleaseUpdate, ReleaseUpdateKind } from './release-update.ts'
 import type { RelayApi } from './transports/relay.ts'
+import type { FollowedUpdate, UpdateMemoryStore } from './update-follower.ts'
 
 type ControllerContextValue = {
     connection: ControllerConnection
@@ -158,6 +159,8 @@ type ControllerContextValue = {
         confirmedVersion?: string
     ) => Promise<void>
     dismissReleaseUpdate: () => void
+    /** Whatever Update the Controller reports, whoever started it. */
+    followedUpdate: FollowedUpdate
     switchReleaseChannel: (
         channel: ReleaseChannel
     ) => Promise<SwitchReleaseChannelResponse>
@@ -185,6 +188,8 @@ export type ControllerProviderProps = {
     autoStart?: boolean
     /** False until Convex has a user token. Local discovery still runs. */
     relayAllowed?: boolean
+    /** Keeps the last-seen Update across app restarts. */
+    updateMemoryStore?: UpdateMemoryStore
 }
 
 export function ControllerProvider({
@@ -198,6 +203,7 @@ export function ControllerProvider({
     connection: providedConnection,
     autoStart = true,
     relayAllowed = true,
+    updateMemoryStore,
 }: ControllerProviderProps) {
     const relayAllowedRef = useRef(relayAllowed)
     const relayWasAllowed = useRef(relayAllowed)
@@ -212,6 +218,7 @@ export function ControllerProvider({
                 lanCandidates,
                 controllerId,
                 connectors,
+                updateMemoryStore,
                 relayAllowed: () => relayAllowedRef.current,
             }),
         [
@@ -222,6 +229,7 @@ export function ControllerProvider({
             lanCandidates,
             controllerId,
             connectors,
+            updateMemoryStore,
         ]
     )
 
@@ -235,6 +243,14 @@ export function ControllerProvider({
 
     useEffect(
         () => connection.subscribeReleaseUpdate(setReleaseUpdate),
+        [connection]
+    )
+
+    const [followedUpdate, setFollowedUpdate] = useState<FollowedUpdate>(() =>
+        connection.getFollowedUpdate()
+    )
+    useEffect(
+        () => connection.subscribeFollowedUpdate(setFollowedUpdate),
         [connection]
     )
 
@@ -464,6 +480,7 @@ export function ControllerProvider({
             releaseUpdate,
             startReleaseUpdate,
             dismissReleaseUpdate,
+            followedUpdate,
             switchReleaseChannel,
         }),
         [
@@ -510,6 +527,7 @@ export function ControllerProvider({
             releaseUpdate,
             startReleaseUpdate,
             dismissReleaseUpdate,
+            followedUpdate,
             switchReleaseChannel,
         ]
     )
