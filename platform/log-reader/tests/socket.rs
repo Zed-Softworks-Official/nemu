@@ -1,45 +1,68 @@
-use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 
-use log_reader::{Followed, LogSource, Service, handle_connection};
+use log_reader::{Followed, LogSource, Recent, Service, handle_connection};
 use serde_json::{Value, json};
 
 #[derive(Default)]
 struct Recorded {
-    logs: HashMap<Service, Vec<String>>,
+    service: Option<Service>,
     asked: Mutex<Vec<(Service, Option<u64>, usize)>>,
     live: Live,
 }
 
+/// The followed service's log: every line written is kept and sent on to
+/// whoever follows it.
 #[derive(Default, Clone)]
 struct Live {
-    writer: Arc<Mutex<Option<Sender<String>>>>,
+    log: Arc<Mutex<Log>>,
     stopped: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+struct Log {
+    lines: Vec<String>,
+    follower: Option<Sender<String>>,
+    written_on_first_read: Option<String>,
 }
 
 impl Live {
     fn write(&self, line: &str) {
-        let writer = self.writer.lock().unwrap();
-        writer
-            .as_ref()
-            .expect("following")
-            .send(line.into())
-            .unwrap();
+        let mut log = self.log.lock().unwrap();
+        log.lines.push(line.into());
+        if let Some(follower) = &log.follower {
+            let _ = follower.send(line.into());
+        }
     }
 
     fn end(&self) {
-        self.writer.lock().unwrap().take();
+        self.log.lock().unwrap().follower.take();
+    }
+
+    /// Writes `line` just after the Log reader's first read of the log, as
+    /// if the service wrote it while a tail was starting.
+    fn write_on_first_read(&self, line: &str) {
+        self.log.lock().unwrap().written_on_first_read = Some(line.into());
+    }
+
+    fn first_read_done(&self) {
+        let line = self.log.lock().unwrap().written_on_first_read.take();
+        if let Some(line) = line {
+            self.write(&line);
+        }
     }
 }
 
 impl Recorded {
     fn with(service: Service, lines: Vec<String>) -> Self {
-        let mut recorded = Self::default();
-        recorded.logs.insert(service, lines);
+        let recorded = Self {
+            service: Some(service),
+            ..Self::default()
+        };
+        recorded.live.log.lock().unwrap().lines = lines;
         recorded
     }
 
@@ -51,27 +74,42 @@ impl Recorded {
 }
 
 impl LogSource for Recorded {
+    type Cursor = usize;
+
     fn recent(
         &self,
         service: Service,
         since: Option<u64>,
         limit: usize,
-    ) -> Result<Vec<String>, String> {
+    ) -> Result<Recent<usize>, String> {
         self.asked.lock().unwrap().push((service, since, limit));
-        let lines = self.logs.get(&service).cloned().unwrap_or_default();
+        let lines = if self.service == Some(service) {
+            self.live.log.lock().unwrap().lines.clone()
+        } else {
+            Vec::new()
+        };
         let skip = lines.len().saturating_sub(limit);
-        Ok(lines[skip..].to_vec())
+        self.live.first_read_done();
+        Ok(Recent {
+            lines: lines[skip..].to_vec(),
+            end: lines.len(),
+        })
     }
 
-    fn follow(&self, service: Service) -> Result<Followed, String> {
-        if !self.logs.contains_key(&service) {
+    fn follow(&self, service: Service, after: usize) -> Result<Followed, String> {
+        if self.service != Some(service) {
             return Err("no such container".into());
         }
-        let (writer, lines) = channel();
-        *self.live.writer.lock().unwrap() = Some(writer);
+        let (follower, lines) = channel();
+        let written = {
+            let mut log = self.live.log.lock().unwrap();
+            log.follower = Some(follower);
+            log.lines[after..].to_vec()
+        };
+        self.live.first_read_done();
         let live = self.live.clone();
         Ok(Followed {
-            lines: Box::new(lines.into_iter()),
+            lines: Box::new(written.into_iter().chain(lines)),
             stop: Box::new(move || {
                 live.stopped.store(true, Ordering::SeqCst);
                 live.end();
@@ -80,7 +118,7 @@ impl LogSource for Recorded {
     }
 }
 
-fn request(source: &dyn LogSource, request: Value) -> Vec<Value> {
+fn request(source: &impl LogSource, request: Value) -> Vec<Value> {
     let (mut client, server) = UnixStream::pair().unwrap();
     std::thread::scope(|scope| {
         scope.spawn(|| handle_connection(server, source));
@@ -431,6 +469,29 @@ fn a_tail_ends_when_the_service_log_ends() {
 }
 
 #[test]
+fn a_line_written_as_a_tail_starts_arrives_once() {
+    let source = Recorded::with(Service::Core, numbered(2, 4));
+    let live = source.live.clone();
+    live.write_on_first_read("0002 INFO steady line");
+    let (mut client, server) = UnixStream::pair().unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| handle_connection(server, &source));
+        client
+            .write_all(b"{\"op\":\"tail\",\"service\":\"core\"}\n")
+            .unwrap();
+        let mut reader = BufReader::new(client.try_clone().unwrap());
+        let mut seen = lines_of(&reply(&mut reader));
+        live.write("0003 INFO steady line");
+        live.end();
+        seen.extend(reader.lines().map(|line| {
+            let appended: Value = serde_json::from_str(&line.unwrap()).unwrap();
+            appended["line"].as_str().unwrap().to_string()
+        }));
+        assert_eq!(seen, numbered(4, 4));
+    });
+}
+
+#[test]
 fn a_tail_of_an_unreadable_log_reports_the_source_unavailable() {
     let source = Recorded::default();
     let replies = request(&source, json!({"op": "tail", "service": "matter"}));
@@ -463,7 +524,7 @@ fn the_socket_serves_each_connection_and_only_its_owner_can_open_it() {
     // SAFETY: `getuid` takes no arguments and cannot fail.
     let uid = unsafe { libc::getuid() };
     let listener = log_reader::bind(&socket, uid).expect("bind");
-    let source: Arc<dyn LogSource> = Arc::new(Recorded::with(Service::Core, numbered(2, 4)));
+    let source = Arc::new(Recorded::with(Service::Core, numbered(2, 4)));
     std::thread::spawn(move || log_reader::serve(listener, source));
 
     for _ in 0..2 {

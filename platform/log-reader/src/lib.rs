@@ -43,9 +43,9 @@
 //! {"line":"..."}
 //! ```
 //!
-//! If the service's log ends (its container is removed, say), the Log reader
-//! closes the connection. A line written while the snapshot is read can
-//! appear both in the snapshot and as the first appended line.
+//! Appended lines start right after the snapshot's last line, so no line
+//! appears twice or goes missing between them. If the service's log ends
+//! (its container is removed, say), the Log reader closes the connection.
 //!
 //! A refused request gets one error reply, and then the connection closes:
 //!
@@ -72,4 +72,6 @@ pub use daemon::{NEMU_CORE_UID, SOCKET_PATH, bind, serve};
 pub use host::HostSource;
 pub use redact::{REDACTED_LINE, redact};
 pub use service::{Origin, Service};
-pub use socket::{Followed, LogSource, SNAPSHOT_MAX_BYTES, SNAPSHOT_MAX_LINES, handle_connection};
+pub use socket::{
+    Followed, LogSource, Recent, SNAPSHOT_MAX_BYTES, SNAPSHOT_MAX_LINES, handle_connection,
+};
