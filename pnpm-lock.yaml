@@ -423,6 +423,9 @@ importers:
       expo-linking:
         specifier: ~58.0.17
         version: 58.0.17(expo@58.0.26)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.0(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@5.0.10))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@5.0.10))(react@19.3.0)(supports-color@8.1.1)(typescript@6.0.3)
+      expo-network:
+        specifier: ~58.0.6
+        version: 58.0.6(expo@58.0.26)(react@19.3.0)
       expo-router:
         specifier: ~58.0.32
         version: 58.0.32(a2ccdf082063e829fae365e46c3d3432)
@@ -6171,6 +6174,12 @@ packages:
 
   expo-modules-macros@0.33.0:
     resolution: {integrity: sha512-ddrT2jbYPYmiHmzcYOixRemFUUK9qQEb5pOBWgoFoW0gj3sGld1CZX0GwblUXeZMyEX65S9vc1bEhIAGVDRA9w==}
+
+  expo-network@58.0.6:
+    resolution: {integrity: sha512-4Kh1ogvxetDiR9IJwHUCYUoY7iQ4uvDQlcNWH33UqFgc4EVCOvijTh1P2ntdWza3aaskXnGzk510yyu7SRGVmQ==}
+    peerDependencies:
+      expo: '*'
+      react: '*'
 
   expo-router@58.0.32:
     resolution: {integrity: sha512-UEfbsGvjGL8MJXj/NHt/elUupdJ5tUDvaHdSy0fEfIIeUnOqixr6KJZlyv9OrJyl4OYmWt8HuCHDyT5Pzqbfkw==}
@@ -15443,6 +15452,11 @@ snapshots:
       '@expo/modules-macros-linux-x64': 0.33.0
       '@expo/modules-macros-win32-arm64': 0.33.0
       '@expo/modules-macros-win32-x64': 0.33.0
+
+  expo-network@58.0.6(expo@58.0.26)(react@19.3.0):
+    dependencies:
+      expo: 58.0.26(e094b757b97f40e2e944a997c1d64f76)
+      react: 19.3.0
 
   expo-router@58.0.32(a2ccdf082063e829fae365e46c3d3432):
     dependencies:

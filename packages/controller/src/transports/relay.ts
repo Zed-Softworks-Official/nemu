@@ -16,13 +16,13 @@ import {
     type Device,
     type DeviceCommand,
     type DeviceEvent,
-    type HealthSummary,
+    type HealthTrend,
     type HistoryQuery,
     type HistoryQueryRead,
     type HomeMeterDesignation,
     type HomeMeterDesignationSelection,
     type HouseholdMember,
-    healthSummarySchema,
+    healthTrendSchema,
     historyQueryReadSchema,
     homeMeterDesignationResultSchema,
     householdMemberSchema,
@@ -35,6 +35,7 @@ import {
     patchRoomRequestSchema,
     permitJoinRequestSchema,
     permitJoinResponseSchema,
+    RELAY_DISCONNECTED_ERROR_CODE,
     type RelayPushMessage,
     type RelayReplyMessage,
     type RelayRequestMessage,
@@ -49,8 +50,10 @@ import {
     renameRoomRequestSchema,
     type SessionResponse,
     type SwitchReleaseChannelResponse,
+    type SystemStatus,
     sessionResponseSchema,
     switchReleaseChannelResponseSchema,
+    systemStatusSchema,
     type UpdateStatusResponse,
     updateStatusResponseSchema,
 } from '@nemu/protocol'
@@ -183,10 +186,15 @@ export type RelayTransportOptions = {
     membershipRefreshMs?: number
     /** How long `connect()` waits for Convex to be reachable. */
     connectTimeoutMs?: number
+    /** How long `connect()` then waits for the Controller to answer. */
+    controllerProbeTimeoutMs?: number
 }
 
 function relayDisconnected(): ApiError {
-    return new ApiError('relay_disconnected', 'Not connected to the Relay')
+    return new ApiError(
+        RELAY_DISCONNECTED_ERROR_CODE,
+        'Not connected to the Relay'
+    )
 }
 
 /** Convex refuses `relay:send` with this when the projection is not active. */
@@ -214,7 +222,8 @@ const RELAY_READS: ReadonlySet<RelayRequestMessage['type']> = new Set<
     'exportHistoryBackup',
     'releaseStatus',
     'getSession',
-    'getHealthSummary',
+    'getSystemStatus',
+    'getHealthTrend',
 ])
 
 /**
@@ -242,9 +251,13 @@ export class RelayTransport implements ControllerTransport {
     private readonly pollIntervalMs: number
     private readonly commandTimeoutMs: number
     private readonly listeners = new Set<(event: DeviceEvent) => void>()
+    private readonly backgroundErrorListeners = new Set<
+        (error: unknown) => void
+    >()
     private readonly watchRenewalMs: number
     private readonly membershipRefreshMs: number
     private readonly connectTimeoutMs: number
+    private readonly controllerProbeTimeoutMs: number
     /** When the projection was last read, in ms; never at first. */
     private membershipReadAt = Number.NEGATIVE_INFINITY
     private connected = false
@@ -266,6 +279,8 @@ export class RelayTransport implements ControllerTransport {
         this.watchRenewalMs = options.watchRenewalMs ?? 20_000
         this.membershipRefreshMs = options.membershipRefreshMs ?? 30_000
         this.connectTimeoutMs = options.connectTimeoutMs ?? 5_000
+        this.controllerProbeTimeoutMs =
+            options.controllerProbeTimeoutMs ?? 10_000
     }
 
     async connect(): Promise<void> {
@@ -277,14 +292,24 @@ export class RelayTransport implements ControllerTransport {
         await this.syncMembership(record, { force: true }).catch(() => {})
         if (this.closed.signal.aborted) throw relayDisconnected()
         this.connected = true
+        // Reaching Convex says nothing of the Controller. Its answer to the
+        // first watch, signed with its pinned key, proves it is there.
+        try {
+            await this.renewCapabilityWatch(this.controllerProbeTimeoutMs)
+        } catch (error) {
+            this.connected = false
+            throw this.closed.signal.aborted ? relayDisconnected() : error
+        }
+        if (!this.connected) throw relayDisconnected()
         this.watchTimer = setInterval(() => {
-            void this.renewCapabilityWatch().catch(() => {
-                // The next renewal retries.
+            void this.renewCapabilityWatch().catch((error: unknown) => {
+                // The next renewal retries; a refusal of these keys reaches
+                // the connection now rather than on the next request.
+                for (const listener of this.backgroundErrorListeners) {
+                    listener(error)
+                }
             })
         }, this.watchRenewalMs)
-        void this.renewCapabilityWatch().catch(() => {
-            // The renewal interval retries.
-        })
         this.schedulePushPoll()
     }
 
@@ -444,14 +469,28 @@ export class RelayTransport implements ControllerTransport {
         throw new Error('Unexpected relay response for releaseStatus')
     }
 
-    async getHealthSummary(): Promise<HealthSummary> {
-        const parsed = await this.request({ type: 'getHealthSummary' })
-        if (parsed.message.type === 'healthSummary') {
-            const { type: _, ...summary } = parsed.message
-            return healthSummarySchema.parse(summary)
+    async getSystemStatus(): Promise<SystemStatus> {
+        const parsed = await this.request({ type: 'getSystemStatus' })
+        if (parsed.message.type === 'systemStatus') {
+            const { type: _, ...status } = parsed.message
+            return systemStatusSchema.parse(status)
         }
-        this.throwIfCommandError(parsed, 'read Controller health')
-        throw new Error('Unexpected relay response for getHealthSummary')
+        this.throwIfCommandError(parsed, 'read the System status')
+        throw new Error('Unexpected relay response for getSystemStatus')
+    }
+
+    async getHealthTrend(since?: string): Promise<HealthTrend> {
+        const parsed = await this.request(
+            since === undefined
+                ? { type: 'getHealthTrend' }
+                : { type: 'getHealthTrend', since }
+        )
+        if (parsed.message.type === 'healthTrend') {
+            const { type: _, ...trend } = parsed.message
+            return healthTrendSchema.parse(trend)
+        }
+        this.throwIfCommandError(parsed, 'read the Health trend')
+        throw new Error('Unexpected relay response for getHealthTrend')
     }
 
     async installRelease(
@@ -822,7 +861,8 @@ export class RelayTransport implements ControllerTransport {
 
     /** Sends one request and returns its final attempt with the reply. */
     private async exchange(
-        message: RelayRequestMessage
+        message: RelayRequestMessage,
+        timeoutMs = this.commandTimeoutMs
     ): Promise<RelayExchange> {
         const action = relayRequestMessageSchema.parse(message)
         let record = await this.syncMembership(await this.record())
@@ -838,7 +878,7 @@ export class RelayTransport implements ControllerTransport {
         const plaintext = utf8Encode(JSON.stringify(action))
         // The socket can still drop before Convex takes the request. The
         // Controller refuses it once we stopped waiting.
-        const deadline = Date.now() + this.commandTimeoutMs
+        const deadline = Date.now() + timeoutMs
         let enrollment = record.enrollment
         this.counter ??= createWebRelayCounter({
             controllerId: this.controllerId,
@@ -937,6 +977,13 @@ export class RelayTransport implements ControllerTransport {
         }
     }
 
+    onBackgroundError(cb: (error: unknown) => void): () => void {
+        this.backgroundErrorListeners.add(cb)
+        return () => {
+            this.backgroundErrorListeners.delete(cb)
+        }
+    }
+
     private emit(event: DeviceEvent): void {
         for (const listener of this.listeners) {
             listener(event)
@@ -949,13 +996,18 @@ export class RelayTransport implements ControllerTransport {
      * it replaces so every tab holds one watch. A Controller that refuses
      * this Access Client (revoked or unknown) ends the watch.
      */
-    private async renewCapabilityWatch(): Promise<void> {
+    private async renewCapabilityWatch(
+        timeoutMs = this.commandTimeoutMs
+    ): Promise<void> {
         if (!this.connected) return
         const current = this.watches.at(-1)
-        const sent = await this.exchange({
-            type: 'watchCapabilityChanges',
-            ...(current ? { renews: current.header.requestId } : {}),
-        })
+        const sent = await this.exchange(
+            {
+                type: 'watchCapabilityChanges',
+                ...(current ? { renews: current.header.requestId } : {}),
+            },
+            timeoutMs
+        )
         if (!this.connected) return
         const { message } = sent.reply
         if (message.type === 'capabilityWatchAck') {
@@ -971,9 +1023,12 @@ export class RelayTransport implements ControllerTransport {
             return
         }
         if (message.type !== 'commandResult') return
-        // The Controller refused this Access Client's keys: no watch lives on.
         const reason = pairAgainReasonSchema.safeParse(message.error?.code)
-        if (reason.success && keysRefused(reason.data)) this.watches = []
+        if (!reason.success || !keysRefused(reason.data)) return
+        // The Controller refused this Access Client's keys: no watch lives on,
+        // and the caller reports the loss as any later request would.
+        this.watches = []
+        this.throwIfCommandError(sent.reply, 'watch capability changes')
     }
 
     private schedulePushPoll(): void {

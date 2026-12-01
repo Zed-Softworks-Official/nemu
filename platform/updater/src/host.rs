@@ -301,8 +301,8 @@ fn parse_health(body: &str) -> Option<HealthView> {
         mosquitto_ok: flag("mqtt"),
         zigbee_online: flag("zigbee"),
         matter_online: flag("matter"),
-        internet_reachable: false,
-        convex_reachable: false,
+        internet_reachable: flag("internet"),
+        convex_reachable: flag("convex"),
         devices_online: false,
     })
 }
@@ -584,5 +584,22 @@ services:
         assert!(!view.internet_reachable);
         assert!(!view.convex_reachable);
         assert!(!view.devices_online);
+    }
+
+    #[test]
+    fn convex_and_internet_reachability_come_from_cores_passive_signal() {
+        let reached = parse_health(
+            r#"{"status":"ok","mqtt":true,"zigbee":true,"matter":true,"db":true,"convex":true,"internet":true}"#,
+        )
+        .expect("health");
+        assert!(reached.convex_reachable);
+        assert!(reached.internet_reachable);
+
+        let unreached = parse_health(
+            r#"{"status":"ok","mqtt":true,"zigbee":true,"matter":true,"db":true,"convex":false,"internet":false}"#,
+        )
+        .expect("health");
+        assert!(!unreached.convex_reachable);
+        assert!(!unreached.internet_reachable);
     }
 }

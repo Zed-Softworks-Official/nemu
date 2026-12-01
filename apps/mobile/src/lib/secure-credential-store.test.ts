@@ -9,6 +9,7 @@ import {
     createSecureAccessClientKeyStore,
     createSecureActiveHomeStore,
     createSecureHomeListStore,
+    createSecureHomeSubnetStore,
     forgetOldControllerIds,
 } from '~/lib/secure-credential-store'
 
@@ -77,6 +78,28 @@ describe('Access Client keys in the secure store', () => {
 
         expect(await store.load(LAKE)).toBeNull()
         expect((await store.load(CITY))?.enrollment.controllerId).toBe(CITY)
+    })
+})
+
+describe('Home subnets in the secure store', () => {
+    it('keeps the subnet per Account and per Home across app restarts', () => {
+        createSecureHomeSubnetStore('user_alice').set(LAKE, '192.168.1')
+
+        const reopened = createSecureHomeSubnetStore('user_alice')
+        expect(reopened.get(LAKE)).toBe('192.168.1')
+        expect(reopened.get(CITY)).toBeNull()
+        expect(createSecureHomeSubnetStore('user_bob').get(LAKE)).toBeNull()
+    })
+
+    it('forgets a Home subnet', () => {
+        const store = createSecureHomeSubnetStore('user_alice')
+        store.set(LAKE, '192.168.1')
+        store.set(CITY, '10.0.0')
+        store.clear(LAKE)
+
+        const reopened = createSecureHomeSubnetStore('user_alice')
+        expect(reopened.get(LAKE)).toBeNull()
+        expect(reopened.get(CITY)).toBe('10.0.0')
     })
 })
 

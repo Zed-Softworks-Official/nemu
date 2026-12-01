@@ -18,7 +18,7 @@ import {
     type DeviceEvent,
     type DeviceProtocol,
     deviceEventRefreshesInventory,
-    type HealthSummary,
+    type HealthTrend,
     type HistoryQuery,
     type HistoryQueryRead,
     type HomeMeterDesignation,
@@ -36,6 +36,7 @@ import {
     type SaveMatterWifiRequest,
     type SessionResponse,
     type SwitchReleaseChannelResponse,
+    type SystemStatus,
     statusFromMode,
     type UpdateStatusResponse,
 } from '@nemu/protocol'
@@ -63,6 +64,7 @@ import {
 import {
     ControllerConnection,
     type ControllerConnectors,
+    type ControllerUnreachable,
     type PairingLoss,
 } from './connection.ts'
 import type { ReleaseUpdate, ReleaseUpdateKind } from './release-update.ts'
@@ -76,6 +78,11 @@ type ControllerContextValue = {
      * the Controller revoked or no longer knows it. Needs a key store.
      */
     pairingLoss: PairingLoss | null
+    /**
+     * Set while neither the Home network nor the Relay reaches the
+     * Controller, with what this device itself could reach.
+     */
+    unreachable: ControllerUnreachable | null
     reprobe: () => Promise<void>
     getDevices: () => Promise<Device[]>
     queryHistory: (query: HistoryQuery) => Promise<HistoryQueryRead>
@@ -134,7 +141,8 @@ type ControllerContextValue = {
     getReleaseStatus: () => Promise<UpdateStatusResponse>
     /** The caller's Membership role, only for deciding what to show. */
     getSession: () => Promise<SessionResponse>
-    getHealthSummary: () => Promise<HealthSummary>
+    getSystemStatus: () => Promise<SystemStatus>
+    getHealthTrend: (since?: string) => Promise<HealthTrend>
     installRelease: (platformVersion?: string) => Promise<ApplyUpdateResponse>
     rollbackRelease: () => Promise<ApplyUpdateResponse>
     /** The install or rollback this client started, if any. */
@@ -231,6 +239,15 @@ export function ControllerProvider({
         () => connection.subscribePairingLoss(setPairingLoss),
         [connection]
     )
+
+    const [unreachable, setUnreachable] =
+        useState<ControllerUnreachable | null>(() =>
+            connection.getUnreachable()
+        )
+    useEffect(() => {
+        setUnreachable(connection.getUnreachable())
+        return connection.subscribeUnreachable(setUnreachable)
+    }, [connection])
 
     useEffect(() => {
         const unsub = connection.subscribeStatus(setStatus)
@@ -363,8 +380,12 @@ export function ControllerProvider({
         () => connection.getReleaseStatus(),
         [connection]
     )
-    const getHealthSummary = useCallback(
-        () => connection.getHealthSummary(),
+    const getSystemStatus = useCallback(
+        () => connection.getSystemStatus(),
+        [connection]
+    )
+    const getHealthTrend = useCallback(
+        (since?: string) => connection.getHealthTrend(since),
         [connection]
     )
     const installRelease = useCallback(
@@ -395,6 +416,7 @@ export function ControllerProvider({
             connection,
             status,
             pairingLoss,
+            unreachable,
             reprobe,
             getDevices,
             queryHistory,
@@ -426,7 +448,8 @@ export function ControllerProvider({
             leaveHome,
             getSession,
             getReleaseStatus,
-            getHealthSummary,
+            getSystemStatus,
+            getHealthTrend,
             installRelease,
             rollbackRelease,
             releaseUpdate,
@@ -438,6 +461,7 @@ export function ControllerProvider({
             connection,
             status,
             pairingLoss,
+            unreachable,
             reprobe,
             getDevices,
             queryHistory,
@@ -469,7 +493,8 @@ export function ControllerProvider({
             leaveHome,
             getSession,
             getReleaseStatus,
-            getHealthSummary,
+            getSystemStatus,
+            getHealthTrend,
             installRelease,
             rollbackRelease,
             releaseUpdate,

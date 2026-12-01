@@ -66,6 +66,9 @@ describe.each([
         expect(await screen.findByText(OWNER_ONLY)).toBeTruthy()
         expect(screen.queryByText(MEMBER_NOTE)).toBeNull()
         expect(controller.releaseStatusRequests).toEqual([mode])
+        expect(screen.queryByText('Controller health')).toBeNull()
+        expect(screen.queryByLabelText(/^(Relay|MQTT|Database):/)).toBeNull()
+        expect(controller.systemStatusRequests).toEqual([])
     })
 
     it('shows a Member the installed Release without the Owner-only parts', async () => {

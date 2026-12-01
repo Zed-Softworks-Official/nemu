@@ -99,18 +99,93 @@ impl UpdaterControl for MissingUpdater {
 
 /// A History journal path no other test Home in this process shares.
 fn test_journal_path() -> std::path::PathBuf {
+    test_file(crate::config::HISTORY_JOURNAL_FILE)
+}
+
+/// A file no other test uses.
+pub fn test_file(name: &str) -> std::path::PathBuf {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    std::env::temp_dir().join(format!(
-        "nemu-test-{}-{n}-{}",
-        std::process::id(),
-        crate::config::HISTORY_JOURNAL_FILE
-    ))
+    std::env::temp_dir().join(format!("nemu-test-{}-{n}-{name}", std::process::id()))
+}
+
+/// The same Controller's monitor after Core restarts on `host`: what it
+/// kept in memory starts over, and its Health trend journal stays.
+pub fn system_restarted_on(
+    system: &crate::system::SystemMonitor,
+    host: Arc<dyn nemu_system::Host>,
+) -> crate::system::SystemMonitor {
+    system.restarted_on(host)
+}
+
+/// A host whose readings a test scripts. A reading left `None` is
+/// unavailable, as a missing sensor or file is on a real host.
+#[derive(Debug, Clone, Default)]
+pub struct HostScript {
+    pub memory: Option<nemu_system::Memory>,
+    pub host_uptime: Option<std::time::Duration>,
+    pub core_uptime: Option<std::time::Duration>,
+    pub model: Option<nemu_system::HostModel>,
+    pub temperature: Option<nemu_system::Celsius>,
+    pub cpu: Option<nemu_system::CpuTimes>,
+    pub disk: Option<nemu_system::FilesystemUsage>,
+}
+
+#[derive(Debug, Default)]
+pub struct FakeHost(std::sync::Mutex<HostScript>);
+
+impl FakeHost {
+    pub fn new(script: HostScript) -> Self {
+        Self(std::sync::Mutex::new(script))
+    }
+
+    pub fn update(&self, change: impl FnOnce(&mut HostScript)) {
+        change(&mut self.0.lock().unwrap());
+    }
+}
+
+impl nemu_system::Host for FakeHost {
+    fn readings(&self) -> nemu_system::HostReadings {
+        let script = self.0.lock().unwrap().clone();
+        let missing = || nemu_system::Unavailable::Missing {
+            path: "fake".into(),
+        };
+        nemu_system::HostReadings {
+            memory: script.memory.ok_or_else(missing),
+            host_uptime: script.host_uptime.ok_or_else(missing),
+            core_uptime: script.core_uptime.ok_or_else(missing),
+            model: script.model.ok_or_else(missing),
+            temperature: script.temperature.ok_or(nemu_system::Unavailable::NoSensor),
+            cpu: script.cpu.ok_or_else(missing),
+        }
+    }
+
+    fn filesystem(
+        &self,
+        _path: &std::path::Path,
+    ) -> Result<nemu_system::FilesystemUsage, nemu_system::Unavailable> {
+        self.0
+            .lock()
+            .unwrap()
+            .disk
+            .ok_or(nemu_system::Unavailable::Missing {
+                path: "fake".into(),
+            })
+    }
 }
 
 /// A [`Home`] over `pool` with the doubles above, a fresh Controller
-/// identity named `controller_id`, and no Account verifier.
+/// identity named `controller_id`, no Account verifier, and the real host.
 pub fn home(pool: DbPool, controller_id: &str) -> Home {
+    home_on_host(
+        pool,
+        controller_id,
+        Arc::new(nemu_system::HostReader::rooted_at("/")),
+    )
+}
+
+/// [`home`] reading `host` instead of the real one.
+pub fn home_on_host(pool: DbPool, controller_id: &str, host: Arc<dyn nemu_system::Host>) -> Home {
     Home {
         db: pool.clone(),
         history_query_pool: pool.clone(),
@@ -125,10 +200,15 @@ pub fn home(pool: DbPool, controller_id: &str) -> Home {
                 history_journal_path: test_journal_path(),
                 postgres_data_dir: None,
             },
+            Arc::clone(&host),
         )),
         commands: Arc::new(NullPublisher),
         events: tokio::sync::broadcast::channel(8).0,
         health: Arc::new(HealthFlags::default()),
+        system: Arc::new(crate::system::SystemMonitor::new(
+            host,
+            test_file(crate::config::HEALTH_TREND_JOURNAL_FILE),
+        )),
         identity: Arc::new(ControllerIdentity {
             controller_id: controller_id.to_string(),
             name: "Test Home".to_string(),
@@ -187,6 +267,38 @@ pub async fn clear_rooms(pool: &DbPool) {
     on_test_database(pool, |conn| {
         diesel::delete(component_rooms::table).execute(conn)?;
         diesel::delete(rooms::table).execute(conn)?;
+        Ok(())
+    })
+    .await;
+}
+
+/// Empties the Health trend, as on a Controller that has recorded nothing.
+pub async fn clear_health_trend(pool: &DbPool) {
+    use crate::db::schema::{health_trend_samples, health_trend_service_events};
+    use diesel::prelude::*;
+
+    on_test_database(pool, |conn| {
+        diesel::delete(health_trend_samples::table).execute(conn)?;
+        diesel::delete(health_trend_service_events::table).execute(conn)?;
+        Ok(())
+    })
+    .await;
+}
+
+/// Returns the Health trend to how it stood at `at`, as a rollback
+/// returns PostgreSQL to the snapshot taken before an install.
+pub async fn roll_back_health_trend(pool: &DbPool, at: chrono::DateTime<chrono::Utc>) {
+    use crate::db::schema::{health_trend_samples, health_trend_service_events};
+    use diesel::prelude::*;
+
+    on_test_database(pool, move |conn| {
+        diesel::delete(health_trend_samples::table.filter(health_trend_samples::sampled_at.gt(at)))
+            .execute(conn)?;
+        diesel::delete(
+            health_trend_service_events::table
+                .filter(health_trend_service_events::changed_at.gt(at)),
+        )
+        .execute(conn)?;
         Ok(())
     })
     .await;

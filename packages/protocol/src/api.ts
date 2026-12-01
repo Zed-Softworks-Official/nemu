@@ -34,43 +34,13 @@ export class ApiError extends Error {
 /** The client holds no connection to the Home, so nothing was sent. */
 export const NOT_CONNECTED_ERROR_CODE = 'not_connected'
 
+/** This device is not connected to the Relay, whatever the Controller does. */
+export const RELAY_DISCONNECTED_ERROR_CODE = 'relay_disconnected'
+
 export const healthResponseSchema = z.object({
     status: z.string(),
 })
 export type HealthResponse = z.infer<typeof healthResponseSchema>
-
-// Role-aware Controller health summary. LAN `GET /api/health/summary`
-// and Relay `getHealthSummary` return this same shape. Members see only
-// service and Device availability (ADR-0006).
-const healthSummaryCommonShape = {
-    status: z.enum(['ok', 'degraded', 'error']),
-    services: z.object({
-        mqtt: z.boolean(),
-        zigbee: z.boolean(),
-        matter: z.boolean(),
-    }),
-    devices: z.object({
-        online: z.number().int().nonnegative(),
-        total: z.number().int().nonnegative(),
-    }),
-}
-export const ownerHealthSummarySchema = z.object({
-    view: z.literal('owner'),
-    ...healthSummaryCommonShape,
-    controller: z.object({
-        database: z.boolean(),
-        relayConnected: z.boolean(),
-    }),
-})
-export const memberHealthSummarySchema = z.object({
-    view: z.literal('member'),
-    ...healthSummaryCommonShape,
-})
-export const healthSummarySchema = z.discriminatedUnion('view', [
-    ownerHealthSummarySchema,
-    memberHealthSummarySchema,
-])
-export type HealthSummary = z.infer<typeof healthSummarySchema>
 
 export const registeredIdentitySchema = z.object({
     registered: z.literal(true),

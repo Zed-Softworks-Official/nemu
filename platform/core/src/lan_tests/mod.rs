@@ -4,7 +4,10 @@
 
 mod approval_tests;
 mod claim_window_tests;
+mod health_trend_tests;
 mod invitation_tests;
 mod local_access_tests;
 mod local_pairing_tests;
 mod routing_tests;
+mod service_status_tests;
+mod system_status_tests;

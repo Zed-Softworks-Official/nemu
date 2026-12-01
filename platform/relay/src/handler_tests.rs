@@ -31,6 +31,7 @@ async fn empty_home() -> DbPool {
     let pool = test_support::test_pool();
     test_support::clear_memberships(&pool).await;
     test_support::clear_rooms(&pool).await;
+    test_support::clear_health_trend(&pool).await;
     pool
 }
 
@@ -220,6 +221,52 @@ async fn a_sealed_request_is_answered_as_its_access_client() {
 
     let reply = home.exchange(&client, &sent).await;
     assert_eq!(reply, json!({ "type": "session", "role": "owner" }));
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_owner_and_a_member_read_the_same_system_status() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut owner = home.client("user_owner", "owner", 1).await;
+    let mut member = home.client("user_member", "member", 2).await;
+
+    let sent = owner.seal("r1", json!({ "type": "getSystemStatus" }));
+    let for_owner = home.exchange(&owner, &sent).await;
+    let sent = member.seal("r1", json!({ "type": "getSystemStatus" }));
+    let for_member = home.exchange(&member, &sent).await;
+
+    assert_eq!(for_owner["type"], "systemStatus", "{for_owner}");
+    assert_eq!(for_owner["identity"]["controllerId"], CONTROLLER_ID);
+    assert_eq!(for_owner["services"][0]["service"], "core");
+    assert_eq!(for_owner["services"], for_member["services"]);
+    assert_eq!(
+        for_owner["identity"]["controllerId"],
+        for_member["identity"]["controllerId"]
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_member_reads_the_health_trend_over_the_relay() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut member = home.client("user_member", "member", 2).await;
+    nemu_home::system::tick(&home.state().home).await;
+
+    let sent = member.seal("r1", json!({ "type": "getHealthTrend" }));
+    let reply = home.exchange(&member, &sent).await;
+    let sent = member.seal(
+        "r2",
+        json!({ "type": "getHealthTrend", "since": reply["samples"][0]["at"] }),
+    );
+    let newer = home.exchange(&member, &sent).await;
+
+    assert_eq!(reply["type"], "healthTrend", "{reply}");
+    assert_eq!(reply["samples"].as_array().unwrap().len(), 1, "{reply}");
+    assert_eq!(reply["events"][0]["service"], "core");
+    assert_eq!(newer["samples"], json!([]), "{newer}");
+    assert_eq!(newer["events"], json!([]), "{newer}");
 }
 
 #[tokio::test]

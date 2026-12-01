@@ -258,6 +258,25 @@ diesel::table! {
 }
 
 diesel::table! {
+    health_trend_samples (sampled_at) {
+        sampled_at -> Timestamptz,
+        cpu_percent -> Nullable<Float8>,
+        cpu_temperature_celsius -> Nullable<Float8>,
+        memory_used_bytes -> Nullable<Int8>,
+        disk_used_bytes -> Nullable<Int8>,
+    }
+}
+
+diesel::table! {
+    health_trend_service_events (id) {
+        id -> Int8,
+        service -> Text,
+        status -> Text,
+        changed_at -> Timestamptz,
+    }
+}
+
+diesel::table! {
     history_budget (id) {
         id -> Int2,
         budget_bytes -> Int8,
@@ -474,6 +493,8 @@ diesel::allow_tables_to_appear_in_same_query!(
     diagnostic_events,
     energy_counter_rollups,
     gauge_rollups,
+    health_trend_samples,
+    health_trend_service_events,
     history_budget,
     history_gaps,
     history_missing_intervals,

@@ -4,7 +4,7 @@
 # TypeScript and stays outside it.
 [workspace]
 resolver = "3"
-members = ["core", "api", "protocol", "home", "relay", "mqtt", "db", "updater"]
+members = ["core", "api", "protocol", "home", "relay", "mqtt", "db", "system", "updater"]
 
 [workspace.package]
 edition = "2024"
@@ -16,6 +16,7 @@ nemu-home = { path = "home" }
 nemu-mqtt = { path = "mqtt" }
 nemu-protocol = { path = "protocol" }
 nemu-relay = { path = "relay" }
+nemu-system = { path = "system" }
 
 anyhow = "1"
 axum = { version = "0.8.9", features = ["ws"] }

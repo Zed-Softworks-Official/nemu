@@ -17,6 +17,7 @@ import {
     screen,
     waitFor,
 } from '@testing-library/react-native'
+import { NetworkStateType } from 'expo-network'
 import { Text } from 'react-native'
 
 import {
@@ -29,6 +30,10 @@ import {
 import { PairHomeScreen } from '~/components/pair-home-screen'
 import { SelectHomeScreen } from '~/components/select-home-screen'
 import { Button } from '~/components/ui/button'
+import {
+    createMemoryHomeSubnetStore,
+    pairedServices,
+} from '~/test/home-session-services'
 
 const LAKE: MobileHome = {
     controllerId: 'lake',
@@ -78,6 +83,7 @@ function setup(options?: {
                 selected = null
             },
         },
+        homeSubnetStore: createMemoryHomeSubnetStore(),
         connectors: {
             ...fakeControllerConnectors(controller),
             discover: async () =>
@@ -341,5 +347,139 @@ describe('pairAgainNotice', () => {
         expect(pairAgainNotice('bearer_token_retired', 'Lake House')).toBe(
             'Nemu now pairs each phone with its own keys. Pair this phone again at home to keep using Lake House.'
         )
+    })
+})
+
+describe('Home-network reach while the Controller is unreachable', () => {
+    function Reach() {
+        const { status, unreachable, reprobe } = useController()
+        const { route, clearPairing } = useHomeSession()
+        return (
+            <>
+                <Text>via {route === 'app' ? status.mode : route}</Text>
+                <Text>
+                    Home network:{' '}
+                    {unreachable ? String(unreachable.homeNetwork) : 'n/a'}
+                </Text>
+                <Button onPress={() => void reprobe()} title="Reconnect" />
+                <Button
+                    onPress={() => clearPairing()}
+                    title="Remove this phone"
+                />
+            </>
+        )
+    }
+
+    type PhoneNetwork = {
+        type: NetworkStateType
+        ip: string
+        lanReachable?: boolean
+    }
+
+    function openApp(services: HomeSessionServices, network: PhoneNetwork) {
+        return render(
+            <HomeSessionProvider
+                homes={[LAKE]}
+                services={{
+                    ...services,
+                    network: {
+                        getNetworkStateAsync: async () => ({
+                            type: network.type,
+                            isConnected: network.type !== NetworkStateType.NONE,
+                        }),
+                        getIpAddressAsync: async () => network.ip,
+                    },
+                }}
+            >
+                <Reach />
+            </HomeSessionProvider>
+        )
+    }
+
+    async function phoneAt(network: PhoneNetwork) {
+        const controller = new FakeController({
+            controllerId: 'lake',
+            baseUrl: 'https://lake.lan.nemu.sh:6368',
+        })
+        controller.lanReachable = network.lanReachable ?? true
+        const { services, keyStore } = await pairedServices(controller)
+        await openApp(services, network)
+        return { controller, services, keyStore }
+    }
+
+    async function loseController(controller: FakeController) {
+        controller.goOffline()
+        fireEvent.press(screen.getByText('Reconnect'))
+        await screen.findByText('via offline')
+    }
+
+    it('is true on the Wi-Fi subnet this phone reached the Controller from', async () => {
+        const network = { type: NetworkStateType.WIFI, ip: '192.168.1.23' }
+        const { controller } = await phoneAt(network)
+        await screen.findByText('via lan')
+        network.ip = '192.168.1.40'
+        await loseController(controller)
+        expect(await screen.findByText('Home network: reached')).toBeTruthy()
+    })
+
+    it('is false on another Wi-Fi subnet', async () => {
+        const network = { type: NetworkStateType.WIFI, ip: '192.168.1.23' }
+        const { controller } = await phoneAt(network)
+        await screen.findByText('via lan')
+        network.ip = '10.0.0.5'
+        await loseController(controller)
+        expect(await screen.findByText('Home network: unreached')).toBeTruthy()
+    })
+
+    it('is false on cellular', async () => {
+        const network = { type: NetworkStateType.WIFI, ip: '192.168.1.23' }
+        const { controller } = await phoneAt(network)
+        await screen.findByText('via lan')
+        network.type = NetworkStateType.CELLULAR
+        await loseController(controller)
+        expect(await screen.findByText('Home network: unreached')).toBeTruthy()
+    })
+
+    it('is true on the remembered subnet after an app restart with the Controller silent', async () => {
+        const network = { type: NetworkStateType.WIFI, ip: '192.168.1.23' }
+        const { controller, services } = await phoneAt(network)
+        await screen.findByText('via lan')
+        await waitFor(() =>
+            expect(services.homeSubnetStore.get('lake')).toBe('192.168.1')
+        )
+        await screen.unmount()
+        controller.goOffline()
+        network.ip = '192.168.1.40'
+        await openApp(services, network)
+        expect(await screen.findByText('Home network: reached')).toBeTruthy()
+    })
+
+    it('forgets the subnet with the Home', async () => {
+        const network = { type: NetworkStateType.WIFI, ip: '192.168.1.23' }
+        const { controller, services, keyStore } = await phoneAt(network)
+        await screen.findByText('via lan')
+        await waitFor(() =>
+            expect(services.homeSubnetStore.get('lake')).toBe('192.168.1')
+        )
+        fireEvent.press(screen.getByText('Remove this phone'))
+        await screen.findByText('via pair')
+        await screen.unmount()
+        await pairFakeAccessClient(controller, keyStore, {
+            accessClientId: 'phone-again',
+        })
+        controller.goOffline()
+        await openApp(services, network)
+        expect(await screen.findByText('Home network: unknown')).toBeTruthy()
+    })
+
+    it('is unknown on Wi-Fi before this phone has reached the Controller over LAN', async () => {
+        const { controller } = await phoneAt({
+            type: NetworkStateType.WIFI,
+            ip: '192.168.1.23',
+            lanReachable: false,
+        })
+        controller.relayReachable = false
+        fireEvent.press(screen.getByText('Reconnect'))
+        expect(await screen.findByText('Home network: unknown')).toBeTruthy()
     })
 })

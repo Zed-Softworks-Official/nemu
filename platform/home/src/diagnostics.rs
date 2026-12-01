@@ -127,16 +127,12 @@ pub(crate) fn partitions_to_free(
     dropped
 }
 
-pub(crate) fn free_space_shortfall() -> u64 {
-    match filesystem_free_bytes() {
-        Ok(free) if free < FREE_SPACE_FLOOR => FREE_SPACE_FLOOR - free,
-        _ => 0,
+/// How far free space on the Home data volume is below [`FREE_SPACE_FLOOR`].
+fn free_space_shortfall(home: &crate::Home) -> u64 {
+    match home.capabilities.postgres_data_dir().usage() {
+        Ok(usage) => FREE_SPACE_FLOOR.saturating_sub(usage.free_bytes),
+        Err(_) => 0,
     }
-}
-
-fn filesystem_free_bytes() -> Result<u64, String> {
-    let path = std::env::current_dir().map_err(|error| error.to_string())?;
-    crate::capabilities::history_budget::read_filesystem_stats(&path).map(|stats| stats.free_bytes)
 }
 
 pub(crate) fn spawn_writer(pool: DbPool, mut incoming: mpsc::UnboundedReceiver<DiagnosticWrite>) {
@@ -219,10 +215,10 @@ fn range_end_from_name(name: &str) -> Option<DateTime<Utc>> {
 }
 
 pub async fn prune_before_history(
-    pool: &DbPool,
+    home: &crate::Home,
     now: DateTime<Utc>,
 ) -> Result<Vec<String>, String> {
-    prune_with_limit(pool, now, MAX_BYTES, free_space_shortfall()).await
+    prune_with_limit(&home.db, now, MAX_BYTES, free_space_shortfall(home)).await
 }
 
 async fn prune_with_limit(
@@ -398,9 +394,64 @@ mod tests {
         count
     }
 
+    /// Held by tests that drop Diagnostic partitions other tests write to.
+    static PARTITIONS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    async fn record_marked(pool: &DbPool, marker: &str, received_at: DateTime<Utc>) {
+        record(
+            pool,
+            DiagnosticWrite {
+                kind: DiagnosticKind::AdapterEvent,
+                device_id: None,
+                payload: serde_json::json!({ "marker": marker }),
+                received_at,
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn command_audit_diagnostic_partitions_go_when_the_home_data_volume_is_short() {
+        let _partitions = PARTITIONS.lock().await;
+        let pool = pool();
+        let now = Utc::now();
+        let older = Uuid::new_v4().to_string();
+        let newest = Uuid::new_v4().to_string();
+        record_marked(&pool, &older, now - Duration::hours(1)).await;
+        record_marked(&pool, &newest, now).await;
+        let host = crate::test_support::FakeHost::new(crate::test_support::HostScript {
+            disk: Some(nemu_system::FilesystemUsage {
+                total_bytes: 64 * FREE_SPACE_FLOOR,
+                used_bytes: 64 * FREE_SPACE_FLOOR,
+                free_bytes: 0,
+            }),
+            ..Default::default()
+        });
+        let home = crate::test_support::home_on_host(
+            pool.clone(),
+            "diagnostics-short",
+            std::sync::Arc::new(host),
+        );
+
+        prune_before_history(&home, now).await.unwrap();
+
+        let marker = "payload->>'marker'";
+        assert_eq!(
+            count_matching(&pool, &older, "diagnostic_events", marker).await,
+            0
+        );
+        assert_eq!(
+            count_matching(&pool, &newest, "diagnostic_events", marker).await,
+            1
+        );
+    }
+
     #[tokio::test]
     #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
     async fn command_audit_diagnostic_diagnostics_stay_bounded() {
+        let _partitions = PARTITIONS.lock().await;
         let pool = pool();
         let now = Utc::now();
         let marker = Uuid::new_v4().to_string();
@@ -435,7 +486,8 @@ mod tests {
         .await
         .unwrap();
 
-        let dropped = prune_before_history(&pool, now).await.unwrap();
+        let home = crate::test_support::home(pool.clone(), "diagnostics-bounded");
+        let dropped = prune_before_history(&home, now).await.unwrap();
         assert!(!dropped.is_empty());
         assert!(dropped.iter().all(|name| partition_name_allowed(name)));
 

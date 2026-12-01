@@ -24,7 +24,7 @@ import {
     type Device,
     type DeviceCommand,
     type DeviceEvent,
-    type HealthSummary,
+    type HealthTrend,
     type HistoryQuery,
     type HistoryQueryRead,
     type HomeMeterDesignation,
@@ -34,12 +34,16 @@ import {
     type PatchDeviceRequest,
     type PatchRoomRequest,
     type PermitJoinResponse,
+    RELAY_DISCONNECTED_ERROR_CODE,
+    type Reading,
     type RenameDeviceRequest,
     type RenameRoomRequest,
     type Room,
     type SaveMatterWifiRequest,
+    type ServiceReport,
     type SessionResponse,
     type SessionRole,
+    type SystemStatus,
     type UpdateStatusResponse,
 } from '@nemu/protocol'
 import {
@@ -75,21 +79,27 @@ export type FakeControllerOptions = {
 
 type TransportMode = 'lan' | 'relay'
 
-/** Readings behind the fake Controller health summary. */
-export type FakeHealthReadings = {
-    mqtt: boolean
-    zigbee: boolean
-    matter: boolean
-    database: boolean
-    relayConnected: boolean
+/** What the client device under test reaches, whatever the Controller does. */
+export type FakeClientNetwork = {
+    homeNetwork: boolean
+    /** Whether the device can tell if it is on the Home network. */
+    homeNetworkSignal: boolean
+    relay: boolean
 }
 
 export class FakeController {
     readonly controllerId: string
     name: string
     baseUrl: string
+    /** The Controller answers on the Home network. */
     lanReachable: boolean
+    /** The Controller answers over the Relay. */
     relayReachable: boolean
+    readonly clientNetwork: FakeClientNetwork = {
+        homeNetwork: true,
+        homeNetworkSignal: true,
+        relay: true,
+    }
     devices: Device[]
     rooms: Room[]
     homeMeter: HomeMeterDesignation | null
@@ -175,16 +185,17 @@ export class FakeController {
 
     /** This Membership's role, reported by `getSession` over LAN and Relay. */
     role: SessionRole
-    /** Scripted service and Controller readings for the health summary. */
-    health: FakeHealthReadings = {
-        mqtt: true,
-        zigbee: true,
-        matter: true,
-        database: true,
-        relayConnected: true,
-    }
-    /** Transports that carried a health summary request. */
-    readonly healthRequests: TransportMode[] = []
+    /** The System status Core returns, the same for every Membership. */
+    systemStatus: SystemStatus = healthySystemStatus()
+    /** Transports that carried a System status read. */
+    readonly systemStatusRequests: TransportMode[] = []
+    /** The stored Health trend Core returns, the same for every Membership. */
+    healthTrend: HealthTrend = { samples: [], events: [] }
+    /** Health trend reads, with the transport and `since` each carried. */
+    readonly healthTrendRequests: {
+        via: TransportMode
+        since: string | undefined
+    }[] = []
     /** Transports that carried a Release status read. */
     readonly releaseStatusRequests: TransportMode[] = []
     /** The Release a rollback returns to. */
@@ -541,11 +552,10 @@ export class FakeController {
     }
 
     /**
-     * The summary Core would return for this caller: Owners get Controller
-     * details, Members only service and Device availability (ADR-0006).
+     * The System status Core would return: the same for an Owner and a Member.
      * @internal
      */
-    healthSummary(via: TransportMode): HealthSummary {
+    readSystemStatus(via: TransportMode): SystemStatus {
         if (!this.membershipActive) {
             throw new ApiError(
                 'inactive_membership',
@@ -553,23 +563,29 @@ export class FakeController {
                 403
             )
         }
-        this.healthRequests.push(via)
-        const { mqtt, zigbee, matter, database, relayConnected } = this.health
-        const common = {
-            status: database ? (mqtt ? 'ok' : 'degraded') : 'error',
-            services: { mqtt, zigbee, matter },
-            devices: {
-                online: this.devices.filter((device) => device.online).length,
-                total: this.devices.length,
-            },
-        } as const
-        return this.role === 'owner'
-            ? {
-                  view: 'owner',
-                  ...common,
-                  controller: { database, relayConnected },
-              }
-            : { view: 'member', ...common }
+        this.systemStatusRequests.push(via)
+        return structuredClone(this.systemStatus)
+    }
+
+    /**
+     * The Health trend Core would return: only points newer than `since`.
+     * @internal
+     */
+    readHealthTrend(via: TransportMode, since?: string): HealthTrend {
+        if (!this.membershipActive) {
+            throw new ApiError(
+                'inactive_membership',
+                'This Membership is not active',
+                403
+            )
+        }
+        this.healthTrendRequests.push({ via, since })
+        const newer = ({ at }: { at: string }) =>
+            since === undefined || Date.parse(at) > Date.parse(since)
+        return structuredClone({
+            samples: this.healthTrend.samples.filter(newer),
+            events: this.healthTrend.events.filter(newer),
+        })
     }
 
     /** Replace Devices and tell clients to refetch inventory. */
@@ -782,6 +798,12 @@ export class FakeTransport implements ControllerTransport {
     }
 
     async connect(): Promise<void> {
+        if (this.mode === 'relay' && !this.controller.clientNetwork.relay) {
+            throw new ApiError(
+                RELAY_DISCONNECTED_ERROR_CODE,
+                'Not connected to the Relay'
+            )
+        }
         if (!this.reachable()) {
             throw new ApiError('network_error', 'Network Error')
         }
@@ -973,9 +995,14 @@ export class FakeTransport implements ControllerTransport {
         return structuredClone(this.controller.homeMeter)
     }
 
-    async getHealthSummary(): Promise<HealthSummary> {
+    async getSystemStatus(): Promise<SystemStatus> {
         this.authorize()
-        return this.controller.healthSummary(this.mode)
+        return this.controller.readSystemStatus(this.mode)
+    }
+
+    async getHealthTrend(since?: string): Promise<HealthTrend> {
+        this.authorize()
+        return this.controller.readHealthTrend(this.mode, since)
     }
 
     async designateHomeMeter(): Promise<HomeMeterDesignation> {
@@ -1041,9 +1068,10 @@ export class FakeTransport implements ControllerTransport {
     }
 
     private reachable(): boolean {
+        const { clientNetwork } = this.controller
         return this.mode === 'lan'
-            ? this.controller.lanReachable
-            : this.controller.relayReachable
+            ? clientNetwork.homeNetwork && this.controller.lanReachable
+            : clientNetwork.relay && this.controller.relayReachable
     }
 
     private authorize(): void {
@@ -1089,6 +1117,57 @@ function requireName(raw: string): string {
     return name
 }
 
+/** A healthy Raspberry Pi 5 Controller with every service up. */
+export function healthySystemStatus(): SystemStatus {
+    const gib = 1024 ** 3
+    const since = '2026-11-30T12:00:00Z'
+    const ok = (value: number, unit: Reading['unit']): Reading => ({
+        value,
+        unit,
+        level: 'ok',
+    })
+    return {
+        identity: {
+            platformVersion: '0.3.0',
+            releaseChannel: 'stable',
+            coreUptime: ok(600, 'seconds'),
+            hostUptime: ok(3600, 'seconds'),
+            controllerId: 'nemu_00000000feedbeef',
+            hardware: { kind: 'model', name: 'Raspberry Pi 5 Model B Rev 1.0' },
+        },
+        host: {
+            cpu: ok(12.5, 'percent'),
+            cpuTemperature: ok(48.5, 'celsius'),
+            memoryUsed: ok(2 * gib, 'bytes'),
+            memoryTotal: ok(8 * gib, 'bytes'),
+        },
+        storage: {
+            diskTotal: ok(32 * gib, 'bytes'),
+            diskUsed: ok(8 * gib, 'bytes'),
+            diskFree: ok(24 * gib, 'bytes'),
+            databaseSize: ok(gib / 4, 'bytes'),
+            historyUsage: ok(gib / 8, 'bytes'),
+            historyBudget: ok(2 * gib, 'bytes'),
+            freeSpaceFloor: ok(8 * gib, 'bytes'),
+        },
+        services: [
+            'core',
+            'postgresql',
+            'mqttBroker',
+            'zigbee',
+            'matter',
+            'relayLink',
+        ].map(
+            (service): ServiceReport => ({
+                service,
+                status: 'up',
+                level: 'ok',
+                since,
+            })
+        ),
+    }
+}
+
 /**
  * Connectors that route discovery, identify, LAN, and Relay to fake
  * Controllers. Discovery returns the first reachable Controller whose
@@ -1100,6 +1179,7 @@ export function fakeControllerConnectors(
     const byBaseUrl = (baseUrl: string) =>
         controllers.find(
             (controller) =>
+                controller.clientNetwork.homeNetwork &&
                 controller.lanReachable &&
                 controller.baseUrl === baseUrl.replace(/\/$/, '')
         )
@@ -1143,6 +1223,16 @@ export function fakeControllerConnectors(
                 (candidate) => candidate.controllerId === controllerId
             )
             return controller?.createTransport('relay', accessClientId) ?? null
+        },
+        async onHomeNetwork() {
+            if (controllers.some((c) => !c.clientNetwork.homeNetworkSignal)) {
+                return 'unknown'
+            }
+            return controllers.some(
+                (controller) => controller.clientNetwork.homeNetwork
+            )
+                ? 'reached'
+                : 'unreached'
         },
     }
 }

@@ -10,6 +10,7 @@ nemu-home.workspace = true
 nemu-mqtt.workspace = true
 nemu-protocol.workspace = true
 nemu-relay.workspace = true
+nemu-system.workspace = true
 
 axum.workspace = true
 chrono.workspace = true

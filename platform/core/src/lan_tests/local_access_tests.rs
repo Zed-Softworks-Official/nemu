@@ -62,6 +62,7 @@ pub(super) async fn empty_home() -> DbPool {
     .await
     .unwrap()
     .unwrap();
+    nemu_home::test_support::clear_health_trend(&pool).await;
     nemu_home::identity::write_setting(&pool, REGISTERED_CONTROLLER_ID_SETTING, CONTROLLER_ID)
         .await
         .unwrap();
@@ -75,7 +76,11 @@ pub(crate) fn clear_tombstones(conn: &mut PgConnection) -> QueryResult<usize> {
 }
 
 pub(crate) fn app_state(pool: DbPool) -> HomeState {
-    let mut state = nemu_home::test_support::home(pool, CONTROLLER_ID);
+    app_state_on_host(pool, Arc::new(nemu_system::HostReader::rooted_at("/")))
+}
+
+fn app_state_on_host(pool: DbPool, host: Arc<dyn nemu_system::Host>) -> HomeState {
+    let mut state = nemu_home::test_support::home_on_host(pool, CONTROLLER_ID, host);
     state.account_verifier = Some(Arc::new(super::local_pairing_tests::test_account_verifier()));
     state
 }
@@ -96,6 +101,33 @@ pub(super) struct Home {
 impl Home {
     pub(super) async fn new() -> Self {
         let state = app_state(empty_home().await);
+        let app = router(state.clone());
+        Self { state, app }
+    }
+
+    /// A Home reading `host` instead of the real one.
+    pub(super) async fn on_host(host: Arc<dyn nemu_system::Host>) -> Self {
+        let state = app_state_on_host(empty_home().await, host);
+        let app = router(state.clone());
+        Self { state, app }
+    }
+
+    /// The same Home after Core restarts on `host`: the database stays, and
+    /// everything Core keeps in memory starts over.
+    pub(super) fn restarted_on(&self, host: Arc<dyn nemu_system::Host>) -> Self {
+        let mut home = self.moved_to_new_hardware(Arc::clone(&host));
+        home.state.system = Arc::new(nemu_home::test_support::system_restarted_on(
+            &self.state.system,
+            host,
+        ));
+        home.rebuilt()
+    }
+
+    /// The same Home on another Controller: the database comes along, but
+    /// nothing kept on the old Controller's disk outside it.
+    pub(super) fn moved_to_new_hardware(&self, host: Arc<dyn nemu_system::Host>) -> Self {
+        let mut state = app_state_on_host(self.state.db.clone(), host);
+        state.identity = Arc::clone(&self.state.identity);
         let app = router(state.clone());
         Self { state, app }
     }
