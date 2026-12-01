@@ -782,6 +782,8 @@ importers:
 
   platform/core: {}
 
+  platform/log-reader: {}
+
   platform/matter-adapter:
     dependencies:
       '@matter/main':
