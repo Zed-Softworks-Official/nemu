@@ -21,6 +21,8 @@ import { errorMessage } from '~/lib/connection'
 
 const REFRESH_EVERY_MS = 5_000
 
+const systemClock = () => new Date()
+
 type LastRead = { status: SystemStatus; readAt: Date }
 
 const homeNetworkLabel = {
@@ -38,7 +40,7 @@ const homeNetworkLabel = {
 export function SystemStatusView({
     active = true,
     refreshEveryMs = REFRESH_EVERY_MS,
-    now = () => new Date(),
+    now = systemClock,
 }: {
     active?: boolean
     refreshEveryMs?: number
@@ -52,13 +54,13 @@ export function SystemStatusView({
     const [tick, setTick] = useState(0)
 
     useEffect(() => {
-        if (!polling) return
+        if (!active) return
         const timer = setInterval(
             () => setTick((value) => value + 1),
             refreshEveryMs
         )
         return () => clearInterval(timer)
-    }, [polling, refreshEveryMs])
+    }, [active, refreshEveryMs])
 
     useEffect(() => {
         if (!polling) return
