@@ -381,7 +381,7 @@ fn zigbee_startup_output_comes_back_unchanged() {
 }
 
 #[test]
-fn matter_masks_node_ids_device_ids_and_attribute_values() {
+fn matter_masks_node_ids_device_ids_pairing_discriminators_and_attribute_values() {
     assert_eq!(
         redacted(Service::Matter, "matter", "matter.log"),
         [
@@ -411,12 +411,12 @@ fn matter_masks_node_ids_device_ids_and_attribute_values() {
             "2026-11-30T12:01:07.000Z INFO matter node [node-id] is Connected",
             "2026-11-30T12:01:08.000Z INFO matter removed node [node-id] (forgotten)",
             "2026-11-30T12:01:09.000Z INFO matter commissioning over BLE with home Wi-Fi",
-            "2026-11-30T12:01:10.000Z INFO matter BLE commission failed; trying on-network: discovery of node with discriminator 15 failed: No commissionable device was discovered",
-            "2026-11-30T12:01:11.000Z INFO matter on-network commission failed: discovery of node with discriminator 15 failed: No commissionable device was discovered",
+            "2026-11-30T12:01:10.000Z INFO matter BLE commission failed; trying on-network: discovery of node with discriminator [redacted] failed: No commissionable device was discovered",
+            "2026-11-30T12:01:11.000Z INFO matter on-network commission failed: discovery of node with discriminator [redacted] failed: No commissionable device was discovered",
             "2026-11-30T12:01:11.000Z WARN matter commissioning failed: Put the device back in pairing mode and keep it near the controller.",
             "2026-11-30T12:01:12.000Z INFO matter SIGTERM: stopping",
             "2026-11-30 12:01:12.100 WARN NodeJsDirectoryLock Storage \"nemu-matter\" was not closed before process exit; removing orphaned lock. Please close any opened storage during shutdown.",
-            "2026-11-30 12:01:20.000 FATAL Unhandled Unhandled error detected: [address-in-use] Cannot bind [payload]:5540 because port is already in use",
+            "2026-11-30 12:01:20.000 FATAL Unhandled Unhandled error detected: [address-in-use] Cannot bind {::}:5540 because port is already in use",
             "[redacted line]",
             "[redacted line]",
             "[redacted line]",
@@ -427,6 +427,7 @@ fn matter_masks_node_ids_device_ids_and_attribute_values() {
             "Node.js v22.22.0",
             "[redacted line]",
             "[redacted line]",
+            "2026-11-30 12:01:21.000 ERROR Unhandled Cannot bind [payload]:5540 because port is already in use",
         ]
     );
 }
