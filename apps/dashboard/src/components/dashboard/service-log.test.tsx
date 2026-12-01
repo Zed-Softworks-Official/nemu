@@ -242,6 +242,49 @@ describe('Service log page', () => {
             ).toBeInTheDocument()
         })
 
+        it('reads a snapshot over LAN while the LAN socket reconnects, then tails again once it is back', async () => {
+            const controller = home()
+            controller.serviceLog = {
+                lines: ['core started'],
+                truncated: false,
+            }
+            renderWithController(<ServiceLog service="core" />, controller)
+            await shownLines()
+            const range = screen.getByRole('group', { name: 'Since' })
+
+            act(() => controller.dropLanSocket())
+            const frozen = await screen.findByRole('status')
+            expect(
+                within(frozen).getByText('Live tail needs the Home network')
+            ).toBeInTheDocument()
+            fireEvent.click(within(range).getByRole('button', { name: '1 h' }))
+
+            await waitFor(() =>
+                expect(
+                    screen.getByText(
+                        'Snapshot. Live tail works on your Home network.'
+                    )
+                ).toBeInTheDocument()
+            )
+            expect(controller.serviceLogRequests).toEqual([
+                {
+                    via: 'lan',
+                    service: 'core',
+                    since: '2026-11-30T13:05:00.000Z',
+                },
+            ])
+
+            act(() => controller.reopenLanSocket())
+            fireEvent.click(within(range).getByRole('button', { name: '6 h' }))
+
+            await waitFor(() =>
+                expect(screen.getByText('Live')).toBeInTheDocument()
+            )
+            expect(
+                controller.serviceLogTailRequests.map((request) => request.via)
+            ).toEqual(['lan', 'lan'])
+        })
+
         it('freezes after 30 minutes without activity, and resumes with a new tail', async () => {
             const controller = home()
             controller.serviceLog = {
