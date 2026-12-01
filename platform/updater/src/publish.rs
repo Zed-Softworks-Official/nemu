@@ -11,7 +11,8 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
 
-use crate::manifest::{STACK_FILES, image_names_a_tag, is_sha256_digest};
+use crate::install::UpdaterArch;
+use crate::manifest::{STACK_FILES, image_names_a_tag, is_sha256_digest, log_reader_stack_path};
 use crate::version::PlatformVersion;
 use crate::{
     ManifestError, RELEASE_SERVICES, ReleaseChannel, ReleaseManifest, ServiceImage,
@@ -135,9 +136,18 @@ pub struct BuildInputs {
     pub stack_files: Vec<StackFile>,
     pub migrations: Vec<SettingMigration>,
     pub updater: UpdaterBinaries,
+    pub log_reader: LogReaderBinaries,
     /// Next wrapper pin. A promotion keeps the candidate's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_pin: Option<String>,
+}
+
+/// Log reader binaries for the two supported architectures, base64-encoded.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LogReaderBinaries {
+    pub amd64: String,
+    pub arm64: String,
 }
 
 /// Inputs to one publish. The release-signing key is not part of this value.
@@ -668,9 +678,24 @@ fn new_manifest(
 ) -> Result<ReleaseManifest, PublishError> {
     let build = request.build.as_ref().ok_or(PublishError::Incomplete)?;
     let services = pin_services(&build.resolved)?;
-    let stack_files = pin_stack_files(&build.stack_files, &services)?;
-    if build.updater.amd64.is_empty() || build.updater.arm64.is_empty() {
+    let mut stack_files = pin_stack_files(&build.stack_files, &services)?;
+    let binaries = [
+        &build.updater.amd64,
+        &build.updater.arm64,
+        &build.log_reader.amd64,
+        &build.log_reader.arm64,
+    ];
+    if binaries.iter().any(|binary| binary.is_empty()) {
         return Err(PublishError::Incomplete);
+    }
+    for (arch, binary) in [
+        (UpdaterArch::Amd64, &build.log_reader.amd64),
+        (UpdaterArch::Arm64, &build.log_reader.arm64),
+    ] {
+        stack_files.push(StackFile {
+            path: log_reader_stack_path(arch).to_string(),
+            contents: binary.clone(),
+        });
     }
     for migration in &build.migrations {
         if !MIGRATION_KEYS.contains(&migration.key.as_str()) || migration.value.is_empty() {
@@ -854,7 +879,12 @@ mod tests {
         plan_publish, signing_key_from_base64,
     };
     use crate::ReleaseChannel::{Canary, Stable};
-    use crate::{ReleaseManifest, StackFile, UpdaterBinaries, verify_manifest};
+    use crate::host::service_block;
+    use crate::manifest::log_reader_stack_path;
+    use crate::{
+        LogReaderBinaries, ReleaseManifest, StackFile, UpdaterArch, UpdaterBinaries,
+        verify_manifest,
+    };
 
     fn key() -> SigningKey {
         SigningKey::from_bytes(&[0x41; 32])
@@ -986,6 +1016,10 @@ mod tests {
                 amd64: BASE64.encode(b"updater-amd64"),
                 arm64: BASE64.encode(b"updater-arm64"),
             },
+            log_reader: LogReaderBinaries {
+                amd64: BASE64.encode(b"log-reader-amd64"),
+                arm64: BASE64.encode(b"log-reader-arm64"),
+            },
             next_pin: None,
         }
     }
@@ -1068,6 +1102,37 @@ mod tests {
         assert!(compose.contains("eclipse-mosquitto@sha256:"));
         assert!(compose.contains("image: nickfedor/watchtower:latest"));
         assert!(!compose.contains("nemu-core:latest"));
+    }
+
+    #[test]
+    fn a_cut_carries_the_log_reader_for_each_architecture_beside_the_updater() {
+        let (_, manifest) = planned(&publish(canary("c1", &OLD_SCHEME)));
+        for (arch, expected) in [
+            (UpdaterArch::Amd64, b"log-reader-amd64".as_slice()),
+            (UpdaterArch::Arm64, b"log-reader-arm64".as_slice()),
+        ] {
+            let carried = manifest
+                .stack_files
+                .iter()
+                .find(|file| file.path == log_reader_stack_path(arch))
+                .expect("log reader");
+            assert_eq!(BASE64.decode(&carried.contents).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn a_build_without_a_log_reader_is_refused() {
+        for blank in [
+            |build: &mut BuildInputs| build.log_reader.amd64.clear(),
+            |build: &mut BuildInputs| build.log_reader.arm64.clear(),
+        ] {
+            let mut request = publish(canary("c1", &OLD_SCHEME));
+            blank(request.build.as_mut().expect("build"));
+            assert_eq!(
+                plan_publish(&request, &key()).expect_err("refused"),
+                PublishError::Incomplete
+            );
+        }
     }
 
     #[test]
@@ -1795,6 +1860,38 @@ mod tests {
         assert!(compose.contains("NEMU_POSTGRES_DATA_DIR: /run/nemu-host/postgres\n"));
         // Docker already shows the host's thermal zones and hwmon sensors.
         assert!(!compose.contains("/sys/class/"));
+        // Core reaches the host Log reader only through its socket (ADR-0042).
+        assert!(compose.contains("NEMU_LOG_READER_SOCKET: /run/nemu-updater/logs.sock\n"));
+        assert_eq!(compose.matches("./run:").count(), 1);
+        assert!(service_block(compose, "nemu-core").contains("- ./run:/run/nemu-updater"));
+        // Docker's log for each service is capped, so logs cannot fill the disk.
+        let services = compose_services(compose);
+        assert_eq!(services.len(), crate::RELEASE_SERVICES.len());
+        for service in services {
+            let block = service_block(compose, &service);
+            assert!(
+                block.contains(
+                    "    logging:\n      driver: json-file\n      options:\n        max-size: 10m\n        max-file: \"3\""
+                ),
+                "{service} has no capped log"
+            );
+        }
+    }
+
+    fn compose_services(compose: &str) -> Vec<String> {
+        let mut in_services = false;
+        let mut services = Vec::new();
+        for line in compose.lines().filter(|line| !line.trim().is_empty()) {
+            if !line.starts_with(' ') {
+                in_services = line == "services:";
+            } else if in_services
+                && let Some(name) = line.strip_prefix("  ").and_then(|l| l.strip_suffix(':'))
+                && !name.starts_with(' ')
+            {
+                services.push(name.to_string());
+            }
+        }
+        services
     }
 
     #[test]
