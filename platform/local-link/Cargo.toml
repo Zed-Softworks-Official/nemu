@@ -1,0 +1,16 @@
+[package]
+name = "nemu-local-link"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+async-trait = "0.1"
+bytes = "1"
+thiserror = "2.0.12"
+tokio = { version = "1.52.3", features = ["rt", "sync", "time", "macros"] }
+rtc = { version = "0.21.2", default-features = false }
+# The ring provider, so the Updater can use this crate without an aws-lc build.
+webrtc = { version = "0.21.2", default-features = false, features = ["runtime-tokio", "crypto-ring"] }
+
+[dev-dependencies]
+tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "time"] }

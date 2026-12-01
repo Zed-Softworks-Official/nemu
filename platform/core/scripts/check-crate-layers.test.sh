@@ -27,7 +27,7 @@ metadata() {
     nemu-mqtt:nemu-home
     nemu-home:nemu-db nemu-home:nemu-system
     nemu-home:serde'
-  local packages="nemu nemu-api nemu-relay nemu-mqtt nemu-home nemu-protocol nemu-db nemu-system updater log-reader"
+  local packages="nemu nemu-api nemu-relay nemu-mqtt nemu-home nemu-protocol nemu-db nemu-system updater log-reader nemu-local-link"
   local edge extra=()
   for edge in "$@"; do
     case "$edge" in
@@ -63,6 +63,7 @@ fails() {
 }
 
 passes "the agreed layering"
+passes "updater depends on local-link" updater:nemu-local-link
 fails "relay depends on api" nemu-relay:nemu-api
 fails "api depends on relay" nemu-api:nemu-relay
 fails "api depends on mqtt" nemu-api:nemu-mqtt
@@ -75,8 +76,9 @@ fails "protocol has a workspace dependency" nemu-protocol:nemu-db
 fails "db has a workspace dependency" nemu-db:nemu-home
 fails "system has a workspace dependency" nemu-system:nemu-db
 fails "a transport depends on system" nemu-api:nemu-system
-fails "updater has a workspace dependency" updater:nemu-home
+fails "updater depends on home" updater:nemu-home
 fails "log-reader has a workspace dependency" log-reader:nemu-home
+fails "local-link has a workspace dependency" nemu-local-link:nemu-home
 fails "a crate with no layer" +nemu-extra
 fails "a missing crate" -nemu-mqtt
 
