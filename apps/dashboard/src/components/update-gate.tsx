@@ -28,13 +28,6 @@ const UPDATE_KIND_TITLES: Record<UpdateKind, string> = {
     rollback: 'Rolling back to the previous Release',
 }
 
-/**
- * Replaces the whole app with the Updating page while the Controller runs an
- * Update, and hands it back with a short notice when the Update ends. Reading
- * Release status on every connect shows an Update started while the dashboard
- * was away; one that starts meanwhile shows when Core goes quiet or refuses a
- * Command for maintenance.
- */
 export function UpdateGate(props: { children: React.ReactNode }) {
     const { status, followedUpdate, getReleaseStatus } = useController()
     const connected = status.mode === 'lan' || status.mode === 'relay'
@@ -148,7 +141,6 @@ function StepBar(props: {
     )
 }
 
-/** A step's bar; `null` while the step has measured nothing yet. */
 function Bar({ label, percent }: { label: string; percent: number | null }) {
     return (
         <div

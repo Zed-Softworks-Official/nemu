@@ -52,7 +52,6 @@ const TAB_ROOTS = {
     '(energy)': '/(app)/(tabs)/(energy)/energy',
 } as const satisfies Record<Tab, string>
 
-/** The screens every tab's Stack holds that take no parameters. */
 type StackScreen = 'account' | 'rooms' | 'settings' | 'system'
 
 const STACK_SCREENS: readonly StackScreen[] = [
@@ -66,11 +65,7 @@ function isStackScreen(segment: string | undefined): segment is StackScreen {
     return STACK_SCREENS.some((screen) => screen === segment)
 }
 
-/**
- * The open screen on the active tab, or the tab's first screen when the open
- * one is a sheet or takes parameters.
- */
-export function openScreenHref(segments: readonly string[]) {
+export function openScreenOrTabRootHref(segments: readonly string[]) {
     const tab = activeTab(segments)
     const screen = segments.at(-1)
     return isStackScreen(screen)

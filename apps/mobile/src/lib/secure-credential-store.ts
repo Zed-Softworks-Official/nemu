@@ -119,18 +119,8 @@ export function createSecureHomeSubnetStore(
     }
 }
 
-/**
- * How stale a kept `heardAt` may get. The follower hears of a running Update
- * every few seconds; a keychain write that often is wasted, and after an app
- * restart a minute of staleness only brings the 45-minute limit closer.
- */
 const UPDATE_MEMORY_WRITE_EVERY_MS = 60_000
 
-/**
- * The last Update this phone saw for each Home, so the Updating page is back
- * after the app restarts while Core is quiet. It holds only the kind and a
- * time, no Home data.
- */
 export function createSecureUpdateMemoryStore(
     accountId: string
 ): UpdateMemoryStore {

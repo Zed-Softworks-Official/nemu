@@ -1,7 +1,3 @@
-/**
- * How every Control surface words a running or finished Update, so the
- * dashboard and mobile say the same thing. Each surface lays it out itself.
- */
 import type {
     RollbackReason,
     StepProgress,
@@ -11,7 +7,6 @@ import type {
 
 import type { FollowedUpdate } from './update-follower.ts'
 
-/** The phases that replace the app with the Updating page. */
 export type ShownUpdate = Extract<
     FollowedUpdate,
     { phase: 'updating' | 'restarting' | 'rollbackStuck' }
@@ -52,7 +47,6 @@ export const rollbackReasonCopy: Record<RollbackReason, string> = {
         'The Controller couldn’t finish switching to the new Release.',
 }
 
-/** Whether the step has measured anything yet. */
 export function stepMeasured({ total }: StepProgress): boolean {
     return total > 0
 }
@@ -62,7 +56,6 @@ export function stepPercent({ done, total }: StepProgress): number {
     return Math.min(100, Math.round((done / total) * 100))
 }
 
-/** Progress through a step, in that step's own unit. */
 export function stepProgressCopy(
     step: UpdateStep,
     progress: StepProgress
@@ -82,7 +75,6 @@ export function stepProgressCopy(
     }
 }
 
-/** The short notice when an Update ends. Only Owners get the version. */
 export function updateFinishedNotice(result: UpdateResult): string {
     switch (result.outcome) {
         case 'installed':
@@ -100,7 +92,6 @@ export function updateFinishedNotice(result: UpdateResult): string {
     }
 }
 
-/** How the last Update ended, for Release settings. */
 export function lastUpdateCopy(result: UpdateResult): string {
     switch (result.outcome) {
         case 'installed':

@@ -1,5 +1,3 @@
-//! The fake host the install, rollback and daemon tests drive.
-
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -83,14 +81,12 @@ pub(crate) struct World {
     pub(crate) resume_failures: AtomicU64,
     pub(crate) recreate_failures: AtomicU64,
     pub(crate) pull_failures: AtomicU64,
-    /// Digests whose image is not on the host.
     pub(crate) missing_images: Mutex<Vec<String>>,
     pub(crate) reran_trust_roots: AtomicBool,
     pub(crate) log: Mutex<Vec<String>>,
     pub(crate) before: Mutex<HealthView>,
     pub(crate) during: Mutex<Vec<(u64, HealthView)>>,
     pub(crate) during_hook: Mutex<Option<DuringGateHook>>,
-    /// Called after each host operation the world records.
     pub(crate) observer: Mutex<Option<Observer>>,
 }
 
@@ -132,15 +128,12 @@ impl World {
         }
     }
 
-    /// Stands in for compose's config hash: the service's block in the
-    /// compose file now on disk.
     pub(crate) fn defined(&self, service: &str) -> Option<String> {
         let compose = fs::read_to_string(self.home.join("docker-compose.yml")).ok()?;
         let block = crate::host::service_block(&compose, service);
         (!block.is_empty()).then_some(block)
     }
 
-    /// Marks every running container as created from the stack on disk.
     pub(crate) fn created_from_stack_on_disk(&self) {
         let mut services = self.services.lock().expect("services");
         for running in services.iter_mut() {
@@ -605,8 +598,6 @@ pub(crate) fn run_rollback(
     )
 }
 
-/// The daemon's operations run synchronously against the fake world, so a
-/// test drives an Update through [`crate::handle_line`].
 #[derive(Clone)]
 pub(crate) struct FakeDaemon {
     pub(crate) home: PathBuf,
@@ -623,8 +614,6 @@ impl FakeDaemon {
         }
     }
 
-    /// A daemon that only reads the Home, as a restarted one would before
-    /// its next operation.
     pub(crate) fn reader(home: &Path) -> Self {
         Self::new(
             home,
@@ -648,7 +637,6 @@ impl FakeDaemon {
         })
     }
 
-    /// The hourly tick the daemon runs on its own.
     pub(crate) fn hourly(&self) {
         let _ = self.with_env(|env| hourly_check(&self.home, env));
     }

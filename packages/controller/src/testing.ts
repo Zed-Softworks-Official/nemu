@@ -581,7 +581,6 @@ export class FakeController {
         return { started: true }
     }
 
-    /** The running Update moves to `step`, with `stepProgress` done. */
     advanceUpdate(step: UpdateStep, stepProgress: StepProgress): void {
         const { update } = this.requireReleaseStatus()
         if (!update) throw new Error('No Update is running')
@@ -589,10 +588,7 @@ export class FakeController {
         update.stepProgress = stepProgress
     }
 
-    /**
-     * The Updater's LAN Update status body: the kind and step only.
-     * @internal
-     */
+    /** @internal */
     readLanUpdateStatus(): LanUpdateStatus {
         if (
             !this.clientNetwork.homeNetwork ||
@@ -1487,7 +1483,6 @@ export function healthySystemStatus(): SystemStatus {
     }
 }
 
-/** The steps the Updater runs for each kind of Update. */
 const FAKE_UPDATE_STEPS: Record<UpdateKind, [UpdateStep, ...UpdateStep[]]> = {
     install: ['preparing', 'installing', 'checkingHealth'],
     rollback: ['rollingBack', 'checkingHealth'],

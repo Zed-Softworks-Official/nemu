@@ -2,8 +2,7 @@
 //!
 //! `nemu-updater.service` runs `wrapper`, which supervises `daemon`. The
 //! installer runs `bootstrap` once before the stack starts. The Controller
-//! directory is `NEMU_DIR`, default `/opt/nemu`. The daemon also serves
-//! Update status on LAN port 6369 (ADR-0043).
+//! directory is `NEMU_DIR`, default `/opt/nemu`.
 
 use std::path::PathBuf;
 use std::process::ExitCode;

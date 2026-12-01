@@ -51,7 +51,6 @@ export const lastSeenUpdateSchema = z.object({
     platformVersion: z.string().optional(),
 })
 
-/** The Update this client last heard of, kept across app restarts. */
 export type LastSeenUpdate = z.infer<typeof lastSeenUpdateSchema>
 
 /**
@@ -74,14 +73,10 @@ export function createMemoryUpdateMemoryStore(): UpdateMemoryStore {
     }
 }
 
-/** Each Core read makes the Updater read its files, so not too often. */
 export const UPDATE_POLL_MS = 5_000
-/** Longer than the Updater takes to pull a Release's images. */
 export const UPDATE_START_GRACE_MS = 10 * 60_000
-/** Longer than a snapshot, a failed health gate and its rollback. */
 export const UPDATE_SILENCE_LIMIT_MS = 45 * 60_000
 
-/** The steps the Updater runs for each kind, for when only 6369 answers. */
 const UPDATE_STEPS: Record<UpdateKind, UpdateStep[]> = {
     install: ['preparing', 'installing', 'checkingHealth'],
     rollback: ['rollingBack', 'checkingHealth'],
@@ -89,40 +84,24 @@ const UPDATE_STEPS: Record<UpdateKind, UpdateStep[]> = {
 
 export type UpdateSource = {
     controllerId: () => string | null
-    /** Core's Release status, over whichever transport is attached. */
     readReleaseStatus: () => Promise<UpdateStatusResponse>
-    /** The Updater's LAN Update status, or null when it does not answer. */
     probeLan: () => Promise<LanUpdateStatus | null>
     readRole: () => Promise<SessionRole>
 }
 
-/**
- * Follows whatever Update the Controller reports, whoever started it. It
- * polls only while an Update runs, is suspected, or was just requested;
- * otherwise it learns of one from the Release status reads the app makes
- * (`observe`). Every read is applied in turn, in the order it arrives.
- */
 export class UpdateFollower {
     private readonly source: UpdateSource
     private readonly store: UpdateMemoryStore
     private state: FollowedUpdate = { phase: 'idle' }
-    /** The Update being followed or expected; null while neither. */
     private seen: LastSeenUpdate | null = null
-    /** What Core last said of it, for while only the LAN endpoint answers. */
     private fromCore: Pick<
         Extract<FollowedUpdate, { phase: 'updating' }>,
         'kind' | 'steps' | 'ownerDetails'
     > | null = null
     private role: SessionRole | null = null
-    /** The Platform version Core last reported. */
     private platformVersion: string | undefined
     private timer: ReturnType<typeof setTimeout> | null = null
-    /** Set by `stop` and cleared by `resume`; nothing polls in between. */
     private stopped = false
-    /**
-     * Bumped by `stop`. A read started before then finds it changed and
-     * drops its result.
-     */
     private epoch = 0
     private applying: Promise<void> = Promise.resolve()
     private readonly listeners = new Set<(update: FollowedUpdate) => void>()
@@ -144,7 +123,6 @@ export class UpdateFollower {
         }
     }
 
-    /** Picks up an Update this client saw, or requested, before it restarted. */
     async resume(): Promise<void> {
         this.stopped = false
         const epoch = this.epoch
@@ -159,7 +137,6 @@ export class UpdateFollower {
         this.schedule()
     }
 
-    /** Core did not answer: asks the Updater on the LAN whether one runs. */
     async suspect(): Promise<void> {
         if (this.seen) return
         const epoch = this.epoch
@@ -171,12 +148,6 @@ export class UpdateFollower {
         })
     }
 
-    /**
-     * Core accepted an install or rollback. The Updater pulls images before
-     * the Update starts, and may pause Core before Core reports it, so this
-     * polls until it shows up or a grace period passes. It is kept, so an app
-     * restart meanwhile still expects it.
-     */
     expectUpdate(kind: UpdateKind): void {
         const epoch = this.epoch
         void this.inTurn(epoch, async () => {
@@ -196,17 +167,12 @@ export class UpdateFollower {
         void this.poll(epoch)
     }
 
-    /**
-     * A Command was refused because the Home is in maintenance: an Update
-     * this client hasn't heard of may run, so read Release status now.
-     */
     checkForUpdate(): void {
         if (this.stopped || this.seen) return
         this.clearTimer()
         void this.poll(this.epoch)
     }
 
-    /** A Release status read, by the app or by this follower. */
     async observe(status: UpdateStatusResponse): Promise<void> {
         const epoch = this.epoch
         await this.inTurn(epoch, () => this.apply(status, epoch))
@@ -219,7 +185,6 @@ export class UpdateFollower {
         this.set({ phase: 'idle' })
     }
 
-    /** Runs `step` after every earlier one, unless the follower stopped. */
     private inTurn(epoch: number, step: () => Promise<void>): Promise<void> {
         this.applying = this.applying
             .then(() => (epoch === this.epoch ? step() : undefined))
@@ -261,7 +226,6 @@ export class UpdateFollower {
         }
         const seen = this.seen
         if (!seen) return
-        // A Controller that predates Update records reports only these.
         if (status.rollbackStuck) {
             await this.hear(seen.kind)
             if (epoch !== this.epoch) return
@@ -280,7 +244,6 @@ export class UpdateFollower {
             seen.platformVersion !== undefined &&
             seen.platformVersion !== status.platformVersion
         if (seen.expectedUntil !== undefined && !releaseChanged) {
-            // Not started yet, or never: Core answers, so it isn't restarting.
             if (this.state.phase === 'restarting') this.set({ phase: 'idle' })
             if (Date.now() < seen.expectedUntil) {
                 this.schedule()
@@ -290,7 +253,8 @@ export class UpdateFollower {
             }
             return
         }
-        const result = status.lastUpdateResult ?? endOf(seen, status)
+        const result =
+            status.lastUpdateResult ?? resultFromPlatformVersion(seen, status)
         const owner = result ? await this.isOwner(epoch) : false
         if (epoch !== this.epoch) return
         this.forget()
@@ -310,7 +274,6 @@ export class UpdateFollower {
         try {
             status = await this.source.readReleaseStatus()
         } catch {
-            // Core is restarting, or this client cannot reach it.
             const lan = await this.source.probeLan().catch(() => null)
             await this.inTurn(epoch, () => this.applySilence(lan, epoch))
             return
@@ -318,11 +281,6 @@ export class UpdateFollower {
         await this.inTurn(epoch, () => this.apply(status, epoch))
     }
 
-    /**
-     * Core is silent. Only Core, or the LAN endpoint reporting the Update,
-     * counts as hearing of it; an Updater that answers with no Update leaves
-     * the silence limit running.
-     */
     private async applySilence(
         lan: LanUpdateStatus | null,
         epoch: number
@@ -341,7 +299,6 @@ export class UpdateFollower {
         this.schedule()
     }
 
-    /** Returns false when the follower stopped while it applied `lan`. */
     private async applyLan(
         lan: Extract<LanUpdateStatus, { updating: true }>,
         epoch: number
@@ -361,7 +318,6 @@ export class UpdateFollower {
         return true
     }
 
-    /** The Update runs: it is no longer only expected. */
     private async hear(kind: UpdateKind): Promise<void> {
         const platformVersion =
             this.seen?.platformVersion ?? this.platformVersion
@@ -386,7 +342,6 @@ export class UpdateFollower {
         await this.store.save(controllerId, update).catch(() => {})
     }
 
-    /** A Membership whose role can't be read is treated as a Member. */
     private async isOwner(epoch: number): Promise<boolean> {
         if (this.role) return this.role === 'owner'
         const role = await this.source.readRole().catch(() => null)
@@ -415,11 +370,7 @@ export class UpdateFollower {
     }
 }
 
-/**
- * How an Update on a Controller that predates Update results ended: a new
- * Platform version means the install, or rollback, took.
- */
-function endOf(
+function resultFromPlatformVersion(
     seen: LastSeenUpdate,
     status: UpdateStatusResponse
 ): UpdateResult | null {

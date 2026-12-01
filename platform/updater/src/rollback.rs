@@ -77,7 +77,7 @@ pub fn rollback(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), Rollb
         return Ok(());
     }
     if rollback_stuck(controller_dir) {
-        if update::current(controller_dir).is_none() {
+        if update::current_in_maintenance(controller_dir).is_none() {
             begin_rollback(controller_dir, env, None);
         }
         return finish_restore(controller_dir, env);
@@ -107,9 +107,6 @@ fn begin_rollback(controller_dir: &Path, env: &InstallEnv<'_>, reason: Option<Ro
     update::begin_rollback(controller_dir, target, previous, env.clock.now(), reason);
 }
 
-/// Restores the snapshot after an install failed past the snapshot.
-/// Maintenance is already held by the install, whose Update becomes this
-/// rollback.
 pub(crate) fn restore_after_failed_install(
     controller_dir: &Path,
     env: &InstallEnv<'_>,

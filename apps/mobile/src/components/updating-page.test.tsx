@@ -26,7 +26,6 @@ jest.mock('react-native-drawer-layout', () => {
     }
 })
 
-// The Home list needs Clerk and Convex; the Controller is the real seam.
 jest.mock('~/components/home-session', () => ({
     useHomeSession: () => ({
         activeHome: { controllerId: 'lake', name: 'Lake House' },
@@ -78,7 +77,6 @@ function routes(controller: FakeController, store: UpdateMemoryStore) {
     }
 }
 
-/** Long enough for the follower to poll the Controller again. */
 const pass = (ms = 5_000) =>
     act(async () => {
         await jest.advanceTimersByTimeAsync(ms)
@@ -94,7 +92,6 @@ describe.each([
     ['LAN', true],
     ['Relay', false],
 ] as const)('the Updating page over %s', (_label, lanReachable) => {
-    /** A Home whose hourly check, not this phone, starts the Update. */
     function lake(
         role: SessionRole,
         kind: 'install' | 'rollback' = 'install'
@@ -243,7 +240,6 @@ describe.each([
 
     it('is back after the app restarts while the Controller is quiet', async () => {
         const controller = lake('owner')
-        // The run of the app before this one saw the Update.
         await createSecureUpdateMemoryStore('account').save('lake', {
             kind: 'install',
             heardAt: Date.now(),

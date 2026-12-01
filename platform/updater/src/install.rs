@@ -104,12 +104,9 @@ pub struct SpaceReport {
     pub free_bytes: u64,
 }
 
-/// Whether recreating a service may download its image.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImagePull {
-    /// An install pulled the Release's images before Maintenance mode.
     Never,
-    /// A rollback's previous images may have been pruned since.
     Missing,
 }
 
@@ -299,8 +296,6 @@ pub fn install(
     Ok(())
 }
 
-/// Downloads each image the Release changes while the Home still runs, so a
-/// failed download refuses the Release before Maintenance mode.
 fn pull_changed_images(
     manifest: &ReleaseManifest,
     running: &[RunningService],
@@ -319,7 +314,6 @@ fn pull_changed_images(
     Ok(())
 }
 
-/// Makes the healthy Release the one the wrapper starts and the Home records.
 fn commit(
     controller_dir: &Path,
     manifest: &ReleaseManifest,
@@ -375,8 +369,6 @@ pub fn hourly_check(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<bool,
             Ok(false)
         }
         Err(error @ (InstallError::InsufficientSpace | InstallError::PullFailed(_))) => {
-            // Neither free space nor a network outage recovers within a
-            // minute; wait for the next interval instead of retrying every tick.
             mark_hourly_check(controller_dir, now)?;
             Err(error)
         }
@@ -532,8 +524,6 @@ fn apply_release(
     Ok(())
 }
 
-/// A service is recreated when its image, a stack file it mounts, or its
-/// compose definition changed.
 fn service_changed(
     service: &ServiceImage,
     running: &[RunningService],
@@ -551,9 +541,6 @@ fn service_changed(
                 .any(|path| changed_stacks.iter().any(|changed| changed == path))
         })
         .unwrap_or(false);
-    // Compared with what the container was created from, not with the
-    // previous stack file: an older Updater may have written this
-    // definition without recreating the service.
     let definition_changed = current
         .and_then(|item| item.definition_hash.as_deref())
         .is_some_and(|created_from| {
@@ -572,8 +559,6 @@ pub(crate) struct GateRequirements {
     pub log_reader: bool,
 }
 
-/// Passes after [`HEALTH_GATE_SECS`] in a row with Core and every required
-/// service healthy. Any flap starts the count again.
 pub(crate) fn wait_for_health(
     controller_dir: &Path,
     env: &InstallEnv<'_>,
@@ -826,7 +811,6 @@ fn clear_snapshot(controller_dir: &Path) {
     let _ = std::fs::remove_dir_all(controller_dir.join(SNAPSHOT_DIR));
 }
 
-/// Copies `source` to `dest`, counting the bytes copied on `meter`.
 pub(crate) fn copy_tree(
     source: &Path,
     dest: &Path,

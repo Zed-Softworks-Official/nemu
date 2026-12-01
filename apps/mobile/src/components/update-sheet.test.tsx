@@ -105,7 +105,6 @@ const pass = (ms = 5_000) =>
         await jest.advanceTimersByTimeAsync(ms)
     })
 
-/** Lets time pass a second at a time until `text` shows, for up to 30 s. */
 async function passUntil(text: string) {
     for (let waited = 0; waited < 30_000; waited += 1_000) {
         if (screen.queryByText(text)) return

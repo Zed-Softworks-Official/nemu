@@ -1,11 +1,3 @@
-//! The Update record and the Update result (ADR-0043).
-//!
-//! Both are host files beside the other marker files, outside the Rollback
-//! snapshot, so a restore never brings back an older one. The install and
-//! rollback paths write them; status reads them. A record that cannot be
-//! written never stops an Update: the files report the Update, they do not
-//! steer it.
-
 use std::path::Path;
 
 use serde::de::DeserializeOwned;
@@ -53,8 +45,6 @@ pub struct StepProgress {
     pub total: u64,
 }
 
-/// Why the Home went back to its previous Release. A fixed set: the reason
-/// reaches Owners, never raw error text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RollbackReason {
@@ -65,7 +55,6 @@ pub enum RollbackReason {
     OwnerRequested,
 }
 
-/// The Update running now. It stays while maintenance is held.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Update {
@@ -79,12 +68,10 @@ pub struct Update {
     pub started_at: u64,
     /// True while a rollback could not finish and is waiting for a retry.
     pub stuck: bool,
-    /// Set for a rollback; it becomes the Update result's reason.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<RollbackReason>,
 }
 
-/// How the last Update ended. Replaced only when the next Update starts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "camelCase")]
 pub enum UpdateResult {
@@ -100,9 +87,7 @@ pub enum UpdateResult {
     RollbackStuck,
 }
 
-/// The Update running now. Maintenance mode is released before the record is
-/// removed, so a record without maintenance is one a stopped Updater left.
-pub(crate) fn current(controller_dir: &Path) -> Option<Update> {
+pub(crate) fn current_in_maintenance(controller_dir: &Path) -> Option<Update> {
     if !crate::install::maintenance_mode(controller_dir) {
         return None;
     }
@@ -117,7 +102,6 @@ pub(crate) fn last_result(controller_dir: &Path) -> Option<UpdateResult> {
     read(&controller_dir.join(RESULT_FILE))
 }
 
-/// Starts an install at its first step and clears the last Update result.
 pub(crate) fn begin_install<'a>(
     controller_dir: &'a Path,
     target: &str,
@@ -136,9 +120,6 @@ pub(crate) fn begin_install<'a>(
     enter(controller_dir, UpdateStep::Preparing, snapshot_bytes)
 }
 
-/// Starts a rollback: an Owner's, or, without a reason, the retry of one an
-/// Updater that predates Update records left stuck. Its steps begin when the
-/// restore does.
 pub(crate) fn begin_rollback(
     controller_dir: &Path,
     target: Option<String>,
@@ -156,8 +137,6 @@ pub(crate) fn begin_rollback(
     );
 }
 
-/// The install that holds the record goes back to its previous Release. The
-/// Update becomes a rollback, so its steps restart.
 pub(crate) fn switch_to_rollback(controller_dir: &Path, reason: RollbackReason) {
     modify(controller_dir, |update| {
         if update.kind == UpdateKind::Install {
@@ -174,8 +153,6 @@ pub(crate) fn switch_to_rollback(controller_dir: &Path, reason: RollbackReason) 
     });
 }
 
-/// Moves the current Update to `step`. Without a current Update the meter
-/// records nothing.
 pub(crate) fn enter(controller_dir: &Path, step: UpdateStep, total: u64) -> Meter<'_> {
     modify(controller_dir, |update| {
         update.stuck = false;
@@ -189,7 +166,6 @@ pub(crate) fn enter(controller_dir: &Path, step: UpdateStep, total: u64) -> Mete
     }
 }
 
-/// Ends an install that left the Home on `platform_version`.
 pub(crate) fn installed(controller_dir: &Path, platform_version: &str) {
     finish(
         controller_dir,
@@ -199,7 +175,6 @@ pub(crate) fn installed(controller_dir: &Path, platform_version: &str) {
     );
 }
 
-/// Ends an install that stopped before it changed the Release.
 pub(crate) fn abandoned(controller_dir: &Path, reason: RollbackReason) {
     finish(
         controller_dir,
@@ -209,15 +184,11 @@ pub(crate) fn abandoned(controller_dir: &Path, reason: RollbackReason) {
     );
 }
 
-/// Ends the rollback with the reason the record holds. A rollback an Updater
-/// that predates Update records began has no record, so no reason.
 pub(crate) fn rolled_back(controller_dir: &Path) {
     let reason = record(controller_dir).and_then(|update| update.reason);
     finish(controller_dir, &UpdateResult::RolledBack { reason });
 }
 
-/// The rollback cannot finish. The Update stays, marked stuck, until a retry
-/// ends it.
 pub(crate) fn stuck(controller_dir: &Path) {
     if record(controller_dir).is_none() {
         return;
@@ -229,7 +200,6 @@ pub(crate) fn stuck(controller_dir: &Path) {
     );
 }
 
-/// Progress through the current step, written to the record as it rises.
 pub(crate) struct Meter<'a> {
     controller_dir: &'a Path,
     done: u64,
@@ -241,8 +211,6 @@ impl Meter<'_> {
         self.set(self.done.saturating_add(amount));
     }
 
-    /// Written when the whole percentage changes, so a large snapshot copy
-    /// does not rewrite the record for every file.
     pub(crate) fn set(&mut self, done: u64) {
         let done = done.min(self.total);
         if done == self.done {
@@ -305,7 +273,6 @@ fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }
 
-/// Replaced by rename, so a reader never sees half a record.
 fn write(path: &Path, value: &impl Serialize) {
     let Ok(bytes) = serde_json::to_vec(value) else {
         return;
