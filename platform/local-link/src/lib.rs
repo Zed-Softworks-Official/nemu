@@ -124,7 +124,7 @@ impl Endpoint {
         let (pc, answer, ufrag) = answer(offer, &locals)?;
 
         let (packets_tx, packets) = mpsc::channel(PACKET_QUEUE);
-        let registration = self.mux.register(ufrag, packets_tx);
+        let registration = self.mux.register(ufrag, &locals, packets_tx);
         let (inbound_tx, inbound) = mpsc::channel(INBOUND_QUEUE);
         let (commands_tx, commands) = mpsc::channel(COMMAND_QUEUE);
         tokio::spawn(drive(Driver {
