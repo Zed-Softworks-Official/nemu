@@ -186,7 +186,7 @@ export function ServiceLog({ service }: { service: LoggedService }) {
             service,
             since: new Date(Date.now() - range.ms).toISOString(),
         }
-        const live = reached.getStatus().mode === 'lan'
+        const live = reached.getStatus().lanSocket === 'open'
         dispatch({ type: 'loading' })
         const snapshot = live
             ? reached

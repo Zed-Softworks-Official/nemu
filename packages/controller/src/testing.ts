@@ -63,6 +63,7 @@ import type { ProbeResult } from './discovery.ts'
 import type { ReleaseUpdateKind } from './release-update.ts'
 import type {
     ControllerTransport,
+    LanSocket,
     ServiceLogTail,
     ServiceLogTailListener,
 } from './transports/types.ts'
@@ -894,6 +895,19 @@ export class FakeController {
         }
     }
 
+    /** LAN WebSockets drop and reconnect, while LAN HTTP still answers. */
+    dropLanSocket(): void {
+        for (const transport of this.transports) {
+            if (transport.mode === 'lan') transport.setSocket('dropped')
+        }
+    }
+
+    reopenLanSocket(): void {
+        for (const transport of this.transports) {
+            if (transport.mode === 'lan') transport.setSocket('open')
+        }
+    }
+
     /** Disconnect live transports, as if the network dropped. */
     goOffline(): void {
         this.lanReachable = false
@@ -925,6 +939,8 @@ export class FakeTransport implements ControllerTransport {
     /** The Access Client this transport acts for, or null without keys. */
     readonly accessClientId: string | null
     private readonly listeners = new Set<(event: DeviceEvent) => void>()
+    private readonly socketListeners = new Set<(socket: LanSocket) => void>()
+    private socket: LanSocket = 'open'
     private failed = false
 
     constructor(
@@ -958,6 +974,24 @@ export class FakeTransport implements ControllerTransport {
 
     deliver(event: DeviceEvent): void {
         for (const listener of this.listeners) listener(event)
+    }
+
+    subscribeSocket(cb: (socket: LanSocket) => void): () => void {
+        if (this.mode !== 'lan') return () => {}
+        this.socketListeners.add(cb)
+        cb(this.socket)
+        return () => {
+            this.socketListeners.delete(cb)
+        }
+    }
+
+    /** @internal */
+    setSocket(socket: LanSocket): void {
+        this.socket = socket
+        if (socket === 'dropped') {
+            this.controller.endServiceLogTails(this, 'lanLost')
+        }
+        for (const listener of this.socketListeners) listener(socket)
     }
 
     fail(): void {
@@ -1160,6 +1194,12 @@ export class FakeTransport implements ControllerTransport {
         listener: ServiceLogTailListener
     ): Promise<ServiceLogTail> {
         this.authorize()
+        if (this.socket === 'dropped') {
+            throw new ApiError(
+                serviceLogErrorCode.tailNeedsLan,
+                'Live tail needs the Home network.'
+            )
+        }
         return this.controller.startServiceLogTail(this, request, listener)
     }
 
