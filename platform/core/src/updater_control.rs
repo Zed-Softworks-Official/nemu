@@ -340,6 +340,35 @@ mod tests {
     }
 
     #[test]
+    fn a_reason_this_core_does_not_know_drops_only_the_reason() {
+        let (socket, server) = fake_updater_socket(vec![
+            r#"{"ok":true,"status":{"platformVersion":"0.4.10","channel":"stable","maintenanceMode":true,"update":{"kind":"rollback","steps":["rollingBack","checkingHealth"],"step":"rollingBack","stepProgress":{"done":3,"total":9},"targetPlatformVersion":"0.4.9","previousPlatformVersion":"0.4.10","startedAt":1764590400,"stuck":false,"reason":"solarFlare"},"lastUpdateResult":{"outcome":"rolledBack","reason":"solarFlare"}}}"#,
+        ]);
+        let updater = super::SocketUpdater::new(&socket);
+
+        let status = updater.status_check().expect("status check");
+
+        assert_eq!(
+            status.update,
+            Some(Update {
+                kind: UpdateKind::Rollback,
+                steps: vec![UpdateStep::RollingBack, UpdateStep::CheckingHealth],
+                step: UpdateStep::RollingBack,
+                step_progress: StepProgress { done: 3, total: 9 },
+                stuck: false,
+                target_platform_version: Some("0.4.9".to_string()),
+                previous_platform_version: Some("0.4.10".to_string()),
+                reason: None,
+            })
+        );
+        assert_eq!(
+            status.last_update_result,
+            Some(UpdateResult::RolledBack { reason: None })
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
     fn the_status_check_falls_back_to_the_status_of_an_older_updater() {
         let (socket, server) = fake_updater_socket(vec![
             r#"{"ok":false,"error":"unknown request"}"#,

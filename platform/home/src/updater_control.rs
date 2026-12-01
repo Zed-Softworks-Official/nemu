@@ -112,7 +112,11 @@ pub struct Update {
     pub target_platform_version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub previous_platform_version: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "unknown_as_none",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub reason: Option<RollbackReason>,
 }
 
@@ -126,10 +130,25 @@ pub enum UpdateResult {
         platform_version: Option<String>,
     },
     RolledBack {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[serde(
+            default,
+            deserialize_with = "unknown_as_none",
+            skip_serializing_if = "Option::is_none"
+        )]
         reason: Option<RollbackReason>,
     },
     RollbackStuck,
+}
+
+/// A newer Updater may send a value this Core doesn't know. Only that field
+/// becomes unknown; the rest of the Update stays readable.
+fn unknown_as_none<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).ok())
 }
 
 #[derive(Debug, PartialEq, Eq)]

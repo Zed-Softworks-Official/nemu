@@ -358,7 +358,7 @@ export const updateSchema = z.object({
     stuck: z.boolean(),
     targetPlatformVersion: z.string().optional(),
     previousPlatformVersion: z.string().optional(),
-    reason: rollbackReasonSchema.optional(),
+    reason: rollbackReasonSchema.optional().catch(undefined),
 })
 export type Update = z.infer<typeof updateSchema>
 
@@ -370,7 +370,7 @@ export const updateResultSchema = z.discriminatedUnion('outcome', [
     }),
     z.object({
         outcome: z.literal('rolledBack'),
-        reason: rollbackReasonSchema.optional(),
+        reason: rollbackReasonSchema.optional().catch(undefined),
     }),
     z.object({ outcome: z.literal('rollbackStuck') }),
 ])
