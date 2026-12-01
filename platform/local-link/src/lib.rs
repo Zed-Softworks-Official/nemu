@@ -7,6 +7,7 @@
 mod frame;
 mod route;
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -68,6 +69,8 @@ pub enum Error {
     GatheringTimedOut,
     #[error("the answer has no DTLS fingerprint")]
     NoFingerprint,
+    #[error("this Access Client already has as many links as it may")]
+    TooManyLinks,
     #[error("the link is closed")]
     Closed,
 }
@@ -82,14 +85,19 @@ pub struct Answer {
 
 pub struct Endpoint {
     config: EndpointConfig,
+    links: Arc<Mutex<HashMap<ClientKey, usize>>>,
 }
 
 impl Endpoint {
     pub fn new(config: EndpointConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            links: Arc::default(),
+        }
     }
 
-    pub async fn accept(&self, _client: ClientKey, offer: &str) -> Result<(Answer, Link), Error> {
+    pub async fn accept(&self, client: ClientKey, offer: &str) -> Result<(Answer, Link), Error> {
+        let slot = Arc::new(self.reserve(client)?);
         let (gathered_tx, gathered) = oneshot::channel();
         let (events_tx, events) = mpsc::unbounded_channel();
         let handler = Handler {
@@ -125,6 +133,7 @@ impl Endpoint {
             inbound: inbound_tx,
             channel: channel_tx,
             closed,
+            slot: slot.clone(),
             idle_timeout: self.config.idle_timeout,
             max_message_bytes: self.config.max_message_bytes,
         }));
@@ -133,11 +142,53 @@ impl Endpoint {
             answer,
             Link {
                 pc,
+                slot,
                 inbound,
                 channel,
                 _close: close,
             },
         ))
+    }
+
+    fn reserve(&self, client: ClientKey) -> Result<Slot, Error> {
+        let mut links = self.links.lock().unwrap();
+        let count = links.entry(client.clone()).or_default();
+        if *count >= self.config.max_links_per_client {
+            return Err(Error::TooManyLinks);
+        }
+        *count += 1;
+        Ok(Slot {
+            links: self.links.clone(),
+            client: Mutex::new(Some(client)),
+        })
+    }
+}
+
+/// A link's place in its client's limit, given back once when the link
+/// closes, whether the caller dropped it or the endpoint closed it.
+struct Slot {
+    links: Arc<Mutex<HashMap<ClientKey, usize>>>,
+    client: Mutex<Option<ClientKey>>,
+}
+
+impl Slot {
+    fn release(&self) {
+        let Some(client) = self.client.lock().unwrap().take() else {
+            return;
+        };
+        let mut links = self.links.lock().unwrap();
+        if let Some(count) = links.get_mut(&client) {
+            *count -= 1;
+            if *count == 0 {
+                links.remove(&client);
+            }
+        }
+    }
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        self.slot.release();
     }
 }
 
@@ -170,6 +221,7 @@ async fn answer(
 /// One browser's data channel. Dropping it closes the link.
 pub struct Link {
     pc: Arc<dyn PeerConnection>,
+    slot: Arc<Slot>,
     inbound: mpsc::UnboundedReceiver<Vec<u8>>,
     channel: watch::Receiver<Option<Arc<dyn DataChannel>>>,
     _close: oneshot::Sender<()>,
@@ -241,6 +293,7 @@ impl PeerConnectionEventHandler for Handler {
 
 struct Driver {
     pc: Arc<dyn PeerConnection>,
+    slot: Arc<Slot>,
     events: mpsc::UnboundedReceiver<Event>,
     inbound: mpsc::UnboundedSender<Vec<u8>>,
     channel: watch::Sender<Option<Arc<dyn DataChannel>>>,
@@ -255,6 +308,7 @@ async fn drive(mut driver: Driver) {
         let _ = channel.close().await;
     }
     let _ = driver.pc.close().await;
+    driver.slot.release();
 }
 
 async fn serve(driver: &mut Driver) -> Result<(), FrameError> {

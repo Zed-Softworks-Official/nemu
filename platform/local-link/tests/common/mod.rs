@@ -18,9 +18,13 @@ const MORE: u8 = 0;
 const CHUNK_PAYLOAD: usize = 64 * 1024 - 1;
 
 pub fn loopback_endpoint() -> Endpoint {
+    loopback_endpoint_with(EndpointConfig::default())
+}
+
+pub fn loopback_endpoint_with(config: EndpointConfig) -> Endpoint {
     Endpoint::new(EndpointConfig {
         bind: vec!["127.0.0.1:0".parse().unwrap()],
-        ..EndpointConfig::default()
+        ..config
     })
 }
 
