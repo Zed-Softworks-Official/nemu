@@ -13,6 +13,8 @@ mod manifest;
 mod publish;
 mod rollback;
 mod supervise;
+#[cfg(test)]
+mod test_support;
 mod version;
 mod wrapper;
 
