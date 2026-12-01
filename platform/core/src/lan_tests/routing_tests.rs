@@ -26,7 +26,7 @@ use nemu_home::relay_crypto::projection::{
 use nemu_relay::handler::IDENTITY_EPOCH_SETTING;
 
 /// Convex's side, faked: verifies, then keeps the latest per Membership.
-struct FakeConvex {
+pub(super) struct FakeConvex {
     controller_key: [u8; 32],
     latest: Mutex<HashMap<String, MembershipProjection>>,
     received: Mutex<Vec<MembershipProjection>>,
@@ -34,7 +34,7 @@ struct FakeConvex {
 }
 
 impl FakeConvex {
-    fn for_home(home: &Home) -> Self {
+    pub(super) fn for_home(home: &Home) -> Self {
         Self {
             controller_key: home
                 .state
@@ -53,7 +53,7 @@ impl FakeConvex {
         self.failures_left.store(times, Ordering::SeqCst);
     }
 
-    fn latest(&self, membership_id: &str) -> Option<MembershipProjection> {
+    pub(super) fn latest(&self, membership_id: &str) -> Option<MembershipProjection> {
         self.latest.lock().unwrap().get(membership_id).cloned()
     }
 
@@ -88,7 +88,7 @@ impl ProjectionSink for FakeConvex {
 }
 
 /// A Home whose outbox starts empty, as if it had always been published.
-async fn routed_home() -> Home {
+pub(super) async fn routed_home() -> Home {
     let home = Home::new().await;
     let conn = home.state.db.get().await.unwrap();
     conn.interact(|conn| {
@@ -102,7 +102,7 @@ async fn routed_home() -> Home {
     home
 }
 
-async fn drain(home: &Home, convex: &FakeConvex) -> usize {
+pub(super) async fn drain(home: &Home, convex: &FakeConvex) -> usize {
     let mut published = 0;
     loop {
         match publish_pending(&home.state, convex).await.unwrap() {
@@ -112,7 +112,7 @@ async fn drain(home: &Home, convex: &FakeConvex) -> usize {
     }
 }
 
-fn routing(projection: &MembershipProjection) -> (&str, MembershipRoutingState, u64) {
+pub(super) fn routing(projection: &MembershipProjection) -> (&str, MembershipRoutingState, u64) {
     (
         projection.account_id.as_str(),
         projection.state,

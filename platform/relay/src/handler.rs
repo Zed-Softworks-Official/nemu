@@ -72,6 +72,13 @@ pub async fn handle_sealed_request(
     }
 }
 
+/// Handles one pairing handshake message that arrived on `path`, from a
+/// client with no Access grant yet, and returns the reply. It isn't sealed,
+/// and runs only on a Local link ([`crate::handshake`]).
+pub async fn handle_handshake(state: &RelayState, path: RequestPath, message: &[u8]) -> JsonValue {
+    crate::handshake::handle(state, path, message).await
+}
+
 struct Caller {
     auth: AuthenticatedClient,
     id: Uuid,

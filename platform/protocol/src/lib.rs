@@ -39,6 +39,9 @@ pub mod relay_error {
     pub const UNSUPPORTED_ACTION: &str = "unsupported_action";
     /// The request opened but its action could not be read.
     pub const PROTOCOL_MISMATCH: &str = "protocol_mismatch";
+    /// A pairing handshake arrived over the Relay: it runs only on a Local
+    /// link.
+    pub const NEEDS_LOCAL_LINK: &str = "needs_local_link";
     /// A Service log tail arrived over Relay: it runs only over LAN.
     pub const TAIL_NEEDS_LAN: &str = "tail_needs_lan";
     /// A capability watch could not be registered.
