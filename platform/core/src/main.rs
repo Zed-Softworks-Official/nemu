@@ -16,6 +16,7 @@ mod lan_address;
 #[cfg(test)]
 mod lan_tests;
 mod listen;
+mod local_link;
 mod log_reader;
 mod retention;
 mod tls;
@@ -218,7 +219,11 @@ async fn main() {
     let relay = RelayState::new(home.clone(), convex);
 
     spawn_mqtt_loop(home.clone(), mqtt_handle, eventloop);
-    spawn_relay_loop(relay.clone());
+    let local_links = Arc::new(local_link::LocalLinks::new(
+        relay.clone(),
+        local_link::endpoint_config(),
+    ));
+    spawn_relay_loop(relay.clone(), Some(local_links));
     pairing::approvals::spawn_expiry_loop(home.clone());
 
     let lan_tls = tls::LanTls::new(config.updater_lan_tls_file.clone());
@@ -237,6 +242,7 @@ async fn main() {
     } else {
         tls::warn_if_disabled();
     }
+    let link_routes = local_link::routes(relay.clone());
     let operator_files = config.tls_cert_path.is_some();
     if config.tls_enabled {
         tls_sync::spawn_tls_sync(relay, lan_tls.clone(), operator_files, &config.lan_zone);
@@ -245,7 +251,8 @@ async fn main() {
     let app = nemu_api::router(ApiState {
         home,
         version: env!("CARGO_PKG_VERSION"),
-    });
+    })
+    .merge(link_routes);
     let listener = tokio::net::TcpListener::bind(&config.listen_addr)
         .await
         .unwrap_or_else(|e| panic!("failed to bind {}: {e}", config.listen_addr));

@@ -1847,6 +1847,7 @@ dependencies = [
  "nemu-api",
  "nemu-db",
  "nemu-home",
+ "nemu-local-link",
  "nemu-mqtt",
  "nemu-protocol",
  "nemu-relay",

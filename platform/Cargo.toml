@@ -13,6 +13,7 @@ edition = "2024"
 nemu-api = { path = "api" }
 nemu-db = { path = "db" }
 nemu-home = { path = "home" }
+nemu-local-link = { path = "local-link" }
 nemu-mqtt = { path = "mqtt" }
 nemu-protocol = { path = "protocol" }
 nemu-relay = { path = "relay" }
