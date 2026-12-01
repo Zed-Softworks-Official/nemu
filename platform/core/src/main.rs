@@ -87,10 +87,20 @@ async fn main() {
     }
 
     let identity = Arc::new(identity);
+    let reader = nemu_system::HostReader::rooted_at("/");
+    let host: Arc<dyn nemu_system::Host> = Arc::new(match &config.host_firmware {
+        Some(firmware) => reader.with_firmware_at(firmware),
+        None => reader,
+    });
+    let system = Arc::new(nemu_home::system::SystemMonitor::new(Arc::clone(&host)));
     let convex = match &config.convex_site_url {
         Some(site_url) => {
-            match registration::ControllerSessions::http(site_url, identity.clone(), lan_ip.clone())
-            {
+            match registration::ControllerSessions::http(
+                site_url,
+                identity.clone(),
+                lan_ip.clone(),
+                system.clone(),
+            ) {
                 Ok(sessions) => {
                     if let Err(error) = sessions.register(&pool).await {
                         warn!(%error, "initial Convex registration failed; will retry from relay loop");
@@ -157,11 +167,6 @@ async fn main() {
         .max_size(capabilities::history_query::HISTORY_QUERY_POOL_SIZE)
         .build()
         .expect("failed to create history query pool");
-    let reader = nemu_system::HostReader::rooted_at("/");
-    let host: Arc<dyn nemu_system::Host> = Arc::new(match &config.host_firmware {
-        Some(firmware) => reader.with_firmware_at(firmware),
-        None => reader,
-    });
     let capabilities = Arc::new(CapabilityService::new(
         pool.clone(),
         history_pool,
@@ -183,7 +188,7 @@ async fn main() {
         commands: Arc::new(mqtt_handle.clone()),
         events,
         health: Arc::new(HealthFlags::default()),
-        system: Arc::new(nemu_home::system::SystemMonitor::new(host)),
+        system,
         identity,
         pairing_runs: Arc::default(),
         local_sessions: Arc::default(),

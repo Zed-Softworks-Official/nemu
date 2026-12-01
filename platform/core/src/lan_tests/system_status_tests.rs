@@ -41,15 +41,15 @@ fn healthy_host() -> HostScript {
     }
 }
 
-struct Household {
-    home: Home,
+pub(super) struct Household {
+    pub(super) home: Home,
     host: Arc<FakeHost>,
     owner: Client,
     owner_session: String,
     member_session: String,
 }
 
-async fn household() -> Household {
+pub(super) async fn household() -> Household {
     let host = Arc::new(FakeHost::new(healthy_host()));
     let home = Home::on_host(host.clone()).await;
     home.member(Some("owner-1"), "owner@example.com", "owner", "active")
@@ -70,7 +70,7 @@ async fn household() -> Household {
 }
 
 impl Household {
-    async fn status(&self) -> Value {
+    pub(super) async fn status(&self) -> Value {
         status_with(&self.home, &self.owner_session).await
     }
 
@@ -111,14 +111,21 @@ fn without_database_sizes(mut body: Value) -> Value {
     body
 }
 
-fn since(body: &Value, service: &str) -> DateTime<Utc> {
-    let report = body["services"]
+pub(super) fn service<'a>(body: &'a Value, service: &str) -> &'a Value {
+    body["services"]
         .as_array()
         .unwrap()
         .iter()
         .find(|report| report["service"] == service)
-        .unwrap();
-    report["since"].as_str().unwrap().parse().unwrap()
+        .unwrap()
+}
+
+fn since(body: &Value, name: &str) -> DateTime<Utc> {
+    service(body, name)["since"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap()
 }
 
 #[tokio::test]
@@ -199,7 +206,10 @@ async fn an_owner_and_a_member_get_the_same_system_status() {
             ("mqttBroker", "up", "ok"),
             ("zigbee", "down", "critical"),
             ("matter", "down", "critical"),
+            ("wifi", "down", "critical"),
+            ("updater", "down", "critical"),
             ("relayLink", "down", "critical"),
+            ("convexLink", "down", "critical"),
         ]
     );
 }
@@ -399,7 +409,7 @@ async fn the_relay_returns_the_same_system_status_as_the_lan() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn the_public_health_probe_is_unchanged() {
+async fn the_public_health_probe_keeps_its_fields_and_adds_cloud_reachability() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let household = household().await;
     household.home.state.health.set_mqtt(true);
@@ -409,7 +419,15 @@ async fn the_public_health_probe_is_unchanged() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         body,
-        json!({ "status": "ok", "mqtt": true, "zigbee": false, "matter": false, "db": true })
+        json!({
+            "status": "ok",
+            "mqtt": true,
+            "zigbee": false,
+            "matter": false,
+            "db": true,
+            "convex": false,
+            "internet": false,
+        })
     );
 }
 
