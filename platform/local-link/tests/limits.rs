@@ -67,3 +67,24 @@ async fn a_link_that_receives_nothing_for_too_long_closes_and_frees_its_place() 
         .await
         .expect("an idle-closed link frees its place");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_message_over_the_size_limit_closes_the_link() {
+    let endpoint = loopback_endpoint_with(EndpointConfig {
+        max_message_bytes: 100_000,
+        ..EndpointConfig::default()
+    });
+    let mut browser = Browser::offer().await;
+    let (answer, mut link) = endpoint
+        .accept(ClientKey::new("a"), &browser.offer)
+        .await
+        .unwrap();
+    browser.accept_answer(&answer.sdp).await;
+
+    browser.send(&[7; 100_000]).await;
+    assert_eq!(link.recv().await.unwrap().len(), 100_000);
+
+    browser.send(&[7; 100_001]).await;
+    let closed = tokio::time::timeout(common::WAIT, link.recv()).await;
+    assert_eq!(closed, Ok(None), "the link closed");
+}

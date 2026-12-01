@@ -21,10 +21,11 @@ use webrtc::peer_connection::{
     RTCPeerConnectionState, RTCSessionDescription, SettingEngineBuilder,
 };
 
-use frame::{FrameError, Reassembler};
+use frame::Reassembler;
 pub use route::{CandidateKind, Route, RouteEnd};
 
 const GATHERING_TIMEOUT: Duration = Duration::from_secs(5);
+const INBOUND_QUEUE: usize = 32;
 
 /// Identifies the Access Client a link belongs to, for the per-client limit.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -44,6 +45,7 @@ pub struct EndpointConfig {
     pub max_links_per_client: usize,
     /// A link that receives no message for this long is closed.
     pub idle_timeout: Duration,
+    /// A link whose browser sends a larger message is closed.
     pub max_message_bytes: usize,
 }
 
@@ -124,7 +126,7 @@ impl Endpoint {
             }
         };
 
-        let (inbound_tx, inbound) = mpsc::unbounded_channel();
+        let (inbound_tx, inbound) = mpsc::channel(INBOUND_QUEUE);
         let (channel_tx, channel) = watch::channel(None);
         let (close, closed) = oneshot::channel();
         tokio::spawn(drive(Driver {
@@ -222,7 +224,7 @@ async fn answer(
 pub struct Link {
     pc: Arc<dyn PeerConnection>,
     slot: Arc<Slot>,
-    inbound: mpsc::UnboundedReceiver<Vec<u8>>,
+    inbound: mpsc::Receiver<Vec<u8>>,
     channel: watch::Receiver<Option<Arc<dyn DataChannel>>>,
     _close: oneshot::Sender<()>,
 }
@@ -295,7 +297,7 @@ struct Driver {
     pc: Arc<dyn PeerConnection>,
     slot: Arc<Slot>,
     events: mpsc::UnboundedReceiver<Event>,
-    inbound: mpsc::UnboundedSender<Vec<u8>>,
+    inbound: mpsc::Sender<Vec<u8>>,
     channel: watch::Sender<Option<Arc<dyn DataChannel>>>,
     closed: oneshot::Receiver<()>,
     idle_timeout: Duration,
@@ -303,7 +305,7 @@ struct Driver {
 }
 
 async fn drive(mut driver: Driver) {
-    let _ = serve(&mut driver).await;
+    serve(&mut driver).await;
     if let Some(channel) = driver.channel.send_replace(None) {
         let _ = channel.close().await;
     }
@@ -311,7 +313,7 @@ async fn drive(mut driver: Driver) {
     driver.slot.release();
 }
 
-async fn serve(driver: &mut Driver) -> Result<(), FrameError> {
+async fn serve(driver: &mut Driver) {
     let mut idle_until = Instant::now() + driver.idle_timeout;
     let mut reassembler = Reassembler::new(driver.max_message_bytes);
     let mut channel: Option<Arc<dyn DataChannel>> = None;
@@ -323,8 +325,8 @@ async fn serve(driver: &mut Driver) -> Result<(), FrameError> {
             }
         };
         tokio::select! {
-            _ = &mut driver.closed => return Ok(()),
-            _ = tokio::time::sleep_until(idle_until) => return Ok(()),
+            _ = &mut driver.closed => return,
+            _ = tokio::time::sleep_until(idle_until) => return,
             event = driver.events.recv() => match event {
                 Some(Event::Channel(opened)) if channel.is_none() => {
                     driver.channel.send_replace(Some(opened.clone()));
@@ -333,16 +335,22 @@ async fn serve(driver: &mut Driver) -> Result<(), FrameError> {
                 Some(Event::Channel(extra)) => {
                     let _ = extra.close().await;
                 }
-                Some(Event::Ended) | None => return Ok(()),
+                Some(Event::Ended) | None => return,
             },
             event = poll => match event {
                 Some(DataChannelEvent::OnMessage(message)) => {
                     idle_until = Instant::now() + driver.idle_timeout;
-                    if let Some(whole) = reassembler.push(&message.data)? {
-                        let _ = driver.inbound.send(whole);
+                    match reassembler.push(&message.data) {
+                        Ok(Some(whole)) => {
+                            if driver.inbound.send(whole).await.is_err() {
+                                return;
+                            }
+                        }
+                        Ok(None) => {}
+                        Err(_) => return,
                     }
                 }
-                Some(DataChannelEvent::OnClose) | None => return Ok(()),
+                Some(DataChannelEvent::OnClose) | None => return,
                 Some(_) => {}
             },
         }
