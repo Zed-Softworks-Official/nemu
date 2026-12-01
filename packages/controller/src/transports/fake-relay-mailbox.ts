@@ -75,7 +75,11 @@ export type FakeAnswer = (
 ) => unknown | undefined
 
 export type FakeRelayMailboxOptions = {
-    /** The reply plaintext, or `undefined` to leave the request unanswered. */
+    /**
+     * The reply plaintext, or `undefined` to leave the request unanswered.
+     * Defaults to a live Controller that acknowledges capability watches
+     * and answers nothing else.
+     */
     answer?: FakeAnswer
     /** The Controller's current identity epoch. */
     identityEpoch?: number
@@ -137,7 +141,12 @@ export class FakeRelayMailbox {
     private pending: Pending[] = []
 
     constructor(options: FakeRelayMailboxOptions = {}) {
-        this.answer = options.answer ?? (() => undefined)
+        this.answer =
+            options.answer ??
+            ((message) =>
+                message.type === 'watchCapabilityChanges'
+                    ? { type: 'capabilityWatchAck' }
+                    : undefined)
         this.identityEpoch = options.identityEpoch ?? 1
         this.online = options.connected ?? true
     }

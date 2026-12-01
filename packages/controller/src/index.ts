@@ -41,6 +41,8 @@ export {
 export type {
     ControllerConnectionOptions,
     ControllerConnectors,
+    ControllerUnreachable,
+    HomeNetworkReach,
     PairingLoss,
 } from './connection.ts'
 export { ControllerConnection } from './connection.ts'

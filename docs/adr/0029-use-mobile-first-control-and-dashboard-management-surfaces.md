@@ -7,3 +7,7 @@ The first mobile delivery is a complete live-control loop: Home selection and pa
 ## Amended mobile scope
 
 Amended on 2026-11-23 for the mobile redesign. Mobile Settings shows every Membership the installed Release and whether a newer one is available. Owners also get Install update and Roll back, whether the Relay is connected, and a Controller health summary; these work the same over LAN and Relay. Mobile shows or hides Owner-only actions using the Membership role the Controller reports for the current session, and Core still enforces every permission (ADR-0005, ADR-0006). Changing the Release channel, backups and restores, Membership and Invitation management, networking, Automations, diagnostics, and bulk work stay dashboard-only.
+
+## Amended System screen
+
+Amended on 2026-11-30 for the System page. Mobile has a read-only System screen in the drawer, not a tab, because tabs are reserved for daily use. It shows every Membership the current Controller health metrics and service status over LAN or Relay. It has no trends, diagnostics, logs, or actions; the dashboard System page keeps the 24-hour trends, and diagnostics and Support bundle export stay dashboard-only. The Controller health rows leave mobile Settings. Health alerts remain in-app and display-only until a later amendment adds push notifications.

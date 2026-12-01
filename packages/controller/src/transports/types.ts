@@ -11,7 +11,7 @@ import type {
     Device,
     DeviceCommand,
     DeviceEvent,
-    HealthSummary,
+    HealthTrendPage,
     HistoryQuery,
     HistoryQueryRead,
     HomeMeterDesignation,
@@ -29,6 +29,7 @@ import type {
     SaveMatterWifiRequest,
     SessionResponse,
     SwitchReleaseChannelResponse,
+    SystemStatus,
     UpdateStatusResponse,
 } from '@nemu/protocol'
 
@@ -55,6 +56,8 @@ export interface ControllerTransport {
     requestCapabilitySnapshot?(): void | Promise<void>
     /** Fires after a dropped LAN socket opens again. */
     onSocketReopen?(cb: () => void): () => void
+    /** Fires when work the transport runs on its own, like a watch renewal, fails. */
+    onBackgroundError?(cb: (error: unknown) => void): () => void
     permitJoin?(seconds: number): Promise<PermitJoinResponse>
     /** Matter commissioning, over LAN or Relay (ADR-0034). */
     /** LAN only, like Matter Wi-Fi: the Relay transport has neither. */
@@ -107,8 +110,10 @@ export interface ControllerTransport {
     switchReleaseChannel?(
         channel: ReleaseChannel
     ): Promise<SwitchReleaseChannelResponse>
-    /** Owners get Controller details; Members get availability only. */
-    getHealthSummary?(): Promise<HealthSummary>
+    /** The same for every Membership (amended ADR-0006). */
+    getSystemStatus?(): Promise<SystemStatus>
+    /** The same for every Membership; `since` returns only newer points. */
+    getHealthTrend?(since?: string): Promise<HealthTrendPage>
 }
 
 export interface ControllerTransport {

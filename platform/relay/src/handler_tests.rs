@@ -31,6 +31,7 @@ async fn empty_home() -> DbPool {
     let pool = test_support::test_pool();
     test_support::clear_memberships(&pool).await;
     test_support::clear_rooms(&pool).await;
+    test_support::clear_health_trend(&pool).await;
     pool
 }
 
@@ -220,6 +221,116 @@ async fn a_sealed_request_is_answered_as_its_access_client() {
 
     let reply = home.exchange(&client, &sent).await;
     assert_eq!(reply, json!({ "type": "session", "role": "owner" }));
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_owner_and_a_member_read_the_same_system_status() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut owner = home.client("user_owner", "owner", 1).await;
+    let mut member = home.client("user_member", "member", 2).await;
+
+    let sent = owner.seal("r1", json!({ "type": "getSystemStatus" }));
+    let for_owner = home.exchange(&owner, &sent).await;
+    let sent = member.seal("r1", json!({ "type": "getSystemStatus" }));
+    let for_member = home.exchange(&member, &sent).await;
+
+    assert_eq!(for_owner["type"], "systemStatus", "{for_owner}");
+    assert_eq!(for_owner["identity"]["controllerId"], CONTROLLER_ID);
+    assert_eq!(for_owner["services"][0]["service"], "core");
+    assert_eq!(for_owner["services"], for_member["services"]);
+    assert_eq!(
+        for_owner["identity"]["controllerId"],
+        for_member["identity"]["controllerId"]
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_member_reads_the_health_trend_over_the_relay() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut member = home.client("user_member", "member", 2).await;
+    nemu_home::system::tick(&home.state().home).await;
+
+    let sent = member.seal("r1", json!({ "type": "getHealthTrend" }));
+    let reply = home.exchange(&member, &sent).await;
+    let sent = member.seal(
+        "r2",
+        json!({ "type": "getHealthTrend", "since": reply["samples"][0]["at"] }),
+    );
+    let newer = home.exchange(&member, &sent).await;
+
+    assert_eq!(reply["type"], "healthTrend", "{reply}");
+    assert_eq!(reply["samples"].as_array().unwrap().len(), 1, "{reply}");
+    assert_eq!(reply["events"][0]["service"], "core");
+    assert_eq!(newer["samples"], json!([]), "{newer}");
+    assert_eq!(newer["events"], json!([]), "{newer}");
+}
+
+/// Convex refuses a Relay reply whose ciphertext is longer than this.
+const MAX_OPAQUE_CHARS: usize = 256 * 1024;
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_full_day_of_health_trend_arrives_in_replies_convex_accepts() {
+    use chrono::{Duration, DurationRound, Utc};
+
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut member = home.client("user_member", "member", 2).await;
+    let start = (Utc::now() - Duration::hours(24))
+        .duration_trunc(Duration::minutes(1))
+        .unwrap();
+    let day: Vec<_> = (0..24 * 60)
+        .map(|minute| start + Duration::minutes(minute))
+        .collect();
+    // A change at every sample's instant puts one on each page's edge.
+    test_support::seed_health_trend(&home.state().home.db, day.clone(), day.clone()).await;
+
+    let (mut samples, mut events) = (Vec::new(), Vec::new());
+    let mut since = Value::Null;
+    for page in 0.. {
+        assert!(page < 10, "the trend never finished paging");
+        let sent = member.seal(
+            &format!("r{page}"),
+            json!({ "type": "getHealthTrend", "since": since }),
+        );
+        let sealed = home.mailbox.deliver(&sent.sealed).await;
+        let ciphertext = serde_json::to_value(&sealed).unwrap()["ciphertext"]
+            .as_str()
+            .unwrap()
+            .len();
+        assert!(
+            ciphertext <= MAX_OPAQUE_CHARS,
+            "page {page}: {ciphertext} chars"
+        );
+        let reply = member.open(&sent, sealed);
+        assert_eq!(reply["type"], "healthTrend", "{reply}");
+        samples.extend(
+            reply["samples"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s["at"].clone()),
+        );
+        events.extend(
+            reply["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e["at"].clone()),
+        );
+        if reply["more"] != json!(true) {
+            break;
+        }
+        since = samples.last().unwrap().clone();
+    }
+
+    let expected: Vec<Value> = day.iter().map(|at| json!(at)).collect();
+    assert_eq!(samples, expected);
+    assert_eq!(events, expected);
 }
 
 #[tokio::test]

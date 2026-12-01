@@ -953,10 +953,7 @@ fn load_sweep_snapshot(
     already_running: bool,
 ) -> Result<Option<SweepSnapshot>, String> {
     let usage_bytes = history_usage_bytes(conn)?;
-    let filesystem_total =
-        super::history_budget::read_filesystem_stats(&data_dir.filesystem_path())
-            .ok()
-            .map(|stats| stats.total_bytes);
+    let filesystem_total = data_dir.usage().ok().map(|usage| usage.total_bytes);
     let Some(budget_bytes) = configured_budget_bytes(conn, filesystem_total)? else {
         return Ok(None);
     };

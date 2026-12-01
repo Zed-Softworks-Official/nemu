@@ -8,8 +8,6 @@ import {
     createRoomRequestSchema,
     deleteRoomRequestSchema,
     householdMemberSchema,
-    memberHealthSummarySchema,
-    ownerHealthSummarySchema,
     permitJoinRequestSchema,
     permitJoinResponseSchema,
     releaseChannelSchema,
@@ -24,6 +22,7 @@ import {
 } from './capability.ts'
 import { commissioningStepEventSchema } from './commissioning-progress.ts'
 import { deviceSchema, deviceStateSchema, roomSchema } from './device.ts'
+import { healthTrendPageSchema } from './health-trend.ts'
 import {
     designateHomeMeterMessageSchema,
     exportHistoryBackupMessageSchema,
@@ -41,6 +40,7 @@ import {
     accessClientApprovalRelayReplySchemas,
     accessClientApprovalRelayRequestSchemas,
 } from './local-pairing.ts'
+import { systemStatusSchema } from './system-status.ts'
 
 const relayCommandMessageSchema = z.object({
     type: z.literal('command'),
@@ -155,7 +155,11 @@ export const relayRequestMessageSchema = z.union([
         channel: releaseChannelSchema,
     }),
     z.object({ type: z.literal('getSession') }),
-    z.object({ type: z.literal('getHealthSummary') }),
+    z.object({ type: z.literal('getSystemStatus') }),
+    z.object({
+        type: z.literal('getHealthTrend'),
+        since: z.string().optional(),
+    }),
 ])
 
 export type RelayRequestMessage = z.infer<typeof relayRequestMessageSchema>
@@ -209,8 +213,8 @@ export const relayReplyMessageSchema = z.union([
     }),
     ...commissioningRelayResultSchemas,
     sessionResponseSchema.extend({ type: z.literal('session') }),
-    ownerHealthSummarySchema.extend({ type: z.literal('healthSummary') }),
-    memberHealthSummarySchema.extend({ type: z.literal('healthSummary') }),
+    systemStatusSchema.extend({ type: z.literal('systemStatus') }),
+    healthTrendPageSchema.extend({ type: z.literal('healthTrend') }),
 ])
 export type RelayReplyMessage = z.infer<typeof relayReplyMessageSchema>
 

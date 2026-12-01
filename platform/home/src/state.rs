@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::{Semaphore, broadcast};
@@ -32,6 +32,7 @@ pub struct Home {
     pub commands: Arc<dyn CommandPublisher>,
     pub events: broadcast::Sender<DeviceEvent>,
     pub health: Arc<HealthFlags>,
+    pub system: Arc<crate::system::SystemMonitor>,
     pub identity: Arc<ControllerIdentity>,
     /// Verifies `nemu-pairing` Clerk tokens as Account proof (NEM-161). `None`
     /// without `NEMU_CLERK_ISSUER`; pairing then can't verify an Account.
@@ -51,8 +52,32 @@ pub struct HealthFlags {
     pub(crate) mqtt_connected: AtomicBool,
     pub(crate) zigbee_online: AtomicBool,
     pub(crate) matter_online: AtomicBool,
-    /// The Relay subscription is live.
-    pub(crate) relay_connected: AtomicBool,
+    wifi_online: Reported,
+    /// The Relay subscription is live. Unreported while no Relay is configured.
+    relay_connected: Reported,
+}
+
+/// A flag its source has not set yet reads `None`, so a service with no
+/// adapter or no configuration is left out rather than shown down.
+#[derive(Debug, Default)]
+struct Reported(AtomicU8);
+
+impl Reported {
+    const UP: u8 = 2;
+    const DOWN: u8 = 1;
+
+    fn set(&self, up: bool) {
+        self.0
+            .store(if up { Self::UP } else { Self::DOWN }, Ordering::Relaxed);
+    }
+
+    fn get(&self) -> Option<bool> {
+        match self.0.load(Ordering::Relaxed) {
+            Self::UP => Some(true),
+            Self::DOWN => Some(false),
+            _ => None,
+        }
+    }
 }
 
 impl HealthFlags {
@@ -79,12 +104,22 @@ impl HealthFlags {
         self.matter_online.load(Ordering::Relaxed)
     }
 
-    pub fn set_relay(&self, connected: bool) {
-        self.relay_connected.store(connected, Ordering::Relaxed);
+    pub fn set_wifi(&self, online: bool) {
+        self.wifi_online.set(online);
     }
 
-    pub(crate) fn relay(&self) -> bool {
-        self.relay_connected.load(Ordering::Relaxed)
+    /// `None` until a Wi-Fi Protocol adapter reports.
+    pub fn wifi(&self) -> Option<bool> {
+        self.wifi_online.get()
+    }
+
+    pub fn set_relay(&self, connected: bool) {
+        self.relay_connected.set(connected);
+    }
+
+    /// `None` while no Relay is configured.
+    pub fn relay_link(&self) -> Option<bool> {
+        self.relay_connected.get()
     }
 }
 

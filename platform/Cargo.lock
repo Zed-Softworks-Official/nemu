@@ -1610,6 +1610,7 @@ dependencies = [
  "nemu-mqtt",
  "nemu-protocol",
  "nemu-relay",
+ "nemu-system",
  "rand 0.10.2",
  "rcgen",
  "reqwest",
@@ -1676,6 +1677,7 @@ dependencies = [
  "hmac",
  "libc",
  "nemu-db",
+ "nemu-system",
  "rand 0.10.2",
  "reqwest",
  "ring",
@@ -1731,6 +1733,14 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "nemu-system"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "thiserror",
 ]
 
 [[package]]

@@ -23,6 +23,7 @@ pub mod diagnostics;
 mod error;
 pub mod events;
 pub mod health;
+pub mod health_trend;
 pub mod identity;
 pub mod ledger;
 pub mod members;
@@ -32,6 +33,7 @@ pub mod relay_requests;
 pub mod session;
 pub mod setup;
 mod state;
+pub mod system;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod updater_control;

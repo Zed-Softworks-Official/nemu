@@ -1787,6 +1787,14 @@ mod tests {
         assert!(!compose.contains("watchtower"));
         // Core reaches the host Updater only through its socket (ADR-0033).
         assert!(compose.contains("./run:/run/nemu-updater"));
+        // The Health trend journal outlives a rollback: no snapshot tree holds it.
+        assert!(compose.contains("- core-data:/var/lib/nemu\n"));
+        assert!(compose.contains("NEMU_HEALTH_TREND_JOURNAL_PATH: /var/lib/nemu/"));
+        // Core measures the disk that holds PostgreSQL's data, read-only.
+        assert!(compose.contains("- ./volumes/postgres:/run/nemu-host/postgres:ro\n"));
+        assert!(compose.contains("NEMU_POSTGRES_DATA_DIR: /run/nemu-host/postgres\n"));
+        // Docker already shows the host's thermal zones and hwmon sensors.
+        assert!(!compose.contains("/sys/class/"));
     }
 
     #[test]

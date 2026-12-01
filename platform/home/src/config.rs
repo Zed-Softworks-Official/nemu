@@ -15,3 +15,6 @@ pub struct HomeConfig {
 
 /// The journal's file name inside a data directory.
 pub const HISTORY_JOURNAL_FILE: &str = "history-admission.journal";
+
+/// The Health trend journal's file name inside a data directory.
+pub const HEALTH_TREND_JOURNAL_FILE: &str = "health-trend.journal";

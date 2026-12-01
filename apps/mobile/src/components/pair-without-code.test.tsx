@@ -25,6 +25,7 @@ import {
     type PendingInvitation,
     SelectHomeScreen,
 } from '~/components/select-home-screen'
+import { createMemoryHomeSubnetStore } from '~/test/home-session-services'
 
 /** Controllers on this network, by the address each answers at. */
 type Network = Record<string, IdentifyResponse>
@@ -86,6 +87,7 @@ function setup(options: {
                 selected = null
             },
         },
+        homeSubnetStore: createMemoryHomeSubnetStore(),
         browseLan: async () => options.browsed ?? Object.keys(options.network),
         connectors: {
             ...fakeControllerConnectors(first),

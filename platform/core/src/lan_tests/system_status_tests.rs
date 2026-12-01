@@ -1,0 +1,507 @@
+//! Seam 1 (NEM-231 spec): the System status read through Core's HTTP router
+//! and its Relay handler, on a fake host and the System status clock.
+//!
+//! These tests need the isolated test PostgreSQL
+//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
+
+use std::sync::Arc;
+use std::time::Duration as StdDuration;
+
+use axum::http::StatusCode;
+use chrono::{DateTime, Duration, Utc};
+use nemu_home::test_support::{FakeHost, HostScript};
+use nemu_system::{Celsius, CpuTimes, FilesystemUsage, HostModel, Memory};
+use serde_json::{Value, json};
+
+use super::local_access_tests::{CONTROLLER_ID, Client, Home, identity_body, open_session, pair};
+use nemu_home::relay_crypto::envelope::{RequestHeader, open_response, seal_request};
+use nemu_relay::handler::{INITIAL_IDENTITY_EPOCH, handle_sealed_request};
+
+pub(super) const GIB: u64 = 1024 * 1024 * 1024;
+
+pub(super) fn healthy_host() -> HostScript {
+    HostScript {
+        memory: Some(Memory {
+            used_bytes: 2 * GIB,
+            total_bytes: 8 * GIB,
+        }),
+        host_uptime: Some(StdDuration::from_secs(3_600)),
+        core_uptime: Some(StdDuration::from_secs(600)),
+        model: Some(HostModel::Model("Raspberry Pi 5 Model B Rev 1.0".into())),
+        temperature: Some(Celsius(48.5)),
+        cpu: Some(CpuTimes {
+            idle_ticks: 1_000,
+            total_ticks: 2_000,
+        }),
+        disk: Some(FilesystemUsage {
+            total_bytes: 1_000 * GIB,
+            used_bytes: 100 * GIB,
+            free_bytes: 900 * GIB,
+        }),
+    }
+}
+
+pub(super) struct Household {
+    pub(super) home: Home,
+    pub(super) host: Arc<FakeHost>,
+    pub(super) owner: Client,
+    pub(super) owner_session: String,
+    pub(super) member_session: String,
+}
+
+pub(super) async fn household() -> Household {
+    let host = Arc::new(FakeHost::new(healthy_host()));
+    let home = Home::on_host(host.clone()).await;
+    home.member(Some("owner-1"), "owner@example.com", "owner", "active")
+        .await;
+    home.member(Some("member-1"), "member@example.com", "member", "active")
+        .await;
+    let owner = pair(&home, 81, identity_body("owner-1", "owner@example.com")).await;
+    let member = pair(&home, 82, identity_body("member-1", "member@example.com")).await;
+    let owner_session = open_session(&home, &owner).await.unwrap();
+    let member_session = open_session(&home, &member).await.unwrap();
+    Household {
+        home,
+        host,
+        owner,
+        owner_session,
+        member_session,
+    }
+}
+
+impl Household {
+    pub(super) async fn status(&self) -> Value {
+        status_with(&self.home, &self.owner_session).await
+    }
+
+    pub(super) fn script(&self, change: impl FnOnce(&mut HostScript)) {
+        self.host.update(change);
+    }
+
+    /// One pass of Core's sampler.
+    pub(super) async fn sample(&self) {
+        nemu_home::system::tick(&self.home.state).await;
+    }
+
+    /// Adds CPU ticks, `busy_percent` of them busy, moves the clock, and
+    /// samples.
+    pub(super) async fn run_cpu(&self, busy_percent: u64, for_how_long: Duration) {
+        self.add_cpu_ticks(100, 100 - busy_percent, for_how_long);
+        self.sample().await;
+    }
+
+    pub(super) fn add_cpu_ticks(&self, total: u64, idle: u64, for_how_long: Duration) {
+        self.script(|script| {
+            let cpu = script.cpu.as_mut().unwrap();
+            cpu.total_ticks += total;
+            cpu.idle_ticks += idle;
+        });
+        self.home.state.system.advance(for_how_long);
+    }
+}
+
+async fn status_with(home: &Home, session: &str) -> Value {
+    let (status, body) = home
+        .call("GET", "/api/system/status", Some(session), None)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body
+}
+
+fn reading(value: Value, unit: &str, level: &str) -> Value {
+    json!({ "value": value, "unit": unit, "level": level })
+}
+
+/// PostgreSQL's own sizes move between two reads as it writes stats or
+/// vacuums, so comparisons of two reads leave their values out.
+fn without_database_sizes(mut body: Value) -> Value {
+    for live in ["databaseSize", "historyUsage"] {
+        assert!(body["storage"][live]["value"].is_u64(), "{live}: {body}");
+        body["storage"][live]["value"] = Value::Null;
+    }
+    body
+}
+
+pub(super) fn service<'a>(body: &'a Value, service: &str) -> &'a Value {
+    body["services"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|report| report["service"] == service)
+        .unwrap()
+}
+
+pub(super) fn since(body: &Value, name: &str) -> DateTime<Utc> {
+    service(body, name)["since"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_owner_and_a_member_get_the_same_system_status() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+    household.home.state.health.set_mqtt(true);
+    household.sample().await;
+    household.run_cpu(25, Duration::seconds(15)).await;
+
+    let owner = household.status().await;
+    let member = status_with(&household.home, &household.member_session).await;
+
+    assert_eq!(
+        without_database_sizes(owner.clone()),
+        without_database_sizes(member)
+    );
+    assert_eq!(
+        owner["identity"],
+        json!({
+            "platformVersion": null,
+            "releaseChannel": null,
+            "coreUptime": reading(json!(600), "seconds", "ok"),
+            "hostUptime": reading(json!(3_600), "seconds", "ok"),
+            "controllerId": CONTROLLER_ID,
+            "hardware": { "kind": "model", "name": "Raspberry Pi 5 Model B Rev 1.0" },
+        })
+    );
+    assert_eq!(
+        owner["host"],
+        json!({
+            "cpu": reading(json!(25.0), "percent", "ok"),
+            "cpuTemperature": reading(json!(48.5), "celsius", "ok"),
+            "memoryUsed": reading(json!(2 * GIB), "bytes", "ok"),
+            "memoryTotal": reading(json!(8 * GIB), "bytes", "ok"),
+        })
+    );
+    let storage = &owner["storage"];
+    assert_eq!(
+        storage["diskTotal"],
+        reading(json!(1_000 * GIB), "bytes", "ok")
+    );
+    assert_eq!(
+        storage["diskUsed"],
+        reading(json!(100 * GIB), "bytes", "ok")
+    );
+    assert_eq!(
+        storage["diskFree"],
+        reading(json!(900 * GIB), "bytes", "ok")
+    );
+    assert_eq!(
+        storage["freeSpaceFloor"],
+        reading(json!(150 * GIB), "bytes", "ok")
+    );
+    for measured in ["databaseSize", "historyUsage", "historyBudget"] {
+        assert!(storage[measured]["value"].is_u64(), "{measured}: {storage}");
+        assert_eq!(storage[measured]["unit"], "bytes");
+        assert_eq!(storage[measured]["level"], "ok");
+    }
+    let services: Vec<(&str, &str, &str)> = owner["services"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|report| {
+            (
+                report["service"].as_str().unwrap(),
+                report["status"].as_str().unwrap(),
+                report["level"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        services,
+        [
+            ("core", "up", "ok"),
+            ("postgresql", "up", "ok"),
+            ("mqttBroker", "up", "ok"),
+            ("zigbee", "down", "critical"),
+            ("matter", "down", "critical"),
+            ("updater", "down", "critical"),
+        ]
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn cpu_temperature_levels_change_at_70_and_80_degrees() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+    for (celsius, level) in [
+        (69.9, "ok"),
+        (70.0, "warning"),
+        (79.9, "warning"),
+        (80.0, "critical"),
+    ] {
+        household.script(|script| script.temperature = Some(Celsius(celsius)));
+        assert_eq!(
+            household.status().await["host"]["cpuTemperature"],
+            reading(json!(celsius), "celsius", level),
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn memory_levels_change_at_85_and_95_percent() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+    let total = 100 * GIB;
+    for (used, level) in [
+        (85 * GIB - 1, "ok"),
+        (85 * GIB, "warning"),
+        (95 * GIB - 1, "warning"),
+        (95 * GIB, "critical"),
+    ] {
+        household.script(|script| {
+            script.memory = Some(Memory {
+                used_bytes: used,
+                total_bytes: total,
+            })
+        });
+        let host = &household.status().await["host"];
+        assert_eq!(host["memoryUsed"], reading(json!(used), "bytes", level));
+        assert_eq!(host["memoryTotal"], reading(json!(total), "bytes", "ok"));
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn disk_levels_change_at_85_and_95_percent_and_at_the_free_space_floor() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+    let total = 1_000 * GIB;
+    let floor = 150 * GIB;
+    for (used, free, level) in [
+        (850 * GIB - 1, 400 * GIB, "ok"),
+        (850 * GIB, 400 * GIB, "warning"),
+        (950 * GIB - 1, 400 * GIB, "warning"),
+        (950 * GIB, 400 * GIB, "critical"),
+        (100 * GIB, floor + 1, "ok"),
+        (100 * GIB, floor, "critical"),
+    ] {
+        household.script(|script| {
+            script.disk = Some(FilesystemUsage {
+                total_bytes: total,
+                used_bytes: used,
+                free_bytes: free,
+            })
+        });
+        let storage = &household.status().await["storage"];
+        assert_eq!(storage["diskUsed"], reading(json!(used), "bytes", level));
+        assert_eq!(storage["diskFree"], reading(json!(free), "bytes", level));
+        assert_eq!(
+            storage["freeSpaceFloor"],
+            reading(json!(floor), "bytes", "ok")
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn cpu_is_a_warning_only_above_90_percent_for_5_minutes() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+    household.sample().await;
+    let cpu = |body: Value| body["host"]["cpu"].clone();
+
+    household.run_cpu(90, Duration::minutes(10)).await;
+    assert_eq!(
+        cpu(household.status().await),
+        reading(json!(90.0), "percent", "ok")
+    );
+
+    household.run_cpu(95, Duration::minutes(4)).await;
+    assert_eq!(
+        cpu(household.status().await),
+        reading(json!(95.0), "percent", "ok")
+    );
+    household.run_cpu(95, Duration::seconds(59)).await;
+    assert_eq!(
+        cpu(household.status().await),
+        reading(json!(95.0), "percent", "ok")
+    );
+    household.run_cpu(95, Duration::seconds(1)).await;
+    assert_eq!(
+        cpu(household.status().await),
+        reading(json!(95.0), "percent", "warning")
+    );
+
+    household.run_cpu(50, Duration::seconds(15)).await;
+    assert_eq!(
+        cpu(household.status().await),
+        reading(json!(50.0), "percent", "ok")
+    );
+    household.run_cpu(95, Duration::minutes(4)).await;
+    assert_eq!(
+        cpu(household.status().await),
+        reading(json!(95.0), "percent", "ok")
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_read_between_samples_reports_the_sampled_cpu_and_keeps_it_sustained() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+    household.sample().await;
+    household.run_cpu(95, Duration::minutes(4)).await;
+
+    household.add_cpu_ticks(10, 10, Duration::seconds(1));
+    assert_eq!(
+        household.status().await["host"]["cpu"],
+        reading(json!(95.0), "percent", "ok")
+    );
+
+    household.add_cpu_ticks(1_000, 1, Duration::minutes(1));
+    household.sample().await;
+    assert_eq!(household.status().await["host"]["cpu"]["level"], "warning");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_missing_sensor_is_unavailable_never_zero() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+    household.script(|script| *script = HostScript::default());
+    household.status().await;
+
+    let body = household.status().await;
+
+    let unavailable = |unit| reading(Value::Null, unit, "unavailable");
+    assert_eq!(body["identity"]["coreUptime"], unavailable("seconds"));
+    assert_eq!(body["identity"]["hostUptime"], unavailable("seconds"));
+    assert_eq!(body["identity"]["hardware"], Value::Null);
+    assert_eq!(
+        body["host"],
+        json!({
+            "cpu": unavailable("percent"),
+            "cpuTemperature": unavailable("celsius"),
+            "memoryUsed": unavailable("bytes"),
+            "memoryTotal": unavailable("bytes"),
+        })
+    );
+    for field in [
+        "diskTotal",
+        "diskUsed",
+        "diskFree",
+        "historyBudget",
+        "freeSpaceFloor",
+    ] {
+        assert_eq!(body["storage"][field], unavailable("bytes"), "{field}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn history_usage_is_reported_when_the_disk_reading_fails() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+    household.script(|script| script.disk = None);
+
+    let storage = &household.status().await["storage"];
+
+    assert_eq!(storage["diskTotal"]["level"], "unavailable");
+    assert!(storage["historyUsage"]["value"].is_u64(), "{storage}");
+    assert_eq!(storage["historyUsage"]["level"], "ok");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_service_status_change_moves_its_since() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+    let first = household.status().await;
+    let down_since = since(&first, "zigbee");
+
+    household.home.state.system.advance(Duration::minutes(10));
+    let unchanged = household.status().await;
+    assert_eq!(since(&unchanged, "zigbee"), down_since);
+
+    household
+        .home
+        .state
+        .health
+        .set_bridge(nemu_home::devices::Protocol::Zigbee, true);
+    let changed = household.status().await;
+    assert_eq!(changed["services"][3]["status"], "up");
+    assert!(since(&changed, "zigbee") >= down_since + Duration::minutes(10));
+    assert_eq!(since(&changed, "matter"), since(&first, "matter"));
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn the_relay_returns_the_same_system_status_as_the_lan() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+    household.sample().await;
+    household.run_cpu(30, Duration::seconds(15)).await;
+
+    let over_lan = household.status().await;
+    let mut over_relay = over_relay(&household.home, &household.owner).await;
+
+    assert_eq!(over_relay["type"], "systemStatus");
+    over_relay.as_object_mut().unwrap().remove("type");
+    assert_eq!(
+        without_database_sizes(over_relay),
+        without_database_sizes(over_lan)
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn the_public_health_probe_keeps_its_fields_and_adds_cloud_reachability() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+    household.home.state.health.set_mqtt(true);
+
+    let (status, body) = household.home.call("GET", "/api/health", None, None).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({
+            "status": "ok",
+            "mqtt": true,
+            "zigbee": false,
+            "matter": false,
+            "db": true,
+            "convex": false,
+            "internet": false,
+        })
+    );
+}
+
+async fn over_relay(home: &Home, client: &Client) -> Value {
+    relay_action(home, client, 1, json!({ "type": "getSystemStatus" })).await
+}
+
+/// `action` sealed by `client` with `counter`, and the opened reply.
+pub(super) async fn relay_action(
+    home: &Home,
+    client: &Client,
+    counter: u64,
+    action: Value,
+) -> Value {
+    let header = RequestHeader {
+        controller_id: CONTROLLER_ID.into(),
+        identity_epoch: INITIAL_IDENTITY_EPOCH,
+        access_client_id: client.access_client_id.clone(),
+        request_id: format!("request-{counter}"),
+        counter,
+        expires_at: u64::try_from(Utc::now().timestamp_millis()).unwrap() + 20_000,
+    };
+    let action = action.to_string();
+    let (sealed, keys) = seal_request(
+        header,
+        action.as_bytes(),
+        &client.pinned.encryption_key,
+        &client.signing,
+    )
+    .unwrap();
+    let reply = handle_sealed_request(&home.relay(), &sealed)
+        .await
+        .expect("Core answers over Relay");
+    let plaintext = open_response(&reply, &sealed, &keys, &client.pinned.signing_key).unwrap();
+    serde_json::from_slice(&plaintext).unwrap()
+}

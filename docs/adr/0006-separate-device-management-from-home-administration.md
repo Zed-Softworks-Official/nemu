@@ -7,3 +7,7 @@ All Owners are peers. An Owner can revoke any Access Client and manage any Membe
 Relay exposes the same authorized operations as LAN access. Protocols may still require physical proximity. Network changes, updates, and restores use staged operations with validation and automatic rollback.
 
 Networking administration covers Nemu settings and IoT networks, including Relay, Controller addressing and certificates, Zigbee, Matter, and commissioning. Nemu does not manage the Ubuntu host's Wi-Fi, Ethernet, DNS, or static IP configuration. Host networking belongs to a future Nemu-managed appliance.
+
+## Amended health visibility
+
+Amended on 2026-11-30 for the System page. Every Membership can read Controller health metrics, including host temperature, CPU, memory, storage, database size, service status, and the Controller's Relay and Convex links. Members use them to check whether something is broken, and they contain no Device identifiers, Commands, Device state, or secrets. Health actions stay Owner-only: installing, rolling back, changing the Release channel, exporting a Support bundle, and reading the Diagnostic log.
