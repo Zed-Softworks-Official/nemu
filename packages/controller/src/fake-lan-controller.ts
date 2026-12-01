@@ -7,6 +7,7 @@
 
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
+import type { PairingHandshake } from '@nemu/protocol'
 import {
     b64urlDecode,
     b64urlEncode,
@@ -106,6 +107,8 @@ export class FakeLanController {
     private readonly approvals = new Map<string, FakeApproval>()
     /** Every pairing token a sealed pair request carried, in order. */
     readonly pairingTokens: string[] = []
+    /** Every handshake a Local link carried, in order. */
+    readonly handshakes: PairingHandshake[] = []
     pairOutcome: NonNullable<FakeLanControllerOptions['pairOutcome']>
     private readonly challenges = new Set<string>()
     private readonly sessions = new Map<string, string>()
@@ -346,6 +349,23 @@ export class FakeLanController {
         return undefined
     }
 
+    /**
+     * Answers a pairing handshake from a Local link with the same rules as
+     * the HTTP routes, in the shape Core answers it on a link.
+     */
+    async handshake(message: PairingHandshake): Promise<unknown> {
+        this.handshakes.push(message)
+        const request = handshakeRequest(message)
+        this.requests.push(request)
+        const reply = this.route(request) ?? (await this.handle(request))
+        if (reply.status >= 400) {
+            const body = reply.body as { error: { code: string } }
+            return { type: 'commandResult', ok: false, error: body.error }
+        }
+        const body = reply.body as Record<string, unknown>
+        return { ...body, type: handshakeReplyType(message) }
+    }
+
     /** Revokes an Access Client and ends its Local sessions. */
     revoke(accessClientId: string): void {
         this.clients.delete(accessClientId)
@@ -514,5 +534,65 @@ export class FakeLanController {
             return { status: 200, body: { devices: [] } }
         }
         return error(404, 'not_found')
+    }
+}
+
+function handshakeRequest(message: PairingHandshake): Request {
+    const post = (path: string, body?: Record<string, unknown>): Request => ({
+        method: 'POST',
+        path,
+        authorization: undefined,
+        body,
+    })
+    const run = (runId: string) =>
+        `/api/pairing/runs/${encodeURIComponent(runId)}`
+    switch (message.type) {
+        case 'startPairing':
+            return post(
+                '/api/pairing/runs',
+                message.secret ? { secret: message.secret } : undefined
+            )
+        case 'pair':
+            return post(`${run(message.request.runId)}/pair`, message.request)
+        case 'exchangePairingKeys': {
+            const { type: _, runId, ...body } = message
+            return post(`${run(runId)}/exchange`, body)
+        }
+        case 'confirmPairing':
+            return post(`${run(message.runId)}/confirm`, {
+                tagA: message.tagA,
+            })
+        case 'getApprovalStatus':
+            return {
+                method: 'GET',
+                path: `/api/pairing/approvals/${encodeURIComponent(message.approvalId)}`,
+                authorization: undefined,
+                body: undefined,
+            }
+        default: {
+            const _exhaustive: never = message
+            return _exhaustive
+        }
+    }
+}
+
+function handshakeReplyType(message: PairingHandshake): string {
+    switch (message.type) {
+        case 'startPairing':
+            return message.secret
+                ? 'recoveryPairingStart'
+                : 'signedPairingStart'
+        case 'pair':
+            return 'pairOutcome'
+        case 'exchangePairingKeys':
+            return 'pairingKeys'
+        case 'confirmPairing':
+            return 'paired'
+        case 'getApprovalStatus':
+            return 'approvalStatus'
+        default: {
+            const _exhaustive: never = message
+            return _exhaustive
+        }
     }
 }

@@ -75,7 +75,14 @@ import {
     setRememberedControllerId,
     webUpdateMemoryStore,
 } from './storage.ts'
+import { EnvelopeClient } from './transports/envelope-client.ts'
 import { LanTransport } from './transports/lan.ts'
+import { type LocalLink, LocalLinkCarrier } from './transports/local-link.ts'
+import {
+    convexLocalLinkSetup,
+    type LocalLinkSetupApi,
+    openWebRtcLink,
+} from './transports/local-link-open.ts'
 import { type RelayApi, RelayTransport } from './transports/relay.ts'
 import type {
     ControllerTransport,
@@ -130,6 +137,16 @@ export type ControllerConnectors = {
     onHomeNetwork?: () => Promise<HomeNetworkReach>
     /** The Updater's unauthenticated LAN Update status at `url` (6369). */
     probeLanUpdateStatus: (url: string) => Promise<LanUpdateStatus>
+    /**
+     * Opens a Local link to the Controller (ADR-0044), or rejects once
+     * `signal` aborts. Without it the connection never tries one. The
+     * browser's default opens a WebRTC link through the Convex setup
+     * mailbox; the app passes one that opens its WebSocket.
+     */
+    openLocalLink?: (options: {
+        controllerId: string
+        signal: AbortSignal
+    }) => Promise<LocalLink>
 }
 
 /**
@@ -154,6 +171,15 @@ export type ControllerConnectionOptions = {
     lanCandidates?: string[]
     /** How often to reprobe LAN while on relay. */
     reprobeIntervalMs?: number
+    /**
+     * The Convex setup mailbox (`setup:postOffer`, `setup:answer`). With
+     * `convex`, the browser opens WebRTC Local links through it.
+     */
+    localLinkSetupApi?: LocalLinkSetupApi
+    /** How long a Local link may take to open before the Relay. Default 3 s. */
+    localLinkTimeoutMs?: number
+    /** How often to retry a Local link while on the Relay. Default 60 s. */
+    localLinkRetryMs?: number
     /**
      * The selected Home. When set, the connection only attaches to a LAN
      * Controller that identifies as this Home and only uses this Home's
@@ -236,6 +262,9 @@ export class ControllerConnection {
     /** Clearing refused keys, which `connect` waits for. */
     private clearingKeys: Promise<void> | null = null
     private readonly lanBackoff = new LanBackoff()
+    /** When a Local link was last tried, in ms; never at first. */
+    private localLinkTriedAt = Number.NEGATIVE_INFINITY
+    private closedUnsub: (() => void) | null = null
 
     constructor(options: ControllerConnectionOptions) {
         this.options = options
@@ -256,6 +285,7 @@ export class ControllerConnection {
                 })
             },
             probeLanUpdateStatus: (url) => probeLanUpdateStatus(url),
+            openLocalLink: browserLocalLink(options),
             ...options.connectors,
         }
         this.updates = new UpdateFollower({
@@ -412,6 +442,8 @@ export class ControllerConnection {
             this.goOffline(signal)
             return
         }
+        if (await this.attachLocalLink(signal)) return
+        if (signal.aborted) return
         const probe = await this.discover()
         if (probe) {
             if (await this.attachLan(probe, signal)) return
@@ -1080,6 +1112,52 @@ export class ControllerConnection {
         }
     }
 
+    /**
+     * Tries a Local link to the active Controller with this client's keys,
+     * and attaches it once the Controller answers on it within
+     * `localLinkTimeoutMs`.
+     */
+    private async attachLocalLink(signal: AbortSignal): Promise<boolean> {
+        const open = this.connectors.openLocalLink
+        const controllerId = this.activeControllerId()
+        if (!open || !controllerId || this.pairingLoss) return false
+        const keyStore = this.keyStore
+        if (!(await keyStore.load(controllerId))) return false
+        this.localLinkTriedAt = Date.now()
+        const timeoutMs = this.options.localLinkTimeoutMs ?? 3_000
+        const opening = AbortSignal.any([
+            signal,
+            AbortSignal.timeout(timeoutMs),
+        ])
+        const link = this.watchAccess(
+            new EnvelopeClient({
+                carrier: new LocalLinkCarrier((closed) =>
+                    open({
+                        controllerId,
+                        signal: AbortSignal.any([closed, opening]),
+                    })
+                ),
+                controllerId,
+                keyStore,
+                controllerProbeTimeoutMs: timeoutMs,
+            })
+        )
+        try {
+            await abortable(link.connect(), opening)
+        } catch {
+            link.disconnect()
+            return false
+        }
+        if (!this.attachIfCurrent(link, signal)) return false
+        this.setStatus({ ...statusFromMode('lan'), controllerId })
+        return true
+    }
+
+    private localLinkDue(): boolean {
+        const retryMs = this.options.localLinkRetryMs ?? 60_000
+        return Date.now() - this.localLinkTriedAt >= retryMs
+    }
+
     private rememberLanAddress(controllerId: string, baseUrl: string): void {
         if (!this.selectedControllerId) {
             setRememberedBaseUrl(baseUrl)
@@ -1217,6 +1295,12 @@ export class ControllerConnection {
             transport.onBackgroundError?.((error) => {
                 if (this.transport === transport) this.noticeAccessError(error)
             }) ?? null
+        this.closedUnsub =
+            transport.onClosed?.(() => {
+                if (this.transport === transport) {
+                    void this.fallbackToRelayOrOffline()
+                }
+            }) ?? null
         this.socketUnsub =
             transport.subscribeSocket?.((socket) => {
                 const reopened = this.lanSocket === 'dropped'
@@ -1245,6 +1329,8 @@ export class ControllerConnection {
         this.lanSocket = null
         this.backgroundErrorUnsub?.()
         this.backgroundErrorUnsub = null
+        this.closedUnsub?.()
+        this.closedUnsub = null
         this.capabilitySession.disconnect()
         this.transport?.disconnect()
         this.transport = null
@@ -1284,6 +1370,8 @@ export class ControllerConnection {
     private async upgrade(signal: AbortSignal): Promise<void> {
         // A client that must pair again stays offline, even on the LAN.
         if (!(await this.recoveredFromPairingLoss())) return
+        if (this.localLinkDue() && (await this.attachLocalLink(signal))) return
+        if (signal.aborted) return
         // Holding Relay, back off a LAN that keeps refusing this client.
         const onRelay = this.status.mode === 'relay'
         if (onRelay && this.lanBackoff.skipTick()) return
@@ -1300,6 +1388,29 @@ export class ControllerConnection {
             })
         }
     }
+}
+
+/** The browser's default: a WebRTC link set up through Convex. */
+function browserLocalLink(
+    options: ControllerConnectionOptions
+): ControllerConnectors['openLocalLink'] {
+    const { convex, localLinkSetupApi } = options
+    if (!convex || !localLinkSetupApi) return undefined
+    const setup = convexLocalLinkSetup(convex, localLinkSetupApi)
+    return ({ controllerId, signal }) =>
+        openWebRtcLink({ controllerId, setup, signal })
+}
+
+/** Settles as `work` does, or rejects once `signal` aborts first. */
+function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+    return new Promise((resolve, reject) => {
+        const aborted = () => reject(notConnected('Timed out'))
+        if (signal.aborted) return aborted()
+        signal.addEventListener('abort', aborted, { once: true })
+        work.then(resolve, reject).finally(() =>
+            signal.removeEventListener('abort', aborted)
+        )
+    })
 }
 
 /** This device did not reach the Relay at all, so no Controller could answer. */

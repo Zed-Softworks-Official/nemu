@@ -143,6 +143,22 @@ describe('Service log tail', () => {
         assert.deepEqual(controller.serviceLogTailRequests, [])
     })
 
+    it('is refused by the Controller off a Local link', async () => {
+        const controller = home()
+        const relay = controller.createTransport('relay', 'client-a')
+
+        assert.throws(
+            () =>
+                controller.startServiceLogTail(
+                    relay,
+                    { service: 'core' },
+                    watching().listener
+                ),
+            refusedWith('tail_needs_lan')
+        )
+        assert.deepEqual(controller.serviceLogTailRequests, [])
+    })
+
     it('refuses a Member', async () => {
         const controller = home('member')
         const connection = await connected('lan', controller)

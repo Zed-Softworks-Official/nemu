@@ -11,11 +11,13 @@ import {
     assignRoomRequestSchema,
     type CapabilityWatchPush,
     type CommandResult,
+    type CommissionRequest,
     type CommissionResponse,
     type ControllerReply,
     type ControllerRequest,
     type CreateRoomRequest,
     capabilityWatchPushSchema,
+    commissionRequestSchema,
     controllerReplySchema,
     controllerRequestSchema,
     createRoomRequestSchema,
@@ -33,6 +35,7 @@ import {
     homeMeterDesignationResultSchema,
     householdMemberSchema,
     LOCAL_LINK_ONLY_REQUESTS,
+    type MatterWifiResponse,
     type PatchDeviceRequest,
     type PatchRoomRequest,
     type PermitJoinResponse,
@@ -47,11 +50,13 @@ import {
     type Room,
     renameDeviceRequestSchema,
     renameRoomRequestSchema,
+    type SaveMatterWifiRequest,
     type ServiceLogRequest,
     type ServiceLogSnapshot,
     type SessionResponse,
     type SwitchReleaseChannelResponse,
     type SystemStatus,
+    saveMatterWifiRequestSchema,
     serviceLogSnapshotSchema,
     sessionResponseSchema,
     switchReleaseChannelResponseSchema,
@@ -85,7 +90,11 @@ import {
 } from '../access-client-keys.ts'
 import { NOT_PAIRED_ERROR_CODE } from '../local-session.ts'
 import { createWebRelayCounter, type RelayCounter } from '../relay-counter.ts'
-import type { CarriedEnvelope, EnvelopeCarrier } from './carrier.ts'
+import type {
+    CarriedEnvelope,
+    CarrierEvent,
+    EnvelopeCarrier,
+} from './carrier.ts'
 import type { ControllerTransport } from './types.ts'
 
 /** A reply, opened and checked against the pinned Controller key. */
@@ -192,7 +201,12 @@ export class EnvelopeClient implements ControllerTransport {
     /** Aborted by `disconnect()`, which also cancels a pending `connect()`. */
     private readonly closed = new AbortController()
     private watchTimer: ReturnType<typeof setInterval> | null = null
-    private pushTimer: ReturnType<typeof setTimeout> | null = null
+    /** Counts carrier events, so a wait can tell it missed one. */
+    private arrivals = 0
+    private readonly sleepers = new Set<() => void>()
+    private carrierClosed = false
+    private readonly closedListeners = new Set<() => void>()
+    private carrierUnsub: (() => void) | null = null
     /** Live watches, oldest first; at most `POLLED_WATCHES`. */
     private watches: LiveWatch[] = []
 
@@ -213,6 +227,8 @@ export class EnvelopeClient implements ControllerTransport {
         // Without keys for this Home there is nothing to seal with.
         const record = await this.record()
         await this.carrier.open(this.closed.signal)
+        this.carrierUnsub =
+            this.carrier.subscribe?.((event) => this.onCarrier(event)) ?? null
         // Address the current identity epoch from the first request. An
         // ended Membership surfaces on the first request instead.
         await this.carrier.current(record, { force: true }).catch(() => {})
@@ -238,7 +254,7 @@ export class EnvelopeClient implements ControllerTransport {
                 }
             })
         }, this.watchRenewalMs)
-        this.schedulePushPoll()
+        void this.pushLoop()
     }
 
     disconnect(): void {
@@ -248,11 +264,47 @@ export class EnvelopeClient implements ControllerTransport {
             clearInterval(this.watchTimer)
             this.watchTimer = null
         }
-        if (this.pushTimer) {
-            clearTimeout(this.pushTimer)
-            this.pushTimer = null
-        }
+        this.carrierUnsub?.()
+        this.carrierUnsub = null
+        this.wake()
         this.watches = []
+    }
+
+    onClosed(cb: () => void): () => void {
+        this.closedListeners.add(cb)
+        return () => {
+            this.closedListeners.delete(cb)
+        }
+    }
+
+    private onCarrier(event: CarrierEvent): void {
+        this.arrivals += 1
+        if (event === 'closed' && !this.carrierClosed) {
+            this.carrierClosed = true
+            for (const listener of this.closedListeners) listener()
+        }
+        this.wake()
+    }
+
+    private wake(): void {
+        for (const sleeper of [...this.sleepers]) sleeper()
+    }
+
+    /**
+     * Waits one poll interval, or less once the carrier hands over an
+     * envelope or closes. Returns at once if that happened since `seen`.
+     */
+    private nap(seen: number): Promise<void> {
+        if (this.arrivals !== seen || !this.connected) return Promise.resolve()
+        return new Promise((resolve) => {
+            const done = () => {
+                clearTimeout(timer)
+                this.sleepers.delete(done)
+                resolve()
+            }
+            const timer = setTimeout(done, this.pollIntervalMs)
+            this.sleepers.add(done)
+        })
     }
 
     async requestCapabilitySnapshot(): Promise<void> {
@@ -539,6 +591,52 @@ export class EnvelopeClient implements ControllerTransport {
         }
         this.throwIfCommandError(parsed, 'open the Zigbee network')
         throw new Error('Unexpected relay response for permitJoin')
+    }
+
+    async commissionMatter(
+        request: CommissionRequest
+    ): Promise<CommissionResponse> {
+        const parsed = await this.request({
+            type: 'commissionMatter',
+            ...commissionRequestSchema.parse(request),
+        })
+        if (parsed.message.type === 'commissionMatter') {
+            return { ok: parsed.message.ok }
+        }
+        this.throwIfCommandError(parsed, 'start Matter pairing')
+        throw new Error('Unexpected relay response for commissionMatter')
+    }
+
+    async getMatterWifi(): Promise<MatterWifiResponse> {
+        return this.expectMatterWifi(
+            { type: 'getMatterWifi' },
+            'read the Matter Wi-Fi network'
+        )
+    }
+
+    async saveMatterWifi(
+        request: SaveMatterWifiRequest
+    ): Promise<MatterWifiResponse> {
+        return this.expectMatterWifi(
+            {
+                type: 'saveMatterWifi',
+                ...saveMatterWifiRequestSchema.parse(request),
+            },
+            'save the Matter Wi-Fi network'
+        )
+    }
+
+    private async expectMatterWifi(
+        message: ControllerRequest,
+        action: string
+    ): Promise<MatterWifiResponse> {
+        const parsed = await this.request(message)
+        if (parsed.message.type === 'matterWifi') {
+            const { type: _, ...wifi } = parsed.message
+            return wifi
+        }
+        this.throwIfCommandError(parsed, action)
+        throw new Error(`Unexpected relay response for ${message.type}`)
     }
 
     async cancelMatterCommission(): Promise<CommissionResponse> {
@@ -871,13 +969,13 @@ export class EnvelopeClient implements ControllerTransport {
         this.throwIfCommandError(sent.reply, 'watch capability changes')
     }
 
-    private schedulePushPoll(): void {
-        if (!this.connected) return
-        this.pushTimer = setTimeout(() => {
-            void this.pollPushes().finally(() => {
-                this.schedulePushPoll()
-            })
-        }, this.pollIntervalMs)
+    /** Reads pushes until disconnected, as they arrive or once per poll. */
+    private async pushLoop(): Promise<void> {
+        while (this.connected) {
+            const seen = this.arrivals
+            await this.pollPushes()
+            await this.nap(seen)
+        }
     }
 
     /**
@@ -952,10 +1050,16 @@ export class EnvelopeClient implements ControllerTransport {
         const { requestId } = header
         return new Promise((resolve, reject) => {
             const tick = async () => {
+                if (this.carrierClosed) {
+                    // Core answers on the path a request came in on.
+                    reject(this.carrier.notConnected())
+                    return
+                }
                 if (!this.connected) {
                     reject(new Error('Relay transport disconnected'))
                     return
                 }
+                const seen = this.arrivals
                 if (Date.now() > deadline) {
                     reject(new Error('Relay command timed out'))
                     return
@@ -991,9 +1095,7 @@ export class EnvelopeClient implements ControllerTransport {
                 } catch {
                     // retry
                 }
-                setTimeout(() => {
-                    void tick()
-                }, this.pollIntervalMs)
+                void this.nap(seen).then(tick)
             }
             void tick()
         })
