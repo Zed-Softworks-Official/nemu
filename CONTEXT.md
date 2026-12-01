@@ -271,6 +271,10 @@ _Avoid_: Volume, local config
 The part of a Controller installation that installs Releases for that Home.
 _Avoid_: Watchtower, update service
 
+**Log reader**:
+The part of a Controller installation that reads and redacts Service logs for Core. It only reads logs and has no other duties.
+_Avoid_: log daemon, log agent, log monitor
+
 **Updater wrapper**:
 The small host supervisor that starts the installed Updater and falls back to the previous Updater binary when the installed one fails. It also holds the pinned release-signing key.
 _Avoid_: Watchdog, launcher
@@ -299,6 +303,10 @@ _Avoid_: Health history, metrics history
 
 **Audit log**:
 An Owner-only, Controller-local record of security and administrative changes. Audit records follow explicit retention rules and are not Product analytics.
+
+**Service log**:
+A Controller service's own operational output, redacted under the same rules as a Support bundle. Only Owners can read it. Nemu reads it from the service when asked and never stores, backs up, or uploads it. It is distinct from the Diagnostic log and the Audit log.
+_Avoid_: Docker logs, container logs
 
 **Support bundle**:
 An Owner-exported archive of Controller health and redacted local logs used for troubleshooting. It contains no private keys, credentials, Device identifiers, Commands, or Device state and is never uploaded automatically.
