@@ -12,3 +12,4 @@ mod routing_tests;
 mod service_log_tests;
 mod service_status_tests;
 mod system_status_tests;
+mod updates_tests;
