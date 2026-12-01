@@ -45,8 +45,7 @@ impl LoggedService {
     }
 }
 
-/// Which Service log to read, and from when. A tail starts from the same
-/// request.
+/// Which Service log to read, and from when.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ServiceLogRequest {
@@ -57,7 +56,7 @@ pub struct ServiceLogRequest {
 
 /// The most recent lines of a Service log, oldest first, redacted by the
 /// Log reader. `truncated` is set when its line or size cap left out older
-/// lines. A tail starts with one.
+/// lines.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceLogSnapshot {
