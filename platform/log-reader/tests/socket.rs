@@ -1,0 +1,458 @@
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Sender, channel};
+use std::sync::{Arc, Mutex};
+
+use log_reader::{Followed, LogSource, Service, handle_connection};
+use serde_json::{Value, json};
+
+#[derive(Default)]
+struct Recorded {
+    logs: HashMap<Service, Vec<String>>,
+    asked: Mutex<Vec<(Service, Option<u64>, usize)>>,
+    live: Live,
+}
+
+#[derive(Default, Clone)]
+struct Live {
+    writer: Arc<Mutex<Option<Sender<String>>>>,
+    stopped: Arc<AtomicBool>,
+}
+
+impl Live {
+    fn write(&self, line: &str) {
+        let writer = self.writer.lock().unwrap();
+        writer
+            .as_ref()
+            .expect("following")
+            .send(line.into())
+            .unwrap();
+    }
+
+    fn end(&self) {
+        self.writer.lock().unwrap().take();
+    }
+}
+
+impl Recorded {
+    fn with(service: Service, lines: Vec<String>) -> Self {
+        let mut recorded = Self::default();
+        recorded.logs.insert(service, lines);
+        recorded
+    }
+
+    fn fixture(service: Service, file: &str) -> Self {
+        let path = format!("{}/tests/fixtures/{file}", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(path).expect("fixture");
+        Self::with(service, text.lines().map(str::to_string).collect())
+    }
+}
+
+impl LogSource for Recorded {
+    fn recent(
+        &self,
+        service: Service,
+        since: Option<u64>,
+        limit: usize,
+    ) -> Result<Vec<String>, String> {
+        self.asked.lock().unwrap().push((service, since, limit));
+        let lines = self.logs.get(&service).cloned().unwrap_or_default();
+        let skip = lines.len().saturating_sub(limit);
+        Ok(lines[skip..].to_vec())
+    }
+
+    fn follow(&self, service: Service) -> Result<Followed, String> {
+        if !self.logs.contains_key(&service) {
+            return Err("no such container".into());
+        }
+        let (writer, lines) = channel();
+        *self.live.writer.lock().unwrap() = Some(writer);
+        let live = self.live.clone();
+        Ok(Followed {
+            lines: Box::new(lines.into_iter()),
+            stop: Box::new(move || {
+                live.stopped.store(true, Ordering::SeqCst);
+                live.end();
+            }),
+        })
+    }
+}
+
+fn request(source: &dyn LogSource, request: Value) -> Vec<Value> {
+    let (mut client, server) = UnixStream::pair().unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| handle_connection(server, source));
+        client.write_all(format!("{request}\n").as_bytes()).unwrap();
+        BufReader::new(&client)
+            .lines()
+            .map(|line| serde_json::from_str(&line.unwrap()).unwrap())
+            .collect()
+    })
+}
+
+#[test]
+fn an_unknown_service_is_refused() {
+    let source = Recorded::default();
+    for service in ["relayLink", "wifi", "nemu-core", ""] {
+        let replies = request(&source, json!({"op": "snapshot", "service": service}));
+        assert_eq!(replies.len(), 1);
+        assert_eq!(replies[0]["ok"], false);
+        assert_eq!(replies[0]["error"], "unknownService");
+    }
+    assert!(source.asked.lock().unwrap().is_empty());
+}
+
+fn numbered(count: usize, width: usize) -> Vec<String> {
+    (0..count)
+        .map(|n| format!("{n:0width$} INFO steady line"))
+        .collect()
+}
+
+fn lines_of(reply: &Value) -> Vec<String> {
+    reply["lines"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|line| line.as_str().unwrap().to_string())
+        .collect()
+}
+
+#[test]
+fn a_short_log_comes_back_whole() {
+    let source = Recorded::with(Service::Updater, numbered(3, 4));
+    let replies = request(&source, json!({"op": "snapshot", "service": "updater"}));
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0]["ok"], true);
+    assert_eq!(replies[0]["truncated"], false);
+    assert_eq!(
+        lines_of(&replies[0]),
+        [
+            "0000 INFO steady line",
+            "0001 INFO steady line",
+            "0002 INFO steady line"
+        ]
+    );
+}
+
+#[test]
+fn a_snapshot_keeps_the_most_recent_500_lines() {
+    let source = Recorded::with(Service::Updater, numbered(800, 4));
+    let replies = request(&source, json!({"op": "snapshot", "service": "updater"}));
+    let lines = lines_of(&replies[0]);
+    assert_eq!(lines.len(), 500);
+    assert_eq!(lines[0], "0300 INFO steady line");
+    assert_eq!(lines[499], "0799 INFO steady line");
+    assert_eq!(replies[0]["truncated"], true);
+}
+
+#[test]
+fn exactly_500_lines_are_not_truncated() {
+    let source = Recorded::with(Service::Updater, numbered(500, 4));
+    let replies = request(&source, json!({"op": "snapshot", "service": "updater"}));
+    assert_eq!(lines_of(&replies[0]).len(), 500);
+    assert_eq!(replies[0]["truncated"], false);
+}
+
+#[test]
+fn a_snapshot_keeps_at_most_256_kb_of_the_most_recent_lines() {
+    let line_bytes = 1_000;
+    let fit = 256 * 1024 / line_bytes;
+    let width = line_bytes - " INFO steady line".len();
+    let source = Recorded::with(Service::Updater, numbered(400, width));
+    let replies = request(&source, json!({"op": "snapshot", "service": "updater"}));
+    let lines = lines_of(&replies[0]);
+    assert_eq!(lines.len(), fit);
+    assert!(lines.iter().all(|line| line.len() == line_bytes));
+    assert!(lines[fit - 1].ends_with("399 INFO steady line"));
+    assert_eq!(replies[0]["truncated"], true);
+}
+
+#[test]
+fn since_bounds_the_snapshot() {
+    let source = Recorded::with(Service::Zigbee, numbered(3, 4));
+    request(
+        &source,
+        json!({"op": "snapshot", "service": "zigbee", "since": 1_764_500_000u64}),
+    );
+    request(&source, json!({"op": "snapshot", "service": "mqttBroker"}));
+    let asked = source.asked.lock().unwrap();
+    assert_eq!(asked[0].0, Service::Zigbee);
+    assert_eq!(asked[0].1, Some(1_764_500_000));
+    assert_eq!(asked[1].0, Service::MqttBroker);
+    assert_eq!(asked[1].1, None);
+}
+
+#[test]
+fn a_malformed_request_is_refused() {
+    let source = Recorded::default();
+    for line in [
+        json!("not an object"),
+        json!({"op": "follow", "service": "core"}),
+    ] {
+        let replies = request(&source, line);
+        assert_eq!(replies[0]["ok"], false);
+        assert_eq!(replies[0]["error"], "badRequest");
+    }
+}
+
+fn redacted(service: Service, wire_name: &str, fixture: &str) -> Vec<String> {
+    let source = Recorded::fixture(service, fixture);
+    let replies = request(&source, json!({"op": "snapshot", "service": wire_name}));
+    assert_eq!(replies[0]["ok"], true, "{:?}", replies[0]);
+    lines_of(&replies[0])
+}
+
+#[test]
+fn core_masks_device_identifiers_payloads_and_credentials() {
+    assert_eq!(
+        redacted(Service::Core, "core", "core.log"),
+        [
+            "2026-11-30T12:00:00.100000Z  INFO starting nemu-core listen=0.0.0.0:6368 mqtt=mosquitto:1883 bridges=2",
+            "2026-11-30T12:00:00.200000Z  INFO database migrations applied; pool ready",
+            "2026-11-30T12:00:01.000000Z  INFO removed device missing from bridge/devices protocol=zigbee external_id=[redacted]",
+            "2026-11-30T12:00:02.000000Z  WARN mqtt message handling error topic=[redacted] error=invalid payload [payload]",
+            "2026-11-30T12:00:03.000000Z  WARN failed to record command publication error=connection refused command_id=7d0c6f1e-3b7a-4a59-9d2b-2f6f1d7c8e11",
+            "2026-11-30T12:00:04.000000Z  WARN initial Convex registration failed; will retry from relay loop error=HTTP 401 token=[redacted]",
+            "2026-11-30T12:00:05.000000Z  WARN failed to connect error=postgres://[redacted]@postgres:5432/nemu refused",
+            "[redacted line]",
+            "2026-11-30T12:00:07.000000Z DEBUG failed to refresh device state protocol=matter topic_id=[redacted] error=timed out",
+        ]
+    );
+}
+
+#[test]
+fn core_lines_lose_their_terminal_colours() {
+    let line = "\u{1b}[2m2026-11-30T12:00:01.000000Z\u{1b}[0m \u{1b}[32m INFO\u{1b}[0m removed device \u{1b}[3mexternal_id\u{1b}[0m\u{1b}[2m=\u{1b}[0m0x00124b0029a1b2c3";
+    let source = Recorded::with(Service::Core, vec![line.to_string()]);
+    let replies = request(&source, json!({"op": "snapshot", "service": "core"}));
+    assert_eq!(
+        lines_of(&replies[0]),
+        ["2026-11-30T12:00:01.000000Z  INFO removed device external_id=[redacted]"]
+    );
+}
+
+#[test]
+fn postgresql_masks_statements_and_row_details() {
+    assert_eq!(
+        redacted(Service::Postgresql, "postgresql", "postgresql.log"),
+        [
+            "2026-11-30 12:00:00.000 UTC [1] LOG:  starting PostgreSQL 16.4 on x86_64-pc-linux-musl",
+            "2026-11-30 12:00:00.100 UTC [1] LOG:  database system is ready to accept connections",
+            "2026-11-30 12:00:01.000 UTC [57] ERROR:  duplicate key value violates unique constraint \"devices_protocol_external_id_key\"",
+            "2026-11-30 12:00:01.000 UTC [57] DETAIL:  [redacted]",
+            "2026-11-30 12:00:01.000 UTC [57] STATEMENT:  [redacted]",
+            "[redacted line]",
+            "2026-11-30 12:00:02.000 UTC [58] FATAL:  password authentication failed for user \"nemu\"",
+            "2026-11-30 12:00:03.000 UTC [59] ERROR:  invalid input syntax for type json",
+            "2026-11-30 12:00:03.000 UTC [59] CONTEXT:  [redacted]",
+            "",
+            "[redacted line]",
+        ]
+    );
+}
+
+#[test]
+fn the_mqtt_broker_masks_topics_and_usernames() {
+    assert_eq!(
+        redacted(Service::MqttBroker, "mqttBroker", "mqtt-broker.log"),
+        [
+            "1764504000: mosquitto version 2.0.20 starting",
+            "1764504000: Opening ipv4 listen socket on port 1883.",
+            "1764504001: New connection from 172.18.0.5:41234 on port 1883.",
+            "1764504001: New client connected from 172.18.0.5:41234 as nemu-core (p2, c1, k60, u'[redacted]').",
+            "1764504002: Received PUBLISH from zigbee2mqtt (d0, q0, r1, m0, '[topic]', ... (48 bytes))",
+            "1764504003: Sending PUBLISH to nemu-core (d0, q0, r0, m0, '[topic]', ... (48 bytes))",
+            "[redacted line]",
+        ]
+    );
+}
+
+#[test]
+fn zigbee_masks_device_names_ieee_addresses_and_payloads() {
+    assert_eq!(
+        redacted(Service::Zigbee, "zigbee", "zigbee.log"),
+        [
+            "[2026-11-30 12:00:00] info: \tz2m: Starting Zigbee2MQTT version 2.1.3 (commit #abc1234)",
+            "[2026-11-30 12:00:01] info: \tz2m: Currently 2 devices are joined.",
+            "[2026-11-30 12:00:01] info: \tz2m: [device] ([ieee]): LED1545G12 - IKEA TRADFRI bulb E26/E27 (Router)",
+            "[2026-11-30 12:00:02] info: \tz2m:mqtt: MQTT publish: topic 'zigbee2mqtt/[device]', payload [payload]",
+            "[2026-11-30 12:00:03] debug: \tz2m: Received MQTT message on 'zigbee2mqtt/[device]' with data [payload]",
+            "[2026-11-30 12:00:04] info: \tz2m: Device '[redacted]' joined",
+            "[2026-11-30 12:00:05] info: \tz2m: Successfully interviewed '[redacted]', device has successfully been paired",
+            "[redacted line]",
+            "[2026-11-30 12:00:07] info: \tzh:ember: [STACK STATUS] Network up. eui64 [ieee]",
+            "[2026-11-30 12:00:08] info: \tz2m: Coordinator MAC [mac], network_key: [redacted]",
+            "[2026-11-30 12:00:09] warning: \tz2m: Failed to ping '[redacted]' (attempt 1/2, ZCL command [ieee]/1 genBasic.read([\"zclVersion\"], [payload]))",
+        ]
+    );
+}
+
+#[test]
+fn matter_masks_node_ids_device_ids_and_attribute_values() {
+    assert_eq!(
+        redacted(Service::Matter, "matter", "matter.log"),
+        [
+            "2026-11-30T12:00:00.000Z INFO matter mqtt connected to 127.0.0.1:1883",
+            "2026-11-30T12:00:01.000Z INFO matter commissioned node [node-id]",
+            "2026-11-30T12:00:02.000Z WARN matter set on [device] failed: Error: timed out",
+            "2026-11-30T12:00:03.000Z ERROR matter handling matter/[device] failed: SyntaxError: Unexpected token",
+            "2026-11-30T12:00:04.000Z INFO matter ignored set keys: color_temp, brightness",
+            "2026-11-30T12:00:04.500Z WARN matter set for unknown device [device]",
+            "2026-11-30 12:00:05.123 INFO   PairedNode           peer@[node-id] Subscription established",
+            "2026-11-30 12:00:06.456 DEBUG  InteractionClient    peer@[node-id] attribute 1/onOff/onOff = [redacted]",
+            "[redacted line]",
+            "2026-10-24T04:02:33.017073Z  INFO nemu_matter::service: commissioning over BLE with home Wi-Fi network=[redacted]",
+            "2026-10-24T04:05:00.000000Z  INFO nemu_matter::service: publishing commissioned Matter node node_id=[redacted] devices=1",
+            "2026-10-24T04:06:00.000000Z  WARN nemu_matter::service: invoke failed error=operational error: connect to node [node-id] failed: operational error: node forgotten device_id=[redacted] endpoint=3",
+            "2026-10-24T04:07:00.000000Z  WARN nemu_matter::service: wildcard read failed error=operational error: connect to node [node-id] failed: driver error: device discovery failed: operational node [node-id] not found via mDNS",
+        ]
+    );
+}
+
+#[test]
+fn the_updater_masks_tokens_passwords_and_keys() {
+    assert_eq!(
+        redacted(Service::Updater, "updater", "updater.log"),
+        [
+            "2026-11-30T12:00:00+0000 nemu-controller updater[812]: updater: listening on /opt/nemu/run/updater.sock",
+            "2026-11-30T12:00:05+0000 nemu-controller updater[812]: updater: install failed: could not download https://releases.example/manifest.json?token=[redacted]&arch=arm64",
+            "2026-11-30T12:00:06+0000 nemu-controller updater[812]: updater: hourly check failed: registry login: password: [redacted]",
+            "2026-11-30T12:00:07+0000 nemu-controller updater[812]: updater: pull failed: Authorization: [redacted]",
+            "[redacted line]",
+        ]
+    );
+}
+
+#[test]
+fn the_log_reader_masks_its_own_credentials() {
+    assert_eq!(
+        redacted(Service::LogReader, "logReader", "log-reader.log"),
+        [
+            "2026-11-30T12:00:00+0000 nemu-controller log-reader[901]: log-reader: listening on /opt/nemu/run/logs.sock",
+            "2026-11-30T12:00:01+0000 nemu-controller log-reader[901]: log-reader: docker compose logs failed: api_key=[redacted] unauthorized",
+        ]
+    );
+}
+
+fn reply(reader: &mut impl BufRead) -> Value {
+    let mut line = String::new();
+    reader.read_line(&mut line).unwrap();
+    serde_json::from_str(&line).unwrap()
+}
+
+#[test]
+fn a_tail_sends_the_snapshot_then_new_redacted_lines_until_the_client_closes() {
+    let source = Recorded::fixture(Service::Zigbee, "zigbee.log");
+    let live = source.live.clone();
+    let (mut client, server) = UnixStream::pair().unwrap();
+    std::thread::scope(|scope| {
+        let handler = scope.spawn(|| handle_connection(server, &source));
+        client
+            .write_all(b"{\"op\":\"tail\",\"service\":\"zigbee\"}\n")
+            .unwrap();
+        let mut reader = BufReader::new(client.try_clone().unwrap());
+
+        let snapshot = reply(&mut reader);
+        assert_eq!(snapshot["ok"], true);
+        assert_eq!(snapshot["truncated"], false);
+        assert_eq!(lines_of(&snapshot).len(), 11);
+
+        live.write("[2026-11-30 12:01:00] info: \tz2m: Device 'Porch light' left the network");
+        live.write("[2026-11-30 12:01:01] info: \tz2m:mqtt: MQTT publish: topic 'zigbee2mqtt/Porch light', payload '{\"state\":\"OFF\"}'");
+        assert_eq!(
+            reply(&mut reader),
+            json!({"line": "[2026-11-30 12:01:00] info: \tz2m: Device '[redacted]' left the network"})
+        );
+        assert_eq!(
+            reply(&mut reader),
+            json!({"line": "[2026-11-30 12:01:01] info: \tz2m:mqtt: MQTT publish: topic 'zigbee2mqtt/[device]', payload [payload]"})
+        );
+
+        drop(reader);
+        drop(client);
+        handler.join().unwrap();
+    });
+    assert!(live.stopped.load(Ordering::SeqCst));
+}
+
+#[test]
+fn a_tail_ends_when_the_service_log_ends() {
+    let source = Recorded::with(Service::Core, numbered(2, 4));
+    let live = source.live.clone();
+    let (mut client, server) = UnixStream::pair().unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(|| handle_connection(server, &source));
+        client
+            .write_all(b"{\"op\":\"tail\",\"service\":\"core\"}\n")
+            .unwrap();
+        let mut reader = BufReader::new(client.try_clone().unwrap());
+        assert_eq!(lines_of(&reply(&mut reader)).len(), 2);
+        live.write("0002 INFO steady line");
+        live.end();
+        let rest: Vec<String> = reader.lines().map(Result::unwrap).collect();
+        assert_eq!(rest, [r#"{"line":"0002 INFO steady line"}"#]);
+    });
+}
+
+#[test]
+fn a_tail_of_an_unreadable_log_reports_the_source_unavailable() {
+    let source = Recorded::default();
+    let replies = request(&source, json!({"op": "tail", "service": "matter"}));
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0]["ok"], false);
+    assert_eq!(replies[0]["error"], "sourceUnavailable");
+    assert_eq!(replies[0]["message"], "no such container");
+}
+
+#[test]
+fn a_tail_of_an_unknown_service_is_refused() {
+    let replies = request(
+        &Recorded::default(),
+        json!({"op": "tail", "service": "convexLink"}),
+    );
+    assert_eq!(replies[0]["error"], "unknownService");
+}
+
+#[test]
+fn the_socket_serves_each_connection_and_only_its_owner_can_open_it() {
+    let dir = std::env::temp_dir().join(format!(
+        "nemu-log-reader-sock-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let socket = dir.join("run/logs.sock");
+    // SAFETY: `getuid` takes no arguments and cannot fail.
+    let uid = unsafe { libc::getuid() };
+    let listener = log_reader::bind(&socket, uid).expect("bind");
+    let source: Arc<dyn LogSource> = Arc::new(Recorded::with(Service::Core, numbered(2, 4)));
+    std::thread::spawn(move || log_reader::serve(listener, source));
+
+    for _ in 0..2 {
+        let mut stream = UnixStream::connect(&socket).expect("connect");
+        stream
+            .write_all(b"{\"op\":\"snapshot\",\"service\":\"core\"}\n")
+            .unwrap();
+        let replies: Vec<String> = BufReader::new(&stream)
+            .lines()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(
+            replies,
+            [
+                r#"{"ok":true,"lines":["0000 INFO steady line","0001 INFO steady line"],"truncated":false}"#
+            ]
+        );
+    }
+
+    let mode = std::fs::metadata(&socket).unwrap();
+    assert_eq!(
+        std::os::unix::fs::PermissionsExt::mode(&mode.permissions()) & 0o777,
+        0o600
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
