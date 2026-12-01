@@ -478,7 +478,10 @@ mod tests {
         let rows = audit::list_recent(&pool, 1_000).await.unwrap();
         let mine: Vec<_> = rows
             .iter()
-            .filter(|row| row.detail["accessClientId"] == json!(client.access_client_id))
+            .filter(|row| {
+                row.detail["accessClientId"] == json!(client.access_client_id)
+                    || row.detail["membershipId"] == json!(member.id)
+            })
             .collect();
         assert_eq!(mine.len(), 1);
         let row = mine[0];
