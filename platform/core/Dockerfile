@@ -33,6 +33,8 @@ COPY platform/system/Cargo.toml platform/system/
 COPY platform/system/src platform/system/src
 COPY platform/updater/Cargo.toml platform/updater/
 COPY platform/updater/src platform/updater/src
+COPY platform/log-reader/Cargo.toml platform/log-reader/
+COPY platform/log-reader/src platform/log-reader/src
 
 WORKDIR /src/platform
 
