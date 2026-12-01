@@ -75,7 +75,7 @@ describe('Connection-setup mailbox', () => {
         expect(await client.query(api.setup.answer, { setupId })).toBeNull()
 
         const offers = await controller.query(api.setup.offersForMe, {})
-        expect(offers).toEqual([{ setupId, offer: OFFER }])
+        expect(offers).toEqual([{ setupId, offer: OFFER, accountId: USER_ID }])
 
         await controller.mutation(api.setup.answerAsController, {
             setupId,

@@ -83,11 +83,18 @@ export const answer = authedQuery({
     },
 })
 
-/** Subscription target for the Controller: its unanswered offers. */
+/**
+ * Subscription target for the Controller: its unanswered offers, each with
+ * the poster's identity reference, which Core keys its Local link limit on.
+ */
 export const offersForMe = query({
     args: {},
     returns: v.array(
-        v.object({ setupId: v.id('setupOffers'), offer: v.string() })
+        v.object({
+            setupId: v.id('setupOffers'),
+            offer: v.string(),
+            accountId: v.string(),
+        })
     ),
     handler: async (ctx) => {
         const { controllerId } = await requireControllerIdentity(ctx)
@@ -100,7 +107,11 @@ export const offersForMe = query({
             .collect()
         return setups
             .filter((setup) => setup.deleteAt > now && !setup.answer)
-            .map((setup) => ({ setupId: setup._id, offer: setup.offer }))
+            .map((setup) => ({
+                setupId: setup._id,
+                offer: setup.offer,
+                accountId: setup.accountId,
+            }))
     },
 })
 

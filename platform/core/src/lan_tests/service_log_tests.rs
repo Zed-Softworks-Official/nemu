@@ -25,7 +25,7 @@ use super::system_status_tests::{Household, household, relay_action, service};
 
 /// The Log reader, as a test scripts it: what a snapshot returns, the
 /// requests it was asked, and the tails it is feeding.
-struct FakeLogReader {
+pub(super) struct FakeLogReader {
     snapshot: Mutex<Result<ServiceLogSnapshot, LogReaderFailure>>,
     asked: Mutex<Vec<(LoggedService, Option<DateTime<Utc>>)>>,
     tails: Mutex<Vec<tokio::sync::mpsc::Sender<String>>>,
@@ -34,7 +34,7 @@ struct FakeLogReader {
 }
 
 impl FakeLogReader {
-    fn answering(lines: &[&str], truncated: bool) -> Arc<Self> {
+    pub(super) fn answering(lines: &[&str], truncated: bool) -> Arc<Self> {
         Arc::new(Self {
             snapshot: Mutex::new(Ok(ServiceLogSnapshot {
                 lines: lines.iter().map(ToString::to_string).collect(),
@@ -60,7 +60,7 @@ impl FakeLogReader {
     }
 
     /// Appends `line` to every log being tailed.
-    async fn append(&self, line: &str) {
+    pub(super) async fn append(&self, line: &str) {
         let tails = self.tails.lock().unwrap().clone();
         for tail in tails {
             let _ = tail.send(line.to_string()).await;

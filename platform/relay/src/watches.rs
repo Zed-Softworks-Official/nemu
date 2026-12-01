@@ -37,7 +37,7 @@ use tracing::{debug, warn};
 use uuid::Uuid;
 
 use crate::handler::RequestPath;
-use crate::local_links::LocalLinks;
+use crate::open_links::OpenLinks;
 use crate::state::RelayState;
 use nemu_home::capabilities::CapabilityChange;
 use nemu_home::events::DeviceEvent;
@@ -137,7 +137,7 @@ impl CapabilityWatches {
         &self,
         plaintext: &[u8],
         signing_key: &SigningKey,
-        links: &LocalLinks,
+        links: &OpenLinks,
         now: Instant,
     ) -> Vec<Push> {
         let mut watches = self.lock();
@@ -182,11 +182,7 @@ pub(crate) struct Push {
 impl Push {
     /// Sends the push down its path: over the Relay to `relay`, or to its
     /// Local link. Returns `false` once `relay` is closed.
-    pub(crate) async fn deliver(
-        self,
-        links: &LocalLinks,
-        relay: &mpsc::Sender<SealedPush>,
-    ) -> bool {
+    pub(crate) async fn deliver(self, links: &OpenLinks, relay: &mpsc::Sender<SealedPush>) -> bool {
         match self.path {
             RequestPath::Relay => relay.send(self.sealed).await.is_ok(),
             RequestPath::LocalLink(link) => {
@@ -259,7 +255,7 @@ impl CapabilityPushes {
         self.state.capability_watches.seal(
             &plaintext,
             &self.state.home.identity.keypair.signing_key,
-            &self.state.local_links,
+            &self.state.open_links,
             now,
         )
     }
@@ -331,7 +327,7 @@ impl CapabilityPushes {
                 },
             };
             for push in self.seal(&event).await {
-                if !push.deliver(&self.state.local_links, &out).await {
+                if !push.deliver(&self.state.open_links, &out).await {
                     return;
                 }
             }

@@ -28,7 +28,7 @@ use tracing::warn;
 use uuid::Uuid;
 
 use crate::dispatch::{self, ControllerRequest};
-pub use crate::local_links::LocalLinkId;
+pub use crate::open_links::LocalLinkId;
 use crate::state::RelayState;
 use crate::store;
 use nemu_home::caller::AuthenticatedClient;

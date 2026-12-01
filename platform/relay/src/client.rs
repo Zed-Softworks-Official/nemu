@@ -3,6 +3,11 @@
 //! fallback) and posts each sealed reply back, along with the sealed
 //! capability pushes of [`crate::watches`]. Everything about a
 //! request, from its checks to its reply, is [`crate::handler`]'s.
+//!
+//! On the same connection it reads browsers' Local link offers
+//! (`setup:offersForMe`) and posts the answers [`LinkOffers`] signs. Offers
+//! have no HTTP fallback: a browser waits only seconds for an answer before
+//! it uses the Relay, so a 15-second poll would never answer in time.
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -16,6 +21,7 @@ use tokio::sync::mpsc;
 use tracing::{info, warn};
 
 use crate::handler::{RequestPath, handle_sealed_request};
+use crate::link::{LinkOffer, LinkOffers};
 use crate::registration::{ControllerSessions, convex_cloud_url};
 use crate::state::RelayState;
 use crate::watches::CapabilityPushes;
@@ -37,13 +43,15 @@ enum RespondVia<'a> {
     Http { site_url: &'a str },
 }
 
-pub fn spawn_relay_loop(state: RelayState) {
+/// Runs the Relay loop. `offers` answers browsers' Local link offers; with
+/// `None` they are left to expire.
+pub fn spawn_relay_loop(state: RelayState, offers: Option<Arc<dyn LinkOffers>>) {
     tokio::spawn(async move {
-        run_relay_loop(state).await;
+        run_relay_loop(state, offers).await;
     });
 }
 
-async fn run_relay_loop(state: RelayState) {
+async fn run_relay_loop(state: RelayState, offers: Option<Arc<dyn LinkOffers>>) {
     let Some(link) = state.convex.clone() else {
         info!("NEMU_CONVEX_SITE_URL unset; relay client disabled");
         return;
@@ -55,6 +63,11 @@ async fn run_relay_loop(state: RelayState) {
 
     info!(%cloud_url, "relay client started");
     spawn_registration_recorder(state.clone(), convex.clone());
+    crate::claim_window::spawn_claim_window_reports(
+        state.home.db.clone(),
+        &site_url,
+        convex.clone(),
+    );
     spawn_capability_pushes(state.clone(), site_url.clone());
     {
         use crate::outbox_sink::HttpSink;
@@ -70,7 +83,7 @@ async fn run_relay_loop(state: RelayState) {
     }
 
     loop {
-        match run_subscription_relay(&state, &convex, &cloud_url).await {
+        match run_subscription_relay(&state, &convex, &cloud_url, offers.clone()).await {
             Ok(()) => {
                 warn!("relay subscription ended; reconnecting");
             }
@@ -131,6 +144,7 @@ async fn run_subscription_relay(
     state: &RelayState,
     convex: &Arc<ControllerSessions>,
     cloud_url: &str,
+    offers: Option<Arc<dyn LinkOffers>>,
 ) -> Result<(), String> {
     let mut client = ConvexClient::new(cloud_url)
         .await
@@ -163,9 +177,20 @@ async fn run_subscription_relay(
         .await
         .map_err(|e| format!("subscribe pendingForMe failed: {e}"))?;
 
+    let offers = match offers {
+        Some(answerer) => match client.subscribe("setup:offersForMe", BTreeMap::new()).await {
+            Ok(sub) => Some((answerer, sub)),
+            Err(error) => {
+                warn!(%error, "subscribing to Local link offers failed; browsers will use the Relay");
+                None
+            }
+        },
+        None => None,
+    };
+
     info!("relay subscription active");
     state.home.health.set_relay(true);
-    let outcome = relay_pending_messages(state, &mut client, &mut sub).await;
+    let outcome = relay_pending_messages(state, &mut client, &mut sub, offers).await;
     state.home.health.set_relay(false);
     outcome
 }
@@ -203,11 +228,43 @@ async fn relay_pending_messages(
     state: &RelayState,
     client: &mut ConvexClient,
     sub: &mut convex::QuerySubscription,
+    mut offers: Option<(Arc<dyn LinkOffers>, convex::QuerySubscription)>,
 ) -> Result<(), String> {
     let mut handled = Handled::default();
+    let mut answered = Answered::default();
     let mut mut_client = client.clone();
 
-    while let Some(result) = sub.next().await {
+    loop {
+        let next_offers = async {
+            match offers.as_mut() {
+                Some((_, sub)) => sub.next().await,
+                None => std::future::pending().await,
+            }
+        };
+        let result = tokio::select! {
+            result = sub.next() => match result {
+                Some(result) => result,
+                None => return Ok(()),
+            },
+            listed = next_offers => {
+                let Some((answerer, _)) = &offers else { continue };
+                match listed.map(parse_offers) {
+                    Some(Ok(listed)) => {
+                        for offer in listed {
+                            if answered.first_time(&offer.setup_id) {
+                                spawn_answer(answerer.clone(), client.clone(), offer);
+                            }
+                        }
+                    }
+                    Some(Err(error)) => warn!(%error, "offersForMe result error"),
+                    None => {
+                        warn!("Local link offer subscription ended");
+                        offers = None;
+                    }
+                }
+                continue;
+            }
+        };
         let requests = match parse_pending_result(result) {
             Ok(requests) => requests,
             Err(e) => {
@@ -227,8 +284,65 @@ async fn relay_pending_messages(
             respond(state, &mut RespondVia::Convex(&mut mut_client), &reply).await?;
         }
     }
+}
 
-    Ok(())
+/// Offers already handed to the answerer, so a listing that still shows one
+/// while it is being answered does not answer it twice. Offers expire within
+/// minutes, so the most recent few are enough.
+#[derive(Default)]
+struct Answered(VecDeque<String>);
+
+impl Answered {
+    const KEPT: usize = 256;
+
+    fn first_time(&mut self, setup_id: &str) -> bool {
+        if self.0.iter().any(|seen| seen == setup_id) {
+            return false;
+        }
+        if self.0.len() == Self::KEPT {
+            self.0.pop_front();
+        }
+        self.0.push_back(setup_id.to_string());
+        true
+    }
+}
+
+fn parse_offers(result: FunctionResult) -> Result<Vec<LinkOffer>, String> {
+    let value = match result {
+        FunctionResult::Value(value) => value,
+        FunctionResult::ErrorMessage(message) => return Err(message),
+        FunctionResult::ConvexError(err) => return Err(err.message),
+    };
+    let JsonValue::Array(rows) = value.export() else {
+        return Err("offers are not a list".to_string());
+    };
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| serde_json::from_value(row).ok())
+        .collect())
+}
+
+/// Answers one offer off the subscription loop, since gathering takes a
+/// moment, and posts the signed answer.
+fn spawn_answer(answerer: Arc<dyn LinkOffers>, mut client: ConvexClient, offer: LinkOffer) {
+    tokio::spawn(async move {
+        let Some(answer) = answerer.answer(&offer).await else {
+            return;
+        };
+        let mut args = BTreeMap::new();
+        args.insert("setupId".into(), Value::String(offer.setup_id.clone()));
+        args.insert("answer".into(), Value::String(answer));
+        match client.mutation("setup:answerAsController", args).await {
+            Ok(FunctionResult::Value(_)) => {}
+            Ok(FunctionResult::ErrorMessage(error)) => {
+                warn!(%error, "posting a Local link answer failed")
+            }
+            Ok(FunctionResult::ConvexError(error)) => {
+                warn!(error = %error.message, "posting a Local link answer failed")
+            }
+            Err(error) => warn!(%error, "posting a Local link answer failed"),
+        }
+    });
 }
 
 async fn run_http_fallback(state: &RelayState, convex: &ControllerSessions, site_url: &str) {

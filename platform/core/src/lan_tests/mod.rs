@@ -7,6 +7,7 @@ mod claim_window_tests;
 mod health_trend_tests;
 mod invitation_tests;
 mod local_access_tests;
+mod local_link_handler_tests;
 mod local_link_tests;
 mod local_pairing_tests;
 mod routing_tests;

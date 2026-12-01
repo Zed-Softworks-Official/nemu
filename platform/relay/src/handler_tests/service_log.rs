@@ -100,7 +100,7 @@ struct Link {
 }
 
 fn link(home: &Home) -> Link {
-    let (id, pushes) = home.state().local_links.open();
+    let (id, pushes) = home.state().open_links.open();
     Link {
         path: RequestPath::LocalLink(id),
         pushes,

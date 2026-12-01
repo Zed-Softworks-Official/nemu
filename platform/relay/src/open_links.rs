@@ -22,7 +22,7 @@ const PUSH_QUEUE: usize = 256;
 pub struct LocalLinkId(u64);
 
 #[derive(Default)]
-pub struct LocalLinks {
+pub struct OpenLinks {
     open: Mutex<LinkTable>,
 }
 
@@ -32,7 +32,7 @@ struct LinkTable {
     links: HashMap<LocalLinkId, mpsc::Sender<SealedPush>>,
 }
 
-impl LocalLinks {
+impl OpenLinks {
     fn lock(&self) -> std::sync::MutexGuard<'_, LinkTable> {
         self.open.lock().unwrap_or_else(|e| e.into_inner())
     }
