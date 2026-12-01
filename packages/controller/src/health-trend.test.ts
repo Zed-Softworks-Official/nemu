@@ -119,4 +119,18 @@ describe('Health trend while unreachable', () => {
         await assert.rejects(connection.getHealthTrend())
         assert.deepEqual(controller.healthTrendRequests, [])
     })
+
+    for (const via of ['lan', 'relay'] as const) {
+        it(`reports the Controller unreachable when a read over ${via} finds it gone`, async () => {
+            const controller = home()
+            const connection = await connected(via, controller)
+            controller.goOffline()
+            await assert.rejects(connection.getHealthTrend())
+            assert.equal(connection.getStatus().mode, 'offline')
+            assert.deepEqual(connection.getUnreachable(), {
+                homeNetwork: true,
+                relay: true,
+            })
+        })
+    }
 })

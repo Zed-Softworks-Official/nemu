@@ -657,27 +657,38 @@ export class ControllerConnection {
     /** The Controller's own health, the same for every Membership, over LAN and Relay. */
     async getSystemStatus(): Promise<SystemStatus> {
         const transport = this.requireConnectedTransport('System status')
-        if (!transport.getSystemStatus) {
+        const read = transport.getSystemStatus?.bind(transport)
+        if (!read) {
             throw new Error('System status is not supported by this controller')
         }
-        try {
-            return await transport.getSystemStatus()
-        } catch (err) {
-            if (err instanceof ApiError && err.status !== undefined) throw err
-            if (this.status.mode === 'lan') {
-                await this.fallbackToRelayOrOffline()
-            }
-            throw err
-        }
+        return await this.readingHealth(read)
     }
 
     /** The stored 24-hour Health trend, or only what is newer than `since`. */
     async getHealthTrend(since?: string): Promise<HealthTrend> {
         const transport = this.requireConnectedTransport('Health trend')
-        if (!transport.getHealthTrend) {
+        const read = transport.getHealthTrend?.bind(transport)
+        if (!read) {
             throw new Error('Health trend is not supported by this controller')
         }
-        return await transport.getHealthTrend(since)
+        return await this.readingHealth(() => read(since))
+    }
+
+    /**
+     * A health read the Controller did not answer leaves the path it took:
+     * LAN falls back to Relay, and either ends unreachable when the
+     * Controller answers on neither.
+     */
+    private async readingHealth<T>(read: () => Promise<T>): Promise<T> {
+        try {
+            return await read()
+        } catch (err) {
+            if (err instanceof ApiError && err.status !== undefined) throw err
+            if (this.status.mode === 'lan' || this.status.mode === 'relay') {
+                await this.fallbackToRelayOrOffline()
+            }
+            throw err
+        }
     }
 
     async installRelease(
