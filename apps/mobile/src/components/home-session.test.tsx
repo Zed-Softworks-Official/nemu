@@ -17,6 +17,7 @@ import {
     screen,
     waitFor,
 } from '@testing-library/react-native'
+import { NetworkStateType } from 'expo-network'
 import { Text } from 'react-native'
 
 import {
@@ -29,6 +30,7 @@ import {
 import { PairHomeScreen } from '~/components/pair-home-screen'
 import { SelectHomeScreen } from '~/components/select-home-screen'
 import { Button } from '~/components/ui/button'
+import { pairedServices } from '~/test/home-session-services'
 
 const LAKE: MobileHome = {
     controllerId: 'lake',
@@ -341,5 +343,96 @@ describe('pairAgainNotice', () => {
         expect(pairAgainNotice('bearer_token_retired', 'Lake House')).toBe(
             'Nemu now pairs each phone with its own keys. Pair this phone again at home to keep using Lake House.'
         )
+    })
+})
+
+describe('Home-network reach while the Controller is unreachable', () => {
+    function Reach() {
+        const { status, unreachable, reprobe } = useController()
+        return (
+            <>
+                <Text>via {status.mode}</Text>
+                <Text>
+                    Home network:{' '}
+                    {unreachable ? String(unreachable.homeNetwork) : 'n/a'}
+                </Text>
+                <Button onPress={() => void reprobe()} title="Reconnect" />
+            </>
+        )
+    }
+
+    async function phoneAt(network: {
+        type: NetworkStateType
+        ip: string
+        lanReachable?: boolean
+    }) {
+        const controller = new FakeController({
+            controllerId: 'lake',
+            baseUrl: 'https://lake.lan.nemu.sh:6368',
+        })
+        controller.lanReachable = network.lanReachable ?? true
+        const { services } = await pairedServices(controller)
+        await render(
+            <HomeSessionProvider
+                homes={[LAKE]}
+                services={{
+                    ...services,
+                    network: {
+                        getNetworkStateAsync: async () => ({
+                            type: network.type,
+                            isConnected: network.type !== NetworkStateType.NONE,
+                        }),
+                        getIpAddressAsync: async () => network.ip,
+                    },
+                }}
+            >
+                <Reach />
+            </HomeSessionProvider>
+        )
+        return controller
+    }
+
+    async function loseController(controller: FakeController) {
+        controller.goOffline()
+        fireEvent.press(screen.getByText('Reconnect'))
+        await screen.findByText('via offline')
+    }
+
+    it('is true on the Wi-Fi subnet this phone reached the Controller from', async () => {
+        const network = { type: NetworkStateType.WIFI, ip: '192.168.1.23' }
+        const controller = await phoneAt(network)
+        await screen.findByText('via lan')
+        network.ip = '192.168.1.40'
+        await loseController(controller)
+        expect(await screen.findByText('Home network: true')).toBeTruthy()
+    })
+
+    it('is false on another Wi-Fi subnet', async () => {
+        const network = { type: NetworkStateType.WIFI, ip: '192.168.1.23' }
+        const controller = await phoneAt(network)
+        await screen.findByText('via lan')
+        network.ip = '10.0.0.5'
+        await loseController(controller)
+        expect(await screen.findByText('Home network: false')).toBeTruthy()
+    })
+
+    it('is false on cellular', async () => {
+        const network = { type: NetworkStateType.WIFI, ip: '192.168.1.23' }
+        const controller = await phoneAt(network)
+        await screen.findByText('via lan')
+        network.type = NetworkStateType.CELLULAR
+        await loseController(controller)
+        expect(await screen.findByText('Home network: false')).toBeTruthy()
+    })
+
+    it('is unknown on Wi-Fi before this phone has reached the Controller over LAN', async () => {
+        const controller = await phoneAt({
+            type: NetworkStateType.WIFI,
+            ip: '192.168.1.23',
+            lanReachable: false,
+        })
+        controller.relayReachable = false
+        fireEvent.press(screen.getByText('Reconnect'))
+        expect(await screen.findByText('Home network: unknown')).toBeTruthy()
     })
 })

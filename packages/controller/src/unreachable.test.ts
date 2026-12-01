@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
-import { ControllerConnection } from './connection.ts'
+import {
+    ControllerConnection,
+    type ControllerConnectors,
+} from './connection.ts'
 import {
     FakeController,
     fakeAccessClientKeyStore,
@@ -20,7 +23,10 @@ function home() {
     })
 }
 
-async function connected(controller: FakeController) {
+async function connected(
+    controller: FakeController,
+    connectors: Partial<ControllerConnectors> = {}
+) {
     const connection = new ControllerConnection({
         controllerId: controller.controllerId,
         reprobeIntervalMs: 60_000,
@@ -28,7 +34,7 @@ async function connected(controller: FakeController) {
             [controller.controllerId]: 'client-a',
         }),
         lanCandidates: [controller.baseUrl],
-        connectors: fakeControllerConnectors(controller),
+        connectors: { ...fakeControllerConnectors(controller), ...connectors },
     })
     connections.push(connection)
     await connection.start()
@@ -79,6 +85,41 @@ describe('An unreachable Controller', () => {
             homeNetwork: false,
             relay: false,
         })
+    })
+
+    it('says Home-network reach is unknown when this device has no signal for it', async () => {
+        const controller = home()
+        controller.lanReachable = false
+        controller.relayReachable = false
+        controller.clientNetwork.homeNetworkSignal = false
+        const connection = await connected(controller)
+        assert.deepEqual(connection.getUnreachable(), {
+            homeNetwork: 'unknown',
+            relay: true,
+        })
+    })
+
+    it('says Home-network reach is unknown on a client that cannot check it', async () => {
+        const controller = home()
+        controller.lanReachable = false
+        controller.relayReachable = false
+        const connection = await connected(controller, {
+            onHomeNetwork: undefined,
+        })
+        assert.deepEqual(connection.getUnreachable(), {
+            homeNetwork: 'unknown',
+            relay: true,
+        })
+    })
+
+    it('says Home-network reach is unknown when the check fails', async () => {
+        const controller = home()
+        controller.lanReachable = false
+        controller.relayReachable = false
+        const connection = await connected(controller, {
+            onHomeNetwork: () => Promise.reject(new Error('no network state')),
+        })
+        assert.equal(connection.getUnreachable()?.homeNetwork, 'unknown')
     })
 
     it('is not reported while the Relay still reaches the Controller', async () => {

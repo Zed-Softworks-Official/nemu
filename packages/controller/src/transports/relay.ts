@@ -1009,9 +1009,12 @@ export class RelayTransport implements ControllerTransport {
             return
         }
         if (message.type !== 'commandResult') return
-        // The Controller refused this Access Client's keys: no watch lives on.
         const reason = pairAgainReasonSchema.safeParse(message.error?.code)
-        if (reason.success && keysRefused(reason.data)) this.watches = []
+        if (!reason.success || !keysRefused(reason.data)) return
+        // The Controller refused this Access Client's keys: no watch lives on,
+        // and attach reports the loss as any later request would.
+        this.watches = []
+        this.throwIfCommandError(sent.reply, 'watch capability changes')
     }
 
     private schedulePushPoll(): void {

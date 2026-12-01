@@ -206,9 +206,7 @@ async fn an_owner_and_a_member_get_the_same_system_status() {
             ("mqttBroker", "up", "ok"),
             ("zigbee", "down", "critical"),
             ("matter", "down", "critical"),
-            ("wifi", "down", "critical"),
             ("updater", "down", "critical"),
-            ("relayLink", "down", "critical"),
             ("convexLink", "down", "critical"),
         ]
     );
@@ -259,7 +257,7 @@ async fn memory_levels_change_at_85_and_95_percent() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn disk_levels_change_at_85_and_95_percent_and_below_the_free_space_floor() {
+async fn disk_levels_change_at_85_and_95_percent_and_at_the_free_space_floor() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let household = household().await;
     let total = 1_000 * GIB;
@@ -269,8 +267,8 @@ async fn disk_levels_change_at_85_and_95_percent_and_below_the_free_space_floor(
         (850 * GIB, 400 * GIB, "warning"),
         (950 * GIB - 1, 400 * GIB, "warning"),
         (950 * GIB, 400 * GIB, "critical"),
-        (100 * GIB, floor, "ok"),
-        (100 * GIB, floor - 1, "critical"),
+        (100 * GIB, floor + 1, "ok"),
+        (100 * GIB, floor, "critical"),
     ] {
         household.script(|script| {
             script.disk = Some(FilesystemUsage {
@@ -363,6 +361,20 @@ async fn a_missing_sensor_is_unavailable_never_zero() {
     ] {
         assert_eq!(body["storage"][field], unavailable("bytes"), "{field}");
     }
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn history_usage_is_reported_when_the_disk_reading_fails() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+    household.script(|script| script.disk = None);
+
+    let storage = &household.status().await["storage"];
+
+    assert_eq!(storage["diskTotal"]["level"], "unavailable");
+    assert!(storage["historyUsage"]["value"].is_u64(), "{storage}");
+    assert_eq!(storage["historyUsage"]["level"], "ok");
 }
 
 #[tokio::test]

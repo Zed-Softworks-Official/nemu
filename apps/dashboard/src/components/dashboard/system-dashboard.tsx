@@ -1,12 +1,17 @@
 'use client'
 
-import { useController } from '@nemu/controller'
-import type {
-    ReadingLevel,
-    ServiceReport,
-    ServiceStatus,
-    SystemStatus,
-} from '@nemu/protocol'
+import { type HomeNetworkReach, useController } from '@nemu/controller'
+import {
+    formatReading,
+    formatSince,
+    formatUsage,
+    levelLabel,
+    levelTone,
+    type ReadingTone,
+    serviceLabel,
+    serviceStatusLabel,
+} from '@nemu/controller/system'
+import type { Reading, ServiceReport, SystemStatus } from '@nemu/protocol'
 import { Badge } from '@nemu/ui/components/badge'
 import { Button } from '@nemu/ui/components/button'
 import {
@@ -25,15 +30,9 @@ import {
     TriangleAlertIcon,
 } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
-import {
-    formatDuration,
-    formatReading,
-    formatUsage,
-    lastUpdatedLabel,
-    levelLabel,
-    serviceLabel,
-} from '~/lib/system-presentation'
+import { lastUpdatedLabel } from '~/lib/system-presentation'
 import { PageHeader } from './page-header'
+import { SystemHealthTrend } from './system-health-trend'
 
 export const SYSTEM_STATUS_POLL_MS = 5_000
 
@@ -112,6 +111,13 @@ export function SystemDashboard() {
             ) : stale ? null : (
                 <SystemSkeleton />
             )}
+            {connected || snapshot ? (
+                <SystemHealthTrend
+                    now={now}
+                    services={snapshot?.status.services ?? []}
+                    stale={stale}
+                />
+            ) : null}
         </div>
     )
 }
@@ -134,20 +140,15 @@ function SystemReadings({
             data-stale={stale}
         >
             <div className="grid gap-4 md:grid-cols-3">
-                <ReadingCard
-                    label="CPU"
-                    level={host.cpu.level}
-                    value={formatReading(host.cpu)}
-                />
+                <ReadingCard label="CPU" reading={host.cpu} />
                 <ReadingCard
                     label="CPU temperature"
-                    level={host.cpuTemperature.level}
-                    value={formatReading(host.cpuTemperature)}
+                    reading={host.cpuTemperature}
                 />
                 <ReadingCard
                     label="Memory"
-                    level={host.memoryUsed.level}
-                    value={formatUsage(host.memoryUsed, host.memoryTotal)}
+                    of={host.memoryTotal}
+                    reading={host.memoryUsed}
                 />
             </div>
             <div className="grid gap-4 lg:grid-cols-2">
@@ -160,36 +161,27 @@ function SystemReadings({
                     </CardHeader>
                     <CardContent>
                         <dl className="grid gap-4 sm:grid-cols-2">
-                            <Fact
+                            <ReadingFact
                                 label="Disk used"
-                                level={storage.diskUsed.level}
-                                value={formatUsage(
-                                    storage.diskUsed,
-                                    storage.diskTotal
-                                )}
+                                of={storage.diskTotal}
+                                reading={storage.diskUsed}
                             />
-                            <Fact
+                            <ReadingFact
                                 label="Disk free"
-                                level={storage.diskFree.level}
-                                value={formatReading(storage.diskFree)}
+                                reading={storage.diskFree}
                             />
-                            <Fact
+                            <ReadingFact
                                 label="Database size"
-                                level={storage.databaseSize.level}
-                                value={formatReading(storage.databaseSize)}
+                                reading={storage.databaseSize}
                             />
-                            <Fact
+                            <ReadingFact
                                 label="History"
-                                level={storage.historyUsage.level}
-                                value={formatUsage(
-                                    storage.historyUsage,
-                                    storage.historyBudget
-                                )}
+                                of={storage.historyBudget}
+                                reading={storage.historyUsage}
                             />
-                            <Fact
+                            <ReadingFact
                                 label="Free-space floor"
-                                level={storage.freeSpaceFloor.level}
-                                value={formatReading(storage.freeSpaceFloor)}
+                                reading={storage.freeSpaceFloor}
                             />
                         </dl>
                     </CardContent>
@@ -215,15 +207,13 @@ function SystemReadings({
                                         : null
                                 }
                             />
-                            <Fact
+                            <ReadingFact
                                 label="Core uptime"
-                                level={identity.coreUptime.level}
-                                value={formatReading(identity.coreUptime)}
+                                reading={identity.coreUptime}
                             />
-                            <Fact
+                            <ReadingFact
                                 label="Host uptime"
-                                level={identity.hostUptime.level}
-                                value={formatReading(identity.hostUptime)}
+                                reading={identity.hostUptime}
                             />
                             <Fact
                                 label={
@@ -247,40 +237,45 @@ function SystemReadings({
     )
 }
 
-const levelText: Record<ReadingLevel, string> = {
+const toneText: Record<ReadingTone, string> = {
     ok: 'text-foreground',
     warning: 'text-warning',
     critical: 'text-destructive',
     unavailable: 'text-muted-foreground',
 }
 
+function shownValue(reading: Reading, of: Reading | undefined) {
+    return of ? formatUsage(reading, of) : formatReading(reading)
+}
+
 function ReadingCard({
     label,
-    level,
-    value,
+    reading,
+    of,
 }: {
     label: string
-    level: ReadingLevel
-    value: string | null
+    reading: Reading
+    of?: Reading
 }) {
+    const tone = levelTone(reading.level)
     return (
         <Card size="sm">
             <CardContent>
                 <dl>
-                    <div data-level={level}>
+                    <div data-level={reading.level}>
                         <div className="flex items-center justify-between gap-2">
                             <dt className="text-muted-foreground text-xs">
                                 {label}
                             </dt>
-                            <LevelBadge level={level} />
+                            <ToneBadge tone={tone} />
                         </div>
                         <dd
                             className={cn(
                                 'mt-1 font-heading font-semibold text-2xl tabular-nums tracking-tight',
-                                levelText[level]
+                                toneText[tone]
                             )}
                         >
-                            {value ?? levelLabel.unavailable}
+                            {shownValue(reading, of) ?? levelLabel.unavailable}
                         </dd>
                     </div>
                 </dl>
@@ -289,29 +284,53 @@ function ReadingCard({
     )
 }
 
+function ReadingFact({
+    label,
+    reading,
+    of,
+}: {
+    label: string
+    reading: Reading
+    of?: Reading
+}) {
+    const tone = levelTone(reading.level)
+    return (
+        <Fact
+            badge={<ToneBadge tone={tone} />}
+            label={label}
+            level={reading.level}
+            tone={tone}
+            value={shownValue(reading, of)}
+        />
+    )
+}
+
 function Fact({
     label,
     value,
     level,
+    tone = value === null ? 'unavailable' : 'ok',
+    badge,
     mono = false,
 }: {
     label: string
     value: string | null
-    level?: ReadingLevel
+    level?: Reading['level']
+    tone?: ReadingTone
+    badge?: ReactNode
     mono?: boolean
 }) {
-    const shown = value === null ? 'unavailable' : (level ?? 'ok')
     return (
         <div className="min-w-0" data-level={level}>
             <dt className="flex items-center gap-2 text-muted-foreground text-xs">
                 {label}
-                {level ? <LevelBadge level={level} /> : null}
+                {badge}
             </dt>
             <dd
                 className={cn(
                     'mt-1 truncate font-medium text-sm tabular-nums',
                     mono && 'font-mono',
-                    levelText[shown]
+                    toneText[tone]
                 )}
             >
                 {value ?? levelLabel.unavailable}
@@ -320,20 +339,14 @@ function Fact({
     )
 }
 
-function LevelBadge({ level }: { level: ReadingLevel }) {
-    if (level === 'warning') {
+function ToneBadge({ tone }: { tone: ReadingTone }) {
+    if (tone === 'warning') {
         return <Badge variant="warning-soft">{levelLabel.warning}</Badge>
     }
-    if (level === 'critical') {
+    if (tone === 'critical') {
         return <Badge variant="destructive">{levelLabel.critical}</Badge>
     }
     return null
-}
-
-const serviceStatusLabel: Record<ServiceStatus, string> = {
-    up: 'Up',
-    degraded: 'Degraded',
-    down: 'Down',
 }
 
 function ServicesCard({ services }: { services: ServiceReport[] }) {
@@ -359,22 +372,7 @@ function ServicesCard({ services }: { services: ServiceReport[] }) {
                                 {serviceLabel(report.service)}
                             </span>
                             <span className="flex items-center gap-3">
-                                <time
-                                    className="text-muted-foreground text-xs"
-                                    dateTime={report.since}
-                                    title={new Date(
-                                        report.since
-                                    ).toLocaleString()}
-                                >
-                                    for{' '}
-                                    {formatDuration(
-                                        Math.max(
-                                            0,
-                                            (now - Date.parse(report.since)) /
-                                                1000
-                                        )
-                                    )}
-                                </time>
+                                <ServiceSince now={now} since={report.since} />
                                 <ServiceBadge report={report} />
                             </span>
                         </li>
@@ -385,14 +383,33 @@ function ServicesCard({ services }: { services: ServiceReport[] }) {
     )
 }
 
+function ServiceSince({ since, now }: { since: string; now: number }) {
+    const duration = formatSince(since, now)
+    if (duration === null) return null
+    return (
+        <time
+            className="text-muted-foreground text-xs"
+            dateTime={since}
+            title={new Date(since).toLocaleString()}
+        >
+            for {duration}
+        </time>
+    )
+}
+
+const serviceBadgeVariant = {
+    ok: 'soft',
+    warning: 'warning-soft',
+    critical: 'destructive',
+    unavailable: 'soft',
+} as const satisfies Record<ReadingTone, string>
+
 function ServiceBadge({ report }: { report: ServiceReport }) {
-    const variant =
-        report.level === 'critical'
-            ? 'destructive'
-            : report.level === 'warning'
-              ? 'warning-soft'
-              : 'soft'
-    return <Badge variant={variant}>{serviceStatusLabel[report.status]}</Badge>
+    return (
+        <Badge variant={serviceBadgeVariant[levelTone(report.level)]}>
+            {serviceStatusLabel[report.status]}
+        </Badge>
+    )
 }
 
 function UnreachableBanner({
@@ -401,7 +418,7 @@ function UnreachableBanner({
     lastUpdated,
     onReconnect,
 }: {
-    homeNetwork: boolean
+    homeNetwork: HomeNetworkReach
     relay: boolean
     lastUpdated: string | null
     onReconnect: () => void
@@ -426,20 +443,23 @@ function UnreachableBanner({
     )
 }
 
+const reachabilityLabel = {
+    true: 'reachable from this device',
+    false: 'not reachable from this device',
+    unknown: 'unknown from this device',
+} as const
+
 function Reachability({
     label,
     reachable,
 }: {
     label: string
-    reachable: boolean
+    reachable: HomeNetworkReach
 }) {
     return (
         <li>
-            <Badge variant={reachable ? 'outline' : 'destructive'}>
-                {label}:{' '}
-                {reachable
-                    ? 'reachable from this device'
-                    : 'not reachable from this device'}
+            <Badge variant={reachable === false ? 'destructive' : 'outline'}>
+                {label}: {reachabilityLabel[`${reachable}`]}
             </Badge>
         </li>
     )

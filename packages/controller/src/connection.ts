@@ -107,9 +107,10 @@ export type ControllerConnectors = {
     }) => ControllerTransport | null
     /**
      * Whether this device is on the Home network even though no Controller
-     * answered there. Without it, only a LAN answer counts.
+     * answered there. A client without it, or without a signal, reports
+     * `unknown`.
      */
-    onHomeNetwork?: () => Promise<boolean>
+    onHomeNetwork?: () => Promise<HomeNetworkReach>
 }
 
 /**
@@ -154,9 +155,12 @@ export type ControllerConnectionOptions = {
  * reaches, so a user can tell their own network problem from the Controller's.
  */
 export type ControllerUnreachable = {
-    homeNetwork: boolean
+    homeNetwork: HomeNetworkReach
     relay: boolean
 }
+
+/** Whether this device is on the Home network, or `unknown` without a signal. */
+export type HomeNetworkReach = boolean | 'unknown'
 
 type StatusListener = (status: ConnectionStatus) => void
 type PairingLossListener = (loss: PairingLoss | null) => void
@@ -164,7 +168,8 @@ type UnreachableListener = (unreachable: ControllerUnreachable | null) => void
 
 /**
  * How a try to attach over Relay ended. `unpaired`: this client holds no
- * usable keys for the Home, so Relay was never a way to reach it.
+ * usable keys for the Home, or the Controller refused them, so Relay was
+ * never a way to reach it.
  */
 type RelayAttempt =
     | 'attached'
@@ -412,16 +417,19 @@ export class ControllerConnection {
     ): Promise<void> {
         if (seen.relay === 'attached') return
         if (seen.relay === 'unpaired') return this.goOffline(signal)
-        const homeNetwork =
-            seen.lanAnswered ||
-            ((await this.connectors.onHomeNetwork?.().catch(() => false)) ??
-                false)
+        const homeNetwork = seen.lanAnswered || (await this.homeNetworkReach())
         if (signal.aborted) return
         this.setUnreachable({
             homeNetwork,
             relay: seen.relay === 'controllerSilent',
         })
         this.goOffline(signal)
+    }
+
+    private async homeNetworkReach(): Promise<HomeNetworkReach> {
+        const check = this.connectors.onHomeNetwork
+        if (!check) return 'unknown'
+        return check().catch(() => 'unknown' as const)
     }
 
     async getDevices(): Promise<Device[]> {
@@ -974,6 +982,8 @@ export class ControllerConnection {
             relay = this.watchAccess(created)
             await relay.connect()
         } catch (error) {
+            // A refusal of this client's keys is reported as pairing loss.
+            if (pairAgainReason(error)) return 'unpaired'
             return relayUnreached(error) ? 'relayUnreached' : 'controllerSilent'
         }
         if (!this.attachIfCurrent(relay, signal)) return 'relayUnreached'
