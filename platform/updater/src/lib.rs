@@ -9,6 +9,7 @@ mod channel;
 mod daemon;
 mod host;
 mod install;
+mod lan_status;
 mod manifest;
 mod publish;
 mod rollback;
@@ -31,6 +32,9 @@ pub use host::{
     run_install, run_rollback, run_switch_channel, with_host_env,
 };
 pub use install::{UpdaterArch, hourly_check, maintenance_mode};
+pub use lan_status::{
+    LAN_STATUS_PORT, LAN_TLS_FILE, LanStatus, lan_status, spawn as spawn_lan_status,
+};
 pub use supervise::{VERSION_BANNER, run as run_wrapper};
 pub use update::{RollbackReason, StepProgress, Update, UpdateKind, UpdateResult, UpdateStep};
 
