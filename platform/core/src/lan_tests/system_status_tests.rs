@@ -131,7 +131,7 @@ pub(super) fn service<'a>(body: &'a Value, service: &str) -> &'a Value {
         .unwrap()
 }
 
-fn since(body: &Value, name: &str) -> DateTime<Utc> {
+pub(super) fn since(body: &Value, name: &str) -> DateTime<Utc> {
     service(body, name)["since"]
         .as_str()
         .unwrap()

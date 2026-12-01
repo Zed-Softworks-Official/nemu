@@ -14,7 +14,7 @@ use nemu_system::{Celsius, FilesystemUsage, Memory};
 use serde_json::{Value, json};
 
 use super::local_access_tests::{Home, open_session};
-use super::system_status_tests::{GIB, Household, household, relay_action};
+use super::system_status_tests::{GIB, Household, household, relay_action, since};
 
 async fn tick(home: &Home) {
     nemu_home::system::tick(&home.state).await;
@@ -266,6 +266,28 @@ async fn the_health_trend_survives_restarting_the_home_and_marks_each_core_start
         at(after["events"].as_array().unwrap().last().unwrap()),
         started,
     );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn each_service_keeps_when_it_last_changed_across_a_core_restart() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+    tick(&household.home).await;
+    let first_seen = household.now();
+
+    let restarted = household.home.restarted_on(household.host.clone());
+    restarted.state.system.advance(Duration::minutes(2));
+    let started = restarted.state.system.now();
+    nemu_home::system::tick(&restarted.state).await;
+
+    let session = open_session(&restarted, &household.owner).await.unwrap();
+    let (_, status) = restarted
+        .call("GET", "/api/system/status", Some(&session), None)
+        .await;
+    assert_close(since(&status, "zigbee"), first_seen);
+    assert_close(since(&status, "postgresql"), first_seen);
+    assert_close(since(&status, "core"), started);
 }
 
 #[tokio::test]
