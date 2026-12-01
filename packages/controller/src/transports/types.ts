@@ -29,6 +29,7 @@ import type {
     SaveMatterWifiRequest,
     SessionResponse,
     SwitchReleaseChannelResponse,
+    SystemStatus,
     UpdateStatusResponse,
 } from '@nemu/protocol'
 
@@ -109,6 +110,8 @@ export interface ControllerTransport {
     ): Promise<SwitchReleaseChannelResponse>
     /** Owners get Controller details; Members get availability only. */
     getHealthSummary?(): Promise<HealthSummary>
+    /** The same for every Membership (amended ADR-0006). */
+    getSystemStatus?(): Promise<SystemStatus>
 }
 
 export interface ControllerTransport {

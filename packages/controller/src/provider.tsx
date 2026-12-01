@@ -36,6 +36,7 @@ import {
     type SaveMatterWifiRequest,
     type SessionResponse,
     type SwitchReleaseChannelResponse,
+    type SystemStatus,
     statusFromMode,
     type UpdateStatusResponse,
 } from '@nemu/protocol'
@@ -141,6 +142,7 @@ type ControllerContextValue = {
     /** The caller's Membership role, only for deciding what to show. */
     getSession: () => Promise<SessionResponse>
     getHealthSummary: () => Promise<HealthSummary>
+    getSystemStatus: () => Promise<SystemStatus>
     installRelease: (platformVersion?: string) => Promise<ApplyUpdateResponse>
     rollbackRelease: () => Promise<ApplyUpdateResponse>
     /** The install or rollback this client started, if any. */
@@ -382,6 +384,10 @@ export function ControllerProvider({
         () => connection.getHealthSummary(),
         [connection]
     )
+    const getSystemStatus = useCallback(
+        () => connection.getSystemStatus(),
+        [connection]
+    )
     const installRelease = useCallback(
         (platformVersion?: string) =>
             connection.installRelease(platformVersion),
@@ -443,6 +449,7 @@ export function ControllerProvider({
             getSession,
             getReleaseStatus,
             getHealthSummary,
+            getSystemStatus,
             installRelease,
             rollbackRelease,
             releaseUpdate,
@@ -487,6 +494,7 @@ export function ControllerProvider({
             getSession,
             getReleaseStatus,
             getHealthSummary,
+            getSystemStatus,
             installRelease,
             rollbackRelease,
             releaseUpdate,

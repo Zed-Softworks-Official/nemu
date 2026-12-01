@@ -60,10 +60,12 @@ import {
     type SaveMatterWifiRequest,
     type SessionResponse,
     type SwitchReleaseChannelResponse,
+    type SystemStatus,
     saveMatterWifiRequestSchema,
     sessionResponseSchema,
     switchReleaseChannelRequestSchema,
     switchReleaseChannelResponseSchema,
+    systemStatusSchema,
     type UpdateStatusResponse,
     updateStatusResponseSchema,
 } from '@nemu/protocol'
@@ -383,6 +385,11 @@ export class LanTransport implements ControllerTransport {
     async getHealthSummary(): Promise<HealthSummary> {
         const { data } = await this.http.get('/api/health/summary')
         return healthSummarySchema.parse(data)
+    }
+
+    async getSystemStatus(): Promise<SystemStatus> {
+        const { data } = await this.http.get('/api/system/status')
+        return systemStatusSchema.parse(data)
     }
 
     async installRelease(

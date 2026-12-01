@@ -35,12 +35,15 @@ import {
     type PatchRoomRequest,
     type PermitJoinResponse,
     RELAY_DISCONNECTED_ERROR_CODE,
+    type Reading,
     type RenameDeviceRequest,
     type RenameRoomRequest,
     type Room,
     type SaveMatterWifiRequest,
+    type ServiceReport,
     type SessionResponse,
     type SessionRole,
+    type SystemStatus,
     type UpdateStatusResponse,
 } from '@nemu/protocol'
 import {
@@ -198,6 +201,10 @@ export class FakeController {
     }
     /** Transports that carried a health summary request. */
     readonly healthRequests: TransportMode[] = []
+    /** The System status Core returns, the same for every Membership. */
+    systemStatus: SystemStatus = healthySystemStatus()
+    /** Transports that carried a System status read. */
+    readonly systemStatusRequests: TransportMode[] = []
     /** Transports that carried a Release status read. */
     readonly releaseStatusRequests: TransportMode[] = []
     /** The Release a rollback returns to. */
@@ -583,6 +590,22 @@ export class FakeController {
                   controller: { database, relayConnected },
               }
             : { view: 'member', ...common }
+    }
+
+    /**
+     * The System status Core would return: the same for an Owner and a Member.
+     * @internal
+     */
+    readSystemStatus(via: TransportMode): SystemStatus {
+        if (!this.membershipActive) {
+            throw new ApiError(
+                'inactive_membership',
+                'This Membership is not active',
+                403
+            )
+        }
+        this.systemStatusRequests.push(via)
+        return structuredClone(this.systemStatus)
     }
 
     /** Replace Devices and tell clients to refetch inventory. */
@@ -997,6 +1020,11 @@ export class FakeTransport implements ControllerTransport {
         return this.controller.healthSummary(this.mode)
     }
 
+    async getSystemStatus(): Promise<SystemStatus> {
+        this.authorize()
+        return this.controller.readSystemStatus(this.mode)
+    }
+
     async designateHomeMeter(): Promise<HomeMeterDesignation> {
         throw new Error('Home meter is not scripted on FakeController')
     }
@@ -1114,6 +1142,57 @@ function requireName(raw: string): string {
  * Controllers. Discovery returns the first reachable Controller whose
  * `baseUrl` is a candidate (or any reachable one without candidates).
  */
+/** A healthy Raspberry Pi 5 Controller with every service up. */
+export function healthySystemStatus(): SystemStatus {
+    const gib = 1024 ** 3
+    const since = '2026-11-30T12:00:00Z'
+    const ok = (value: number, unit: Reading['unit']): Reading => ({
+        value,
+        unit,
+        level: 'ok',
+    })
+    return {
+        identity: {
+            platformVersion: '0.3.0',
+            releaseChannel: 'stable',
+            coreUptime: ok(600, 'seconds'),
+            hostUptime: ok(3600, 'seconds'),
+            controllerId: 'nemu_00000000feedbeef',
+            hardware: { kind: 'model', name: 'Raspberry Pi 5 Model B Rev 1.0' },
+        },
+        host: {
+            cpu: ok(12.5, 'percent'),
+            cpuTemperature: ok(48.5, 'celsius'),
+            memoryUsed: ok(2 * gib, 'bytes'),
+            memoryTotal: ok(8 * gib, 'bytes'),
+        },
+        storage: {
+            diskTotal: ok(32 * gib, 'bytes'),
+            diskUsed: ok(8 * gib, 'bytes'),
+            diskFree: ok(24 * gib, 'bytes'),
+            databaseSize: ok(gib / 4, 'bytes'),
+            historyUsage: ok(gib / 8, 'bytes'),
+            historyBudget: ok(2 * gib, 'bytes'),
+            freeSpaceFloor: ok(8 * gib, 'bytes'),
+        },
+        services: [
+            'core',
+            'postgresql',
+            'mqttBroker',
+            'zigbee',
+            'matter',
+            'relayLink',
+        ].map(
+            (service): ServiceReport => ({
+                service,
+                status: 'up',
+                level: 'ok',
+                since,
+            })
+        ),
+    }
+}
+
 export function fakeControllerConnectors(
     ...controllers: FakeController[]
 ): ControllerConnectors {
