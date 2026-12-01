@@ -159,10 +159,8 @@ pub(crate) fn write_stored_release(
 
 /// Reports the installed Release and whether the stored channel has a newer one.
 ///
-/// A Home with no stored channel is recorded as Stable. The Platform version
-/// is whatever Home data already holds; this does not invent one. A newer
-/// Release is a verified manifest on that channel that `release_is_eligible`
-/// accepts.
+/// A newer Release is a verified manifest on that channel that
+/// `release_is_eligible` accepts. Otherwise it is [`local_status`].
 /// The `release_key` is the release-signing public key, not the
 /// Controller identity key. `:canary` and `:latest` are not consulted.
 /// Verification failure leaves Home data and stack files unchanged.
@@ -172,6 +170,29 @@ pub fn status(
     release_key: Option<&VerifyingKey>,
     arch: UpdaterArch,
 ) -> Result<ReleaseStatus, StatusError> {
+    let (stored, mut report) = installed_status(controller_dir)?;
+    report.available_release = newer_manifest_on_channel(
+        controller_dir,
+        manifests,
+        report.channel,
+        &stored,
+        release_key,
+        arch,
+    )?;
+    report.newer_release_available = report.available_release.is_some();
+    Ok(report)
+}
+
+/// Reports the installed Release without reaching the network, so it never
+/// offers a newer one.
+///
+/// A Home with no stored channel is recorded as Stable. The Platform version
+/// is whatever Home data already holds; this does not invent one.
+pub fn local_status(controller_dir: &Path) -> Result<ReleaseStatus, StatusError> {
+    installed_status(controller_dir).map(|(_, report)| report)
+}
+
+fn installed_status(controller_dir: &Path) -> Result<(StoredRelease, ReleaseStatus), StatusError> {
     let mut stored = read_stored_release(controller_dir)?.unwrap_or_default();
     if stored.channel.is_none() {
         stored.channel = Some(ReleaseChannel::Stable);
@@ -185,23 +206,16 @@ pub fn status(
     else {
         return Err(StatusError::PlatformVersionMissing);
     };
-    let available_release = newer_manifest_on_channel(
-        controller_dir,
-        manifests,
-        channel,
-        &stored,
-        release_key,
-        arch,
-    )?;
-    Ok(ReleaseStatus {
+    let report = ReleaseStatus {
         platform_version,
         channel,
-        newer_release_available: available_release.is_some(),
-        available_release,
+        newer_release_available: false,
+        available_release: None,
         maintenance_mode: install::maintenance_mode(controller_dir),
         rollback_snapshot_available: install::snapshot_kept(controller_dir),
         rollback_stuck: rollback::rollback_stuck(controller_dir),
-    })
+    };
+    Ok((stored, report))
 }
 
 fn newer_manifest_on_channel(
@@ -271,7 +285,7 @@ mod tests {
     use super::{
         ManifestHost, ManifestHostError, MissingManifestHost, RELEASE_SERVICES, ReleaseChannel,
         ReleaseManifest, ServiceImage, SettingMigration, StackFile, StatusError, UpdaterArch,
-        UpdaterBinaries, installed_release_path, sign_manifest, status,
+        UpdaterBinaries, installed_release_path, local_status, sign_manifest, status,
     };
 
     struct TempHome(PathBuf);
@@ -554,6 +568,32 @@ mod tests {
         assert_eq!(available.platform_version, "0.4.10");
         assert_eq!(available.release_notes, None);
         assert_eq!(snapshot_home(home.path()), before);
+    }
+
+    #[test]
+    fn the_local_status_reports_the_installed_release_and_offers_none() {
+        let home = TempHome::new();
+        write_stack_files(home.path());
+        write_installed(home.path(), "canary", "0.4.9");
+        let before = snapshot_home(home.path());
+
+        let report = local_status(home.path()).expect("local status");
+
+        assert_eq!(report.channel, ReleaseChannel::Canary);
+        assert_eq!(report.platform_version, "0.4.9");
+        assert!(!report.newer_release_available);
+        assert_eq!(report.available_release, None);
+        assert_eq!(snapshot_home(home.path()), before);
+    }
+
+    #[test]
+    fn the_local_status_does_not_invent_a_platform_version() {
+        let home = TempHome::new();
+        write_stack_files(home.path());
+
+        let error = local_status(home.path()).expect_err("no platform version");
+
+        assert_eq!(error, StatusError::PlatformVersionMissing);
     }
 
     #[test]

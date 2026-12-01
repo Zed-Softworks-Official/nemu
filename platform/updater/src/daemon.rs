@@ -37,6 +37,9 @@ const REQUEST_TIMEOUT_SECS: u64 = 30;
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum Request {
     Status,
+    /// [`Request::Status`] without the channel manifest download, so it
+    /// answers without the network. The System status asks for it.
+    LocalStatus,
     /// Cheap: reads the maintenance flag only. Core asks before each Command.
     Maintenance,
     Install {
@@ -81,6 +84,7 @@ impl Response {
 /// library against the Controller directory; tests use a fake.
 pub trait UpdaterOps: Send + Sync {
     fn status(&self) -> Result<ReleaseStatus, String>;
+    fn local_status(&self) -> Result<ReleaseStatus, String>;
     fn maintenance_mode(&self) -> bool;
     fn start_install(&self, platform_version: Option<&str>) -> Result<(), String>;
     fn start_rollback(&self) -> Result<(), String>;
@@ -96,6 +100,9 @@ pub fn handle_line(line: &str, ops: &dyn UpdaterOps) -> Response {
     let result = match request {
         Request::Status => ops
             .status()
+            .map(|status| Response::Status { ok: true, status }),
+        Request::LocalStatus => ops
+            .local_status()
             .map(|status| Response::Status { ok: true, status }),
         Request::Maintenance => Ok(Response::Maintenance {
             ok: true,
@@ -271,6 +278,10 @@ impl UpdaterOps for HostOps {
         .map_err(|error| error.to_string())
     }
 
+    fn local_status(&self) -> Result<ReleaseStatus, String> {
+        crate::local_status(&self.controller_dir).map_err(|error| error.to_string())
+    }
+
     fn maintenance_mode(&self) -> bool {
         crate::maintenance_mode(&self.controller_dir)
     }
@@ -339,10 +350,23 @@ mod tests {
         }
     }
 
+    fn local_status() -> ReleaseStatus {
+        ReleaseStatus {
+            newer_release_available: false,
+            available_release: None,
+            ..status()
+        }
+    }
+
     impl UpdaterOps for Fake {
         fn status(&self) -> Result<ReleaseStatus, String> {
             self.calls.lock().unwrap().push("status".into());
             Ok(status())
+        }
+
+        fn local_status(&self) -> Result<ReleaseStatus, String> {
+            self.calls.lock().unwrap().push("localStatus".into());
+            Ok(local_status())
         }
 
         fn maintenance_mode(&self) -> bool {
@@ -388,6 +412,13 @@ mod tests {
             }
         );
         assert_eq!(
+            handle_line(r#"{"op":"localStatus"}"#, &fake),
+            Response::Status {
+                ok: true,
+                status: local_status()
+            }
+        );
+        assert_eq!(
             handle_line(r#"{"op":"maintenance"}"#, &fake),
             Response::Maintenance {
                 ok: true,
@@ -429,6 +460,7 @@ mod tests {
             *fake.calls.lock().unwrap(),
             [
                 "status",
+                "localStatus",
                 "maintenance",
                 "install",
                 "install:0.1.2",
