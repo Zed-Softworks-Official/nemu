@@ -201,6 +201,37 @@ impl Home {
         (status, body)
     }
 
+    /// The LAN WebSocket, authorized with `auth`, over an in-memory
+    /// connection to this Home's router.
+    pub(super) async fn websocket(
+        &self,
+        auth: &str,
+    ) -> tokio_tungstenite::WebSocketStream<tokio::io::DuplexStream> {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+        let (client, server) = tokio::io::duplex(1 << 16);
+        let app = self.app.clone();
+        tokio::spawn(async move {
+            let service =
+                hyper::service::service_fn(move |request: Request<hyper::body::Incoming>| {
+                    let mut app = app.clone();
+                    async move { tower::Service::call(&mut app, request).await }
+                });
+            let _ =
+                hyper_util::server::conn::auto::Builder::new(hyper_util::rt::TokioExecutor::new())
+                    .serve_connection_with_upgrades(hyper_util::rt::TokioIo::new(server), service)
+                    .await;
+        });
+        let mut request = "ws://controller.local/ws".into_client_request().unwrap();
+        request
+            .headers_mut()
+            .insert("authorization", auth.parse().unwrap());
+        tokio_tungstenite::client_async(request, client)
+            .await
+            .expect("the WebSocket opens")
+            .0
+    }
+
     pub(super) async fn member(
         &self,
         user_id: Option<&str>,

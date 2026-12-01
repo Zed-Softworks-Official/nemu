@@ -298,4 +298,18 @@ pub enum ClientWsMessage {
         request_id: String,
         archive: String,
     },
+    /// Starts a Service log tail (ADR-0042). LAN only.
+    #[serde(rename = "tailServiceLog")]
+    TailServiceLog {
+        #[serde(rename = "requestId")]
+        request_id: String,
+        service: crate::system::Service,
+        #[serde(default)]
+        since: Option<chrono::DateTime<chrono::Utc>>,
+    },
+    #[serde(rename = "endServiceLogTail")]
+    EndServiceLogTail {
+        #[serde(rename = "requestId")]
+        request_id: String,
+    },
 }

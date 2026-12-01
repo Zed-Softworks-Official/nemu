@@ -5,6 +5,7 @@ import { instantSchema } from './system-status.ts'
 // A Service log, read through the Controller's Log reader (ADR-0042). Only
 // Owners can read one. LAN `GET /api/system/logs/{service}?since=` and Relay
 // `getServiceLog` return the same snapshot. Every line is already redacted.
+// A tail runs only on the LAN WebSocket: Relay refuses it.
 
 /** The Controller services that run as processes, so have a Service log. */
 export const loggedServiceSchema = z.enum([
@@ -45,4 +46,56 @@ export const serviceLogErrorCode = {
     serviceLogUnreadable: 'service_log_unreadable',
     /** The service isn't a process: the Relay link, the Convex link, Wi-Fi. */
     noServiceLog: 'no_service_log',
+    /** A tail asked over Relay: it runs only on the Home network. */
+    tailNeedsLan: 'tail_needs_lan',
+    /** The Controller already runs its four tails. */
+    tailLimitReached: 'tail_limit_reached',
 } as const
+
+/** Starts a tail on the LAN WebSocket. */
+export const tailServiceLogMessageSchema = serviceLogRequestSchema.extend({
+    type: z.literal('tailServiceLog'),
+    requestId: z.string(),
+})
+
+/** Ends the client's tail. */
+export const endServiceLogTailMessageSchema = z.object({
+    type: z.literal('endServiceLogTail'),
+    requestId: z.string(),
+})
+
+/**
+ * Why a tail ended: the client closed it or its log ended (`closed`), its
+ * client sent nothing for 30 minutes (`idle`), or the client lost the LAN
+ * WebSocket (`lanLost`, which only the client reports).
+ */
+export const serviceLogTailEndReasonSchema = z.enum([
+    'closed',
+    'idle',
+    'lanLost',
+])
+export type ServiceLogTailEndReason = z.infer<
+    typeof serviceLogTailEndReasonSchema
+>
+
+/**
+ * What Core sends about a tail on the LAN WebSocket: its snapshot, each
+ * appended line, and its end. A refused tail gets a `commandResult` error.
+ */
+export const serviceLogTailEventSchema = z.discriminatedUnion('type', [
+    serviceLogSnapshotSchema.extend({
+        type: z.literal('serviceLogTailStarted'),
+        requestId: z.string(),
+    }),
+    z.object({
+        type: z.literal('serviceLogLine'),
+        requestId: z.string(),
+        line: z.string(),
+    }),
+    z.object({
+        type: z.literal('serviceLogTailEnded'),
+        requestId: z.string(),
+        reason: serviceLogTailEndReasonSchema.exclude(['lanLost']),
+    }),
+])
+export type ServiceLogTailEvent = z.infer<typeof serviceLogTailEventSchema>

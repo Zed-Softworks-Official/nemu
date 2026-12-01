@@ -202,6 +202,9 @@ async fn main() {
         service_log: Arc::new(log_reader::SocketLogReader::new(
             config.log_reader_socket.clone(),
         )),
+        service_log_tail_slots: Arc::new(tokio::sync::Semaphore::new(
+            nemu_home::service_log::MAX_TAILS,
+        )),
     };
     if let Err(error) = capabilities::history_budget::resolve_data_directory(&home).await {
         warn!(%error, "postgres data directory was not resolved");

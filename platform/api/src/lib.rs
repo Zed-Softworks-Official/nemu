@@ -19,6 +19,7 @@ mod middleware;
 mod pairing;
 mod rooms;
 mod router;
+mod service_log_tail;
 mod session;
 mod state;
 mod updates;

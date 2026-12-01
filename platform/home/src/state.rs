@@ -40,6 +40,8 @@ pub struct Home {
     pub updater: Arc<dyn UpdaterControl>,
     /// The host Log reader (ADR-0042).
     pub service_log: Arc<dyn crate::service_log::ServiceLogReader>,
+    /// One permit per live Service log tail (`service_log::MAX_TAILS`).
+    pub service_log_tail_slots: Arc<Semaphore>,
     /// CPace pairing runs in progress (ADR-0037). Memory only.
     pub pairing_runs: Arc<crate::pairing::exchange::PairingRuns>,
     /// Local sessions and their challenges. Memory only.
