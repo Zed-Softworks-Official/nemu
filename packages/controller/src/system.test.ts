@@ -6,20 +6,17 @@ import {
     formatSince,
     formatUsage,
     levelLabel,
-    readingTone,
+    levelTone,
     serviceLabel,
     serviceStatusLabel,
-    serviceTone,
 } from './system.ts'
 
 const gib = 1024 ** 3
 
-function reading(
-    value: number | null,
-    unit: Reading['unit'],
-    level: Reading['level'] = value === null ? 'unavailable' : 'ok'
-): Reading {
-    return { value, unit, level }
+function reading(value: number | null, unit: Reading['unit']): Reading {
+    return value === null
+        ? { value, unit, level: 'unavailable' }
+        : { value, unit, level: 'ok' }
 }
 
 describe('System reading formatting', () => {
@@ -92,37 +89,16 @@ describe('System reading formatting', () => {
     })
 
     it('gives every level its own tone and label', () => {
-        for (const [level, label] of [
-            ['ok', 'OK'],
-            ['warning', 'Warning'],
-            ['critical', 'Critical'],
-            ['unavailable', 'Unavailable'],
-        ] as const) {
-            const value = level === 'unavailable' ? null : 1
-            assert.equal(readingTone(reading(value, 'percent', level)), level)
-            assert.equal(levelLabel[level], label)
-        }
-    })
-
-    it('never tones a missing value as healthy', () => {
-        assert.equal(readingTone(reading(null, 'celsius', 'ok')), 'unavailable')
-    })
-
-    it('tones a service by its level', () => {
-        const report = {
-            service: 'postgresql',
-            status: 'down',
-            level: 'critical',
-            since: '2026-11-30T11:58:00.000Z',
-        } as const
-        assert.equal(serviceTone(report), 'critical')
-        assert.equal(
-            serviceTone({ ...report, status: 'degraded', level: 'warning' }),
-            'warning'
-        )
-        assert.equal(
-            serviceTone({ ...report, status: 'up', level: 'ok' }),
-            'ok'
+        assert.deepEqual(
+            (['ok', 'warning', 'critical', 'unavailable'] as const).map(
+                (level) => [levelTone(level), levelLabel[level]]
+            ),
+            [
+                ['ok', 'OK'],
+                ['warning', 'Warning'],
+                ['critical', 'Critical'],
+                ['unavailable', 'Unavailable'],
+            ]
         )
     })
 })

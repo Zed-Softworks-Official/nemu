@@ -6,11 +6,10 @@ import {
     formatSince,
     formatUsage,
     levelLabel,
+    levelTone,
     type ReadingTone,
-    readingTone,
     serviceLabel,
     serviceStatusLabel,
-    serviceTone,
 } from '@nemu/controller/system'
 import type { Reading, ServiceReport, SystemStatus } from '@nemu/protocol'
 import { Badge } from '@nemu/ui/components/badge'
@@ -258,7 +257,7 @@ function ReadingCard({
     reading: Reading
     of?: Reading
 }) {
-    const tone = readingTone(reading)
+    const tone = levelTone(reading.level)
     return (
         <Card size="sm">
             <CardContent>
@@ -294,7 +293,7 @@ function ReadingFact({
     reading: Reading
     of?: Reading
 }) {
-    const tone = readingTone(reading)
+    const tone = levelTone(reading.level)
     return (
         <Fact
             badge={<ToneBadge tone={tone} />}
@@ -407,7 +406,7 @@ const serviceBadgeVariant = {
 
 function ServiceBadge({ report }: { report: ServiceReport }) {
     return (
-        <Badge variant={serviceBadgeVariant[serviceTone(report)]}>
+        <Badge variant={serviceBadgeVariant[levelTone(report.level)]}>
             {serviceStatusLabel[report.status]}
         </Badge>
     )
