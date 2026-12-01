@@ -9,3 +9,8 @@
 2026-11-30 12:00:03.000 UTC [59] CONTEXT:  JSON data, line 1: {"state":x...
 
 PostgreSQL Database directory appears to contain a database; Skipping initialization
+	WHERE name = 'Kitchen light'
+UPDATE devices SET state = '{"on":true}'
+CREATE DATABASE kitchen_light_secrets
+server started; Kitchen light
+waiting for server to start....  VALUES ('Kitchen light')

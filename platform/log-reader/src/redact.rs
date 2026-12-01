@@ -8,7 +8,7 @@
 
 use std::sync::LazyLock;
 
-use regex::{Captures, Regex};
+use regex::{Captures, Regex, RegexSet};
 
 use crate::Service;
 
@@ -90,9 +90,52 @@ fn closing_quote(text: &str) -> Option<usize> {
 static POSTGRES_PREFIX: LazyLock<Regex> =
     LazyLock::new(|| regex(r"^(\d{4}-\d{2}-\d{2} [\d:.]+ \S+ \[\d+\] (\w+):\s+)"));
 
-/// Statements and row details carry Device state. A line without the prefix
-/// continues a multi-line statement.
+/// What the image's entrypoint and `initdb` print around a first start.
+static POSTGRES_ENTRYPOINT: LazyLock<RegexSet> = LazyLock::new(|| {
+    RegexSet::new([
+        r"^PostgreSQL Database directory appears to contain a database; Skipping initialization$",
+        r"^PostgreSQL init process complete; ready for start up\.$",
+        r#"^The files belonging to this database system will be owned by user "\w+"\.$"#,
+        r"^This user must also own the server process\.$",
+        r#"^The database cluster will be initialized with locale "[\w.@-]+"\.$"#,
+        r#"^The default database encoding has accordingly been set to "[\w-]+"\.$"#,
+        r#"^The default text search configuration will be set to "\w+"\.$"#,
+        r"^Data page checksums are (?:enabled|disabled)\.$",
+        r"^(?:fixing permissions on existing directory|creating directory) /[\w/.-]+ \.\.\. ok$",
+        r"^(?:creating subdirectories|creating configuration files|running bootstrap script|performing post-bootstrap initialization|syncing data to disk) \.\.\. ok$",
+        r"^selecting (?:dynamic shared memory implementation|default max_connections|default shared_buffers|default time zone) \.\.\. [\w/+-]+$",
+        r"^sh: locale: not found$",
+        r"^Success\. You can now start the database server using:$",
+        r"^ {4}pg_ctl -D /[\w/.-]+ -l logfile start$",
+        r#"^initdb: warning: enabling "trust" authentication for local connections$"#,
+        r"^initdb: hint: You can change this by editing pg_hba\.conf or using the option -A, or --auth-local and --auth-host, the next time you run initdb\.$",
+        r"^ done$",
+        r"^server (?:started|stopped)$",
+        r"^CREATE DATABASE$",
+        r"^/usr/local/bin/docker-entrypoint\.sh: ignoring /docker-entrypoint-initdb\.d/\*$",
+    ])
+    .expect("redaction pattern")
+});
+static POSTGRES_WAITING: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"^waiting for server to (?:start|shut down)\.+"));
+
+/// Statements and row details carry Device state. Any other line without the
+/// prefix may continue a multi-line statement.
 fn postgresql(line: &str) -> Redacted {
+    if POSTGRES_ENTRYPOINT.is_match(line) {
+        return Ok(line.to_string());
+    }
+    if let Some(waiting) = POSTGRES_WAITING.find(line) {
+        return Ok(format!(
+            "{}{}",
+            waiting.as_str(),
+            postgresql_entry(&line[waiting.end()..])?
+        ));
+    }
+    postgresql_entry(line)
+}
+
+fn postgresql_entry(line: &str) -> Redacted {
     let prefix = POSTGRES_PREFIX.captures(line).ok_or(Unredactable)?;
     match &prefix[2] {
         "DETAIL" | "STATEMENT" | "CONTEXT" | "QUERY" => Ok(format!("{}[redacted]", &prefix[1])),
@@ -148,6 +191,8 @@ fn zigbee(line: &str) -> Redacted {
                 device_topic(&received[1])
             )
         })
+    } else if let Some(known) = z2m_known(message) {
+        Some(known)
     } else {
         let message = Z2M_DEVICE_ROW.replace(message, "[device] ([ieee]): ");
         Some(QUOTED.replace_all(&message, "'[redacted]'").into_owned())
@@ -155,6 +200,36 @@ fn zigbee(line: &str) -> Redacted {
     message
         .map(|message| format!("{prefix}{message}"))
         .ok_or(Unredactable)
+}
+
+static Z2M_FIRMWARE: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"^Coordinator firmware version: '(\{.*\})'$"));
+static Z2M_FIRMWARE_TYPE: LazyLock<Regex> = LazyLock::new(|| regex(r"^[\w./-]{1,32}$"));
+static Z2M_FIRMWARE_REVISION: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"^[\w.]{1,24}(?: \[\w+\])?$"));
+static Z2M_BACKUP: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"^Wrote coordinator backup to '/[\w/.-]+'$"));
+
+/// Quoted text that names no Device: the coordinator's firmware and backup.
+fn z2m_known(message: &str) -> Option<String> {
+    if Z2M_BACKUP.is_match(message) {
+        return Some(message.to_string());
+    }
+    let firmware: serde_json::Value =
+        serde_json::from_str(&Z2M_FIRMWARE.captures(message)?[1]).ok()?;
+    let kind = firmware["type"]
+        .as_str()
+        .filter(|kind| Z2M_FIRMWARE_TYPE.is_match(kind))?;
+    let revision = match &firmware["meta"]["revision"] {
+        serde_json::Value::String(revision) if Z2M_FIRMWARE_REVISION.is_match(revision) => {
+            revision.clone()
+        }
+        serde_json::Value::Number(revision) => revision.to_string(),
+        _ => return None,
+    };
+    Some(format!(
+        "Coordinator firmware version: {kind}, revision {revision}"
+    ))
 }
 
 fn device_topic(topic: &str) -> String {
@@ -173,9 +248,24 @@ static MATTER_JS: LazyLock<Regex> =
     LazyLock::new(|| regex(r"^\d{4}-\d{2}-\d{2} [\d:.]+ \w+\s+\S+\s+"));
 static MATTER_JS_VALUE: LazyLock<Regex> = LazyLock::new(|| regex(r" = .*$"));
 
-/// A line in neither format continues a multi-line structure, which may hold
-/// Device state.
+/// Lines that continue a matter.js warning or a Node.js crash without naming
+/// a Device: a missing cluster, a stack frame, the Node.js version.
+static MATTER_SAFE_CONTINUATION: LazyLock<RegexSet> = LazyLock::new(|| {
+    RegexSet::new([
+        r"^  missing \w+ \w+: Mandatory (?:server|client) cluster \w+ is missing$",
+        r"^    at [\w$.<>\[\] ]+ \((?:file://|node:)[\w@+./:-]+:\d+:\d+\)$",
+        r"^    at (?:file://|node:)[\w@+./:-]+:\d+:\d+$",
+        r"^Node\.js v[\d.]+$",
+    ])
+    .expect("redaction pattern")
+});
+
+/// Any other line in neither format continues a multi-line structure, which
+/// may hold Device state.
 fn matter(line: &str) -> Redacted {
+    if MATTER_SAFE_CONTINUATION.is_match(line) {
+        return Ok(line.to_string());
+    }
     if MATTER_ADAPTER.is_match(line) {
         let line = core(line)?;
         return Ok(MATTER_DEVICE
