@@ -33,6 +33,7 @@ import {
     type IdentifyResponse,
     type LanSocket,
     type LanUpdateStatus,
+    MAINTENANCE_ERROR_CODE,
     type MatterWifiResponse,
     type PatchDeviceRequest,
     type PatchRoomRequest,
@@ -144,7 +145,7 @@ export class FakeController {
                   requestId: `request-${this.commands.length}`,
                   ok: false,
                   error: {
-                      code: 'maintenance',
+                      code: MAINTENANCE_ERROR_CODE,
                       message: 'the home is in maintenance',
                   },
               }
