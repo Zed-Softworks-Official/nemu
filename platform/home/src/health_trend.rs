@@ -74,7 +74,7 @@ pub(crate) struct HostSample {
 /// last recorded status, read from the database on first use.
 #[derive(Debug)]
 pub(crate) struct TrendRecorder {
-    pub(crate) journal: TrendJournal,
+    journal: TrendJournal,
     last_sampled: Option<DateTime<Utc>>,
     recorded: Option<HashMap<Service, ServiceStatus>>,
 }
@@ -86,6 +86,11 @@ impl TrendRecorder {
             last_sampled: None,
             recorded: None,
         }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn journal_path(&self) -> &std::path::Path {
+        &self.journal.path
     }
 
     /// Stores a sample when a minute has passed since the last one, and an

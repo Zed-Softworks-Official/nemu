@@ -224,7 +224,7 @@ async fn samples_and_events_older_than_24_hours_are_dropped_except_each_services
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn the_journal_holds_the_same_24_hours_as_the_trend() {
+async fn a_rollback_restores_only_the_last_24_hours_from_the_journal() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let household = household().await;
     tick(&household.home).await;
@@ -233,22 +233,34 @@ async fn the_journal_holds_the_same_24_hours_as_the_trend() {
     tick(&household.home).await;
     household.advance(Duration::hours(1) + Duration::seconds(1));
     tick(&household.home).await;
+    let before = household.trend().await;
 
-    let body = household.trend().await;
-    let journal = nemu_home::test_support::health_trend_journal(&household.home.state.system);
-    let journaled = |kind: &str| -> Vec<Value> {
-        journal
-            .iter()
-            .filter_map(|entry| entry.get(kind).cloned())
-            .collect()
-    };
-    assert_eq!(Value::Array(journaled("sample")), body["samples"]);
-    let mut journal_events = journaled("event");
-    let mut trend_events = body["events"].as_array().unwrap().clone();
+    nemu_home::test_support::clear_health_trend(&household.home.state.db).await;
+    let restarted = household.home.restarted_on(household.host.clone());
+    let clock = &restarted.state.system;
+    clock.advance(household.now() - clock.now() + Duration::minutes(1));
+    restarted.state.health.set_mqtt(true);
+    nemu_home::system::tick(&restarted.state).await;
+
+    let session = open_session(&restarted, &household.owner).await.unwrap();
+    let after = trend(&restarted, &session, None).await;
+    let samples = after["samples"].as_array().unwrap();
+    assert_eq!(samples.len(), 3, "{after}");
+    assert_eq!(samples[..2], before["samples"].as_array().unwrap()[..]);
+    let mut restored = after["events"].as_array().unwrap().clone();
+    let core_start = restored.pop().unwrap();
+    assert_eq!(core_start["service"], "core");
+    let mut kept: Vec<Value> = before["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["service"] != "core")
+        .cloned()
+        .collect();
     let by_service = |event: &Value| event["service"].as_str().unwrap().to_string();
-    journal_events.sort_by_key(by_service);
-    trend_events.sort_by_key(by_service);
-    assert_eq!(journal_events, trend_events);
+    restored.sort_by_key(by_service);
+    kept.sort_by_key(by_service);
+    assert_eq!(restored, kept);
 }
 
 #[tokio::test]

@@ -30,7 +30,7 @@ pub(super) enum Entry {
 
 #[derive(Debug)]
 pub(crate) struct TrendJournal {
-    pub(crate) path: PathBuf,
+    pub(super) path: PathBuf,
     compacted_at: Option<DateTime<Utc>>,
 }
 
@@ -108,4 +108,64 @@ fn lines(entries: &[Entry]) -> String {
         .filter_map(|entry| serde_json::to_string(entry).ok())
         .map(|line| line + "\n")
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::system::ServiceStatus;
+
+    fn sample(at: DateTime<Utc>) -> Entry {
+        Entry::Sample(TrendSample {
+            sampled_at: at,
+            cpu_percent: None,
+            cpu_temperature_celsius: None,
+            memory_used_bytes: None,
+            disk_used_bytes: None,
+        })
+    }
+
+    fn event(service: Service, at: DateTime<Utc>) -> Entry {
+        Entry::Event(ServiceEvent {
+            service,
+            status: ServiceStatus::Up,
+            at,
+        })
+    }
+
+    fn times(entries: &[Entry]) -> Vec<(&'static str, DateTime<Utc>)> {
+        entries
+            .iter()
+            .map(|entry| match entry {
+                Entry::Sample(sample) => ("sample", sample.sampled_at),
+                Entry::Event(event) => ("event", event.at),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn keeps_the_last_24_hours_and_each_services_latest_event() {
+        let start = Utc::now();
+        let mut journal = TrendJournal::new(crate::test_support::test_file("trend.journal"));
+        journal
+            .append(
+                start,
+                vec![
+                    sample(start),
+                    event(Service::Core, start),
+                    event(Service::Zigbee, start),
+                ],
+            )
+            .unwrap();
+        let later = start + Duration::hours(24) + Duration::seconds(1);
+
+        journal
+            .append(later, vec![sample(later), event(Service::Core, later)])
+            .unwrap();
+
+        assert_eq!(
+            times(&journal.read().unwrap()),
+            [("event", start), ("sample", later), ("event", later)]
+        );
+    }
 }
