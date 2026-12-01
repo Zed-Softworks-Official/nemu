@@ -201,7 +201,10 @@ fn a_snapshot_keeps_at_most_256_kb_of_the_most_recent_lines() {
     let line_bytes = 1_000;
     let fit = 256 * 1024 / line_bytes;
     let width = line_bytes - " INFO steady line".len();
-    let source = Recorded::with(Service::Updater, numbered(400, width));
+    let padded = (0..400)
+        .map(|n| format!("{n:>width$} INFO steady line"))
+        .collect();
+    let source = Recorded::with(Service::Updater, padded);
     let replies = request(&source, json!({"op": "snapshot", "service": "updater"}));
     let lines = lines_of(&replies[0]);
     assert_eq!(lines.len(), fit);
@@ -847,6 +850,27 @@ fn core_masks_a_line_that_continues_a_message_but_keeps_a_panic_header() {
             "thread 'tokio-runtime-worker' panicked at home/src/devices.rs:120:9:",
             "[redacted line]",
             "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace",
+        ]
+    );
+}
+
+#[test]
+fn a_bare_hex_secret_is_redacted_but_digests_and_commit_hashes_are_kept() {
+    let source = Recorded::with(
+        Service::Updater,
+        vec![
+            "2026-11-30T12:00:11+0000 nemu-controller updater[812]: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08".to_string(),
+            "2026-11-30T12:00:12+0000 nemu-controller updater[812]: updater: pulled ghcr.io/nemu/core@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef".to_string(),
+            "2026-11-30T12:00:13+0000 nemu-controller updater[812]: updater: Release built from 0123456789abcdef0123456789abcdef01234567".to_string(),
+        ],
+    );
+    let replies = request(&source, json!({"op": "snapshot", "service": "updater"}));
+    assert_eq!(
+        lines_of(&replies[0]),
+        [
+            "[redacted line]",
+            "2026-11-30T12:00:12+0000 nemu-controller updater[812]: updater: pulled ghcr.io/nemu/core@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            "2026-11-30T12:00:13+0000 nemu-controller updater[812]: updater: Release built from 0123456789abcdef0123456789abcdef01234567",
         ]
     );
 }
