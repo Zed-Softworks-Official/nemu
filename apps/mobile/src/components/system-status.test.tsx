@@ -66,16 +66,18 @@ describe.each([
 
         expect(await screen.findByLabelText('CPU: 12.5%')).toBeTruthy()
         expect(screen.getByLabelText('CPU temperature: 48.5 °C')).toBeTruthy()
-        expect(screen.getByLabelText('RAM: 2.1 GB of 8.6 GB')).toBeTruthy()
-        expect(screen.getByLabelText('Disk: 8.6 GB of 34.4 GB')).toBeTruthy()
-        expect(screen.getByLabelText('Disk free: 25.8 GB')).toBeTruthy()
-        expect(screen.getByLabelText('Database: 268 MB')).toBeTruthy()
-        expect(screen.getByLabelText('History: 134 MB of 2.1 GB')).toBeTruthy()
-        expect(screen.getByLabelText('Free-space floor: 8.6 GB')).toBeTruthy()
+        expect(screen.getByLabelText('RAM: 2.0 GB of 8.0 GB')).toBeTruthy()
+        expect(screen.getByLabelText('Disk: 8.0 GB of 32.0 GB')).toBeTruthy()
+        expect(screen.getByLabelText('Disk free: 24.0 GB')).toBeTruthy()
+        expect(screen.getByLabelText('Database: 256.0 MB')).toBeTruthy()
+        expect(
+            screen.getByLabelText('History: 128.0 MB of 2.0 GB')
+        ).toBeTruthy()
+        expect(screen.getByLabelText('Free-space floor: 8.0 GB')).toBeTruthy()
         expect(screen.getByLabelText('Platform version: 0.3.0')).toBeTruthy()
         expect(screen.getByLabelText('Release channel: Stable')).toBeTruthy()
         expect(screen.getByLabelText('Core uptime: 10 min')).toBeTruthy()
-        expect(screen.getByLabelText('Host uptime: 1 h 0 min')).toBeTruthy()
+        expect(screen.getByLabelText('Host uptime: 1 h')).toBeTruthy()
         expect(
             screen.getByLabelText('Controller ID: nemu_00000000feedbeef')
         ).toBeTruthy()
@@ -115,7 +117,7 @@ describe('System screen readings', () => {
             await screen.findByLabelText('CPU temperature: 81 °C, critical')
         ).toBeTruthy()
         expect(
-            screen.getByLabelText('RAM: 7.5 GB of 8.6 GB, warning')
+            screen.getByLabelText('RAM: 7.0 GB of 8.0 GB, warning')
         ).toBeTruthy()
         expect(
             screen.getByLabelText('PostgreSQL: Down for 2 min, critical')
@@ -160,7 +162,7 @@ describe('System screen readings', () => {
 
         expect(
             await screen.findByLabelText(
-                'Convex link: Degraded for 1 h 0 min, warning'
+                'Convex link: Degraded for 1 h, warning'
             )
         ).toBeTruthy()
         expect(
