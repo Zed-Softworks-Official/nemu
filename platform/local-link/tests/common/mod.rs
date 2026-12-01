@@ -170,3 +170,18 @@ async fn read_frames(
         }
     }
 }
+
+/// A UDP port on loopback that nothing was bound to a moment ago.
+pub fn free_udp_port() -> u16 {
+    std::net::UdpSocket::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+pub fn sdp_attribute<'a>(sdp: &'a str, name: &str) -> &'a str {
+    sdp.lines()
+        .find_map(|line| line.trim().strip_prefix(&format!("a={name}:")))
+        .unwrap_or_else(|| panic!("no a={name} in {sdp}"))
+}
