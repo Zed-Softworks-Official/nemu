@@ -357,12 +357,31 @@ fn zigbee_masks_device_names_ieee_addresses_and_payloads() {
             "[2026-11-30 12:00:13] error: \tz2m: Publish '[redacted]' '[redacted]' to '[redacted]' failed: '[redacted]'",
             "[2026-11-30 12:00:14] info: \tz2m: Coordinator firmware version: '[redacted]'",
             "[2026-11-30 12:00:15] info: \tzh:controller: Wrote coordinator backup to '[redacted]'",
+            "[redacted line]",
+            "[redacted line]",
         ]
     );
 }
 
 #[test]
-fn matter_masks_node_ids_device_ids_and_attribute_values() {
+fn zigbee_startup_output_comes_back_unchanged() {
+    let path = format!(
+        "{}/tests/fixtures/zigbee-startup.log",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let recorded: Vec<String> = std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(
+        redacted(Service::Zigbee, "zigbee", "zigbee-startup.log"),
+        recorded
+    );
+}
+
+#[test]
+fn matter_masks_node_ids_device_ids_pairing_discriminators_and_attribute_values() {
     assert_eq!(
         redacted(Service::Matter, "matter", "matter.log"),
         [
@@ -392,12 +411,12 @@ fn matter_masks_node_ids_device_ids_and_attribute_values() {
             "2026-11-30T12:01:07.000Z INFO matter node [node-id] is Connected",
             "2026-11-30T12:01:08.000Z INFO matter removed node [node-id] (forgotten)",
             "2026-11-30T12:01:09.000Z INFO matter commissioning over BLE with home Wi-Fi",
-            "2026-11-30T12:01:10.000Z INFO matter BLE commission failed; trying on-network: discovery of node with discriminator 15 failed: No commissionable device was discovered",
-            "2026-11-30T12:01:11.000Z INFO matter on-network commission failed: discovery of node with discriminator 15 failed: No commissionable device was discovered",
+            "2026-11-30T12:01:10.000Z INFO matter BLE commission failed; trying on-network: discovery of node with discriminator [redacted] failed: No commissionable device was discovered",
+            "2026-11-30T12:01:11.000Z INFO matter on-network commission failed: discovery of node with discriminator [redacted] failed: No commissionable device was discovered",
             "2026-11-30T12:01:11.000Z WARN matter commissioning failed: Put the device back in pairing mode and keep it near the controller.",
             "2026-11-30T12:01:12.000Z INFO matter SIGTERM: stopping",
             "2026-11-30 12:01:12.100 WARN NodeJsDirectoryLock Storage \"nemu-matter\" was not closed before process exit; removing orphaned lock. Please close any opened storage during shutdown.",
-            "2026-11-30 12:01:20.000 FATAL Unhandled Unhandled error detected: [address-in-use] Cannot bind [payload]:5540 because port is already in use",
+            "2026-11-30 12:01:20.000 FATAL Unhandled Unhandled error detected: [address-in-use] Cannot bind {::}:5540 because port is already in use",
             "[redacted line]",
             "[redacted line]",
             "[redacted line]",
@@ -408,6 +427,7 @@ fn matter_masks_node_ids_device_ids_and_attribute_values() {
             "Node.js v22.22.0",
             "[redacted line]",
             "[redacted line]",
+            "2026-11-30 12:01:21.000 ERROR Unhandled Cannot bind [payload]:5540 because port is already in use",
         ]
     );
 }
@@ -458,7 +478,7 @@ fn a_tail_sends_the_snapshot_then_new_redacted_lines_until_the_client_closes() {
         let snapshot = reply(&mut reader);
         assert_eq!(snapshot["ok"], true);
         assert_eq!(snapshot["truncated"], false);
-        assert_eq!(lines_of(&snapshot).len(), 19);
+        assert_eq!(lines_of(&snapshot).len(), 21);
 
         live.write("[2026-11-30 12:01:00] info: \tz2m: Device 'Porch light' left the network");
         live.write("[2026-11-30 12:01:01] info: \tz2m:mqtt: MQTT publish: topic 'zigbee2mqtt/Porch light', payload '{\"state\":\"OFF\"}'");

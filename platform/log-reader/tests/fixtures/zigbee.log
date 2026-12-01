@@ -17,3 +17,5 @@ Using '/app/data' as data directory
 [2026-11-30 12:00:13] error: 	z2m: Publish 'get' 'state' to 'Porch light' failed: 'Error: ZCL command 0x00124b0029a1b2c3/1 genOnOff.read(["onOff"], {"timeout":10000,"disableResponse":false,"disableRecovery":false,"disableDefaultResponse":true,"direction":0,"reservedBits":0,"writeUndiv":false}) failed (failed to send ZCL request (62) Error: Failed APS-DATA.request with confirm status: ApsNoAck (0xa7))'
 [2026-11-30 12:00:14] info: 	z2m: Coordinator firmware version: '{"meta":{"revision":"Porch light"},"type":"ConBee2/RaspBee2"}'
 [2026-11-30 12:00:15] info: 	zh:controller: Wrote coordinator backup to '/app/data/Porch light.json'
+"linkquality":120,"state":"ON","brightness":200
+  at Device 'Garden light' (0x00124b00aabbccdd)

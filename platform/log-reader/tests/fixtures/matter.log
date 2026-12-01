@@ -40,3 +40,4 @@ AddressInUseError: Cannot bind {::}:5540 because port is already in use
 Node.js v22.22.0
   missing Kitchen light: {"onOff":true}
     at Kitchen light = true
+2026-11-30 12:01:21.000 ERROR Unhandled Cannot bind {12:34}:5540 because port is already in use
