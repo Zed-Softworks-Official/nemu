@@ -190,6 +190,71 @@ describe('System page', () => {
         ])
     })
 
+    describe('Log action', () => {
+        const everyService: SystemStatus['services'] = [
+            'core',
+            'postgresql',
+            'mqttBroker',
+            'zigbee',
+            'matter',
+            'updater',
+            'logReader',
+            'relayLink',
+            'convexLink',
+            'wifi',
+        ].map((service) => ({
+            service,
+            status: 'up',
+            level: 'ok',
+            since: '2026-11-30T14:00:00Z',
+        }))
+
+        function logLinks(): Record<string, string | null> {
+            return Object.fromEntries(
+                screen
+                    .getAllByRole('link', { name: /log$/ })
+                    .map((link) => [
+                        link.getAttribute('aria-label'),
+                        link.getAttribute('href'),
+                    ])
+            )
+        }
+
+        it('opens the Service log of each service that runs as a process, for an Owner', async () => {
+            const controller = home()
+            controller.role = 'owner'
+            controller.systemStatus.services = everyService
+            renderWithController(<SystemDashboard />, controller)
+
+            await screen.findByRole('list', { name: 'Services' })
+            await screen.findByRole('link', { name: 'Open Core log' })
+            expect(logLinks()).toEqual({
+                'Open Core log': '/system/services/core/log',
+                'Open PostgreSQL log': '/system/services/postgresql/log',
+                'Open MQTT broker log': '/system/services/mqttBroker/log',
+                'Open Zigbee log': '/system/services/zigbee/log',
+                'Open Matter adapter log': '/system/services/matter/log',
+                'Open Updater log': '/system/services/updater/log',
+                'Open Log reader log': '/system/services/logReader/log',
+            })
+        })
+
+        it('is hidden from a Member', async () => {
+            const controller = home()
+            controller.role = 'member'
+            controller.systemStatus.services = everyService
+            renderWithController(<SystemDashboard />, controller)
+
+            await screen.findByRole('list', { name: 'Services' })
+            await waitFor(() =>
+                expect(controller.sessionRequests).not.toHaveLength(0)
+            )
+            expect(
+                screen.queryByRole('link', { name: /log$/ })
+            ).not.toBeInTheDocument()
+        })
+    })
+
     it('keeps the last-known readings greyed out while the Controller is unreachable', async () => {
         vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
         const controller = home()

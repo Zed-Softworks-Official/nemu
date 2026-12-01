@@ -5,6 +5,7 @@ import {
     formatReading,
     formatSince,
     formatUsage,
+    hasServiceLog,
     levelLabel,
     releaseChannelLabel,
     serviceLabel,
@@ -28,11 +29,13 @@ import {
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import { cn } from '@nemu/ui/lib/utils'
 import {
+    LogsIcon,
     RefreshCwIcon,
     ServerOffIcon,
     ShieldCheckIcon,
     TriangleAlertIcon,
 } from 'lucide-react'
+import Link from 'next/link'
 import { type ReactNode, useEffect, useState } from 'react'
 import { lastUpdatedLabel } from '~/lib/system-presentation'
 import { PageHeader } from './page-header'
@@ -45,6 +48,7 @@ type Snapshot = { status: SystemStatus; readAt: number }
 export function SystemDashboard() {
     const { status, unreachable, getSystemStatus, reprobe } = useController()
     const connected = status.mode === 'lan' || status.mode === 'relay'
+    const isOwner = useIsOwner(connected)
     const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
     const [readFailed, setReadFailed] = useState(false)
     const [attempt, setAttempt] = useState(0)
@@ -111,7 +115,11 @@ export function SystemDashboard() {
                 />
             ) : null}
             {snapshot ? (
-                <SystemReadings stale={stale} status={snapshot.status} />
+                <SystemReadings
+                    isOwner={isOwner}
+                    stale={stale}
+                    status={snapshot.status}
+                />
             ) : stale ? null : (
                 <SystemSkeleton />
             )}
@@ -126,12 +134,33 @@ export function SystemDashboard() {
     )
 }
 
+function useIsOwner(connected: boolean): boolean {
+    const { getSession } = useController()
+    const [isOwner, setIsOwner] = useState(false)
+    useEffect(() => {
+        if (!connected) return
+        let cancelled = false
+        getSession().then(
+            ({ role }) => {
+                if (!cancelled) setIsOwner(role === 'owner')
+            },
+            () => {}
+        )
+        return () => {
+            cancelled = true
+        }
+    }, [connected, getSession])
+    return isOwner
+}
+
 function SystemReadings({
     status,
     stale,
+    isOwner,
 }: {
     status: SystemStatus
     stale: boolean
+    isOwner: boolean
 }) {
     const { identity, host, storage } = status
     return (
@@ -238,7 +267,7 @@ function SystemReadings({
                     </CardContent>
                 </Card>
             </div>
-            <ServicesCard services={status.services} />
+            <ServicesCard isOwner={isOwner} services={status.services} />
         </section>
     )
 }
@@ -355,7 +384,13 @@ function ToneBadge({ tone }: { tone: ReadingLevel }) {
     return null
 }
 
-function ServicesCard({ services }: { services: ServiceReport[] }) {
+function ServicesCard({
+    services,
+    isOwner,
+}: {
+    services: ServiceReport[]
+    isOwner: boolean
+}) {
     const now = Date.now()
     return (
         <Card>
@@ -380,6 +415,17 @@ function ServicesCard({ services }: { services: ServiceReport[] }) {
                             <span className="flex items-center gap-3">
                                 <ServiceSince now={now} since={report.since} />
                                 <ServiceBadge report={report} />
+                                {isOwner && hasServiceLog(report.service) ? (
+                                    <Button asChild size="sm" variant="ghost">
+                                        <Link
+                                            aria-label={`Open ${serviceLabel(report.service)} log`}
+                                            href={`/system/services/${report.service}/log`}
+                                        >
+                                            <LogsIcon data-icon="inline-start" />
+                                            Log
+                                        </Link>
+                                    </Button>
+                                ) : null}
                             </span>
                         </li>
                     ))}
