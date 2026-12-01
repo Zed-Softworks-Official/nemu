@@ -836,6 +836,33 @@ mod tests {
         }
 
         #[test]
+        fn a_retried_rollback_left_stuck_by_an_older_updater_reports_its_update() {
+            let driven = Driven::new();
+            let daemon = driven.daemon(every_service_changes());
+            handle_line(r#"{"op":"install"}"#, &daemon);
+            *driven.world.during.lock().unwrap() = vec![(0, core_down())];
+            handle_line(r#"{"op":"rollback"}"#, &daemon);
+            // An Updater that predates Update records leaves neither file.
+            std::fs::remove_file(driven.home.path().join("updater/update.json")).unwrap();
+            std::fs::remove_file(driven.home.path().join("updater/update-result.json")).unwrap();
+            driven.seen.lock().unwrap().clear();
+
+            *driven.world.during.lock().unwrap() = vec![(0, healthy())];
+            daemon.hourly();
+
+            let updates = driven.updates();
+            assert_eq!(steps_seen(&updates), ["rollingBack", "checkingHealth"]);
+            for update in &updates {
+                assert_eq!(update["kind"], "rollback");
+                assert_eq!(update["reason"], Value::Null);
+            }
+            let after = local_status(&daemon);
+            assert_eq!(after["update"], Value::Null);
+            assert_eq!(after["rollbackStuck"], false);
+            assert_eq!(after["lastUpdateResult"], json!({"outcome": "rolledBack"}));
+        }
+
+        #[test]
         fn the_update_result_outlives_a_restart_until_the_next_update_starts() {
             let driven = Driven::new();
             let daemon = driven.daemon(every_service_changes());

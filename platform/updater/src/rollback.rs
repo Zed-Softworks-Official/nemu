@@ -77,6 +77,9 @@ pub fn rollback(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), Rollb
         return Ok(());
     }
     if rollback_stuck(controller_dir) {
+        if update::current(controller_dir).is_none() {
+            begin_rollback(controller_dir, env, None);
+        }
         return finish_restore(controller_dir, env);
     }
     if install::maintenance_mode(controller_dir) {
@@ -89,6 +92,11 @@ pub fn rollback(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), Rollb
         return Err(RollbackError::AlreadyRolledBack);
     }
     install::set_maintenance(controller_dir, true).map_err(unavailable)?;
+    begin_rollback(controller_dir, env, Some(RollbackReason::OwnerRequested));
+    finish_restore(controller_dir, env)
+}
+
+fn begin_rollback(controller_dir: &Path, env: &InstallEnv<'_>, reason: Option<RollbackReason>) {
     let target = snapshot_release(&controller_dir.join(SNAPSHOT_DIR))
         .ok()
         .and_then(|stored| stored.platform_version);
@@ -96,8 +104,7 @@ pub fn rollback(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), Rollb
         .ok()
         .flatten()
         .and_then(|stored| stored.platform_version);
-    update::begin_owner_rollback(controller_dir, target, previous, env.clock.now());
-    finish_restore(controller_dir, env)
+    update::begin_rollback(controller_dir, target, previous, env.clock.now(), reason);
 }
 
 /// Restores the snapshot after an install failed past the snapshot.
