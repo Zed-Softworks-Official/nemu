@@ -4,7 +4,10 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use ed25519_dalek::VerifyingKey;
 
-use crate::manifest::{ManifestHost, ReleaseManifest, SettingMigration, log_reader_stack_path};
+use crate::manifest::{
+    ManifestHost, ReleaseManifest, ServiceImage, SettingMigration, log_reader_stack_path,
+};
+use crate::update::{self, Meter, RollbackReason, UpdateStep};
 use crate::{
     ReleaseChannel, StatusError, read_stored_release, release_is_eligible, write_stored_release,
 };
@@ -17,7 +20,7 @@ pub(crate) const BINARY_DIR: &str = "updater/bin";
 pub(crate) const LOG_READER_BINARY: &str = "log-reader/nemu-logs";
 pub(crate) const PREVIOUS_LOG_READER: &str = "previous-log-reader";
 pub(crate) const HOURLY_CHECK_DEFAULT_SECS: u64 = 60 * 60;
-const HEALTH_GATE_SECS: u64 = 60;
+pub(crate) const HEALTH_GATE_SECS: u64 = 60;
 const HEALTH_GATE_LIMIT_SECS: u64 = 600;
 const GIB: u64 = 1024 * 1024 * 1024;
 /// Room kept free beyond the rollback snapshot for image pulls and the running
@@ -212,20 +215,44 @@ pub fn install(
     let matter_required = core_was_up && before.matter_online;
     let running = env.runtime.services().map_err(InstallError::Unavailable)?;
     let changed_stacks = changed_stack_files(controller_dir, &manifest);
+    let previous = read_stored_release(controller_dir)
+        .ok()
+        .flatten()
+        .and_then(|stored| stored.platform_version);
 
     set_maintenance(controller_dir, true)?;
+    let mut preparing = update::begin_install(
+        controller_dir,
+        &manifest.platform_version,
+        previous,
+        env.clock.now(),
+        snapshot_bytes,
+    );
     if let Err(error) = env.runtime.quiesce() {
         set_maintenance(controller_dir, false)?;
+        update::abandoned(controller_dir, RollbackReason::SnapshotFailed);
         return Err(InstallError::Unavailable(error));
     }
-    if let Err(error) = write_snapshot(controller_dir, &running, zigbee_required, matter_required) {
+    if let Err(error) = write_snapshot(
+        controller_dir,
+        &running,
+        zigbee_required,
+        matter_required,
+        &mut preparing,
+    ) {
         let _ = env.runtime.resume();
         clear_snapshot(controller_dir);
         set_maintenance(controller_dir, false)?;
+        update::abandoned(controller_dir, RollbackReason::SnapshotFailed);
         return Err(error);
     }
+    preparing.complete();
     if let Err(error) = env.runtime.resume() {
-        let _ = crate::rollback::restore_after_failed_gate(controller_dir, env);
+        let _ = crate::rollback::restore_after_failed_install(
+            controller_dir,
+            env,
+            RollbackReason::RecreateFailed,
+        );
         return Err(InstallError::Unavailable(error));
     }
     if let Err(error) = apply_release(
@@ -237,7 +264,11 @@ pub fn install(
         &changed_stacks,
         env,
     ) {
-        let _ = crate::rollback::restore_after_failed_gate(controller_dir, env);
+        let _ = crate::rollback::restore_after_failed_install(
+            controller_dir,
+            env,
+            RollbackReason::RecreateFailed,
+        );
         return Err(error);
     }
     let gate = GateRequirements {
@@ -245,27 +276,41 @@ pub fn install(
         matter: matter_required,
         log_reader: log_reader.is_some(),
     };
-    if let Err(error) = wait_for_health(env, gate) {
-        let _ = crate::rollback::restore_after_failed_gate(controller_dir, env);
+    if let Err(error) = wait_for_health(controller_dir, env, gate) {
+        let _ = crate::rollback::restore_after_failed_install(
+            controller_dir,
+            env,
+            RollbackReason::HealthCheckFailed,
+        );
         return Err(error);
     }
-
-    if let Err(error) = commit_binary(controller_dir, &binary) {
-        let _ = crate::rollback::restore_after_failed_gate(controller_dir, env);
-        return Err(error);
-    }
-    if let Some(next_pin) = next_pin
-        && let Err(error) = crate::wrapper::commit_pin(controller_dir, &next_pin)
-    {
-        let _ = crate::rollback::restore_after_failed_gate(controller_dir, env);
-        return Err(InstallError::Unavailable(error.to_string()));
-    }
-    if let Err(error) = record_installed(controller_dir, &manifest, env.arch) {
-        let _ = crate::rollback::restore_after_failed_gate(controller_dir, env);
+    if let Err(error) = commit(controller_dir, &manifest, &binary, next_pin, env.arch) {
+        let _ = crate::rollback::restore_after_failed_install(
+            controller_dir,
+            env,
+            RollbackReason::CommitFailed,
+        );
         return Err(error);
     }
     set_maintenance(controller_dir, false)?;
+    update::installed(controller_dir, &manifest.platform_version);
     Ok(())
+}
+
+/// Makes the healthy Release the one the wrapper starts and the Home records.
+fn commit(
+    controller_dir: &Path,
+    manifest: &ReleaseManifest,
+    binary: &[u8],
+    next_pin: Option<VerifyingKey>,
+    arch: UpdaterArch,
+) -> Result<(), InstallError> {
+    commit_binary(controller_dir, binary)?;
+    if let Some(next_pin) = next_pin {
+        crate::wrapper::commit_pin(controller_dir, &next_pin)
+            .map_err(|error| InstallError::Unavailable(error.to_string()))?;
+    }
+    record_installed(controller_dir, manifest, arch)
 }
 
 /// Installs a newer Release when the stored interval has elapsed.
@@ -432,33 +477,18 @@ fn apply_release(
         .runtime
         .definition_hashes()
         .map_err(InstallError::Unavailable)?;
-    for service in &manifest.services {
-        let current = running.iter().find(|item| item.service == service.service);
-        let digest_changed = current
-            .map(|item| item.digest != service.digest)
-            .unwrap_or(true);
-        let mount_changed = current
-            .map(|item| {
-                item.mounted_stack_files
-                    .iter()
-                    .any(|path| changed_stacks.iter().any(|changed| changed == path))
-            })
-            .unwrap_or(false);
-        // Compared with what the container was created from, not with the
-        // previous stack file: an older Updater may have written this
-        // definition without recreating the service.
-        let definition_changed = current
-            .and_then(|item| item.definition_hash.as_deref())
-            .is_some_and(|created_from| {
-                defined
-                    .iter()
-                    .any(|(name, hash)| name == &service.service && hash.as_str() != created_from)
-            });
-        if digest_changed || mount_changed || definition_changed {
-            env.runtime
-                .recreate(&service.service, &service.digest)
-                .map_err(InstallError::Unavailable)?;
-        }
+    let changed: Vec<_> = manifest
+        .services
+        .iter()
+        .filter(|service| service_changed(service, running, changed_stacks, &defined))
+        .collect();
+    let mut installing =
+        update::enter(controller_dir, UpdateStep::Installing, changed.len() as u64);
+    for service in changed {
+        env.runtime
+            .recreate(&service.service, &service.digest)
+            .map_err(InstallError::Unavailable)?;
+        installing.add(1);
     }
     if changed_stacks
         .iter()
@@ -480,6 +510,38 @@ fn apply_release(
     Ok(())
 }
 
+/// A service is recreated when its image, a stack file it mounts, or its
+/// compose definition changed.
+fn service_changed(
+    service: &ServiceImage,
+    running: &[RunningService],
+    changed_stacks: &[String],
+    defined: &[(String, String)],
+) -> bool {
+    let current = running.iter().find(|item| item.service == service.service);
+    let digest_changed = current
+        .map(|item| item.digest != service.digest)
+        .unwrap_or(true);
+    let mount_changed = current
+        .map(|item| {
+            item.mounted_stack_files
+                .iter()
+                .any(|path| changed_stacks.iter().any(|changed| changed == path))
+        })
+        .unwrap_or(false);
+    // Compared with what the container was created from, not with the
+    // previous stack file: an older Updater may have written this
+    // definition without recreating the service.
+    let definition_changed = current
+        .and_then(|item| item.definition_hash.as_deref())
+        .is_some_and(|created_from| {
+            defined
+                .iter()
+                .any(|(name, hash)| name == &service.service && hash.as_str() != created_from)
+        });
+    digest_changed || mount_changed || definition_changed
+}
+
 /// What must be up, beside Core and its dependencies, for the gate to pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct GateRequirements {
@@ -488,10 +550,14 @@ pub(crate) struct GateRequirements {
     pub log_reader: bool,
 }
 
+/// Passes after [`HEALTH_GATE_SECS`] in a row with Core and every required
+/// service healthy. Any flap starts the count again.
 pub(crate) fn wait_for_health(
+    controller_dir: &Path,
     env: &InstallEnv<'_>,
     required: GateRequirements,
 ) -> Result<(), InstallError> {
+    let mut checking = update::enter(controller_dir, UpdateStep::CheckingHealth, HEALTH_GATE_SECS);
     let started = env.clock.now();
     let mut healthy_since = None;
     loop {
@@ -500,16 +566,20 @@ pub(crate) fn wait_for_health(
             return Err(InstallError::HealthGate);
         }
         let sample = env.health.during_gate(now);
-        if sample.core_healthy() {
+        let healthy = sample.core_healthy()
+            && (!required.zigbee || sample.zigbee_online)
+            && (!required.matter || sample.matter_online)
+            && (!required.log_reader || sample.log_reader_answers);
+        if healthy {
             let since = *healthy_since.get_or_insert(now);
-            let required_up = (!required.zigbee || sample.zigbee_online)
-                && (!required.matter || sample.matter_online)
-                && (!required.log_reader || sample.log_reader_answers);
-            if required_up && now.saturating_sub(since) >= HEALTH_GATE_SECS {
+            let seconds = now.saturating_sub(since);
+            checking.set(seconds);
+            if seconds >= HEALTH_GATE_SECS {
                 return Ok(());
             }
         } else {
             healthy_since = None;
+            checking.set(0);
         }
         let next = now.saturating_add(1);
         if !env.clock.wait_until(next) || env.clock.now() <= now {
@@ -684,6 +754,7 @@ fn write_snapshot(
     running: &[RunningService],
     zigbee_required: bool,
     matter_required: bool,
+    meter: &mut Meter<'_>,
 ) -> Result<(), InstallError> {
     let root = controller_dir.join(SNAPSHOT_DIR);
     if root.exists() {
@@ -691,24 +762,31 @@ fn write_snapshot(
     }
     std::fs::create_dir_all(&root).map_err(|_| InstallError::SnapshotFailed)?;
     for (source, dest) in SNAPSHOT_TREES {
-        copy_tree(&controller_dir.join(source), &root.join(dest))?;
+        copy_tree(&controller_dir.join(source), &root.join(dest), meter)?;
     }
     for path in STACK_FILES {
-        copy_tree(&controller_dir.join(path), &root.join("stack").join(path))?;
+        copy_tree(
+            &controller_dir.join(path),
+            &root.join("stack").join(path),
+            meter,
+        )?;
     }
     copy_tree(
         &controller_dir.join(MATTER_TRUST_ROOT_SCRIPT),
         &root.join("stack").join(MATTER_TRUST_ROOT_SCRIPT),
+        meter,
     )?;
     copy_tree(
         &controller_dir.join(LOG_READER_BINARY),
         &root.join(PREVIOUS_LOG_READER),
+        meter,
     )?;
     let generation = current_generation(controller_dir);
     if generation > 0 {
         copy_tree(
             &controller_dir.join(BINARY_DIR).join(generation.to_string()),
             &root.join("previous-updater"),
+            meter,
         )?;
     }
     crate::rollback::capture(
@@ -726,7 +804,12 @@ fn clear_snapshot(controller_dir: &Path) {
     let _ = std::fs::remove_dir_all(controller_dir.join(SNAPSHOT_DIR));
 }
 
-pub(crate) fn copy_tree(source: &Path, dest: &Path) -> Result<(), InstallError> {
+/// Copies `source` to `dest`, counting the bytes copied on `meter`.
+pub(crate) fn copy_tree(
+    source: &Path,
+    dest: &Path,
+    meter: &mut Meter<'_>,
+) -> Result<(), InstallError> {
     if !source.exists() {
         return Ok(());
     }
@@ -734,19 +817,20 @@ pub(crate) fn copy_tree(source: &Path, dest: &Path) -> Result<(), InstallError> 
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent).map_err(|_| InstallError::SnapshotFailed)?;
         }
-        std::fs::copy(source, dest).map_err(|_| InstallError::SnapshotFailed)?;
+        let copied = std::fs::copy(source, dest).map_err(|_| InstallError::SnapshotFailed)?;
+        meter.add(copied);
         return Ok(());
     }
     std::fs::create_dir_all(dest).map_err(|_| InstallError::SnapshotFailed)?;
     let entries = std::fs::read_dir(source).map_err(|_| InstallError::SnapshotFailed)?;
     for entry in entries {
         let entry = entry.map_err(|_| InstallError::SnapshotFailed)?;
-        copy_tree(&entry.path(), &dest.join(entry.file_name()))?;
+        copy_tree(&entry.path(), &dest.join(entry.file_name()), meter)?;
     }
     Ok(())
 }
 
-fn tree_size(path: &Path) -> u64 {
+pub(crate) fn tree_size(path: &Path) -> u64 {
     if !path.exists() {
         return 0;
     }
