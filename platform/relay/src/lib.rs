@@ -15,5 +15,5 @@ mod tails;
 mod watches;
 
 pub use client::spawn_relay_loop;
-pub use local_links::{LocalLinkId, LocalLinks};
+pub use open_links::{LocalLinkId, OpenLinks, Pushes};
 pub use state::{ConvexLink, RelayState};

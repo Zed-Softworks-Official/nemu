@@ -1169,6 +1169,13 @@ async fn next_push(sealed: &mut tokio::sync::mpsc::Receiver<SealedPush>) -> Seal
         .expect("the push loop is running")
 }
 
+async fn next_link_push(pushes: &mut crate::Pushes) -> SealedPush {
+    tokio::time::timeout(std::time::Duration::from_secs(5), pushes.recv())
+        .await
+        .expect("a push within 5 s")
+        .expect("the link is open")
+}
+
 /// What the adapter publishes on `bridge/commissioning`, as Core reads it.
 fn adapter_step(home: &Home, payload: Value) {
     let progress = parse_commissioning_progress(&payload.to_string()).unwrap();
@@ -1200,7 +1207,7 @@ async fn a_push_goes_down_an_open_local_link_and_never_also_over_the_relay() {
 
     for (n, name) in STEPS.iter().enumerate().take(2) {
         adapter_step(&home, step(n));
-        let on_link = next_push(&mut link_pushes).await;
+        let on_link = next_link_push(&mut link_pushes).await;
         assert_eq!(phone.open_push(&mut phone_on_link, &on_link)["step"], *name);
         // The laptop has no Local link, so its push still goes over the Relay.
         let on_relay = next_push(&mut relay).await;
