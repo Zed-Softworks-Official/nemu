@@ -41,11 +41,13 @@ import {
     type UpdateStatusResponse,
 } from '@nemu/protocol'
 import type { ConvexReactClient } from 'convex/react'
+import { ZodError } from 'zod'
 import {
     type AccessClientKeyStore,
     keysRefused,
     type PairAgainReason,
     pairAgainReason,
+    SignedRefusal,
 } from './access-client-keys.ts'
 import {
     discoverController,
@@ -692,13 +694,14 @@ export class ControllerConnection {
     /**
      * A health read the Controller did not answer leaves the path it took:
      * LAN falls back to Relay, and either ends unreachable when the
-     * Controller answers on neither.
+     * Controller answers on neither. A refusal, or a reply this client
+     * cannot read, came from a Controller on a working path.
      */
     private async readingHealth<T>(read: () => Promise<T>): Promise<T> {
         try {
             return await read()
         } catch (err) {
-            if (err instanceof ApiError && err.status !== undefined) throw err
+            if (controllerAnswered(err)) throw err
             if (this.status.mode === 'lan' || this.status.mode === 'relay') {
                 await this.fallbackToRelayOrOffline()
             }
@@ -1229,4 +1232,9 @@ class LanBackoff {
         this.refusals = 0
         this.skip = 0
     }
+}
+
+function controllerAnswered(err: unknown): boolean {
+    if (err instanceof SignedRefusal || err instanceof ZodError) return true
+    return err instanceof ApiError && err.status !== undefined
 }
