@@ -1,0 +1,333 @@
+1796102698: Info: running mosquitto as user: mosquitto.
+1796102698: mosquitto version 2.1.2 starting
+1796102698: Config loaded from /mosquitto/config/mosquitto.conf.
+1796102698: Bridge support available.
+1796102698: Persistence support available.
+1796102698: TLS support available.
+1796102698: TLS-PSK support available.
+1796102698: Websockets support available.
+1796102698: Opening ipv4 listen socket on port 1883.
+1796102698: Opening ipv6 listen socket on port 1883.
+1796102698: mosquitto version 2.1.2 running
+1796102699: New connection from ::1:54664 on port 1883.
+1796102699: New client connected from ::1:54664 as client-sub (p4, c1, k60, u'user-a').
+1796102699: No will message specified.
+1796102699: Sending CONNACK to client-sub (0, 0)
+1796102699: Received SUBSCRIBE from client-sub
+1796102699: 	synthetic/lamp-a (QoS 1)
+1796102699: client-sub 1 synthetic/lamp-a
+1796102699: Sending SUBACK to client-sub
+1796102700: New connection from ::1:54666 on port 1883.
+1796102700: New client connected from ::1:54666 as client-pub (p4, c1, k60).
+1796102700: No will message specified.
+1796102700: Sending CONNACK to client-pub (0, 0)
+1796102700: Received PUBLISH from client-pub (d0, q1, r1, m1, 'synthetic/lamp-a', ... (14 bytes))
+1796102700: Sending PUBLISH to client-sub (d0, q1, r0, m1, 'synthetic/lamp-a', ... (14 bytes))
+1796102700: Sending PUBACK to client-pub (m1, rc0)
+1796102700: Client client-pub [::1:54666] disconnected: connection closed by client.
+1796102700: Received PUBACK from client-sub (Mid: 1, RC:0)
+1796102700: Received DISCONNECT from client-sub
+1796102700: Client client-sub [::1:54664] disconnected.
+1796102700: New connection from ::1:54680 on port 1883.
+1796102700: New client connected from ::1:54680 as client-pub3 (p4, c1, k60).
+1796102700: Will message specified (4 bytes) (r1, q0).
+1796102700: 	synthetic/will
+1796102700: Sending CONNACK to client-pub3 (0, 0)
+1796102700: Received PUBLISH from client-pub3 (d0, q1, r0, m1, 'synthetic/lamp-c', ... (1 bytes))
+1796102700: Sending PUBACK to client-pub3 (m1, rc0)
+1796102700: Client client-pub3 [::1:54680] disconnected: connection closed by client.
+1796102700: New connection from ::1:54696 on port 1883.
+1796102700: New client connected from ::1:54696 as client-unsub (p5, c1, k60).
+1796102700: No will message specified.
+1796102700: Sending CONNACK to client-unsub (0, 0)
+1796102700: Received SUBSCRIBE from client-unsub
+1796102700: 	plainname (QoS 0)
+1796102700: client-unsub 0 plainname
+1796102700: Sending SUBACK to client-unsub
+1796102700: Received UNSUBSCRIBE from client-unsub
+1796102700: 	plainname
+1796102700: client-unsub plainname
+1796102700: Sending UNSUBACK to client-unsub
+1796102702: Received DISCONNECT from client-unsub
+1796102702: Client client-unsub [::1:54696] disconnected.
+1796102702: New connection from ::1:54704 on port 1883.
+1796102702: New client connected from ::1:54704 as client-dup (p4, c1, k60).
+1796102702: No will message specified.
+1796102702: Sending CONNACK to client-dup (0, 0)
+1796102702: Received SUBSCRIBE from client-dup
+1796102702: 	a/b (QoS 0)
+1796102702: client-dup 0 a/b
+1796102702: Sending SUBACK to client-dup
+1796102702: New connection from ::1:56068 on port 1883.
+1796102702: Client client-dup [::1:54704] disconnected: session taken over.
+1796102702: New client connected from ::1:56068 as client-dup (p4, c1, k60).
+1796102702: No will message specified.
+1796102702: Sending CONNACK to client-dup (0, 0)
+1796102702: Received SUBSCRIBE from client-dup
+1796102702: 	a/b (QoS 0)
+1796102702: client-dup 0 a/b
+1796102702: Sending SUBACK to client-dup
+1796102703: Received DISCONNECT from client-dup
+1796102703: Client client-dup [::1:56068] disconnected.
+1796102703: New connection from ::1:56082 on port 1883.
+1796102703: New client connected from ::1:56082 as client-dup (p4, c1, k60).
+1796102703: No will message specified.
+1796102703: Sending CONNACK to client-dup (0, 0)
+1796102703: Received SUBSCRIBE from client-dup
+1796102703: 	a/b (QoS 0)
+1796102703: client-dup 0 a/b
+1796102703: Sending SUBACK to client-dup
+1796102703: New connection from ::1:43573 on port 1883.
+1796102703: New client connected from ::1:43573 as rawcli (p4, c1, k1).
+1796102703: No will message specified.
+1796102703: Sending CONNACK to rawcli (0, 0)
+1796102705: Client rawcli [::1:43573] disconnected: exceeded timeout.
+1796102708: New connection from ::1:56086 on port 1883.
+1796102708: New client connected from ::1:56086 as client-persist (p4, c0, k60).
+1796102708: No will message specified.
+1796102708: Sending CONNACK to client-persist (0, 0)
+1796102708: Received SUBSCRIBE from client-persist
+1796102708: 	synthetic/# (QoS 1)
+1796102708: client-persist 1 synthetic/#
+1796102708: Sending SUBACK to client-persist
+1796102708: Sending PUBLISH to client-persist (d0, q1, r1, m1, 'synthetic/lamp-a', ... (14 bytes))
+1796102708: Sending PUBLISH to client-persist (d0, q0, r1, m0, 'synthetic/will', ... (4 bytes))
+1796102708: Received PUBACK from client-persist (Mid: 1, RC:0)
+1796102709: Received DISCONNECT from client-persist
+1796102709: Client client-persist [::1:56086] disconnected.
+1796102709: New connection from ::1:36069 on port 1883.
+1796102709: Protocol error from ::1:36069: First packet not CONNECT (47).
+1796102709: Client ::1 [::1:36069] disconnected: protocol error.
+1796102709: mosquitto version 2.1.2 terminating
+1796102709: Saving in-memory database to /mosquitto/data//mosquitto.db.
+1796102709: Info: running mosquitto as user: mosquitto.
+1796102709: mosquitto version 2.1.2 starting
+1796102709: Restored 2 base messages
+1796102709: Restored 2 retained messages
+1796102709: Restored 1 clients
+1796102709: Restored 1 subscriptions
+1796102709: Restored 0 client messages
+1796102709: Config loaded from /mosquitto/config/mosquitto.conf.
+1796102709: Bridge support available.
+1796102709: Persistence support available.
+1796102709: TLS support available.
+1796102709: TLS-PSK support available.
+1796102709: Websockets support available.
+1796102709: Opening ipv4 listen socket on port 1883.
+1796102709: Opening ipv6 listen socket on port 1883.
+1796102709: mosquitto version 2.1.2 running
+1796102710: New connection from ::1:56098 on port 1883.
+1796102710: New client connected from ::1:56098 as client-pub (p4, c1, k60).
+1796102710: No will message specified.
+1796102710: Sending CONNACK to client-pub (0, 0)
+1796102710: Received PUBLISH from client-pub (d0, q1, r0, m1, 'synthetic/lamp-a', ... (3 bytes))
+1796102710: Sending PUBACK to client-pub (m1, rc0)
+1796102710: Client client-pub [::1:56098] disconnected: connection closed by client.
+1796102710: Reloading config.
+1796102710: Client client-persist [(null):0] disconnected.
+1796102710: mosquitto version 2.1.2 terminating
+1796102710: Saving in-memory database to /mosquitto/data//mosquitto.db.
+1796102835: Info: running mosquitto as user: mosquitto.
+1796102835: mosquitto version 2.1.2 starting
+1796102835: Config loaded from /mosquitto/config/mosquitto.conf.
+1796102835: Bridge support available.
+1796102835: Persistence support available.
+1796102835: TLS support available.
+1796102835: TLS-PSK support available.
+1796102835: Websockets support available.
+1796102835: Opening ipv4 listen socket on port 1883.
+1796102835: Opening ipv6 listen socket on port 1883.
+1796102835: mosquitto version 2.1.2 running
+1796102836: New connection from ::1:36510 on port 1883.
+1796102836: New client connected from ::1:36510 as client-ping (p4, c1, k5).
+1796102836: No will message specified.
+1796102836: Sending CONNACK to client-ping (0, 0)
+1796102836: Received SUBSCRIBE from client-ping
+1796102836: 	synthetic/lamp-d (QoS 2)
+1796102836: client-ping 2 synthetic/lamp-d
+1796102836: Sending SUBACK to client-ping
+1796102841: Received PINGREQ from client-ping
+1796102841: Sending PINGRESP to client-ping
+1796102843: New connection from ::1:41884 on port 1883.
+1796102843: New client connected from ::1:41884 as client-pub (p4, c1, k60).
+1796102843: No will message specified.
+1796102843: Sending CONNACK to client-pub (0, 0)
+1796102843: Received PUBLISH from client-pub (d0, q2, r0, m1, 'synthetic/lamp-d', ... (2 bytes))
+1796102843: Sending PUBREC to client-pub (m1, rc0)
+1796102843: Received PUBREL from client-pub (Mid: 1)
+1796102843: Sending PUBLISH to client-ping (d0, q2, r0, m1, 'synthetic/lamp-d', ... (2 bytes))
+1796102843: Sending PUBCOMP to client-pub (m1)
+1796102843: Client client-pub [::1:41884] disconnected: connection closed by client.
+1796102843: Received PUBREC from client-ping (Mid: 1)
+1796102843: Sending PUBREL to client-ping (m1)
+1796102843: Received PUBCOMP from client-ping (Mid: 1, RC:0)
+1796102843: Received DISCONNECT from client-ping
+1796102843: Client client-ping [::1:36510] disconnected.
+1796102843: New connection from ::1:41886 on port 1883.
+1796102843: New client connected from ::1:41886 as client-killed (p4, c1, k60).
+1796102843: No will message specified.
+1796102843: Sending CONNACK to client-killed (0, 0)
+1796102843: Received SUBSCRIBE from client-killed
+1796102843: 	synthetic/lamp-e (QoS 0)
+1796102843: client-killed 0 synthetic/lamp-e
+1796102843: Sending SUBACK to client-killed
+1796102844: Client client-killed [::1:41886] disconnected: connection closed by client.
+1796102848: mosquitto version 2.1.2 terminating
+1796102848: Saving in-memory database to /mosquitto/data//mosquitto.db.
+chown: /mosquitto/config/mosquitto.conf: Read-only file system
+1796102723: mosquitto version 2.0.22 starting
+1796102723: Config loaded from /mosquitto/config/mosquitto.conf.
+1796102723: Opening ipv4 listen socket on port 1883.
+1796102723: Opening ipv6 listen socket on port 1883.
+1796102723: mosquitto version 2.0.22 running
+1796102724: New connection from ::1:39364 on port 1883.
+1796102724: New client connected from ::1:39364 as client-sub (p2, c1, k60, u'user-a').
+1796102724: No will message specified.
+1796102724: Sending CONNACK to client-sub (0, 0)
+1796102724: Received SUBSCRIBE from client-sub
+1796102724: 	synthetic/lamp-a (QoS 1)
+1796102724: client-sub 1 synthetic/lamp-a
+1796102724: Sending SUBACK to client-sub
+1796102725: New connection from ::1:39374 on port 1883.
+1796102725: New client connected from ::1:39374 as client-pub (p2, c1, k60).
+1796102725: No will message specified.
+1796102725: Sending CONNACK to client-pub (0, 0)
+1796102725: Received PUBLISH from client-pub (d0, q1, r1, m1, 'synthetic/lamp-a', ... (14 bytes))
+1796102725: Sending PUBLISH to client-sub (d0, q1, r0, m1, 'synthetic/lamp-a', ... (14 bytes))
+1796102725: Sending PUBACK to client-pub (m1, rc0)
+1796102725: Received PUBACK from client-sub (Mid: 1, RC:0)
+1796102725: Received DISCONNECT from client-pub
+1796102725: Client client-pub disconnected.
+1796102725: Received DISCONNECT from client-sub
+1796102725: Client client-sub disconnected.
+1796102725: New connection from ::1:39384 on port 1883.
+1796102725: New client connected from ::1:39384 as client-pub3 (p2, c1, k60).
+1796102725: Will message specified (4 bytes) (r1, q0).
+1796102725: 	synthetic/will
+1796102725: Sending CONNACK to client-pub3 (0, 0)
+1796102725: Received PUBLISH from client-pub3 (d0, q1, r0, m1, 'synthetic/lamp-c', ... (1 bytes))
+1796102725: Sending PUBACK to client-pub3 (m1, rc0)
+1796102725: Received DISCONNECT from client-pub3
+1796102725: Client client-pub3 disconnected.
+1796102725: New connection from ::1:39388 on port 1883.
+1796102725: New client connected from ::1:39388 as client-unsub (p5, c1, k60).
+1796102725: No will message specified.
+1796102725: Sending CONNACK to client-unsub (0, 0)
+1796102725: Received SUBSCRIBE from client-unsub
+1796102725: 	plainname (QoS 0)
+1796102725: client-unsub 0 plainname
+1796102725: Sending SUBACK to client-unsub
+1796102725: Received UNSUBSCRIBE from client-unsub
+1796102725: 	plainname
+1796102725: client-unsub plainname
+1796102725: Sending UNSUBACK to client-unsub
+1796102727: Received DISCONNECT from client-unsub
+1796102727: Client client-unsub disconnected.
+1796102727: New connection from ::1:39400 on port 1883.
+1796102727: New client connected from ::1:39400 as client-dup (p2, c1, k60).
+1796102727: No will message specified.
+1796102727: Sending CONNACK to client-dup (0, 0)
+1796102727: Received SUBSCRIBE from client-dup
+1796102727: 	a/b (QoS 0)
+1796102727: client-dup 0 a/b
+1796102727: Sending SUBACK to client-dup
+1796102728: New connection from ::1:39416 on port 1883.
+1796102728: Client client-dup already connected, closing old connection.
+1796102728: New client connected from ::1:39416 as client-dup (p2, c1, k60).
+1796102728: No will message specified.
+1796102728: Sending CONNACK to client-dup (0, 0)
+1796102728: Received SUBSCRIBE from client-dup
+1796102728: 	a/b (QoS 0)
+1796102728: client-dup 0 a/b
+1796102728: Sending SUBACK to client-dup
+1796102729: Received DISCONNECT from client-dup
+1796102729: Client client-dup disconnected.
+1796102729: New connection from ::1:39426 on port 1883.
+1796102729: New client connected from ::1:39426 as client-dup (p2, c1, k60).
+1796102729: No will message specified.
+1796102729: Sending CONNACK to client-dup (0, 0)
+1796102729: Received SUBSCRIBE from client-dup
+1796102729: 	a/b (QoS 0)
+1796102729: client-dup 0 a/b
+1796102729: Sending SUBACK to client-dup
+1796102729: New connection from ::1:36129 on port 1883.
+1796102729: New client connected from ::1:36129 as rawcli (p2, c1, k1).
+1796102729: No will message specified.
+1796102729: Sending CONNACK to rawcli (0, 0)
+1796102730: Client rawcli has exceeded timeout, disconnecting.
+1796102733: New connection from ::1:45018 on port 1883.
+1796102733: New client connected from ::1:45018 as client-persist (p2, c0, k60).
+1796102733: No will message specified.
+1796102733: Sending CONNACK to client-persist (0, 0)
+1796102733: Received SUBSCRIBE from client-persist
+1796102733: 	synthetic/# (QoS 1)
+1796102733: client-persist 1 synthetic/#
+1796102733: Sending SUBACK to client-persist
+1796102733: Sending PUBLISH to client-persist (d0, q1, r1, m1, 'synthetic/lamp-a', ... (14 bytes))
+1796102733: Received PUBACK from client-persist (Mid: 1, RC:0)
+1796102734: Received DISCONNECT from client-persist
+1796102734: Client client-persist disconnected.
+1796102734: New connection from ::1:38251 on port 1883.
+1796102734: Client <unknown> disconnected due to protocol error.
+1796102734: mosquitto version 2.0.22 terminating
+1796102734: Saving in-memory database to /mosquitto/data//mosquitto.db.
+chown: /mosquitto/config/mosquitto.conf: Read-only file system
+1796102734: mosquitto version 2.0.22 starting
+1796102734: Config loaded from /mosquitto/config/mosquitto.conf.
+1796102734: Opening ipv4 listen socket on port 1883.
+1796102734: Opening ipv6 listen socket on port 1883.
+1796102734: mosquitto version 2.0.22 running
+1796102735: New connection from ::1:45024 on port 1883.
+1796102735: New client connected from ::1:45024 as client-pub (p2, c1, k60).
+1796102735: No will message specified.
+1796102735: Sending CONNACK to client-pub (0, 0)
+1796102735: Received PUBLISH from client-pub (d0, q1, r0, m1, 'synthetic/lamp-a', ... (3 bytes))
+1796102735: Sending PUBACK to client-pub (m1, rc0)
+1796102735: Received DISCONNECT from client-pub
+1796102735: Client client-pub disconnected.
+1796102735: Reloading config.
+1796102736: mosquitto version 2.0.22 terminating
+1796102736: Saving in-memory database to /mosquitto/data//mosquitto.db.
+chown: /mosquitto/config/mosquitto.conf: Read-only file system
+1796102848: mosquitto version 2.0.22 starting
+1796102848: Config loaded from /mosquitto/config/mosquitto.conf.
+1796102848: Opening ipv4 listen socket on port 1883.
+1796102848: Opening ipv6 listen socket on port 1883.
+1796102848: mosquitto version 2.0.22 running
+1796102849: New connection from ::1:41896 on port 1883.
+1796102849: New client connected from ::1:41896 as client-ping (p2, c1, k5).
+1796102849: No will message specified.
+1796102849: Sending CONNACK to client-ping (0, 0)
+1796102849: Received SUBSCRIBE from client-ping
+1796102849: 	synthetic/lamp-d (QoS 2)
+1796102849: client-ping 2 synthetic/lamp-d
+1796102849: Sending SUBACK to client-ping
+1796102854: Received PINGREQ from client-ping
+1796102854: Sending PINGRESP to client-ping
+1796102856: New connection from ::1:40114 on port 1883.
+1796102856: New client connected from ::1:40114 as client-pub (p2, c1, k60).
+1796102856: No will message specified.
+1796102856: Sending CONNACK to client-pub (0, 0)
+1796102856: Received PUBLISH from client-pub (d0, q2, r0, m1, 'synthetic/lamp-d', ... (2 bytes))
+1796102856: Sending PUBREC to client-pub (m1, rc0)
+1796102856: Received PUBREL from client-pub (Mid: 1)
+1796102856: Sending PUBLISH to client-ping (d0, q2, r0, m1, 'synthetic/lamp-d', ... (2 bytes))
+1796102856: Sending PUBCOMP to client-pub (m1)
+1796102856: Received DISCONNECT from client-pub
+1796102856: Client client-pub disconnected.
+1796102856: Received PUBREC from client-ping (Mid: 1)
+1796102856: Sending PUBREL to client-ping (m1)
+1796102856: Received PUBCOMP from client-ping (Mid: 1, RC:0)
+1796102856: Received DISCONNECT from client-ping
+1796102856: Client client-ping disconnected.
+1796102856: New connection from ::1:40124 on port 1883.
+1796102856: New client connected from ::1:40124 as client-killed (p2, c1, k60).
+1796102856: No will message specified.
+1796102856: Sending CONNACK to client-killed (0, 0)
+1796102856: Received SUBSCRIBE from client-killed
+1796102856: 	synthetic/lamp-e (QoS 0)
+1796102856: client-killed 0 synthetic/lamp-e
+1796102856: Sending SUBACK to client-killed
+1796102857: Client client-killed closed its connection.
+1796102861: mosquitto version 2.0.22 terminating
+1796102861: Saving in-memory database to /mosquitto/data//mosquitto.db.
