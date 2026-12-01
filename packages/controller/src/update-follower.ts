@@ -105,8 +105,13 @@ export class UpdateFollower {
     /** Until when an Update just requested may still start, epoch ms. */
     private expectedUntil: number | null = null
     private timer: ReturnType<typeof setTimeout> | null = null
-    /** Set by `stop`; a poll still in flight then schedules no other. */
+    /** Set by `stop` and cleared by `resume`; nothing polls in between. */
     private stopped = false
+    /**
+     * Bumped by `stop`. A read started before then finds it changed and
+     * drops its result.
+     */
+    private epoch = 0
     private readonly listeners = new Set<(update: FollowedUpdate) => void>()
 
     constructor(options: { source: UpdateSource; store: UpdateMemoryStore }) {
@@ -129,10 +134,11 @@ export class UpdateFollower {
     /** Picks up an Update this client saw before it restarted. */
     async resume(): Promise<void> {
         this.stopped = false
+        const epoch = this.epoch
         const controllerId = this.source.controllerId()
         if (!controllerId || this.seen) return
         const seen = await this.store.load(controllerId).catch(() => null)
-        if (!seen || this.seen) return
+        if (epoch !== this.epoch || !seen || this.seen) return
         this.seen = seen
         this.set({ phase: 'restarting', kind: seen.kind })
         this.schedule()
@@ -141,11 +147,10 @@ export class UpdateFollower {
     /** Core did not answer: asks the Updater on the LAN whether one runs. */
     async suspect(): Promise<void> {
         if (this.seen) return
+        const epoch = this.epoch
         const lan = await this.source.probeLan().catch(() => null)
-        if (lan?.updating && !this.seen) {
-            await this.applyLan(lan)
-            this.schedule()
-        }
+        if (epoch !== this.epoch || !lan?.updating || this.seen) return
+        if (await this.applyLan(lan, epoch)) this.schedule()
     }
 
     /**
@@ -156,20 +161,46 @@ export class UpdateFollower {
     expectUpdate(): void {
         this.expectedUntil = Date.now() + UPDATE_START_GRACE_MS
         this.clearTimer()
-        void this.poll()
+        void this.poll(this.epoch)
+    }
+
+    /**
+     * A Command was refused because the Home is in maintenance: an Update
+     * this client hasn't heard of may run, so read Release status now.
+     */
+    checkForUpdate(): void {
+        if (this.stopped || this.seen) return
+        this.clearTimer()
+        void this.poll(this.epoch)
     }
 
     /** A Release status read, by the app or by this follower. */
     async observe(status: UpdateStatusResponse): Promise<void> {
+        await this.apply(status, this.epoch)
+    }
+
+    stop(): void {
+        this.stopped = true
+        this.epoch += 1
+        this.forget()
+        this.expectedUntil = null
+        this.set({ phase: 'idle' })
+    }
+
+    private async apply(
+        status: UpdateStatusResponse,
+        epoch: number
+    ): Promise<void> {
         const { update } = status
         if (update) {
             await this.hear(update.kind)
+            if (epoch !== this.epoch) return
             if (update.stuck) {
                 this.set({ phase: 'rollbackStuck' })
             } else {
-                const ownerDetails = (await this.isOwner())
-                    ? ownerDetailsOf(update)
-                    : undefined
+                const owner = await this.isOwner(epoch)
+                if (epoch !== this.epoch) return
+                const ownerDetails = owner ? ownerDetailsOf(update) : undefined
                 this.fromCore = {
                     kind: update.kind,
                     steps: update.steps,
@@ -196,7 +227,8 @@ export class UpdateFollower {
             }
             return
         }
-        const owner = await this.isOwner()
+        const owner = await this.isOwner(epoch)
+        if (epoch !== this.epoch) return
         this.forget()
         void this.save(null)
         const result = status.lastUpdateResult
@@ -210,27 +242,23 @@ export class UpdateFollower {
         )
     }
 
-    stop(): void {
-        this.stopped = true
-        this.forget()
-        this.expectedUntil = null
-        this.set({ phase: 'idle' })
-    }
-
-    private async poll(): Promise<void> {
+    private async poll(epoch: number): Promise<void> {
         try {
-            await this.observe(await this.source.readReleaseStatus())
+            const status = await this.source.readReleaseStatus()
+            if (epoch === this.epoch) await this.apply(status, epoch)
             return
         } catch {
             // Core is restarting, or this client cannot reach it.
         }
         const lan = await this.source.probeLan().catch(() => null)
-        if (!this.seen) return
+        if (epoch !== this.epoch || !this.seen) return
         if (lan?.updating) {
-            await this.applyLan(lan)
+            if (!(await this.applyLan(lan, epoch))) return
         } else if (lan) {
-            await this.hear(this.seen.kind)
-            this.set({ phase: 'restarting', kind: this.seen.kind })
+            const { kind } = this.seen
+            await this.hear(kind)
+            if (epoch !== this.epoch) return
+            this.set({ phase: 'restarting', kind })
         } else if (Date.now() - this.seen.heardAt >= UPDATE_SILENCE_LIMIT_MS) {
             this.set({ phase: 'unreachable' })
         } else {
@@ -239,11 +267,14 @@ export class UpdateFollower {
         this.schedule()
     }
 
+    /** Returns false when the follower stopped while it applied `lan`. */
     private async applyLan(
-        lan: Extract<LanUpdateStatus, { updating: true }>
-    ): Promise<void> {
+        lan: Extract<LanUpdateStatus, { updating: true }>,
+        epoch: number
+    ): Promise<boolean> {
         const core = this.fromCore?.kind === lan.kind ? this.fromCore : null
         await this.hear(lan.kind)
+        if (epoch !== this.epoch) return false
         const steps = core?.steps ?? UPDATE_STEPS[lan.kind]
         this.set({
             phase: 'updating',
@@ -253,6 +284,7 @@ export class UpdateFollower {
             stepProgress: lan.stepProgress,
             ...(core?.ownerDetails && { ownerDetails: core.ownerDetails }),
         })
+        return true
     }
 
     private async hear(kind: UpdateKind): Promise<void> {
@@ -275,17 +307,20 @@ export class UpdateFollower {
     }
 
     /** A Membership whose role can't be read is treated as a Member. */
-    private async isOwner(): Promise<boolean> {
-        this.role ??= await this.source.readRole().catch(() => null)
-        return this.role === 'owner'
+    private async isOwner(epoch: number): Promise<boolean> {
+        if (this.role) return this.role === 'owner'
+        const role = await this.source.readRole().catch(() => null)
+        if (epoch === this.epoch) this.role = role
+        return role === 'owner'
     }
 
     private schedule(): void {
         this.clearTimer()
         if (this.stopped) return
+        const epoch = this.epoch
         this.timer = setTimeout(() => {
             this.timer = null
-            void this.poll()
+            void this.poll(epoch)
         }, UPDATE_POLL_MS)
     }
 

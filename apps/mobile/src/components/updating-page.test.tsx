@@ -74,6 +74,7 @@ function routes(controller: FakeController, store: UpdateMemoryStore) {
         '(app)/(tabs)/(home,devices,energy)/settings': require(
             `${TABS}/settings`
         ),
+        '(app)/(tabs)/(home,devices,energy)/system': require(`${TABS}/system`),
     }
 }
 
@@ -205,6 +206,22 @@ describe.each([
         expect(screen.getByText('Updating Lake House')).toBeTruthy()
         expect(screen.queryByText(/unreachable/i)).toBeNull()
         expect(screen.queryByText('Home screen')).toBeNull()
+    })
+
+    it('hands back to the unreachable UI after 45 minutes without an answer', async () => {
+        const controller = lake('owner')
+        await open(controller, { url: '/system' })
+        await screen.findByText('Updating Lake House')
+
+        controller.updaterServing = false
+        controller.restart()
+        await pass(44 * 60_000)
+        expect(screen.getByText('Restarting…')).toBeTruthy()
+        expect(screen.queryByText('Controller unreachable')).toBeNull()
+
+        await pass(2 * 60_000)
+        expect(screen.queryByText('Updating Lake House')).toBeNull()
+        expect(screen.getByText('Controller unreachable')).toBeTruthy()
     })
 
     it('says a stuck rollback is being retried, without a bar', async () => {
