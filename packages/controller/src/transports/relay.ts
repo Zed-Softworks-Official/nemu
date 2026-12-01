@@ -48,9 +48,12 @@ import {
     relayRequestMessageSchema,
     renameDeviceRequestSchema,
     renameRoomRequestSchema,
+    type ServiceLogRequest,
+    type ServiceLogSnapshot,
     type SessionResponse,
     type SwitchReleaseChannelResponse,
     type SystemStatus,
+    serviceLogSnapshotSchema,
     sessionResponseSchema,
     switchReleaseChannelResponseSchema,
     systemStatusSchema,
@@ -224,6 +227,7 @@ const RELAY_READS: ReadonlySet<RelayRequestMessage['type']> = new Set<
     'getSession',
     'getSystemStatus',
     'getHealthTrend',
+    'getServiceLog',
 ])
 
 /**
@@ -491,6 +495,18 @@ export class RelayTransport implements ControllerTransport {
         }
         this.throwIfCommandError(parsed, 'read the Health trend')
         throw new Error('Unexpected relay response for getHealthTrend')
+    }
+
+    async getServiceLog(
+        request: ServiceLogRequest
+    ): Promise<ServiceLogSnapshot> {
+        const parsed = await this.request({ type: 'getServiceLog', ...request })
+        if (parsed.message.type === 'serviceLogSnapshot') {
+            const { type: _, ...snapshot } = parsed.message
+            return serviceLogSnapshotSchema.parse(snapshot)
+        }
+        this.throwIfCommandError(parsed, 'read the Service log')
+        throw new Error('Unexpected relay response for getServiceLog')
     }
 
     async installRelease(

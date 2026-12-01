@@ -41,10 +41,13 @@ import {
     type RenameRoomRequest,
     type Room,
     type SaveMatterWifiRequest,
+    type ServiceLogRequest,
+    type ServiceLogSnapshot,
     type ServiceReport,
     type SessionResponse,
     type SessionRole,
     type SystemStatus,
+    serviceLogErrorCode,
     type UpdateStatusResponse,
 } from '@nemu/protocol'
 import {
@@ -201,6 +204,14 @@ export class FakeController {
         via: TransportMode
         since: string | undefined
     }[] = []
+    /** The Service log snapshot the Log reader returns, for any service. */
+    serviceLog: ServiceLogSnapshot = { lines: [], truncated: false }
+    /** Set false to act as a Controller whose Log reader isn't answering. */
+    logReaderAvailable = true
+    /** Service log reads Core passed to the Log reader. */
+    readonly serviceLogRequests: ({
+        via: TransportMode
+    } & ServiceLogRequest)[] = []
     /** Transports that carried a Release status read. */
     readonly releaseStatusRequests: TransportMode[] = []
     /** The Release a rollback returns to. */
@@ -606,6 +617,38 @@ export class FakeController {
             events: this.healthTrend.events.filter(newer).filter(upToLast),
             more,
         })
+    }
+
+    /**
+     * The Service log snapshot Core would return: Owners only, and refused
+     * when the Log reader isn't answering.
+     * @internal
+     */
+    readServiceLog(
+        via: TransportMode,
+        request: ServiceLogRequest
+    ): ServiceLogSnapshot {
+        this.requireActiveMembership()
+        const refuse = (code: string, message: string, status: number) =>
+            via === 'relay'
+                ? new SignedRefusal(code, message)
+                : new ApiError(code, message, status)
+        if (this.role !== 'owner') {
+            throw refuse(
+                serviceLogErrorCode.ownerRequired,
+                'Only the home owner can do that',
+                403
+            )
+        }
+        if (!this.logReaderAvailable) {
+            throw refuse(
+                serviceLogErrorCode.logReaderUnavailable,
+                "The Log reader is not answering, so Service logs can't be read.",
+                503
+            )
+        }
+        this.serviceLogRequests.push({ via, ...request })
+        return structuredClone(this.serviceLog)
     }
 
     /** Replace Devices and tell clients to refetch inventory. */
@@ -1023,6 +1066,13 @@ export class FakeTransport implements ControllerTransport {
     async getHealthTrend(since?: string): Promise<HealthTrendPage> {
         this.authorize()
         return this.controller.readHealthTrend(this.mode, since)
+    }
+
+    async getServiceLog(
+        request: ServiceLogRequest
+    ): Promise<ServiceLogSnapshot> {
+        this.authorize()
+        return this.controller.readServiceLog(this.mode, request)
     }
 
     async designateHomeMeter(): Promise<HomeMeterDesignation> {
