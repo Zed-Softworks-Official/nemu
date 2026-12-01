@@ -4,7 +4,7 @@ import { NetworkStateType } from 'expo-network'
 
 export type NetworkReader = Pick<
     typeof ExpoNetwork,
-    'getNetworkStateAsync' | 'getIpAddressAsync'
+    'getNetworkStateAsync' | 'getIpAddressAsync' | 'addNetworkStateListener'
 >
 
 /**
@@ -26,6 +26,8 @@ export type HomeSubnetStore = {
 export type HomeNetwork = {
     /** Call while the Controller answers over LAN. */
     remember: () => Promise<void>
+    /** Calls `listener` whenever the phone's network changes; returns the unsubscribe. */
+    onChange: (listener: () => void) => () => void
     check: () => Promise<HomeNetworkReach>
 }
 
@@ -58,6 +60,12 @@ export function createHomeNetwork(
             if (controllerId && typeof lan === 'object') {
                 subnets.set(controllerId, lan.subnet)
             }
+        },
+        onChange(listener) {
+            const subscription = network.addNetworkStateListener(() =>
+                listener()
+            )
+            return () => subscription.remove()
         },
         async check() {
             const lan = await localLan()
