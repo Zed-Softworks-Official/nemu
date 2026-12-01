@@ -391,6 +391,42 @@ describe('System page', () => {
             )
         })
 
+        it('says when the Health trend could not be read, and recovers on a later poll', async () => {
+            vi.useFakeTimers({
+                toFake: ['Date', 'setInterval', 'clearInterval'],
+            })
+            vi.setSystemTime(new Date('2026-11-30T14:04:30Z'))
+            const controller = home()
+            controller.healthTrend = {
+                samples: [sample('2026-11-30T14:04:00Z', { cpuPercent: 30 })],
+                events: [],
+            }
+            controller.membershipActive = false
+            renderWithController(<SystemDashboard />, controller)
+
+            const trend = await screen.findByRole('region', {
+                name: 'Health trend',
+            })
+            expect(
+                await within(trend).findByText(
+                    'The Health trend could not be read'
+                )
+            ).toBeInTheDocument()
+            expect(within(trend).queryByRole('figure')).not.toBeInTheDocument()
+
+            controller.membershipActive = true
+            await act(async () => {
+                vi.advanceTimersByTime(HEALTH_TREND_POLL_MS)
+            })
+
+            expect(
+                await within(trendFigure('CPU trend')).findByText('Latest 30%')
+            ).toBeInTheDocument()
+            expect(
+                within(trend).queryByText('The Health trend could not be read')
+            ).not.toBeInTheDocument()
+        })
+
         it('shows an empty Health trend, as after a restore, as an empty state', async () => {
             const controller = home()
             renderWithController(<SystemDashboard />, controller)
