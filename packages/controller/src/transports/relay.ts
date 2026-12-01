@@ -249,6 +249,9 @@ export class RelayTransport implements ControllerTransport {
     private readonly pollIntervalMs: number
     private readonly commandTimeoutMs: number
     private readonly listeners = new Set<(event: DeviceEvent) => void>()
+    private readonly backgroundErrorListeners = new Set<
+        (error: unknown) => void
+    >()
     private readonly watchRenewalMs: number
     private readonly membershipRefreshMs: number
     private readonly connectTimeoutMs: number
@@ -297,8 +300,12 @@ export class RelayTransport implements ControllerTransport {
         }
         if (!this.connected) throw relayDisconnected()
         this.watchTimer = setInterval(() => {
-            void this.renewCapabilityWatch().catch(() => {
-                // The next renewal retries.
+            void this.renewCapabilityWatch().catch((error: unknown) => {
+                // The next renewal retries; a refusal of these keys reaches
+                // the connection now rather than on the next request.
+                for (const listener of this.backgroundErrorListeners) {
+                    listener(error)
+                }
             })
         }, this.watchRenewalMs)
         this.schedulePushPoll()
@@ -968,6 +975,13 @@ export class RelayTransport implements ControllerTransport {
         }
     }
 
+    onBackgroundError(cb: (error: unknown) => void): () => void {
+        this.backgroundErrorListeners.add(cb)
+        return () => {
+            this.backgroundErrorListeners.delete(cb)
+        }
+    }
+
     private emit(event: DeviceEvent): void {
         for (const listener of this.listeners) {
             listener(event)
@@ -1010,7 +1024,7 @@ export class RelayTransport implements ControllerTransport {
         const reason = pairAgainReasonSchema.safeParse(message.error?.code)
         if (!reason.success || !keysRefused(reason.data)) return
         // The Controller refused this Access Client's keys: no watch lives on,
-        // and attach reports the loss as any later request would.
+        // and the caller reports the loss as any later request would.
         this.watches = []
         this.throwIfCommandError(sent.reply, 'watch capability changes')
     }

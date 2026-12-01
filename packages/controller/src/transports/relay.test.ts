@@ -736,7 +736,10 @@ describe('ControllerConnection over Relay', () => {
         }
     })
 
-    function relayConnection(mailbox: FakeRelayMailbox) {
+    function relayConnection(
+        mailbox: FakeRelayMailbox,
+        options: { watchRenewalMs?: number } = {}
+    ) {
         return new ControllerConnection({
             reprobeIntervalMs: 60_000,
             controllerId: FAKE_HOME_ID,
@@ -752,6 +755,7 @@ describe('ControllerConnection over Relay', () => {
                         counter: createMemoryRelayCounter(0),
                         pollIntervalMs: 1,
                         controllerProbeTimeoutMs: 2_000,
+                        watchRenewalMs: options.watchRenewalMs,
                     }),
             },
         })
@@ -772,6 +776,27 @@ describe('ControllerConnection over Relay', () => {
                 reason: 'unknown_access_client',
             })
             assert.equal(connection.getUnreachable(), null)
+            assert.equal(await mailbox.keyStore.load(FAKE_HOME_ID), null)
+        } finally {
+            connection.stop()
+        }
+    })
+
+    it('reports pairing loss when the Controller refuses a watch renewal', async () => {
+        const mailbox = new FakeRelayMailbox({ answer: watching })
+        await mailbox.pair()
+        const connection = relayConnection(mailbox, { watchRenewalMs: 20 })
+        await connection.start()
+        try {
+            assert.equal(connection.getStatus().mode, 'relay')
+            mailbox.revoke()
+            await until(() => connection.getPairingLoss() !== null)
+            assert.deepEqual(connection.getPairingLoss(), {
+                controllerId: FAKE_HOME_ID,
+                reason: 'unknown_access_client',
+            })
+            assert.equal(connection.getStatus().mode, 'offline')
+            await tick(10)
             assert.equal(await mailbox.keyStore.load(FAKE_HOME_ID), null)
         } finally {
             connection.stop()

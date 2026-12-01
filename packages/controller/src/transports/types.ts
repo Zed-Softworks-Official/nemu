@@ -55,6 +55,8 @@ export interface ControllerTransport {
     requestCapabilitySnapshot?(): void | Promise<void>
     /** Fires after a dropped LAN socket opens again. */
     onSocketReopen?(cb: () => void): () => void
+    /** Fires when work the transport runs on its own, like a watch renewal, fails. */
+    onBackgroundError?(cb: (error: unknown) => void): () => void
     permitJoin?(seconds: number): Promise<PermitJoinResponse>
     /** Matter commissioning, over LAN or Relay (ADR-0034). */
     /** LAN only, like Matter Wi-Fi: the Relay transport has neither. */
