@@ -33,6 +33,8 @@ import {
     type RenameRoomRequest,
     type Room,
     type SaveMatterWifiRequest,
+    type ServiceLogRequest,
+    type ServiceLogSnapshot,
     type SessionResponse,
     type SwitchReleaseChannelResponse,
     type SystemStatus,
@@ -691,6 +693,18 @@ export class ControllerConnection {
             if (!page.more || !last) return trend
             cursor = last.at
         }
+    }
+
+    /** A Service log snapshot, for Owners only, over LAN or Relay. */
+    async getServiceLog(
+        request: ServiceLogRequest
+    ): Promise<ServiceLogSnapshot> {
+        const transport = this.requireConnectedTransport('Service log')
+        const read = transport.getServiceLog?.bind(transport)
+        if (!read) {
+            throw new Error('Service logs are not supported by this controller')
+        }
+        return await this.readingHealth(() => read(request))
     }
 
     /**

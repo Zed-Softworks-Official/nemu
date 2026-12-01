@@ -40,6 +40,10 @@ import {
     accessClientApprovalRelayReplySchemas,
     accessClientApprovalRelayRequestSchemas,
 } from './local-pairing.ts'
+import {
+    serviceLogRequestSchema,
+    serviceLogSnapshotSchema,
+} from './service-log.ts'
 import { systemStatusSchema } from './system-status.ts'
 
 const relayCommandMessageSchema = z.object({
@@ -160,6 +164,7 @@ export const relayRequestMessageSchema = z.union([
         type: z.literal('getHealthTrend'),
         since: z.string().optional(),
     }),
+    serviceLogRequestSchema.extend({ type: z.literal('getServiceLog') }),
 ])
 
 export type RelayRequestMessage = z.infer<typeof relayRequestMessageSchema>
@@ -215,6 +220,9 @@ export const relayReplyMessageSchema = z.union([
     sessionResponseSchema.extend({ type: z.literal('session') }),
     systemStatusSchema.extend({ type: z.literal('systemStatus') }),
     healthTrendPageSchema.extend({ type: z.literal('healthTrend') }),
+    serviceLogSnapshotSchema.extend({
+        type: z.literal('serviceLogSnapshot'),
+    }),
 ])
 export type RelayReplyMessage = z.infer<typeof relayReplyMessageSchema>
 
