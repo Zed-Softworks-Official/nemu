@@ -13,7 +13,9 @@ CREATE TABLE health_trend_service_events (
     id bigserial PRIMARY KEY,
     service text NOT NULL,
     status text NOT NULL,
-    changed_at timestamptz NOT NULL
+    changed_at timestamptz NOT NULL,
+    -- A retried write or a journal restore adds nothing new.
+    UNIQUE (service, status, changed_at)
 );
 
 CREATE INDEX health_trend_service_events_changed_at
