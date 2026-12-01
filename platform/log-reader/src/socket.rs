@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Service, redact};
+use crate::{Redactor, Service};
 
 pub const SNAPSHOT_MAX_LINES: usize = 500;
 pub const SNAPSHOT_MAX_BYTES: usize = 256 * 1024;
@@ -79,6 +79,16 @@ enum Reply {
 }
 
 impl Reply {
+    /// Docker's and journald's own output may name Devices, so it stays in
+    /// the Log reader's journal, which is redacted when read.
+    fn source_unavailable(service: Service, detail: &str) -> Self {
+        eprintln!("log-reader: could not read the {service:?} log: {detail}");
+        Self::error(
+            ErrorCode::SourceUnavailable,
+            "Docker or journald could not read this Service log.",
+        )
+    }
+
     fn error(error: ErrorCode, message: impl Into<String>) -> Self {
         Self::Error {
             ok: false,
@@ -128,23 +138,25 @@ pub fn handle_connection<S: LogSource>(stream: UnixStream, source: &S) {
     match request.op {
         Op::Snapshot => {
             let reply = read_snapshot(source, &request)
-                .map_or_else(|refused| refused, |(snapshot, _)| snapshot);
+                .map_or_else(|refused| refused, |(snapshot, ..)| snapshot);
             let _ = send(&stream, &reply);
         }
         Op::Tail => tail(&stream, source, &request),
     }
 }
 
-fn read_snapshot<S: LogSource>(source: &S, request: &Request) -> Result<(Reply, S::Cursor), Reply> {
+/// The snapshot, where it ends, and the redactor that read it, which goes on
+/// to redact whatever follows.
+fn read_snapshot<S: LogSource>(
+    source: &S,
+    request: &Request,
+) -> Result<(Reply, S::Cursor, Redactor), Reply> {
     let recent = source
         .recent(request.service, request.since, LINES_TO_SPOT_TRUNCATION)
-        .map_err(|message| Reply::error(ErrorCode::SourceUnavailable, message))?;
-    let lines = recent
-        .lines
-        .iter()
-        .map(|line| redact(request.service, line))
-        .collect();
-    Ok((snapshot(lines), recent.end))
+        .map_err(|detail| Reply::source_unavailable(request.service, &detail))?;
+    let mut redactor = Redactor::new(request.service);
+    let lines = redactor.snapshot(&recent.lines);
+    Ok((snapshot(lines), recent.end, redactor))
 }
 
 #[derive(Serialize)]
@@ -156,16 +168,16 @@ struct Appended {
 fn snapshot_then_follow<S: LogSource>(
     source: &S,
     request: &Request,
-) -> Result<(Reply, Followed), Reply> {
-    let (snapshot, end) = read_snapshot(source, request)?;
+) -> Result<(Reply, Followed, Redactor), Reply> {
+    let (snapshot, end, redactor) = read_snapshot(source, request)?;
     let followed = source
         .follow(request.service, end)
-        .map_err(|message| Reply::error(ErrorCode::SourceUnavailable, message))?;
-    Ok((snapshot, followed))
+        .map_err(|detail| Reply::source_unavailable(request.service, &detail))?;
+    Ok((snapshot, followed, redactor))
 }
 
 fn tail<S: LogSource>(stream: &UnixStream, source: &S, request: &Request) {
-    let (snapshot, followed) = match snapshot_then_follow(source, request) {
+    let (snapshot, followed, mut redactor) = match snapshot_then_follow(source, request) {
         Ok(started) => started,
         Err(refused) => {
             let _ = send(stream, &refused);
@@ -188,7 +200,7 @@ fn tail<S: LogSource>(stream: &UnixStream, source: &S, request: &Request) {
             stop();
         });
         for line in followed.lines {
-            let line = redact(request.service, &line);
+            let line = redactor.line(&line);
             if send(stream, &Appended { line }).is_err() {
                 break;
             }
