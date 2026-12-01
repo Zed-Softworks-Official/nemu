@@ -26,6 +26,11 @@ import {
     useSyncExternalStore,
 } from 'react'
 
+import {
+    createHomeNetwork,
+    type HomeNetwork,
+    type NetworkReader,
+} from '~/lib/home-network'
 import type { LanBrowser } from '~/lib/mdns-browser'
 import type { ActiveHomeStore } from '~/lib/secure-credential-store'
 
@@ -68,6 +73,8 @@ export type HomeSessionServices = {
     activeHomeStore: ActiveHomeStore
     /** Override Controller network access (tests only). */
     connectors?: Partial<ControllerConnectors>
+    /** This phone's network state; expo-network by default. */
+    network?: NetworkReader
     /**
      * Local pairing on the home network (`pairLocally` with `keyStore:
      * staging` and `progress`). The Controller decides whether this pairs a
@@ -207,7 +214,8 @@ export function HomeSessionProvider({
     relayAllowed = true,
     children,
 }: HomeSessionProviderProps) {
-    const { accessClientKeyStore, activeHomeStore, connectors } = services
+    const { accessClientKeyStore, activeHomeStore, connectors, network } =
+        services
     const [selectedId, setSelectedId] = useState(() => activeHomeStore.get())
     // A Home being claimed or joined by Invitation. It is not in the Home
     // list until the Controller records the Membership in Convex.
@@ -373,6 +381,15 @@ export function HomeSessionProvider({
         [accessClientKeyStore, browseLan, identify, services]
     )
 
+    // Each Home learns its own subnet, so a new Home starts unknown.
+    const homeNetwork = useMemo(
+        () => createHomeNetwork(network),
+        [network, activeHome?.controllerId]
+    )
+    const controllerConnectors = useMemo(
+        () => ({ ...connectors, onHomeNetwork: homeNetwork.check }),
+        [connectors, homeNetwork]
+    )
     const lanCandidates = useMemo(
         () => lanCandidatesForHome(activeHome),
         [activeHome]
@@ -417,7 +434,7 @@ export function HomeSessionProvider({
                 accessClientKeyStore={accessClientKeyStore}
                 // A new Home gets a new connection; nothing carries over.
                 autoStart={paired}
-                connectors={connectors}
+                connectors={controllerConnectors}
                 controllerId={activeHome?.controllerId ?? null}
                 convex={convex}
                 key={activeHome?.controllerId ?? 'no-home'}
@@ -428,6 +445,7 @@ export function HomeSessionProvider({
                 {activeHome && paired ? (
                     <PairAgainWatcher home={activeHome} onLost={clearPairing} />
                 ) : null}
+                <HomeNetworkWatcher homeNetwork={homeNetwork} />
                 {children}
             </ControllerProvider>
         </HomeSessionContext.Provider>
@@ -543,6 +561,17 @@ function PairAgainWatcher(props: {
         if (pairingLoss?.controllerId !== home.controllerId) return
         onLost(pairAgainNotice(pairingLoss.reason, home.name))
     }, [home, onLost, pairingLoss])
+    return null
+}
+
+/** Remembers this phone's subnet while the Controller answers over LAN. */
+function HomeNetworkWatcher(props: { homeNetwork: HomeNetwork }) {
+    const { status } = useController()
+    const { homeNetwork } = props
+    useEffect(() => {
+        if (status.mode !== 'lan') return
+        void homeNetwork.remember().catch(() => {})
+    }, [homeNetwork, status.mode])
     return null
 }
 

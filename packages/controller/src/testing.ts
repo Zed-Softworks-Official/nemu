@@ -82,6 +82,8 @@ type TransportMode = 'lan' | 'relay'
 /** What the client device under test reaches, whatever the Controller does. */
 export type FakeClientNetwork = {
     homeNetwork: boolean
+    /** Whether the device can tell if it is on the Home network. */
+    homeNetworkSignal: boolean
     relay: boolean
 }
 
@@ -95,6 +97,7 @@ export class FakeController {
     relayReachable: boolean
     readonly clientNetwork: FakeClientNetwork = {
         homeNetwork: true,
+        homeNetworkSignal: true,
         relay: true,
     }
     devices: Device[]
@@ -1222,6 +1225,9 @@ export function fakeControllerConnectors(
             return controller?.createTransport('relay', accessClientId) ?? null
         },
         async onHomeNetwork() {
+            if (controllers.some((c) => !c.clientNetwork.homeNetworkSignal)) {
+                return 'unknown'
+            }
             return controllers.some(
                 (controller) => controller.clientNetwork.homeNetwork
             )

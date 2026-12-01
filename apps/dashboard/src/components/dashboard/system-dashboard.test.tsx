@@ -217,6 +217,23 @@ describe('System page', () => {
         expect(within(readings).getByText('12.5%')).toBeInTheDocument()
     })
 
+    it("shows Home-network reach as unknown when this device can't tell", async () => {
+        const controller = home()
+        controller.lanReachable = false
+        controller.relayReachable = false
+        controller.clientNetwork.homeNetworkSignal = false
+        renderWithController(<SystemDashboard />, controller)
+        const title = await screen.findByText('Controller unreachable')
+        const banner = title.closest('[role="alert"]')
+        if (!(banner instanceof HTMLElement)) throw new Error('No banner')
+        expect(
+            within(banner).getByText('Home network: unknown from this device')
+        ).toBeInTheDocument()
+        expect(
+            within(banner).getByText('Relay: reachable from this device')
+        ).toBeInTheDocument()
+    })
+
     it('reads the System status every 5 seconds while open and stops when closed', async () => {
         vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
         const controller = home()
