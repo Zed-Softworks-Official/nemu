@@ -28,6 +28,7 @@ use tracing::warn;
 use uuid::Uuid;
 
 use crate::dispatch::{self, ControllerRequest};
+pub use crate::local_links::LocalLinkId;
 use crate::state::RelayState;
 use crate::store;
 use nemu_home::caller::AuthenticatedClient;
@@ -44,11 +45,12 @@ use nemu_home::relay_crypto::envelope::{
 use nemu_home::relay_requests::{self, Claim};
 use nemu_protocol::relay_error;
 
-/// The path a sealed request arrived on.
+/// The path a sealed request arrived on. A push for its Access Client goes
+/// down an open Local link if it has one, otherwise over the Relay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RequestPath {
     /// A direct connection over the Home network.
-    LocalLink,
+    LocalLink(LocalLinkId),
     /// The Relay mailbox in Convex.
     Relay,
 }
@@ -124,6 +126,7 @@ async fn handle(
             run(
                 state,
                 &caller,
+                path,
                 (&opened.header, &opened.keys),
                 &opened.plaintext,
                 action,
@@ -165,6 +168,7 @@ async fn lookup(
 async fn run(
     state: &RelayState,
     caller: &Caller,
+    path: RequestPath,
     request: (&RequestHeader, &RequestKeys),
     plaintext: &[u8],
     action: ControllerRequest,
@@ -172,7 +176,9 @@ async fn run(
     let request_id = request.0.request_id.as_str();
     let ledger_id = store::command_ledger_id(caller.id, request_id);
     if action.is_read() {
-        return Ok(dispatch::dispatch(state, &caller.auth, request, &ledger_id, action).await);
+        return Ok(
+            dispatch::dispatch(state, &caller.auth, path, request, &ledger_id, action).await,
+        );
     }
 
     let claim = relay_requests::claim(
@@ -194,7 +200,7 @@ async fn run(
         // A Command's outcome lives in the Command ledger, which answers its
         // retry without dispatching again.
         Claim::Retry(None) if action.is_command() => {
-            Ok(dispatch::dispatch(state, &caller.auth, request, &ledger_id, action).await)
+            Ok(dispatch::dispatch(state, &caller.auth, path, request, &ledger_id, action).await)
         }
         Claim::Retry(None) => Ok(dispatch::error_message(
             relay_error::OUTCOME_UNKNOWN,
@@ -202,7 +208,8 @@ async fn run(
         )),
         Claim::New => {
             let command = action.is_command();
-            let reply = dispatch::dispatch(state, &caller.auth, request, &ledger_id, action).await;
+            let reply =
+                dispatch::dispatch(state, &caller.auth, path, request, &ledger_id, action).await;
             if !command {
                 relay_requests::save_outcome(
                     &state.home.db,

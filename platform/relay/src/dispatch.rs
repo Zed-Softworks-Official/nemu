@@ -339,7 +339,7 @@ pub(crate) fn parse_action(
     else {
         return Err(ActionRejection::Unreadable);
     };
-    if path != RequestPath::LocalLink
+    if path == RequestPath::Relay
         && let Some(local_only) = LocalLinkOnly::of(&action)
     {
         return Err(ActionRejection::NeedsLocalLink(local_only));
@@ -379,6 +379,7 @@ pub(crate) fn rejection_reply(rejection: &ActionRejection) -> JsonValue {
 pub(crate) async fn dispatch(
     state: &RelayState,
     auth: &AuthenticatedClient,
+    path: RequestPath,
     request: (&RequestHeader, &RequestKeys),
     command_ledger_id: &str,
     action: ControllerRequest,
@@ -453,6 +454,7 @@ pub(crate) async fn dispatch(
             match crate::watches::register(
                 state,
                 auth.access_client_id,
+                path,
                 header,
                 keys,
                 renews.as_deref(),
