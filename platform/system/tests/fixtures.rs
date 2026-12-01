@@ -198,3 +198,24 @@ fn amd64_host_with_only_k10temp_reports_its_hottest_cpu_sensor() {
 fn amd64_host_with_only_coretemp_reports_its_hottest_core_or_package() {
     assert_eq!(read("amd64-coretemp").temperature.unwrap(), Celsius(61.0));
 }
+
+#[test]
+fn k10temp_prefers_tdie_over_the_offset_tctl() {
+    assert_eq!(
+        read("amd64-k10temp-tdie").temperature.unwrap(),
+        Celsius(48.0)
+    );
+}
+
+#[test]
+fn zenpower_host_reports_its_cpu_temperature() {
+    assert_eq!(read("amd64-zenpower").temperature.unwrap(), Celsius(52.0));
+}
+
+#[test]
+fn host_with_a_cpu_thermal_hwmon_reports_it() {
+    assert_eq!(
+        read("arm64-cpu-thermal-hwmon").temperature.unwrap(),
+        Celsius(47.0)
+    );
+}

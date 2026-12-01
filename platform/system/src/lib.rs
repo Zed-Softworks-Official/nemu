@@ -207,14 +207,29 @@ impl HostReader {
                     self.read(&format!("{HWMON}/{sensor}/name"))
                         .is_ok_and(|(_, name)| CPU_HWMON_DRIVERS.contains(&name.trim()))
                 })
-                .flat_map(|sensor| {
-                    let dir = format!("{HWMON}/{sensor}");
-                    self.entries(&dir, is_temperature_input)
-                        .into_iter()
-                        .map(move |input| format!("{dir}/{input}"))
-                })
+                .flat_map(|sensor| self.hwmon_inputs(&format!("{HWMON}/{sensor}")))
                 .map(|input| self.millidegrees(&input)),
         )
+    }
+
+    /// A sensor's temperature inputs. When it reports `Tdie`, its `Tctl` is left out: some
+    /// AMD parts offset `Tctl` above the real die temperature.
+    fn hwmon_inputs(&self, dir: &str) -> Vec<String> {
+        let label = |input: &str| {
+            let name = input.trim_end_matches("_input");
+            self.read(&format!("{dir}/{name}_label"))
+                .map(|(_, label)| label.trim().to_owned())
+                .ok()
+        };
+        let inputs = self.entries(dir, is_temperature_input);
+        let has_tdie = inputs
+            .iter()
+            .any(|input| label(input).as_deref() == Some("Tdie"));
+        inputs
+            .into_iter()
+            .filter(|input| !(has_tdie && label(input).as_deref() == Some("Tctl")))
+            .map(|input| format!("{dir}/{input}"))
+            .collect()
     }
 
     /// The sorted names in the directory at `relative` that `keep` accepts; none when it can't
@@ -266,8 +281,9 @@ fn read_file(path: PathBuf) -> Result<(PathBuf, String), Unavailable> {
 
 const THERMAL_ZONES: &str = "sys/class/thermal";
 const HWMON: &str = "sys/class/hwmon";
-/// AMD's and Intel's on-die CPU sensors, for hosts that expose no CPU thermal zone.
-const CPU_HWMON_DRIVERS: [&str; 2] = ["k10temp", "coretemp"];
+/// On-die CPU sensors for hosts that expose no CPU thermal zone: AMD (`k10temp` and the
+/// out-of-tree `zenpower`), Intel (`coretemp`), and ARM boards (`cpu_thermal`).
+const CPU_HWMON_DRIVERS: [&str; 4] = ["k10temp", "zenpower", "coretemp", "cpu_thermal"];
 
 fn is_temperature_input(name: &str) -> bool {
     name.starts_with("temp") && name.ends_with("_input")
