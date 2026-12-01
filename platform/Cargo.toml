@@ -16,6 +16,7 @@ nemu-home = { path = "home" }
 nemu-mqtt = { path = "mqtt" }
 nemu-protocol = { path = "protocol" }
 nemu-relay = { path = "relay" }
+nemu-system = { path = "system" }
 
 anyhow = "1"
 axum = { version = "0.8.9", features = ["ws"] }

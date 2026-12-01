@@ -5,6 +5,7 @@
 
 use chrono::{DateTime, Duration, TimeZone, Timelike, Utc};
 use diesel::prelude::*;
+use nemu_system::Host;
 use serde_json::Value as JsonValue;
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -136,7 +137,10 @@ pub(crate) fn free_space_shortfall() -> u64 {
 
 fn filesystem_free_bytes() -> Result<u64, String> {
     let path = std::env::current_dir().map_err(|error| error.to_string())?;
-    crate::capabilities::history_budget::read_filesystem_stats(&path).map(|stats| stats.free_bytes)
+    nemu_system::HostReader::rooted_at("/")
+        .filesystem(&path)
+        .map(|usage| usage.free_bytes)
+        .map_err(|error| error.to_string())
 }
 
 pub(crate) fn spawn_writer(pool: DbPool, mut incoming: mpsc::UnboundedReceiver<DiagnosticWrite>) {

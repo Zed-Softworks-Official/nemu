@@ -50,8 +50,10 @@ import {
     renameRoomRequestSchema,
     type SessionResponse,
     type SwitchReleaseChannelResponse,
+    type SystemStatus,
     sessionResponseSchema,
     switchReleaseChannelResponseSchema,
+    systemStatusSchema,
     type UpdateStatusResponse,
     updateStatusResponseSchema,
 } from '@nemu/protocol'
@@ -221,6 +223,7 @@ const RELAY_READS: ReadonlySet<RelayRequestMessage['type']> = new Set<
     'releaseStatus',
     'getSession',
     'getHealthSummary',
+    'getSystemStatus',
 ])
 
 /**
@@ -467,6 +470,16 @@ export class RelayTransport implements ControllerTransport {
         }
         this.throwIfCommandError(parsed, 'read Controller health')
         throw new Error('Unexpected relay response for getHealthSummary')
+    }
+
+    async getSystemStatus(): Promise<SystemStatus> {
+        const parsed = await this.request({ type: 'getSystemStatus' })
+        if (parsed.message.type === 'systemStatus') {
+            const { type: _, ...status } = parsed.message
+            return systemStatusSchema.parse(status)
+        }
+        this.throwIfCommandError(parsed, 'read the System status')
+        throw new Error('Unexpected relay response for getSystemStatus')
     }
 
     async installRelease(

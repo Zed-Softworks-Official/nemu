@@ -1,0 +1,103 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+
+import { relayReplyMessageSchema, relayRequestMessageSchema } from './relay.ts'
+import { systemStatusSchema } from './system-status.ts'
+
+const GIB = 1024 ** 3
+
+const status = {
+    identity: {
+        platformVersion: '0.3.0',
+        releaseChannel: 'stable',
+        coreUptime: { value: 600, unit: 'seconds', level: 'ok' },
+        hostUptime: { value: 3600, unit: 'seconds', level: 'ok' },
+        controllerId: 'nemu_00000000feedbeef',
+        hardware: { kind: 'model', name: 'Raspberry Pi 5 Model B Rev 1.0' },
+    },
+    host: {
+        cpu: { value: 95, unit: 'percent', level: 'warning' },
+        cpuTemperature: { value: null, unit: 'celsius', level: 'unavailable' },
+        memoryUsed: { value: 2 * GIB, unit: 'bytes', level: 'ok' },
+        memoryTotal: { value: 8 * GIB, unit: 'bytes', level: 'ok' },
+    },
+    storage: {
+        diskTotal: { value: 1000 * GIB, unit: 'bytes', level: 'ok' },
+        diskUsed: { value: 960 * GIB, unit: 'bytes', level: 'critical' },
+        diskFree: { value: 40 * GIB, unit: 'bytes', level: 'critical' },
+        databaseSize: { value: 12 * 1024 ** 2, unit: 'bytes', level: 'ok' },
+        historyUsage: { value: 1024 ** 2, unit: 'bytes', level: 'ok' },
+        historyBudget: { value: 2 * GIB, unit: 'bytes', level: 'ok' },
+        freeSpaceFloor: { value: 150 * GIB, unit: 'bytes', level: 'ok' },
+    },
+    services: [
+        {
+            service: 'core',
+            status: 'up',
+            level: 'ok',
+            since: '2026-11-30T12:00:00Z',
+        },
+        {
+            service: 'zigbee',
+            status: 'down',
+            level: 'critical',
+            since: '2026-11-30T12:05:00Z',
+        },
+    ],
+}
+
+describe('System status', () => {
+    it('reads the shape Core sends', () => {
+        assert.deepEqual(systemStatusSchema.parse(status), status)
+    })
+
+    it('refuses a reading that is unavailable yet carries a value', () => {
+        const withZero = {
+            ...status,
+            host: {
+                ...status.host,
+                cpuTemperature: {
+                    value: 0,
+                    unit: 'celsius',
+                    level: 'unavailable',
+                },
+            },
+        }
+        assert.equal(systemStatusSchema.safeParse(withZero).success, false)
+    })
+
+    it('refuses a reading without a value that claims a level', () => {
+        const withoutValue = {
+            ...status,
+            host: {
+                ...status.host,
+                cpu: { value: null, unit: 'percent', level: 'ok' },
+            },
+        }
+        assert.equal(systemStatusSchema.safeParse(withoutValue).success, false)
+    })
+
+    it('reads an architecture when the host has no model', () => {
+        const amd64 = {
+            ...status,
+            identity: {
+                ...status.identity,
+                hardware: { kind: 'architecture', name: 'x86_64' },
+            },
+        }
+        assert.deepEqual(systemStatusSchema.parse(amd64), amd64)
+    })
+
+    it('is requested over Relay and answers with the same shape as LAN', () => {
+        assert.equal(
+            relayRequestMessageSchema.safeParse({ type: 'getSystemStatus' })
+                .success,
+            true
+        )
+        const parsed = relayReplyMessageSchema.parse({
+            type: 'systemStatus',
+            ...status,
+        })
+        assert.deepEqual(parsed, { type: 'systemStatus', ...status })
+    })
+})

@@ -108,9 +108,74 @@ fn test_journal_path() -> std::path::PathBuf {
     ))
 }
 
+/// A host whose readings a test scripts. A reading left `None` is
+/// unavailable, as a missing sensor or file is on a real host.
+#[derive(Debug, Clone, Default)]
+pub struct HostScript {
+    pub memory: Option<nemu_system::Memory>,
+    pub host_uptime: Option<std::time::Duration>,
+    pub core_uptime: Option<std::time::Duration>,
+    pub model: Option<nemu_system::HostModel>,
+    pub temperature: Option<nemu_system::Celsius>,
+    pub cpu: Option<nemu_system::CpuTimes>,
+    pub disk: Option<nemu_system::FilesystemUsage>,
+}
+
+#[derive(Debug, Default)]
+pub struct FakeHost(std::sync::Mutex<HostScript>);
+
+impl FakeHost {
+    pub fn new(script: HostScript) -> Self {
+        Self(std::sync::Mutex::new(script))
+    }
+
+    pub fn update(&self, change: impl FnOnce(&mut HostScript)) {
+        change(&mut self.0.lock().unwrap());
+    }
+}
+
+impl nemu_system::Host for FakeHost {
+    fn readings(&self) -> nemu_system::HostReadings {
+        let script = self.0.lock().unwrap().clone();
+        let missing = || nemu_system::Unavailable::Missing {
+            path: "fake".into(),
+        };
+        nemu_system::HostReadings {
+            memory: script.memory.ok_or_else(missing),
+            host_uptime: script.host_uptime.ok_or_else(missing),
+            core_uptime: script.core_uptime.ok_or_else(missing),
+            model: script.model.ok_or_else(missing),
+            temperature: script.temperature.ok_or(nemu_system::Unavailable::NoSensor),
+            cpu: script.cpu.ok_or_else(missing),
+        }
+    }
+
+    fn filesystem(
+        &self,
+        _path: &std::path::Path,
+    ) -> Result<nemu_system::FilesystemUsage, nemu_system::Unavailable> {
+        self.0
+            .lock()
+            .unwrap()
+            .disk
+            .ok_or(nemu_system::Unavailable::Missing {
+                path: "fake".into(),
+            })
+    }
+}
+
 /// A [`Home`] over `pool` with the doubles above, a fresh Controller
-/// identity named `controller_id`, and no Account verifier.
+/// identity named `controller_id`, no Account verifier, and the real host.
 pub fn home(pool: DbPool, controller_id: &str) -> Home {
+    home_on_host(
+        pool,
+        controller_id,
+        Arc::new(nemu_system::HostReader::rooted_at("/")),
+    )
+}
+
+/// [`home`] reading `host` instead of the real one.
+pub fn home_on_host(pool: DbPool, controller_id: &str, host: Arc<dyn nemu_system::Host>) -> Home {
     Home {
         db: pool.clone(),
         history_query_pool: pool.clone(),
@@ -125,10 +190,12 @@ pub fn home(pool: DbPool, controller_id: &str) -> Home {
                 history_journal_path: test_journal_path(),
                 postgres_data_dir: None,
             },
+            Arc::clone(&host),
         )),
         commands: Arc::new(NullPublisher),
         events: tokio::sync::broadcast::channel(8).0,
         health: Arc::new(HealthFlags::default()),
+        system: Arc::new(crate::system::SystemMonitor::new(host)),
         identity: Arc::new(ControllerIdentity {
             controller_id: controller_id.to_string(),
             name: "Test Home".to_string(),

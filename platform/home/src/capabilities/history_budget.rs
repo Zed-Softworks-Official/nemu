@@ -10,6 +10,7 @@
 use chrono::{DateTime, Utc};
 use diesel::prelude::*;
 use diesel::sql_types::{Array, BigInt, Text};
+use nemu_system::{FilesystemUsage, Host, Unavailable};
 use serde::Serialize;
 
 use crate::db::schema::history_budget as budget_settings;
@@ -46,6 +47,8 @@ const DIAGNOSTIC_BYTES_SQL: &str =
 FROM pg_class c
 JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = 'public' AND c.relname = 'diagnostic_events'";
+
+const DATABASE_SIZE_SQL: &str = "SELECT pg_database_size(current_database()) AS bytes";
 
 const DATA_DIRECTORY_SQL: &str = "SELECT setting FROM pg_settings WHERE name = 'data_directory'";
 
@@ -108,12 +111,6 @@ const RETENTION_ORDER: [ResolutionTier; 7] = [
     ResolutionTier::Hourly,
     ResolutionTier::Daily,
 ];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct FilesystemStats {
-    pub(crate) total_bytes: u64,
-    pub(crate) free_bytes: u64,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BudgetSnapshot {
@@ -272,47 +269,29 @@ pub(crate) fn history_budget_view(
     }
 }
 
-#[allow(
-    clippy::useless_conversion,
-    reason = "statvfs field types are u64 on Linux but narrower on other targets"
-)]
-pub(crate) fn read_filesystem_stats(path: &std::path::Path) -> Result<FilesystemStats, String> {
-    let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
-        .map_err(|error| error.to_string())?;
-    // SAFETY: `statvfs` is a plain C struct of integers, so all-zero bytes are a valid value.
-    let mut stat = unsafe { std::mem::zeroed::<libc::statvfs>() };
-    // SAFETY: `path` is a NUL-terminated C string that outlives the call, and `stat` is a valid,
-    // writable `statvfs`.
-    let rc = unsafe { libc::statvfs(path.as_ptr(), &mut stat) };
-    if rc != 0 {
-        return Err("failed to read filesystem space".to_string());
-    }
-    let unit = u64::try_from(stat.f_frsize).unwrap_or(0);
-    Ok(FilesystemStats {
-        total_bytes: u64::try_from(stat.f_blocks)
-            .unwrap_or(0)
-            .saturating_mul(unit),
-        free_bytes: u64::try_from(stat.f_bavail)
-            .unwrap_or(0)
-            .saturating_mul(unit),
-    })
-}
-
 /// Where PostgreSQL keeps its data: the host's configured directory, else
 /// the one PostgreSQL reported once on the existing pool. The live floor
 /// check and the budget API both read it.
-#[derive(Debug, Default)]
 pub(crate) struct PostgresDataDir {
     configured: Option<std::path::PathBuf>,
     reported: std::sync::OnceLock<std::path::PathBuf>,
+    host: std::sync::Arc<dyn Host>,
 }
 
 impl PostgresDataDir {
-    pub(crate) fn new(configured: Option<std::path::PathBuf>) -> Self {
+    pub(crate) fn new(
+        configured: Option<std::path::PathBuf>,
+        host: std::sync::Arc<dyn Host>,
+    ) -> Self {
         Self {
             configured: configured.filter(|path| !path.as_os_str().is_empty()),
             reported: std::sync::OnceLock::new(),
+            host,
         }
+    }
+
+    pub(crate) fn usage(&self) -> Result<FilesystemUsage, Unavailable> {
+        self.host.filesystem(&self.filesystem_path())
     }
 
     fn is_known(&self) -> bool {
@@ -352,7 +331,7 @@ impl PostgresDataDir {
 }
 
 /// A failed measurement does not block admission.
-pub(crate) fn disk_floor_from_stats(measurement: Result<FilesystemStats, String>) -> bool {
+pub(crate) fn disk_floor_from_stats(measurement: Result<FilesystemUsage, Unavailable>) -> bool {
     match measurement {
         Ok(stats) => admission_blocked(stats.free_bytes, free_space_floor(stats.total_bytes, 0)),
         Err(error) => {
@@ -363,7 +342,7 @@ pub(crate) fn disk_floor_from_stats(measurement: Result<FilesystemStats, String>
 }
 
 pub(crate) fn live_disk_floor_breached(data_dir: &PostgresDataDir) -> bool {
-    disk_floor_from_stats(read_filesystem_stats(&data_dir.filesystem_path()))
+    disk_floor_from_stats(data_dir.usage())
 }
 
 /// Reads `data_directory` once on the Home's control pool. Admission never
@@ -386,6 +365,19 @@ pub async fn load_snapshot(home: &crate::Home) -> Result<BudgetSnapshot, String>
     conn.interact(move |conn| load_snapshot_sync(conn, &data_dir))
         .await
         .map_err(|error| error.to_string())?
+}
+
+pub(crate) async fn database_size_bytes(home: &crate::Home) -> Result<u64, String> {
+    let conn = home.db.get().await.map_err(|error| error.to_string())?;
+    let row = conn
+        .interact(|conn| {
+            diesel::sql_query(DATABASE_SIZE_SQL)
+                .get_result::<ByteTotal>(conn)
+                .map_err(|error| error.to_string())
+        })
+        .await
+        .map_err(|error| error.to_string())??;
+    u64::try_from(row.bytes).map_err(|error| error.to_string())
 }
 
 pub async fn store_budget(
@@ -487,11 +479,11 @@ fn diagnostic_relation_bytes(conn: &mut PgConnection) -> Result<u64, String> {
 fn postgres_filesystem(
     conn: &mut PgConnection,
     data_dir: &PostgresDataDir,
-) -> Result<FilesystemStats, String> {
+) -> Result<FilesystemUsage, String> {
     if let Err(error) = data_dir.learn(conn) {
         tracing::debug!(%error, "postgres data directory query failed");
     }
-    read_filesystem_stats(&data_dir.filesystem_path())
+    data_dir.usage().map_err(|error| error.to_string())
 }
 
 #[derive(QueryableByName)]
@@ -517,6 +509,10 @@ struct SettingRow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn real_host() -> std::sync::Arc<dyn Host> {
+        std::sync::Arc::new(nemu_system::HostReader::rooted_at("/"))
+    }
 
     const TWO_GIB: u64 = 2 * GIB;
     const EIGHT_GIB: u64 = 8 * GIB;
@@ -735,18 +731,17 @@ mod tests {
 
     #[test]
     fn a_full_filesystem_breaches_the_floor_and_an_unmeasured_one_does_not() {
-        assert!(disk_floor_from_stats(Ok(FilesystemStats {
+        assert!(disk_floor_from_stats(Ok(FilesystemUsage {
             total_bytes: 100 * GIB,
+            used_bytes: 100 * GIB,
             free_bytes: 0,
         })));
-        assert!(!disk_floor_from_stats(Err(
-            "failed to read filesystem space".into()
-        )));
+        assert!(!disk_floor_from_stats(Err(Unavailable::NoSensor)));
     }
 
     #[test]
     fn a_configured_data_directory_wins_over_the_one_postgres_reports() {
-        let configured = PostgresDataDir::new(Some("/env/pgdata".into()));
+        let configured = PostgresDataDir::new(Some("/env/pgdata".into()), real_host());
         configured.remember("/var/lib/postgresql/16/main".into());
         assert_eq!(
             configured.filesystem_path(),
@@ -756,7 +751,7 @@ mod tests {
 
     #[test]
     fn an_empty_reported_data_directory_does_not_hide_a_later_one() {
-        let reported = PostgresDataDir::new(None);
+        let reported = PostgresDataDir::new(None, real_host());
         reported.remember("".into());
         reported.remember("/var/lib/postgresql/16/main".into());
         assert_eq!(
