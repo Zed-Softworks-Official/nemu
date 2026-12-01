@@ -75,13 +75,17 @@ pub(crate) struct HostSample {
     pub(crate) disk_used_bytes: Option<u64>,
 }
 
-/// What this Core has written: when it last sampled, and each service's
-/// last recorded status, read from the database on first use.
+/// What this Core has written: when it last sampled, each service's last
+/// recorded status, and the newest time stored, read from the database on
+/// first use.
 #[derive(Debug)]
 pub(crate) struct TrendRecorder {
     journal: TrendJournal,
     last_sampled: Option<DateTime<Utc>>,
     recorded: Option<HashMap<Service, ServiceStatus>>,
+    /// A client may have read up to here with `since`, so a change stored
+    /// later goes after it.
+    newest: Option<DateTime<Utc>>,
 }
 
 impl TrendRecorder {
@@ -90,6 +94,7 @@ impl TrendRecorder {
             journal,
             last_sampled: None,
             recorded: None,
+            newest: None,
         }
     }
 
@@ -110,13 +115,17 @@ impl TrendRecorder {
         let now = to_stored_precision(now);
         self.start(pool).await?;
         let recorded = self.recorded.take().unwrap_or_default();
+        let after_newest = |at: DateTime<Utc>| match self.newest {
+            Some(newest) if at <= newest => newest + Duration::microseconds(1),
+            _ => at,
+        };
         let changed: Vec<ServiceEvent> = services
             .iter()
             .filter(|report| recorded.get(&report.service) != Some(&report.status))
             .map(|report| ServiceEvent {
                 service: report.service,
                 status: report.status,
-                at: to_stored_precision(report.since),
+                at: after_newest(to_stored_precision(report.since)),
             })
             .collect();
         let due = self
@@ -139,6 +148,12 @@ impl TrendRecorder {
         if due {
             self.last_sampled = Some(now);
         }
+        self.newest = sample
+            .iter()
+            .map(|sample| sample.sampled_at)
+            .chain(changed.iter().map(|event| event.at))
+            .chain(self.newest)
+            .max();
         self.recorded = Some(next);
         let entries = sample
             .into_iter()
@@ -162,11 +177,19 @@ impl TrendRecorder {
             tracing::warn!(%error, "could not read the Health trend journal");
             Vec::new()
         });
-        let mut latest = interact(pool, move |conn| {
+        let (mut latest, newest_sample) = interact(pool, move |conn| {
             restore(conn, journaled)?;
-            latest_changes(conn)
+            let newest_sample = samples::table
+                .select(diesel::dsl::max(samples::sampled_at))
+                .first::<Option<DateTime<Utc>>>(conn)?;
+            Ok((latest_changes(conn)?, newest_sample))
         })
         .await?;
+        self.newest = latest
+            .values()
+            .map(|&(_, at)| at)
+            .chain(newest_sample)
+            .max();
         latest.remove(&Service::Core);
         self.recorded = Some(
             latest
@@ -396,5 +419,51 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(kept, 1);
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn a_change_seen_before_a_stored_sample_is_journaled_after_it() {
+        let _home = crate::db::HOME_TABLES.lock().await;
+        let pool = crate::db::test_pool();
+        let clear = |conn: &mut PgConnection| {
+            diesel::delete(events::table).execute(conn)?;
+            diesel::delete(samples::table).execute(conn).map(drop)
+        };
+        interact(&pool, clear).await.unwrap();
+        let journal = std::env::temp_dir().join(format!("trend-{}.jsonl", std::process::id()));
+        let mut recorder = TrendRecorder::new(TrendJournal::new(journal.clone()));
+        let host = HostSample {
+            cpu_percent: None,
+            cpu_temperature_celsius: None,
+            memory_used_bytes: None,
+            disk_used_bytes: None,
+        };
+        let sampled = to_stored_precision(Utc::now());
+        recorder.record(&pool, sampled, host, &[]).await.unwrap();
+
+        let report = ServiceReport {
+            service: Service::Zigbee,
+            status: ServiceStatus::Down,
+            level: crate::system::Severity::Critical,
+            since: sampled - Duration::seconds(5),
+        };
+        recorder
+            .record(&pool, sampled + Duration::seconds(10), host, &[report])
+            .await
+            .unwrap();
+
+        let after_sample: i64 = interact(&pool, move |conn| {
+            let after = events::table
+                .filter(events::changed_at.gt(sampled))
+                .count()
+                .get_result(conn)?;
+            clear(conn)?;
+            Ok(after)
+        })
+        .await
+        .unwrap();
+        let _ = std::fs::remove_file(journal);
+        assert_eq!(after_sample, 1);
     }
 }
