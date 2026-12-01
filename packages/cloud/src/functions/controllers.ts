@@ -443,6 +443,10 @@ export const listMine = authedQuery({
         const results = []
         for (const route of routes) {
             if (route.state !== 'active') continue
+            // A row under a random ID from before ADR-0041 waits for
+            // `deleteOldFormatControllerIds`. Its LAN hostname no longer
+            // matches the Controller's certificate.
+            if (!isControllerId(route.controllerId)) continue
             const epoch = await currentEpoch(ctx, route.controllerId)
             if (route.identityEpoch !== epoch) continue
             const controller = await ctx.db

@@ -21,8 +21,10 @@ import schema from './schema'
 
 const modules = import.meta.glob('./**/*.*s')
 
-const CONTROLLER_ID = 'nemu_0123456789abcdef'
-const OTHER_CONTROLLER_ID = 'nemu_fedcba9876543210'
+const CONTROLLER_ID = 'nemu_0123456789abcdef0123456789abcdef'
+const OTHER_CONTROLLER_ID = 'nemu_fedcba9876543210fedcba9876543210'
+// A random ID from before ADR-0041.
+const OLD_FORMAT_CONTROLLER_ID = 'nemu_4adba782be5d6af8'
 const controllerSecret = new Uint8Array(32).fill(7)
 const impostorSecret = new Uint8Array(32).fill(9)
 
@@ -325,6 +327,31 @@ describe("An Account's Homes", () => {
             membershipId: 'membership-2',
             accountId: 'user-other',
         })
+
+        expect(await owner.query(api.controllers.listMine, {})).toEqual([])
+    })
+
+    test('leave out a Controller under an ID from before ADR-0041', async () => {
+        const t = setup()
+        await seedController(
+            t,
+            OLD_FORMAT_CONTROLLER_ID,
+            'Old Home',
+            'nemu-4adba782be5d6af8.lan.nemu.sh'
+        )
+        await t.run(async (ctx) => {
+            await ctx.db.insert('membershipRoutes', {
+                controllerId: OLD_FORMAT_CONTROLLER_ID,
+                identityEpoch: 1,
+                membershipId: 'membership-1',
+                accountId: 'user-owner',
+                state: 'active',
+                sequence: 1,
+                accessClientIds: ['ac-1'],
+                signature: 'signature',
+            })
+        })
+        const owner = t.withIdentity(account('user-owner'))
 
         expect(await owner.query(api.controllers.listMine, {})).toEqual([])
     })
