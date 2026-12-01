@@ -78,12 +78,23 @@ impl Household {
         self.host.update(change);
     }
 
-    /// Adds CPU ticks, `busy_percent` of them busy, and moves the clock.
-    pub(super) fn run_cpu(&self, busy_percent: u64, for_how_long: Duration) {
+    /// One pass of Core's sampler.
+    pub(super) async fn sample(&self) {
+        nemu_home::system::tick(&self.home.state).await;
+    }
+
+    /// Adds CPU ticks, `busy_percent` of them busy, moves the clock, and
+    /// samples.
+    pub(super) async fn run_cpu(&self, busy_percent: u64, for_how_long: Duration) {
+        self.add_cpu_ticks(100, 100 - busy_percent, for_how_long);
+        self.sample().await;
+    }
+
+    pub(super) fn add_cpu_ticks(&self, total: u64, idle: u64, for_how_long: Duration) {
         self.script(|script| {
             let cpu = script.cpu.as_mut().unwrap();
-            cpu.total_ticks += 100;
-            cpu.idle_ticks += 100 - busy_percent;
+            cpu.total_ticks += total;
+            cpu.idle_ticks += idle;
         });
         self.home.state.system.advance(for_how_long);
     }
@@ -134,8 +145,8 @@ async fn an_owner_and_a_member_get_the_same_system_status() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let household = household().await;
     household.home.state.health.set_mqtt(true);
-    household.status().await;
-    household.run_cpu(25, Duration::seconds(15));
+    household.sample().await;
+    household.run_cpu(25, Duration::seconds(15)).await;
 
     let owner = household.status().await;
     let member = status_with(&household.home, &household.member_session).await;
@@ -291,41 +302,60 @@ async fn disk_levels_change_at_85_and_95_percent_and_at_the_free_space_floor() {
 async fn cpu_is_a_warning_only_above_90_percent_for_5_minutes() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let household = household().await;
-    household.status().await;
+    household.sample().await;
     let cpu = |body: Value| body["host"]["cpu"].clone();
 
-    household.run_cpu(90, Duration::minutes(10));
+    household.run_cpu(90, Duration::minutes(10)).await;
     assert_eq!(
         cpu(household.status().await),
         reading(json!(90.0), "percent", "ok")
     );
 
-    household.run_cpu(95, Duration::minutes(4));
+    household.run_cpu(95, Duration::minutes(4)).await;
     assert_eq!(
         cpu(household.status().await),
         reading(json!(95.0), "percent", "ok")
     );
-    household.run_cpu(95, Duration::seconds(59));
+    household.run_cpu(95, Duration::seconds(59)).await;
     assert_eq!(
         cpu(household.status().await),
         reading(json!(95.0), "percent", "ok")
     );
-    household.run_cpu(95, Duration::seconds(1));
+    household.run_cpu(95, Duration::seconds(1)).await;
     assert_eq!(
         cpu(household.status().await),
         reading(json!(95.0), "percent", "warning")
     );
 
-    household.run_cpu(50, Duration::seconds(15));
+    household.run_cpu(50, Duration::seconds(15)).await;
     assert_eq!(
         cpu(household.status().await),
         reading(json!(50.0), "percent", "ok")
     );
-    household.run_cpu(95, Duration::minutes(4));
+    household.run_cpu(95, Duration::minutes(4)).await;
     assert_eq!(
         cpu(household.status().await),
         reading(json!(95.0), "percent", "ok")
     );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_read_between_samples_reports_the_sampled_cpu_and_keeps_it_sustained() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+    household.sample().await;
+    household.run_cpu(95, Duration::minutes(4)).await;
+
+    household.add_cpu_ticks(10, 10, Duration::seconds(1));
+    assert_eq!(
+        household.status().await["host"]["cpu"],
+        reading(json!(95.0), "percent", "ok")
+    );
+
+    household.add_cpu_ticks(1_000, 1, Duration::minutes(1));
+    household.sample().await;
+    assert_eq!(household.status().await["host"]["cpu"]["level"], "warning");
 }
 
 #[tokio::test]
@@ -404,8 +434,8 @@ async fn a_service_status_change_moves_its_since() {
 async fn the_relay_returns_the_same_system_status_as_the_lan() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let household = household().await;
-    household.status().await;
-    household.run_cpu(30, Duration::seconds(15));
+    household.sample().await;
+    household.run_cpu(30, Duration::seconds(15)).await;
 
     let over_lan = household.status().await;
     let mut over_relay = over_relay(&household.home, &household.owner).await;

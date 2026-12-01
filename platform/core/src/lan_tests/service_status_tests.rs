@@ -321,6 +321,7 @@ async fn a_live_relay_subscription_keeps_the_convex_link_up() {
 
     clock.advance(Duration::hours(2));
     assert_eq!(status_of(&household, "convexLink").await, "up");
+    nemu_home::system::tick(&household.home.state).await;
 
     household.home.state.health.set_relay(false);
     clock.advance(Duration::minutes(5));

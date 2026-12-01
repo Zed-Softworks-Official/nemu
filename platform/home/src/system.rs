@@ -31,7 +31,7 @@ const CPU_BUSY_SUSTAINED: Duration = Duration::minutes(5);
 /// Relay subscription or its reconnects reach Convex far more often.
 const CONVEX_DEGRADED_AFTER: Duration = Duration::minutes(5);
 const CONVEX_DOWN_AFTER: Duration = Duration::minutes(15);
-const SAMPLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
+const SAMPLER_EVERY: std::time::Duration = std::time::Duration::from_secs(15);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -289,7 +289,7 @@ impl SystemMonitor {
     /// `None` while Convex has never answered and no Relay is configured.
     pub fn convex_link(&self, relay_link: Option<bool>) -> Option<ServiceStatus> {
         if relay_link == Some(true) {
-            self.record_convex_success();
+            return Some(ServiceStatus::Up);
         }
         let now = self.now();
         match *locked(&self.last_convex_success) {
@@ -360,34 +360,23 @@ async fn service_statuses(
     .collect()
 }
 
-struct Sample {
-    cpu: Reading<f64>,
-    services: Vec<ServiceReport>,
-    release: Option<ReleaseStatus>,
-}
-
-/// Samples the CPU and services, so the sustained-CPU rule and each
-/// service's `since` hold even while nobody reads the System status.
-async fn sample(home: &Home) -> Sample {
+/// One pass of Core's sampler: the only CPU sample, so the sustained-CPU
+/// rule holds whoever reads; each service's `since`; and the Health trend.
+pub async fn tick(home: &Home) {
     let monitor = &home.system;
+    if home.health.relay_link() == Some(true) {
+        monitor.record_convex_success();
+    }
     let release = home.updater.status_check();
     let statuses = service_statuses(home, &release).await;
-    let cpu_times = monitor.host.readings().cpu.ok();
+    let readings = monitor.host.readings();
     let now = monitor.now();
-    let mut cpu = locked(&monitor.cpu);
-    cpu.observe(cpu_times, now);
-    Sample {
-        cpu: cpu.reading(now),
-        services: monitor.observe_services(statuses, now),
-        release: release.ok(),
-    }
-}
-
-/// One pass of Core's sampler: samples the host and services, and keeps
-/// the Health trend.
-pub async fn tick(home: &Home) {
-    let Sample { cpu, services, .. } = sample(home).await;
-    let readings = home.system.host.readings();
+    let cpu = {
+        let mut cpu = locked(&monitor.cpu);
+        cpu.observe(readings.cpu.ok(), now);
+        cpu.reading(now)
+    };
+    let services = monitor.observe_services(statuses, now);
     let host = HostSample {
         cpu_percent: cpu.value(),
         cpu_temperature_celsius: readings.temperature.ok().map(|celsius| celsius.0),
@@ -399,8 +388,7 @@ pub async fn tick(home: &Home) {
             .ok()
             .map(|disk| disk.used_bytes),
     };
-    let now = home.system.now();
-    let mut trend = home.system.trend.lock().await;
+    let mut trend = monitor.trend.lock().await;
     if let Err(error) = trend.record(&home.db, now, host, &services).await {
         tracing::warn!(error = %error.message, "could not keep the Health trend");
     }
@@ -408,7 +396,7 @@ pub async fn tick(home: &Home) {
 
 pub fn spawn_sampler(home: Home) {
     tokio::spawn(async move {
-        let mut interval = tokio::time::interval(SAMPLE_INTERVAL);
+        let mut interval = tokio::time::interval(SAMPLER_EVERY);
         loop {
             interval.tick().await;
             tick(&home).await;
@@ -418,12 +406,14 @@ pub fn spawn_sampler(home: Home) {
 
 pub async fn read_system_status(home: &Home, auth: &AuthenticatedClient) -> Result<SystemStatus> {
     active_membership(&home.db, auth).await?;
-    let Sample {
-        cpu,
-        services,
-        release,
-    } = sample(home).await;
-    let readings = home.system.host.readings();
+    let monitor = &home.system;
+    let release = home.updater.status_check();
+    let statuses = service_statuses(home, &release).await;
+    let now = monitor.now();
+    let services = monitor.observe_services(statuses, now);
+    let cpu = locked(&monitor.cpu).reading(now);
+    let release = release.ok();
+    let readings = monitor.host.readings();
     let disk = home.capabilities.postgres_data_dir().usage().ok();
     let history = history_budget::load_snapshot(home)
         .await

@@ -100,7 +100,7 @@ async fn core_keeps_one_sample_a_minute_and_a_timeline_of_service_changes() {
     let first = household.now();
     tick(&household.home).await;
     for _ in 0..3 {
-        household.run_cpu(40, Duration::seconds(15));
+        household.run_cpu(40, Duration::seconds(15)).await;
         tick(&household.home).await;
     }
     household.script(|script| {
@@ -115,11 +115,11 @@ async fn core_keeps_one_sample_a_minute_and_a_timeline_of_service_changes() {
             free_bytes: 880 * GIB,
         });
     });
-    household.run_cpu(40, Duration::seconds(15));
+    household.run_cpu(40, Duration::seconds(15)).await;
     let second = household.now();
     household.home.state.health.set_mqtt(true);
     tick(&household.home).await;
-    household.run_cpu(40, Duration::seconds(15));
+    household.run_cpu(40, Duration::seconds(15)).await;
     household
         .home
         .state
