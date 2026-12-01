@@ -1,6 +1,6 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
-use webrtc::peer_connection::{RTCIceCandidate, RTCIceCandidateType};
+use rtc::peer_connection::transport::{RTCIceCandidate, RTCIceCandidateType};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CandidateKind {
