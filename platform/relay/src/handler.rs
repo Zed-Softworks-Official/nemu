@@ -27,7 +27,7 @@ use serde_json::{Value as JsonValue, json};
 use tracing::warn;
 use uuid::Uuid;
 
-use crate::dispatch::{self, RelayAction};
+use crate::dispatch::{self, ControllerRequest};
 use crate::state::RelayState;
 use crate::store;
 use nemu_home::caller::AuthenticatedClient;
@@ -167,7 +167,7 @@ async fn run(
     caller: &Caller,
     request: (&RequestHeader, &RequestKeys),
     plaintext: &[u8],
-    action: RelayAction,
+    action: ControllerRequest,
 ) -> Result<JsonValue, String> {
     let request_id = request.0.request_id.as_str();
     let ledger_id = store::command_ledger_id(caller.id, request_id);

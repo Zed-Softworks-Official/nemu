@@ -2,7 +2,10 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { commissionRequestSchema } from './api.ts'
-import { relayReplyMessageSchema, relayRequestMessageSchema } from './relay.ts'
+import {
+    controllerReplySchema,
+    controllerRequestSchema,
+} from './controller-request.ts'
 
 describe('Commissioning requests over Relay', () => {
     for (const message of [
@@ -11,7 +14,7 @@ describe('Commissioning requests over Relay', () => {
         { type: 'permitJoin', seconds: 0 },
     ]) {
         it(`carries ${message.type} unchanged`, () => {
-            const envelope = relayRequestMessageSchema.parse(message)
+            const envelope = controllerRequestSchema.parse(message)
             assert.deepEqual(envelope, message)
         })
     }
@@ -23,7 +26,7 @@ describe('Commissioning requests over Relay', () => {
     ]) {
         it(`has no envelope for ${message.type}`, () => {
             assert.equal(
-                relayRequestMessageSchema.safeParse(message).success,
+                controllerRequestSchema.safeParse(message).success,
                 false
             )
         })
@@ -36,7 +39,7 @@ describe('Commissioning outcomes over Relay', () => {
         { type: 'permitJoin', ok: true, seconds: 180 },
     ]) {
         it(`reads ${message.type} in the same shape as LAN`, () => {
-            const envelope = relayReplyMessageSchema.parse(message)
+            const envelope = controllerReplySchema.parse(message)
             assert.deepEqual(envelope, message)
         })
     }

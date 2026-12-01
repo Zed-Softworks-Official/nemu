@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
-import { relayReplyMessageSchema, relayRequestMessageSchema } from './relay.ts'
+import {
+    controllerReplySchema,
+    controllerRequestSchema,
+} from './controller-request.ts'
 import { systemStatusSchema } from './system-status.ts'
 
 const GIB = 1024 ** 3
@@ -109,11 +112,11 @@ describe('System status', () => {
 
     it('is requested over Relay and answers with the same shape as LAN', () => {
         assert.equal(
-            relayRequestMessageSchema.safeParse({ type: 'getSystemStatus' })
+            controllerRequestSchema.safeParse({ type: 'getSystemStatus' })
                 .success,
             true
         )
-        const parsed = relayReplyMessageSchema.parse({
+        const parsed = controllerReplySchema.parse({
             type: 'systemStatus',
             ...status,
         })
