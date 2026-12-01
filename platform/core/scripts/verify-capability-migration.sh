@@ -93,5 +93,6 @@ cargo test --locked -p nemu-relay handler::tests -- --ignored
 cargo test --locked -p nemu lan_tests::routing_tests -- --ignored
 cargo test --locked -p nemu lan_tests::health_trend_tests -- --ignored
 cargo test --locked -p nemu lan_tests::system_status_tests -- --ignored
+cargo test --locked -p nemu lan_tests::updates_tests -- --ignored
 cargo test --locked -p nemu lan_tests::service_log_tests -- --ignored
 cargo test --locked -p nemu-home identity::tests -- --ignored
