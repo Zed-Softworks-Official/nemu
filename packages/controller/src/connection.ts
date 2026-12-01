@@ -419,7 +419,10 @@ export class ControllerConnection {
         seen: { lanAnswered: boolean; relay: RelayAttempt }
     ): Promise<void> {
         if (seen.relay === 'attached') return
-        if (seen.relay === 'unpaired') return this.goOffline(signal)
+        if (seen.relay === 'unpaired') {
+            if (!signal.aborted) this.setUnreachable(null)
+            return this.goOffline(signal)
+        }
         const homeNetwork = seen.lanAnswered
             ? 'reached'
             : await this.homeNetworkReach()
