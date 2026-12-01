@@ -3,6 +3,7 @@ import {
     CONTROLLER_UNREGISTERED_ERROR_CODE,
     identifyResponseSchema,
     type PairingConfirmResponse,
+    type PairingExchangeRequest,
     pairingConfirmResponseSchema,
     pairingExchangeRequestSchema,
     pairingExchangeResponseSchema,
@@ -177,6 +178,39 @@ function invalidRecoveryKey(): ApiError {
  * keys from the exchange and keeps them with its keys and the Access grant.
  * No bearer token is issued or kept.
  */
+/**
+ * Where a Recovery Key run's messages go: the LAN HTTP routes, or a Local
+ * link's handshakes. Each returns Core's answer unparsed, or throws its
+ * refusal as an `ApiError` carrying Core's code.
+ */
+export type RecoveryPairingChannel = {
+    start(): Promise<unknown>
+    exchange(runId: string, body: PairingExchangeRequest): Promise<unknown>
+    confirm(runId: string, tagA: string): Promise<unknown>
+}
+
+function httpRecoveryChannel(http: AxiosInstance): RecoveryPairingChannel {
+    const runPath = (runId: string) =>
+        `/api/pairing/runs/${encodeURIComponent(runId)}`
+    return {
+        start: async () =>
+            (await http.post('/api/pairing/runs', { secret: 'recoveryKey' }))
+                .data,
+        exchange: async (runId, body) =>
+            (await http.post(`${runPath(runId)}/exchange`, body)).data,
+        confirm: async (runId, tagA) =>
+            (await http.post(`${runPath(runId)}/confirm`, { tagA })).data,
+    }
+}
+
+/**
+ * Pairs a new Owner Access Client on the home network with the Recovery Key,
+ * the only pairing that still runs CPace (ADR-0037, ADR-0039). The Access
+ * Client creates its own keys, so the exchange is as safe over plain HTTP or
+ * a self-signed certificate as over trusted HTTPS. It pins the Controller's
+ * keys from the exchange and keeps them with its keys and the Access grant.
+ * No bearer token is issued or kept.
+ */
 export async function pairWithRecoveryKey(
     baseUrl: string,
     input: PairWithRecoveryKeyInput
@@ -184,15 +218,26 @@ export async function pairWithRecoveryKey(
     const normalized = baseUrl.replace(/\/$/, '')
     const http = createControllerHttp(normalized, { timeoutMs: 8_000 })
     const identity = await identifyHome(http, input.expectedControllerId)
-    const controllerId = identity.controllerId
+    const enrollment = await recoverOver(httpRecoveryChannel(http), {
+        ...input,
+        controllerId: identity.controllerId,
+    })
+    return { baseUrl: normalized, identity, enrollment }
+}
+
+/** Runs the steps of `pairWithRecoveryKey` over `channel`. */
+export async function recoverOver(
+    channel: RecoveryPairingChannel,
+    input: Omit<PairWithRecoveryKeyInput, 'expectedControllerId'> & {
+        controllerId: string
+    }
+): Promise<AccessClientEnrollment> {
+    const { controllerId } = input
     const keys = await input.keyStore.generate()
 
     // A start that names no secret is a signed run (ADR-0039), so a CPace
     // run always names its secret.
-    const { data: started } = await http.post('/api/pairing/runs', {
-        secret: 'recoveryKey',
-    })
-    const run = startPairingResponseSchema.parse(started)
+    const run = startPairingResponseSchema.parse(await channel.start())
     if (run.controllerId !== controllerId) {
         throw new ApiError(
             WRONG_HOME_ERROR_CODE,
@@ -200,22 +245,22 @@ export async function pairWithRecoveryKey(
         )
     }
     const pairingToken = await requestPairingToken(input.getToken)
-    const runPath = `/api/pairing/runs/${encodeURIComponent(run.runId)}`
     const initiator = new CpaceInitiator(
         { code: input.recoveryKey, controllerId, sid: decode(run.sid) },
         { signingKey: keys.signingKey, encryptionKey: keys.encryptionKey }
     )
 
-    const { data: answered } = await http.post(
-        `${runPath}/exchange`,
-        pairingExchangeRequestSchema.parse({
-            ya: b64urlEncode(initiator.message.ya),
-            adA: b64urlEncode(initiator.message.adA),
-            clientLabel: input.clientLabel,
-            pairingToken,
-        })
+    const reply = pairingExchangeResponseSchema.parse(
+        await channel.exchange(
+            run.runId,
+            pairingExchangeRequestSchema.parse({
+                ya: b64urlEncode(initiator.message.ya),
+                adA: b64urlEncode(initiator.message.adA),
+                clientLabel: input.clientLabel,
+                pairingToken,
+            })
+        )
     )
-    const reply = pairingExchangeResponseSchema.parse(answered)
     let outcome: ReturnType<CpaceInitiator['finish']>
     try {
         outcome = initiator.finish({
@@ -237,10 +282,9 @@ export async function pairWithRecoveryKey(
         throw invalidRecoveryKey()
     }
 
-    const { data: confirmed } = await http.post(`${runPath}/confirm`, {
-        tagA: b64urlEncode(outcome.tagA),
-    })
-    const paired = pairingConfirmResponseSchema.parse(confirmed)
+    const paired = pairingConfirmResponseSchema.parse(
+        await channel.confirm(run.runId, b64urlEncode(outcome.tagA))
+    )
     const enrollment = verifiedEnrollment(
         paired,
         controllerId,
@@ -248,5 +292,5 @@ export async function pairWithRecoveryKey(
         keys
     )
     await input.keyStore.save({ keys, enrollment })
-    return { baseUrl: normalized, identity, enrollment }
+    return enrollment
 }

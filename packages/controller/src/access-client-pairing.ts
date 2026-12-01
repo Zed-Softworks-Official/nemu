@@ -21,6 +21,7 @@ import {
     SIGNED_OUT_ERROR_CODE,
     WRONG_HOME_ERROR_CODE,
 } from './pairing.ts'
+import type { LocalLink } from './transports/local-link.ts'
 
 export type PairingHome = {
     controllerId: string
@@ -62,7 +63,8 @@ export type AccessClientPairingState =
     | { phase: 'idle' }
     | { phase: 'discovering' }
     /** Checking the Controller's signed start against its Controller ID. */
-    | { phase: 'verifyingController'; baseUrl: string; controllerName: string }
+    /** `baseUrl` is the LAN address, absent on a Local link. */
+    | { phase: 'verifyingController'; baseUrl?: string; controllerName: string }
     | { phase: 'pairing'; method: PairingMethod }
     /** Waiting for another Access Client of this Membership, or an Owner. */
     | { phase: 'awaitingApproval'; approvalId: string; expiresAt: string }
@@ -76,10 +78,35 @@ export type AccessClientPairingState =
 
 export type AccessClientPairingOptions = {
     home: PairingHome
-    /** LAN addresses to look for this Home at. */
-    lanCandidates: string[]
     /** Where the new Access Client keys and Access grant are kept. */
     keyStore: AccessClientKeyStore
+} & (LanPairingOptions | LocalLinkPairingOptions)
+
+/** Pairing over a Local link to `home.controllerId` (ADR-0044). */
+export type LocalLinkPairingOptions = {
+    /**
+     * Opens a Local link to this Home's Controller, or rejects: with
+     * `controller_id_mismatch` when its signed answer does not verify.
+     */
+    openLocalLink: (signal: AbortSignal) => Promise<LocalLink>
+    /** How long opening the link may take. Default 10 s. */
+    linkTimeoutMs?: number
+    /**
+     * Run pairing on the link (`pairOverLocalLink` with `controllerId:
+     * home.controllerId`, `keyStore: staging` and `progress`). What it saves
+     * to `staging` is kept only if pairing is not cancelled.
+     */
+    pairOnLocalLink: (
+        link: LocalLink,
+        staging: AccessClientKeyStore,
+        progress: LocalPairingProgress
+    ) => Promise<void>
+}
+
+/** Pairing over the LAN HTTP routes, until NEM-337 removes them. */
+export type LanPairingOptions = {
+    /** LAN addresses to look for this Home at. */
+    lanCandidates: string[]
     identify: (baseUrl: string) => Promise<IdentifyResponse>
     /**
      * Run local pairing (`pairLocally` with `controllerId: home.controllerId`,
@@ -212,7 +239,7 @@ type Found =
 async function findHome(
     candidates: string[],
     controllerId: string,
-    identify: AccessClientPairingOptions['identify']
+    identify: LanPairingOptions['identify']
 ): Promise<Found> {
     const answers = await Promise.allSettled(
         candidates.map((baseUrl) => identify(baseUrl))
@@ -269,13 +296,16 @@ export function createAccessClientPairing(
 
     async function pair(
         id: number,
-        baseUrl: string,
+        run: (
+            staging: AccessClientKeyStore,
+            progress: LocalPairingProgress
+        ) => Promise<void>,
         signal: AbortSignal
     ): Promise<void> {
         const method: PairingMethod = 'lan'
         const staging = stageAccessClientKeys(options.keyStore)
         try {
-            await options.pairOnLan(baseUrl, staging.store, {
+            await run(staging.store, {
                 signal,
                 onStep(step) {
                     if (!current(id)) return
@@ -317,6 +347,10 @@ export function createAccessClientPairing(
         const controller = new AbortController()
         abort = controller
         set({ phase: 'discovering' })
+        if ('openLocalLink' in options) {
+            await startOnLocalLink(id, options, controller.signal)
+            return
+        }
 
         let found: Found
         try {
@@ -339,7 +373,49 @@ export function createAccessClientPairing(
             baseUrl: found.baseUrl,
             controllerName: found.identity.name,
         })
-        await pair(id, found.baseUrl, controller.signal)
+        const { baseUrl } = found
+        await pair(
+            id,
+            (staging, progress) =>
+                options.pairOnLan(baseUrl, staging, progress),
+            controller.signal
+        )
+    }
+
+    async function startOnLocalLink(
+        id: number,
+        linkOptions: LocalLinkPairingOptions,
+        signal: AbortSignal
+    ): Promise<void> {
+        const opening = AbortSignal.any([
+            signal,
+            AbortSignal.timeout(linkOptions.linkTimeoutMs ?? 10_000),
+        ])
+        let link: LocalLink
+        try {
+            link = await linkOptions.openLocalLink(opening)
+        } catch (err) {
+            if (!current(id)) return
+            set(
+                err instanceof ApiError &&
+                    err.code === CONTROLLER_ID_MISMATCH_ERROR_CODE
+                    ? failure('controller_id_mismatch')
+                    : failure('not_on_home_network')
+            )
+            return
+        }
+        try {
+            if (!current(id)) return
+            set({ phase: 'verifyingController', controllerName: home.name })
+            await pair(
+                id,
+                (staging, progress) =>
+                    linkOptions.pairOnLocalLink(link, staging, progress),
+                signal
+            )
+        } finally {
+            link.close()
+        }
     }
 
     return {
