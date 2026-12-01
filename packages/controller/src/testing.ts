@@ -31,6 +31,7 @@ import {
     type HomeMeterDesignation,
     type HouseholdMember,
     type IdentifyResponse,
+    type LanSocket,
     type MatterWifiResponse,
     type PatchDeviceRequest,
     type PatchRoomRequest,
@@ -63,7 +64,6 @@ import type { ProbeResult } from './discovery.ts'
 import type { ReleaseUpdateKind } from './release-update.ts'
 import type {
     ControllerTransport,
-    LanSocket,
     ServiceLogTail,
     ServiceLogTailListener,
 } from './transports/types.ts'

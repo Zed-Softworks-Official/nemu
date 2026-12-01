@@ -21,6 +21,7 @@ import {
     type HomeMeterDesignationSelection,
     type HouseholdMember,
     type IdentifyResponse,
+    type LanSocket,
     type MatterWifiResponse,
     NOT_CONNECTED_ERROR_CODE,
     type PatchDeviceRequest,
@@ -75,7 +76,6 @@ import { LanTransport } from './transports/lan.ts'
 import { type RelayApi, RelayTransport } from './transports/relay.ts'
 import type {
     ControllerTransport,
-    LanSocket,
     ServiceLogTail,
     ServiceLogTailListener,
 } from './transports/types.ts'
@@ -171,12 +171,7 @@ export type ControllerUnreachable = {
 /** Whether this device is on the Home network, or `unknown` without a signal. */
 export type HomeNetworkReach = 'reached' | 'unreached' | 'unknown'
 
-/** On LAN, also whether its WebSocket is open or dropped and reconnecting. */
-export type ControllerConnectionStatus = ConnectionStatus & {
-    lanSocket?: LanSocket
-}
-
-type StatusListener = (status: ControllerConnectionStatus) => void
+type StatusListener = (status: ConnectionStatus) => void
 type PairingLossListener = (loss: PairingLoss | null) => void
 type UnreachableListener = (unreachable: ControllerUnreachable | null) => void
 
@@ -196,7 +191,7 @@ type RelayAttempt =
  * and upgrade back to LAN when the controller becomes reachable again.
  */
 export class ControllerConnection {
-    private status: ControllerConnectionStatus = statusFromMode('probing')
+    private status: ConnectionStatus = statusFromMode('probing')
     private transport: ControllerTransport | null = null
     private readonly statusListeners = new Set<StatusListener>()
     private readonly eventListeners = new Set<(event: DeviceEvent) => void>()
@@ -278,7 +273,7 @@ export class ControllerConnection {
         return this.lanAddresses.get(selected) ?? null
     }
 
-    getStatus(): ControllerConnectionStatus {
+    getStatus(): ConnectionStatus {
         return this.status
     }
 
@@ -1211,7 +1206,7 @@ export class ControllerConnection {
         for (const listener of this.unreachableListeners) listener(unreachable)
     }
 
-    private setStatus(status: ControllerConnectionStatus): void {
+    private setStatus(status: ConnectionStatus): void {
         this.status = status
         for (const listener of this.statusListeners) {
             listener(status)
