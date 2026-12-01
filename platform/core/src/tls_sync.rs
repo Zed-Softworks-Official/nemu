@@ -78,18 +78,21 @@ pub struct CsrClock {
     last_sent: Option<Instant>,
 }
 
+/// Each round re-shares the served certificate with the Updater, then, unless
+/// the operator supplies the certificate or the Home has no cloud link, syncs
+/// it with Convex.
 pub fn spawn_tls_sync(state: RelayState, tls: LanTls, operator_files: bool, lan_zone: &str) {
-    if operator_files {
-        info!("NEMU_TLS_CERT_PATH set; skipping cloud TLS sync");
-        return;
-    }
-    let Some(link) = state.convex.clone() else {
-        return;
-    };
-    let transport = HttpTransport {
-        client: reqwest::Client::new(),
-        site_url: link.site_url.trim_end_matches('/').to_string(),
-        convex: link.sessions,
+    let cloud = match (&state.convex, operator_files) {
+        (_, true) => {
+            info!("NEMU_TLS_CERT_PATH set; skipping cloud TLS sync");
+            None
+        }
+        (None, false) => None,
+        (Some(link), false) => Some(HttpTransport {
+            client: reqwest::Client::new(),
+            site_url: link.site_url.trim_end_matches('/').to_string(),
+            convex: Arc::clone(&link.sessions),
+        }),
     };
     let own_hostname =
         nemu_home::identity::lan_hostname_for(&state.home.identity.controller_id, lan_zone);
@@ -97,8 +100,10 @@ pub fn spawn_tls_sync(state: RelayState, tls: LanTls, operator_files: bool, lan_
         info!("LAN TLS sync started");
         let mut clock = CsrClock::default();
         loop {
-            if let Err(error) =
-                sync_once(&state.home.db, &transport, &own_hostname, &tls, &mut clock).await
+            tls.share_with_updater();
+            if let Some(transport) = &cloud
+                && let Err(error) =
+                    sync_once(&state.home.db, transport, &own_hostname, &tls, &mut clock).await
             {
                 warn!(%error, "LAN TLS sync failed");
             }
