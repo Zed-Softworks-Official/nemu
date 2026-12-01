@@ -1,12 +1,13 @@
 use axum::Json;
-use axum::extract::{Query, State};
+use axum::extract::{Path, Query, State};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use nemu_home::caller::AuthenticatedClient;
 use nemu_home::health::{check_db, overall_status};
 use nemu_home::health_trend::{HealthTrend, read_health_trend};
-use nemu_home::system::{ServiceStatus, SystemStatus, read_system_status};
+use nemu_home::service_log::{ServiceLogRequest, ServiceLogSnapshot, read_service_log};
+use nemu_home::system::{Service, ServiceStatus, SystemStatus, read_system_status};
 
 use crate::error::ApiResult;
 use crate::state::ApiState;
@@ -68,4 +69,23 @@ pub(crate) async fn health_trend(
     Ok(Json(
         read_health_trend(&state.home, &auth, query.since).await?,
     ))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ServiceLogQuery {
+    since: Option<DateTime<Utc>>,
+}
+
+pub(crate) async fn service_log_snapshot(
+    State(state): State<ApiState>,
+    auth: AuthenticatedClient,
+    Path(service): Path<Service>,
+    Query(query): Query<ServiceLogQuery>,
+) -> ApiResult<Json<ServiceLogSnapshot>> {
+    let request = ServiceLogRequest {
+        service,
+        since: query.since,
+    };
+    Ok(Json(read_service_log(&state.home, &auth, request).await?))
 }

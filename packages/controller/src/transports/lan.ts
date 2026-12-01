@@ -37,6 +37,7 @@ import {
     homeMeterDesignationResultSchema,
     householdMemberSchema,
     inviteMemberRequestSchema,
+    type LanSocket,
     type MatterWifiResponse,
     matterWifiResponseSchema,
     membersResponseSchema,
@@ -58,10 +59,17 @@ import {
     roomSchema,
     roomsResponseSchema,
     type SaveMatterWifiRequest,
+    type ServiceLogRequest,
+    type ServiceLogSnapshot,
+    type ServiceLogTailEndReason,
+    type ServiceLogTailEvent,
     type SessionResponse,
     type SwitchReleaseChannelResponse,
     type SystemStatus,
     saveMatterWifiRequestSchema,
+    serviceLogErrorCode,
+    serviceLogSnapshotSchema,
+    serviceLogTailEventSchema,
     sessionResponseSchema,
     switchReleaseChannelRequestSchema,
     switchReleaseChannelResponseSchema,
@@ -72,7 +80,11 @@ import {
 import type { AxiosInstance } from 'axios'
 import { createControllerHttp, type LocalSessionAuth } from '../http.ts'
 import { isLoopbackHostname, isMixedContentUrl } from '../mixedContent.ts'
-import type { ControllerTransport } from './types.ts'
+import type {
+    ControllerTransport,
+    ServiceLogTail,
+    ServiceLogTailListener,
+} from './types.ts'
 
 /**
  * A Controller that predates a setup route answers 404 or 405 without an
@@ -95,6 +107,16 @@ async function setupRequest<T>(request: Promise<T>): Promise<T> {
         }
         throw error
     }
+}
+
+function refusal(
+    error: { code: string; message: string } | undefined,
+    fallback: string
+): ApiError {
+    return new ApiError(
+        error?.code ?? 'unknown_error',
+        error?.message ?? fallback
+    )
 }
 
 function toWsUrl(baseUrl: string): string {
@@ -139,6 +161,19 @@ type PendingDesignation = {
     timer: ReturnType<typeof setTimeout>
 }
 
+type StartingTail = {
+    listener: ServiceLogTailListener
+    resolve: (snapshot: ServiceLogSnapshot) => void
+    reject: (err: Error) => void
+    timer: ReturnType<typeof setTimeout>
+}
+
+/**
+ * How long a Service log snapshot may take: Core waits 15 s for the Log
+ * reader, which gives Docker or journald 10 s.
+ */
+const SERVICE_LOG_TIMEOUT_MS = 20_000
+
 export type LanTransportOptions = {
     baseUrl: string
     /**
@@ -165,11 +200,13 @@ export class LanTransport implements ControllerTransport {
     private reconnectAttempt = 0
     private reconnectTimer: ReturnType<typeof setTimeout> | null = null
     private readonly listeners = new Set<(event: DeviceEvent) => void>()
-    private readonly reopenListeners = new Set<() => void>()
-    private socketGeneration = 0
+    private readonly socketListeners = new Set<(socket: LanSocket) => void>()
+    private socket: LanSocket | null = null
     private readonly pending = new Map<string, PendingCommand>()
     private readonly historyPending = new Map<string, PendingHistory>()
     private readonly designationPending = new Map<string, PendingDesignation>()
+    private readonly tailsStarting = new Map<string, StartingTail>()
+    private readonly tails = new Map<string, ServiceLogTailListener>()
 
     constructor(options: LanTransportOptions) {
         this.baseUrl = options.baseUrl.replace(/\/$/, '')
@@ -218,6 +255,7 @@ export class LanTransport implements ControllerTransport {
             pending.reject(new Error('LAN transport disconnected'))
         }
         this.designationPending.clear()
+        this.endTails('lanLost')
     }
 
     async getDevices(): Promise<Device[]> {
@@ -394,6 +432,61 @@ export class LanTransport implements ControllerTransport {
         return healthTrendPageSchema.parse(data)
     }
 
+    async getServiceLog({
+        service,
+        since,
+    }: ServiceLogRequest): Promise<ServiceLogSnapshot> {
+        const { data } = await this.http.get(`/api/system/logs/${service}`, {
+            params: since === undefined ? undefined : { since },
+            timeout: SERVICE_LOG_TIMEOUT_MS,
+        })
+        return serviceLogSnapshotSchema.parse(data)
+    }
+
+    /** Runs on this WebSocket only, and ends with it. */
+    async tailServiceLog(
+        request: ServiceLogRequest,
+        listener: ServiceLogTailListener
+    ): Promise<ServiceLogTail> {
+        const ws = this.ws
+        if (!ws || ws.readyState !== WebSocket.OPEN) {
+            throw new ApiError(
+                serviceLogErrorCode.tailNeedsLan,
+                'Live tail needs the Home network.'
+            )
+        }
+        const requestId = crypto.randomUUID()
+        const message = clientWsMessageSchema.parse({
+            type: 'tailServiceLog',
+            requestId,
+            ...request,
+        })
+        const snapshot = await new Promise<ServiceLogSnapshot>(
+            (resolve, reject) => {
+                const timer = setTimeout(() => {
+                    this.tailsStarting.delete(requestId)
+                    this.sendTailEnd(requestId)
+                    reject(new Error('Service log tail timed out'))
+                }, SERVICE_LOG_TIMEOUT_MS)
+                this.tailsStarting.set(requestId, {
+                    listener,
+                    resolve,
+                    reject,
+                    timer,
+                })
+                ws.send(JSON.stringify(message))
+            }
+        )
+        return {
+            snapshot,
+            close: () => {
+                if (!this.tails.delete(requestId)) return
+                this.sendTailEnd(requestId)
+                listener.onEnd('closed')
+            },
+        }
+    }
+
     async installRelease(
         platformVersion?: string
     ): Promise<ApplyUpdateResponse> {
@@ -530,11 +623,18 @@ export class LanTransport implements ControllerTransport {
         }
     }
 
-    onSocketReopen(cb: () => void): () => void {
-        this.reopenListeners.add(cb)
+    subscribeSocket(cb: (socket: LanSocket) => void): () => void {
+        this.socketListeners.add(cb)
+        if (this.socket) cb(this.socket)
         return () => {
-            this.reopenListeners.delete(cb)
+            this.socketListeners.delete(cb)
         }
+    }
+
+    private setSocket(socket: LanSocket): void {
+        if (this.socket === socket) return
+        this.socket = socket
+        for (const listener of this.socketListeners) listener(socket)
     }
 
     requestCapabilitySnapshot(): void {
@@ -566,6 +666,55 @@ export class LanTransport implements ControllerTransport {
             this.designationPending.set(requestId, { resolve, reject, timer })
             this.ws?.send(JSON.stringify(payload))
         })
+    }
+
+    private sendTailEnd(requestId: string): void {
+        if (this.ws?.readyState !== WebSocket.OPEN) return
+        this.ws.send(
+            JSON.stringify(
+                clientWsMessageSchema.parse({
+                    type: 'endServiceLogTail',
+                    requestId,
+                })
+            )
+        )
+    }
+
+    private handleTailEvent(event: ServiceLogTailEvent): void {
+        if (event.type === 'serviceLogTailStarted') {
+            const starting = this.tailsStarting.get(event.requestId)
+            if (!starting) return
+            clearTimeout(starting.timer)
+            this.tailsStarting.delete(event.requestId)
+            this.tails.set(event.requestId, starting.listener)
+            starting.resolve({ lines: event.lines, truncated: event.truncated })
+            return
+        }
+        const listener = this.tails.get(event.requestId)
+        if (!listener) return
+        if (event.type === 'serviceLogLine') {
+            listener.onLine(event.line)
+            return
+        }
+        this.tails.delete(event.requestId)
+        listener.onEnd(event.reason)
+    }
+
+    /** Every tail ends with the WebSocket it runs on. */
+    private endTails(reason: ServiceLogTailEndReason): void {
+        for (const [, starting] of this.tailsStarting) {
+            clearTimeout(starting.timer)
+            starting.reject(
+                new ApiError(
+                    serviceLogErrorCode.tailNeedsLan,
+                    'Live tail needs the Home network.'
+                )
+            )
+        }
+        this.tailsStarting.clear()
+        const ended = [...this.tails.values()]
+        this.tails.clear()
+        for (const listener of ended) listener.onEnd(reason)
     }
 
     private async sendViaWs(
@@ -614,15 +763,9 @@ export class LanTransport implements ControllerTransport {
             this.ws = ws
 
             const onOpen = () => {
-                const reopened = this.socketGeneration > 0
-                this.socketGeneration += 1
                 this.reconnectAttempt = 0
                 cleanup()
-                if (reopened) {
-                    for (const listener of this.reopenListeners) {
-                        listener()
-                    }
-                }
+                this.setSocket('open')
                 resolve()
             }
             const onError = () => {
@@ -649,6 +792,12 @@ export class LanTransport implements ControllerTransport {
         try {
             raw = JSON.parse(String(ev.data))
         } catch {
+            return
+        }
+
+        const tail = serviceLogTailEventSchema.safeParse(raw)
+        if (tail.success) {
+            this.handleTailEvent(tail.data)
             return
         }
 
@@ -683,6 +832,15 @@ export class LanTransport implements ControllerTransport {
 
         const event = parsed.data
         if (event.type === 'commandResult') {
+            const starting = this.tailsStarting.get(event.requestId)
+            if (starting && !event.ok) {
+                clearTimeout(starting.timer)
+                this.tailsStarting.delete(event.requestId)
+                starting.reject(
+                    refusal(event.error, 'The Service log tail was refused')
+                )
+                return
+            }
             const designationPending = this.designationPending.get(
                 event.requestId
             )
@@ -690,9 +848,7 @@ export class LanTransport implements ControllerTransport {
                 clearTimeout(designationPending.timer)
                 this.designationPending.delete(event.requestId)
                 designationPending.reject(
-                    new Error(
-                        event.error?.message ?? 'Home meter designation failed'
-                    )
+                    refusal(event.error, 'Home meter designation failed')
                 )
                 return
             }
@@ -701,7 +857,7 @@ export class LanTransport implements ControllerTransport {
                 clearTimeout(historyPending.timer)
                 this.historyPending.delete(event.requestId)
                 historyPending.reject(
-                    new Error(event.error?.message ?? 'History query failed')
+                    refusal(event.error, 'History query failed')
                 )
                 return
             }
@@ -725,7 +881,9 @@ export class LanTransport implements ControllerTransport {
 
     private handleClose(): void {
         this.ws = null
+        this.endTails('lanLost')
         if (this.intentionalClose) return
+        this.setSocket('dropped')
 
         const delay = Math.min(
             this.reconnectBaseMs * 2 ** this.reconnectAttempt,

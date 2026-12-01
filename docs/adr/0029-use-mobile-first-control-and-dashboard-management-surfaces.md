@@ -11,3 +11,7 @@ Amended on 2026-11-23 for the mobile redesign. Mobile Settings shows every Membe
 ## Amended System screen
 
 Amended on 2026-11-30 for the System page. Mobile has a read-only System screen in the drawer, not a tab, because tabs are reserved for daily use. It shows every Membership the current Controller health metrics and service status over LAN or Relay. It has no trends, diagnostics, logs, or actions; the dashboard System page keeps the 24-hour trends, and diagnostics and Support bundle export stay dashboard-only. The Controller health rows leave mobile Settings. Health alerts remain in-app and display-only until a later amendment adds push notifications.
+
+## Amended Service logs
+
+Amended on 2026-11-30 for Service logs (ADR-0042). For Owners only, a tap on a service on the mobile System screen opens that service's Service log in a read-only sheet: live tail over LAN, a snapshot over Relay. Members can't open it. Search, time ranges, download, and every other diagnostic stay dashboard-only. This replaces "logs" in the System screen amendment above; the rest of that amendment stands.

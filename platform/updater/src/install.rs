@@ -4,7 +4,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use ed25519_dalek::VerifyingKey;
 
-use crate::manifest::{ManifestHost, ReleaseManifest, SettingMigration};
+use crate::manifest::{ManifestHost, ReleaseManifest, SettingMigration, log_reader_stack_path};
 use crate::{
     ReleaseChannel, StatusError, read_stored_release, release_is_eligible, write_stored_release,
 };
@@ -13,6 +13,9 @@ const MAINTENANCE_FILE: &str = "updater/maintenance";
 pub(crate) const SNAPSHOT_DIR: &str = "updater/rollback-snapshot";
 pub(crate) const GENERATION_FILE: &str = "updater/wrapper-generation";
 pub(crate) const BINARY_DIR: &str = "updater/bin";
+/// The binary `nemu-logs.service` runs (ADR-0042).
+pub(crate) const LOG_READER_BINARY: &str = "log-reader/nemu-logs";
+pub(crate) const PREVIOUS_LOG_READER: &str = "previous-log-reader";
 pub(crate) const HOURLY_CHECK_DEFAULT_SECS: u64 = 60 * 60;
 const HEALTH_GATE_SECS: u64 = 60;
 const HEALTH_GATE_LIMIT_SECS: u64 = 600;
@@ -68,6 +71,9 @@ pub struct RunningService {
     pub service: String,
     pub digest: String,
     pub mounted_stack_files: Vec<String>,
+    /// The hash of the compose definition the container was created from.
+    /// `None` when the container does not carry one.
+    pub definition_hash: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -80,6 +86,7 @@ pub struct HealthView {
     pub internet_reachable: bool,
     pub convex_reachable: bool,
     pub devices_online: bool,
+    pub log_reader_answers: bool,
 }
 
 impl HealthView {
@@ -99,7 +106,13 @@ pub trait ContainerRuntime {
     fn quiesce(&self) -> Result<(), String>;
     fn resume(&self) -> Result<(), String>;
     fn recreate(&self, service: &str, digest: &str) -> Result<(), String>;
+    /// The hash of each service's definition in the stack files now on disk,
+    /// comparable to [`RunningService::definition_hash`].
+    fn definition_hashes(&self) -> Result<Vec<(String, String)>, String>;
     fn rerun_matter_trust_roots(&self, script: &Path) -> Result<(), String>;
+    /// Installs and enables `nemu-logs.service` as the installer does, then
+    /// restarts it.
+    fn restart_log_reader(&self) -> Result<(), String>;
 }
 
 pub trait CoreHealth {
@@ -180,6 +193,7 @@ pub fn install(
         return Err(InstallError::MigrationRefused);
     }
     let binary = decode_binary(&manifest, env.arch)?;
+    let log_reader = decode_log_reader(&manifest, env.arch)?;
     let next_pin = decode_next_pin(&manifest)?;
     let space = env.space.report().map_err(InstallError::Unavailable)?;
     let snapshot_bytes = snapshot_size(controller_dir);
@@ -214,11 +228,24 @@ pub fn install(
         let _ = crate::rollback::restore_after_failed_gate(controller_dir, env);
         return Err(InstallError::Unavailable(error));
     }
-    if let Err(error) = apply_release(controller_dir, &manifest, &running, &changed_stacks, env) {
+    if let Err(error) = apply_release(
+        controller_dir,
+        &manifest,
+        log_reader.as_deref(),
+        before.log_reader_answers,
+        &running,
+        &changed_stacks,
+        env,
+    ) {
         let _ = crate::rollback::restore_after_failed_gate(controller_dir, env);
         return Err(error);
     }
-    if let Err(error) = wait_for_health(env, zigbee_required, matter_required) {
+    let gate = GateRequirements {
+        zigbee: zigbee_required,
+        matter: matter_required,
+        log_reader: log_reader.is_some(),
+    };
+    if let Err(error) = wait_for_health(env, gate) {
         let _ = crate::rollback::restore_after_failed_gate(controller_dir, env);
         return Err(error);
     }
@@ -354,15 +381,57 @@ pub(crate) fn decode_binary(
         .map_err(|_| InstallError::Rejected)
 }
 
+/// The Log reader binary the Release carries for `arch`. `None` for a Release
+/// published before the Log reader existed.
+fn decode_log_reader(
+    manifest: &ReleaseManifest,
+    arch: UpdaterArch,
+) -> Result<Option<Vec<u8>>, InstallError> {
+    let path = log_reader_stack_path(arch);
+    let Some(file) = manifest.stack_files.iter().find(|file| file.path == path) else {
+        return Ok(None);
+    };
+    BASE64
+        .decode(file.contents.trim())
+        .map(Some)
+        .map_err(|_| InstallError::Rejected)
+}
+
+/// Writes the Log reader binary in place of the running one. `false` when it
+/// already has these bytes, so the service need not restart.
+pub(crate) fn place_log_reader(controller_dir: &Path, bytes: &[u8]) -> std::io::Result<bool> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let path = controller_dir.join(LOG_READER_BINARY);
+    if std::fs::read(&path).is_ok_and(|current| current == bytes) {
+        return Ok(false);
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    // Renamed over the running binary, which a write in place would fail on.
+    let staged = path.with_extension("next");
+    std::fs::write(&staged, bytes)?;
+    std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))?;
+    std::fs::rename(&staged, &path)?;
+    Ok(true)
+}
+
 fn apply_release(
     controller_dir: &Path,
     manifest: &ReleaseManifest,
+    log_reader: Option<&[u8]>,
+    log_reader_answered: bool,
     running: &[RunningService],
     changed_stacks: &[String],
     env: &InstallEnv<'_>,
 ) -> Result<(), InstallError> {
     write_stack_files(controller_dir, manifest)?;
     migrate_zigbee(controller_dir, manifest)?;
+    let defined = env
+        .runtime
+        .definition_hashes()
+        .map_err(InstallError::Unavailable)?;
     for service in &manifest.services {
         let current = running.iter().find(|item| item.service == service.service);
         let digest_changed = current
@@ -375,7 +444,17 @@ fn apply_release(
                     .any(|path| changed_stacks.iter().any(|changed| changed == path))
             })
             .unwrap_or(false);
-        if digest_changed || mount_changed {
+        // Compared with what the container was created from, not with the
+        // previous stack file: an older Updater may have written this
+        // definition without recreating the service.
+        let definition_changed = current
+            .and_then(|item| item.definition_hash.as_deref())
+            .is_some_and(|created_from| {
+                defined
+                    .iter()
+                    .any(|(name, hash)| name == &service.service && hash.as_str() != created_from)
+            });
+        if digest_changed || mount_changed || definition_changed {
             env.runtime
                 .recreate(&service.service, &service.digest)
                 .map_err(InstallError::Unavailable)?;
@@ -389,13 +468,29 @@ fn apply_release(
             .rerun_matter_trust_roots(&controller_dir.join(MATTER_TRUST_ROOT_SCRIPT))
             .map_err(InstallError::Unavailable)?;
     }
+    if let Some(bytes) = log_reader {
+        let replaced = place_log_reader(controller_dir, bytes)
+            .map_err(|error| InstallError::Unavailable(error.to_string()))?;
+        if replaced || !log_reader_answered {
+            env.runtime
+                .restart_log_reader()
+                .map_err(InstallError::Unavailable)?;
+        }
+    }
     Ok(())
+}
+
+/// What must be up, beside Core and its dependencies, for the gate to pass.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct GateRequirements {
+    pub zigbee: bool,
+    pub matter: bool,
+    pub log_reader: bool,
 }
 
 pub(crate) fn wait_for_health(
     env: &InstallEnv<'_>,
-    zigbee_required: bool,
-    matter_required: bool,
+    required: GateRequirements,
 ) -> Result<(), InstallError> {
     let started = env.clock.now();
     let mut healthy_since = None;
@@ -407,9 +502,10 @@ pub(crate) fn wait_for_health(
         let sample = env.health.during_gate(now);
         if sample.core_healthy() {
             let since = *healthy_since.get_or_insert(now);
-            let adapters_ok = (!zigbee_required || sample.zigbee_online)
-                && (!matter_required || sample.matter_online);
-            if adapters_ok && now.saturating_sub(since) >= HEALTH_GATE_SECS {
+            let required_up = (!required.zigbee || sample.zigbee_online)
+                && (!required.matter || sample.matter_online)
+                && (!required.log_reader || sample.log_reader_answers);
+            if required_up && now.saturating_sub(since) >= HEALTH_GATE_SECS {
                 return Ok(());
             }
         } else {
@@ -573,6 +669,7 @@ fn snapshot_size(controller_dir: &Path) -> u64 {
         total = total.saturating_add(file_size(&controller_dir.join(path)));
     }
     total = total.saturating_add(file_size(&controller_dir.join(MATTER_TRUST_ROOT_SCRIPT)));
+    total = total.saturating_add(file_size(&controller_dir.join(LOG_READER_BINARY)));
     let generation = current_generation(controller_dir);
     if generation > 0 {
         total = total.saturating_add(file_size(
@@ -602,6 +699,10 @@ fn write_snapshot(
     copy_tree(
         &controller_dir.join(MATTER_TRUST_ROOT_SCRIPT),
         &root.join("stack").join(MATTER_TRUST_ROOT_SCRIPT),
+    )?;
+    copy_tree(
+        &controller_dir.join(LOG_READER_BINARY),
+        &root.join(PREVIOUS_LOG_READER),
     )?;
     let generation = current_generation(controller_dir);
     if generation > 0 {
@@ -739,12 +840,12 @@ mod tests {
 
     use super::{
         BINARY_DIR, GENERATION_FILE, HEALTH_GATE_LIMIT_SECS, HealthView, InstallEnv, InstallError,
-        MAINTENANCE_FILE, RunningService, SNAPSHOT_DIR, SpaceReport, UpdaterArch, hourly_check,
-        install,
+        LOG_READER_BINARY, MAINTENANCE_FILE, RunningService, SNAPSHOT_DIR, SpaceReport,
+        UpdaterArch, hourly_check, install,
     };
     use crate::manifest::{
         ManifestHost, ManifestHostError, ReleaseManifest, ServiceImage, SettingMigration,
-        StackFile, UpdaterBinaries, sign_manifest,
+        StackFile, UpdaterBinaries, log_reader_stack_path, sign_manifest,
     };
     use crate::{
         RELEASE_SERVICES, ReleaseChannel, installed_release_path, load_release_key, status,
@@ -755,6 +856,8 @@ mod tests {
     const PREVIOUS_WRAPPER: &str = "updater/previous-wrapper";
     const AMD64_UPDATER: &[u8] = b"amd64-generation-2";
     const ARM64_UPDATER: &[u8] = b"arm64-generation-2";
+    const PREVIOUS_LOG_READER: &[u8] = b"previous-log-reader";
+    const AMD64_LOG_READER: &[u8] = b"amd64-log-reader-2";
     const GIB: u64 = 1024 * 1024 * 1024;
 
     struct TempHome(PathBuf);
@@ -848,6 +951,31 @@ mod tests {
             ));
         }
 
+        /// Stands in for compose's config hash: the service's block in the
+        /// compose file now on disk.
+        fn defined(&self, service: &str) -> Option<String> {
+            let compose = fs::read_to_string(self.home.join("docker-compose.yml")).ok()?;
+            let block = crate::host::service_block(&compose, service);
+            (!block.is_empty()).then_some(block)
+        }
+
+        /// Marks every running container as created from the stack on disk.
+        fn created_from_stack_on_disk(&self) {
+            let mut services = self.services.lock().expect("services");
+            for running in services.iter_mut() {
+                running.definition_hash = self.defined(&running.service);
+            }
+        }
+
+        fn running_definition(&self, service: &str) -> Option<String> {
+            self.services
+                .lock()
+                .expect("services")
+                .iter()
+                .find(|running| running.service == service)
+                .and_then(|running| running.definition_hash.clone())
+        }
+
         fn recreated_services(&self) -> Vec<String> {
             self.recreated
                 .lock()
@@ -887,12 +1015,37 @@ mod tests {
                 .lock()
                 .expect("recreated")
                 .push((service.to_string(), digest.to_string()));
+            let definition = self.defined(service);
+            if let Some(running) = self
+                .services
+                .lock()
+                .expect("services")
+                .iter_mut()
+                .find(|running| running.service == service)
+            {
+                running.definition_hash = definition;
+            }
             Ok(())
+        }
+
+        fn definition_hashes(&self) -> Result<Vec<(String, String)>, String> {
+            Ok(RELEASE_SERVICES
+                .iter()
+                .filter_map(|service| {
+                    self.defined(service)
+                        .map(|hash| ((*service).to_string(), hash))
+                })
+                .collect())
         }
 
         fn rerun_matter_trust_roots(&self, script: &Path) -> Result<(), String> {
             let _ = script;
             self.reran_trust_roots.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+
+        fn restart_log_reader(&self) -> Result<(), String> {
+            self.note("restart-log-reader");
             Ok(())
         }
     }
@@ -951,6 +1104,7 @@ mod tests {
             internet_reachable: true,
             convex_reachable: true,
             devices_online: true,
+            log_reader_answers: true,
         }
     }
 
@@ -1012,6 +1166,7 @@ mod tests {
                     service: service.service,
                     digest: service.digest,
                     mounted_stack_files: mounted,
+                    definition_hash: None,
                 }
             })
             .collect()
@@ -1604,6 +1759,179 @@ devices:
         assert!(!home.path().join(SNAPSHOT_DIR).exists());
     }
 
+    fn with_log_reader(mut manifest: ReleaseManifest) -> ReleaseManifest {
+        for (arch, bytes) in [
+            (UpdaterArch::Amd64, AMD64_LOG_READER),
+            (UpdaterArch::Arm64, b"arm64-log-reader-2".as_slice()),
+        ] {
+            manifest.stack_files.push(StackFile {
+                path: log_reader_stack_path(arch).to_string(),
+                contents: BASE64.encode(bytes),
+            });
+        }
+        manifest
+    }
+
+    fn seed_log_reader(home: &Path) {
+        fs::create_dir_all(home.join(LOG_READER_BINARY).parent().unwrap()).unwrap();
+        fs::write(home.join(LOG_READER_BINARY), PREVIOUS_LOG_READER).unwrap();
+    }
+
+    fn log_reader_silent() -> HealthView {
+        HealthView {
+            log_reader_answers: false,
+            ..healthy()
+        }
+    }
+
+    fn log_reader_restarts(world: &World) -> usize {
+        world
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|line| line.starts_with("restart-log-reader"))
+            .count()
+    }
+
+    #[test]
+    fn a_release_replaces_the_log_reader_and_the_gate_waits_for_it_to_answer() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        seed_log_reader(home.path());
+        let world = World::new(home.path());
+        *world.services.lock().unwrap() = running_like_release(3);
+        *world.during.lock().unwrap() = vec![(0, log_reader_silent()), (90, healthy())];
+        let manifest = with_log_reader(release_manifest(pinned_services(9), false));
+        let host = host_for(signed_with(&manifest, &release_signing_key()));
+
+        run_install(home.path(), &world, &host).expect("install");
+
+        assert_eq!(
+            fs::read(home.path().join(LOG_READER_BINARY)).unwrap(),
+            AMD64_LOG_READER
+        );
+        let log = world.log.lock().unwrap().clone();
+        let restart = log
+            .iter()
+            .position(|line| line.starts_with("restart-log-reader"))
+            .expect("restarted");
+        let health = log
+            .iter()
+            .position(|line| line.starts_with("health"))
+            .unwrap();
+        assert!(restart < health);
+        assert!(log[restart].contains("maintenance=true"));
+        assert!(world.now.load(Ordering::SeqCst) >= 90);
+        assert!(!home.path().join("log-reader/amd64.base64").exists());
+    }
+
+    #[test]
+    fn a_log_reader_that_never_answers_fails_the_gate_and_the_previous_one_returns() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        seed_log_reader(home.path());
+        let world = World::new(home.path());
+        world
+            .horizon
+            .store(HEALTH_GATE_LIMIT_SECS * 3, Ordering::SeqCst);
+        *world.services.lock().unwrap() = running_like_release(3);
+        *world.during.lock().unwrap() = vec![(0, log_reader_silent())];
+        let manifest = with_log_reader(release_manifest(pinned_services(9), false));
+        let host = host_for(signed_with(&manifest, &release_signing_key()));
+
+        let error = run_install(home.path(), &world, &host).expect_err("gate");
+
+        assert_eq!(error, InstallError::HealthGate);
+        assert_eq!(
+            fs::read(home.path().join(LOG_READER_BINARY)).unwrap(),
+            PREVIOUS_LOG_READER
+        );
+        assert_eq!(log_reader_restarts(&world), 2);
+        assert_eq!(generation(home.path()), "1");
+        assert!(!home.path().join(MAINTENANCE_FILE).is_file());
+        assert_eq!(
+            read_stored(home.path()).platform_version.as_deref(),
+            Some("0.4.9")
+        );
+    }
+
+    #[test]
+    fn an_unchanged_log_reader_is_not_restarted() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        fs::create_dir_all(home.path().join("log-reader")).unwrap();
+        fs::write(home.path().join(LOG_READER_BINARY), AMD64_LOG_READER).unwrap();
+        let world = World::new(home.path());
+        *world.services.lock().unwrap() = running_like_release(3);
+        let manifest = with_log_reader(release_manifest(pinned_services(9), false));
+        let host = host_for(signed_with(&manifest, &release_signing_key()));
+
+        run_install(home.path(), &world, &host).expect("install");
+
+        assert_eq!(log_reader_restarts(&world), 0);
+    }
+
+    #[test]
+    fn a_log_reader_already_in_place_that_does_not_answer_is_started() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        fs::create_dir_all(home.path().join("log-reader")).unwrap();
+        fs::write(home.path().join(LOG_READER_BINARY), AMD64_LOG_READER).unwrap();
+        let world = World::new(home.path());
+        *world.before.lock().unwrap() = log_reader_silent();
+        *world.services.lock().unwrap() = running_like_release(3);
+        let manifest = with_log_reader(release_manifest(pinned_services(9), false));
+        let host = host_for(signed_with(&manifest, &release_signing_key()));
+
+        run_install(home.path(), &world, &host).expect("install");
+
+        assert_eq!(log_reader_restarts(&world), 1);
+    }
+
+    #[test]
+    fn a_release_without_a_log_reader_leaves_it_alone_and_does_not_wait_for_it() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        seed_log_reader(home.path());
+        let world = World::new(home.path());
+        *world.services.lock().unwrap() = running_like_release(3);
+        *world.during.lock().unwrap() = vec![(0, log_reader_silent())];
+        let manifest = release_manifest(pinned_services(9), false);
+        let host = host_for(signed_with(&manifest, &release_signing_key()));
+
+        run_install(home.path(), &world, &host).expect("install");
+
+        assert_eq!(
+            fs::read(home.path().join(LOG_READER_BINARY)).unwrap(),
+            PREVIOUS_LOG_READER
+        );
+        assert_eq!(log_reader_restarts(&world), 0);
+    }
+
+    #[test]
+    fn a_log_reader_that_is_not_base64_is_rejected_before_anything_changes() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        seed_log_reader(home.path());
+        let world = World::new(home.path());
+        let mut manifest = release_manifest(pinned_services(9), false);
+        manifest.stack_files.push(StackFile {
+            path: log_reader_stack_path(UpdaterArch::Amd64).to_string(),
+            contents: "not base64!".to_string(),
+        });
+        let host = host_for(signed_with(&manifest, &release_signing_key()));
+
+        let error = run_install(home.path(), &world, &host).expect_err("rejected");
+
+        assert_eq!(error, InstallError::Rejected);
+        assert!(!home.path().join(SNAPSHOT_DIR).exists());
+        assert_eq!(
+            fs::read(home.path().join(LOG_READER_BINARY)).unwrap(),
+            PREVIOUS_LOG_READER
+        );
+    }
+
     #[test]
     fn a_failed_health_gate_keeps_the_snapshot_and_does_not_commit_the_release() {
         let home = TempHome::new();
@@ -1807,6 +2135,113 @@ devices:
 
         run_install(home.path(), &world, &host).expect("matter only");
         assert_eq!(world.recreated_services(), vec!["nemu-matter".to_string()]);
+    }
+
+    const COMPOSE_BEFORE_LOG_CAPS: &str = "\
+services:
+  mosquitto:
+    image: example/mosquitto
+  postgres:
+    image: example/postgres
+volumes:
+  core-data:
+";
+
+    const COMPOSE_WITH_LOG_CAPS: &str = "\
+services:
+  mosquitto:
+    image: example/mosquitto
+  postgres:
+    image: example/postgres
+    logging:
+      driver: json-file
+volumes:
+  core-data:
+";
+
+    fn log_caps_release() -> ReleaseManifest {
+        let mut manifest = release_manifest(pinned_services(9), false);
+        manifest.stack_files[0].contents = COMPOSE_WITH_LOG_CAPS.to_string();
+        manifest.stack_files[1].contents = "listener 1883\n".to_string();
+        manifest
+    }
+
+    #[test]
+    fn a_service_whose_compose_definition_changed_is_recreated_and_the_rest_are_not() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        fs::write(
+            home.path().join("docker-compose.yml"),
+            COMPOSE_BEFORE_LOG_CAPS,
+        )
+        .unwrap();
+        let world = World::new(home.path());
+        *world.services.lock().unwrap() = running_like_release(9);
+        world.created_from_stack_on_disk();
+        let host = host_for(signed_with(&log_caps_release(), &release_signing_key()));
+
+        run_install(home.path(), &world, &host).expect("install");
+        assert_eq!(world.recreated_services(), vec!["postgres".to_string()]);
+        assert!(
+            world
+                .running_definition("postgres")
+                .is_some_and(|definition| definition.contains("logging:"))
+        );
+    }
+
+    #[test]
+    fn a_service_still_running_a_definition_an_older_updater_replaced_is_recreated() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        fs::write(
+            home.path().join("docker-compose.yml"),
+            COMPOSE_BEFORE_LOG_CAPS,
+        )
+        .unwrap();
+        let world = World::new(home.path());
+        *world.services.lock().unwrap() = running_like_release(9);
+        world.created_from_stack_on_disk();
+        fs::write(
+            home.path().join("docker-compose.yml"),
+            COMPOSE_WITH_LOG_CAPS,
+        )
+        .unwrap();
+        let host = host_for(signed_with(&log_caps_release(), &release_signing_key()));
+
+        run_install(home.path(), &world, &host).expect("install");
+        assert_eq!(world.recreated_services(), vec!["postgres".to_string()]);
+    }
+
+    #[test]
+    fn a_failed_health_gate_puts_back_the_previous_compose_definition() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        fs::write(
+            home.path().join("docker-compose.yml"),
+            COMPOSE_BEFORE_LOG_CAPS,
+        )
+        .unwrap();
+        let world = World::new(home.path());
+        world
+            .horizon
+            .store(HEALTH_GATE_LIMIT_SECS + 200, Ordering::SeqCst);
+        *world.services.lock().unwrap() = running_like_release(9);
+        world.created_from_stack_on_disk();
+        let previous = world.running_definition("postgres");
+        let mut down = healthy();
+        down.postgres_ok = false;
+        *world.during.lock().unwrap() = vec![(0, down), (HEALTH_GATE_LIMIT_SECS + 1, healthy())];
+        let host = host_for(signed_with(&log_caps_release(), &release_signing_key()));
+
+        let error = run_install(home.path(), &world, &host).expect_err("gate");
+        assert_eq!(error, InstallError::HealthGate);
+        assert_eq!(
+            fs::read_to_string(home.path().join("docker-compose.yml")).unwrap(),
+            COMPOSE_BEFORE_LOG_CAPS
+        );
+        assert!(previous.is_some());
+        assert_eq!(world.running_definition("postgres"), previous);
+        assert!(!home.path().join(MAINTENANCE_FILE).is_file());
     }
 
     fn matter_digests(world: &World) -> Vec<String> {

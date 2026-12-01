@@ -4,12 +4,14 @@ import {
     formatReadingAge,
     formatSince,
     formatUsage,
+    hasServiceLog,
     levelLabel,
     releaseChannelLabel,
     serviceLabel,
     serviceStatusLabel,
 } from '@nemu/controller/system'
 import type {
+    LoggedService,
     Reading,
     ReadingLevel,
     ServiceReport,
@@ -17,7 +19,7 @@ import type {
 } from '@nemu/protocol'
 import { cn } from '@nemu/ui/lib/utils'
 import { useEffect, useState } from 'react'
-import { ActivityIndicator, ScrollView, View } from 'react-native'
+import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native'
 
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
@@ -39,16 +41,19 @@ const homeNetworkLabel = {
  * The Controller's own health, read-only and the same for every Membership
  * (amended ADR-0006). Trends, diagnostics, and actions stay on the dashboard
  * (ADR-0029). Polls while `active`; past readings stay greyed out once the
- * Controller stops answering.
+ * Controller stops answering. With `onOpenServiceLog`, each service that
+ * runs as a process opens its Service log when tapped.
  */
 export function SystemStatusView({
     active = true,
     refreshEveryMs = REFRESH_EVERY_MS,
     now = systemClock,
+    onOpenServiceLog,
 }: {
     active?: boolean
     refreshEveryMs?: number
     now?: () => Date
+    onOpenServiceLog?: (service: LoggedService) => void
 }) {
     const { status, unreachable, getSystemStatus } = useController()
     const connected = isConnected(status)
@@ -124,7 +129,12 @@ export function SystemStatusView({
                     </Text>
                 )
             ) : (
-                <Readings at={at} last={last} stale={stale} />
+                <Readings
+                    at={at}
+                    last={last}
+                    onOpenServiceLog={onOpenServiceLog}
+                    stale={stale}
+                />
             )}
         </ScrollView>
     )
@@ -134,10 +144,12 @@ function Readings({
     last,
     stale,
     at,
+    onOpenServiceLog,
 }: {
     last: LastRead
     stale: boolean
     at: Date
+    onOpenServiceLog?: (service: LoggedService) => void
 }) {
     const { identity, host, storage, services } = last.status
     return (
@@ -196,6 +208,7 @@ function Readings({
                     <ServiceRow
                         at={last.readAt}
                         key={report.service}
+                        onOpenServiceLog={onOpenServiceLog}
                         report={report}
                         stale={stale}
                     />
@@ -274,16 +287,28 @@ function ServiceRow({
     report,
     at,
     stale,
+    onOpenServiceLog,
 }: {
     report: ServiceReport
     at: Date
     stale: boolean
+    onOpenServiceLog?: (service: LoggedService) => void
 }) {
+    const label = serviceLabel(report.service)
     const status = serviceStatusLabel[report.status]
     const duration = formatSince(report.since, at.getTime())
+    const service = report.service
+    const open =
+        onOpenServiceLog && hasServiceLog(service)
+            ? {
+                  hint: `Opens the ${label} log`,
+                  onPress: () => onOpenServiceLog(service),
+              }
+            : undefined
     return (
         <Row
-            label={serviceLabel(report.service)}
+            label={label}
+            open={open}
             stale={stale}
             tone={report.level}
             value={`${status} for ${duration}`}
@@ -303,22 +328,31 @@ function Row({
     value,
     tone = 'ok',
     stale = false,
+    open,
 }: {
     label: string
     value: string
     tone?: ReadingLevel
     stale?: boolean
+    open?: { hint: string; onPress: () => void }
 }) {
     const qualifiers = [
         tone === 'warning' || tone === 'critical' ? tone : null,
         stale ? 'last known' : null,
     ].filter((qualifier) => qualifier !== null)
     const spoken = [`${label}: ${value}`, ...qualifiers].join(', ')
+    const Container = open ? Pressable : View
     return (
-        <View
+        <Container
+            accessibilityHint={open?.hint}
             accessibilityLabel={spoken}
+            accessibilityRole={open ? 'button' : undefined}
             accessible
-            className="flex-row justify-between gap-4"
+            className={cn(
+                'flex-row justify-between gap-4',
+                open && '-mx-2 rounded-sm px-2 py-1 active:bg-muted'
+            )}
+            onPress={open?.onPress}
         >
             <Text className="text-muted-foreground text-sm">{label}</Text>
             <Text
@@ -330,6 +364,6 @@ function Row({
             >
                 {value}
             </Text>
-        </View>
+        </Container>
     )
 }

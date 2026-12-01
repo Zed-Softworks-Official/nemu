@@ -82,6 +82,7 @@ const FIRST_SEEN: &[(&str, &str)] = &[
     ("zigbee", "down"),
     ("matter", "down"),
     ("updater", "down"),
+    ("logReader", "down"),
 ];
 
 /// The tick reads the clock a moment after the test does.

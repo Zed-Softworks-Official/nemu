@@ -221,7 +221,15 @@ mod tests {
             Ok(())
         }
 
+        fn definition_hashes(&self) -> Result<Vec<(String, String)>, String> {
+            Ok(Vec::new())
+        }
+
         fn rerun_matter_trust_roots(&self, _script: &Path) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn restart_log_reader(&self) -> Result<(), String> {
             Ok(())
         }
     }
@@ -267,6 +275,7 @@ mod tests {
             internet_reachable: false,
             convex_reachable: false,
             devices_online: false,
+            log_reader_answers: false,
         }
     }
 

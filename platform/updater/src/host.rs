@@ -5,8 +5,9 @@
 //! directory, free space is the filesystem, and service recreation goes through
 //! the container runtime. Nothing here is sent to Convex.
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -16,11 +17,14 @@ use ed25519_dalek::VerifyingKey;
 use crate::ReleaseChannel;
 use crate::install::{
     Clock, ContainerRuntime, CoreHealth, FreeSpace, HealthView, InstallEnv, InstallError,
-    RunningService, SpaceReport, UpdaterArch, install,
+    LOG_READER_BINARY, RunningService, SpaceReport, UpdaterArch, install,
 };
 use crate::manifest::{ManifestHost, ManifestHostError};
 
 const MANIFEST_DIR: &str = "updater/manifests";
+/// Where `nemu-logs.service` listens, unless `NEMU_LOG_READER_SOCKET` says.
+const LOG_READER_SOCKET: &str = "run/logs.sock";
+const LOG_READER_UNIT: &str = "/etc/systemd/system/nemu-logs.service";
 
 /// Channel manifests read from `updater/manifests/{channel}.json`.
 ///
@@ -178,7 +182,7 @@ pub fn with_host_env<T>(controller_dir: &Path, use_env: impl FnOnce(&InstallEnv<
     let manifests = RemoteManifestHost::from_env(controller_dir);
     let release_key = load_release_key(controller_dir);
     let runtime = DockerComposeRuntime::new(controller_dir);
-    let health = HttpCoreHealth::from_env();
+    let health = HttpCoreHealth::from_env(controller_dir);
     let space = PosixFreeSpace::new(controller_dir);
     let clock = SystemClock;
     use_env(&InstallEnv {
@@ -244,23 +248,36 @@ impl FreeSpace for PosixFreeSpace {
     }
 }
 
+/// Core's health endpoint, and the Log reader's socket beside it.
 struct HttpCoreHealth {
     url: String,
+    log_reader_socket: PathBuf,
 }
 
 impl HttpCoreHealth {
-    fn from_env() -> Self {
+    fn from_env(controller_dir: &Path) -> Self {
         let url = std::env::var("NEMU_HEALTH_URL")
             .ok()
             .filter(|url| !url.is_empty())
             .unwrap_or_else(|| "http://127.0.0.1:6368/api/health".to_string());
-        Self { url }
+        let log_reader_socket = std::env::var_os("NEMU_LOG_READER_SOCKET")
+            .filter(|socket| !socket.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| controller_dir.join(LOG_READER_SOCKET));
+        Self {
+            url,
+            log_reader_socket,
+        }
     }
 
     fn fetch(&self) -> HealthView {
-        http_get(&self.url)
+        let view = http_get(&self.url)
             .and_then(|body| parse_health(&body))
-            .unwrap_or_else(unanswered)
+            .unwrap_or_else(unanswered);
+        HealthView {
+            log_reader_answers: log_reader_answers(&self.log_reader_socket),
+            ..view
+        }
     }
 }
 
@@ -284,6 +301,7 @@ fn unanswered() -> HealthView {
         internet_reachable: false,
         convex_reachable: false,
         devices_online: false,
+        log_reader_answers: false,
     }
 }
 
@@ -304,6 +322,7 @@ fn parse_health(body: &str) -> Option<HealthView> {
         internet_reachable: flag("internet"),
         convex_reachable: flag("convex"),
         devices_online: false,
+        log_reader_answers: false,
     })
 }
 
@@ -401,6 +420,10 @@ impl ContainerRuntime for DockerComposeRuntime {
                 service: service.to_string(),
                 digest,
                 mounted_stack_files: mounted_stack_files(&compose, service),
+                definition_hash: row
+                    .get("Labels")
+                    .and_then(|value| value.as_str())
+                    .and_then(config_hash_label),
             });
         }
         Ok(services)
@@ -440,6 +463,23 @@ impl ContainerRuntime for DockerComposeRuntime {
         ])
     }
 
+    fn definition_hashes(&self) -> Result<Vec<(String, String)>, String> {
+        let output = Command::new("docker")
+            .args(["compose", "config", "--hash", "*"])
+            .current_dir(&self.dir)
+            .output()
+            .map_err(|error| format!("container runtime is unavailable: {error}"))?;
+        if !output.status.success() {
+            return Err(format!(
+                "could not read the stack's service definitions: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            ));
+        }
+        Ok(parse_config_hashes(&String::from_utf8_lossy(
+            &output.stdout,
+        )))
+    }
+
     fn rerun_matter_trust_roots(&self, script: &Path) -> Result<(), String> {
         let output = Command::new("bash")
             .arg(script)
@@ -455,6 +495,80 @@ impl ContainerRuntime for DockerComposeRuntime {
             ))
         }
     }
+
+    fn restart_log_reader(&self) -> Result<(), String> {
+        let failed = |error: String| format!("could not start the Log reader: {error}");
+        let written = install_log_reader_unit(Path::new(LOG_READER_UNIT), &self.dir)
+            .map_err(|error| failed(error.to_string()))?;
+        if written {
+            systemctl(&["daemon-reload"]).map_err(failed)?;
+        }
+        systemctl(&["enable", "nemu-logs.service"]).map_err(failed)?;
+        systemctl(&["restart", "nemu-logs.service"]).map_err(failed)
+    }
+}
+
+fn systemctl(args: &[&str]) -> Result<(), String> {
+    let output = Command::new("systemctl")
+        .args(args)
+        .output()
+        .map_err(|error| error.to_string())?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+    }
+}
+
+/// Writes `nemu-logs.service` to `unit` as the installer does. `false` when
+/// it already says this.
+pub(crate) fn install_log_reader_unit(unit: &Path, controller_dir: &Path) -> std::io::Result<bool> {
+    let text = format!(
+        "[Unit]
+Description=Nemu Log reader
+Documentation=https://github.com/Zed-Softworks-Official/nemu/blob/master/docs/deployment/install.md
+After=docker.service
+
+[Service]
+Type=simple
+Environment=NEMU_DIR={dir}
+ExecStart={binary}
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+",
+        dir = controller_dir.display(),
+        binary = controller_dir.join(LOG_READER_BINARY).display(),
+    );
+    if std::fs::read_to_string(unit).is_ok_and(|current| current == text) {
+        return Ok(false);
+    }
+    if let Some(parent) = unit.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(unit, text)?;
+    Ok(true)
+}
+
+/// The Log reader is up when its socket answers anything: an empty request
+/// draws a refusal, which is enough.
+pub(crate) fn log_reader_answers(socket: &Path) -> bool {
+    let Ok(mut stream) = UnixStream::connect(socket) else {
+        return false;
+    };
+    let timeout = Some(Duration::from_secs(2));
+    if stream.set_read_timeout(timeout).is_err()
+        || stream.set_write_timeout(timeout).is_err()
+        || stream.write_all(b"\n").is_err()
+    {
+        return false;
+    }
+    let mut reply = String::new();
+    BufReader::new(stream)
+        .read_line(&mut reply)
+        .is_ok_and(|read| read > 0)
 }
 
 fn compose_ps_rows(text: &str) -> Vec<serde_json::Value> {
@@ -468,6 +582,28 @@ fn compose_ps_rows(text: &str) -> Vec<serde_json::Value> {
     trimmed
         .lines()
         .filter_map(|line| serde_json::from_str(line.trim()).ok())
+        .collect()
+}
+
+/// The `com.docker.compose.config-hash` label from `docker compose ps`'s
+/// comma-joined labels. Other label values may contain commas; this one is
+/// hex.
+fn config_hash_label(labels: &str) -> Option<String> {
+    labels
+        .split(',')
+        .find_map(|label| label.strip_prefix("com.docker.compose.config-hash="))
+        .map(|hash| hash.trim().to_string())
+        .filter(|hash| !hash.is_empty())
+}
+
+/// `docker compose config --hash '*'` prints one `service hash` per line,
+/// the same hash compose labels a container with when it creates it.
+fn parse_config_hashes(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let (service, hash) = line.trim().split_once(' ')?;
+            Some((service.to_string(), hash.trim().to_string()))
+        })
         .collect()
 }
 
@@ -514,10 +650,14 @@ pub(crate) fn mounted_stack_files(compose: &str, service: &str) -> Vec<String> {
     .collect()
 }
 
-fn service_block(compose: &str, service: &str) -> String {
+pub(crate) fn service_block(compose: &str, service: &str) -> String {
     let mut lines = Vec::new();
     let mut inside = false;
     for line in compose.lines() {
+        let top_level = !line.is_empty() && !line.starts_with(' ') && !line.starts_with('#');
+        if inside && top_level {
+            break;
+        }
         let header = line.starts_with("  ")
             && !line.starts_with("   ")
             && line.trim_end().ends_with(':')
@@ -539,7 +679,85 @@ fn service_block(compose: &str, service: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{digest_from_reference, mounted_stack_files, parse_health};
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixListener;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::{
+        config_hash_label, digest_from_reference, install_log_reader_unit, log_reader_answers,
+        mounted_stack_files, parse_config_hashes, parse_health,
+    };
+
+    /// The unit `scripts/install.sh` writes for a Home under `controller_dir`.
+    fn installer_log_reader_unit(controller_dir: &str) -> String {
+        let script = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../scripts/install.sh"
+        ))
+        .unwrap();
+        let start = "cat >\"${LOG_READER_UNIT_FILE}\" <<UNIT\n";
+        let body =
+            &script[script.find(start).expect("the installer writes the unit") + start.len()..];
+        let body = &body[..body.find("\nUNIT\n").expect("the heredoc ends")];
+        format!("{body}\n")
+            .replace(
+                "${LOG_READER_BIN}",
+                &format!("{controller_dir}/log-reader/nemu-logs"),
+            )
+            .replace("${INSTALL_DIR}", controller_dir)
+    }
+
+    #[test]
+    fn the_updater_writes_the_log_reader_unit_the_installer_writes_once() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("nemu-updater-unit-{nanos}"));
+        let unit = dir.join("systemd/nemu-logs.service");
+        let home = dir.join("nemu");
+
+        assert!(install_log_reader_unit(&unit, &home).unwrap());
+        assert!(!install_log_reader_unit(&unit, &home).unwrap());
+
+        assert_eq!(
+            std::fs::read_to_string(&unit).unwrap(),
+            installer_log_reader_unit(home.to_str().unwrap())
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_last_service_does_not_claim_mounts_from_a_top_level_section_after_it() {
+        let compose = "services:\n  nemu-core:\n    image: core\n  zigbee2mqtt:\n    image: z2m\nx-broker-config: ./mosquitto/mosquitto.conf\n";
+
+        assert!(mounted_stack_files(compose, "zigbee2mqtt").is_empty());
+    }
+
+    #[test]
+    fn the_log_reader_is_up_when_its_socket_answers_and_down_when_it_is_missing() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("nemu-updater-log-reader-{nanos}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket = dir.join("logs.sock");
+        assert!(!log_reader_answers(&socket));
+
+        let listener = UnixListener::bind(&socket).unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut line = String::new();
+            BufReader::new(&stream).read_line(&mut line).unwrap();
+            stream
+                .write_all(b"{\"result\":\"refused\",\"error\":\"badRequest\"}\n")
+                .unwrap();
+        });
+        assert!(log_reader_answers(&socket));
+        server.join().unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn a_service_mounts_only_the_stack_file_named_in_its_block() {
@@ -601,5 +819,36 @@ services:
         .expect("health");
         assert!(!unreached.convex_reachable);
         assert!(!unreached.internet_reachable);
+    }
+
+    #[test]
+    fn a_container_was_created_from_the_config_hash_in_its_compose_label() {
+        let labels = "com.docker.compose.config-hash=9a6d20ae0b707411ac7357c756376a58f12984d5f7f73abda4a40cc7ed7ab185,com.docker.compose.project.config_files=/opt/nemu/docker-compose.yml,/opt/nemu/docker-compose.override.yml,com.docker.compose.service=postgres";
+        assert_eq!(
+            config_hash_label(labels).as_deref(),
+            Some("9a6d20ae0b707411ac7357c756376a58f12984d5f7f73abda4a40cc7ed7ab185")
+        );
+        assert_eq!(
+            config_hash_label("com.docker.compose.service=postgres"),
+            None
+        );
+    }
+
+    #[test]
+    fn compose_config_hashes_are_one_service_and_hash_per_line() {
+        let text = "a c7117225e02ab228ecd48c5748456b8b50a5a06b7f46c6ba7e785d5c0c940853\nb 1401a92039735b8870d9d445faadb5d72e9aa67ac7e0da35dfd665f96546bc41\n";
+        assert_eq!(
+            parse_config_hashes(text),
+            vec![
+                (
+                    "a".to_string(),
+                    "c7117225e02ab228ecd48c5748456b8b50a5a06b7f46c6ba7e785d5c0c940853".to_string()
+                ),
+                (
+                    "b".to_string(),
+                    "1401a92039735b8870d9d445faadb5d72e9aa67ac7e0da35dfd665f96546bc41".to_string()
+                ),
+            ]
+        );
     }
 }

@@ -1,0 +1,146 @@
+1796102686: Info: running mosquitto as user: mosquitto.
+1796102686: mosquitto version 2.1.2 starting
+1796102686: Config loaded from /mosquitto/config/mosquitto.conf.
+1796102686: Bridge support available.
+1796102686: Persistence support available.
+1796102686: TLS support available.
+1796102686: TLS-PSK support available.
+1796102686: Websockets support available.
+1796102686: Opening ipv4 listen socket on port 1883.
+1796102686: Opening ipv6 listen socket on port 1883.
+1796102686: mosquitto version 2.1.2 running
+1796102687: New connection from ::1:46556 on port 1883.
+1796102687: New client connected from ::1:46556 as client-sub (p4, c1, k60, u'[redacted]').
+1796102687: New connection from ::1:46564 on port 1883.
+1796102687: New client connected from ::1:46564 as client-pub (p4, c1, k60).
+1796102687: Client client-pub [::1:46564] disconnected: connection closed by client.
+1796102687: Client client-sub [::1:46556] disconnected.
+1796102687: New connection from ::1:46570 on port 1883.
+1796102687: New client connected from ::1:46570 as client-pub3 (p4, c1, k60).
+1796102687: Client client-pub3 [::1:46570] disconnected: connection closed by client.
+1796102688: New connection from ::1:46572 on port 1883.
+1796102688: New client connected from ::1:46572 as client-unsub (p5, c1, k60).
+1796102690: Client client-unsub [::1:46572] disconnected.
+1796102690: New connection from ::1:46588 on port 1883.
+1796102690: New client connected from ::1:46588 as client-dup (p4, c1, k60).
+1796102690: New connection from ::1:46598 on port 1883.
+1796102690: Client client-dup [::1:46588] disconnected: session taken over.
+1796102690: New client connected from ::1:46598 as client-dup (p4, c1, k60).
+1796102691: Client client-dup [::1:46598] disconnected.
+1796102691: New connection from ::1:46602 on port 1883.
+1796102691: New client connected from ::1:46602 as client-dup (p4, c1, k60).
+1796102691: New connection from ::1:39929 on port 1883.
+1796102691: New client connected from ::1:39929 as rawcli (p4, c1, k1).
+1796102692: Client rawcli [::1:39929] disconnected: exceeded timeout.
+1796102695: New connection from ::1:54636 on port 1883.
+1796102695: New client connected from ::1:54636 as client-persist (p4, c0, k60).
+1796102696: Client client-persist [::1:54636] disconnected.
+1796102696: New connection from ::1:35209 on port 1883.
+1796102696: Protocol error from ::1:35209: First packet not CONNECT (47).
+1796102696: Client ::1 [::1:35209] disconnected: protocol error.
+1796102696: mosquitto version 2.1.2 terminating
+1796102696: Saving in-memory database to /mosquitto/data//mosquitto.db.
+1796102696: Info: running mosquitto as user: mosquitto.
+1796102696: Restored 2 base messages
+1796102696: Restored 2 retained messages
+1796102696: Restored 1 clients
+1796102696: Restored 1 subscriptions
+1796102696: Restored 0 client messages
+1796102696: mosquitto version 2.1.2 starting
+1796102696: Config loaded from /mosquitto/config/mosquitto.conf.
+1796102696: Bridge support available.
+1796102696: Persistence support available.
+1796102696: TLS support available.
+1796102696: TLS-PSK support available.
+1796102696: Websockets support available.
+1796102696: Opening ipv4 listen socket on port 1883.
+1796102696: Opening ipv6 listen socket on port 1883.
+1796102696: mosquitto version 2.1.2 running
+1796102697: New connection from ::1:54652 on port 1883.
+1796102697: New client connected from ::1:54652 as client-pub (p4, c1, k60).
+1796102697: Client client-pub [::1:54652] disconnected: connection closed by client.
+1796102697: Reloading config.
+1796102697: Client client-persist [(null):0] disconnected.
+1796102698: mosquitto version 2.1.2 terminating
+1796102698: Saving in-memory database to /mosquitto/data//mosquitto.db.
+1796102812: Info: running mosquitto as user: mosquitto.
+1796102812: mosquitto version 2.1.2 starting
+1796102812: Config loaded from /mosquitto/config/mosquitto.conf.
+1796102812: Bridge support available.
+1796102812: Persistence support available.
+1796102812: TLS support available.
+1796102812: TLS-PSK support available.
+1796102812: Websockets support available.
+1796102812: Opening ipv4 listen socket on port 1883.
+1796102812: Opening ipv6 listen socket on port 1883.
+1796102812: mosquitto version 2.1.2 running
+1796102815: New connection from ::1:52916 on port 1883.
+1796102815: New client connected from ::1:52916 as client-pub (p4, c1, k60).
+1796102815: Client client-pub [::1:52916] disconnected: connection closed by client.
+1796102815: New connection from ::1:52932 on port 1883.
+1796102815: New client connected from ::1:52932 as client-killed (p4, c1, k60).
+1796102816: Client client-killed [::1:52932] disconnected: connection closed by client.
+1796102820: mosquitto version 2.1.2 terminating
+1796102820: Saving in-memory database to /mosquitto/data//mosquitto.db.
+chown: /mosquitto/config/mosquitto.conf: Read-only file system
+1796102711: mosquitto version 2.0.22 starting
+1796102711: Config loaded from /mosquitto/config/mosquitto.conf.
+1796102711: Opening ipv4 listen socket on port 1883.
+1796102711: Opening ipv6 listen socket on port 1883.
+1796102711: mosquitto version 2.0.22 running
+1796102712: New connection from ::1:56100 on port 1883.
+1796102712: New client connected from ::1:56100 as client-sub (p2, c1, k60, u'[redacted]').
+1796102712: New connection from ::1:54686 on port 1883.
+1796102712: New client connected from ::1:54686 as client-pub (p2, c1, k60).
+1796102712: Client client-pub disconnected.
+1796102712: Client client-sub disconnected.
+1796102712: New connection from ::1:54698 on port 1883.
+1796102712: New client connected from ::1:54698 as client-pub3 (p2, c1, k60).
+1796102712: Client client-pub3 disconnected.
+1796102712: New connection from ::1:54708 on port 1883.
+1796102712: New client connected from ::1:54708 as client-unsub (p5, c1, k60).
+1796102714: Client client-unsub disconnected.
+1796102714: New connection from ::1:54724 on port 1883.
+1796102714: New client connected from ::1:54724 as client-dup (p2, c1, k60).
+1796102715: New connection from ::1:54740 on port 1883.
+1796102715: Client client-dup already connected, closing old connection.
+1796102715: New client connected from ::1:54740 as client-dup (p2, c1, k60).
+1796102716: Client client-dup disconnected.
+1796102716: New connection from ::1:54742 on port 1883.
+1796102716: New client connected from ::1:54742 as client-dup (p2, c1, k60).
+1796102716: New connection from ::1:36143 on port 1883.
+1796102716: New client connected from ::1:36143 as rawcli (p2, c1, k1).
+1796102717: Client rawcli has exceeded timeout, disconnecting.
+1796102720: New connection from ::1:54744 on port 1883.
+1796102720: New client connected from ::1:54744 as client-persist (p2, c0, k60).
+1796102721: Client client-persist disconnected.
+1796102721: New connection from ::1:38273 on port 1883.
+1796102721: Client <unknown> disconnected due to protocol error.
+1796102721: mosquitto version 2.0.22 terminating
+1796102721: Saving in-memory database to /mosquitto/data//mosquitto.db.
+chown: /mosquitto/config/mosquitto.conf: Read-only file system
+1796102721: mosquitto version 2.0.22 starting
+1796102721: Config loaded from /mosquitto/config/mosquitto.conf.
+1796102721: Opening ipv4 listen socket on port 1883.
+1796102721: Opening ipv6 listen socket on port 1883.
+1796102721: mosquitto version 2.0.22 running
+1796102722: New connection from ::1:39354 on port 1883.
+1796102722: New client connected from ::1:39354 as client-pub (p2, c1, k60).
+1796102722: Client client-pub disconnected.
+1796102722: Reloading config.
+1796102723: mosquitto version 2.0.22 terminating
+1796102723: Saving in-memory database to /mosquitto/data//mosquitto.db.
+chown: /mosquitto/config/mosquitto.conf: Read-only file system
+1796102820: mosquitto version 2.0.22 starting
+1796102820: Config loaded from /mosquitto/config/mosquitto.conf.
+1796102820: Opening ipv4 listen socket on port 1883.
+1796102820: Opening ipv6 listen socket on port 1883.
+1796102820: mosquitto version 2.0.22 running
+1796102824: New connection from ::1:35490 on port 1883.
+1796102824: New client connected from ::1:35490 as client-pub (p2, c1, k60).
+1796102824: Client client-pub disconnected.
+1796102824: New connection from ::1:35494 on port 1883.
+1796102824: New client connected from ::1:35494 as client-killed (p2, c1, k60).
+1796102824: Client client-killed closed its connection.
+1796102828: mosquitto version 2.0.22 terminating
+1796102828: Saving in-memory database to /mosquitto/data//mosquitto.db.

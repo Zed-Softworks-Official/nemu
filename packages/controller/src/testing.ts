@@ -31,6 +31,7 @@ import {
     type HomeMeterDesignation,
     type HouseholdMember,
     type IdentifyResponse,
+    type LanSocket,
     type MatterWifiResponse,
     type PatchDeviceRequest,
     type PatchRoomRequest,
@@ -41,10 +42,14 @@ import {
     type RenameRoomRequest,
     type Room,
     type SaveMatterWifiRequest,
+    type ServiceLogRequest,
+    type ServiceLogSnapshot,
+    type ServiceLogTailEndReason,
     type ServiceReport,
     type SessionResponse,
     type SessionRole,
     type SystemStatus,
+    serviceLogErrorCode,
     type UpdateStatusResponse,
 } from '@nemu/protocol'
 import {
@@ -57,7 +62,11 @@ import {
 import type { ControllerConnectors } from './connection.ts'
 import type { ProbeResult } from './discovery.ts'
 import type { ReleaseUpdateKind } from './release-update.ts'
-import type { ControllerTransport } from './transports/types.ts'
+import type {
+    ControllerTransport,
+    ServiceLogTail,
+    ServiceLogTailListener,
+} from './transports/types.ts'
 
 export type FakeControllerOptions = {
     controllerId: string
@@ -201,6 +210,32 @@ export class FakeController {
         via: TransportMode
         since: string | undefined
     }[] = []
+    /** The Service log snapshot the Log reader returns, for any service. */
+    serviceLog: ServiceLogSnapshot = { lines: [], truncated: false }
+    /** Set false to act as a Controller whose Log reader isn't answering. */
+    logReaderAvailable = true
+    /**
+     * What Core sends right behind a tail's snapshot, in the same batch, so
+     * the client hears it before it sees the tail start.
+     */
+    serviceLogTailBurst: {
+        lines: string[]
+        end?: Exclude<ServiceLogTailEndReason, 'lanLost'>
+    } = { lines: [] }
+    /** Service log reads Core passed to the Log reader. */
+    readonly serviceLogRequests: ({
+        via: TransportMode
+    } & ServiceLogRequest)[] = []
+    /** Service log tails Core started. */
+    readonly serviceLogTailRequests: ({
+        via: TransportMode
+    } & ServiceLogRequest)[] = []
+    private readonly serviceLogTails = new Set<{
+        transport: FakeTransport
+        listener: ServiceLogTailListener
+    }>()
+    /** Transports that carried a session read. */
+    readonly sessionRequests: TransportMode[] = []
     /** Transports that carried a Release status read. */
     readonly releaseStatusRequests: TransportMode[] = []
     /** The Release a rollback returns to. */
@@ -608,6 +643,106 @@ export class FakeController {
         })
     }
 
+    /**
+     * The Service log snapshot Core would return: Owners only, and refused
+     * when the Log reader isn't answering.
+     * @internal
+     */
+    readServiceLog(
+        via: TransportMode,
+        request: ServiceLogRequest
+    ): ServiceLogSnapshot {
+        this.refuseServiceLog(via)
+        this.serviceLogRequests.push({ via, ...request })
+        return structuredClone(this.serviceLog)
+    }
+
+    /**
+     * A tail on `transport`, as Core runs one on the LAN WebSocket: Owners
+     * only, and at most four on the Controller.
+     * @internal
+     */
+    startServiceLogTail(
+        transport: FakeTransport,
+        request: ServiceLogRequest,
+        listener: ServiceLogTailListener
+    ): ServiceLogTail {
+        this.refuseServiceLog(transport.mode)
+        if (this.serviceLogTails.size >= 4) {
+            throw new ApiError(
+                serviceLogErrorCode.tailLimitReached,
+                '4 Service logs are already live on this Controller. Close one first.'
+            )
+        }
+        this.serviceLogTailRequests.push({ via: transport.mode, ...request })
+        const tail = { transport, listener }
+        this.serviceLogTails.add(tail)
+        for (const line of this.serviceLogTailBurst.lines) listener.onLine(line)
+        const { end } = this.serviceLogTailBurst
+        if (end !== undefined) {
+            this.serviceLogTails.delete(tail)
+            listener.onEnd(end)
+        }
+        return {
+            snapshot: structuredClone(this.serviceLog),
+            close: () => {
+                if (this.serviceLogTails.delete(tail)) listener.onEnd('closed')
+            },
+        }
+    }
+
+    /** Appends `line` to every Service log being tailed. */
+    appendServiceLog(line: string): void {
+        for (const { listener } of this.serviceLogTails) listener.onLine(line)
+    }
+
+    /**
+     * Core ends every running tail: after 30 minutes without a message from
+     * its client (`idle`), or because the service's log ended (`closed`).
+     */
+    endServiceLogTailsFromCore(
+        reason: Exclude<ServiceLogTailEndReason, 'lanLost'>
+    ): void {
+        for (const tail of this.serviceLogTails) {
+            this.serviceLogTails.delete(tail)
+            tail.listener.onEnd(reason)
+        }
+    }
+
+    /** @internal Ends the tails `transport` carries. */
+    endServiceLogTails(
+        transport: FakeTransport,
+        reason: ServiceLogTailEndReason
+    ): void {
+        for (const tail of this.serviceLogTails) {
+            if (tail.transport !== transport) continue
+            this.serviceLogTails.delete(tail)
+            tail.listener.onEnd(reason)
+        }
+    }
+
+    private refuseServiceLog(via: TransportMode): void {
+        this.requireActiveMembership()
+        const refuse = (code: string, message: string, status: number) =>
+            via === 'relay'
+                ? new SignedRefusal(code, message)
+                : new ApiError(code, message, status)
+        if (this.role !== 'owner') {
+            throw refuse(
+                serviceLogErrorCode.ownerRequired,
+                'Only the home owner can do that',
+                403
+            )
+        }
+        if (!this.logReaderAvailable) {
+            throw refuse(
+                serviceLogErrorCode.logReaderUnavailable,
+                "The Log reader is not answering, so Service logs can't be read.",
+                503
+            )
+        }
+    }
+
     /** Replace Devices and tell clients to refetch inventory. */
     setDevices(devices: Device[]): void {
         this.devices = devices
@@ -774,6 +909,27 @@ export class FakeController {
         return room
     }
 
+    /** The Home network drops: LAN stops answering, and Relay still does. */
+    loseLan(): void {
+        this.lanReachable = false
+        for (const transport of this.transports) {
+            if (transport.mode === 'lan') transport.fail()
+        }
+    }
+
+    /** LAN WebSockets drop and reconnect, while LAN HTTP still answers. */
+    dropLanSocket(): void {
+        for (const transport of this.transports) {
+            if (transport.mode === 'lan') transport.setSocket('dropped')
+        }
+    }
+
+    reopenLanSocket(): void {
+        for (const transport of this.transports) {
+            if (transport.mode === 'lan') transport.setSocket('open')
+        }
+    }
+
     /** Disconnect live transports, as if the network dropped. */
     goOffline(): void {
         this.lanReachable = false
@@ -805,6 +961,8 @@ export class FakeTransport implements ControllerTransport {
     /** The Access Client this transport acts for, or null without keys. */
     readonly accessClientId: string | null
     private readonly listeners = new Set<(event: DeviceEvent) => void>()
+    private readonly socketListeners = new Set<(socket: LanSocket) => void>()
+    private socket: LanSocket = 'open'
     private failed = false
 
     constructor(
@@ -833,14 +991,34 @@ export class FakeTransport implements ControllerTransport {
 
     disconnect(): void {
         this.controller.track(this, false)
+        this.controller.endServiceLogTails(this, 'lanLost')
     }
 
     deliver(event: DeviceEvent): void {
         for (const listener of this.listeners) listener(event)
     }
 
+    subscribeSocket(cb: (socket: LanSocket) => void): () => void {
+        if (this.mode !== 'lan') return () => {}
+        this.socketListeners.add(cb)
+        cb(this.socket)
+        return () => {
+            this.socketListeners.delete(cb)
+        }
+    }
+
+    /** @internal */
+    setSocket(socket: LanSocket): void {
+        this.socket = socket
+        if (socket === 'dropped') {
+            this.controller.endServiceLogTails(this, 'lanLost')
+        }
+        for (const listener of this.socketListeners) listener(socket)
+    }
+
     fail(): void {
         this.failed = true
+        this.controller.endServiceLogTails(this, 'lanLost')
     }
 
     async getDevices(): Promise<Device[]> {
@@ -991,6 +1169,7 @@ export class FakeTransport implements ControllerTransport {
 
     async getSession(): Promise<SessionResponse> {
         this.authorize()
+        this.controller.sessionRequests.push(this.mode)
         return this.controller.session()
     }
 
@@ -1023,6 +1202,27 @@ export class FakeTransport implements ControllerTransport {
     async getHealthTrend(since?: string): Promise<HealthTrendPage> {
         this.authorize()
         return this.controller.readHealthTrend(this.mode, since)
+    }
+
+    async getServiceLog(
+        request: ServiceLogRequest
+    ): Promise<ServiceLogSnapshot> {
+        this.authorize()
+        return this.controller.readServiceLog(this.mode, request)
+    }
+
+    async tailServiceLog(
+        request: ServiceLogRequest,
+        listener: ServiceLogTailListener
+    ): Promise<ServiceLogTail> {
+        this.authorize()
+        if (this.socket === 'dropped') {
+            throw new ApiError(
+                serviceLogErrorCode.tailNeedsLan,
+                'Live tail needs the Home network.'
+            )
+        }
+        return this.controller.startServiceLogTail(this, request, listener)
     }
 
     async designateHomeMeter(): Promise<HomeMeterDesignation> {

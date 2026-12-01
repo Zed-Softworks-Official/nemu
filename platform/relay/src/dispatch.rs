@@ -18,6 +18,7 @@ use nemu_home::pairing::approvals::{
     Decision, decide_access_client_approval, list_access_client_approvals,
 };
 use nemu_home::relay_crypto::envelope::{RequestHeader, RequestKeys};
+use nemu_home::service_log::ServiceLogSnapshot;
 use nemu_home::setup::{self, load_rooms};
 use nemu_protocol::{DecisionBody, relay_error};
 
@@ -178,6 +179,11 @@ pub(crate) enum RelayAction {
         #[serde(default)]
         since: Option<chrono::DateTime<chrono::Utc>>,
     },
+    #[serde(rename = "getServiceLog")]
+    GetServiceLog {
+        #[serde(flatten)]
+        request: nemu_home::service_log::ServiceLogRequest,
+    },
 }
 
 impl RelayAction {
@@ -200,6 +206,7 @@ impl RelayAction {
                 | RelayAction::GetSession
                 | RelayAction::GetSystemStatus
                 | RelayAction::GetHealthTrend { .. }
+                | RelayAction::GetServiceLog { .. }
         )
     }
 
@@ -216,6 +223,8 @@ pub(crate) enum ActionRejection {
     /// An action that needs the Home network arrived over Relay
     /// ([`LAN_ONLY_ACTIONS`]).
     LanOnly { action: String },
+    /// A Service log tail, which runs only over the LAN WebSocket (ADR-0042).
+    TailNeedsLan,
     /// A known action arrived in a shape this Controller cannot read.
     ProtocolMismatch { detail: String },
     /// Not a JSON action at all. Carries no detail, because a parse error
@@ -241,6 +250,9 @@ pub(crate) fn parse_action(plaintext: &[u8]) -> Result<RelayAction, ActionReject
     else {
         return Err(ActionRejection::Unreadable);
     };
+    if action == "tailServiceLog" {
+        return Err(ActionRejection::TailNeedsLan);
+    }
     if LAN_ONLY_ACTIONS.contains(&action.as_str()) {
         return Err(ActionRejection::LanOnly { action });
     }
@@ -267,6 +279,10 @@ pub(crate) fn rejection_reply(rejection: &ActionRejection) -> JsonValue {
             &format!(
                 "{action:?} is not available over Relay. It needs this phone on the Home network."
             ),
+        ),
+        ActionRejection::TailNeedsLan => error_message(
+            relay_error::TAIL_NEEDS_LAN,
+            "Live tail needs the Home network. Over Relay, read a Service log snapshot.",
         ),
         ActionRejection::ProtocolMismatch { detail } => error_message(
             relay_error::PROTOCOL_MISMATCH,
@@ -525,10 +541,49 @@ pub(crate) async fn dispatch(
             "healthTrend",
             nemu_home::health_trend::read_health_trend(&state.home, auth, since).await,
         ),
+        RelayAction::GetServiceLog { request } => body_outcome(
+            "serviceLogSnapshot",
+            nemu_home::service_log::read_service_log(&state.home, auth, request)
+                .await
+                .map(fit_in_reply),
+        ),
         RelayAction::ReleaseStatus => body_outcome(
             "releaseStatus",
             nemu_home::updates::read_release_status(&state.home, auth).await,
         ),
+    }
+}
+
+/// Convex refuses a Relay reply whose ciphertext is longer than 256 Ki
+/// characters. Base64url adds a third to the sealed bytes, and the nonce and
+/// tag add 28; this plaintext size leaves room for both.
+const MAX_REPLY_PLAINTEXT_BYTES: usize = 190 * 1024;
+/// The reply's fields around its lines.
+const SNAPSHOT_REPLY_OVERHEAD: usize = 64;
+
+/// The newest lines that fit one Relay reply. A Log reader snapshot can be
+/// larger, so the older lines are left out and the snapshot is `truncated`.
+fn fit_in_reply(snapshot: ServiceLogSnapshot) -> ServiceLogSnapshot {
+    let mut bytes = SNAPSHOT_REPLY_OVERHEAD;
+    let kept = snapshot
+        .lines
+        .iter()
+        .rev()
+        .take_while(|line| {
+            let encoded = serde_json::to_string(line).map_or(usize::MAX, |json| json.len());
+            bytes = bytes.saturating_add(encoded).saturating_add(1);
+            bytes <= MAX_REPLY_PLAINTEXT_BYTES
+        })
+        .count();
+    let ServiceLogSnapshot {
+        mut lines,
+        truncated,
+    } = snapshot;
+    let left_out = lines.len() - kept;
+    lines.drain(..left_out);
+    ServiceLogSnapshot {
+        lines,
+        truncated: truncated || left_out > 0,
     }
 }
 

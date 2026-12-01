@@ -131,7 +131,11 @@ export {
 export { LanTransport } from './transports/lan.ts'
 export type { RelayApi, RelayTransportOptions } from './transports/relay.ts'
 export { RelayTransport } from './transports/relay.ts'
-export type { ControllerTransport } from './transports/types.ts'
+export type {
+    ControllerTransport,
+    ServiceLogTail,
+    ServiceLogTailListener,
+} from './transports/types.ts'
 export type {
     AccessClientKeyDatabase,
     PersistentStorage,

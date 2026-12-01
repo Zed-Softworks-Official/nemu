@@ -6,6 +6,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tracing::{debug, warn};
 use uuid::Uuid;
 
+use crate::service_log_tail::SocketTails;
 use crate::state::ApiState;
 use nemu_home::caller::AuthenticatedClient;
 use nemu_home::capabilities::history_query::{self, HistoryQueryError};
@@ -16,6 +17,7 @@ use nemu_home::members::require_active_member;
 use nemu_home::pairing::approvals::AccessClientApproval;
 use nemu_home::pairing::tombstones::access_client_status;
 use nemu_home::relay_crypto::envelope::AccessClientStatus;
+use nemu_home::service_log::ServiceLogRequest;
 
 pub(crate) async fn ws_handler(
     ws: WebSocketUpgrade,
@@ -33,6 +35,7 @@ async fn handle_socket(socket: WebSocket, state: ApiState, auth: AuthenticatedCl
     let mut approvals = state.home.approvals.subscribe();
     let access_client = auth.access_client_id;
     let mut watching_revocations = true;
+    let mut tails = SocketTails::new();
 
     // Prompt client to refetch full device list.
     if let Ok(payload) = serde_json::to_string(&DeviceEvent::Resync)
@@ -63,6 +66,12 @@ async fn handle_socket(socket: WebSocket, state: ApiState, auth: AuthenticatedCl
 
     loop {
         tokio::select! {
+            message = tails.next() => {
+                if let Err(e) = send_json(&mut sender, message).await {
+                    debug!(error = %e, "ws Service log send failed");
+                    break;
+                }
+            }
             event = events.recv() => {
                 match event {
                     Ok(event) => {
@@ -155,9 +164,14 @@ async fn handle_socket(socket: WebSocket, state: ApiState, auth: AuthenticatedCl
                 }
             }
             msg = receiver.next() => {
+                if let Some(Ok(_)) = msg {
+                    tails.touch();
+                }
                 match msg {
                     Some(Ok(Message::Text(text))) => {
-                        if let Err(e) = handle_client_text(&state, &auth, &mut sender, &text).await {
+                        if let Err(e) =
+                            handle_client_text(&state, &auth, &mut sender, &mut tails, &text).await
+                        {
                             debug!(error = %e, "ws client message error");
                         }
                     }
@@ -194,6 +208,7 @@ async fn handle_client_text(
     state: &ApiState,
     auth: &AuthenticatedClient,
     sender: &mut futures_util::stream::SplitSink<WebSocket, Message>,
+    tails: &mut SocketTails,
     text: &str,
 ) -> Result<(), String> {
     let msg: ClientWsMessage =
@@ -305,6 +320,21 @@ async fn handle_client_text(
                 Err(error) => history_backup_error(&request_id, &error),
             };
             send_json(sender, payload).await?;
+        }
+        ClientWsMessage::TailServiceLog {
+            request_id,
+            service,
+            since,
+        } => {
+            let request = ServiceLogRequest { service, since };
+            if let Some(reply) = tails.start(&state.home, auth, request_id, request) {
+                send_json(sender, reply).await?;
+            }
+        }
+        ClientWsMessage::EndServiceLogTail { request_id } => {
+            if let Some(reply) = tails.end(&request_id) {
+                send_json(sender, reply).await?;
+            }
         }
     }
 

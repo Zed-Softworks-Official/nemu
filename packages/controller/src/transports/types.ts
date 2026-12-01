@@ -17,6 +17,7 @@ import type {
     HomeMeterDesignation,
     HomeMeterDesignationSelection,
     HouseholdMember,
+    LanSocket,
     MatterWifiResponse,
     PatchDeviceRequest,
     PatchOutletRequest,
@@ -27,6 +28,9 @@ import type {
     RenameRoomRequest,
     Room,
     SaveMatterWifiRequest,
+    ServiceLogRequest,
+    ServiceLogSnapshot,
+    ServiceLogTailEndReason,
     SessionResponse,
     SwitchReleaseChannelResponse,
     SystemStatus,
@@ -54,8 +58,11 @@ export interface ControllerTransport {
     ): Promise<HomeMeterDesignation>
     subscribeEvents(cb: (event: DeviceEvent) => void): () => void
     requestCapabilitySnapshot?(): void | Promise<void>
-    /** Fires after a dropped LAN socket opens again. */
-    onSocketReopen?(cb: () => void): () => void
+    /**
+     * LAN only. Calls `cb` with the socket's state now, if it has one, and on
+     * every change. A transport without a socket never calls it.
+     */
+    subscribeSocket?(cb: (socket: LanSocket) => void): () => void
     /** Fires when work the transport runs on its own, like a watch renewal, fails. */
     onBackgroundError?(cb: (error: unknown) => void): () => void
     permitJoin?(seconds: number): Promise<PermitJoinResponse>
@@ -114,6 +121,25 @@ export interface ControllerTransport {
     getSystemStatus?(): Promise<SystemStatus>
     /** The same for every Membership; `since` returns only newer points. */
     getHealthTrend?(since?: string): Promise<HealthTrendPage>
+    /** Owners only; the same snapshot over LAN and Relay. */
+    getServiceLog?(request: ServiceLogRequest): Promise<ServiceLogSnapshot>
+    /** Owners only, and LAN only: Relay has no tail. */
+    tailServiceLog?(
+        request: ServiceLogRequest,
+        listener: ServiceLogTailListener
+    ): Promise<ServiceLogTail>
+}
+
+/** Hears a Service log tail's appended lines, then its one end. */
+export type ServiceLogTailListener = {
+    onLine(line: string): void
+    onEnd(reason: ServiceLogTailEndReason): void
+}
+
+/** A running Service log tail. `close` ends it with `closed`. */
+export type ServiceLogTail = {
+    snapshot: ServiceLogSnapshot
+    close(): void
 }
 
 export interface ControllerTransport {

@@ -30,6 +30,7 @@ pub mod members;
 pub mod pairing;
 pub mod relay_crypto;
 pub mod relay_requests;
+pub mod service_log;
 pub mod session;
 pub mod setup;
 mod state;

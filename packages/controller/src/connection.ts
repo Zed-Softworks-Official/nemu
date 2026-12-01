@@ -22,6 +22,7 @@ import {
     type HomeMeterDesignationSelection,
     type HouseholdMember,
     type IdentifyResponse,
+    type LanSocket,
     type MatterWifiResponse,
     NOT_CONNECTED_ERROR_CODE,
     type PatchDeviceRequest,
@@ -34,9 +35,12 @@ import {
     type RenameRoomRequest,
     type Room,
     type SaveMatterWifiRequest,
+    type ServiceLogRequest,
+    type ServiceLogSnapshot,
     type SessionResponse,
     type SwitchReleaseChannelResponse,
     type SystemStatus,
+    serviceLogErrorCode,
     statusFromMode,
     type UpdateStatusResponse,
 } from '@nemu/protocol'
@@ -71,7 +75,11 @@ import {
 } from './storage.ts'
 import { LanTransport } from './transports/lan.ts'
 import { type RelayApi, RelayTransport } from './transports/relay.ts'
-import type { ControllerTransport } from './transports/types.ts'
+import type {
+    ControllerTransport,
+    ServiceLogTail,
+    ServiceLogTailListener,
+} from './transports/types.ts'
 
 /**
  * How the connection reaches Controllers. Defaults use real HTTP,
@@ -189,7 +197,8 @@ export class ControllerConnection {
     private readonly statusListeners = new Set<StatusListener>()
     private readonly eventListeners = new Set<(event: DeviceEvent) => void>()
     private eventUnsub: (() => void) | null = null
-    private reopenUnsub: (() => void) | null = null
+    private socketUnsub: (() => void) | null = null
+    private lanSocket: LanSocket | null = null
     private backgroundErrorUnsub: (() => void) | null = null
     private reprobeTimer: ReturnType<typeof setInterval> | null = null
     private readonly options: ControllerConnectionOptions
@@ -694,6 +703,38 @@ export class ControllerConnection {
         }
     }
 
+    /** A Service log snapshot, for Owners only, over LAN or Relay. */
+    async getServiceLog(
+        request: ServiceLogRequest
+    ): Promise<ServiceLogSnapshot> {
+        const transport = this.requireConnectedTransport('Service log')
+        const read = transport.getServiceLog?.bind(transport)
+        if (!read) {
+            throw new Error('Service logs are not supported by this controller')
+        }
+        return await this.readingHealth(() => read(request))
+    }
+
+    /**
+     * A live Service log tail, for Owners on the Home network only
+     * (ADR-0042). When LAN is lost the tail ends with `lanLost`; it never
+     * moves to Relay, where only a snapshot is offered.
+     */
+    async tailServiceLog(
+        request: ServiceLogRequest,
+        listener: ServiceLogTailListener
+    ): Promise<ServiceLogTail> {
+        const transport = this.requireConnectedTransport('Service log tail')
+        const tail = transport.tailServiceLog?.bind(transport)
+        if (transport.mode !== 'lan' || !tail) {
+            throw new ApiError(
+                serviceLogErrorCode.tailNeedsLan,
+                'Live tail needs the Home network.'
+            )
+        }
+        return await tail(request, listener)
+    }
+
     /**
      * A health read the Controller did not answer leaves the path it took:
      * LAN falls back to Relay, and either ends unreachable when the
@@ -977,6 +1018,7 @@ export class ControllerConnection {
                 ...statusFromMode('lan'),
                 baseUrl: probe.baseUrl,
                 controllerId,
+                ...(this.lanSocket && { lanSocket: this.lanSocket }),
             })
             return true
         } catch {
@@ -1121,11 +1163,18 @@ export class ControllerConnection {
             transport.onBackgroundError?.((error) => {
                 if (this.transport === transport) this.noticeAccessError(error)
             }) ?? null
-        this.reopenUnsub =
-            transport.onSocketReopen?.(() => {
-                this.capabilitySession.connect(() =>
-                    this.requestCapabilitySnapshot()
-                )
+        this.socketUnsub =
+            transport.subscribeSocket?.((socket) => {
+                const reopened = this.lanSocket === 'dropped'
+                this.lanSocket = socket
+                if (this.status.mode === 'lan') {
+                    this.setStatus({ ...this.status, lanSocket: socket })
+                }
+                if (reopened && socket === 'open') {
+                    this.capabilitySession.connect(() =>
+                        this.requestCapabilitySnapshot()
+                    )
+                }
             }) ?? null
         this.capabilitySession.connect(() => this.requestCapabilitySnapshot())
     }
@@ -1137,8 +1186,9 @@ export class ControllerConnection {
     private teardownTransport(): void {
         this.eventUnsub?.()
         this.eventUnsub = null
-        this.reopenUnsub?.()
-        this.reopenUnsub = null
+        this.socketUnsub?.()
+        this.socketUnsub = null
+        this.lanSocket = null
         this.backgroundErrorUnsub?.()
         this.backgroundErrorUnsub = null
         this.capabilitySession.disconnect()
