@@ -24,7 +24,6 @@ import {
     type Device,
     type DeviceCommand,
     type DeviceEvent,
-    type HealthSummary,
     type HealthTrend,
     type HistoryQuery,
     type HistoryQueryRead,
@@ -79,15 +78,6 @@ export type FakeControllerOptions = {
 }
 
 type TransportMode = 'lan' | 'relay'
-
-/** Readings behind the fake Controller health summary. */
-export type FakeHealthReadings = {
-    mqtt: boolean
-    zigbee: boolean
-    matter: boolean
-    database: boolean
-    relayConnected: boolean
-}
 
 /** What the client device under test reaches, whatever the Controller does. */
 export type FakeClientNetwork = {
@@ -192,16 +182,6 @@ export class FakeController {
 
     /** This Membership's role, reported by `getSession` over LAN and Relay. */
     role: SessionRole
-    /** Scripted service and Controller readings for the health summary. */
-    health: FakeHealthReadings = {
-        mqtt: true,
-        zigbee: true,
-        matter: true,
-        database: true,
-        relayConnected: true,
-    }
-    /** Transports that carried a health summary request. */
-    readonly healthRequests: TransportMode[] = []
     /** The System status Core returns, the same for every Membership. */
     systemStatus: SystemStatus = healthySystemStatus()
     /** Transports that carried a System status read. */
@@ -566,38 +546,6 @@ export class FakeController {
             )
         }
         return this.releaseStatus
-    }
-
-    /**
-     * The summary Core would return for this caller: Owners get Controller
-     * details, Members only service and Device availability (ADR-0006).
-     * @internal
-     */
-    healthSummary(via: TransportMode): HealthSummary {
-        if (!this.membershipActive) {
-            throw new ApiError(
-                'inactive_membership',
-                'This Membership is not active',
-                403
-            )
-        }
-        this.healthRequests.push(via)
-        const { mqtt, zigbee, matter, database, relayConnected } = this.health
-        const common = {
-            status: database ? (mqtt ? 'ok' : 'degraded') : 'error',
-            services: { mqtt, zigbee, matter },
-            devices: {
-                online: this.devices.filter((device) => device.online).length,
-                total: this.devices.length,
-            },
-        } as const
-        return this.role === 'owner'
-            ? {
-                  view: 'owner',
-                  ...common,
-                  controller: { database, relayConnected },
-              }
-            : { view: 'member', ...common }
     }
 
     /**
@@ -1042,11 +990,6 @@ export class FakeTransport implements ControllerTransport {
     async getHomeMeterDesignation(): Promise<HomeMeterDesignation | null> {
         this.authorize()
         return structuredClone(this.controller.homeMeter)
-    }
-
-    async getHealthSummary(): Promise<HealthSummary> {
-        this.authorize()
-        return this.controller.healthSummary(this.mode)
     }
 
     async getSystemStatus(): Promise<SystemStatus> {

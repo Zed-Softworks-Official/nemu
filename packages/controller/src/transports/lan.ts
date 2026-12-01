@@ -26,14 +26,12 @@ import {
     deviceEventSchema,
     deviceSchema,
     devicesResponseSchema,
-    type HealthSummary,
     type HealthTrend,
     type HistoryQuery,
     type HistoryQueryRead,
     type HomeMeterDesignation,
     type HomeMeterDesignationSelection,
     type HouseholdMember,
-    healthSummarySchema,
     healthTrendSchema,
     historyQueryReadSchema,
     homeMeterDesignationResultSchema,
@@ -382,11 +380,6 @@ export class LanTransport implements ControllerTransport {
     async getReleaseStatus(): Promise<UpdateStatusResponse> {
         const { data } = await this.http.get('/api/updates')
         return updateStatusResponseSchema.parse(data)
-    }
-
-    async getHealthSummary(): Promise<HealthSummary> {
-        const { data } = await this.http.get('/api/health/summary')
-        return healthSummarySchema.parse(data)
     }
 
     async getSystemStatus(): Promise<SystemStatus> {

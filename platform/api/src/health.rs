@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use nemu_home::caller::AuthenticatedClient;
-use nemu_home::health::{HealthSummary, check_db, overall_status, read_health_summary};
+use nemu_home::health::{check_db, overall_status};
 use nemu_home::health_trend::{HealthTrend, read_health_trend};
 use nemu_home::system::{ServiceStatus, SystemStatus, read_system_status};
 
@@ -12,7 +12,7 @@ use crate::error::ApiResult;
 use crate::state::ApiState;
 
 /// The public LAN probe. Discovery reads `status`, so it stays unauthenticated
-/// and keeps its fields; the role-aware summary is [`read_health_summary`].
+/// and keeps its fields; the Controller's own health is [`read_system_status`].
 /// The Updater's health gate reads `convex` and `internet`: Core's only
 /// internet peer is Convex, so both come from the passive Convex link.
 #[derive(Serialize)]
@@ -42,13 +42,6 @@ pub(crate) async fn health_check(State(state): State<ApiState>) -> Json<HealthRe
         convex: cloud,
         internet: cloud,
     })
-}
-
-pub(crate) async fn health_summary(
-    State(state): State<ApiState>,
-    auth: AuthenticatedClient,
-) -> ApiResult<Json<HealthSummary>> {
-    Ok(Json(read_health_summary(&state.home, &auth).await?))
 }
 
 pub(crate) async fn system_status(

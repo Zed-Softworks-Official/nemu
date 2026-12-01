@@ -11,7 +11,6 @@ import type {
     Device,
     DeviceCommand,
     DeviceEvent,
-    HealthSummary,
     HealthTrend,
     HistoryQuery,
     HistoryQueryRead,
@@ -109,8 +108,6 @@ export interface ControllerTransport {
     switchReleaseChannel?(
         channel: ReleaseChannel
     ): Promise<SwitchReleaseChannelResponse>
-    /** Owners get Controller details; Members get availability only. */
-    getHealthSummary?(): Promise<HealthSummary>
     /** The same for every Membership (amended ADR-0006). */
     getSystemStatus?(): Promise<SystemStatus>
     /** The same for every Membership; `since` returns only newer points. */

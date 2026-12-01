@@ -171,8 +171,6 @@ pub(crate) enum RelayAction {
     },
     #[serde(rename = "getSession")]
     GetSession,
-    #[serde(rename = "getHealthSummary")]
-    GetHealthSummary,
     #[serde(rename = "getSystemStatus")]
     GetSystemStatus,
     #[serde(rename = "getHealthTrend")]
@@ -200,7 +198,6 @@ impl RelayAction {
                 | RelayAction::ExportHistoryBackup
                 | RelayAction::ReleaseStatus
                 | RelayAction::GetSession
-                | RelayAction::GetHealthSummary
                 | RelayAction::GetSystemStatus
                 | RelayAction::GetHealthTrend { .. }
         )
@@ -519,10 +516,6 @@ pub(crate) async fn dispatch(
         RelayAction::GetSession => body_outcome(
             "session",
             nemu_home::session::read_session(&state.home, auth).await,
-        ),
-        RelayAction::GetHealthSummary => body_outcome(
-            "healthSummary",
-            nemu_home::health::read_health_summary(&state.home, auth).await,
         ),
         RelayAction::GetSystemStatus => body_outcome(
             "systemStatus",
