@@ -1,0 +1,2 @@
+2026-11-30T12:00:00+0000 nemu-controller log-reader[901]: log-reader: listening on /opt/nemu/run/logs.sock
+2026-11-30T12:00:01+0000 nemu-controller log-reader[901]: log-reader: docker compose logs failed: api_key=xyz789 unauthorized

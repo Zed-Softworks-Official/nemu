@@ -15,3 +15,9 @@ description = "The shared Relay crypto wire vectors: public test keys, and secre
 paths = [
     '''^packages/protocol/testdata/relay-crypto/vectors\.json$''',
 ]
+
+[[allowlists]]
+description = "Log reader redaction fixtures: fake credentials the redaction tests must mask."
+paths = [
+    '''^platform/log-reader/tests/fixtures/[^/]+\.log$''',
+]

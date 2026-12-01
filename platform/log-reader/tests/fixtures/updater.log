@@ -1,0 +1,5 @@
+2026-11-30T12:00:00+0000 nemu-controller updater[812]: updater: listening on /opt/nemu/run/updater.sock
+2026-11-30T12:00:05+0000 nemu-controller updater[812]: updater: install failed: could not download https://releases.example/manifest.json?token=abc123secret&arch=arm64
+2026-11-30T12:00:06+0000 nemu-controller updater[812]: updater: hourly check failed: registry login: password: hunter2
+2026-11-30T12:00:07+0000 nemu-controller updater[812]: updater: pull failed: Authorization: Bearer ghp_abcdef123456
+2026-11-30T12:00:08+0000 nemu-controller updater[812]: -----BEGIN PRIVATE KEY----- MC4CAQAwBQYDK2VwBCIEI
