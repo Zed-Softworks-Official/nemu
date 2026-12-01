@@ -104,6 +104,17 @@ export {
     verifyInvitationProjection,
 } from './invitation.ts'
 export {
+    LOCAL_LINK_ANSWER_LABEL,
+    type LocalLinkAnswer,
+    LocalLinkAnswerError,
+    type LocalLinkAnswerRejection,
+    localLinkAnswerMessage,
+    type SignedLocalLinkAnswer,
+    signedLocalLinkAnswerSchema,
+    signLocalLinkAnswer,
+    verifyLocalLinkAnswer,
+} from './local-link-answer.ts'
+export {
     encodePairRequestPayload,
     LocalPairingError,
     type LocalPairingErrorCode as LocalPairingRejection,
