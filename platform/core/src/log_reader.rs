@@ -18,8 +18,8 @@ use tokio::sync::mpsc;
 /// Default path of the Log reader socket inside the `nemu-core` container,
 /// in the host's `/opt/nemu/run` that Compose mounts for the Updater too.
 pub const DEFAULT_LOG_READER_SOCKET: &str = "/run/nemu-updater/logs.sock";
-/// Docker and journald can take a while on a busy host.
-const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(30);
+/// The Log reader gives Docker or journald 10 s; clients wait 20 s for Core.
+const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(15);
 /// The Controller health check waits only briefly.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
 /// Appended lines Core holds for a slow client before it stops reading the
