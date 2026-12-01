@@ -1,4 +1,10 @@
+import { updateKindSchema } from '@nemu/protocol'
 import { isControllerId } from '@nemu/protocol/relay-crypto'
+import { z } from 'zod'
+import {
+    createMemoryUpdateMemoryStore,
+    type UpdateMemoryStore,
+} from './update-follower.ts'
 
 /**
  * The dashboard's remembered Home: which Controller it last used and where
@@ -10,6 +16,7 @@ const CONTROLLER_ID_KEY = 'nemu.controller.id'
 /** Where alpha builds kept bearer tokens (NEM-131 retired them). */
 const LEGACY_TOKEN_KEY = 'nemu.controller.clientToken'
 const LEGACY_CREDENTIAL_KEY_PREFIX = 'nemu.controller.credential.'
+const LAST_SEEN_UPDATE_KEY_PREFIX = 'nemu.controller.update.'
 
 function canUseStorage(): boolean {
     return typeof window !== 'undefined' && typeof localStorage !== 'undefined'
@@ -69,4 +76,35 @@ export function discardLegacyClientTokens(): void {
         if (key?.startsWith(LEGACY_CREDENTIAL_KEY_PREFIX)) legacy.push(key)
     }
     for (const key of legacy) localStorage.removeItem(key)
+}
+
+const lastSeenUpdateSchema = z.object({
+    kind: updateKindSchema,
+    heardAt: z.number(),
+})
+
+/** The last-seen Update in `localStorage`, or in memory where there is none. */
+export function webUpdateMemoryStore(): UpdateMemoryStore {
+    if (!canUseStorage()) return createMemoryUpdateMemoryStore()
+    const key = (controllerId: string) =>
+        `${LAST_SEEN_UPDATE_KEY_PREFIX}${controllerId}`
+    return {
+        load: async (controllerId) => {
+            const raw = localStorage.getItem(key(controllerId))
+            if (raw === null) return null
+            try {
+                return lastSeenUpdateSchema.parse(JSON.parse(raw))
+            } catch {
+                localStorage.removeItem(key(controllerId))
+                return null
+            }
+        },
+        save: async (controllerId, update) => {
+            if (update) {
+                localStorage.setItem(key(controllerId), JSON.stringify(update))
+            } else {
+                localStorage.removeItem(key(controllerId))
+            }
+        },
+    }
 }

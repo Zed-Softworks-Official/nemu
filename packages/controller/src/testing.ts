@@ -32,6 +32,7 @@ import {
     type HouseholdMember,
     type IdentifyResponse,
     type LanSocket,
+    type LanUpdateStatus,
     type MatterWifiResponse,
     type PatchDeviceRequest,
     type PatchRoomRequest,
@@ -48,9 +49,11 @@ import {
     type ServiceReport,
     type SessionResponse,
     type SessionRole,
+    type StepProgress,
     type SystemStatus,
     serviceLogErrorCode,
     type UpdateStatusResponse,
+    type UpdateStep,
 } from '@nemu/protocol'
 import {
     type AccessClientKeyStore,
@@ -232,6 +235,11 @@ export class FakeController {
     readonly releaseStatusRequests: TransportMode[] = []
     /** The Release a rollback returns to. */
     previousPlatformVersion = '0.0.0'
+    /**
+     * Whether the Updater serves its LAN Update status (port 6369). It
+     * answers while Core restarts, to a client on the Home network.
+     */
+    updaterServing = true
     /** Installs and rollbacks that reached this Controller. */
     readonly releaseUpdates: Array<{
         type: ReleaseUpdateKind
@@ -527,7 +535,47 @@ export class FakeController {
         }
         this.releaseUpdates.push({ type, via, platformVersion })
         release.maintenanceMode = true
+        const steps = FAKE_UPDATE_STEPS[type]
+        release.update = {
+            kind: type,
+            steps,
+            step: steps[0],
+            stepProgress: { done: 0, total: 0 },
+            stuck: false,
+            targetPlatformVersion:
+                type === 'install'
+                    ? (available ?? 'unknown')
+                    : this.previousPlatformVersion,
+            previousPlatformVersion: release.platformVersion,
+        }
         return { started: true }
+    }
+
+    /** The running Update moves to `step`, with `stepProgress` done. */
+    advanceUpdate(step: UpdateStep, stepProgress: StepProgress): void {
+        const { update } = this.requireReleaseStatus()
+        if (!update) throw new Error('No Update is running')
+        update.step = step
+        update.stepProgress = stepProgress
+    }
+
+    /**
+     * The Updater's LAN Update status body: the kind and step only.
+     * @internal
+     */
+    readLanUpdateStatus(): LanUpdateStatus {
+        if (!this.clientNetwork.homeNetwork || !this.updaterServing) {
+            throw new ApiError('network_error', 'Network Error')
+        }
+        const update = this.releaseStatus?.update
+        return update
+            ? {
+                  updating: true,
+                  kind: update.kind,
+                  step: update.step,
+                  stepProgress: { ...update.stepProgress },
+              }
+            : { updating: false, kind: null, step: null, stepProgress: null }
     }
 
     /** The Controller restarts: nothing answers over LAN or Relay. */
@@ -567,6 +615,31 @@ export class FakeController {
             release.platformVersion = this.previousPlatformVersion
         }
         if (outcome !== 'notApplied') release.rollbackSnapshotAvailable = true
+        release.update =
+            outcome === 'rollbackStuck'
+                ? {
+                      kind: 'rollback',
+                      steps: FAKE_UPDATE_STEPS.rollback,
+                      step: 'rollingBack',
+                      stepProgress: { done: 0, total: 0 },
+                      stuck: true,
+                  }
+                : undefined
+        if (outcome === 'installed') {
+            release.lastUpdateResult = {
+                outcome,
+                platformVersion: release.platformVersion,
+            }
+        }
+        if (outcome === 'rolledBack') {
+            release.lastUpdateResult = {
+                outcome,
+                reason:
+                    type === 'rollback'
+                        ? 'ownerRequested'
+                        : 'healthCheckFailed',
+            }
+        }
         release.rollbackStuck = outcome === 'rollbackStuck'
         release.maintenanceMode = outcome === 'rollbackStuck'
         this.finishRestart()
@@ -1378,6 +1451,15 @@ export function healthySystemStatus(): SystemStatus {
     }
 }
 
+/** The steps the Updater runs for each kind of Update. */
+const FAKE_UPDATE_STEPS: Record<
+    ReleaseUpdateKind,
+    [UpdateStep, ...UpdateStep[]]
+> = {
+    install: ['preparing', 'installing', 'checkingHealth'],
+    rollback: ['rollingBack', 'checkingHealth'],
+}
+
 /**
  * Connectors that route discovery, identify, LAN, and Relay to fake
  * Controllers. Discovery returns the first reachable Controller whose
@@ -1433,6 +1515,16 @@ export function fakeControllerConnectors(
                 (candidate) => candidate.controllerId === controllerId
             )
             return controller?.createTransport('relay', accessClientId) ?? null
+        },
+        async probeLanUpdateStatus(url) {
+            const hostname = new URL(url).hostname
+            const controller = controllers.find(
+                (candidate) => new URL(candidate.baseUrl).hostname === hostname
+            )
+            if (!controller) {
+                throw new ApiError('network_error', 'Network Error')
+            }
+            return controller.readLanUpdateStatus()
         },
         async onHomeNetwork() {
             if (controllers.some((c) => !c.clientNetwork.homeNetworkSignal)) {
