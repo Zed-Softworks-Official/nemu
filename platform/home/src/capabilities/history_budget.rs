@@ -602,6 +602,21 @@ mod tests {
     }
 
     #[test]
+    fn usage_excludes_the_health_trend() {
+        assert!(
+            HISTORY_RELATIONS
+                .iter()
+                .all(|name| !name.starts_with("health_trend"))
+        );
+        let usage = history_usage_bytes(&[
+            ("capability_observations", 100),
+            ("health_trend_samples", 999),
+            ("health_trend_service_events", 50),
+        ]);
+        assert_eq!(usage, 100);
+    }
+
+    #[test]
     fn resolution_loss_follows_retention_order_and_stops_when_the_deficit_is_covered() {
         assert!(project_resolution_loss(0, &[]).is_empty());
 

@@ -17,9 +17,9 @@ use super::local_access_tests::{CONTROLLER_ID, Client, Home, identity_body, open
 use nemu_home::relay_crypto::envelope::{RequestHeader, open_response, seal_request};
 use nemu_relay::handler::{INITIAL_IDENTITY_EPOCH, handle_sealed_request};
 
-const GIB: u64 = 1024 * 1024 * 1024;
+pub(super) const GIB: u64 = 1024 * 1024 * 1024;
 
-fn healthy_host() -> HostScript {
+pub(super) fn healthy_host() -> HostScript {
     HostScript {
         memory: Some(Memory {
             used_bytes: 2 * GIB,
@@ -43,10 +43,10 @@ fn healthy_host() -> HostScript {
 
 pub(super) struct Household {
     pub(super) home: Home,
-    host: Arc<FakeHost>,
-    owner: Client,
-    owner_session: String,
-    member_session: String,
+    pub(super) host: Arc<FakeHost>,
+    pub(super) owner: Client,
+    pub(super) owner_session: String,
+    pub(super) member_session: String,
 }
 
 pub(super) async fn household() -> Household {
@@ -74,12 +74,12 @@ impl Household {
         status_with(&self.home, &self.owner_session).await
     }
 
-    fn script(&self, change: impl FnOnce(&mut HostScript)) {
+    pub(super) fn script(&self, change: impl FnOnce(&mut HostScript)) {
         self.host.update(change);
     }
 
     /// Adds CPU ticks, `busy_percent` of them busy, and moves the clock.
-    fn run_cpu(&self, busy_percent: u64, for_how_long: Duration) {
+    pub(super) fn run_cpu(&self, busy_percent: u64, for_how_long: Duration) {
         self.script(|script| {
             let cpu = script.cpu.as_mut().unwrap();
             cpu.total_ticks += 100;
@@ -444,15 +444,25 @@ async fn the_public_health_probe_keeps_its_fields_and_adds_cloud_reachability() 
 }
 
 async fn over_relay(home: &Home, client: &Client) -> Value {
+    relay_action(home, client, 1, json!({ "type": "getSystemStatus" })).await
+}
+
+/// `action` sealed by `client` with `counter`, and the opened reply.
+pub(super) async fn relay_action(
+    home: &Home,
+    client: &Client,
+    counter: u64,
+    action: Value,
+) -> Value {
     let header = RequestHeader {
         controller_id: CONTROLLER_ID.into(),
         identity_epoch: INITIAL_IDENTITY_EPOCH,
         access_client_id: client.access_client_id.clone(),
-        request_id: "system-status".into(),
-        counter: 1,
+        request_id: format!("request-{counter}"),
+        counter,
         expires_at: u64::try_from(Utc::now().timestamp_millis()).unwrap() + 20_000,
     };
-    let action = json!({ "type": "getSystemStatus" }).to_string();
+    let action = action.to_string();
     let (sealed, keys) = seal_request(
         header,
         action.as_bytes(),

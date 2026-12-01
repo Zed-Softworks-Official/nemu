@@ -16,13 +16,13 @@ import {
     type Device,
     type DeviceCommand,
     type DeviceEvent,
-    type HealthSummary,
+    type HealthTrend,
     type HistoryQuery,
     type HistoryQueryRead,
     type HomeMeterDesignation,
     type HomeMeterDesignationSelection,
     type HouseholdMember,
-    healthSummarySchema,
+    healthTrendSchema,
     historyQueryReadSchema,
     homeMeterDesignationResultSchema,
     householdMemberSchema,
@@ -222,8 +222,8 @@ const RELAY_READS: ReadonlySet<RelayRequestMessage['type']> = new Set<
     'exportHistoryBackup',
     'releaseStatus',
     'getSession',
-    'getHealthSummary',
     'getSystemStatus',
+    'getHealthTrend',
 ])
 
 /**
@@ -462,16 +462,6 @@ export class RelayTransport implements ControllerTransport {
         throw new Error('Unexpected relay response for releaseStatus')
     }
 
-    async getHealthSummary(): Promise<HealthSummary> {
-        const parsed = await this.request({ type: 'getHealthSummary' })
-        if (parsed.message.type === 'healthSummary') {
-            const { type: _, ...summary } = parsed.message
-            return healthSummarySchema.parse(summary)
-        }
-        this.throwIfCommandError(parsed, 'read Controller health')
-        throw new Error('Unexpected relay response for getHealthSummary')
-    }
-
     async getSystemStatus(): Promise<SystemStatus> {
         const parsed = await this.request({ type: 'getSystemStatus' })
         if (parsed.message.type === 'systemStatus') {
@@ -480,6 +470,20 @@ export class RelayTransport implements ControllerTransport {
         }
         this.throwIfCommandError(parsed, 'read the System status')
         throw new Error('Unexpected relay response for getSystemStatus')
+    }
+
+    async getHealthTrend(since?: string): Promise<HealthTrend> {
+        const parsed = await this.request(
+            since === undefined
+                ? { type: 'getHealthTrend' }
+                : { type: 'getHealthTrend', since }
+        )
+        if (parsed.message.type === 'healthTrend') {
+            const { type: _, ...trend } = parsed.message
+            return healthTrendSchema.parse(trend)
+        }
+        this.throwIfCommandError(parsed, 'read the Health trend')
+        throw new Error('Unexpected relay response for getHealthTrend')
     }
 
     async installRelease(
@@ -1005,9 +1009,12 @@ export class RelayTransport implements ControllerTransport {
             return
         }
         if (message.type !== 'commandResult') return
-        // The Controller refused this Access Client's keys: no watch lives on.
         const reason = pairAgainReasonSchema.safeParse(message.error?.code)
-        if (reason.success && keysRefused(reason.data)) this.watches = []
+        if (!reason.success || !keysRefused(reason.data)) return
+        // The Controller refused this Access Client's keys: no watch lives on,
+        // and attach reports the loss as any later request would.
+        this.watches = []
+        this.throwIfCommandError(sent.reply, 'watch capability changes')
     }
 
     private schedulePushPoll(): void {

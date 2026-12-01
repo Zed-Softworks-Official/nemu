@@ -24,7 +24,7 @@ import {
     type Device,
     type DeviceCommand,
     type DeviceEvent,
-    type HealthSummary,
+    type HealthTrend,
     type HistoryQuery,
     type HistoryQueryRead,
     type HomeMeterDesignation,
@@ -79,18 +79,11 @@ export type FakeControllerOptions = {
 
 type TransportMode = 'lan' | 'relay'
 
-/** Readings behind the fake Controller health summary. */
-export type FakeHealthReadings = {
-    mqtt: boolean
-    zigbee: boolean
-    matter: boolean
-    database: boolean
-    relayConnected: boolean
-}
-
 /** What the client device under test reaches, whatever the Controller does. */
 export type FakeClientNetwork = {
     homeNetwork: boolean
+    /** Whether the device can tell if it is on the Home network. */
+    homeNetworkSignal: boolean
     relay: boolean
 }
 
@@ -104,6 +97,7 @@ export class FakeController {
     relayReachable: boolean
     readonly clientNetwork: FakeClientNetwork = {
         homeNetwork: true,
+        homeNetworkSignal: true,
         relay: true,
     }
     devices: Device[]
@@ -191,20 +185,17 @@ export class FakeController {
 
     /** This Membership's role, reported by `getSession` over LAN and Relay. */
     role: SessionRole
-    /** Scripted service and Controller readings for the health summary. */
-    health: FakeHealthReadings = {
-        mqtt: true,
-        zigbee: true,
-        matter: true,
-        database: true,
-        relayConnected: true,
-    }
-    /** Transports that carried a health summary request. */
-    readonly healthRequests: TransportMode[] = []
     /** The System status Core returns, the same for every Membership. */
     systemStatus: SystemStatus = healthySystemStatus()
     /** Transports that carried a System status read. */
     readonly systemStatusRequests: TransportMode[] = []
+    /** The stored Health trend Core returns, the same for every Membership. */
+    healthTrend: HealthTrend = { samples: [], events: [] }
+    /** Health trend reads, with the transport and `since` each carried. */
+    readonly healthTrendRequests: {
+        via: TransportMode
+        since: string | undefined
+    }[] = []
     /** Transports that carried a Release status read. */
     readonly releaseStatusRequests: TransportMode[] = []
     /** The Release a rollback returns to. */
@@ -561,38 +552,6 @@ export class FakeController {
     }
 
     /**
-     * The summary Core would return for this caller: Owners get Controller
-     * details, Members only service and Device availability (ADR-0006).
-     * @internal
-     */
-    healthSummary(via: TransportMode): HealthSummary {
-        if (!this.membershipActive) {
-            throw new ApiError(
-                'inactive_membership',
-                'This Membership is not active',
-                403
-            )
-        }
-        this.healthRequests.push(via)
-        const { mqtt, zigbee, matter, database, relayConnected } = this.health
-        const common = {
-            status: database ? (mqtt ? 'ok' : 'degraded') : 'error',
-            services: { mqtt, zigbee, matter },
-            devices: {
-                online: this.devices.filter((device) => device.online).length,
-                total: this.devices.length,
-            },
-        } as const
-        return this.role === 'owner'
-            ? {
-                  view: 'owner',
-                  ...common,
-                  controller: { database, relayConnected },
-              }
-            : { view: 'member', ...common }
-    }
-
-    /**
      * The System status Core would return: the same for an Owner and a Member.
      * @internal
      */
@@ -606,6 +565,27 @@ export class FakeController {
         }
         this.systemStatusRequests.push(via)
         return structuredClone(this.systemStatus)
+    }
+
+    /**
+     * The Health trend Core would return: only points newer than `since`.
+     * @internal
+     */
+    readHealthTrend(via: TransportMode, since?: string): HealthTrend {
+        if (!this.membershipActive) {
+            throw new ApiError(
+                'inactive_membership',
+                'This Membership is not active',
+                403
+            )
+        }
+        this.healthTrendRequests.push({ via, since })
+        const newer = ({ at }: { at: string }) =>
+            since === undefined || Date.parse(at) > Date.parse(since)
+        return structuredClone({
+            samples: this.healthTrend.samples.filter(newer),
+            events: this.healthTrend.events.filter(newer),
+        })
     }
 
     /** Replace Devices and tell clients to refetch inventory. */
@@ -1015,14 +995,14 @@ export class FakeTransport implements ControllerTransport {
         return structuredClone(this.controller.homeMeter)
     }
 
-    async getHealthSummary(): Promise<HealthSummary> {
-        this.authorize()
-        return this.controller.healthSummary(this.mode)
-    }
-
     async getSystemStatus(): Promise<SystemStatus> {
         this.authorize()
         return this.controller.readSystemStatus(this.mode)
+    }
+
+    async getHealthTrend(since?: string): Promise<HealthTrend> {
+        this.authorize()
+        return this.controller.readHealthTrend(this.mode, since)
     }
 
     async designateHomeMeter(): Promise<HomeMeterDesignation> {
@@ -1245,6 +1225,9 @@ export function fakeControllerConnectors(
             return controller?.createTransport('relay', accessClientId) ?? null
         },
         async onHomeNetwork() {
+            if (controllers.some((c) => !c.clientNetwork.homeNetworkSignal)) {
+                return 'unknown'
+            }
             return controllers.some(
                 (controller) => controller.clientNetwork.homeNetwork
             )
