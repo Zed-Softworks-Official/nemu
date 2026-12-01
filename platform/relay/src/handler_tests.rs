@@ -31,6 +31,7 @@ async fn empty_home() -> DbPool {
     let pool = test_support::test_pool();
     test_support::clear_memberships(&pool).await;
     test_support::clear_rooms(&pool).await;
+    test_support::clear_health_trend(&pool).await;
     pool
 }
 
@@ -243,6 +244,29 @@ async fn an_owner_and_a_member_read_the_same_system_status() {
         for_owner["identity"]["controllerId"],
         for_member["identity"]["controllerId"]
     );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_member_reads_the_health_trend_over_the_relay() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut member = home.client("user_member", "member", 2).await;
+    nemu_home::system::tick(&home.state().home).await;
+
+    let sent = member.seal("r1", json!({ "type": "getHealthTrend" }));
+    let reply = home.exchange(&member, &sent).await;
+    let sent = member.seal(
+        "r2",
+        json!({ "type": "getHealthTrend", "since": reply["samples"][0]["at"] }),
+    );
+    let newer = home.exchange(&member, &sent).await;
+
+    assert_eq!(reply["type"], "healthTrend", "{reply}");
+    assert_eq!(reply["samples"].as_array().unwrap().len(), 1, "{reply}");
+    assert_eq!(reply["events"][0]["service"], "core");
+    assert_eq!(newer["samples"], json!([]), "{newer}");
+    assert_eq!(newer["events"], json!([]), "{newer}");
 }
 
 #[tokio::test]

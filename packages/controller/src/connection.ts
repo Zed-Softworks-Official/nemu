@@ -15,7 +15,7 @@ import {
     type Device,
     type DeviceCommand,
     type DeviceEvent,
-    type HealthSummary,
+    type HealthTrend,
     type HistoryQuery,
     type HistoryQueryRead,
     type HomeMeterDesignation,
@@ -654,21 +654,6 @@ export class ControllerConnection {
         return await transport.getReleaseStatus()
     }
 
-    /**
-     * The role-aware Controller health summary, the same over LAN and Relay.
-     * Owners see Controller details; Members see service and Device
-     * availability only (ADR-0006).
-     */
-    async getHealthSummary(): Promise<HealthSummary> {
-        const transport = this.requireConnectedTransport('Controller health')
-        if (!transport.getHealthSummary) {
-            throw new Error(
-                'Controller health is not supported by this controller'
-            )
-        }
-        return await transport.getHealthSummary()
-    }
-
     /** The Controller's own health, the same for every Membership, over LAN and Relay. */
     async getSystemStatus(): Promise<SystemStatus> {
         const transport = this.requireConnectedTransport('System status')
@@ -684,6 +669,15 @@ export class ControllerConnection {
             }
             throw err
         }
+    }
+
+    /** The stored 24-hour Health trend, or only what is newer than `since`. */
+    async getHealthTrend(since?: string): Promise<HealthTrend> {
+        const transport = this.requireConnectedTransport('Health trend')
+        if (!transport.getHealthTrend) {
+            throw new Error('Health trend is not supported by this controller')
+        }
+        return await transport.getHealthTrend(since)
     }
 
     async installRelease(

@@ -5,7 +5,7 @@ import { colors } from '~/constants/colors'
 
 /**
  * Each tab (Home, Devices, Energy) gets its own Stack from this one layout.
- * Rooms, Account and Settings live here once and are pushed onto the
+ * Rooms, System, Account and Settings live here once and are pushed onto the
  * active tab's Stack, so the native tab bar stays visible under them.
  *
  * Sheet routes (Device, Room, create Room, add Device, update confirmation)

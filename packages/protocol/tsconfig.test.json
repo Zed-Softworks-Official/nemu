@@ -37,6 +37,8 @@
         "src/health.test.ts",
         "src/system-status.ts",
         "src/system-status.test.ts",
+        "src/health-trend.ts",
+        "src/health-trend.test.ts",
         "src/pair-again.ts",
         "src/local-pairing.ts",
         "src/local-pairing.test.ts",
