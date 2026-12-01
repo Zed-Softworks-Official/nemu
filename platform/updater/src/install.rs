@@ -262,13 +262,15 @@ pub fn install(
         return Err(error);
     }
     preparing.complete();
+    let restore = |reason: RollbackReason, error: InstallError| {
+        let _ = crate::rollback::restore_after_failed_install(controller_dir, env, reason);
+        Err(error)
+    };
     if let Err(error) = env.runtime.resume() {
-        let _ = crate::rollback::restore_after_failed_install(
-            controller_dir,
-            env,
+        return restore(
             RollbackReason::RecreateFailed,
+            InstallError::Unavailable(error),
         );
-        return Err(InstallError::Unavailable(error));
     }
     if let Err(error) = apply_release(
         controller_dir,
@@ -279,12 +281,7 @@ pub fn install(
         &changed_stacks,
         env,
     ) {
-        let _ = crate::rollback::restore_after_failed_install(
-            controller_dir,
-            env,
-            RollbackReason::RecreateFailed,
-        );
-        return Err(error);
+        return restore(RollbackReason::RecreateFailed, error);
     }
     let gate = GateRequirements {
         zigbee: zigbee_required,
@@ -292,20 +289,10 @@ pub fn install(
         log_reader: log_reader.is_some(),
     };
     if let Err(error) = wait_for_health(controller_dir, env, gate) {
-        let _ = crate::rollback::restore_after_failed_install(
-            controller_dir,
-            env,
-            RollbackReason::HealthCheckFailed,
-        );
-        return Err(error);
+        return restore(RollbackReason::HealthCheckFailed, error);
     }
     if let Err(error) = commit(controller_dir, &manifest, &binary, next_pin, env.arch) {
-        let _ = crate::rollback::restore_after_failed_install(
-            controller_dir,
-            env,
-            RollbackReason::CommitFailed,
-        );
-        return Err(error);
+        return restore(RollbackReason::CommitFailed, error);
     }
     set_maintenance(controller_dir, false)?;
     update::installed(controller_dir, &manifest.platform_version);
