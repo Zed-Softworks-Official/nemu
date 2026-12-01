@@ -248,8 +248,34 @@ fn postgresql_masks_statements_and_row_details() {
             "2026-11-30 12:00:03.000 UTC [59] ERROR:  invalid input syntax for type json",
             "2026-11-30 12:00:03.000 UTC [59] CONTEXT:  [redacted]",
             "",
+            "PostgreSQL Database directory appears to contain a database; Skipping initialization",
+            "[redacted line]",
+            "[redacted line]",
+            "[redacted line]",
+            "[redacted line]",
             "[redacted line]",
         ]
+    );
+}
+
+#[test]
+fn postgresql_first_start_output_comes_back_unchanged() {
+    let path = format!(
+        "{}/tests/fixtures/postgresql-first-start.log",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let recorded: Vec<String> = std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect();
+    assert_eq!(
+        redacted(
+            Service::Postgresql,
+            "postgresql",
+            "postgresql-first-start.log"
+        ),
+        recorded
     );
 }
 
@@ -285,6 +311,14 @@ fn zigbee_masks_device_names_ieee_addresses_and_payloads() {
             "[2026-11-30 12:00:07] info: \tzh:ember: [STACK STATUS] Network up. eui64 [ieee]",
             "[2026-11-30 12:00:08] info: \tz2m: Coordinator MAC [mac], network_key: [redacted]",
             "[2026-11-30 12:00:09] warning: \tz2m: Failed to ping '[redacted]' (attempt 1/2, ZCL command [ieee]/1 genBasic.read([\"zclVersion\"], [payload]))",
+            "Using '/app/data' as data directory",
+            "[2026-11-30 12:00:10] info: \tz2m: Starting Zigbee2MQTT version 2.10.1 (commit #94751abaacb66989e688f21d8ac3773cf5d754a9",
+            ")",
+            "[2026-11-30 12:00:11] info: \tz2m: Coordinator firmware version: ConBee2/RaspBee2, revision 0x26780700",
+            "[2026-11-30 12:00:12] info: \tzh:controller: Wrote coordinator backup to '/app/data/coordinator_backup.json'",
+            "[2026-11-30 12:00:13] error: \tz2m: Publish '[redacted]' '[redacted]' to '[redacted]' failed: '[redacted]'",
+            "[2026-11-30 12:00:14] info: \tz2m: Coordinator firmware version: '[redacted]'",
+            "[2026-11-30 12:00:15] info: \tzh:controller: Wrote coordinator backup to '[redacted]'",
         ]
     );
 }
@@ -357,7 +391,7 @@ fn a_tail_sends_the_snapshot_then_new_redacted_lines_until_the_client_closes() {
         let snapshot = reply(&mut reader);
         assert_eq!(snapshot["ok"], true);
         assert_eq!(snapshot["truncated"], false);
-        assert_eq!(lines_of(&snapshot).len(), 11);
+        assert_eq!(lines_of(&snapshot).len(), 19);
 
         live.write("[2026-11-30 12:01:00] info: \tz2m: Device 'Porch light' left the network");
         live.write("[2026-11-30 12:01:01] info: \tz2m:mqtt: MQTT publish: topic 'zigbee2mqtt/Porch light', payload '{\"state\":\"OFF\"}'");

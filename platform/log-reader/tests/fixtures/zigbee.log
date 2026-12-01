@@ -9,3 +9,11 @@
 [2026-11-30 12:00:07] info: 	zh:ember: [STACK STATUS] Network up. eui64 00:12:4b:00:29:a1:b2:c3
 [2026-11-30 12:00:08] info: 	z2m: Coordinator MAC 00:1a:2b:3c:4d:5e, network_key: [1,3,5,7,9,11,13,15]
 [2026-11-30 12:00:09] warning: 	z2m: Failed to ping 'Pink Lamp' (attempt 1/2, ZCL command 0xc890a81ee94a0000/1 genBasic.read(["zclVersion"], {"timeout":10000,"disableResponse":false}))
+Using '/app/data' as data directory
+[2026-11-30 12:00:10] info: 	z2m: Starting Zigbee2MQTT version 2.10.1 (commit #94751abaacb66989e688f21d8ac3773cf5d754a9
+)
+[2026-11-30 12:00:11] info: 	z2m: Coordinator firmware version: '{"meta":{"maintrel":120,"majorrel":2,"minorrel":6,"product":0,"revision":"0x26780700","transportrev":0},"type":"ConBee2/RaspBee2"}'
+[2026-11-30 12:00:12] info: 	zh:controller: Wrote coordinator backup to '/app/data/coordinator_backup.json'
+[2026-11-30 12:00:13] error: 	z2m: Publish 'get' 'state' to 'Porch light' failed: 'Error: ZCL command 0x00124b0029a1b2c3/1 genOnOff.read(["onOff"], {"timeout":10000,"disableResponse":false,"disableRecovery":false,"disableDefaultResponse":true,"direction":0,"reservedBits":0,"writeUndiv":false}) failed (failed to send ZCL request (62) Error: Failed APS-DATA.request with confirm status: ApsNoAck (0xa7))'
+[2026-11-30 12:00:14] info: 	z2m: Coordinator firmware version: '{"meta":{"revision":"Porch light"},"type":"ConBee2/RaspBee2"}'
+[2026-11-30 12:00:15] info: 	zh:controller: Wrote coordinator backup to '/app/data/Porch light.json'
