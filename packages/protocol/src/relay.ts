@@ -8,8 +8,6 @@ import {
     createRoomRequestSchema,
     deleteRoomRequestSchema,
     householdMemberSchema,
-    memberHealthSummarySchema,
-    ownerHealthSummarySchema,
     permitJoinRequestSchema,
     permitJoinResponseSchema,
     releaseChannelSchema,
@@ -157,7 +155,6 @@ export const relayRequestMessageSchema = z.union([
         channel: releaseChannelSchema,
     }),
     z.object({ type: z.literal('getSession') }),
-    z.object({ type: z.literal('getHealthSummary') }),
     z.object({ type: z.literal('getSystemStatus') }),
     z.object({
         type: z.literal('getHealthTrend'),
@@ -216,8 +213,6 @@ export const relayReplyMessageSchema = z.union([
     }),
     ...commissioningRelayResultSchemas,
     sessionResponseSchema.extend({ type: z.literal('session') }),
-    ownerHealthSummarySchema.extend({ type: z.literal('healthSummary') }),
-    memberHealthSummarySchema.extend({ type: z.literal('healthSummary') }),
     systemStatusSchema.extend({ type: z.literal('systemStatus') }),
     healthTrendSchema.extend({ type: z.literal('healthTrend') }),
 ])

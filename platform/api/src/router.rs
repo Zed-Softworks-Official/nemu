@@ -133,7 +133,6 @@ pub fn router(state: ApiState) -> Router {
             get(history_budget::show).put(history_budget::update),
         )
         .route("/api/history/health", get(history_health::history_health))
-        .route("/api/health/summary", get(health::health_summary))
         .route("/api/system/status", get(health::system_status))
         .route("/api/system/trend", get(health::health_trend))
         .route("/api/updates", get(updates::status))
