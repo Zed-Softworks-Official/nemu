@@ -112,6 +112,16 @@ function heldFollower() {
     return { follower, statusRead, roleRead, heard }
 }
 
+/** The Updater pauses Core as it accepts, before Core can report the Update. */
+function pauseCoreOnAccept(controller: FakeController): void {
+    const start = controller.startReleaseUpdate.bind(controller)
+    controller.startReleaseUpdate = (...args) => {
+        const response = start(...args)
+        controller.restart()
+        return response
+    }
+}
+
 async function settle(): Promise<void> {
     for (let i = 0; i < 20; i++) {
         await new Promise((resolve) => setImmediate(resolve))
@@ -312,6 +322,153 @@ describe('Update follower', () => {
         })
     })
 
+    it('shows restarting over Relay when Core goes quiet before it reports the Update', async () => {
+        const controller = home({ lanReachable: false })
+        controller.updaterServing = false
+        pauseCoreOnAccept(controller)
+        const connection = connect(controller)
+        await connection.start()
+        await connection.getReleaseStatus()
+
+        await connection.installRelease('0.4.0')
+        await settle()
+        assert.deepEqual(connection.getFollowedUpdate(), {
+            phase: 'restarting',
+            kind: 'install',
+        })
+
+        controller.finishReleaseUpdate('installed')
+        await pass(UPDATE_POLL_MS + 10_000)
+        assert.deepEqual(connection.getFollowedUpdate(), {
+            phase: 'finished',
+            result: { outcome: 'installed', platformVersion: '0.4.0' },
+        })
+    })
+
+    it('starts in restarting after an app restart right after an accepted install', async () => {
+        const store = createMemoryUpdateMemoryStore()
+        const first = home({ lanReachable: false })
+        first.updaterServing = false
+        pauseCoreOnAccept(first)
+        const before = connect(first, store)
+        await before.start()
+        await before.installRelease('0.4.0')
+        before.stop()
+
+        const controller = home({ lanReachable: false })
+        controller.updaterServing = false
+        controller.restart()
+        const connection = connect(controller, store)
+        await connection.start()
+        await pass(UPDATE_POLL_MS)
+
+        assert.deepEqual(connection.getFollowedUpdate(), {
+            phase: 'restarting',
+            kind: 'install',
+        })
+    })
+
+    it('follows the LAN status endpoint when Core goes quiet before it reports the Update', async () => {
+        const controller = home()
+        pauseCoreOnAccept(controller)
+        const connection = connect(controller)
+        await connection.start()
+
+        await connection.installRelease('0.4.0')
+        await settle()
+
+        assert.deepEqual(connection.getFollowedUpdate(), {
+            phase: 'updating',
+            kind: 'install',
+            steps: ['preparing', 'installing', 'checkingHealth'],
+            step: 'preparing',
+            stepProgress: { done: 0, total: 0 },
+        })
+    })
+
+    it('reports the Controller unreachable after 45 minutes when only the Updater answers and no Update runs', async () => {
+        const controller = home()
+        const connection = connect(controller)
+        await connection.start()
+        await connection.installRelease('0.4.0')
+        await settle()
+
+        controller.restart()
+        controller.advanceUpdate('installing', { done: 1, total: 5 })
+        const release = controller.releaseStatus
+        if (release) release.update = undefined
+        await pass(44 * MINUTE)
+        assert.deepEqual(connection.getFollowedUpdate(), {
+            phase: 'restarting',
+            kind: 'install',
+        })
+
+        await pass(MINUTE + UPDATE_POLL_MS)
+        assert.deepEqual(connection.getFollowedUpdate(), {
+            phase: 'unreachable',
+        })
+    })
+
+    it('applies Release status reads in the order they arrive', async () => {
+        const saved = deferred<void>()
+        const installed = release({
+            lastUpdateResult: {
+                outcome: 'installed',
+                platformVersion: '0.4.0',
+            },
+        })
+        const follower = new UpdateFollower({
+            store: { load: async () => null, save: () => saved.promise },
+            source: {
+                controllerId: () => HOME,
+                readReleaseStatus: async () => installed,
+                probeLan: async () => null,
+                readRole: async () => 'owner',
+            },
+        })
+
+        void follower.observe(release({ update: RUNNING_INSTALL }))
+        void follower.observe(installed)
+        await settle()
+        saved.resolve()
+        await pass(2 * UPDATE_POLL_MS)
+
+        assert.deepEqual(follower.current(), {
+            phase: 'finished',
+            result: { outcome: 'installed', platformVersion: '0.4.0' },
+        })
+    })
+
+    it('follows an install on a Controller that predates the Update fields to its new Release', async () => {
+        const controller = home({ lanReachable: false })
+        controller.updaterServing = false
+        controller.reportsUpdates = false
+        const connection = connect(controller)
+        await connection.start()
+        await connection.getReleaseStatus()
+
+        await connection.installRelease('0.4.0')
+        await settle()
+        assert.deepEqual(connection.getFollowedUpdate(), {
+            phase: 'restarting',
+            kind: 'install',
+        })
+
+        controller.restart()
+        await pass(UPDATE_POLL_MS)
+        assert.deepEqual(connection.getFollowedUpdate(), {
+            phase: 'restarting',
+            kind: 'install',
+        })
+
+        controller.finishReleaseUpdate('installed')
+        await pass(UPDATE_POLL_MS + 10_000)
+        assert.deepEqual(connection.getFollowedUpdate(), {
+            phase: 'finished',
+            result: { outcome: 'installed', platformVersion: '0.4.0' },
+        })
+    })
+
     it('stays idle for a Controller that predates the Update fields', async () => {
         const controller = home()
         controller.releaseStatus = release({ maintenanceMode: true })
@@ -326,7 +483,7 @@ describe('Update follower', () => {
 
     it('ignores a Release status read that finishes after it stops', async () => {
         const { follower, statusRead, roleRead, heard } = heldFollower()
-        follower.expectUpdate()
+        follower.expectUpdate('install')
         follower.stop()
 
         statusRead.resolve(release({ update: RUNNING_INSTALL }))
