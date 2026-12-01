@@ -690,7 +690,8 @@ export class ControllerConnection {
             )
         }
         const status = await transport.getReleaseStatus()
-        void this.updates.observe(status)
+        // A read that outlives its transport belongs to a stopped follower.
+        if (this.transport === transport) void this.updates.observe(status)
         return status
     }
 
