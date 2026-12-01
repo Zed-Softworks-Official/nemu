@@ -12,6 +12,7 @@ import {
     renderRouter,
     screen,
 } from 'expo-router/testing-library'
+import { StyleSheet } from 'react-native'
 
 // The drawer animates with Reanimated, whose Jest mock can't load under
 // Reanimated 4.7. Render its content and scene without the animation.
@@ -122,6 +123,14 @@ describe('Service log sheet from the System screen', () => {
         expect(controller.serviceLogTailRequests).toEqual([
             { via: 'lan', service: 'core' },
         ])
+    })
+
+    it('shows log lines in a monospace font', async () => {
+        await openCoreLog(lake('owner'))
+
+        const line = await screen.findByText('listening on :8443')
+
+        expect(StyleSheet.flatten(line.props.style).fontFamily).toBe('Menlo')
     })
 
     it('opens for every service that runs as a process, and only those', async () => {
