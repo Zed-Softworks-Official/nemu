@@ -8,9 +8,20 @@ export type NetworkReader = Pick<
 >
 
 /**
+ * The subnet this phone last reached each Home's Controller from, so a
+ * restarted app can still tell. Forgetting a Home clears its entry.
+ */
+export type HomeSubnetStore = {
+    get(controllerId: string): string | null
+    set(controllerId: string, subnet: string): void
+    clear(controllerId: string): void
+}
+
+/**
  * Whether this phone is on the Home network. The phone only knows the
  * Controller by host name, so it remembers its own subnet from the last
- * time it reached the Controller over LAN, and compares against that.
+ * time it reached the Controller over LAN, per Home in `subnets`, and
+ * compares against that. Without an active Home it can't tell.
  */
 export type HomeNetwork = {
     /** Call while the Controller answers over LAN. */
@@ -27,10 +38,10 @@ const OFF_LAN_TYPES = new Set([
 ])
 
 export function createHomeNetwork(
+    subnets: HomeSubnetStore,
+    controllerId: string | null,
     network: NetworkReader = ExpoNetwork
 ): HomeNetwork {
-    let homeSubnet: string | null = null
-
     const localLan = async (): Promise<LocalLan> => {
         const { type, isConnected } = await network.getNetworkStateAsync()
         if (isConnected === false || (type && OFF_LAN_TYPES.has(type))) {
@@ -44,11 +55,14 @@ export function createHomeNetwork(
     return {
         async remember() {
             const lan = await localLan()
-            if (typeof lan === 'object') homeSubnet = lan.subnet
+            if (controllerId && typeof lan === 'object') {
+                subnets.set(controllerId, lan.subnet)
+            }
         },
         async check() {
             const lan = await localLan()
             if (lan === 'off') return false
+            const homeSubnet = controllerId ? subnets.get(controllerId) : null
             if (lan === 'unknown' || homeSubnet === null) return 'unknown'
             return lan.subnet === homeSubnet
         },
