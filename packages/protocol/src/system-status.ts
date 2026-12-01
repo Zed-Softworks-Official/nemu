@@ -1,0 +1,67 @@
+import { z } from 'zod'
+
+// The Controller's own health, the same for every Membership (amended
+// ADR-0006). LAN `GET /api/system/status` and Relay `getSystemStatus` return
+// this same shape. Levels come from the Controller; clients only colour them.
+
+const unitSchema = z.enum(['percent', 'celsius', 'bytes', 'seconds'])
+
+/** A measured value with its level, or unavailable: never 0 for a missing sensor. */
+export const readingSchema = z.union([
+    z.object({
+        value: z.number(),
+        unit: unitSchema,
+        level: z.enum(['ok', 'warning', 'critical']),
+    }),
+    z.object({
+        value: z.null(),
+        unit: unitSchema,
+        level: z.literal('unavailable'),
+    }),
+])
+export type Reading = z.infer<typeof readingSchema>
+export type ReadingLevel = Reading['level']
+
+export const serviceStatusSchema = z.enum(['up', 'degraded', 'down'])
+export type ServiceStatus = z.infer<typeof serviceStatusSchema>
+
+export const serviceReportSchema = z.object({
+    service: z.string(),
+    status: serviceStatusSchema,
+    level: z.enum(['ok', 'warning', 'critical']),
+    since: z.string(),
+})
+export type ServiceReport = z.infer<typeof serviceReportSchema>
+
+export const systemStatusSchema = z.object({
+    identity: z.object({
+        platformVersion: z.string().nullable(),
+        releaseChannel: z.string().nullable(),
+        coreUptime: readingSchema,
+        hostUptime: readingSchema,
+        controllerId: z.string(),
+        hardware: z
+            .discriminatedUnion('kind', [
+                z.object({ kind: z.literal('model'), name: z.string() }),
+                z.object({ kind: z.literal('architecture'), name: z.string() }),
+            ])
+            .nullable(),
+    }),
+    host: z.object({
+        cpu: readingSchema,
+        cpuTemperature: readingSchema,
+        memoryUsed: readingSchema,
+        memoryTotal: readingSchema,
+    }),
+    storage: z.object({
+        diskTotal: readingSchema,
+        diskUsed: readingSchema,
+        diskFree: readingSchema,
+        databaseSize: readingSchema,
+        historyUsage: readingSchema,
+        historyBudget: readingSchema,
+        freeSpaceFloor: readingSchema,
+    }),
+    services: z.array(serviceReportSchema),
+})
+export type SystemStatus = z.infer<typeof systemStatusSchema>

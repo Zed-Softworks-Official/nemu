@@ -36,6 +36,7 @@ import {
     type SaveMatterWifiRequest,
     type SessionResponse,
     type SwitchReleaseChannelResponse,
+    type SystemStatus,
     statusFromMode,
     type UpdateStatusResponse,
 } from '@nemu/protocol'
@@ -658,6 +659,15 @@ export class ControllerConnection {
             )
         }
         return await transport.getHealthSummary()
+    }
+
+    /** The Controller's own health, the same for every Membership, over LAN and Relay. */
+    async getSystemStatus(): Promise<SystemStatus> {
+        const transport = this.requireConnectedTransport('System status')
+        if (!transport.getSystemStatus) {
+            throw new Error('System status is not supported by this controller')
+        }
+        return await transport.getSystemStatus()
     }
 
     async installRelease(

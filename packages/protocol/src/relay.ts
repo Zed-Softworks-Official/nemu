@@ -41,6 +41,7 @@ import {
     accessClientApprovalRelayReplySchemas,
     accessClientApprovalRelayRequestSchemas,
 } from './local-pairing.ts'
+import { systemStatusSchema } from './system-status.ts'
 
 const relayCommandMessageSchema = z.object({
     type: z.literal('command'),
@@ -156,6 +157,7 @@ export const relayRequestMessageSchema = z.union([
     }),
     z.object({ type: z.literal('getSession') }),
     z.object({ type: z.literal('getHealthSummary') }),
+    z.object({ type: z.literal('getSystemStatus') }),
 ])
 
 export type RelayRequestMessage = z.infer<typeof relayRequestMessageSchema>
@@ -211,6 +213,7 @@ export const relayReplyMessageSchema = z.union([
     sessionResponseSchema.extend({ type: z.literal('session') }),
     ownerHealthSummarySchema.extend({ type: z.literal('healthSummary') }),
     memberHealthSummarySchema.extend({ type: z.literal('healthSummary') }),
+    systemStatusSchema.extend({ type: z.literal('systemStatus') }),
 ])
 export type RelayReplyMessage = z.infer<typeof relayReplyMessageSchema>
 
