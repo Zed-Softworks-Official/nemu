@@ -73,7 +73,7 @@ pub async fn revoke_household_access_client(
     let deleted = delete_access_client(&state.db, id, audit)
         .await
         .map_err(Error::internal)?;
-    state.local_sessions.drop_access_client(id);
+    state.drop_access_client(id);
 
     if deleted { Ok(()) } else { Err(not_found()) }
 }

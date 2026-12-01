@@ -31,7 +31,7 @@ async fn handle_socket(socket: WebSocket, state: ApiState, auth: AuthenticatedCl
     let (mut sender, mut receiver) = socket.split();
     let mut events = state.home.events.subscribe();
     let mut capability_events = state.home.capabilities.subscribe();
-    let mut revocations = state.home.local_sessions.revocations();
+    let mut revocations = state.home.revocations.subscribe();
     let mut approvals = state.home.approvals.subscribe();
     let access_client = auth.access_client_id;
     let mut watching_revocations = true;
@@ -146,7 +146,7 @@ async fn handle_socket(socket: WebSocket, state: ApiState, auth: AuthenticatedCl
                 }
             }
             revoked = revocations.recv(), if watching_revocations => {
-                // A revoked Access Client's socket closes with its sessions.
+                // A revoked Access Client's socket closes at once.
                 let ended = match revoked {
                     Ok(id) => id == access_client,
                     Err(RecvError::Lagged(_)) => !matches!(

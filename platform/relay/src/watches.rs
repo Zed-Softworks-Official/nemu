@@ -20,8 +20,7 @@
 //! A watch ends when its TTL passes, when the Access Client renews it (the
 //! renewal names the watch it replaces), and at once when the Access Client
 //! is revoked: Leaving a Home, removing a Member, or revoking a device all
-//! end its Local sessions through `LocalSessions::drop_access_client`, whose
-//! broadcast also ends its watches here.
+//! announce it on `Home::revocations`, which ends its watches here.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -175,7 +174,7 @@ pub(crate) struct CapabilityPushes {
 impl CapabilityPushes {
     /// Subscribes at once, so nothing emitted after this is missed.
     pub(crate) fn new(state: RelayState) -> Self {
-        let revocations = state.home.local_sessions.revocations();
+        let revocations = state.home.revocations.subscribe();
         let changes = state.home.capabilities.subscribe();
         let events = state.home.events.subscribe();
         Self {
