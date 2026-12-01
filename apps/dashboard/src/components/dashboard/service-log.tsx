@@ -53,12 +53,12 @@ type Failure =
     | 'unreadable'
 
 /**
- * Where the shown lines come from: a Relay snapshot, a running LAN tail
- * (shown as it arrives, or held while paused), or a tail that ended and
- * froze the view.
+ * Where the shown lines come from: a snapshot read over Relay, or over LAN
+ * while the LAN socket reconnects; a running LAN tail (shown as it arrives,
+ * or held while paused); or a tail that ended and froze the view.
  */
 type Feed =
-    | { kind: 'snapshot' }
+    | { kind: 'snapshot'; via: 'lan' | 'relay' }
     | { kind: 'live' }
     | { kind: 'paused'; held: string[]; arrived: number }
     | { kind: 'ended'; reason: ServiceLogTailEndReason }
@@ -74,9 +74,12 @@ type Read =
       }
     | { kind: 'failed'; failure: Failure }
 
+/** How a read starts, fixed from the transport it is made over. */
+type Start = Extract<Feed, { kind: 'snapshot' | 'live' }>
+
 type ReadEvent =
     | { type: 'loading' }
-    | { type: 'loaded'; snapshot: ServiceLogSnapshot; live: boolean }
+    | { type: 'loaded'; snapshot: ServiceLogSnapshot; start: Start }
     | { type: 'failed'; failure: Failure }
     | { type: 'line'; line: string }
     | { type: 'ended'; reason: ServiceLogTailEndReason }
@@ -99,7 +102,7 @@ function readReducer(read: Read, event: ReadEvent): Read {
                 lines: kept(event.snapshot.lines),
                 truncated: event.snapshot.truncated,
                 dropped: event.snapshot.lines.length > MAX_LINES,
-                feed: event.live ? { kind: 'live' } : { kind: 'snapshot' },
+                feed: event.start,
             }
     }
     if (read.kind !== 'loaded') return read
@@ -192,28 +195,37 @@ export function ServiceLog({ service }: { service: LoggedService }) {
             service,
             since: new Date(Date.now() - range.ms).toISOString(),
         }
-        const live = reached.getStatus().lanSocket === 'open'
+        const status = reached.getStatus()
+        const start: Start =
+            status.lanSocket === 'open'
+                ? { kind: 'live' }
+                : {
+                      kind: 'snapshot',
+                      via: status.mode === 'lan' ? 'lan' : 'relay',
+                  }
         dispatch({ type: 'loading' })
-        const snapshot = live
-            ? reached
-                  .tailServiceLog(request, {
-                      onLine: (line) => {
-                          if (!cancelled) dispatch({ type: 'line', line })
-                      },
-                      onEnd: (reason) => {
-                          if (!cancelled) dispatch({ type: 'ended', reason })
-                      },
-                  })
-                  .then((started) => {
-                      tail = started
-                      if (cancelled) started.close()
-                      return started.snapshot
-                  })
-            : reached.getServiceLog(request)
+        const snapshot =
+            start.kind === 'live'
+                ? reached
+                      .tailServiceLog(request, {
+                          onLine: (line) => {
+                              if (!cancelled) dispatch({ type: 'line', line })
+                          },
+                          onEnd: (reason) => {
+                              if (!cancelled)
+                                  dispatch({ type: 'ended', reason })
+                          },
+                      })
+                      .then((started) => {
+                          tail = started
+                          if (cancelled) started.close()
+                          return started.snapshot
+                      })
+                : reached.getServiceLog(request)
         snapshot.then(
             (next) => {
                 if (!cancelled)
-                    dispatch({ type: 'loaded', snapshot: next, live })
+                    dispatch({ type: 'loaded', snapshot: next, start })
             },
             (error: unknown) => {
                 if (!cancelled) {
@@ -338,6 +350,7 @@ export function ServiceLog({ service }: { service: LoggedService }) {
                                         onPause={() =>
                                             dispatch({ type: 'pause' })
                                         }
+                                        onReadAgain={readAgain}
                                         onResume={() =>
                                             dispatch({ type: 'resume' })
                                         }
@@ -391,18 +404,30 @@ function lineCount(
 function FeedControls({
     feed,
     onPause,
+    onReadAgain,
     onResume,
 }: {
     feed: Feed
     onPause: () => void
+    onReadAgain: () => void
     onResume: () => void
 }) {
     switch (feed.kind) {
         case 'snapshot':
-            return (
+            return feed.via === 'relay' ? (
                 <p className="text-muted-foreground text-xs">
                     Snapshot. Live tail works on your Home network.
                 </p>
+            ) : (
+                <div className="flex items-center gap-2">
+                    <span className="text-muted-foreground text-xs">
+                        Snapshot. Live tail is reconnecting.
+                    </span>
+                    <Button onClick={onReadAgain} size="sm" variant="outline">
+                        <RefreshCwIcon data-icon="inline-start" />
+                        Try again
+                    </Button>
+                </div>
             )
         case 'ended':
             return null

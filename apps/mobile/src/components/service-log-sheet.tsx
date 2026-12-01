@@ -32,8 +32,14 @@ type Failure =
     | 'tailNeedsLan'
     | 'unreadable'
 
+/**
+ * How the sheet reads, fixed when it starts: a tail, or a snapshot read over
+ * Relay or over LAN while the LAN socket reconnects.
+ */
+type Start = 'tailing' | 'relaySnapshot' | 'lanSnapshot'
+
 /** `tailing` keeps adding lines; an end reason freezes them. */
-type Feed = 'snapshot' | 'tailing' | ServiceLogTailEndReason
+type Feed = Start | ServiceLogTailEndReason
 
 type Read =
     | { kind: 'reading' }
@@ -67,7 +73,8 @@ function shown(snapshot: ServiceLogSnapshot, feed: Feed): Read {
 
 /**
  * One service's Service log, read-only, for Owners (ADR-0042). On the Home
- * network it live-tails; over Relay it shows a snapshot. A tail that ends
+ * network it live-tails; over Relay, or while the LAN socket reconnects, it
+ * shows a snapshot and tails only when the Owner asks again. A tail that ends
  * freezes its lines and says why; it never moves to Relay on its own. The
  * tail ends when the sheet closes.
  */
@@ -80,14 +87,15 @@ export function ServiceLogSheet({
 }) {
     const { status, connection, getServiceLog } = useController()
     const connected = isConnected(status)
-    const [start, setStart] = useState<{ live: boolean } | null>(null)
+    const [start, setStart] = useState<Start | null>(null)
     const [read, setRead] = useState<Read>({ kind: 'reading' })
     const label = serviceLabel(service)
 
     useEffect(() => {
         if (start !== null) return
-        if (status.mode === 'lan' || status.mode === 'relay') {
-            setStart({ live: status.lanSocket === 'open' })
+        if (status.mode === 'relay') setStart('relaySnapshot')
+        if (status.mode === 'lan') {
+            setStart(status.lanSocket === 'open' ? 'tailing' : 'lanSnapshot')
         }
     }, [start, status.mode, status.lanSocket])
 
@@ -98,9 +106,9 @@ export function ServiceLogSheet({
         const fail = (error: unknown) => {
             if (current) setRead({ kind: 'failed', failure: failureOf(error) })
         }
-        if (!start.live) {
+        if (start !== 'tailing') {
             getServiceLog({ service }).then((snapshot) => {
-                if (current) setRead(shown(snapshot, 'snapshot'))
+                if (current) setRead(shown(snapshot, start))
             }, fail)
         } else {
             connection
@@ -239,10 +247,16 @@ const FEED_COPY: Record<
     Exclude<Feed, 'tailing'>,
     { title: string; description: string; action: string }
 > = {
-    snapshot: {
+    relaySnapshot: {
         title: 'Live tail needs the Home network',
         description: 'This is a snapshot of the most recent lines.',
         action: 'Refresh',
+    },
+    lanSnapshot: {
+        title: 'Live tail is reconnecting',
+        description:
+            'This phone is on the Home network, but its live link to the Controller dropped. This is a snapshot of the most recent lines.',
+        action: 'Try again',
     },
     lanLost: {
         title: 'Live tail needs the Home network',
@@ -281,7 +295,11 @@ function FeedNotice({
     const copy = FEED_COPY[feed]
     return (
         <View
-            accessibilityRole={feed === 'snapshot' ? undefined : 'alert'}
+            accessibilityRole={
+                feed === 'relaySnapshot' || feed === 'lanSnapshot'
+                    ? undefined
+                    : 'alert'
+            }
             className="gap-3 rounded-sm border border-warning/40 bg-warning/10 p-4"
         >
             <View className="gap-1">
