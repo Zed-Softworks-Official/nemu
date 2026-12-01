@@ -2,36 +2,41 @@
 //! answered from the Convex setup mailbox with a signed answer.
 
 use std::future::Future;
+use std::net::SocketAddr;
 use std::pin::Pin;
-use std::time::Duration;
 
 use tracing::warn;
 
 use super::{Carrier, serve};
+
+const LOCAL_LINK_PORT: u16 = 6368;
 use nemu_home::relay_crypto::local_link_answer::{SignedAnswer, sign_answer};
 use nemu_local_link::{ClientKey, Endpoint, EndpointConfig, Link};
 use nemu_relay::RelayState;
 use nemu_relay::handler::RequestPath;
 use nemu_relay::link::{LinkOffer, LinkOffers};
 
-/// Core's endpoint settings. The UDP port (6368) goes here once the
-/// endpoint shares one port across links.
+/// Core's endpoint: every link shares UDP 6368, on every interface.
 pub fn endpoint_config() -> EndpointConfig {
-    EndpointConfig::default()
+    EndpointConfig {
+        bind: vec![
+            SocketAddr::from(([0, 0, 0, 0], LOCAL_LINK_PORT)),
+            SocketAddr::from(([0u16; 8], LOCAL_LINK_PORT)),
+        ],
+        ..EndpointConfig::default()
+    }
 }
 
 /// Answers browsers' offers and serves the links they open.
 pub struct LocalLinks {
     relay: RelayState,
     endpoint: Endpoint,
-    idle_timeout: Duration,
 }
 
 impl LocalLinks {
     pub fn new(relay: RelayState, config: EndpointConfig) -> Self {
         Self {
             relay,
-            idle_timeout: config.idle_timeout,
             endpoint: Endpoint::new(config),
         }
     }
@@ -54,11 +59,7 @@ impl LocalLinks {
             &answer.sdp,
             &answer.fingerprint,
         );
-        tokio::spawn(serve(
-            self.relay.clone(),
-            LinkCarrier(link),
-            self.idle_timeout,
-        ));
+        tokio::spawn(serve(self.relay.clone(), LinkCarrier(link)));
         Ok(signed)
     }
 }

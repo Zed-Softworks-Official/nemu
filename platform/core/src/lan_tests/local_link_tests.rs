@@ -1,464 +1,398 @@
-//! Seam 1 (NEM-318 spec, NEM-331): the LAN HTTP suites (claim window, Local
-//! pairing, approvals, Recovery Key recovery, status, routing) ported to
-//! Core's request handler on a Local link. Pairing runs as handshake
-//! messages from a client with no Access grant yet; everything after it is
-//! a sealed Controller request.
+//! Seam 2 (NEM-318): Core's Local link listeners over real loopback sockets.
+//! A test client connects to Core's WebSocket the way the app does, and to
+//! Core's WebRTC endpoint with webrtc-rs the way the browser does, and its
+//! requests reach the sealed handler tagged as a Local link.
 //!
 //! These tests need the isolated test PostgreSQL
 //! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
-use chrono::{Duration, Utc};
+use std::sync::Arc;
+use std::time::Duration;
+
+use bytes::BytesMut;
+use chrono::Utc;
+use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
+use tokio::sync::{mpsc, oneshot};
+use tokio_tungstenite::tungstenite::Message;
+use webrtc::data_channel::{DataChannel, DataChannelEvent};
+use webrtc::peer_connection::{
+    PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler, RTCIceGatheringState,
+    RTCSessionDescription,
+};
 
-use super::local_access_tests::{CONTROLLER_ID, Client, Home, identity_body, new_keys, pair};
-use super::local_pairing_tests::{expired_token, seal, started_from, token};
-use super::routing_tests::{FakeConvex, drain, routed_home, routing};
-use super::system_status_tests::{household, request_on};
-use nemu_home::pairing::claim::{self, ClaimStatus};
-use nemu_home::pairing::exchange::RECOVERY_KEY_SETTING;
-use nemu_home::relay_crypto::cpace::{CpaceError, Initiator, PairingContext, PartyKeys};
-use nemu_home::relay_crypto::grant::verify_grant;
-use nemu_home::relay_crypto::projection::MembershipRoutingState;
-use nemu_home::relay_crypto::wire::{b64url_decode, b64url_encode};
-use nemu_relay::handler::{RequestPath, handle_handshake};
+use super::local_access_tests::{CONTROLLER_ID, Client, Home, identity_body, pair};
+use crate::local_link::LocalLinks;
+use nemu_home::relay_crypto::envelope::{
+    RequestHeader, RequestKeys, SealedRequest, SealedResponse, open_response, seal_request,
+};
+use nemu_local_link::{EndpointConfig, Error as LinkError};
+use nemu_relay::handler::INITIAL_IDENTITY_EPOCH;
+use nemu_relay::link::LinkOffer;
 
-/// A path on a fresh Local link.
-fn link(home: &Home) -> RequestPath {
-    RequestPath::LocalLink(home.relay().local_links.open().0)
+const WAIT: Duration = Duration::from_secs(15);
+
+/// The refusal a Local-link-only action gets when its path isn't one.
+const RELAY_REFUSAL: &str =
+    "\"getMatterWifi\" is not available over Relay. It needs this phone on the Home network.";
+
+struct Sent {
+    sealed: SealedRequest,
+    keys: RequestKeys,
 }
 
-/// One handshake message on `path`, and Core's reply.
-async fn handshake_on(home: &Home, path: RequestPath, message: Value) -> Value {
-    handle_handshake(&home.relay(), path, message.to_string().as_bytes()).await
-}
-
-async fn handshake(home: &Home, message: Value) -> Value {
-    handshake_on(home, link(home), message).await
-}
-
-fn code(reply: &Value) -> &str {
-    reply["error"]["code"].as_str().unwrap_or("")
-}
-
-/// A signed run on a Local link with the Account's `token`: the paired
-/// Access Client, or Core's whole reply when it did not pair at once.
-async fn try_pair_signed(home: &Home, seed: u8, token: &str) -> Result<Client, Value> {
-    let (signing, keys) = new_keys(seed);
-    let start = handshake(home, json!({ "type": "startPairing" })).await;
-    if start["type"] != "signedPairingStart" {
-        return Err(start);
-    }
-    let started = started_from(home, &start);
-    let request = seal(&started, &signing, &keys, token);
-    let paired = handshake(home, json!({ "type": "pair", "request": request })).await;
-    if paired["outcome"] != "paired" {
-        return Err(paired);
-    }
-    assert_eq!(paired["type"], "pairOutcome");
-    assert_eq!(paired["controllerId"], CONTROLLER_ID);
-    Ok(Client {
-        signing,
-        keys,
-        access_client_id: paired["accessClientId"].as_str().unwrap().to_string(),
-        membership_id: paired["membershipId"].as_str().unwrap().to_string(),
-        grant: paired["grant"].as_str().unwrap().to_string(),
-        pinned: PartyKeys {
-            signing_key: started.signing_key,
-            encryption_key: started.encryption_key,
-        },
-    })
-}
-
-#[tokio::test]
-#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn a_handshake_over_the_relay_is_refused_before_it_is_read() {
-    let _home = nemu_db::HOME_TABLES.lock().await;
-    let home = Home::new().await;
-
-    for message in [
-        json!({ "type": "startPairing" }),
-        json!({ "type": "startPairing", "secret": "recoveryKey" }),
-        json!({ "type": "getApprovalStatus", "approvalId": "anything" }),
-        json!("not even a handshake"),
-    ] {
-        let refused = handshake_on(&home, RequestPath::Relay, message).await;
-        assert_eq!(code(&refused), "needs_local_link", "{refused}");
-    }
-    assert_eq!(
-        claim::status(&home.state.db, Utc::now()).await.unwrap(),
-        ClaimStatus::Closed
-    );
-}
-
-#[tokio::test]
-#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn the_first_account_on_a_local_link_claims_the_home_while_its_window_is_open() {
-    let _home = nemu_db::HOME_TABLES.lock().await;
-    let home = Home::new().await;
-
-    // A Home whose window never opened is not claimable.
-    let closed = try_pair_signed(&home, 90, &token("owner-1", "owner@example.com"))
-        .await
-        .err()
-        .expect("a closed window refuses the claim");
-    assert_eq!(code(&closed), "claim_window_closed", "{closed}");
-
-    let now = Utc::now();
-    claim::open_on_boot(&home.state.db, CONTROLLER_ID, now)
-        .await
-        .unwrap()
-        .expect("first boot opens the window");
-
-    // The first Account to pair becomes the Owner, and the window closes.
-    let owner = try_pair_signed(&home, 90, &token("owner-1", "Owner@Example.com"))
-        .await
-        .expect("the first claim pairs");
-    let grant = verify_grant(&owner.grant, CONTROLLER_ID, &owner.pinned.signing_key).unwrap();
-    assert_eq!(grant.access_client_id, owner.access_client_id);
-    assert_eq!(
-        claim::status(&home.state.db, now).await.unwrap(),
-        ClaimStatus::Claimed {
-            email: Some("owner@example.com".into())
-        }
-    );
-    // The new Owner's Access Client works over sealed requests at once.
-    let session = request_on(
-        &home,
-        link(&home),
-        &owner,
-        1,
-        json!({ "type": "getSession" }),
-    )
-    .await;
-    assert_eq!(session["role"], "owner", "{session}");
-
-    // A claimed Controller refuses any further claim.
-    let refused = try_pair_signed(&home, 91, &token("guest-1", "guest@example.com"))
-        .await
-        .err()
-        .unwrap();
-    assert_eq!(code(&refused), "not_a_member", "{refused}");
-}
-
-#[tokio::test]
-#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn pairing_with_an_unregistered_controller_says_to_finish_install_first() {
-    let _home = nemu_db::HOME_TABLES.lock().await;
-    let home = Home::unregistered().await;
-
-    for message in [
-        json!({ "type": "startPairing" }),
-        json!({ "type": "startPairing", "secret": "recoveryKey" }),
-    ] {
-        let refused = handshake(&home, message).await;
-        assert_eq!(code(&refused), "controller_unregistered", "{refused}");
-    }
-}
-
-#[tokio::test]
-#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn an_invited_account_pairs_on_a_local_link_and_another_accounts_token_cannot() {
-    let _home = nemu_db::HOME_TABLES.lock().await;
-    let home = Home::new().await;
-    home.member(Some("owner-1"), "owner@example.com", "owner", "active")
-        .await;
-    let invited = home
-        .member(None, "guest@example.com", "member", "pending")
-        .await;
-
-    let stranger = try_pair_signed(&home, 60, &token("stranger", "stranger@example.com"))
-        .await
-        .err()
-        .unwrap();
-    assert_eq!(code(&stranger), "not_a_member", "{stranger}");
-    let expired = try_pair_signed(&home, 60, &expired_token("guest-1", "guest@example.com"))
-        .await
-        .err()
-        .unwrap();
-    assert_eq!(code(&expired), "invalid_account_proof", "{expired}");
-
-    let guest = try_pair_signed(&home, 60, &token("guest-1", "Guest@Example.com"))
-        .await
-        .expect("the invited Account pairs");
-    assert_eq!(guest.membership_id, invited.to_string());
-    let session = request_on(
-        &home,
-        link(&home),
-        &guest,
-        1,
-        json!({ "type": "getSession" }),
-    )
-    .await;
-    assert_eq!(session, json!({ "type": "session", "role": "member" }));
-}
-
-#[tokio::test]
-#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn a_pair_request_takes_its_run_so_a_replay_finds_none() {
-    let _home = nemu_db::HOME_TABLES.lock().await;
-    let home = Home::new().await;
-    home.member(Some("owner-1"), "owner@example.com", "owner", "active")
-        .await;
-    let (signing, keys) = new_keys(62);
-    let start = handshake(&home, json!({ "type": "startPairing" })).await;
-    let started = started_from(&home, &start);
-    let request = seal(
-        &started,
-        &signing,
-        &keys,
-        &token("owner-1", "owner@example.com"),
-    );
-
-    let paired = handshake(&home, json!({ "type": "pair", "request": request })).await;
-    assert_eq!(paired["outcome"], "paired", "{paired}");
-    let replayed = handshake(&home, json!({ "type": "pair", "request": request })).await;
-    assert_eq!(code(&replayed), "pairing_run_not_found", "{replayed}");
-}
-
-#[tokio::test]
-#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn a_members_new_access_client_waits_on_a_local_link_until_their_other_one_approves() {
-    let _home = nemu_db::HOME_TABLES.lock().await;
-    let home = Home::new().await;
-    home.member(Some("owner-1"), "owner@example.com", "owner", "active")
-        .await;
-    home.member(Some("member-1"), "member@example.com", "member", "active")
-        .await;
-    let laptop = pair(&home, 70, identity_body("member-1", "member@example.com")).await;
-
-    let waiting = try_pair_signed(&home, 71, &token("member-1", "member@example.com"))
-        .await
-        .err()
-        .unwrap();
-    assert_eq!(waiting["type"], "pairOutcome", "{waiting}");
-    assert_eq!(waiting["outcome"], "awaitingApproval", "{waiting}");
-    let approval_id = waiting["approvalId"].as_str().unwrap().to_string();
-    let status = json!({ "type": "getApprovalStatus", "approvalId": approval_id });
-    let pending = handshake(&home, status.clone()).await;
-    assert_eq!(pending["type"], "approvalStatus", "{pending}");
-    assert_eq!(pending["state"], "pending", "{pending}");
-
-    let decided = request_on(
-        &home,
-        link(&home),
-        &laptop,
-        1,
-        json!({
-            "type": "decideAccessClientApproval",
-            "approvalId": approval_id,
-            "decision": "approve",
-        }),
-    )
-    .await;
-    assert_eq!(decided["type"], "accessClientApproval", "{decided}");
-
-    let approved = handshake(&home, status).await;
-    assert_eq!(approved["state"], "approved", "{approved}");
-    assert_eq!(approved["controllerId"], CONTROLLER_ID);
-    let signing_key = home
-        .state
-        .identity
-        .keypair
-        .signing_key
-        .verifying_key()
-        .to_bytes();
-    let grant = verify_grant(
-        approved["grant"].as_str().unwrap(),
-        CONTROLLER_ID,
-        &signing_key,
-    )
-    .unwrap();
-    assert_eq!(grant.access_client_id, approved["accessClientId"]);
-    assert_eq!(grant.membership_id, laptop.membership_id);
-}
-
-/// Recovery Key recovery on a Local link: a CPace run, then its key
-/// exchange with the Account's token, then its confirmation.
-async fn try_recover(
-    home: &Home,
-    recovery_key: &str,
-    seed: u8,
-    pairing_token: &str,
-) -> Result<Value, Value> {
-    let (_, keys) = new_keys(seed);
-    let run = handshake(
-        home,
-        json!({ "type": "startPairing", "secret": "recoveryKey" }),
-    )
-    .await;
-    if run["type"] != "recoveryPairingStart" {
-        return Err(run);
-    }
-    assert_eq!(run["controllerId"], CONTROLLER_ID);
-    let run_id = run["runId"].as_str().unwrap().to_string();
-    let sid = b64url_decode(run["sid"].as_str().unwrap()).unwrap();
-    let context = PairingContext {
-        code: recovery_key,
-        controller_id: CONTROLLER_ID,
-        sid: &sid,
+fn seal(client: &Client, counter: u64, action: &Value) -> Sent {
+    let header = RequestHeader {
+        controller_id: CONTROLLER_ID.into(),
+        identity_epoch: INITIAL_IDENTITY_EPOCH,
+        access_client_id: client.access_client_id.clone(),
+        request_id: format!("link-{counter}"),
+        counter,
+        expires_at: u64::try_from(Utc::now().timestamp_millis()).unwrap() + 20_000,
     };
-    let (initiator, message) = Initiator::start(&context, &keys);
-    let reply = handshake(
-        home,
-        json!({
-            "type": "exchangePairingKeys",
-            "runId": run_id,
-            "ya": b64url_encode(&message.ya),
-            "adA": b64url_encode(&message.ad_a),
-            "clientLabel": "phone",
-            "pairingToken": pairing_token,
-        }),
+    let (sealed, keys) = seal_request(
+        header,
+        action.to_string().as_bytes(),
+        &client.pinned.encryption_key,
+        &client.signing,
     )
-    .await;
-    if reply["type"] != "pairingKeys" {
-        return Err(reply);
-    }
-    let field = |name: &str| b64url_decode(reply[name].as_str().unwrap()).unwrap();
-    let outcome = initiator
-        .finish(&nemu_home::relay_crypto::cpace::ResponderMessage {
-            yb: field("yb").try_into().unwrap(),
-            ad_b: field("adB"),
-            tag_b: field("tagB").try_into().unwrap(),
-        })
-        .map_err(|error: CpaceError| json!({ "client": error.to_string() }))?;
-    let paired = handshake(
-        home,
-        json!({
-            "type": "confirmPairing",
-            "runId": run_id,
-            "tagA": b64url_encode(&outcome.tag_a),
-        }),
+    .unwrap();
+    Sent { sealed, keys }
+}
+
+fn request_message(sent: &Sent) -> Vec<u8> {
+    serde_json::to_vec(&json!({ "type": "request", "sealed": sent.sealed })).unwrap()
+}
+
+/// Opens Core's response message against the pinned Controller key.
+fn open(client: &Client, sent: &Sent, message: &[u8]) -> Value {
+    let message: Value = serde_json::from_slice(message).unwrap();
+    assert_eq!(message["type"], "response", "{message}");
+    let sealed: SealedResponse = serde_json::from_value(message["sealed"].clone()).unwrap();
+    let plaintext = open_response(
+        &sealed,
+        &sent.sealed,
+        &sent.keys,
+        &client.pinned.signing_key,
     )
-    .await;
-    if paired["type"] != "paired" {
-        return Err(paired);
-    }
-    Ok(paired)
+    .unwrap();
+    serde_json::from_slice(&plaintext).unwrap()
+}
+
+// ---------------------------------------------------------------------------
+// WebSocket, as the app connects
+
+async fn serve_core(home: &Home) -> std::net::SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = crate::local_link::routes(home.relay());
+    tokio::spawn(crate::listen::serve(listener, app, Arc::default()));
+    address
 }
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn the_recovery_key_pairs_only_a_new_owner_access_client_on_a_local_link() {
+async fn a_request_over_the_app_websocket_reaches_the_handler_as_a_local_link() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let home = Home::new().await;
-    let owner_id = home
-        .member(Some("owner-1"), "owner@example.com", "owner", "active")
-        .await;
-    home.member(Some("member-1"), "member@example.com", "member", "active")
-        .await;
-    let recovery_key = "ABCD-EFGH-JKLM-NPQR";
-    let owner_token = token("owner-1", "owner@example.com");
+    let client = pair(&home, 41, identity_body("user-1", "owner@example.com")).await;
+    let address = serve_core(&home).await;
 
-    let unavailable = try_recover(&home, recovery_key, 18, &owner_token)
+    let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{address}/link"))
         .await
-        .unwrap_err();
-    assert_eq!(code(&unavailable), "recovery_unavailable", "{unavailable}");
-    nemu_home::identity::write_setting(&home.state.db, RECOVERY_KEY_SETTING, recovery_key)
+        .expect("Core upgrades the app's WebSocket");
+
+    socket
+        .send(Message::text(r#"{"type":"not a message"}"#))
+        .await
+        .unwrap();
+    let rooms = seal(&client, 1, &json!({ "type": "getRooms" }));
+    socket
+        .send(Message::binary(request_message(&rooms)))
+        .await
+        .unwrap();
+    let listed = open(&client, &rooms, &next_message(&mut socket).await);
+    assert!(listed.get("error").is_none(), "{listed}");
+
+    let wifi = seal(&client, 2, &json!({ "type": "getMatterWifi" }));
+    socket
+        .send(Message::text(
+            String::from_utf8(request_message(&wifi)).unwrap(),
+        ))
+        .await
+        .unwrap();
+    let reply = open(&client, &wifi, &next_message(&mut socket).await);
+    assert_ne!(reply["error"]["message"], RELAY_REFUSAL, "{reply}");
+}
+
+async fn next_message<S>(socket: &mut tokio_tungstenite::WebSocketStream<S>) -> Vec<u8>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    tokio::time::timeout(WAIT, socket.next())
+        .await
+        .expect("Core answers")
+        .expect("the WebSocket is open")
+        .unwrap()
+        .into_data()
+        .to_vec()
+}
+
+// ---------------------------------------------------------------------------
+// WebRTC, as the browser connects
+
+fn loopback_links(home: &Home, config: EndpointConfig) -> LocalLinks {
+    LocalLinks::new(
+        home.relay(),
+        EndpointConfig {
+            bind: vec!["127.0.0.1:0".parse().unwrap()],
+            ..config
+        },
+    )
+}
+
+fn offer_from(account_id: &str, browser: &Browser) -> LinkOffer {
+    LinkOffer {
+        setup_id: "setup-1".into(),
+        offer: browser.offer.clone(),
+        account_id: account_id.into(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_browser_reaches_the_handler_as_a_local_link_with_a_signed_host_only_answer() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let client = pair(&home, 42, identity_body("user-1", "owner@example.com")).await;
+    let links = loopback_links(&home, EndpointConfig::default());
+    let mut browser = Browser::offer().await;
+
+    let signed = links
+        .answer_offer(&offer_from("account-1", &browser))
         .await
         .unwrap();
 
-    let member = try_recover(
-        &home,
-        recovery_key,
-        19,
-        &token("member-1", "member@example.com"),
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(code(&member), "owner_required", "{member}");
-    let wrong_key = try_recover(&home, "WXYZ-WXYZ-WXYZ-WXYZ", 20, &owner_token)
-        .await
-        .unwrap_err();
-    assert!(wrong_key.get("client").is_some(), "{wrong_key}");
+    assert_eq!(signed.controller_id, CONTROLLER_ID);
+    assert!(
+        signed
+            .answer
+            .contains(&format!("a=fingerprint:{}", signed.fingerprint))
+    );
+    let candidates: Vec<&str> = signed
+        .answer
+        .lines()
+        .filter(|line| line.starts_with("a=candidate:"))
+        .collect();
+    assert!(!candidates.is_empty(), "{}", signed.answer);
+    for candidate in candidates {
+        assert!(candidate.contains(" typ host"), "{candidate}");
+    }
 
-    let paired = try_recover(&home, recovery_key, 21, &owner_token)
-        .await
-        .expect("the Recovery Key pairs the Owner");
-    assert_eq!(paired["controllerId"], CONTROLLER_ID);
-    assert_eq!(paired["membershipId"], owner_id.to_string());
+    browser.accept_answer(&signed.answer).await;
+    let wifi = seal(&client, 1, &json!({ "type": "getMatterWifi" }));
+    browser.send(&request_message(&wifi)).await;
+    let reply = open(&client, &wifi, &browser.recv().await);
+    assert_ne!(reply["error"]["message"], RELAY_REFUSAL, "{reply}");
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn an_owner_and_a_member_read_the_same_system_status_on_a_local_link() {
+async fn an_envelope_larger_than_64_kb_reaches_the_handler_over_webrtc() {
     let _home = nemu_db::HOME_TABLES.lock().await;
-    let household = household().await;
-    household.sample().await;
-    let member = pair(
-        &household.home,
-        83,
-        identity_body("member-1", "member@example.com"),
-    )
-    .await;
-    let ask = json!({ "type": "getSystemStatus" });
+    let home = Home::new().await;
+    let client = pair(&home, 43, identity_body("user-1", "owner@example.com")).await;
+    let links = loopback_links(&home, EndpointConfig::default());
+    let mut browser = Browser::offer().await;
+    let signed = links
+        .answer_offer(&offer_from("account-1", &browser))
+        .await
+        .unwrap();
+    browser.accept_answer(&signed.answer).await;
 
-    let as_owner = request_on(
-        &household.home,
-        link(&household.home),
-        &household.owner,
-        1,
-        ask.clone(),
-    )
-    .await;
-    let as_member = request_on(&household.home, link(&household.home), &member, 1, ask).await;
-    assert_eq!(as_owner["type"], "systemStatus", "{as_owner}");
-    assert_eq!(as_owner, as_member);
-    let over_relay = request_on(
-        &household.home,
-        RequestPath::Relay,
-        &household.owner,
-        2,
-        json!({ "type": "getSystemStatus" }),
-    )
-    .await;
-    assert_eq!(over_relay["metrics"], as_owner["metrics"]);
+    let room = json!({ "type": "createRoom", "name": "x".repeat(100_000) });
+    let sent = seal(&client, 1, &room);
+    let message = request_message(&sent);
+    assert!(message.len() > 64 * 1024);
+    browser.send(&message).await;
+
+    let reply = open(&client, &sent, &browser.recv().await);
+    assert!(reply.is_object(), "{reply}");
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn claiming_on_a_local_link_publishes_a_signed_active_projection_and_leaving_ends_one() {
+async fn an_account_gets_only_as_many_links_as_the_limit() {
     let _home = nemu_db::HOME_TABLES.lock().await;
-    let home = routed_home().await;
-    let convex = FakeConvex::for_home(&home);
-    assert_eq!(drain(&home, &convex).await, 0);
-    claim::open_on_boot(
-        &home.state.db,
-        CONTROLLER_ID,
-        Utc::now() - Duration::minutes(1),
-    )
-    .await
-    .unwrap();
-
-    let owner = try_pair_signed(&home, 64, &token("owner-1", "owner@example.com"))
-        .await
-        .expect("the claim pairs");
-    assert!(drain(&home, &convex).await > 0);
-    let projection = convex.latest(&owner.membership_id).unwrap();
-    assert_eq!(
-        routing(&projection),
-        ("owner-1", MembershipRoutingState::Active, 1)
-    );
-    assert_eq!(
-        projection.access_client_ids,
-        std::slice::from_ref(&owner.access_client_id)
-    );
-
-    home.member(Some("member-1"), "member@example.com", "member", "active")
-        .await;
-    let member = pair(&home, 65, identity_body("member-1", "member@example.com")).await;
-    drain(&home, &convex).await;
-    let left = request_on(
+    let home = Home::new().await;
+    let links = loopback_links(
         &home,
-        link(&home),
-        &member,
-        1,
-        json!({ "type": "leaveHome" }),
-    )
-    .await;
-    assert_eq!(left, json!({ "type": "commandResult", "ok": true }));
-    drain(&home, &convex).await;
-    assert_eq!(
-        convex.latest(&member.membership_id).unwrap().state,
-        MembershipRoutingState::Ended
+        EndpointConfig {
+            max_links_per_client: 1,
+            ..EndpointConfig::default()
+        },
     );
+    let first = Browser::offer().await;
+    let second = Browser::offer().await;
+
+    let _open = links
+        .answer_offer(&offer_from("account-1", &first))
+        .await
+        .unwrap();
+
+    assert!(matches!(
+        links
+            .answer_offer(&offer_from("account-1", &second))
+            .await
+            .unwrap_err(),
+        LinkError::TooManyLinks
+    ));
+    links
+        .answer_offer(&offer_from("account-2", &second))
+        .await
+        .expect("another Account has its own limit");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_idle_link_is_closed() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let links = loopback_links(
+        &home,
+        EndpointConfig {
+            idle_timeout: Duration::from_millis(500),
+            ..EndpointConfig::default()
+        },
+    );
+    let mut browser = Browser::offer().await;
+    let signed = links
+        .answer_offer(&offer_from("account-1", &browser))
+        .await
+        .unwrap();
+    browser.accept_answer(&signed.answer).await;
+
+    assert!(browser.closed().await, "Core closes an idle link");
+}
+
+// ---------------------------------------------------------------------------
+// A webrtc-rs browser, framing messages by hand from the documented wire
+// format (`nemu-local-link`'s frame.rs).
+
+const LAST: u8 = 1;
+const MORE: u8 = 0;
+const CHUNK_PAYLOAD: usize = 64 * 1024 - 1;
+
+struct Browser {
+    pc: Arc<dyn PeerConnection>,
+    channel: Arc<dyn DataChannel>,
+    opened: Option<oneshot::Receiver<()>>,
+    messages: mpsc::UnboundedReceiver<Vec<u8>>,
+    offer: String,
+}
+
+struct Gathered(std::sync::Mutex<Option<oneshot::Sender<()>>>);
+
+#[async_trait::async_trait]
+impl PeerConnectionEventHandler for Gathered {
+    async fn on_ice_gathering_state_change(&self, state: RTCIceGatheringState) {
+        if state == RTCIceGatheringState::Complete
+            && let Some(done) = self.0.lock().unwrap().take()
+        {
+            let _ = done.send(());
+        }
+    }
+}
+
+impl Browser {
+    async fn offer() -> Self {
+        let (gathered, gathering) = oneshot::channel();
+        let pc: Arc<dyn PeerConnection> = Arc::new(
+            PeerConnectionBuilder::new()
+                .with_handler(Arc::new(Gathered(std::sync::Mutex::new(Some(gathered)))))
+                .with_udp_addrs(vec!["127.0.0.1:0".to_string()])
+                .build()
+                .await
+                .unwrap(),
+        );
+        let channel = pc.create_data_channel("nemu", None).await.unwrap();
+        let (opened_tx, opened) = oneshot::channel();
+        let (messages_tx, messages) = mpsc::unbounded_channel();
+        tokio::spawn(read_frames(channel.clone(), opened_tx, messages_tx));
+
+        let offer = pc.create_offer(None).await.unwrap();
+        pc.set_local_description(offer).await.unwrap();
+        tokio::time::timeout(WAIT, gathering)
+            .await
+            .unwrap()
+            .unwrap();
+        let offer = pc.local_description().await.unwrap().sdp;
+        Self {
+            pc,
+            channel,
+            opened: Some(opened),
+            messages,
+            offer,
+        }
+    }
+
+    async fn accept_answer(&mut self, answer_sdp: &str) {
+        let answer = RTCSessionDescription::answer(answer_sdp.to_owned()).unwrap();
+        self.pc.set_remote_description(answer).await.unwrap();
+        if let Some(opened) = self.opened.take() {
+            tokio::time::timeout(WAIT, opened).await.unwrap().unwrap();
+        }
+    }
+
+    async fn send(&self, message: &[u8]) {
+        let mut chunks = message.chunks(CHUNK_PAYLOAD).peekable();
+        while let Some(chunk) = chunks.next() {
+            let mut frame = BytesMut::with_capacity(chunk.len() + 1);
+            frame.extend_from_slice(&[if chunks.peek().is_some() { MORE } else { LAST }]);
+            frame.extend_from_slice(chunk);
+            self.channel.send(frame).await.unwrap();
+        }
+    }
+
+    async fn recv(&mut self) -> Vec<u8> {
+        tokio::time::timeout(WAIT, self.messages.recv())
+            .await
+            .expect("no message from Core")
+            .expect("the browser's channel closed")
+    }
+
+    async fn closed(&mut self) -> bool {
+        matches!(
+            tokio::time::timeout(WAIT, self.messages.recv()).await,
+            Ok(None)
+        )
+    }
+}
+
+async fn read_frames(
+    channel: Arc<dyn DataChannel>,
+    opened: oneshot::Sender<()>,
+    messages: mpsc::UnboundedSender<Vec<u8>>,
+) {
+    let mut opened = Some(opened);
+    let mut partial = Vec::new();
+    while let Some(event) = channel.poll().await {
+        match event {
+            DataChannelEvent::OnOpen => {
+                if let Some(opened) = opened.take() {
+                    let _ = opened.send(());
+                }
+            }
+            DataChannelEvent::OnMessage(frame) => {
+                assert!(frame.data.len() <= 64 * 1024, "a chunk over 64 KB");
+                let (flag, payload) = frame.data.split_first().unwrap();
+                partial.extend_from_slice(payload);
+                if *flag == LAST {
+                    let _ = messages.send(std::mem::take(&mut partial));
+                }
+            }
+            DataChannelEvent::OnClose => break,
+            _ => {}
+        }
+    }
 }

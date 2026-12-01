@@ -1834,7 +1834,9 @@ dependencies = [
 name = "nemu"
 version = "0.2.2"
 dependencies = [
+ "async-trait",
  "axum",
+ "bytes",
  "chrono",
  "deadpool-diesel",
  "diesel",
@@ -1868,6 +1870,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
+ "webrtc",
 ]
 
 [[package]]
