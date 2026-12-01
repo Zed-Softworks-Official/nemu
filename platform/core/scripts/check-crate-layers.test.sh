@@ -25,9 +25,9 @@ metadata() {
     nemu-api:nemu-home nemu-api:nemu-protocol
     nemu-relay:nemu-home nemu-relay:nemu-protocol
     nemu-mqtt:nemu-home
-    nemu-home:nemu-db
+    nemu-home:nemu-db nemu-home:nemu-system
     nemu-home:serde'
-  local packages="nemu nemu-api nemu-relay nemu-mqtt nemu-home nemu-protocol nemu-db updater"
+  local packages="nemu nemu-api nemu-relay nemu-mqtt nemu-home nemu-protocol nemu-db nemu-system updater"
   local edge extra=()
   for edge in "$@"; do
     case "$edge" in
@@ -73,6 +73,8 @@ fails "home depends on a transport" nemu-home:nemu-api
 fails "home depends on protocol" nemu-home:nemu-protocol
 fails "protocol has a workspace dependency" nemu-protocol:nemu-db
 fails "db has a workspace dependency" nemu-db:nemu-home
+fails "system has a workspace dependency" nemu-system:nemu-db
+fails "a transport depends on system" nemu-api:nemu-system
 fails "updater has a workspace dependency" updater:nemu-home
 fails "a crate with no layer" +nemu-extra
 fails "a missing crate" -nemu-mqtt
