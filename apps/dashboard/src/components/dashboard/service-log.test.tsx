@@ -161,6 +161,36 @@ describe('Service log page', () => {
             expect(controller.serviceLogTailRequests).toHaveLength(1)
         })
 
+        it('counts every line held while paused past 2,000, and says on resume that the oldest were dropped', async () => {
+            const controller = home()
+            controller.serviceLog = { lines: [], truncated: false }
+            renderWithController(<ServiceLog service="core" />, controller)
+            await screen.findByText('Live')
+
+            fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+            act(() => {
+                for (let n = 1; n <= 2_500; n++) {
+                    controller.appendServiceLog(`held ${n}`)
+                }
+            })
+
+            expect(
+                screen.getByText('Paused · 2,500 new lines')
+            ).toBeInTheDocument()
+
+            fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+
+            const lines = await shownLines()
+            expect(lines).toHaveLength(2_000)
+            expect(lines[0]).toBe('held 501')
+            expect(lines.at(-1)).toBe('held 2500')
+            expect(
+                screen.getByText(
+                    '2,000 lines · older lines dropped to keep the latest 2,000'
+                )
+            ).toBeInTheDocument()
+        })
+
         it('keeps the latest 2,000 lines and drops the oldest', async () => {
             const controller = home()
             controller.serviceLog = {
