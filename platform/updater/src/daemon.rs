@@ -551,6 +551,7 @@ mod tests {
     }
 
     mod updates {
+        use std::sync::atomic::Ordering;
         use std::sync::{Arc, Mutex};
 
         use serde_json::{Value, json};
@@ -859,6 +860,101 @@ mod tests {
                 local_status(&restarted)["lastUpdateResult"]["outcome"],
                 "rolledBack"
             );
+        }
+
+        /// A Release whose `nemu-matter` image is the only one to change.
+        fn matter_changes(platform_version: &str, matter: u8) -> FakeHost {
+            let mut manifest = release_manifest(pinned_services(matter), false);
+            manifest.platform_version = platform_version.to_string();
+            host_for(signed_with(&manifest, &release_signing_key()))
+        }
+
+        fn host_log(world: &World) -> Vec<String> {
+            world.log.lock().unwrap().clone()
+        }
+
+        #[test]
+        fn every_changed_image_is_pulled_before_maintenance_mode_starts() {
+            let driven = Driven::new();
+            *driven.world.missing_images.lock().unwrap() = vec![digest(9)];
+            let daemon = driven.daemon(matter_changes("0.4.10", 9));
+
+            handle_line(r#"{"op":"install"}"#, &daemon);
+
+            let log = host_log(&driven.world);
+            let pulls: Vec<&String> = log.iter().filter(|op| op.starts_with("pull ")).collect();
+            assert_eq!(
+                pulls,
+                [&format!(
+                    "pull example/nemu-matter@{} maintenance=false snapshot=false generation=1",
+                    digest(9)
+                )]
+            );
+            let pulled = log.iter().position(|op| op.starts_with("pull ")).unwrap();
+            let quiesced = log
+                .iter()
+                .position(|op| op.starts_with("quiesce "))
+                .unwrap();
+            assert!(pulled < quiesced, "{log:?}");
+            // Mosquitto's config changes but its image does not, so it is
+            // recreated without a download.
+            assert_eq!(
+                driven.world.recreated_services(),
+                ["mosquitto", "nemu-matter"]
+            );
+            assert_eq!(
+                local_status(&daemon)["lastUpdateResult"],
+                json!({"outcome": "installed", "platformVersion": "0.4.10"})
+            );
+        }
+
+        #[test]
+        fn a_failed_pull_refuses_the_release_before_maintenance_mode() {
+            let driven = Driven::new();
+            handle_line(
+                r#"{"op":"install"}"#,
+                &driven.daemon(matter_changes("0.4.10", 9)),
+            );
+            let before = local_status(&FakeDaemon::reader(driven.home.path()));
+            driven.world.log.lock().unwrap().clear();
+            driven.seen.lock().unwrap().clear();
+            driven.world.pull_failures.store(1, Ordering::SeqCst);
+            let daemon = driven.daemon(matter_changes("0.4.11", 10));
+
+            handle_line(r#"{"op":"install"}"#, &daemon);
+
+            let log = host_log(&driven.world);
+            assert!(
+                log.iter().all(|op| op.contains("maintenance=false")),
+                "{log:?}"
+            );
+            assert!(!log.iter().any(|op| op.starts_with("quiesce ")), "{log:?}");
+            assert!(driven.updates().is_empty());
+            let after = local_status(&daemon);
+            assert_eq!(after["update"], Value::Null);
+            assert_eq!(after["maintenanceMode"], false);
+            assert_eq!(after["lastUpdateResult"], before["lastUpdateResult"]);
+            assert_eq!(after["platformVersion"], "0.4.10");
+        }
+
+        #[test]
+        fn a_rollback_downloads_a_previous_image_that_was_pruned() {
+            let driven = Driven::new();
+            let daemon = driven.daemon(matter_changes("0.4.10", 9));
+            handle_line(r#"{"op":"install"}"#, &daemon);
+            *driven.world.missing_images.lock().unwrap() = vec![digest(3)];
+
+            handle_line(r#"{"op":"rollback"}"#, &daemon);
+
+            let after = local_status(&daemon);
+            assert_eq!(after["rollbackStuck"], false);
+            assert_eq!(after["maintenanceMode"], false);
+            assert_eq!(after["platformVersion"], "0.4.9");
+            assert_eq!(
+                after["lastUpdateResult"],
+                json!({"outcome": "rolledBack", "reason": "ownerRequested"})
+            );
+            assert!(driven.world.missing_images.lock().unwrap().is_empty());
         }
 
         #[test]

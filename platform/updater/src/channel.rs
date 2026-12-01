@@ -217,7 +217,16 @@ mod tests {
             Ok(())
         }
 
-        fn recreate(&self, _service: &str, _digest: &str) -> Result<(), String> {
+        fn pull(&self, _reference: &str) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn recreate(
+            &self,
+            _service: &str,
+            _digest: &str,
+            _pull: crate::install::ImagePull,
+        ) -> Result<(), String> {
             Ok(())
         }
 
