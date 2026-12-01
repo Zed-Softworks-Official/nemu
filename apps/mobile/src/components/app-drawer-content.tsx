@@ -2,7 +2,15 @@ import { cn } from '@nemu/ui/lib/utils'
 import { router, useSegments } from 'expo-router'
 import type { DrawerContentComponentProps } from 'expo-router/drawer'
 import { DrawerContentScrollView } from 'expo-router/drawer'
-import { Bolt, Home, LayoutGrid, Settings, User, X } from 'lucide-react-native'
+import {
+    Activity,
+    Bolt,
+    Home,
+    LayoutGrid,
+    Settings,
+    User,
+    X,
+} from 'lucide-react-native'
 import type { ComponentType } from 'react'
 import { Pressable, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
@@ -19,7 +27,7 @@ type DrawerLink = {
 }
 
 /** Screens opened on the active tab's Stack, so the tab bar stays. */
-type StackScreen = 'rooms' | 'settings' | 'account'
+type StackScreen = 'rooms' | 'system' | 'settings' | 'account'
 function openLink(name: DrawerLink['name'], tab: Tab) {
     if (name === 'home') {
         router.navigate('/')
@@ -40,6 +48,12 @@ const links: DrawerLink[] = [
         label: 'Rooms',
         description: 'Devices by Room',
         icon: LayoutGrid,
+    },
+    {
+        name: 'system',
+        label: 'System',
+        description: 'Controller health',
+        icon: Activity,
     },
     {
         name: 'settings',
