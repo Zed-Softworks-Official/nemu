@@ -17,13 +17,14 @@ use ed25519_dalek::VerifyingKey;
 use crate::ReleaseChannel;
 use crate::install::{
     Clock, ContainerRuntime, CoreHealth, FreeSpace, HealthView, InstallEnv, InstallError,
-    RunningService, SpaceReport, UpdaterArch, install,
+    LOG_READER_BINARY, RunningService, SpaceReport, UpdaterArch, install,
 };
 use crate::manifest::{ManifestHost, ManifestHostError};
 
 const MANIFEST_DIR: &str = "updater/manifests";
 /// Where `nemu-logs.service` listens, unless `NEMU_LOG_READER_SOCKET` says.
 const LOG_READER_SOCKET: &str = "run/logs.sock";
+const LOG_READER_UNIT: &str = "/etc/systemd/system/nemu-logs.service";
 
 /// Channel manifests read from `updater/manifests/{channel}.json`.
 ///
@@ -496,19 +497,59 @@ impl ContainerRuntime for DockerComposeRuntime {
     }
 
     fn restart_log_reader(&self) -> Result<(), String> {
-        let output = Command::new("systemctl")
-            .args(["restart", "nemu-logs.service"])
-            .output()
-            .map_err(|error| format!("could not restart the Log reader: {error}"))?;
-        if output.status.success() {
-            Ok(())
-        } else {
-            Err(format!(
-                "could not restart the Log reader: {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            ))
+        let failed = |error: String| format!("could not start the Log reader: {error}");
+        let written = install_log_reader_unit(Path::new(LOG_READER_UNIT), &self.dir)
+            .map_err(|error| failed(error.to_string()))?;
+        if written {
+            systemctl(&["daemon-reload"]).map_err(failed)?;
         }
+        systemctl(&["enable", "nemu-logs.service"]).map_err(failed)?;
+        systemctl(&["restart", "nemu-logs.service"]).map_err(failed)
     }
+}
+
+fn systemctl(args: &[&str]) -> Result<(), String> {
+    let output = Command::new("systemctl")
+        .args(args)
+        .output()
+        .map_err(|error| error.to_string())?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
+    }
+}
+
+/// Writes `nemu-logs.service` to `unit` as the installer does. `false` when
+/// it already says this.
+pub(crate) fn install_log_reader_unit(unit: &Path, controller_dir: &Path) -> std::io::Result<bool> {
+    let text = format!(
+        "[Unit]
+Description=Nemu Log reader
+Documentation=https://github.com/Zed-Softworks-Official/nemu/blob/master/docs/deployment/install.md
+After=docker.service
+
+[Service]
+Type=simple
+Environment=NEMU_DIR={dir}
+ExecStart={binary}
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+",
+        dir = controller_dir.display(),
+        binary = controller_dir.join(LOG_READER_BINARY).display(),
+    );
+    if std::fs::read_to_string(unit).is_ok_and(|current| current == text) {
+        return Ok(false);
+    }
+    if let Some(parent) = unit.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(unit, text)?;
+    Ok(true)
 }
 
 /// The Log reader is up when its socket answers anything: an empty request
@@ -643,9 +684,48 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::{
-        config_hash_label, digest_from_reference, log_reader_answers, mounted_stack_files,
-        parse_config_hashes, parse_health,
+        config_hash_label, digest_from_reference, install_log_reader_unit, log_reader_answers,
+        mounted_stack_files, parse_config_hashes, parse_health,
     };
+
+    /// The unit `scripts/install.sh` writes for a Home under `controller_dir`.
+    fn installer_log_reader_unit(controller_dir: &str) -> String {
+        let script = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../scripts/install.sh"
+        ))
+        .unwrap();
+        let start = "cat >\"${LOG_READER_UNIT_FILE}\" <<UNIT\n";
+        let body =
+            &script[script.find(start).expect("the installer writes the unit") + start.len()..];
+        let body = &body[..body.find("\nUNIT\n").expect("the heredoc ends")];
+        format!("{body}\n")
+            .replace(
+                "${LOG_READER_BIN}",
+                &format!("{controller_dir}/log-reader/nemu-logs"),
+            )
+            .replace("${INSTALL_DIR}", controller_dir)
+    }
+
+    #[test]
+    fn the_updater_writes_the_log_reader_unit_the_installer_writes_once() {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("nemu-updater-unit-{nanos}"));
+        let unit = dir.join("systemd/nemu-logs.service");
+        let home = dir.join("nemu");
+
+        assert!(install_log_reader_unit(&unit, &home).unwrap());
+        assert!(!install_log_reader_unit(&unit, &home).unwrap());
+
+        assert_eq!(
+            std::fs::read_to_string(&unit).unwrap(),
+            installer_log_reader_unit(home.to_str().unwrap())
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn the_last_service_does_not_claim_mounts_from_a_top_level_section_after_it() {
