@@ -485,11 +485,20 @@ export class ControllerConnection {
     async sendCommand(cmd: DeviceCommand): Promise<CommandResult> {
         if (!this.transport) throw notConnected('Not connected to the Home')
         try {
-            return await this.transport.sendCommand(cmd)
+            const result = await this.transport.sendCommand(cmd)
+            if (result.error?.code === MAINTENANCE_ERROR_CODE) {
+                this.updates.checkForUpdate()
+            }
+            return result
         } catch (err) {
             // The Controller answered, so this path works. A refused Command
             // for one Device must not take down control of the whole Home.
-            if (err instanceof ApiError && err.status !== undefined) throw err
+            if (err instanceof ApiError && err.status !== undefined) {
+                if (err.code === MAINTENANCE_ERROR_CODE) {
+                    this.updates.checkForUpdate()
+                }
+                throw err
+            }
             if (this.status.mode === 'lan') {
                 await this.fallbackToRelayOrOffline()
             } else if (this.status.mode === 'relay') {
@@ -1311,6 +1320,9 @@ function notConnected(message: string): ApiError {
 }
 
 const MAX_SKIPPED_TICKS = 31
+
+/** Core refuses a new Command with this while an Update holds maintenance. */
+const MAINTENANCE_ERROR_CODE = 'maintenance'
 
 /** Skips twice as many re-probe ticks after each LAN refusal in a row. */
 class LanBackoff {

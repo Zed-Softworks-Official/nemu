@@ -164,6 +164,16 @@ export class UpdateFollower {
         void this.poll(this.epoch)
     }
 
+    /**
+     * A Command was refused because the Home is in maintenance: an Update
+     * this client hasn't heard of may run, so read Release status now.
+     */
+    checkForUpdate(): void {
+        if (this.stopped || this.seen) return
+        this.clearTimer()
+        void this.poll(this.epoch)
+    }
+
     /** A Release status read, by the app or by this follower. */
     async observe(status: UpdateStatusResponse): Promise<void> {
         await this.apply(status, this.epoch)
