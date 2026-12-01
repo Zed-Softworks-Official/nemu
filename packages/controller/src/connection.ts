@@ -16,6 +16,7 @@ import {
     type DeviceCommand,
     type DeviceEvent,
     type HealthSummary,
+    type HealthTrend,
     type HistoryQuery,
     type HistoryQueryRead,
     type HomeMeterDesignation,
@@ -668,6 +669,15 @@ export class ControllerConnection {
             throw new Error('System status is not supported by this controller')
         }
         return await transport.getSystemStatus()
+    }
+
+    /** The stored 24-hour Health trend, or only what is newer than `since`. */
+    async getHealthTrend(since?: string): Promise<HealthTrend> {
+        const transport = this.requireConnectedTransport('Health trend')
+        if (!transport.getHealthTrend) {
+            throw new Error('Health trend is not supported by this controller')
+        }
+        return await transport.getHealthTrend(since)
     }
 
     async installRelease(
