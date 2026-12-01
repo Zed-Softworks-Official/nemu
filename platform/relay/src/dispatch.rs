@@ -173,6 +173,8 @@ pub(crate) enum RelayAction {
     GetSession,
     #[serde(rename = "getHealthSummary")]
     GetHealthSummary,
+    #[serde(rename = "getSystemStatus")]
+    GetSystemStatus,
 }
 
 impl RelayAction {
@@ -194,6 +196,7 @@ impl RelayAction {
                 | RelayAction::ReleaseStatus
                 | RelayAction::GetSession
                 | RelayAction::GetHealthSummary
+                | RelayAction::GetSystemStatus
         )
     }
 
@@ -514,6 +517,10 @@ pub(crate) async fn dispatch(
         RelayAction::GetHealthSummary => body_outcome(
             "healthSummary",
             nemu_home::health::read_health_summary(&state.home, auth).await,
+        ),
+        RelayAction::GetSystemStatus => body_outcome(
+            "systemStatus",
+            nemu_home::system::read_system_status(&state.home, auth).await,
         ),
         RelayAction::ReleaseStatus => body_outcome(
             "releaseStatus",

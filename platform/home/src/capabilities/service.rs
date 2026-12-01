@@ -40,9 +40,15 @@ pub struct CapabilityService {
 }
 
 impl CapabilityService {
-    pub fn new(pool: DbPool, history_pool: DbPool, config: crate::config::HomeConfig) -> Self {
+    pub fn new(
+        pool: DbPool,
+        history_pool: DbPool,
+        config: crate::config::HomeConfig,
+        host: Arc<dyn nemu_system::Host>,
+    ) -> Self {
         let postgres_data_dir = Arc::new(super::history_budget::PostgresDataDir::new(
             config.postgres_data_dir,
+            host,
         ));
         let admission = Arc::new(super::admission_journal::AdmissionStatus::default());
         let (diagnostic_tx, diagnostic_rx) = mpsc::unbounded_channel();

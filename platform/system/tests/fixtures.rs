@@ -178,3 +178,13 @@ fn filesystem_usage_of_a_missing_path_is_unavailable() {
         Err(Unavailable::Missing { .. })
     ));
 }
+
+#[test]
+fn the_device_tree_model_is_read_from_firmware_mounted_elsewhere() {
+    let firmware = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("fixtures/rpi5/sys/firmware");
+    let reader = fixture("amd64-no-thermal").with_firmware_at(firmware);
+    assert_eq!(
+        reader.readings().model.unwrap(),
+        HostModel::Model("Raspberry Pi 5 Model B Rev 1.0".into())
+    );
+}

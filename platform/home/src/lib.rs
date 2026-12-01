@@ -32,6 +32,7 @@ pub mod relay_requests;
 pub mod session;
 pub mod setup;
 mod state;
+pub mod system;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 pub mod updater_control;

@@ -157,10 +157,16 @@ async fn main() {
         .max_size(capabilities::history_query::HISTORY_QUERY_POOL_SIZE)
         .build()
         .expect("failed to create history query pool");
+    let reader = nemu_system::HostReader::rooted_at("/");
+    let host: Arc<dyn nemu_system::Host> = Arc::new(match &config.host_firmware {
+        Some(firmware) => reader.with_firmware_at(firmware),
+        None => reader,
+    });
     let capabilities = Arc::new(CapabilityService::new(
         pool.clone(),
         history_pool,
         config.home.clone(),
+        Arc::clone(&host),
     ));
     let home = Home {
         db: pool,
@@ -177,6 +183,7 @@ async fn main() {
         commands: Arc::new(mqtt_handle.clone()),
         events,
         health: Arc::new(HealthFlags::default()),
+        system: Arc::new(nemu_home::system::SystemMonitor::new(host)),
         identity,
         pairing_runs: Arc::default(),
         local_sessions: Arc::default(),
@@ -190,6 +197,7 @@ async fn main() {
     home.capabilities.spawn_freshness_loop();
     home.capabilities.spawn_history_loop();
     retention::spawn(home.clone());
+    nemu_home::system::spawn_sampler(home.clone());
     let relay = RelayState::new(home.clone(), convex);
 
     spawn_mqtt_loop(home.clone(), mqtt_handle, eventloop);

@@ -120,7 +120,11 @@ pub(super) fn outside_correction_window(
 impl HistoryGate {
     #[cfg(test)]
     pub(super) fn with_capacity(capacity: usize) -> Self {
-        Self::new(capacity, Arc::default(), Arc::default())
+        let data_dir = super::history_budget::PostgresDataDir::new(
+            None,
+            Arc::new(nemu_system::HostReader::rooted_at("/")),
+        );
+        Self::new(capacity, Arc::new(data_dir), Arc::default())
     }
 
     /// A gate that stops admission when the filesystem under `data_dir` drops

@@ -8,3 +8,4 @@ mod invitation_tests;
 mod local_access_tests;
 mod local_pairing_tests;
 mod routing_tests;
+mod system_status_tests;
