@@ -382,7 +382,7 @@ async fn sample(home: &Home) -> Sample {
 /// One pass of Core's sampler: samples the host and services, and keeps
 /// the Health trend.
 pub async fn tick(home: &Home) {
-    let (cpu, services) = sample(home).await;
+    let Sample { cpu, services, .. } = sample(home).await;
     let readings = home.system.host.readings();
     let host = HostSample {
         cpu_percent: cpu.value(),
