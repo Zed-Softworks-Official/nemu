@@ -214,6 +214,14 @@ export class FakeController {
     serviceLog: ServiceLogSnapshot = { lines: [], truncated: false }
     /** Set false to act as a Controller whose Log reader isn't answering. */
     logReaderAvailable = true
+    /**
+     * What Core sends right behind a tail's snapshot, in the same batch, so
+     * the client hears it before it sees the tail start.
+     */
+    serviceLogTailBurst: {
+        lines: string[]
+        end?: Exclude<ServiceLogTailEndReason, 'lanLost'>
+    } = { lines: [] }
     /** Service log reads Core passed to the Log reader. */
     readonly serviceLogRequests: ({
         via: TransportMode
@@ -669,6 +677,12 @@ export class FakeController {
         this.serviceLogTailRequests.push({ via: transport.mode, ...request })
         const tail = { transport, listener }
         this.serviceLogTails.add(tail)
+        for (const line of this.serviceLogTailBurst.lines) listener.onLine(line)
+        const { end } = this.serviceLogTailBurst
+        if (end !== undefined) {
+            this.serviceLogTails.delete(tail)
+            listener.onEnd(end)
+        }
         return {
             snapshot: structuredClone(this.serviceLog),
             close: () => {

@@ -111,12 +111,23 @@ export function ServiceLogSheet({
                 if (current) setRead(shown(snapshot, start))
             }, fail)
         } else {
+            // Core can send lines, or the end, in the same batch as the
+            // start, before this effect sees the tail.
+            const early: { lines: string[]; end: Feed } = {
+                lines: [],
+                end: 'tailing',
+            }
+            let showing = false
             connection
                 .tailServiceLog(
                     { service },
                     {
                         onLine: (line) => {
                             if (!current) return
+                            if (!showing) {
+                                early.lines.push(line)
+                                return
+                            }
                             setRead((last) =>
                                 last.kind === 'shown' && last.feed === 'tailing'
                                     ? {
@@ -130,6 +141,10 @@ export function ServiceLogSheet({
                         },
                         onEnd: (reason) => {
                             if (!current) return
+                            if (!showing) {
+                                early.end = reason
+                                return
+                            }
                             setRead((last) =>
                                 last.kind === 'shown'
                                     ? { ...last, feed: reason }
@@ -144,7 +159,19 @@ export function ServiceLogSheet({
                         return
                     }
                     tail = started
-                    setRead(shown(started.snapshot, 'tailing'))
+                    showing = true
+                    setRead(
+                        shown(
+                            {
+                                ...started.snapshot,
+                                lines: [
+                                    ...started.snapshot.lines,
+                                    ...early.lines,
+                                ],
+                            },
+                            early.end
+                        )
+                    )
                 }, fail)
         }
         return () => {
