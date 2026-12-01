@@ -681,6 +681,17 @@ export class FakeController {
         for (const { listener } of this.serviceLogTails) listener.onLine(line)
     }
 
+    /**
+     * Core ends every tail: `idle` after 30 minutes without a client
+     * message, or `closed` when the service's log itself ends.
+     */
+    endEveryServiceLogTail(reason: 'idle' | 'closed'): void {
+        for (const tail of this.serviceLogTails) {
+            this.serviceLogTails.delete(tail)
+            tail.listener.onEnd(reason)
+        }
+    }
+
     /** @internal Ends the tails `transport` carries. */
     endServiceLogTails(
         transport: FakeTransport,
