@@ -11,6 +11,13 @@ crons.interval(
 )
 
 crons.interval(
+    'cleanup connection-setup offers',
+    { minutes: 1 },
+    internal.setup.cleanup,
+    {}
+)
+
+crons.interval(
     'cleanup Controller challenges',
     { minutes: 5 },
     internal.controllers.cleanupChallenges,
