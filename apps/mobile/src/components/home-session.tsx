@@ -29,6 +29,7 @@ import {
 import {
     createHomeNetwork,
     type HomeNetwork,
+    type HomeSubnetStore,
     type NetworkReader,
 } from '~/lib/home-network'
 import type { LanBrowser } from '~/lib/mdns-browser'
@@ -71,6 +72,7 @@ export type HomeSessionServices = {
     /** This phone's Access Client keys, one record per Home. */
     accessClientKeyStore: AccessClientKeyStore
     activeHomeStore: ActiveHomeStore
+    homeSubnetStore: HomeSubnetStore
     /** Override Controller network access (tests only). */
     connectors?: Partial<ControllerConnectors>
     /** This phone's network state; expo-network by default. */
@@ -214,8 +216,13 @@ export function HomeSessionProvider({
     relayAllowed = true,
     children,
 }: HomeSessionProviderProps) {
-    const { accessClientKeyStore, activeHomeStore, connectors, network } =
-        services
+    const {
+        accessClientKeyStore,
+        activeHomeStore,
+        homeSubnetStore,
+        connectors,
+        network,
+    } = services
     const [selectedId, setSelectedId] = useState(() => activeHomeStore.get())
     // A Home being claimed or joined by Invitation. It is not in the Home
     // list until the Controller records the Membership in Convex.
@@ -330,13 +337,14 @@ export function HomeSessionProvider({
         (notice?: string) => {
             if (!selectedId) return
             void accessClientKeyStore.clear(selectedId).catch(() => {})
+            homeSubnetStore.clear(selectedId)
             setPairingChange({
                 controllerId: selectedId,
                 paired: false,
                 notice,
             })
         },
-        [accessClientKeyStore, selectedId]
+        [accessClientKeyStore, homeSubnetStore, selectedId]
     )
 
     const identify = useCallback(
@@ -381,10 +389,9 @@ export function HomeSessionProvider({
         [accessClientKeyStore, browseLan, identify, services]
     )
 
-    // Each Home learns its own subnet, so a new Home starts unknown.
     const homeNetwork = useMemo(
-        () => createHomeNetwork(network),
-        [network, activeHome?.controllerId]
+        () => createHomeNetwork(homeSubnetStore, activeId, network),
+        [homeSubnetStore, activeId, network]
     )
     const controllerConnectors = useMemo(
         () => ({ ...connectors, onHomeNetwork: homeNetwork.check }),

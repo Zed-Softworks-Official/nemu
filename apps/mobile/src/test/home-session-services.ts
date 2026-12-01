@@ -9,7 +9,7 @@ import {
 import { NetworkStateType } from 'expo-network'
 
 import type { HomeSessionServices } from '~/components/home-session'
-import type { NetworkReader } from '~/lib/home-network'
+import type { HomeSubnetStore, NetworkReader } from '~/lib/home-network'
 
 /**
  * This phone's network as `controller.clientNetwork` describes it: on the
@@ -28,6 +28,20 @@ export function fakePhoneNetwork(controller: FakeController): NetworkReader {
         }),
         getIpAddressAsync: async () =>
             type() === NetworkStateType.WIFI ? '192.168.1.23' : '0.0.0.0',
+    }
+}
+
+/** Subnets kept in memory, which outlive a provider like the secure store. */
+export function createMemoryHomeSubnetStore(): HomeSubnetStore {
+    const subnets = new Map<string, string>()
+    return {
+        get: (controllerId) => subnets.get(controllerId) ?? null,
+        set: (controllerId, subnet) => {
+            subnets.set(controllerId, subnet)
+        },
+        clear: (controllerId) => {
+            subnets.delete(controllerId)
+        },
     }
 }
 
@@ -68,6 +82,7 @@ export async function pairedServices(
                 selected = null
             },
         },
+        homeSubnetStore: createMemoryHomeSubnetStore(),
         connectors: {
             ...fakeControllerConnectors(controller),
             discover: async () =>
