@@ -3,22 +3,20 @@
  * and mobile word and colour the same reading the same way. Each surface maps
  * a tone to its own styles.
  */
-import type {
-    Reading,
-    ReadingLevel,
-    ServiceReport,
-    ServiceStatus,
-} from '@nemu/protocol'
+import type { Reading, ReadingLevel, ServiceStatus } from '@nemu/protocol'
 
 export type ReadingTone = 'ok' | 'warning' | 'critical' | 'unavailable'
 
-/** A reading with no value never shows as healthy, whatever its level. */
-export function readingTone(reading: Reading): ReadingTone {
-    return reading.value === null ? 'unavailable' : reading.level
+const LEVEL_TONE: Record<ReadingLevel, ReadingTone> = {
+    ok: 'ok',
+    warning: 'warning',
+    critical: 'critical',
+    unavailable: 'unavailable',
 }
 
-export function serviceTone(report: ServiceReport): ReadingTone {
-    return report.level
+/** The tone for a reading's or a service's level. */
+export function levelTone(level: ReadingLevel): ReadingTone {
+    return LEVEL_TONE[level]
 }
 
 export const levelLabel: Record<ReadingLevel, string> = {

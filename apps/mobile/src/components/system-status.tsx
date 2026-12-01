@@ -5,11 +5,10 @@ import {
     formatSince,
     formatUsage,
     levelLabel,
+    levelTone,
     type ReadingTone,
-    readingTone,
     serviceLabel,
     serviceStatusLabel,
-    serviceTone,
 } from '@nemu/controller/system'
 import type { Reading, ServiceReport, SystemStatus } from '@nemu/protocol'
 import { cn } from '@nemu/ui/lib/utils'
@@ -259,7 +258,7 @@ function ReadingRow({
         <Row
             label={label}
             stale={stale}
-            tone={readingTone(reading)}
+            tone={levelTone(reading.level)}
             value={value}
         />
     )
@@ -280,7 +279,7 @@ function ServiceRow({
         <Row
             label={serviceLabel(report.service)}
             stale={stale}
-            tone={serviceTone(report)}
+            tone={levelTone(report.level)}
             value={duration === null ? status : `${status} for ${duration}`}
         />
     )
