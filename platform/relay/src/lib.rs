@@ -2,11 +2,11 @@
 //! dispatcher, which maps Relay actions to `nemu-home` operations. It also
 //! owns the cloud link: Convex registration and the Controller session.
 
+mod claim_window;
 mod client;
 mod dispatch;
 pub mod handler;
-mod handshake;
-mod local_links;
+pub mod link;
 mod outbox_sink;
 pub mod registration;
 mod state;
