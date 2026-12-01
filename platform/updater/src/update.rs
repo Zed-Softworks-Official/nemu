@@ -258,6 +258,9 @@ fn begin(
 
 fn finish(controller_dir: &Path, result: &UpdateResult) {
     write(&controller_dir.join(RESULT_FILE), result);
+}
+
+pub(crate) fn close(controller_dir: &Path) {
     let _ = std::fs::remove_file(controller_dir.join(UPDATE_FILE));
 }
 
