@@ -1,5 +1,18 @@
-import { FakeController } from '@nemu/controller/testing'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { ControllerProvider } from '@nemu/controller'
+import {
+    FakeController,
+    fakeAccessClientKeyStore,
+    fakeControllerConnectors,
+} from '@nemu/controller/testing'
+import {
+    act,
+    fireEvent,
+    render,
+    screen,
+    waitFor,
+    within,
+} from '@testing-library/react'
+import { type ReactNode, useState } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
     DASHBOARD_ACCESS_CLIENT_ID,
@@ -22,6 +35,19 @@ async function shownLines(): Promise<string[]> {
     return within(list)
         .getAllByRole('listitem')
         .map((line) => line.textContent ?? '')
+}
+
+/** Mounts `children` until "Close page", leaving the Controller connected. */
+function Closable({ children }: { children: ReactNode }) {
+    const [open, setOpen] = useState(true)
+    return (
+        <>
+            {open ? children : null}
+            <button onClick={() => setOpen(false)} type="button">
+                Close page
+            </button>
+        </>
+    )
 }
 
 function textOf(blob: Blob): Promise<string> {
@@ -59,7 +85,11 @@ describe('Service log page', () => {
                 'zigbee started',
                 'coordinator [redacted]',
             ])
-            expect(controller.serviceLogRequests).toEqual([
+            expect(
+                lanReachable
+                    ? controller.serviceLogTailRequests
+                    : controller.serviceLogRequests
+            ).toEqual([
                 {
                     via: lanReachable ? 'lan' : 'relay',
                     service: 'zigbee',
@@ -68,6 +98,278 @@ describe('Service log page', () => {
             ])
         })
     }
+
+    describe('live tail on the Home network', () => {
+        it('starts from the snapshot, then appends each new line', async () => {
+            const controller = home()
+            controller.serviceLog = {
+                lines: ['core started'],
+                truncated: false,
+            }
+            renderWithController(<ServiceLog service="core" />, controller)
+            expect(await shownLines()).toEqual(['core started'])
+            expect(screen.getByText('Live')).toBeInTheDocument()
+
+            act(() => {
+                controller.appendServiceLog('device [redacted] joined')
+                controller.appendServiceLog('device [redacted] left')
+            })
+
+            expect(await shownLines()).toEqual([
+                'core started',
+                'device [redacted] joined',
+                'device [redacted] left',
+            ])
+            expect(controller.serviceLogTailRequests).toEqual([
+                {
+                    via: 'lan',
+                    service: 'core',
+                    since: '2026-11-29T14:05:00.000Z',
+                },
+            ])
+            expect(controller.serviceLogRequests).toEqual([])
+        })
+
+        it('holds new lines while paused and shows them on resume', async () => {
+            const controller = home()
+            controller.serviceLog = {
+                lines: ['core started'],
+                truncated: false,
+            }
+            renderWithController(<ServiceLog service="core" />, controller)
+            await shownLines()
+
+            fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+            act(() => {
+                controller.appendServiceLog('while paused 1')
+                controller.appendServiceLog('while paused 2')
+            })
+
+            expect(await shownLines()).toEqual(['core started'])
+            expect(screen.getByText('Paused · 2 new lines')).toBeInTheDocument()
+
+            fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
+            act(() => controller.appendServiceLog('after resume'))
+
+            expect(await shownLines()).toEqual([
+                'core started',
+                'while paused 1',
+                'while paused 2',
+                'after resume',
+            ])
+            expect(screen.getByText('Live')).toBeInTheDocument()
+            expect(controller.serviceLogTailRequests).toHaveLength(1)
+        })
+
+        it('keeps the latest 2,000 lines and drops the oldest', async () => {
+            const controller = home()
+            controller.serviceLog = {
+                lines: Array.from({ length: 1_999 }, (_, n) => `line ${n + 1}`),
+                truncated: false,
+            }
+            renderWithController(<ServiceLog service="core" />, controller)
+            expect(await shownLines()).toHaveLength(1_999)
+            expect(screen.getByText('1,999 lines')).toBeInTheDocument()
+
+            act(() => {
+                for (const line of ['new 1', 'new 2', 'new 3']) {
+                    controller.appendServiceLog(line)
+                }
+            })
+
+            const lines = await shownLines()
+            expect(lines).toHaveLength(2_000)
+            expect(lines.slice(0, 2)).toEqual(['line 3', 'line 4'])
+            expect(lines.slice(-3)).toEqual(['new 1', 'new 2', 'new 3'])
+            expect(
+                screen.getByText(
+                    '2,000 lines · older lines dropped to keep the latest 2,000'
+                )
+            ).toBeInTheDocument()
+        })
+
+        it('freezes when the Home network is lost, and does not move to Relay on its own', async () => {
+            const controller = home()
+            controller.serviceLog = {
+                lines: ['core started'],
+                truncated: false,
+            }
+            renderWithController(<ServiceLog service="core" />, controller)
+            await shownLines()
+
+            act(() => {
+                controller.appendServiceLog('before the drop')
+                controller.loseLan()
+                controller.appendServiceLog('after the drop')
+            })
+
+            const frozen = await screen.findByRole('status')
+            expect(
+                within(frozen).getByText('Live tail needs the Home network')
+            ).toBeInTheDocument()
+            expect(await shownLines()).toEqual([
+                'core started',
+                'before the drop',
+            ])
+            expect(screen.queryByText('Live')).not.toBeInTheDocument()
+            expect(
+                screen.queryByRole('button', { name: 'Pause' })
+            ).not.toBeInTheDocument()
+            expect(controller.serviceLogRequests).toEqual([])
+
+            controller.serviceLog = {
+                lines: ['read over Relay'],
+                truncated: false,
+            }
+            fireEvent.click(
+                within(frozen).getByRole('button', { name: 'Try again' })
+            )
+
+            await waitFor(async () =>
+                expect(await shownLines()).toEqual(['read over Relay'])
+            )
+            expect(controller.serviceLogRequests).toEqual([
+                {
+                    via: 'relay',
+                    service: 'core',
+                    since: '2026-11-29T14:05:00.000Z',
+                },
+            ])
+            expect(
+                screen.getByText(
+                    'Snapshot. Live tail works on your Home network.'
+                )
+            ).toBeInTheDocument()
+        })
+
+        it('freezes after 30 minutes without activity, and resumes with a new tail', async () => {
+            const controller = home()
+            controller.serviceLog = {
+                lines: ['core started'],
+                truncated: false,
+            }
+            renderWithController(<ServiceLog service="core" />, controller)
+            await shownLines()
+
+            fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+            act(() => {
+                controller.appendServiceLog('held while paused')
+                controller.endServiceLogTailsFromCore('idle')
+            })
+
+            const frozen = await screen.findByRole('status')
+            expect(
+                within(frozen).getByText(
+                    'Live tail stopped after 30 minutes without activity'
+                )
+            ).toBeInTheDocument()
+            expect(await shownLines()).toEqual([
+                'core started',
+                'held while paused',
+            ])
+            expect(
+                screen.queryByRole('button', { name: 'Resume' })
+            ).not.toBeInTheDocument()
+
+            controller.serviceLog = {
+                lines: ['tailing again'],
+                truncated: false,
+            }
+            fireEvent.click(
+                within(frozen).getByRole('button', { name: 'Resume live tail' })
+            )
+
+            await waitFor(async () =>
+                expect(await shownLines()).toEqual(['tailing again'])
+            )
+            expect(screen.getByText('Live')).toBeInTheDocument()
+            expect(controller.serviceLogTailRequests).toHaveLength(2)
+        })
+
+        it("freezes when the service's log ends", async () => {
+            const controller = home()
+            controller.serviceLog = { lines: ['matter up'], truncated: false }
+            renderWithController(<ServiceLog service="matter" />, controller)
+            await shownLines()
+
+            act(() => controller.endServiceLogTailsFromCore('closed'))
+
+            const frozen = await screen.findByRole('status')
+            expect(
+                within(frozen).getByText('Live tail ended')
+            ).toBeInTheDocument()
+            expect(
+                within(frozen).getByRole('button', { name: 'Resume live tail' })
+            ).toBeInTheDocument()
+        })
+
+        it('ends its tail when the page closes, and says when the Controller already runs four', async () => {
+            const controller = home()
+            controller.serviceLog = { lines: ['core up'], truncated: false }
+            renderWithController(
+                <Closable>
+                    <ServiceLog service="core" />
+                </Closable>,
+                controller
+            )
+            await shownLines()
+            fireEvent.click(screen.getByRole('button', { name: 'Close page' }))
+
+            renderWithController(
+                (
+                    [
+                        'core',
+                        'zigbee',
+                        'matter',
+                        'updater',
+                        'mqttBroker',
+                    ] as const
+                ).map((service) => (
+                    <ServiceLog key={service} service={service} />
+                )),
+                controller
+            )
+
+            const alert = await screen.findByRole('alert')
+            expect(
+                within(alert).getByText(
+                    '4 Service logs are already live on this Controller'
+                )
+            ).toBeInTheDocument()
+            expect(screen.getAllByRole('alert')).toHaveLength(1)
+            expect(controller.serviceLogTailRequests).toHaveLength(5)
+        })
+    })
+
+    it('waits for a new Controller connection to connect before reading from it', async () => {
+        const controller = home()
+        controller.serviceLog = { lines: ['core started'], truncated: false }
+        const keys = fakeAccessClientKeyStore({
+            [controller.controllerId]: DASHBOARD_ACCESS_CLIENT_ID,
+        })
+        const connectors = fakeControllerConnectors(controller)
+        const page = (lanCandidates: string[]) => (
+            <ControllerProvider
+                accessClientKeyStore={keys}
+                connectors={connectors}
+                controllerId={controller.controllerId}
+                lanCandidates={lanCandidates}
+            >
+                <ServiceLog service="core" />
+            </ControllerProvider>
+        )
+        const view = render(page([controller.baseUrl]))
+        expect(await shownLines()).toEqual(['core started'])
+
+        view.rerender(page([controller.baseUrl]))
+
+        await waitFor(() =>
+            expect(controller.serviceLogTailRequests).toHaveLength(2)
+        )
+        expect(await shownLines()).toEqual(['core started'])
+        expect(screen.getByText('Live')).toBeInTheDocument()
+        expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    })
 
     it('reads a new snapshot when the Owner picks another since range', async () => {
         const controller = home()
@@ -92,7 +394,7 @@ describe('Service log page', () => {
             within(range).getByRole('button', { name: '15 min' })
         ).toHaveAttribute('aria-pressed', 'true')
         expect(
-            controller.serviceLogRequests.map((request) => request.since)
+            controller.serviceLogTailRequests.map((request) => request.since)
         ).toEqual(['2026-11-29T14:05:00.000Z', '2026-11-30T13:50:00.000Z'])
 
         for (const [label, since] of [
@@ -101,7 +403,9 @@ describe('Service log page', () => {
         ] as const) {
             fireEvent.click(within(range).getByRole('button', { name: label }))
             await waitFor(() =>
-                expect(controller.serviceLogRequests.at(-1)?.since).toBe(since)
+                expect(controller.serviceLogTailRequests.at(-1)?.since).toBe(
+                    since
+                )
             )
         }
     })
@@ -131,7 +435,7 @@ describe('Service log page', () => {
             'retrying after error',
         ])
         expect(screen.getByText('2 of 3 lines')).toBeInTheDocument()
-        expect(controller.serviceLogRequests).toHaveLength(1)
+        expect(controller.serviceLogTailRequests).toHaveLength(1)
 
         fireEvent.change(
             screen.getByRole('searchbox', { name: 'Search lines' }),
