@@ -80,16 +80,16 @@ export function ServiceLogSheet({
 }) {
     const { status, connection, getServiceLog } = useController()
     const connected = isConnected(status)
-    const [start, setStart] = useState<{ mode: 'lan' | 'relay' } | null>(null)
+    const [start, setStart] = useState<{ live: boolean } | null>(null)
     const [read, setRead] = useState<Read>({ kind: 'reading' })
     const label = serviceLabel(service)
 
     useEffect(() => {
         if (start !== null) return
         if (status.mode === 'lan' || status.mode === 'relay') {
-            setStart({ mode: status.mode })
+            setStart({ live: status.lanSocket === 'open' })
         }
-    }, [start, status.mode])
+    }, [start, status.mode, status.lanSocket])
 
     useEffect(() => {
         if (start === null) return
@@ -98,7 +98,7 @@ export function ServiceLogSheet({
         const fail = (error: unknown) => {
             if (current) setRead({ kind: 'failed', failure: failureOf(error) })
         }
-        if (start.mode === 'relay') {
+        if (!start.live) {
             getServiceLog({ service }).then((snapshot) => {
                 if (current) setRead(shown(snapshot, 'snapshot'))
             }, fail)
@@ -241,8 +241,7 @@ const FEED_COPY: Record<
 > = {
     snapshot: {
         title: 'Live tail needs the Home network',
-        description:
-            'This is a snapshot of the most recent lines, read over the Relay.',
+        description: 'This is a snapshot of the most recent lines.',
         action: 'Refresh',
     },
     lanLost: {
