@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-
+import {
+    controllerReplySchema,
+    controllerRequestSchema,
+} from './controller-request.ts'
 import {
     accessClientApprovalStatusSchema,
     accessClientApprovalsResponseSchema,
@@ -12,7 +15,6 @@ import {
     sealedPairRequestSchema,
     signedPairingStartSchema,
 } from './index.ts'
-import { relayReplyMessageSchema, relayRequestMessageSchema } from './relay.ts'
 
 const grant = {
     controllerId: 'nemu_0123456789abcdef',
@@ -148,7 +150,7 @@ describe('Local pairing without a Pairing code (ADR-0039)', () => {
 
     it('lists and decides approval requests over Relay', () => {
         assert.deepEqual(
-            relayRequestMessageSchema.parse({
+            controllerRequestSchema.parse({
                 type: 'listAccessClientApprovals',
             }),
             { type: 'listAccessClientApprovals' }
@@ -158,16 +160,16 @@ describe('Local pairing without a Pairing code (ADR-0039)', () => {
             approvalId: 'apr_1',
             decision: 'approve',
         }
-        assert.deepEqual(relayRequestMessageSchema.parse(decide), decide)
+        assert.deepEqual(controllerRequestSchema.parse(decide), decide)
         assert.deepEqual(
-            relayReplyMessageSchema.parse({
+            controllerReplySchema.parse({
                 type: 'accessClientApprovals',
                 approvals: [approval],
             }),
             { type: 'accessClientApprovals', approvals: [approval] }
         )
         assert.deepEqual(
-            relayReplyMessageSchema.parse({
+            controllerReplySchema.parse({
                 type: 'accessClientApproval',
                 approval: { ...approval, state: 'approved' },
             }),

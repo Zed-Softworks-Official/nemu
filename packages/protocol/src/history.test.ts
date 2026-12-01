@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import {
+    controllerReplySchema,
+    controllerRequestSchema,
+} from './controller-request.ts'
 import { clientWsMessageSchema } from './events.ts'
 import {
     designateHomeMeterMessageSchema,
@@ -9,7 +13,6 @@ import {
     historyQueryResultSchema,
     homeMeterDesignationResultSchema,
 } from './history.ts'
-import { relayReplyMessageSchema, relayRequestMessageSchema } from './relay.ts'
 
 const deviceId = '6f1d7c6a-6a2e-4d0a-9c3e-3d6c1b9a4e21'
 const capabilityId = '2b7e1c4a-8f3d-4a6b-9c1e-5d8a7b6c4e32'
@@ -91,7 +94,7 @@ describe('history query messages', () => {
             ...query,
             requestId: 'req-1',
         })
-        const relay = relayRequestMessageSchema.parse(query)
+        const relay = controllerRequestSchema.parse(query)
         assert.equal(lan.type, 'historyQuery')
         assert.equal(relay.type, 'historyQuery')
         if (
@@ -110,7 +113,7 @@ describe('history query messages', () => {
 
     it('parses a member result without operational health', () => {
         const parsed = historyQueryResultSchema.parse(memberResult)
-        const relay = relayReplyMessageSchema.parse(memberResult)
+        const relay = controllerReplySchema.parse(memberResult)
         assert.equal(parsed.health, undefined)
         assert.equal('health' in memberResult, false)
         assert.equal('queue' in memberResult, false)
@@ -136,7 +139,7 @@ describe('history query messages', () => {
             scope: { type: 'home' },
             requestId: 'req-home',
         })
-        const relay = relayRequestMessageSchema.parse({
+        const relay = controllerRequestSchema.parse({
             ...query,
             scope: { type: 'home' },
         })
@@ -161,7 +164,7 @@ describe('history query messages', () => {
             ...selection,
             requestId: 'req-designate',
         })
-        const relay = relayRequestMessageSchema.parse(selection)
+        const relay = controllerRequestSchema.parse(selection)
         assert.equal(lan.type, 'designateHomeMeter')
         assert.equal(relay.type, 'designateHomeMeter')
         designateHomeMeterMessageSchema.parse(selection)
@@ -191,7 +194,7 @@ describe('history query messages', () => {
             },
         })
         assert.equal(result.designation?.powerCapabilityId, capabilityId)
-        const relayResult = relayReplyMessageSchema.parse(result)
+        const relayResult = controllerReplySchema.parse(result)
         assert.equal(relayResult.type, 'homeMeterDesignation')
         assert.throws(() =>
             designateHomeMeterMessageSchema.parse({
@@ -219,7 +222,7 @@ describe('history query messages', () => {
             ...continued,
             requestId: 'req-2',
         })
-        const relay = relayRequestMessageSchema.parse(continued)
+        const relay = controllerRequestSchema.parse(continued)
         assert.equal(lan.type, 'historyQuery')
         assert.equal(relay.type, 'historyQuery')
         const cursorOnly = {
@@ -227,7 +230,7 @@ describe('history query messages', () => {
             cursor: 'hqc_opaque',
         }
         clientWsMessageSchema.parse({ ...cursorOnly, requestId: 'req-3' })
-        relayRequestMessageSchema.parse(cursorOnly)
+        controllerRequestSchema.parse(cursorOnly)
         const monthly = historyQueryResultSchema.parse({
             ...memberResult,
             incomplete: false,
@@ -251,7 +254,7 @@ describe('history query messages', () => {
             reason: 'cursor_expired' as const,
         }
         const parsed = historyQueryRestartSchema.parse(restart)
-        const relay = relayReplyMessageSchema.parse(restart)
+        const relay = controllerReplySchema.parse(restart)
         assert.equal(parsed.reason, 'cursor_expired')
         assert.equal('series' in parsed, false)
         assert.equal(relay.type, 'historyQueryRestart')
@@ -316,7 +319,7 @@ describe('history query messages', () => {
             breakdown: true,
             requestId: 'req-breakdown',
         })
-        const relayBreakdown = relayRequestMessageSchema.parse({
+        const relayBreakdown = controllerRequestSchema.parse({
             ...query,
             scope: { type: 'home' as const },
             breakdown: true,
@@ -332,7 +335,7 @@ describe('history query messages', () => {
             assert.equal(lanBreakdown.breakdown, true)
             assert.equal(relayBreakdown.breakdown, true)
         }
-        const relayResult = relayReplyMessageSchema.parse(withShare)
+        const relayResult = controllerReplySchema.parse(withShare)
         assert.equal(relayResult.type, 'historyQueryResult')
         if (relayResult.type === 'historyQueryResult') {
             assert.equal(

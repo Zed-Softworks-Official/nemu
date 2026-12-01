@@ -2,8 +2,11 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { assignRoomRequestSchema, deleteRoomRequestSchema } from './api.ts'
+import {
+    controllerReplySchema,
+    controllerRequestSchema,
+} from './controller-request.ts'
 import { deviceSchema } from './device.ts'
-import { relayReplyMessageSchema, relayRequestMessageSchema } from './relay.ts'
 
 const lamp = {
     id: 'lamp',
@@ -32,14 +35,14 @@ describe('Device and Room setup requests over Relay', () => {
         { type: 'deleteRoom', roomId: 'den', destinationRoomId: null },
     ]) {
         it(`carries ${message.type} unchanged`, () => {
-            const envelope = relayRequestMessageSchema.parse(message)
+            const envelope = controllerRequestSchema.parse(message)
             assert.deepEqual(envelope, message)
         })
     }
 
     it('rejects a Room deletion without a destination', () => {
         assert.equal(
-            relayRequestMessageSchema.safeParse({
+            controllerRequestSchema.safeParse({
                 type: 'deleteRoom',
                 roomId: 'den',
             }).success,
@@ -49,7 +52,7 @@ describe('Device and Room setup requests over Relay', () => {
 
     it('rejects a rename without a name', () => {
         assert.equal(
-            relayRequestMessageSchema.safeParse({
+            controllerRequestSchema.safeParse({
                 type: 'renameDevice',
                 deviceId: 'lamp',
                 name: ' ',
@@ -61,7 +64,7 @@ describe('Device and Room setup requests over Relay', () => {
 
 describe('Device and Room setup outcomes over Relay', () => {
     it('returns the updated Device in the same shape as LAN', () => {
-        const parsed = relayReplyMessageSchema.parse({
+        const parsed = controllerReplySchema.parse({
             type: 'device',
             device: lamp,
         })
@@ -73,7 +76,7 @@ describe('Device and Room setup outcomes over Relay', () => {
     })
 
     it('returns the created or renamed Room', () => {
-        const parsed = relayReplyMessageSchema.parse({
+        const parsed = controllerReplySchema.parse({
             type: 'room',
             room: { id: 'den', name: 'Den', sortOrder: 0 },
         })

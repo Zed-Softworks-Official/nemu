@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-
+import {
+    controllerReplySchema,
+    controllerRequestSchema,
+} from './controller-request.ts'
 import { clientWsMessageSchema } from './events.ts'
-import { relayReplyMessageSchema, relayRequestMessageSchema } from './relay.ts'
 import {
     loggedServiceSchema,
     serviceLogTailEventSchema,
@@ -34,11 +36,11 @@ describe('Service log over Relay', () => {
                 since: '2026-11-30T10:00:00Z',
             },
         ]) {
-            assert.deepEqual(relayRequestMessageSchema.parse(request), request)
+            assert.deepEqual(controllerRequestSchema.parse(request), request)
         }
         for (const service of ['wifi', 'relayLink', 'convexLink']) {
             assert.equal(
-                relayRequestMessageSchema.safeParse({
+                controllerRequestSchema.safeParse({
                     type: 'getServiceLog',
                     service,
                 }).success,
@@ -54,7 +56,7 @@ describe('Service log over Relay', () => {
             lines: ['core started', 'device [redacted] joined'],
             truncated: true,
         }
-        assert.deepEqual(relayReplyMessageSchema.parse(reply), reply)
+        assert.deepEqual(controllerReplySchema.parse(reply), reply)
     })
 })
 

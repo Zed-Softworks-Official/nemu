@@ -11,7 +11,13 @@ import {
     assignRoomRequestSchema,
     type CommandResult,
     type CommissionResponse,
+    type ControllerPush,
+    type ControllerReply,
+    type ControllerRequest,
     type CreateRoomRequest,
+    controllerPushSchema,
+    controllerReplySchema,
+    controllerRequestSchema,
     createRoomRequestSchema,
     type Device,
     type DeviceCommand,
@@ -34,16 +40,10 @@ import {
     patchRoomRequestSchema,
     permitJoinRequestSchema,
     permitJoinResponseSchema,
-    type RelayPushMessage,
-    type RelayReplyMessage,
-    type RelayRequestMessage,
     type ReleaseChannel,
     type RenameDeviceRequest,
     type RenameRoomRequest,
     type Room,
-    relayPushMessageSchema,
-    relayReplyMessageSchema,
-    relayRequestMessageSchema,
     renameDeviceRequestSchema,
     renameRoomRequestSchema,
     type ServiceLogRequest,
@@ -88,7 +88,7 @@ import type { CarriedEnvelope, EnvelopeCarrier } from './carrier.ts'
 import type { ControllerTransport } from './types.ts'
 
 /** A reply, opened and checked against the pinned Controller key. */
-type RelayReply = { requestId: string; message: RelayReplyMessage }
+type RelayReply = { requestId: string; message: ControllerReply }
 
 /** A request's final attempt: its header and exported keys, and the reply. */
 type RelayExchange = {
@@ -140,8 +140,8 @@ const MAX_SEND_ATTEMPTS = 3
  * Requests that change nothing. Every other request is a write, which must
  * fail while disconnected instead of being held and sent later.
  */
-const RELAY_READS: ReadonlySet<RelayRequestMessage['type']> = new Set<
-    RelayRequestMessage['type']
+const RELAY_READS: ReadonlySet<ControllerRequest['type']> = new Set<
+    ControllerRequest['type']
 >([
     'getDevices',
     'getRooms',
@@ -550,7 +550,7 @@ export class EnvelopeClient implements ControllerTransport {
     }
 
     private async expectDevice(
-        message: RelayRequestMessage,
+        message: ControllerRequest,
         action: string
     ): Promise<Device> {
         const parsed = await this.request(message)
@@ -560,7 +560,7 @@ export class EnvelopeClient implements ControllerTransport {
     }
 
     private async expectRoom(
-        message: RelayRequestMessage,
+        message: ControllerRequest,
         action: string
     ): Promise<Room> {
         const parsed = await this.request(message)
@@ -570,7 +570,7 @@ export class EnvelopeClient implements ControllerTransport {
     }
 
     private async expectOk(
-        message: RelayRequestMessage,
+        message: ControllerRequest,
         action: string
     ): Promise<void> {
         const parsed = await this.request(message)
@@ -703,16 +703,16 @@ export class EnvelopeClient implements ControllerTransport {
         return record
     }
 
-    private async request(message: RelayRequestMessage): Promise<RelayReply> {
+    private async request(message: ControllerRequest): Promise<RelayReply> {
         return (await this.exchange(message)).reply
     }
 
     /** Sends one request and returns its final attempt with the reply. */
     private async exchange(
-        message: RelayRequestMessage,
+        message: ControllerRequest,
         timeoutMs = this.commandTimeoutMs
     ): Promise<RelayExchange> {
-        const action = relayRequestMessageSchema.parse(message)
+        const action = controllerRequestSchema.parse(message)
         let record = await this.carrier.current(await this.record())
         // A carrier can hold a send while disconnected and deliver it on
         // reconnect. A write must not happen later (ADR-0015).
@@ -998,7 +998,7 @@ export class EnvelopeClient implements ControllerTransport {
 function openWatchPush(
     watch: LiveWatch,
     sealed: SealedPush
-): RelayPushMessage | null {
+): ControllerPush | null {
     const counter = sealed.header?.counter
     // A counter at or below the highest applied is a replay or arrived out
     // of order; applying it would roll the state back.
@@ -1017,7 +1017,7 @@ function openWatchPush(
         if (text === null) return null
         // Strict: a commissioning step with anything but its enums (a
         // pairing code, passcode or Wi-Fi credential) is refused.
-        const parsed = relayPushMessageSchema.safeParse(JSON.parse(text))
+        const parsed = controllerPushSchema.safeParse(JSON.parse(text))
         if (!parsed.success) return null
         watch.window = opened.window
         return parsed.data
@@ -1035,7 +1035,7 @@ function openReply(
     request: SealedRequest,
     keys: RequestKeys,
     controllerSigningKey: Uint8Array
-): RelayReplyMessage | null {
+): ControllerReply | null {
     try {
         const plaintext = openResponse({
             sealed,
@@ -1045,7 +1045,7 @@ function openReply(
         })
         const text = utf8Decode(plaintext)
         if (text === null) return null
-        const parsed = relayReplyMessageSchema.safeParse(JSON.parse(text))
+        const parsed = controllerReplySchema.safeParse(JSON.parse(text))
         return parsed.success ? parsed.data : null
     } catch (error) {
         if (error instanceof RelayCryptoError || error instanceof SyntaxError) {
@@ -1060,7 +1060,7 @@ function openReply(
  * identity epoch, or counters past the Controller's highest.
  */
 function refusalFix(
-    message: RelayReplyMessage
+    message: ControllerReply
 ): { identityEpoch?: number; highestCounter?: number } | null {
     if (message.type !== 'commandResult' || message.ok) return null
     const details = message.error?.details

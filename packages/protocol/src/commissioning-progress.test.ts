@@ -7,8 +7,11 @@ import {
     commissioningProgressSchema,
     commissioningStepEventSchema,
 } from './commissioning-progress.ts'
+import {
+    controllerPushSchema,
+    controllerReplySchema,
+} from './controller-request.ts'
 import { deviceEventSchema } from './events.ts'
-import { relayPushMessageSchema, relayReplyMessageSchema } from './relay.ts'
 
 const progress = [
     ...COMMISSIONING_STEPS.map((step) => ({ status: 'active', step })),
@@ -38,12 +41,9 @@ describe('Commissioning progress', () => {
             const event = { type: 'commissioningStep', ...payload }
             assert.deepEqual(deviceEventSchema.parse(event), event)
             // Over Relay, progress is a sealed push on the capability watch.
-            assert.deepEqual(relayPushMessageSchema.parse(event), event)
+            assert.deepEqual(controllerPushSchema.parse(event), event)
             // It never answers a request, so it is never a reply.
-            assert.equal(
-                relayReplyMessageSchema.safeParse(event).success,
-                false
-            )
+            assert.equal(controllerReplySchema.safeParse(event).success, false)
         })
     }
 
@@ -99,11 +99,11 @@ describe('Commissioning progress carries no secrets', () => {
                 )
                 assert.equal(deviceEventSchema.safeParse(event).success, false)
                 assert.equal(
-                    relayReplyMessageSchema.safeParse(event).success,
+                    controllerReplySchema.safeParse(event).success,
                     false
                 )
                 assert.equal(
-                    relayPushMessageSchema.safeParse(event).success,
+                    controllerPushSchema.safeParse(event).success,
                     false
                 )
             })

@@ -113,7 +113,7 @@ const commissioningRelayResultSchemas = [
  * it, encrypted to the Controller). The clear header carries the requestId;
  * nothing else is in the clear (ADR-0001).
  */
-export const relayRequestMessageSchema = z.union([
+export const controllerRequestSchema = z.union([
     ...setupRelayMessageSchemas,
     ...commissioningRelayMessageSchemas,
     relayCommandMessageSchema,
@@ -167,10 +167,10 @@ export const relayRequestMessageSchema = z.union([
     serviceLogRequestSchema.extend({ type: z.literal('getServiceLog') }),
 ])
 
-export type RelayRequestMessage = z.infer<typeof relayRequestMessageSchema>
+export type ControllerRequest = z.infer<typeof controllerRequestSchema>
 
 /** One reply, as a sealed Relay response's plaintext. */
-export const relayReplyMessageSchema = z.union([
+export const controllerReplySchema = z.union([
     relayCommandResultMessageSchema,
     relaySnapshotMessageSchema,
     z.object({
@@ -224,16 +224,16 @@ export const relayReplyMessageSchema = z.union([
         type: z.literal('serviceLogSnapshot'),
     }),
 ])
-export type RelayReplyMessage = z.infer<typeof relayReplyMessageSchema>
+export type ControllerReply = z.infer<typeof controllerReplySchema>
 
 /**
  * One push, as a sealed Relay push's plaintext. Pushes ride the capability
  * watch: its changes and snapshots, and commissioning progress. Progress
  * never answers a request, so it is not a reply.
  */
-export const relayPushMessageSchema = z.union([
+export const controllerPushSchema = z.union([
     capabilityChangeEventSchema,
     capabilitySnapshotEventSchema,
     commissioningStepEventSchema,
 ])
-export type RelayPushMessage = z.infer<typeof relayPushMessageSchema>
+export type ControllerPush = z.infer<typeof controllerPushSchema>
