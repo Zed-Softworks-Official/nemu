@@ -241,8 +241,9 @@ pub fn install(
         snapshot_bytes,
     );
     if let Err(error) = env.runtime.quiesce() {
-        set_maintenance(controller_dir, false)?;
         update::abandoned(controller_dir, RollbackReason::SnapshotFailed);
+        set_maintenance(controller_dir, false)?;
+        update::close(controller_dir);
         return Err(InstallError::Unavailable(error));
     }
     if let Err(error) = write_snapshot(
@@ -254,8 +255,9 @@ pub fn install(
     ) {
         let _ = env.runtime.resume();
         clear_snapshot(controller_dir);
-        set_maintenance(controller_dir, false)?;
         update::abandoned(controller_dir, RollbackReason::SnapshotFailed);
+        set_maintenance(controller_dir, false)?;
+        update::close(controller_dir);
         return Err(error);
     }
     preparing.complete();
@@ -291,8 +293,9 @@ pub fn install(
     if let Err(error) = commit(controller_dir, &manifest, &binary, next_pin, env.arch) {
         return restore(RollbackReason::CommitFailed, error);
     }
-    set_maintenance(controller_dir, false)?;
     update::installed(controller_dir, &manifest.platform_version);
+    set_maintenance(controller_dir, false)?;
+    update::close(controller_dir);
     Ok(())
 }
 

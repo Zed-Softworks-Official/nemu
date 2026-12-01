@@ -72,8 +72,9 @@ pub fn rollback(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), Rollb
         && snapshot_consumed(controller_dir)
         && !rollback_stuck(controller_dir)
     {
-        install::set_maintenance(controller_dir, false).map_err(unavailable)?;
         update::rolled_back(controller_dir);
+        install::set_maintenance(controller_dir, false).map_err(unavailable)?;
+        update::close(controller_dir);
         return Ok(());
     }
     if rollback_stuck(controller_dir) {
@@ -214,8 +215,9 @@ fn finish_restore(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), Rol
         return enter_stuck(controller_dir, error);
     }
     clear_stuck(controller_dir)?;
-    install::set_maintenance(controller_dir, false).map_err(unavailable)?;
     update::rolled_back(controller_dir);
+    install::set_maintenance(controller_dir, false).map_err(unavailable)?;
+    update::close(controller_dir);
     Ok(())
 }
 
