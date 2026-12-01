@@ -35,6 +35,7 @@ import {
     patchRoomRequestSchema,
     permitJoinRequestSchema,
     permitJoinResponseSchema,
+    RELAY_DISCONNECTED_ERROR_CODE,
     type RelayPushMessage,
     type RelayReplyMessage,
     type RelayRequestMessage,
@@ -186,7 +187,10 @@ export type RelayTransportOptions = {
 }
 
 function relayDisconnected(): ApiError {
-    return new ApiError('relay_disconnected', 'Not connected to the Relay')
+    return new ApiError(
+        RELAY_DISCONNECTED_ERROR_CODE,
+        'Not connected to the Relay'
+    )
 }
 
 /** Convex refuses `relay:send` with this when the projection is not active. */

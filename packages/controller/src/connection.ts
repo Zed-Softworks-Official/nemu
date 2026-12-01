@@ -28,6 +28,7 @@ import {
     type PatchOutletRequest,
     type PatchRoomRequest,
     type PermitJoinResponse,
+    RELAY_DISCONNECTED_ERROR_CODE,
     type ReleaseChannel,
     type RenameDeviceRequest,
     type RenameRoomRequest,
@@ -103,6 +104,11 @@ export type ControllerConnectors = {
         /** This client's Access Client ID. */
         accessClientId: string
     }) => ControllerTransport | null
+    /**
+     * Whether this device is on the Home network even though no Controller
+     * answered there. Without it, only a LAN answer counts.
+     */
+    onHomeNetwork?: () => Promise<boolean>
 }
 
 /**
@@ -142,8 +148,28 @@ export type ControllerConnectionOptions = {
     connectors?: Partial<ControllerConnectors>
 }
 
+/**
+ * Neither LAN nor Relay reached the Controller. Says what this device itself
+ * reaches, so a user can tell their own network problem from the Controller's.
+ */
+export type ControllerUnreachable = {
+    homeNetwork: boolean
+    relay: boolean
+}
+
 type StatusListener = (status: ConnectionStatus) => void
 type PairingLossListener = (loss: PairingLoss | null) => void
+type UnreachableListener = (unreachable: ControllerUnreachable | null) => void
+
+/**
+ * How a try to attach over Relay ended. `unpaired`: this client holds no
+ * usable keys for the Home, so Relay was never a way to reach it.
+ */
+type RelayAttempt =
+    | 'attached'
+    | 'controllerSilent'
+    | 'relayUnreached'
+    | 'unpaired'
 
 /**
  * Owns transport selection: probe LAN first, fall back to Convex relay,
@@ -174,6 +200,8 @@ export class ControllerConnection {
     private readonly releaseUpdates: ReleaseUpdateFollower
     private pairingLoss: PairingLoss | null = null
     private readonly pairingLossListeners = new Set<PairingLossListener>()
+    private unreachable: ControllerUnreachable | null = null
+    private readonly unreachableListeners = new Set<UnreachableListener>()
     /** Clearing refused keys, which `connect` waits for. */
     private clearingKeys: Promise<void> | null = null
     private readonly lanBackoff = new LanBackoff()
@@ -253,6 +281,19 @@ export class ControllerConnection {
         }
     }
 
+    /** Set while neither LAN nor Relay reaches the Controller, else null. */
+    getUnreachable(): ControllerUnreachable | null {
+        return this.unreachable
+    }
+
+    subscribeUnreachable(cb: UnreachableListener): () => void {
+        this.unreachableListeners.add(cb)
+        cb(this.unreachable)
+        return () => {
+            this.unreachableListeners.delete(cb)
+        }
+    }
+
     subscribeEvents(cb: (event: DeviceEvent) => void): () => void {
         this.eventListeners.add(cb)
         return () => {
@@ -300,6 +341,7 @@ export class ControllerConnection {
         }
         this.releaseUpdates.stop()
         this.teardownTransport()
+        this.setUnreachable(null)
         this.setStatus(statusFromMode('offline'))
     }
 
@@ -346,13 +388,39 @@ export class ControllerConnection {
                 return
             }
         }
-        if (!(await this.attachRelay(signal))) this.goOffline(signal)
+        await this.settleWithoutLan(signal, {
+            lanAnswered: probe !== null,
+            relay: await this.attachRelay(signal),
+        })
     }
 
     private goOffline(signal: AbortSignal): void {
         if (signal.aborted) return
+        if (this.status.mode === 'offline' && !this.transport) return
         this.teardownTransport()
         this.setStatus(statusFromMode('offline'))
+    }
+
+    /**
+     * After LAN did not attach: done if Relay did, otherwise offline, and
+     * unreachable when this client could have reached the Controller.
+     */
+    private async settleWithoutLan(
+        signal: AbortSignal,
+        seen: { lanAnswered: boolean; relay: RelayAttempt }
+    ): Promise<void> {
+        if (seen.relay === 'attached') return
+        if (seen.relay === 'unpaired') return this.goOffline(signal)
+        const homeNetwork =
+            seen.lanAnswered ||
+            ((await this.connectors.onHomeNetwork?.().catch(() => false)) ??
+                false)
+        if (signal.aborted) return
+        this.setUnreachable({
+            homeNetwork,
+            relay: seen.relay === 'controllerSilent',
+        })
+        this.goOffline(signal)
     }
 
     async getDevices(): Promise<Device[]> {
@@ -872,43 +940,46 @@ export class ControllerConnection {
         this.lanAddresses.set(controllerId, baseUrl)
     }
 
-    private async attachRelay(signal: AbortSignal): Promise<boolean> {
-        if (signal.aborted) return false
+    private async attachRelay(signal: AbortSignal): Promise<RelayAttempt> {
+        if (signal.aborted) return 'relayUnreached'
         const controllerId = this.activeControllerId()
 
         if (this.options.relayAllowed && !this.options.relayAllowed()) {
-            return false
+            return 'relayUnreached'
         }
 
-        if (!controllerId) return false
-        if (this.pairingLoss) return false
+        if (!controllerId || this.pairingLoss) return 'unpaired'
         const record = await this.keyStore.load(controllerId)
-        if (!record) return false
+        if (!record) return 'unpaired'
 
+        let relay: ControllerTransport
         try {
             const created = this.connectors.createRelayTransport({
                 controllerId,
                 accessClientId: record.enrollment.accessClientId,
             })
-            if (!created) return false
-            const relay = this.watchAccess(created)
+            if (!created) return 'relayUnreached'
+            relay = this.watchAccess(created)
             await relay.connect()
-            if (!this.attachIfCurrent(relay, signal)) return false
-            this.setStatus({
-                ...statusFromMode('relay'),
-                controllerId,
-            })
-            return true
-        } catch {
-            return false
+        } catch (error) {
+            return relayUnreached(error) ? 'relayUnreached' : 'controllerSilent'
         }
+        if (!this.attachIfCurrent(relay, signal)) return 'relayUnreached'
+        this.setStatus({
+            ...statusFromMode('relay'),
+            controllerId,
+        })
+        return 'attached'
     }
 
     private async fallbackToRelayOrOffline(): Promise<void> {
         await this.runAttempt(async (signal) => {
             this.teardownTransport()
             this.setStatus(statusFromMode('probing'))
-            if (!(await this.attachRelay(signal))) this.goOffline(signal)
+            await this.settleWithoutLan(signal, {
+                lanAnswered: false,
+                relay: await this.attachRelay(signal),
+            })
         })
     }
 
@@ -981,6 +1052,7 @@ export class ControllerConnection {
 
     private attachTransport(transport: ControllerTransport): void {
         this.teardownTransport()
+        this.setUnreachable(null)
         this.lanBackoff.reset()
         this.transport = transport
         this.eventUnsub = transport.subscribeEvents((event) => {
@@ -1012,6 +1084,17 @@ export class ControllerConnection {
         this.capabilitySession.disconnect()
         this.transport?.disconnect()
         this.transport = null
+    }
+
+    private setUnreachable(unreachable: ControllerUnreachable | null): void {
+        if (
+            this.unreachable?.homeNetwork === unreachable?.homeNetwork &&
+            this.unreachable?.relay === unreachable?.relay
+        ) {
+            return
+        }
+        this.unreachable = unreachable
+        for (const listener of this.unreachableListeners) listener(unreachable)
     }
 
     private setStatus(status: ConnectionStatus): void {
@@ -1049,9 +1132,20 @@ export class ControllerConnection {
         // LAN is the only path this loop upgrades to, but an offline client
         // must also notice when Relay comes back.
         if (!ok && this.status.mode === 'offline') {
-            await this.attachRelay(signal)
+            await this.settleWithoutLan(signal, {
+                lanAnswered: probe !== null,
+                relay: await this.attachRelay(signal),
+            })
         }
     }
+}
+
+/** This device did not reach the Relay at all, so no Controller could answer. */
+function relayUnreached(error: unknown): boolean {
+    return (
+        error instanceof ApiError &&
+        error.code === RELAY_DISCONNECTED_ERROR_CODE
+    )
 }
 
 function notConnected(message: string): ApiError {

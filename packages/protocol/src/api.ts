@@ -34,6 +34,9 @@ export class ApiError extends Error {
 /** The client holds no connection to the Home, so nothing was sent. */
 export const NOT_CONNECTED_ERROR_CODE = 'not_connected'
 
+/** This device is not connected to the Relay, whatever the Controller does. */
+export const RELAY_DISCONNECTED_ERROR_CODE = 'relay_disconnected'
+
 export const healthResponseSchema = z.object({
     status: z.string(),
 })

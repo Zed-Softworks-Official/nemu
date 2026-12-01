@@ -34,6 +34,7 @@ import {
     type PatchDeviceRequest,
     type PatchRoomRequest,
     type PermitJoinResponse,
+    RELAY_DISCONNECTED_ERROR_CODE,
     type RenameDeviceRequest,
     type RenameRoomRequest,
     type Room,
@@ -84,12 +85,24 @@ export type FakeHealthReadings = {
     relayConnected: boolean
 }
 
+/** What the client device under test reaches, whatever the Controller does. */
+export type FakeClientNetwork = {
+    homeNetwork: boolean
+    relay: boolean
+}
+
 export class FakeController {
     readonly controllerId: string
     name: string
     baseUrl: string
+    /** The Controller answers on the Home network. */
     lanReachable: boolean
+    /** The Controller answers over the Relay. */
     relayReachable: boolean
+    readonly clientNetwork: FakeClientNetwork = {
+        homeNetwork: true,
+        relay: true,
+    }
     devices: Device[]
     rooms: Room[]
     homeMeter: HomeMeterDesignation | null
@@ -782,6 +795,12 @@ export class FakeTransport implements ControllerTransport {
     }
 
     async connect(): Promise<void> {
+        if (this.mode === 'relay' && !this.controller.clientNetwork.relay) {
+            throw new ApiError(
+                RELAY_DISCONNECTED_ERROR_CODE,
+                'Not connected to the Relay'
+            )
+        }
         if (!this.reachable()) {
             throw new ApiError('network_error', 'Network Error')
         }
@@ -1041,9 +1060,10 @@ export class FakeTransport implements ControllerTransport {
     }
 
     private reachable(): boolean {
+        const { clientNetwork } = this.controller
         return this.mode === 'lan'
-            ? this.controller.lanReachable
-            : this.controller.relayReachable
+            ? clientNetwork.homeNetwork && this.controller.lanReachable
+            : clientNetwork.relay && this.controller.relayReachable
     }
 
     private authorize(): void {
@@ -1100,6 +1120,7 @@ export function fakeControllerConnectors(
     const byBaseUrl = (baseUrl: string) =>
         controllers.find(
             (controller) =>
+                controller.clientNetwork.homeNetwork &&
                 controller.lanReachable &&
                 controller.baseUrl === baseUrl.replace(/\/$/, '')
         )
@@ -1143,6 +1164,11 @@ export function fakeControllerConnectors(
                 (candidate) => candidate.controllerId === controllerId
             )
             return controller?.createTransport('relay', accessClientId) ?? null
+        },
+        async onHomeNetwork() {
+            return controllers.some(
+                (controller) => controller.clientNetwork.homeNetwork
+            )
         },
     }
 }
