@@ -398,8 +398,12 @@ impl SystemMonitor {
                     order: gathering.order,
                 };
                 let entry = known.entry(service).or_insert(changed);
-                if entry.status != status && gathering.order > entry.order {
-                    *entry = changed;
+                if gathering.order > entry.order {
+                    if entry.status == status {
+                        entry.order = gathering.order;
+                    } else {
+                        *entry = changed;
+                    }
                 }
                 let KnownService { status, since, .. } = *entry;
                 ServiceReport {
@@ -632,6 +636,21 @@ mod tests {
 
         assert_eq!(reports[0].status, ServiceStatus::Up);
         assert_eq!(reports[0].since, newer.at);
+    }
+
+    #[test]
+    fn an_older_read_does_not_override_a_newer_read_that_agreed() {
+        let monitor = SystemMonitor::new(Arc::new(FakeHost::default()), PathBuf::new());
+        let first = monitor.start_gathering();
+        monitor.observe_services(vec![(Service::Zigbee, ServiceStatus::Up)], first);
+        let older = monitor.start_gathering();
+        let newer = monitor.start_gathering();
+        monitor.observe_services(vec![(Service::Zigbee, ServiceStatus::Up)], newer);
+
+        let reports = monitor.observe_services(vec![(Service::Zigbee, ServiceStatus::Down)], older);
+
+        assert_eq!(reports[0].status, ServiceStatus::Up);
+        assert_eq!(reports[0].since, first.at);
     }
 
     #[test]
