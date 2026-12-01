@@ -44,6 +44,8 @@
         "src/local-pairing.test.ts",
         "src/relay-crypto/*.ts",
         "src/bridge.ts",
-        "src/bridge.test.ts"
+        "src/bridge.test.ts",
+        "src/service-log.ts",
+        "src/service-log.test.ts"
     ]
 }
