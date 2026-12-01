@@ -179,7 +179,6 @@ pub(crate) enum RelayAction {
         #[serde(default)]
         since: Option<chrono::DateTime<chrono::Utc>>,
     },
-    /// A Service log snapshot. Tailing one needs the Home network.
     #[serde(rename = "getServiceLog")]
     GetServiceLog {
         #[serde(flatten)]
