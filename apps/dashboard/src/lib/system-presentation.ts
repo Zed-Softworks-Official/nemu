@@ -1,3 +1,4 @@
+import { formatReadingAge } from '@nemu/controller/system'
 import type {
     HealthTrend,
     ServiceReport,
@@ -6,10 +7,7 @@ import type {
 } from '@nemu/protocol'
 
 export function lastUpdatedLabel(readAt: number, now: number): string {
-    const minutes = Math.floor((now - readAt) / 60_000)
-    return minutes < 1
-        ? 'last updated less than a minute ago'
-        : `last updated ${minutes} min ago`
+    return `last updated ${formatReadingAge(readAt, now)}`
 }
 
 export const HEALTH_TREND_WINDOW_MS = 24 * 60 * 60_000

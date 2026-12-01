@@ -1,7 +1,7 @@
 import { useController } from '@nemu/controller'
 import {
-    formatDuration,
     formatReading,
+    formatReadingAge,
     formatSince,
     formatUsage,
     levelLabel,
@@ -138,7 +138,8 @@ function Readings({
         <View className={cn('gap-6', stale && 'opacity-60')}>
             {stale ? (
                 <Text className="text-muted-foreground text-sm">
-                    Last updated {formatAgo(last.readAt, at)}
+                    Last updated{' '}
+                    {formatReadingAge(last.readAt.getTime(), at.getTime())}
                 </Text>
             ) : null}
             <Section title="Host">
@@ -197,7 +198,7 @@ function Readings({
             <Section title="Controller">
                 <Row
                     label="Platform version"
-                    value={identity.platformVersion ?? 'Unknown'}
+                    value={identity.platformVersion ?? 'Unavailable'}
                 />
                 <Row
                     label="Release channel"
@@ -216,7 +217,7 @@ function Readings({
                 <Row label="Controller ID" value={identity.controllerId} />
                 <Row
                     label="Hardware"
-                    value={identity.hardware?.name ?? 'Unknown'}
+                    value={identity.hardware?.name ?? 'Unavailable'}
                 />
             </Section>
         </View>
@@ -329,11 +330,6 @@ function Row({
 }
 
 function channelLabel(channel: string | null): string {
-    if (channel === null) return 'Unknown'
+    if (channel === null) return 'Unavailable'
     return channel.charAt(0).toUpperCase() + channel.slice(1)
-}
-
-function formatAgo(readAt: Date, at: Date): string {
-    const seconds = (at.getTime() - readAt.getTime()) / 1000
-    return seconds < 60 ? 'just now' : `${formatDuration(seconds)} ago`
 }
