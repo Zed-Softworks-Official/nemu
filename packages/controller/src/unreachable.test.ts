@@ -49,7 +49,7 @@ describe('An unreachable Controller', () => {
         const connection = await connected(controller)
         assert.equal(connection.getStatus().mode, 'offline')
         assert.deepEqual(connection.getUnreachable(), {
-            homeNetwork: true,
+            homeNetwork: 'reached',
             relay: true,
         })
     })
@@ -60,7 +60,7 @@ describe('An unreachable Controller', () => {
         controller.relayReachable = false
         const connection = await connected(controller)
         assert.deepEqual(connection.getUnreachable(), {
-            homeNetwork: false,
+            homeNetwork: 'unreached',
             relay: true,
         })
     })
@@ -71,7 +71,7 @@ describe('An unreachable Controller', () => {
         controller.clientNetwork.relay = false
         const connection = await connected(controller)
         assert.deepEqual(connection.getUnreachable(), {
-            homeNetwork: true,
+            homeNetwork: 'reached',
             relay: false,
         })
     })
@@ -82,7 +82,7 @@ describe('An unreachable Controller', () => {
         controller.clientNetwork.relay = false
         const connection = await connected(controller)
         assert.deepEqual(connection.getUnreachable(), {
-            homeNetwork: false,
+            homeNetwork: 'unreached',
             relay: false,
         })
     })
@@ -138,7 +138,7 @@ describe('An unreachable Controller', () => {
         controller.goOffline()
         await connection.getDevices().catch(() => {})
         assert.equal(connection.getStatus().mode, 'offline')
-        assert.deepEqual(seen, [null, { homeNetwork: true, relay: true }])
+        assert.deepEqual(seen, [null, { homeNetwork: 'reached', relay: true }])
     })
 
     for (const path of ['lan', 'relay'] as const) {

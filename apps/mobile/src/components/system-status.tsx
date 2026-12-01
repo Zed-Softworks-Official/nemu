@@ -26,8 +26,8 @@ const systemClock = () => new Date()
 type LastRead = { status: SystemStatus; readAt: Date }
 
 const homeNetworkLabel = {
-    true: 'This phone reaches the Home network.',
-    false: 'This phone is not on the Home network.',
+    reached: 'This phone reaches the Home network.',
+    unreached: 'This phone is not on the Home network.',
     unknown: 'This phone can’t tell whether it is on the Home network.',
 } as const
 
@@ -97,7 +97,7 @@ export function SystemStatusView({
                         Controller unreachable
                     </Text>
                     <Text className="text-muted-foreground text-sm">
-                        {homeNetworkLabel[`${unreachable.homeNetwork}`]}
+                        {homeNetworkLabel[unreachable.homeNetwork]}
                     </Text>
                     <Text className="text-muted-foreground text-sm">
                         {unreachable.relay

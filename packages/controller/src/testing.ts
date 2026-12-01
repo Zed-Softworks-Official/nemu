@@ -1230,6 +1230,8 @@ export function fakeControllerConnectors(
             return controllers.some(
                 (controller) => controller.clientNetwork.homeNetwork
             )
+                ? 'reached'
+                : 'unreached'
         },
     }
 }

@@ -437,15 +437,18 @@ function UnreachableBanner({
         >
             <ul className="mt-2 flex flex-wrap gap-2">
                 <Reachability label="Home network" reachable={homeNetwork} />
-                <Reachability label="Relay" reachable={relay} />
+                <Reachability
+                    label="Relay"
+                    reachable={relay ? 'reached' : 'unreached'}
+                />
             </ul>
         </Notice>
     )
 }
 
 const reachabilityLabel = {
-    true: 'reachable from this device',
-    false: 'not reachable from this device',
+    reached: 'reachable from this device',
+    unreached: 'not reachable from this device',
     unknown: 'unknown from this device',
 } as const
 
@@ -458,8 +461,10 @@ function Reachability({
 }) {
     return (
         <li>
-            <Badge variant={reachable === false ? 'destructive' : 'outline'}>
-                {label}: {reachabilityLabel[`${reachable}`]}
+            <Badge
+                variant={reachable === 'unreached' ? 'destructive' : 'outline'}
+            >
+                {label}: {reachabilityLabel[reachable]}
             </Badge>
         </li>
     )
