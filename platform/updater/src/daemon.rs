@@ -510,13 +510,14 @@ mod tests {
 
     #[test]
     fn the_socket_answers_one_line_per_connection() {
-        let dir = std::env::temp_dir().join(format!(
-            "nemu-updater-sock-{}-{}",
+        // A Unix socket path must fit in 104 bytes; macOS TMPDIR is too long.
+        let dir = std::path::Path::new("/tmp").join(format!(
+            "nemu-sock-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
-                .as_nanos()
+                .subsec_nanos()
         ));
         let socket = dir.join("run/updater.sock");
         // SAFETY: `getuid` takes no arguments and cannot fail.
