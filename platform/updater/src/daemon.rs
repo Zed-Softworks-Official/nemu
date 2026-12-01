@@ -3,8 +3,9 @@
 //! It runs the hourly Release check and answers Owner requests that Core
 //! forwards over a Unix socket under the Controller directory. Core enforces
 //! Owner and Member roles before it forwards; the socket's file ownership
-//! keeps anything other than `nemu-core` out. There is no TCP port and no
-//! token.
+//! keeps anything other than `nemu-core` out. There is no token. Its only TCP
+//! port is the read-only Update status in `lan_status` (ADR-0043), which
+//! reaches none of these operations.
 //!
 //! Each connection carries one JSON request line and gets one JSON response
 //! line. Install and rollback are started in the background and answered
@@ -142,7 +143,7 @@ pub fn bind(socket: &Path, client_uid: u32) -> std::io::Result<UnixListener> {
     Ok(listener)
 }
 
-fn chown(path: &Path, uid: u32) -> std::io::Result<()> {
+pub(crate) fn chown(path: &Path, uid: u32) -> std::io::Result<()> {
     let bytes = std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str());
     let path = std::ffi::CString::new(bytes)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
