@@ -50,15 +50,16 @@ fn controller_identity() -> Arc<ControllerIdentity> {
     })
 }
 
-/// The Relay mailbox between one Access Client and Core: what the client
-/// posts, Core handles; what Core posts back, the client reads.
+/// Every path between one Access Client and Core: what the client sends on
+/// a path, Core handles as arriving there; what Core answers, the client
+/// reads.
 struct Mailbox {
     state: RelayState,
 }
 
 impl Mailbox {
-    async fn deliver(&self, sealed: &SealedRequest) -> Option<SealedResponse> {
-        handle_sealed_request(&self.state, sealed).await
+    async fn deliver(&self, path: RequestPath, sealed: &SealedRequest) -> Option<SealedResponse> {
+        handle_sealed_request(&self.state, path, sealed).await
     }
 }
 
@@ -190,7 +191,11 @@ impl Home {
     }
 
     async fn exchange(&self, client: &Client, sent: &Sent) -> Value {
-        client.open(sent, self.mailbox.deliver(&sent.sealed).await)
+        self.exchange_on(RequestPath::Relay, client, sent).await
+    }
+
+    async fn exchange_on(&self, path: RequestPath, client: &Client, sent: &Sent) -> Value {
+        client.open(sent, self.mailbox.deliver(path, &sent.sealed).await)
     }
 
     async fn count_rooms(&self, name: &str) -> usize {
@@ -297,7 +302,7 @@ async fn a_full_day_of_health_trend_arrives_in_replies_convex_accepts() {
             &format!("r{page}"),
             json!({ "type": "getHealthTrend", "since": since }),
         );
-        let sealed = home.mailbox.deliver(&sent.sealed).await;
+        let sealed = home.mailbox.deliver(RequestPath::Relay, &sent.sealed).await;
         let ciphertext = serde_json::to_value(&sealed).unwrap()["ciphertext"]
             .as_str()
             .unwrap()
@@ -358,11 +363,21 @@ async fn envelopes_for_another_home_or_garbled_ones_are_dropped() {
     let mut header = client.header("r1");
     header.controller_id = "nemu_00000000deadbeef".into();
     let sent = client.seal_with(header, &json!({ "type": "getSession" }), &client.signing);
-    assert!(home.mailbox.deliver(&sent.sealed).await.is_none());
+    assert!(
+        home.mailbox
+            .deliver(RequestPath::Relay, &sent.sealed)
+            .await
+            .is_none()
+    );
 
     let mut sent = client.seal("r2", json!({ "type": "getSession" }));
     sent.sealed.enc = "!!".into();
-    assert!(home.mailbox.deliver(&sent.sealed).await.is_none());
+    assert!(
+        home.mailbox
+            .deliver(RequestPath::Relay, &sent.sealed)
+            .await
+            .is_none()
+    );
 }
 
 #[tokio::test]
@@ -458,7 +473,12 @@ async fn a_request_signed_by_another_key_gets_no_reply() {
     );
     // Whoever signed it, the Controller answers nothing: a signed
     // `bad_signature` would let Convex make a client drop its keys.
-    assert!(home.mailbox.deliver(&sent.sealed).await.is_none());
+    assert!(
+        home.mailbox
+            .deliver(RequestPath::Relay, &sent.sealed)
+            .await
+            .is_none()
+    );
     assert_eq!(home.count_rooms("Forged Room").await, 0);
 }
 
@@ -482,7 +502,12 @@ async fn a_tampered_request_earns_no_reply_its_sender_accepts() {
     let mut extended = sent.sealed.clone();
     extended.header.expires_at += 60_000;
     for tampered in [flipped, recounted, extended] {
-        assert!(home.mailbox.deliver(&tampered).await.is_none());
+        assert!(
+            home.mailbox
+                .deliver(RequestPath::Relay, &tampered)
+                .await
+                .is_none()
+        );
     }
 
     // A rewrite the Controller refuses before the signature check
@@ -492,7 +517,7 @@ async fn a_tampered_request_earns_no_reply_its_sender_accepts() {
     expired.header.expires_at = now_ms() - CLOCK_SKEW - 1_000;
     let reply = home
         .mailbox
-        .deliver(&expired)
+        .deliver(RequestPath::Relay, &expired)
         .await
         .expect("an expired request is answered");
     assert_eq!(
@@ -635,22 +660,55 @@ async fn reads_store_no_outcome() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn pairing_codes_and_wifi_credentials_stay_lan_only() {
+async fn local_link_only_actions_are_refused_over_the_relay_and_pass_on_a_local_link() {
     let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
     let mut client = home.client("user_owner", "owner", 1).await;
 
-    for action in [
-        json!({ "type": "commissionMatter", "code": "34970112332" }),
-        json!({ "type": "getMatterWifi" }),
-        json!({ "type": "saveMatterWifi", "wifiSsid": "home", "wifiPassword": "hunter2" }),
-    ] {
-        let sent = client.seal("lan-only", action);
-        let reply = home.exchange(&client, &sent).await;
-        assert_eq!(error_code(&reply), "unsupported_action", "{reply}");
+    let matter_refusal = |action: &str| {
+        (
+            "unsupported_action",
+            format!(
+                "{action:?} is not available over Relay. It needs this phone on the Home network."
+            ),
+        )
+    };
+    let cases = [
+        (
+            json!({ "type": "commissionMatter", "code": "34970112332" }),
+            matter_refusal("commissionMatter"),
+        ),
+        (
+            json!({ "type": "getMatterWifi" }),
+            matter_refusal("getMatterWifi"),
+        ),
+        (
+            json!({ "type": "saveMatterWifi", "wifiSsid": "home", "wifiPassword": "hunter2" }),
+            matter_refusal("saveMatterWifi"),
+        ),
+        (
+            json!({ "type": "tailServiceLog", "service": "core" }),
+            (
+                "tail_needs_lan",
+                "Live tail needs the Home network. Over Relay, read a Service log snapshot."
+                    .to_string(),
+            ),
+        ),
+    ];
+    for (action, (code, message)) in cases {
+        let sent = client.seal("relay", action.clone());
+        let refused = home.exchange_on(RequestPath::Relay, &client, &sent).await;
+        assert_eq!(error_code(&refused), code, "{refused}");
+        assert_eq!(refused["error"]["message"], message, "{refused}");
         for secret in ["34970112332", "hunter2"] {
-            assert!(!reply.to_string().contains(secret), "{reply}");
+            assert!(!refused.to_string().contains(secret), "{refused}");
         }
+
+        let sent = client.seal("local-link", action);
+        let passed = home
+            .exchange_on(RequestPath::LocalLink, &client, &sent)
+            .await;
+        assert_ne!(passed["error"]["message"], message, "{passed}");
     }
 }
 
