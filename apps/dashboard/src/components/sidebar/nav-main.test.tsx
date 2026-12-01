@@ -1,28 +1,45 @@
 import { SidebarProvider } from '@nemu/ui/components/sidebar'
 import { render, screen } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { NavMain } from './nav-main'
 
+let pathname = '/system'
+
 vi.mock('next/navigation', () => ({
-    usePathname: () => '/system',
+    usePathname: () => pathname,
 }))
 
-describe('Main navigation', () => {
-    afterEach(() => {
-        vi.unstubAllGlobals()
-    })
+function renderNav() {
+    render(
+        <SidebarProvider>
+            <NavMain />
+        </SidebarProvider>
+    )
+}
 
-    it('links every Membership to the System page beside the other top-level pages', () => {
+function activeLinks() {
+    return screen
+        .getAllByRole('link')
+        .filter((link) => link.getAttribute('data-active') === 'true')
+        .map((link) => link.textContent)
+}
+
+describe('Main navigation', () => {
+    beforeEach(() => {
         vi.stubGlobal('matchMedia', () => ({
             matches: false,
             addEventListener: () => {},
             removeEventListener: () => {},
         }))
-        render(
-            <SidebarProvider>
-                <NavMain />
-            </SidebarProvider>
-        )
+    })
+
+    afterEach(() => {
+        vi.unstubAllGlobals()
+    })
+
+    it('links every Membership to the System page beside the other top-level pages', () => {
+        pathname = '/system'
+        renderNav()
 
         const links = screen.getAllByRole('link')
         expect(links.map((link) => link.textContent)).toEqual([
@@ -34,6 +51,24 @@ describe('Main navigation', () => {
         ])
         const system = screen.getByRole('link', { name: 'System' })
         expect(system).toHaveAttribute('href', '/system')
-        expect(system).toHaveAttribute('data-active', 'true')
+        expect(activeLinks()).toEqual(['System'])
+    })
+
+    it.each([
+        ['/system/services/zigbee/log', 'System'],
+        ['/devices/abc123', 'Devices'],
+        ['/', 'Home'],
+    ])('highlights only its section on %s', (path, section) => {
+        pathname = path
+        renderNav()
+
+        expect(activeLinks()).toEqual([section])
+    })
+
+    it('does not highlight a section for a path that only shares its prefix', () => {
+        pathname = '/systems'
+        renderNav()
+
+        expect(activeLinks()).toEqual([])
     })
 })
