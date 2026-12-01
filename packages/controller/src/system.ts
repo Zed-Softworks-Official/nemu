@@ -1,29 +1,25 @@
 /**
  * How every Control surface shows a System status reading, so the dashboard
  * and mobile word and colour the same reading the same way. Each surface maps
- * a tone to its own styles.
+ * a level to its own styles.
  */
-import type { Reading, ReadingLevel, ServiceStatus } from '@nemu/protocol'
-
-export type ReadingTone = 'ok' | 'warning' | 'critical' | 'unavailable'
-
-const LEVEL_TONE: Record<ReadingLevel, ReadingTone> = {
-    ok: 'ok',
-    warning: 'warning',
-    critical: 'critical',
-    unavailable: 'unavailable',
-}
-
-/** The tone for a reading's or a service's level. */
-export function levelTone(level: ReadingLevel): ReadingTone {
-    return LEVEL_TONE[level]
-}
+import type {
+    Reading,
+    ReadingLevel,
+    ReleaseChannel,
+    ServiceStatus,
+} from '@nemu/protocol'
 
 export const levelLabel: Record<ReadingLevel, string> = {
     ok: 'OK',
     warning: 'Warning',
     critical: 'Critical',
     unavailable: 'Unavailable',
+}
+
+export const releaseChannelLabel: Record<ReleaseChannel, string> = {
+    stable: 'Stable',
+    canary: 'Canary',
 }
 
 export const serviceStatusLabel: Record<ServiceStatus, string> = {
@@ -83,11 +79,9 @@ export function formatValue(value: number, unit: Reading['unit']): string {
     }
 }
 
-/** How long since `since`, or null when the Controller sent no usable time. */
-export function formatSince(since: string, now: number): string | null {
-    const at = Date.parse(since)
-    if (Number.isNaN(at)) return null
-    return formatDuration(Math.max(0, (now - at) / 1000))
+/** How long since `since`, an instant the protocol schema checked. */
+export function formatSince(since: string, now: number): string {
+    return formatDuration(Math.max(0, (now - Date.parse(since)) / 1000))
 }
 
 /** How old readings taken at `readAt` are, as "3 min ago". */

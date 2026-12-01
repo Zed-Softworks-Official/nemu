@@ -1,17 +1,23 @@
 import { z } from 'zod'
 
+import { releaseChannelSchema } from './api.ts'
+
 // The Controller's own health, the same for every Membership (amended
 // ADR-0006). LAN `GET /api/system/status` and Relay `getSystemStatus` return
 // this same shape. Levels come from the Controller; clients only colour them.
 
 const unitSchema = z.enum(['percent', 'celsius', 'bytes', 'seconds'])
+const measuredLevelSchema = z.enum(['ok', 'warning', 'critical'])
+
+/** An instant Core sends, as ISO 8601 with its offset. */
+export const instantSchema = z.iso.datetime({ offset: true })
 
 /** A measured value with its level, or unavailable: never 0 for a missing sensor. */
 export const readingSchema = z.union([
     z.object({
         value: z.number(),
         unit: unitSchema,
-        level: z.enum(['ok', 'warning', 'critical']),
+        level: measuredLevelSchema,
     }),
     z.object({
         value: z.null(),
@@ -28,15 +34,15 @@ export type ServiceStatus = z.infer<typeof serviceStatusSchema>
 export const serviceReportSchema = z.object({
     service: z.string(),
     status: serviceStatusSchema,
-    level: z.enum(['ok', 'warning', 'critical']),
-    since: z.string(),
+    level: measuredLevelSchema,
+    since: instantSchema,
 })
 export type ServiceReport = z.infer<typeof serviceReportSchema>
 
 export const systemStatusSchema = z.object({
     identity: z.object({
         platformVersion: z.string().nullable(),
-        releaseChannel: z.string().nullable(),
+        releaseChannel: releaseChannelSchema.nullable(),
         coreUptime: readingSchema,
         hostUptime: readingSchema,
         controllerId: z.string(),

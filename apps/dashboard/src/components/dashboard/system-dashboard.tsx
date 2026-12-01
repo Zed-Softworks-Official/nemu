@@ -6,12 +6,16 @@ import {
     formatSince,
     formatUsage,
     levelLabel,
-    levelTone,
-    type ReadingTone,
+    releaseChannelLabel,
     serviceLabel,
     serviceStatusLabel,
 } from '@nemu/controller/system'
-import type { Reading, ServiceReport, SystemStatus } from '@nemu/protocol'
+import type {
+    Reading,
+    ReadingLevel,
+    ServiceReport,
+    SystemStatus,
+} from '@nemu/protocol'
 import { Badge } from '@nemu/ui/components/badge'
 import { Button } from '@nemu/ui/components/button'
 import {
@@ -203,7 +207,9 @@ function SystemReadings({
                                 label="Release channel"
                                 value={
                                     identity.releaseChannel
-                                        ? capitalize(identity.releaseChannel)
+                                        ? releaseChannelLabel[
+                                              identity.releaseChannel
+                                          ]
                                         : null
                                 }
                             />
@@ -237,7 +243,7 @@ function SystemReadings({
     )
 }
 
-const toneText: Record<ReadingTone, string> = {
+const toneText: Record<ReadingLevel, string> = {
     ok: 'text-foreground',
     warning: 'text-warning',
     critical: 'text-destructive',
@@ -257,7 +263,7 @@ function ReadingCard({
     reading: Reading
     of?: Reading
 }) {
-    const tone = levelTone(reading.level)
+    const tone = reading.level
     return (
         <Card size="sm">
             <CardContent>
@@ -293,7 +299,7 @@ function ReadingFact({
     reading: Reading
     of?: Reading
 }) {
-    const tone = levelTone(reading.level)
+    const tone = reading.level
     return (
         <Fact
             badge={<ToneBadge tone={tone} />}
@@ -316,7 +322,7 @@ function Fact({
     label: string
     value: string | null
     level?: Reading['level']
-    tone?: ReadingTone
+    tone?: ReadingLevel
     badge?: ReactNode
     mono?: boolean
 }) {
@@ -339,7 +345,7 @@ function Fact({
     )
 }
 
-function ToneBadge({ tone }: { tone: ReadingTone }) {
+function ToneBadge({ tone }: { tone: ReadingLevel }) {
     if (tone === 'warning') {
         return <Badge variant="warning-soft">{levelLabel.warning}</Badge>
     }
@@ -385,7 +391,6 @@ function ServicesCard({ services }: { services: ServiceReport[] }) {
 
 function ServiceSince({ since, now }: { since: string; now: number }) {
     const duration = formatSince(since, now)
-    if (duration === null) return null
     return (
         <time
             className="text-muted-foreground text-xs"
@@ -402,11 +407,11 @@ const serviceBadgeVariant = {
     warning: 'warning-soft',
     critical: 'destructive',
     unavailable: 'soft',
-} as const satisfies Record<ReadingTone, string>
+} as const satisfies Record<ReadingLevel, string>
 
 function ServiceBadge({ report }: { report: ServiceReport }) {
     return (
-        <Badge variant={serviceBadgeVariant[levelTone(report.level)]}>
+        <Badge variant={serviceBadgeVariant[report.level]}>
             {serviceStatusLabel[report.status]}
         </Badge>
     )
@@ -528,8 +533,4 @@ function useNow(intervalMs: number): number {
         return () => clearInterval(timer)
     }, [intervalMs])
     return now
-}
-
-function capitalize(text: string): string {
-    return text.charAt(0).toUpperCase() + text.slice(1)
 }
