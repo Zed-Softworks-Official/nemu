@@ -707,13 +707,21 @@ export class ControllerConnection {
         return status
     }
 
-    /** The follower's read: a LAN that stops answering falls back. */
+    /**
+     * The follower's read. A silent path is dropped, as for a Command: LAN
+     * falls back to Relay, and Relay goes offline until the reprobe loop
+     * reaches the Controller again after its restart.
+     */
     private async readReleaseStatus(): Promise<UpdateStatusResponse> {
         try {
             return await this.getReleaseStatus()
         } catch (error) {
-            if (this.status.mode === 'lan' && !controllerAnswered(error)) {
+            if (controllerAnswered(error)) throw error
+            if (this.status.mode === 'lan') {
                 await this.fallbackToRelayOrOffline()
+            } else if (this.status.mode === 'relay') {
+                this.teardownTransport()
+                this.setStatus(statusFromMode('offline'))
             }
             throw error
         }

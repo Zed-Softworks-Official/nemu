@@ -170,6 +170,29 @@ describe('Update follower', () => {
         })
     })
 
+    it('follows an Update over Relay to its result after Core restarts', async () => {
+        const controller = home({ lanReachable: false })
+        controller.updaterServing = false
+        const connection = connect(controller)
+        await connection.start()
+        await connection.installRelease('0.4.0')
+        await settle()
+
+        controller.restart()
+        await pass(UPDATE_POLL_MS)
+        assert.deepEqual(connection.getFollowedUpdate(), {
+            phase: 'restarting',
+            kind: 'install',
+        })
+
+        controller.finishReleaseUpdate('installed')
+        await pass(UPDATE_POLL_MS + 10_000)
+        assert.deepEqual(connection.getFollowedUpdate(), {
+            phase: 'finished',
+            result: { outcome: 'installed', platformVersion: '0.4.0' },
+        })
+    })
+
     it('starts in restarting over Relay after an app restart during an Update', async () => {
         const store = createMemoryUpdateMemoryStore()
         const first = home({ lanReachable: false })
