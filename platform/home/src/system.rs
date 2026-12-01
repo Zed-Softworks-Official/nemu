@@ -320,20 +320,27 @@ impl SystemMonitor {
     }
 }
 
+/// A service whose source has never reported is left out.
 async fn service_statuses(home: &Home) -> Vec<(Service, ServiceStatus)> {
     let flag = ServiceStatus::from_flag;
-    let relay = home.health.relay();
-    vec![
-        (Service::Core, ServiceStatus::Up),
-        (Service::Postgresql, flag(check_db(home).await)),
-        (Service::MqttBroker, flag(home.health.mqtt())),
-        (Service::Zigbee, flag(home.health.zigbee())),
-        (Service::Matter, flag(home.health.matter())),
-        (Service::Wifi, flag(home.health.wifi())),
-        (Service::Updater, flag(home.updater.status().is_ok())),
-        (Service::RelayLink, flag(relay)),
-        (Service::ConvexLink, home.system.convex_link(relay)),
+    let health = &home.health;
+    [
+        (Service::Core, Some(ServiceStatus::Up)),
+        (Service::Postgresql, Some(flag(check_db(home).await))),
+        (Service::MqttBroker, Some(flag(health.mqtt()))),
+        (Service::Zigbee, Some(flag(health.zigbee()))),
+        (Service::Matter, Some(flag(health.matter()))),
+        (Service::Wifi, health.wifi().map(flag)),
+        (Service::Updater, Some(flag(home.updater.status().is_ok()))),
+        (Service::RelayLink, health.relay_link().map(flag)),
+        (
+            Service::ConvexLink,
+            Some(home.system.convex_link(health.relay())),
+        ),
     ]
+    .into_iter()
+    .filter_map(|(service, status)| Some((service, status?)))
+    .collect()
 }
 
 /// Samples the CPU and services, so the sustained-CPU rule and each

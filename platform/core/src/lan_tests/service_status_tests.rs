@@ -79,6 +79,25 @@ async fn status_of(household: &Household, name: &str) -> String {
     service(&body, name)["status"].as_str().unwrap().to_string()
 }
 
+fn listed(body: &Value, name: &str) -> bool {
+    body["services"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|report| report["service"] == name)
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn the_relay_link_is_listed_only_once_a_relay_is_configured() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+    assert!(!listed(&household.status().await, "relayLink"));
+
+    household.home.state.health.set_relay(false);
+    assert_eq!(status_of(&household, "relayLink").await, "down");
+}
+
 async fn probe(household: &Household) -> Value {
     let (status, body) = household.home.call("GET", "/api/health", None, None).await;
     assert_eq!(status, StatusCode::OK);
@@ -93,9 +112,12 @@ async fn renew(sessions: &ControllerSessions) -> Result<String, String> {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn the_wifi_adapter_status_follows_the_adapters_health() {
+async fn the_wifi_adapter_is_listed_once_it_reports_and_then_follows_its_health() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let household = household().await;
+    assert!(!listed(&household.status().await, "wifi"));
+
+    household.home.state.health.set_wifi(false);
     assert_eq!(status_of(&household, "wifi").await, "down");
 
     household.home.state.health.set_wifi(true);
