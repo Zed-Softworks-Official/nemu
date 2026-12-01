@@ -22,6 +22,7 @@ use nemu_home::service_log::ServiceLogSnapshot;
 use nemu_home::setup::{self, load_rooms};
 use nemu_protocol::{DecisionBody, relay_error};
 
+use crate::handler::RequestPath;
 use crate::state::RelayState;
 
 /// The domain [`Decision`] a wire [`DecisionBody`] names.
@@ -220,11 +221,8 @@ impl RelayAction {
 pub(crate) enum ActionRejection {
     /// This Controller does not know the requested action.
     UnsupportedAction { action: String },
-    /// An action that needs the Home network arrived over Relay
-    /// ([`LAN_ONLY_ACTIONS`]).
-    LanOnly { action: String },
-    /// A Service log tail, which runs only over the LAN WebSocket (ADR-0042).
-    TailNeedsLan,
+    /// A [`LocalLinkOnly`] action that arrived over the Relay.
+    NeedsLocalLink(LocalLinkOnly),
     /// A known action arrived in a shape this Controller cannot read.
     ProtocolMismatch { detail: String },
     /// Not a JSON action at all. Carries no detail, because a parse error
@@ -232,15 +230,65 @@ pub(crate) enum ActionRejection {
     Unreadable,
 }
 
-/// Actions that only run over LAN, refused before their contents are
-/// parsed. They carry Matter pairing codes or Wi-Fi credentials. Envelopes
-/// are now sealed end to end, but ADR-0034's interim limit stands until
-/// NEM-98 lifts it. Clients refuse to send them; this is defence in depth. A
-/// Presence check that gains a Relay message belongs here too.
-pub(crate) const LAN_ONLY_ACTIONS: &[&str] =
-    &["commissionMatter", "getMatterWifi", "saveMatterWifi"];
+/// Actions the Controller runs only for a request that arrived on a Local
+/// link. The rule is checked on the action's type before its contents are
+/// parsed, so a refusal never reads or quotes them.
+///
+/// Matter commissioning and Matter Wi-Fi carry pairing codes and Wi-Fi
+/// credentials: ADR-0034's interim limit stands until NEM-98 lifts it, and
+/// clients refuse to send them over the Relay. A Service log tail streams
+/// (ADR-0042). A Presence check that gains a request belongs here too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LocalLinkOnly {
+    CommissionMatter,
+    GetMatterWifi,
+    SaveMatterWifi,
+    TailServiceLog,
+}
 
-pub(crate) fn parse_action(plaintext: &[u8]) -> Result<RelayAction, ActionRejection> {
+impl LocalLinkOnly {
+    fn of(action: &str) -> Option<Self> {
+        match action {
+            "commissionMatter" => Some(Self::CommissionMatter),
+            "getMatterWifi" => Some(Self::GetMatterWifi),
+            "saveMatterWifi" => Some(Self::SaveMatterWifi),
+            "tailServiceLog" => Some(Self::TailServiceLog),
+            _ => None,
+        }
+    }
+
+    fn action(self) -> &'static str {
+        match self {
+            Self::CommissionMatter => "commissionMatter",
+            Self::GetMatterWifi => "getMatterWifi",
+            Self::SaveMatterWifi => "saveMatterWifi",
+            Self::TailServiceLog => "tailServiceLog",
+        }
+    }
+
+    /// The refusal of this action over the Relay. Clients read these codes,
+    /// so each keeps the one it had before Local links.
+    fn refusal(self) -> JsonValue {
+        match self {
+            Self::TailServiceLog => error_message(
+                relay_error::TAIL_NEEDS_LAN,
+                "Live tail needs the Home network. Over Relay, read a Service log snapshot.",
+            ),
+            Self::CommissionMatter | Self::GetMatterWifi | Self::SaveMatterWifi => error_message(
+                relay_error::UNSUPPORTED_ACTION,
+                &format!(
+                    "{:?} is not available over Relay. It needs this phone on the Home network.",
+                    self.action()
+                ),
+            ),
+        }
+    }
+}
+
+pub(crate) fn parse_action(
+    plaintext: &[u8],
+    path: RequestPath,
+) -> Result<RelayAction, ActionRejection> {
     let raw: JsonValue =
         serde_json::from_slice(plaintext).map_err(|_| ActionRejection::Unreadable)?;
     let Some(action) = raw
@@ -250,11 +298,10 @@ pub(crate) fn parse_action(plaintext: &[u8]) -> Result<RelayAction, ActionReject
     else {
         return Err(ActionRejection::Unreadable);
     };
-    if action == "tailServiceLog" {
-        return Err(ActionRejection::TailNeedsLan);
-    }
-    if LAN_ONLY_ACTIONS.contains(&action.as_str()) {
-        return Err(ActionRejection::LanOnly { action });
+    if path != RequestPath::LocalLink
+        && let Some(local_only) = LocalLinkOnly::of(&action)
+    {
+        return Err(ActionRejection::NeedsLocalLink(local_only));
     }
     serde_json::from_value::<RelayAction>(raw).map_err(|error| {
         if error.to_string().starts_with("unknown variant") {
@@ -274,16 +321,7 @@ pub(crate) fn rejection_reply(rejection: &ActionRejection) -> JsonValue {
             relay_error::UNSUPPORTED_ACTION,
             &format!("This Controller does not support {action:?}. Update the Controller."),
         ),
-        ActionRejection::LanOnly { action } => error_message(
-            relay_error::UNSUPPORTED_ACTION,
-            &format!(
-                "{action:?} is not available over Relay. It needs this phone on the Home network."
-            ),
-        ),
-        ActionRejection::TailNeedsLan => error_message(
-            relay_error::TAIL_NEEDS_LAN,
-            "Live tail needs the Home network. Over Relay, read a Service log snapshot.",
-        ),
+        ActionRejection::NeedsLocalLink(action) => action.refusal(),
         ActionRejection::ProtocolMismatch { detail } => error_message(
             relay_error::PROTOCOL_MISMATCH,
             &format!("This Controller cannot read the request: {detail}"),

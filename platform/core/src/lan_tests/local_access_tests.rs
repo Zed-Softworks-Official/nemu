@@ -1106,9 +1106,13 @@ async fn nothing_in_a_relay_envelope_authenticates_as_an_access_client() {
         &phone.signing,
     )
     .unwrap();
-    let response = nemu_relay::handler::handle_sealed_request(&home.relay(), &sealed)
-        .await
-        .unwrap();
+    let response = nemu_relay::handler::handle_sealed_request(
+        &home.relay(),
+        nemu_relay::handler::RequestPath::Relay,
+        &sealed,
+    )
+    .await
+    .unwrap();
     let reply: Value = serde_json::from_slice(
         &open_response(&response, &sealed, &keys, &phone.pinned.signing_key).unwrap(),
     )
@@ -1162,9 +1166,13 @@ async fn nothing_in_a_relay_envelope_authenticates_as_an_access_client() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 
     // Replaying the stored request is refused before it runs again.
-    let replayed = nemu_relay::handler::handle_sealed_request(&home.relay(), &sealed)
-        .await
-        .unwrap();
+    let replayed = nemu_relay::handler::handle_sealed_request(
+        &home.relay(),
+        nemu_relay::handler::RequestPath::Relay,
+        &sealed,
+    )
+    .await
+    .unwrap();
     let refusal: Value = serde_json::from_slice(
         &open_response(&replayed, &sealed, &keys, &phone.pinned.signing_key).unwrap(),
     )
@@ -1428,8 +1436,10 @@ async fn revoking_the_current_access_client_tombstones_it() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn revoking_over_relay_drops_local_sessions_at_once() {
+async fn revoking_over_relay_drops_local_sessions_and_closes_websockets_at_once() {
+    use futures_util::StreamExt;
     use nemu_home::caller::AuthenticatedClient;
+    use tokio_tungstenite::tungstenite::Message;
 
     let _home = nemu_db::HOME_TABLES.lock().await;
     let home = Home::new().await;
@@ -1437,7 +1447,7 @@ async fn revoking_over_relay_drops_local_sessions_at_once() {
     let session = open_session(&home, &phone).await.unwrap();
     let token = session.strip_prefix("NemuSession ").unwrap().to_string();
     let id = uuid::Uuid::parse_str(&phone.access_client_id).unwrap();
-    let mut revocations = home.state.local_sessions.revocations();
+    let mut socket = home.websocket(&session).await;
 
     // The Relay handler calls the same function as the LAN route.
     nemu_home::access::revoke_current(
@@ -1451,8 +1461,17 @@ async fn revoking_over_relay_drops_local_sessions_at_once() {
     .await
     .unwrap();
     assert_eq!(home.state.local_sessions.resolve(&token), None);
-    // Open WebSockets of the client hear about it and close.
-    assert_eq!(revocations.try_recv().unwrap(), id);
+    // Open WebSockets of the client close.
+    let closed = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while let Some(message) = socket.next().await {
+            match message {
+                Ok(Message::Close(_)) | Err(_) => return,
+                Ok(_) => {}
+            }
+        }
+    })
+    .await;
+    assert!(closed.is_ok(), "the revoked client's WebSocket closes");
 }
 
 #[tokio::test]

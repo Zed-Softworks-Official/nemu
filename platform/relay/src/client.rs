@@ -15,7 +15,7 @@ use serde_json::{Value as JsonValue, json};
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 
-use crate::handler::handle_sealed_request;
+use crate::handler::{RequestPath, handle_sealed_request};
 use crate::registration::{ControllerSessions, convex_cloud_url};
 use crate::state::RelayState;
 use crate::watches::CapabilityPushes;
@@ -220,7 +220,8 @@ async fn relay_pending_messages(
             if !handled.first_time(&sealed) {
                 continue;
             }
-            let Some(reply) = handle_sealed_request(state, &sealed).await else {
+            let Some(reply) = handle_sealed_request(state, RequestPath::Relay, &sealed).await
+            else {
                 continue;
             };
             respond(state, &mut RespondVia::Convex(&mut mut_client), &reply).await?;
@@ -278,7 +279,7 @@ async fn poll_and_process_http(state: &RelayState, site_url: &str) -> Result<usi
     let requests = sealed_requests(pending.get("messages").cloned().unwrap_or(JsonValue::Null))?;
 
     for sealed in &requests {
-        let Some(reply) = handle_sealed_request(state, sealed).await else {
+        let Some(reply) = handle_sealed_request(state, RequestPath::Relay, sealed).await else {
             continue;
         };
         if let Err(e) = respond(state, &mut RespondVia::Http { site_url }, &reply).await {

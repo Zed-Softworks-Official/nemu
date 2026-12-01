@@ -14,7 +14,7 @@ use nemu_home::service_log::{
     LogReaderFailure, LoggedService, ServiceLogFuture, ServiceLogReader, ServiceLogSnapshot,
     ServiceLogTail,
 };
-use nemu_relay::handler::{INITIAL_IDENTITY_EPOCH, handle_sealed_request};
+use nemu_relay::handler::{INITIAL_IDENTITY_EPOCH, RequestPath, handle_sealed_request};
 use serde_json::json;
 use tokio::io::DuplexStream;
 use tokio_tungstenite::WebSocketStream;
@@ -333,7 +333,7 @@ async fn sealed_relay_reply(
         &client.signing,
     )
     .unwrap();
-    let reply = handle_sealed_request(&household.home.relay(), &sealed)
+    let reply = handle_sealed_request(&household.home.relay(), RequestPath::Relay, &sealed)
         .await
         .expect("Core answers over Relay");
     let ciphertext = serde_json::to_value(&reply).unwrap()["ciphertext"]
