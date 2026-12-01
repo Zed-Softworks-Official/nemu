@@ -287,6 +287,14 @@ _Avoid_: Downtime, update window
 The restorable copy of Home data taken before the Release now installed. It remains until the next Release replaces it.
 _Avoid_: Home backup, checkpoint
 
+**Update**:
+One run of the Updater in Maintenance mode that installs a Release or rolls one back. Checking for, downloading, or offering a Release is not part of an Update.
+_Avoid_: Upgrade, deploy
+
+**Update result**:
+How the most recent Update ended: the Release was installed, the Home was rolled back (with a reason), or the rollback is stuck.
+_Avoid_: Update log, install status
+
 **Product analytics**:
 Optional, cloud-bound usage and error reporting. Product analytics are disabled by default and require an explicit choice during setup.
 
