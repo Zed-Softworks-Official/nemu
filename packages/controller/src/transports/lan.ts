@@ -60,11 +60,15 @@ import {
     type SaveMatterWifiRequest,
     type ServiceLogRequest,
     type ServiceLogSnapshot,
+    type ServiceLogTailEndReason,
+    type ServiceLogTailEvent,
     type SessionResponse,
     type SwitchReleaseChannelResponse,
     type SystemStatus,
     saveMatterWifiRequestSchema,
+    serviceLogErrorCode,
     serviceLogSnapshotSchema,
+    serviceLogTailEventSchema,
     sessionResponseSchema,
     switchReleaseChannelRequestSchema,
     switchReleaseChannelResponseSchema,
@@ -75,7 +79,11 @@ import {
 import type { AxiosInstance } from 'axios'
 import { createControllerHttp, type LocalSessionAuth } from '../http.ts'
 import { isLoopbackHostname, isMixedContentUrl } from '../mixedContent.ts'
-import type { ControllerTransport } from './types.ts'
+import type {
+    ControllerTransport,
+    ServiceLogTail,
+    ServiceLogTailListener,
+} from './types.ts'
 
 /**
  * A Controller that predates a setup route answers 404 or 405 without an
@@ -142,6 +150,13 @@ type PendingDesignation = {
     timer: ReturnType<typeof setTimeout>
 }
 
+type StartingTail = {
+    listener: ServiceLogTailListener
+    resolve: (snapshot: ServiceLogSnapshot) => void
+    reject: (err: Error) => void
+    timer: ReturnType<typeof setTimeout>
+}
+
 export type LanTransportOptions = {
     baseUrl: string
     /**
@@ -173,6 +188,8 @@ export class LanTransport implements ControllerTransport {
     private readonly pending = new Map<string, PendingCommand>()
     private readonly historyPending = new Map<string, PendingHistory>()
     private readonly designationPending = new Map<string, PendingDesignation>()
+    private readonly tailsStarting = new Map<string, StartingTail>()
+    private readonly tails = new Map<string, ServiceLogTailListener>()
 
     constructor(options: LanTransportOptions) {
         this.baseUrl = options.baseUrl.replace(/\/$/, '')
@@ -221,6 +238,7 @@ export class LanTransport implements ControllerTransport {
             pending.reject(new Error('LAN transport disconnected'))
         }
         this.designationPending.clear()
+        this.endTails('lanLost')
     }
 
     async getDevices(): Promise<Device[]> {
@@ -407,6 +425,50 @@ export class LanTransport implements ControllerTransport {
         return serviceLogSnapshotSchema.parse(data)
     }
 
+    /** Runs on this WebSocket only, and ends with it. */
+    async tailServiceLog(
+        request: ServiceLogRequest,
+        listener: ServiceLogTailListener
+    ): Promise<ServiceLogTail> {
+        const ws = this.ws
+        if (!ws || ws.readyState !== WebSocket.OPEN) {
+            throw new ApiError(
+                serviceLogErrorCode.tailNeedsLan,
+                'Live tail needs the Home network.'
+            )
+        }
+        const requestId = crypto.randomUUID()
+        const message = clientWsMessageSchema.parse({
+            type: 'tailServiceLog',
+            requestId,
+            ...request,
+        })
+        const snapshot = await new Promise<ServiceLogSnapshot>(
+            (resolve, reject) => {
+                const timer = setTimeout(() => {
+                    this.tailsStarting.delete(requestId)
+                    this.sendTailEnd(requestId)
+                    reject(new Error('Service log tail timed out'))
+                }, this.commandTimeoutMs)
+                this.tailsStarting.set(requestId, {
+                    listener,
+                    resolve,
+                    reject,
+                    timer,
+                })
+                ws.send(JSON.stringify(message))
+            }
+        )
+        return {
+            snapshot,
+            close: () => {
+                if (!this.tails.delete(requestId)) return
+                this.sendTailEnd(requestId)
+                listener.onEnd('closed')
+            },
+        }
+    }
+
     async installRelease(
         platformVersion?: string
     ): Promise<ApplyUpdateResponse> {
@@ -581,6 +643,55 @@ export class LanTransport implements ControllerTransport {
         })
     }
 
+    private sendTailEnd(requestId: string): void {
+        if (this.ws?.readyState !== WebSocket.OPEN) return
+        this.ws.send(
+            JSON.stringify(
+                clientWsMessageSchema.parse({
+                    type: 'endServiceLogTail',
+                    requestId,
+                })
+            )
+        )
+    }
+
+    private handleTailEvent(event: ServiceLogTailEvent): void {
+        if (event.type === 'serviceLogTailStarted') {
+            const starting = this.tailsStarting.get(event.requestId)
+            if (!starting) return
+            clearTimeout(starting.timer)
+            this.tailsStarting.delete(event.requestId)
+            this.tails.set(event.requestId, starting.listener)
+            starting.resolve({ lines: event.lines, truncated: event.truncated })
+            return
+        }
+        const listener = this.tails.get(event.requestId)
+        if (!listener) return
+        if (event.type === 'serviceLogLine') {
+            listener.onLine(event.line)
+            return
+        }
+        this.tails.delete(event.requestId)
+        listener.onEnd(event.reason)
+    }
+
+    /** Every tail ends with the WebSocket it runs on. */
+    private endTails(reason: ServiceLogTailEndReason): void {
+        for (const [, starting] of this.tailsStarting) {
+            clearTimeout(starting.timer)
+            starting.reject(
+                new ApiError(
+                    serviceLogErrorCode.tailNeedsLan,
+                    'Live tail needs the Home network.'
+                )
+            )
+        }
+        this.tailsStarting.clear()
+        const ended = [...this.tails.values()]
+        this.tails.clear()
+        for (const listener of ended) listener.onEnd(reason)
+    }
+
     private async sendViaWs(
         requestId: string,
         cmd: DeviceCommand
@@ -665,6 +776,12 @@ export class LanTransport implements ControllerTransport {
             return
         }
 
+        const tail = serviceLogTailEventSchema.safeParse(raw)
+        if (tail.success) {
+            this.handleTailEvent(tail.data)
+            return
+        }
+
         const history = historyQueryReadSchema.safeParse(raw)
         if (history.success) {
             const pending = this.historyPending.get(history.data.requestId)
@@ -696,6 +813,19 @@ export class LanTransport implements ControllerTransport {
 
         const event = parsed.data
         if (event.type === 'commandResult') {
+            const starting = this.tailsStarting.get(event.requestId)
+            if (starting && !event.ok) {
+                clearTimeout(starting.timer)
+                this.tailsStarting.delete(event.requestId)
+                starting.reject(
+                    new ApiError(
+                        event.error?.code ?? 'unknown_error',
+                        event.error?.message ??
+                            'The Service log tail was refused'
+                    )
+                )
+                return
+            }
             const designationPending = this.designationPending.get(
                 event.requestId
             )
@@ -738,6 +868,7 @@ export class LanTransport implements ControllerTransport {
 
     private handleClose(): void {
         this.ws = null
+        this.endTails('lanLost')
         if (this.intentionalClose) return
 
         const delay = Math.min(

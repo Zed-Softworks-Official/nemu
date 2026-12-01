@@ -29,6 +29,7 @@ import type {
     SaveMatterWifiRequest,
     ServiceLogRequest,
     ServiceLogSnapshot,
+    ServiceLogTailEndReason,
     SessionResponse,
     SwitchReleaseChannelResponse,
     SystemStatus,
@@ -118,6 +119,23 @@ export interface ControllerTransport {
     getHealthTrend?(since?: string): Promise<HealthTrendPage>
     /** Owners only; the same snapshot over LAN and Relay. */
     getServiceLog?(request: ServiceLogRequest): Promise<ServiceLogSnapshot>
+    /** Owners only, and LAN only: Relay has no tail. */
+    tailServiceLog?(
+        request: ServiceLogRequest,
+        listener: ServiceLogTailListener
+    ): Promise<ServiceLogTail>
+}
+
+/** Hears a Service log tail's appended lines, then its one end. */
+export type ServiceLogTailListener = {
+    onLine(line: string): void
+    onEnd(reason: ServiceLogTailEndReason): void
+}
+
+/** A running Service log tail. `close` ends it with `closed`. */
+export type ServiceLogTail = {
+    snapshot: ServiceLogSnapshot
+    close(): void
 }
 
 export interface ControllerTransport {
