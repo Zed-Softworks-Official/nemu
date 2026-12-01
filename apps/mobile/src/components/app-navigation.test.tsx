@@ -39,6 +39,9 @@ jest.mock('~/components/home-control', () => ({
     HomeControlProvider: ({ children }: { children: React.ReactNode }) =>
         children,
 }))
+jest.mock('~/components/updating-page', () => ({
+    UpdatingGate: ({ children }: { children: React.ReactNode }) => children,
+}))
 
 function stub(title: string) {
     return () => <ScreenHeader title={title} />
