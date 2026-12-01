@@ -7,6 +7,7 @@ edition.workspace = true
 nemu-api.workspace = true
 nemu-db.workspace = true
 nemu-home.workspace = true
+nemu-local-link.workspace = true
 nemu-mqtt.workspace = true
 nemu-protocol.workspace = true
 nemu-relay.workspace = true
@@ -35,6 +36,9 @@ tracing-subscriber.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+async-trait = "0.1"
+bytes = "1"
+webrtc = { version = "0.21.2", default-features = false, features = ["runtime-tokio", "crypto-ring"] }
 nemu-db = { workspace = true, features = ["test-support"] }
 nemu-home = { workspace = true, features = ["test-support"] }
 ed25519-dalek.workspace = true

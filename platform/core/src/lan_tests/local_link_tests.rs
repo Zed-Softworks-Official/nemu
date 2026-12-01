@@ -1,0 +1,398 @@
+//! Seam 2 (NEM-318): Core's Local link listeners over real loopback sockets.
+//! A test client connects to Core's WebSocket the way the app does, and to
+//! Core's WebRTC endpoint with webrtc-rs the way the browser does, and its
+//! requests reach the sealed handler tagged as a Local link.
+//!
+//! These tests need the isolated test PostgreSQL
+//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use bytes::BytesMut;
+use chrono::Utc;
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tokio::sync::{mpsc, oneshot};
+use tokio_tungstenite::tungstenite::Message;
+use webrtc::data_channel::{DataChannel, DataChannelEvent};
+use webrtc::peer_connection::{
+    PeerConnection, PeerConnectionBuilder, PeerConnectionEventHandler, RTCIceGatheringState,
+    RTCSessionDescription,
+};
+
+use super::local_access_tests::{CONTROLLER_ID, Client, Home, identity_body, pair};
+use crate::local_link::LocalLinks;
+use nemu_home::relay_crypto::envelope::{
+    RequestHeader, RequestKeys, SealedRequest, SealedResponse, open_response, seal_request,
+};
+use nemu_local_link::{EndpointConfig, Error as LinkError};
+use nemu_relay::handler::INITIAL_IDENTITY_EPOCH;
+use nemu_relay::link::LinkOffer;
+
+const WAIT: Duration = Duration::from_secs(15);
+
+/// The refusal a Local-link-only action gets when its path isn't one.
+const RELAY_REFUSAL: &str =
+    "\"getMatterWifi\" is not available over Relay. It needs this phone on the Home network.";
+
+struct Sent {
+    sealed: SealedRequest,
+    keys: RequestKeys,
+}
+
+fn seal(client: &Client, counter: u64, action: &Value) -> Sent {
+    let header = RequestHeader {
+        controller_id: CONTROLLER_ID.into(),
+        identity_epoch: INITIAL_IDENTITY_EPOCH,
+        access_client_id: client.access_client_id.clone(),
+        request_id: format!("link-{counter}"),
+        counter,
+        expires_at: u64::try_from(Utc::now().timestamp_millis()).unwrap() + 20_000,
+    };
+    let (sealed, keys) = seal_request(
+        header,
+        action.to_string().as_bytes(),
+        &client.pinned.encryption_key,
+        &client.signing,
+    )
+    .unwrap();
+    Sent { sealed, keys }
+}
+
+fn request_message(sent: &Sent) -> Vec<u8> {
+    serde_json::to_vec(&json!({ "type": "request", "sealed": sent.sealed })).unwrap()
+}
+
+/// Opens Core's response message against the pinned Controller key.
+fn open(client: &Client, sent: &Sent, message: &[u8]) -> Value {
+    let message: Value = serde_json::from_slice(message).unwrap();
+    assert_eq!(message["type"], "response", "{message}");
+    let sealed: SealedResponse = serde_json::from_value(message["sealed"].clone()).unwrap();
+    let plaintext = open_response(
+        &sealed,
+        &sent.sealed,
+        &sent.keys,
+        &client.pinned.signing_key,
+    )
+    .unwrap();
+    serde_json::from_slice(&plaintext).unwrap()
+}
+
+// ---------------------------------------------------------------------------
+// WebSocket, as the app connects
+
+async fn serve_core(home: &Home) -> std::net::SocketAddr {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = crate::local_link::routes(home.relay());
+    tokio::spawn(crate::listen::serve(listener, app, Arc::default()));
+    address
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_request_over_the_app_websocket_reaches_the_handler_as_a_local_link() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let client = pair(&home, 41, identity_body("user-1", "owner@example.com")).await;
+    let address = serve_core(&home).await;
+
+    let (mut socket, _) = tokio_tungstenite::connect_async(format!("ws://{address}/link"))
+        .await
+        .expect("Core upgrades the app's WebSocket");
+
+    socket
+        .send(Message::text(r#"{"type":"not a message"}"#))
+        .await
+        .unwrap();
+    let rooms = seal(&client, 1, &json!({ "type": "getRooms" }));
+    socket
+        .send(Message::binary(request_message(&rooms)))
+        .await
+        .unwrap();
+    let listed = open(&client, &rooms, &next_message(&mut socket).await);
+    assert!(listed.get("error").is_none(), "{listed}");
+
+    let wifi = seal(&client, 2, &json!({ "type": "getMatterWifi" }));
+    socket
+        .send(Message::text(
+            String::from_utf8(request_message(&wifi)).unwrap(),
+        ))
+        .await
+        .unwrap();
+    let reply = open(&client, &wifi, &next_message(&mut socket).await);
+    assert_ne!(reply["error"]["message"], RELAY_REFUSAL, "{reply}");
+}
+
+async fn next_message<S>(socket: &mut tokio_tungstenite::WebSocketStream<S>) -> Vec<u8>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    tokio::time::timeout(WAIT, socket.next())
+        .await
+        .expect("Core answers")
+        .expect("the WebSocket is open")
+        .unwrap()
+        .into_data()
+        .to_vec()
+}
+
+// ---------------------------------------------------------------------------
+// WebRTC, as the browser connects
+
+fn loopback_links(home: &Home, config: EndpointConfig) -> LocalLinks {
+    LocalLinks::new(
+        home.relay(),
+        EndpointConfig {
+            bind: vec!["127.0.0.1:0".parse().unwrap()],
+            ..config
+        },
+    )
+}
+
+fn offer_from(account_id: &str, browser: &Browser) -> LinkOffer {
+    LinkOffer {
+        setup_id: "setup-1".into(),
+        offer: browser.offer.clone(),
+        account_id: account_id.into(),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_browser_reaches_the_handler_as_a_local_link_with_a_signed_host_only_answer() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let client = pair(&home, 42, identity_body("user-1", "owner@example.com")).await;
+    let links = loopback_links(&home, EndpointConfig::default());
+    let mut browser = Browser::offer().await;
+
+    let signed = links
+        .answer_offer(&offer_from("account-1", &browser))
+        .await
+        .unwrap();
+
+    assert_eq!(signed.controller_id, CONTROLLER_ID);
+    assert!(
+        signed
+            .answer
+            .contains(&format!("a=fingerprint:{}", signed.fingerprint))
+    );
+    let candidates: Vec<&str> = signed
+        .answer
+        .lines()
+        .filter(|line| line.starts_with("a=candidate:"))
+        .collect();
+    assert!(!candidates.is_empty(), "{}", signed.answer);
+    for candidate in candidates {
+        assert!(candidate.contains(" typ host"), "{candidate}");
+    }
+
+    browser.accept_answer(&signed.answer).await;
+    let wifi = seal(&client, 1, &json!({ "type": "getMatterWifi" }));
+    browser.send(&request_message(&wifi)).await;
+    let reply = open(&client, &wifi, &browser.recv().await);
+    assert_ne!(reply["error"]["message"], RELAY_REFUSAL, "{reply}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_envelope_larger_than_64_kb_reaches_the_handler_over_webrtc() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let client = pair(&home, 43, identity_body("user-1", "owner@example.com")).await;
+    let links = loopback_links(&home, EndpointConfig::default());
+    let mut browser = Browser::offer().await;
+    let signed = links
+        .answer_offer(&offer_from("account-1", &browser))
+        .await
+        .unwrap();
+    browser.accept_answer(&signed.answer).await;
+
+    let room = json!({ "type": "createRoom", "name": "x".repeat(100_000) });
+    let sent = seal(&client, 1, &room);
+    let message = request_message(&sent);
+    assert!(message.len() > 64 * 1024);
+    browser.send(&message).await;
+
+    let reply = open(&client, &sent, &browser.recv().await);
+    assert!(reply.is_object(), "{reply}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_account_gets_only_as_many_links_as_the_limit() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let links = loopback_links(
+        &home,
+        EndpointConfig {
+            max_links_per_client: 1,
+            ..EndpointConfig::default()
+        },
+    );
+    let first = Browser::offer().await;
+    let second = Browser::offer().await;
+
+    let _open = links
+        .answer_offer(&offer_from("account-1", &first))
+        .await
+        .unwrap();
+
+    assert!(matches!(
+        links
+            .answer_offer(&offer_from("account-1", &second))
+            .await
+            .unwrap_err(),
+        LinkError::TooManyLinks
+    ));
+    links
+        .answer_offer(&offer_from("account-2", &second))
+        .await
+        .expect("another Account has its own limit");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_idle_link_is_closed() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let links = loopback_links(
+        &home,
+        EndpointConfig {
+            idle_timeout: Duration::from_millis(500),
+            ..EndpointConfig::default()
+        },
+    );
+    let mut browser = Browser::offer().await;
+    let signed = links
+        .answer_offer(&offer_from("account-1", &browser))
+        .await
+        .unwrap();
+    browser.accept_answer(&signed.answer).await;
+
+    assert!(browser.closed().await, "Core closes an idle link");
+}
+
+// ---------------------------------------------------------------------------
+// A webrtc-rs browser, framing messages by hand from the documented wire
+// format (`nemu-local-link`'s frame.rs).
+
+const LAST: u8 = 1;
+const MORE: u8 = 0;
+const CHUNK_PAYLOAD: usize = 64 * 1024 - 1;
+
+struct Browser {
+    pc: Arc<dyn PeerConnection>,
+    channel: Arc<dyn DataChannel>,
+    opened: Option<oneshot::Receiver<()>>,
+    messages: mpsc::UnboundedReceiver<Vec<u8>>,
+    offer: String,
+}
+
+struct Gathered(std::sync::Mutex<Option<oneshot::Sender<()>>>);
+
+#[async_trait::async_trait]
+impl PeerConnectionEventHandler for Gathered {
+    async fn on_ice_gathering_state_change(&self, state: RTCIceGatheringState) {
+        if state == RTCIceGatheringState::Complete
+            && let Some(done) = self.0.lock().unwrap().take()
+        {
+            let _ = done.send(());
+        }
+    }
+}
+
+impl Browser {
+    async fn offer() -> Self {
+        let (gathered, gathering) = oneshot::channel();
+        let pc: Arc<dyn PeerConnection> = Arc::new(
+            PeerConnectionBuilder::new()
+                .with_handler(Arc::new(Gathered(std::sync::Mutex::new(Some(gathered)))))
+                .with_udp_addrs(vec!["127.0.0.1:0".to_string()])
+                .build()
+                .await
+                .unwrap(),
+        );
+        let channel = pc.create_data_channel("nemu", None).await.unwrap();
+        let (opened_tx, opened) = oneshot::channel();
+        let (messages_tx, messages) = mpsc::unbounded_channel();
+        tokio::spawn(read_frames(channel.clone(), opened_tx, messages_tx));
+
+        let offer = pc.create_offer(None).await.unwrap();
+        pc.set_local_description(offer).await.unwrap();
+        tokio::time::timeout(WAIT, gathering)
+            .await
+            .unwrap()
+            .unwrap();
+        let offer = pc.local_description().await.unwrap().sdp;
+        Self {
+            pc,
+            channel,
+            opened: Some(opened),
+            messages,
+            offer,
+        }
+    }
+
+    async fn accept_answer(&mut self, answer_sdp: &str) {
+        let answer = RTCSessionDescription::answer(answer_sdp.to_owned()).unwrap();
+        self.pc.set_remote_description(answer).await.unwrap();
+        if let Some(opened) = self.opened.take() {
+            tokio::time::timeout(WAIT, opened).await.unwrap().unwrap();
+        }
+    }
+
+    async fn send(&self, message: &[u8]) {
+        let mut chunks = message.chunks(CHUNK_PAYLOAD).peekable();
+        while let Some(chunk) = chunks.next() {
+            let mut frame = BytesMut::with_capacity(chunk.len() + 1);
+            frame.extend_from_slice(&[if chunks.peek().is_some() { MORE } else { LAST }]);
+            frame.extend_from_slice(chunk);
+            self.channel.send(frame).await.unwrap();
+        }
+    }
+
+    async fn recv(&mut self) -> Vec<u8> {
+        tokio::time::timeout(WAIT, self.messages.recv())
+            .await
+            .expect("no message from Core")
+            .expect("the browser's channel closed")
+    }
+
+    async fn closed(&mut self) -> bool {
+        matches!(
+            tokio::time::timeout(WAIT, self.messages.recv()).await,
+            Ok(None)
+        )
+    }
+}
+
+async fn read_frames(
+    channel: Arc<dyn DataChannel>,
+    opened: oneshot::Sender<()>,
+    messages: mpsc::UnboundedSender<Vec<u8>>,
+) {
+    let mut opened = Some(opened);
+    let mut partial = Vec::new();
+    while let Some(event) = channel.poll().await {
+        match event {
+            DataChannelEvent::OnOpen => {
+                if let Some(opened) = opened.take() {
+                    let _ = opened.send(());
+                }
+            }
+            DataChannelEvent::OnMessage(frame) => {
+                assert!(frame.data.len() <= 64 * 1024, "a chunk over 64 KB");
+                let (flag, payload) = frame.data.split_first().unwrap();
+                partial.extend_from_slice(payload);
+                if *flag == LAST {
+                    let _ = messages.send(std::mem::take(&mut partial));
+                }
+            }
+            DataChannelEvent::OnClose => break,
+            _ => {}
+        }
+    }
+}
