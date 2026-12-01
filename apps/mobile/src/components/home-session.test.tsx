@@ -32,6 +32,7 @@ import { SelectHomeScreen } from '~/components/select-home-screen'
 import { Button } from '~/components/ui/button'
 import {
     createMemoryHomeSubnetStore,
+    fakePhoneNetwork,
     pairedServices,
 } from '~/test/home-session-services'
 
@@ -84,6 +85,7 @@ function setup(options?: {
             },
         },
         homeSubnetStore: createMemoryHomeSubnetStore(),
+        network: fakePhoneNetwork(controller),
         connectors: {
             ...fakeControllerConnectors(controller),
             discover: async () =>
@@ -374,6 +376,7 @@ describe('Home-network reach while the Controller is unreachable', () => {
         type: NetworkStateType
         ip: string
         lanReachable?: boolean
+        changed?: () => void
     }
 
     function openApp(services: HomeSessionServices, network: PhoneNetwork) {
@@ -388,6 +391,18 @@ describe('Home-network reach while the Controller is unreachable', () => {
                             isConnected: network.type !== NetworkStateType.NONE,
                         }),
                         getIpAddressAsync: async () => network.ip,
+                        addNetworkStateListener: (listener) => {
+                            network.changed = () =>
+                                listener({
+                                    type: network.type,
+                                    isConnected: true,
+                                })
+                            return {
+                                remove: () => {
+                                    network.changed = undefined
+                                },
+                            }
+                        },
                     },
                 }}
             >
@@ -429,6 +444,25 @@ describe('Home-network reach while the Controller is unreachable', () => {
         network.ip = '10.0.0.5'
         await loseController(controller)
         expect(await screen.findByText('Home network: unreached')).toBeTruthy()
+    })
+
+    it('follows a new Wi-Fi subnet the phone joins while still on the Home network', async () => {
+        const network: PhoneNetwork = {
+            type: NetworkStateType.WIFI,
+            ip: '192.168.1.23',
+        }
+        const { controller, services } = await phoneAt(network)
+        await screen.findByText('via lan')
+        await waitFor(() =>
+            expect(services.homeSubnetStore.get('lake')).toBe('192.168.1')
+        )
+        network.ip = '10.0.0.5'
+        network.changed?.()
+        await waitFor(() =>
+            expect(services.homeSubnetStore.get('lake')).toBe('10.0.0')
+        )
+        await loseController(controller)
+        expect(await screen.findByText('Home network: reached')).toBeTruthy()
     })
 
     it('is false on cellular', async () => {

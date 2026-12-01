@@ -577,7 +577,9 @@ function HomeNetworkWatcher(props: { homeNetwork: HomeNetwork }) {
     const { homeNetwork } = props
     useEffect(() => {
         if (status.mode !== 'lan') return
-        void homeNetwork.remember().catch(() => {})
+        const remember = () => void homeNetwork.remember().catch(() => {})
+        remember()
+        return homeNetwork.onChange(remember)
     }, [homeNetwork, status.mode])
     return null
 }

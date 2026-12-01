@@ -28,6 +28,7 @@ export function fakePhoneNetwork(controller: FakeController): NetworkReader {
         }),
         getIpAddressAsync: async () =>
             type() === NetworkStateType.WIFI ? '192.168.1.23' : '0.0.0.0',
+        addNetworkStateListener: () => ({ remove: () => {} }),
     }
 }
 
