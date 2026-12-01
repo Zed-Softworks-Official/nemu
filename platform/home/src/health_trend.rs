@@ -55,6 +55,9 @@ pub struct HealthTrend {
     pub events: Vec<ServiceEvent>,
 }
 
+/// Each service's last recorded status and when it changed.
+pub(crate) type LastChanges = HashMap<Service, (ServiceStatus, DateTime<Utc>)>;
+
 /// One minute's host readings, before they are stored.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct HostSample {
@@ -92,10 +95,8 @@ impl TrendRecorder {
         services: &[ServiceReport],
     ) -> Result<()> {
         let now = to_stored_precision(now);
-        let recorded = match self.recorded.take() {
-            Some(recorded) => recorded,
-            None => self.start(pool).await?,
-        };
+        self.start(pool).await?;
+        let recorded = self.recorded.take().unwrap_or_default();
         let changed: Vec<ServiceEvent> = services
             .iter()
             .filter(|report| recorded.get(&report.service) != Some(&report.status))
@@ -137,20 +138,30 @@ impl TrendRecorder {
         Ok(())
     }
 
-    /// Restores what a rollback took from the trend, and forgets Core's
-    /// recorded status so that this start shows on the timeline.
-    async fn start(&self, pool: &DbPool) -> Result<HashMap<Service, ServiceStatus>> {
+    /// On first use, restores what a rollback took from the trend and
+    /// returns each service's last recorded status and when it changed.
+    /// Core is left out so that this start shows on the timeline.
+    pub(crate) async fn start(&mut self, pool: &DbPool) -> Result<Option<LastChanges>> {
+        if self.recorded.is_some() {
+            return Ok(None);
+        }
         let journaled = self.journal.read().unwrap_or_else(|error| {
             tracing::warn!(%error, "could not read the Health trend journal");
             Vec::new()
         });
-        let mut recorded = interact(pool, move |conn| {
+        let mut latest = interact(pool, move |conn| {
             restore(conn, journaled)?;
-            latest_statuses(conn)
+            latest_changes(conn)
         })
         .await?;
-        recorded.remove(&Service::Core);
-        Ok(recorded)
+        latest.remove(&Service::Core);
+        self.recorded = Some(
+            latest
+                .iter()
+                .map(|(&service, &(status, _))| (service, status))
+                .collect(),
+        );
+        Ok(Some(latest))
     }
 }
 
@@ -246,13 +257,13 @@ fn latest_events() -> events::BoxedQuery<'static, diesel::pg::Pg> {
         .into_boxed()
 }
 
-fn latest_statuses(conn: &mut PgConnection) -> QueryResult<HashMap<Service, ServiceStatus>> {
-    let rows: Vec<(String, String)> = latest_events()
-        .select((events::service, events::status))
+fn latest_changes(conn: &mut PgConnection) -> QueryResult<LastChanges> {
+    let rows: Vec<(String, String, DateTime<Utc>)> = latest_events()
+        .select((events::service, events::status, events::changed_at))
         .load(conn)?;
     Ok(rows
         .into_iter()
-        .filter_map(|(service, status)| Some((parse(&service)?, parse(&status)?)))
+        .filter_map(|(service, status, at)| Some((parse(&service)?, (parse(&status)?, at))))
         .collect())
 }
 

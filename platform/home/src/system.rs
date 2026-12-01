@@ -14,7 +14,7 @@ use crate::caller::AuthenticatedClient;
 use crate::capabilities::history_budget::{self, free_space_floor};
 use crate::error::Result;
 use crate::health::check_db;
-use crate::health_trend::{HostSample, TrendJournal, TrendRecorder};
+use crate::health_trend::{HostSample, LastChanges, TrendJournal, TrendRecorder};
 use crate::pairing::members::active_membership;
 use crate::state::Home;
 use crate::updater_control::ReleaseStatus;
@@ -310,6 +310,17 @@ impl SystemMonitor {
         *locked(&self.offset) += by;
     }
 
+    /// A service whose status is still the one last recorded keeps the
+    /// time it last changed, across Core restarts.
+    fn seed_services(&self, latest: LastChanges) {
+        let mut known = locked(&self.services);
+        for (service, (status, at)) in latest {
+            if known.get(&service).is_none_or(|(seen, _)| *seen == status) {
+                known.insert(service, (status, at));
+            }
+        }
+    }
+
     fn observe_services(
         &self,
         statuses: Vec<(Service, ServiceStatus)>,
@@ -364,6 +375,12 @@ async fn service_statuses(
 /// rule holds whoever reads; each service's `since`; and the Health trend.
 pub async fn tick(home: &Home) {
     let monitor = &home.system;
+    let mut trend = monitor.trend.lock().await;
+    match trend.start(&home.db).await {
+        Ok(Some(latest)) => monitor.seed_services(latest),
+        Ok(None) => {}
+        Err(error) => tracing::warn!(error = %error.message, "could not read the Health trend"),
+    }
     if home.health.relay_link() == Some(true) {
         monitor.record_convex_success();
     }
@@ -388,7 +405,6 @@ pub async fn tick(home: &Home) {
             .ok()
             .map(|disk| disk.used_bytes),
     };
-    let mut trend = monitor.trend.lock().await;
     if let Err(error) = trend.record(&home.db, now, host, &services).await {
         tracing::warn!(error = %error.message, "could not keep the Health trend");
     }
