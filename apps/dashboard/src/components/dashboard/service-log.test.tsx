@@ -291,11 +291,14 @@ describe('Service log page', () => {
 
             await waitFor(() =>
                 expect(
-                    screen.getByText(
-                        'Snapshot. Live tail works on your Home network.'
-                    )
+                    screen.getByText('Snapshot. Live tail is reconnecting.')
                 ).toBeInTheDocument()
             )
+            expect(
+                screen.queryByText(
+                    'Snapshot. Live tail works on your Home network.'
+                )
+            ).not.toBeInTheDocument()
             expect(controller.serviceLogRequests).toEqual([
                 {
                     via: 'lan',
@@ -305,7 +308,8 @@ describe('Service log page', () => {
             ])
 
             act(() => controller.reopenLanSocket())
-            fireEvent.click(within(range).getByRole('button', { name: '6 h' }))
+            expect(controller.serviceLogTailRequests).toHaveLength(1)
+            fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
 
             await waitFor(() =>
                 expect(screen.getByText('Live')).toBeInTheDocument()
