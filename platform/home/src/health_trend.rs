@@ -8,7 +8,7 @@
 
 mod journal;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use chrono::{DateTime, Duration, DurationRound, Utc};
 use diesel::prelude::*;
@@ -157,12 +157,7 @@ impl TrendRecorder {
 /// Adds the journaled samples and events PostgreSQL doesn't have.
 fn restore(conn: &mut PgConnection, journaled: Vec<Entry>) -> QueryResult<()> {
     conn.transaction(|conn| {
-        let stored: HashSet<(String, String, DateTime<Utc>)> = events::table
-            .select((events::service, events::status, events::changed_at))
-            .load(conn)?
-            .into_iter()
-            .collect();
-        let mut missing = Vec::new();
+        let mut events = Vec::new();
         for entry in journaled {
             match entry {
                 Entry::Sample(sample) => {
@@ -171,15 +166,10 @@ fn restore(conn: &mut PgConnection, journaled: Vec<Entry>) -> QueryResult<()> {
                         .on_conflict_do_nothing()
                         .execute(conn)?;
                 }
-                Entry::Event(event) => {
-                    let row = (text(&event.service), text(&event.status), event.at);
-                    if !stored.contains(&row) {
-                        missing.push(row);
-                    }
-                }
+                Entry::Event(event) => events.push(event),
             }
         }
-        insert_events(conn, missing)
+        insert_events(conn, &events)
     })
 }
 
@@ -206,11 +196,7 @@ fn write(
     changed: &[ServiceEvent],
 ) -> QueryResult<()> {
     conn.transaction(|conn| {
-        let rows = changed
-            .iter()
-            .map(|event| (text(&event.service), text(&event.status), event.at))
-            .collect();
-        insert_events(conn, rows)?;
+        insert_events(conn, changed)?;
         if let Some(sample) = sample {
             diesel::insert_into(samples::table)
                 .values(sample)
@@ -230,22 +216,20 @@ fn write(
     })
 }
 
-fn insert_events(
-    conn: &mut PgConnection,
-    rows: Vec<(String, String, DateTime<Utc>)>,
-) -> QueryResult<()> {
-    let rows: Vec<_> = rows
-        .into_iter()
-        .map(|(service, status, at)| {
+fn insert_events(conn: &mut PgConnection, changed: &[ServiceEvent]) -> QueryResult<()> {
+    let rows: Vec<_> = changed
+        .iter()
+        .map(|event| {
             (
-                events::service.eq(service),
-                events::status.eq(status),
-                events::changed_at.eq(at),
+                events::service.eq(text(&event.service)),
+                events::status.eq(text(&event.status)),
+                events::changed_at.eq(event.at),
             )
         })
         .collect();
     diesel::insert_into(events::table)
         .values(&rows)
+        .on_conflict_do_nothing()
         .execute(conn)?;
     Ok(())
 }
@@ -339,4 +323,41 @@ async fn interact<T: Send + 'static>(
         .await
         .map_err(|error| Error::internal(format!("db interact error: {error}")))?
         .map_err(|error| Error::internal(format!("health trend query failed: {error}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn writing_the_same_service_change_twice_keeps_one_event() {
+        let _home = crate::db::HOME_TABLES.lock().await;
+        let pool = crate::db::test_pool();
+        let at = to_stored_precision(Utc::now());
+        let event = ServiceEvent {
+            service: Service::Wifi,
+            status: ServiceStatus::Degraded,
+            at,
+        };
+
+        for _ in 0..2 {
+            let event = event.clone();
+            interact(&pool, move |conn| write(conn, at, None, &[event]))
+                .await
+                .unwrap();
+        }
+
+        let kept: i64 = interact(&pool, move |conn| {
+            let mine = events::table
+                .filter(events::service.eq("wifi"))
+                .filter(events::changed_at.eq(at));
+            let kept = mine.count().get_result(conn)?;
+            diesel::delete(mine).execute(conn)?;
+            Ok(kept)
+        })
+        .await
+        .unwrap();
+        assert_eq!(kept, 1);
+    }
 }
