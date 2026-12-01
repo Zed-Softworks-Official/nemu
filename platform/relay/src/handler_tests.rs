@@ -138,6 +138,18 @@ impl Home {
         }
     }
 
+    /// A Home whose adapters are `commands`.
+    async fn with_commands(commands: Arc<dyn nemu_home::CommandPublisher>) -> Self {
+        let mut home = test_support::home(empty_home().await, CONTROLLER_ID);
+        home.identity = controller_identity();
+        home.commands = commands;
+        Self {
+            mailbox: Mailbox {
+                state: RelayState::new(home, None),
+            },
+        }
+    }
+
     fn state(&self) -> &RelayState {
         &self.mailbox.state
     }
@@ -696,20 +708,192 @@ async fn local_link_only_actions_are_refused_over_the_relay_and_pass_on_a_local_
         ),
     ];
     for (action, (code, message)) in cases {
-        let sent = client.seal("relay", action.clone());
+        let sent = client.seal("relay", action);
         let refused = home.exchange_on(RequestPath::Relay, &client, &sent).await;
         assert_eq!(error_code(&refused), code, "{refused}");
         assert_eq!(refused["error"]["message"], message, "{refused}");
         for secret in ["34970112332", "hunter2"] {
             assert!(!refused.to_string().contains(secret), "{refused}");
         }
-
-        let sent = client.seal("local-link", action);
-        let passed = home
-            .exchange_on(RequestPath::LocalLink, &client, &sent)
-            .await;
-        assert_ne!(passed["error"]["message"], message, "{passed}");
     }
+}
+
+/// A Matter adapter that records what it is asked to commission.
+#[derive(Default)]
+struct RecordingMatter {
+    commissioned: std::sync::Mutex<Vec<Value>>,
+    renamed: std::sync::Mutex<Vec<(String, String)>>,
+}
+
+impl nemu_home::command_publisher::CommandPublisher for RecordingMatter {
+    fn publish_set<'a>(
+        &'a self,
+        _protocol: nemu_home::devices::Protocol,
+        _topic_id: &'a str,
+        _payload: &'a Value,
+        _command_id: &'a str,
+    ) -> nemu_home::command_publisher::PublishFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn permit_join(&self, _seconds: u32) -> nemu_home::command_publisher::PublishFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn rename_device<'a>(
+        &'a self,
+        _protocol: nemu_home::devices::Protocol,
+        from: &'a str,
+        to: &'a str,
+    ) -> nemu_home::command_publisher::PublishFuture<'a, ()> {
+        self.renamed
+            .lock()
+            .unwrap()
+            .push((from.to_string(), to.to_string()));
+        Box::pin(async { Ok(()) })
+    }
+
+    fn remove_device<'a>(
+        &'a self,
+        _protocol: nemu_home::devices::Protocol,
+        _external_id: &'a str,
+    ) -> nemu_home::command_publisher::PublishFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn commission(&self, payload: Value) -> nemu_home::command_publisher::PublishFuture<'_, Value> {
+        self.commissioned.lock().unwrap().push(payload);
+        Box::pin(async { Ok(json!({ "status": "ok" })) })
+    }
+
+    fn cancel_commission(&self) -> nemu_home::command_publisher::PublishFuture<'_, Value> {
+        Box::pin(async { Ok(json!({ "status": "ok" })) })
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn matter_commissioning_on_a_local_link_hands_the_code_to_the_matter_adapter() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let matter = Arc::new(RecordingMatter::default());
+    let home = Home::with_commands(matter.clone()).await;
+    let mut client = home.client("user_member", "member", 1).await;
+
+    let sent = client.seal(
+        "commission",
+        json!({
+            "type": "commissionMatter",
+            "code": " 34970112332 ",
+            "wifiSsid": "home",
+            "wifiPassword": "hunter22",
+        }),
+    );
+    let reply = home
+        .exchange_on(RequestPath::LocalLink, &client, &sent)
+        .await;
+
+    assert_eq!(reply, json!({ "type": "commissionMatter", "ok": true }));
+    assert_eq!(
+        *matter.commissioned.lock().unwrap(),
+        vec![json!({ "code": "34970112332", "wifiSsid": "home", "wifiPassword": "hunter22" })]
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_device_is_read_patched_and_its_outlet_renamed_on_either_path() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let matter = Arc::new(RecordingMatter::default());
+    let home = Home::with_commands(matter.clone()).await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let external_id = format!("strip-{}", Uuid::new_v4());
+    let strip = home
+        .state()
+        .home
+        .registry
+        .upsert_from_join(
+            &home.state().home,
+            nemu_home::devices::Protocol::Matter,
+            &external_id,
+            "Strip",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    let device_id = strip.id.to_string();
+    let sent = client.seal("room", json!({ "type": "createRoom", "name": "Den" }));
+    let room = home.exchange(&client, &sent).await;
+    let room_id = room["room"]["id"].as_str().unwrap().to_string();
+
+    for (path, name) in [
+        (RequestPath::Relay, "Desk strip"),
+        (RequestPath::LocalLink, "Shelf strip"),
+    ] {
+        let sent = client.seal("get", json!({ "type": "getDevice", "deviceId": device_id }));
+        let read = home.exchange_on(path, &client, &sent).await;
+        assert_eq!(read["type"], "device", "{read}");
+        assert_eq!(read["device"]["id"], device_id, "{read}");
+
+        let sent = client.seal(
+            &format!("patch-{name}"),
+            json!({ "type": "patchDevice", "deviceId": device_id, "name": name, "roomId": room_id }),
+        );
+        let patched = home.exchange_on(path, &client, &sent).await;
+        assert_eq!(patched["type"], "device", "{patched}");
+        assert_eq!(patched["device"]["name"], name, "{patched}");
+        assert_eq!(patched["device"]["roomId"], room_id.as_str(), "{patched}");
+
+        let sent = client.seal(
+            &format!("outlet-{name}"),
+            json!({ "type": "patchOutlet", "deviceId": device_id, "outletId": "2", "name": name }),
+        );
+        let renamed = home.exchange_on(path, &client, &sent).await;
+        assert_eq!(renamed, json!({ "type": "commandResult", "ok": true }));
+        assert_eq!(
+            matter.renamed.lock().unwrap().last(),
+            Some(&(format!("{external_id}#2"), name.to_string()))
+        );
+    }
+
+    let sent = client.seal(
+        "unassign",
+        json!({ "type": "patchDevice", "deviceId": device_id, "roomId": null }),
+    );
+    let unassigned = home.exchange(&client, &sent).await;
+    assert_eq!(unassigned["device"]["name"], "Shelf strip", "{unassigned}");
+    assert!(unassigned["device"].get("roomId").is_none(), "{unassigned}");
+
+    let sent = client.seal(
+        "missing",
+        json!({ "type": "getDevice", "deviceId": Uuid::new_v4().to_string() }),
+    );
+    let missing = home.exchange(&client, &sent).await;
+    assert_eq!(error_code(&missing), "device_not_found", "{missing}");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn matter_wifi_is_saved_and_read_on_a_local_link_without_its_password() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+
+    let sent = client.seal(
+        "save",
+        json!({ "type": "saveMatterWifi", "wifiSsid": "attic", "wifiPassword": "hunter22" }),
+    );
+    let saved = home
+        .exchange_on(RequestPath::LocalLink, &client, &sent)
+        .await;
+    let expected = json!({ "type": "matterWifi", "configured": true, "networkName": "attic" });
+    assert_eq!(saved, expected);
+
+    let sent = client.seal("read", json!({ "type": "getMatterWifi" }));
+    let read = home
+        .exchange_on(RequestPath::LocalLink, &client, &sent)
+        .await;
+    assert_eq!(read, expected);
 }
 
 // ---------------------------------------------------------------------------

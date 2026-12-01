@@ -17,7 +17,7 @@ const lamp = {
     componentRooms: { l2: 'hall' },
 }
 
-describe('Device and Room setup requests over Relay', () => {
+describe('Device and Room setup Controller requests', () => {
     for (const message of [
         { type: 'renameDevice', deviceId: 'lamp', name: 'Desk lamp' },
         { type: 'assignRoom', deviceId: 'lamp', roomId: 'den' },
@@ -33,6 +33,21 @@ describe('Device and Room setup requests over Relay', () => {
         { type: 'updateRoom', roomId: 'den', name: 'Study' },
         { type: 'deleteRoom', roomId: 'den', destinationRoomId: 'hall' },
         { type: 'deleteRoom', roomId: 'den', destinationRoomId: null },
+        { type: 'getDevice', deviceId: 'lamp' },
+        { type: 'patchDevice', deviceId: 'lamp', name: 'Desk lamp' },
+        { type: 'patchDevice', deviceId: 'lamp', roomId: null },
+        {
+            type: 'patchDevice',
+            deviceId: 'lamp',
+            name: 'Desk lamp',
+            roomId: 'den',
+        },
+        {
+            type: 'patchOutlet',
+            deviceId: 'strip',
+            outletId: '2',
+            name: 'Left',
+        },
     ]) {
         it(`carries ${message.type} unchanged`, () => {
             const envelope = controllerRequestSchema.parse(message)
@@ -45,6 +60,16 @@ describe('Device and Room setup requests over Relay', () => {
             controllerRequestSchema.safeParse({
                 type: 'deleteRoom',
                 roomId: 'den',
+            }).success,
+            false
+        )
+    })
+
+    it('rejects a Device patch that changes nothing', () => {
+        assert.equal(
+            controllerRequestSchema.safeParse({
+                type: 'patchDevice',
+                deviceId: 'lamp',
             }).success,
             false
         )

@@ -25,22 +25,6 @@ pub(crate) struct ListDevicesQuery {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct PatchDeviceBody {
-    pub name: Option<String>,
-    /// Absent leaves the Room alone; `null` clears it.
-    #[serde(default, deserialize_with = "present")]
-    pub room_id: Option<Option<String>>,
-}
-
-fn present<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Option::<String>::deserialize(deserializer).map(Some)
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub(crate) struct ComponentRoomBody {
     /// Required; `null` clears the Component's Room.
     #[serde(deserialize_with = "nemu_protocol::required_nullable")]
@@ -75,48 +59,21 @@ pub(crate) async fn list_devices(
 
 pub(crate) async fn get_device(
     State(state): State<ApiState>,
+    auth: AuthenticatedClient,
     Path(id): Path<String>,
 ) -> ApiResult<Json<DeviceResource>> {
-    let device_id = parse_device_id(&id)?;
-    let device = state
-        .home
-        .registry
-        .get(device_id)
-        .await
-        .ok_or_else(|| Error::not_found("device_not_found", "device not found"))?;
-    Ok(Json(
-        state.home.registry.to_resource(&state.home, &device).await,
-    ))
+    Ok(Json(setup::read_device(&state.home, &auth, &id).await?))
 }
 
 pub(crate) async fn patch_device(
     State(state): State<ApiState>,
     auth: AuthenticatedClient,
     Path(id): Path<String>,
-    Json(body): Json<PatchDeviceBody>,
+    Json(body): Json<setup::DevicePatch>,
 ) -> ApiResult<Json<DeviceResource>> {
-    let mut resource = None;
-    // Check the Room before renaming, so a bad roomId changes nothing.
-    if body.name.is_some()
-        && let Some(room_id) = &body.room_id
-    {
-        setup::check_room_target(&state.home, &auth, room_id.as_deref()).await?;
-    }
-    if let Some(name) = body.name {
-        resource = Some(setup::rename_device(&state.home, &auth, &id, &name).await?);
-    }
-    if let Some(room_id) = body.room_id {
-        let assignment = RoomAssignment {
-            device_id: id.clone(),
-            component_id: None,
-            room_id,
-        };
-        resource = Some(setup::assign_room(&state.home, &auth, assignment).await?);
-    }
-    match resource {
-        Some(resource) => Ok(Json(resource)),
-        None => get_device(State(state), Path(id)).await,
-    }
+    Ok(Json(
+        setup::patch_device(&state.home, &auth, &id, body).await?,
+    ))
 }
 
 /// Assign one Component to a Room, or clear it with `roomId: null`.
@@ -147,11 +104,11 @@ pub(crate) async fn delete_device(
 
 pub(crate) async fn patch_outlet(
     State(state): State<ApiState>,
+    auth: AuthenticatedClient,
     Path((id, outlet_id)): Path<(String, String)>,
     Json(body): Json<PatchOutletBody>,
 ) -> ApiResult<axum::http::StatusCode> {
-    let device_id = parse_device_id(&id)?;
-    setup::rename_outlet(&state.home, device_id, &outlet_id, &body.name).await?;
+    setup::rename_outlet(&state.home, &auth, &id, &outlet_id, &body.name).await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
@@ -204,16 +161,6 @@ fn command_to_api(err: CommandError) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn null_room_clears_the_assignment_and_absence_leaves_it() {
-        let cleared: PatchDeviceBody = serde_json::from_str(r#"{"roomId":null}"#).unwrap();
-        assert_eq!(cleared.room_id, Some(None));
-        let untouched: PatchDeviceBody = serde_json::from_str(r#"{"name":"Lamp"}"#).unwrap();
-        assert_eq!(untouched.room_id, None);
-        let assigned: PatchDeviceBody = serde_json::from_str(r#"{"roomId":"r"}"#).unwrap();
-        assert_eq!(assigned.room_id, Some(Some("r".into())));
-    }
 
     #[test]
     fn component_room_must_be_present_but_may_be_null() {

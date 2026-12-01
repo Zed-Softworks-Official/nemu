@@ -132,6 +132,27 @@ pub(crate) enum ControllerRequest {
         )]
         room_id: Option<String>,
     },
+    #[serde(rename = "getDevice")]
+    GetDevice {
+        #[serde(rename = "deviceId")]
+        device_id: String,
+    },
+    #[serde(rename = "patchDevice")]
+    PatchDevice {
+        #[serde(rename = "deviceId")]
+        device_id: String,
+        #[serde(flatten)]
+        patch: setup::DevicePatch,
+    },
+    /// Renames one outlet of a Matter power strip.
+    #[serde(rename = "patchOutlet")]
+    PatchOutlet {
+        #[serde(rename = "deviceId")]
+        device_id: String,
+        #[serde(rename = "outletId")]
+        outlet_id: String,
+        name: String,
+    },
     #[serde(rename = "removeDevice")]
     RemoveDevice {
         #[serde(rename = "deviceId")]
@@ -167,6 +188,23 @@ pub(crate) enum ControllerRequest {
     /// over LAN can still be stopped after the client moves to Relay.
     #[serde(rename = "cancelMatterCommission")]
     CancelMatterCommission,
+    /// [`LocalLinkOnly`]: carries a pairing code and Wi-Fi credentials.
+    #[serde(rename = "commissionMatter")]
+    CommissionMatter {
+        #[serde(flatten)]
+        request: nemu_home::commissioning::CommissionRequest,
+    },
+    /// [`LocalLinkOnly`]
+    #[serde(rename = "getMatterWifi")]
+    GetMatterWifi,
+    /// [`LocalLinkOnly`]: carries Wi-Fi credentials.
+    #[serde(rename = "saveMatterWifi")]
+    SaveMatterWifi {
+        #[serde(rename = "wifiSsid")]
+        wifi_ssid: String,
+        #[serde(rename = "wifiPassword")]
+        wifi_password: String,
+    },
     #[serde(rename = "permitJoin")]
     PermitJoin {
         #[serde(default)]
@@ -209,6 +247,8 @@ impl ControllerRequest {
                 | ControllerRequest::GetSystemStatus
                 | ControllerRequest::GetHealthTrend { .. }
                 | ControllerRequest::GetServiceLog { .. }
+                | ControllerRequest::GetMatterWifi
+                | ControllerRequest::GetDevice { .. }
         )
     }
 
@@ -535,6 +575,19 @@ pub(crate) async fn dispatch(
             )
             .await,
         ),
+        ControllerRequest::GetDevice { device_id } => {
+            device_outcome(setup::read_device(&state.home, auth, &device_id).await)
+        }
+        ControllerRequest::PatchDevice { device_id, patch } => {
+            device_outcome(setup::patch_device(&state.home, auth, &device_id, patch).await)
+        }
+        ControllerRequest::PatchOutlet {
+            device_id,
+            outlet_id,
+            name,
+        } => done_outcome(
+            setup::rename_outlet(&state.home, auth, &device_id, &outlet_id, &name).await,
+        ),
         ControllerRequest::RemoveDevice { device_id } => {
             done_outcome(setup::remove_device(&state.home, auth, &device_id).await)
         }
@@ -557,6 +610,33 @@ pub(crate) async fn dispatch(
         ControllerRequest::CancelMatterCommission => typed_outcome(
             nemu_home::commissioning::cancel_matter_commission(&state.home, auth).await,
             |()| json!({ "type": "cancelMatterCommission", "ok": true }),
+        ),
+        ControllerRequest::CommissionMatter { request } => typed_outcome(
+            nemu_home::commissioning::commission_matter(
+                &state.home,
+                auth,
+                nemu_home::commissioning::Via::Lan,
+                request,
+            )
+            .await,
+            |()| json!({ "type": "commissionMatter", "ok": true }),
+        ),
+        ControllerRequest::GetMatterWifi => body_outcome(
+            "matterWifi",
+            nemu_home::commissioning::read_matter_wifi(&state.home, auth).await,
+        ),
+        ControllerRequest::SaveMatterWifi {
+            wifi_ssid,
+            wifi_password,
+        } => body_outcome(
+            "matterWifi",
+            nemu_home::commissioning::save_matter_wifi(
+                &state.home,
+                auth,
+                &wifi_ssid,
+                &wifi_password,
+            )
+            .await,
         ),
         ControllerRequest::PermitJoin { seconds } => typed_outcome(
             nemu_home::commissioning::permit_zigbee_join(

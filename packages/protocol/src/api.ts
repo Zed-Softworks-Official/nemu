@@ -133,15 +133,24 @@ export const saveMatterWifiRequestSchema = z.object({
 })
 export type SaveMatterWifiRequest = z.infer<typeof saveMatterWifiRequestSchema>
 
-export const patchDeviceRequestSchema = z
-    .object({
-        name: z.string().trim().min(1).optional(),
-        roomId: z.string().nullable().optional(),
-    })
-    .refine((value) => value.name !== undefined || value.roomId !== undefined, {
-        message: 'name or roomId is required',
-    })
+const devicePatchSchema = z.object({
+    name: z.string().trim().min(1).optional(),
+    roomId: z.string().nullable().optional(),
+})
+
+const changesSomething = (patch: z.infer<typeof devicePatchSchema>) =>
+    patch.name !== undefined || patch.roomId !== undefined
+
+export const patchDeviceRequestSchema = devicePatchSchema.refine(
+    changesSomething,
+    { message: 'name or roomId is required' }
+)
 export type PatchDeviceRequest = z.infer<typeof patchDeviceRequestSchema>
+
+/** `patchDevice`: a Device patch, addressed by its Device ID. */
+export const patchDeviceMessageSchema = devicePatchSchema
+    .extend({ type: z.literal('patchDevice'), deviceId: z.string().min(1) })
+    .refine(changesSomething, { message: 'name or roomId is required' })
 
 export const renameDeviceRequestSchema = z.object({
     deviceId: z.string().min(1),
