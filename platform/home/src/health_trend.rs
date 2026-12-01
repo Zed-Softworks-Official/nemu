@@ -24,6 +24,9 @@ use journal::Entry;
 pub(crate) use journal::TrendJournal;
 
 const SAMPLE_INTERVAL: Duration = Duration::minutes(1);
+/// The sampler's 15 s ticks can land a moment before the minute; such a
+/// tick still takes the sample, so samples don't slip to 75 s apart.
+const SAMPLE_EARLY_BY: Duration = Duration::seconds(5);
 const KEPT_FOR: Duration = Duration::hours(24);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Queryable, Insertable)]
@@ -108,7 +111,7 @@ impl TrendRecorder {
             .collect();
         let due = self
             .last_sampled
-            .is_none_or(|last| now - last >= SAMPLE_INTERVAL);
+            .is_none_or(|last| now - last >= SAMPLE_INTERVAL - SAMPLE_EARLY_BY);
         let sample = due.then(|| stored_sample(now, host));
         let mut next = recorded.clone();
         next.extend(changed.iter().map(|event| (event.service, event.status)));

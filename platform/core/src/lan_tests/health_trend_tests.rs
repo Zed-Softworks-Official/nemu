@@ -176,6 +176,21 @@ async fn a_missing_sensor_is_stored_as_null_never_zero() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_sampler_tick_a_moment_before_the_minute_still_takes_its_sample() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+    tick(&household.home).await;
+    household.advance(Duration::seconds(15));
+    tick(&household.home).await;
+
+    household.advance(Duration::seconds(45) - Duration::milliseconds(100));
+    tick(&household.home).await;
+
+    assert_eq!(sample_times(&household.trend().await).len(), 2);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn samples_and_events_older_than_24_hours_are_dropped_except_each_services_latest() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let household = household().await;
