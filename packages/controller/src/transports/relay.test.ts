@@ -627,12 +627,12 @@ describe('Matter pairing codes and Wi-Fi credentials', () => {
         const { mailbox, relay } = await relayWith({
             answer: answering({ type: 'commandResult', ok: true }),
         })
-        for (const operation of [
-            'commissionMatter',
-            'getMatterWifi',
-            'saveMatterWifi',
+        for (const sent of [
+            relay.commissionMatter({ code: '34970112332' }),
+            relay.getMatterWifi(),
+            relay.saveMatterWifi({ wifiSsid: 'home', wifiPassword: 'pw' }),
         ]) {
-            assert.equal(operation in relay, false, operation)
+            await assert.rejects(sent, { code: 'needs_local_link' })
         }
         // Even a message forced past the types has no envelope.
         const forced = relay as unknown as {

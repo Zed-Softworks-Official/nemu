@@ -4,16 +4,19 @@
 
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { ApiError } from '@nemu/protocol'
+import { ApiError, NOT_CONNECTED_ERROR_CODE } from '@nemu/protocol'
 import { createMemoryRelayCounter } from '../relay-counter.ts'
 import { EnvelopeClient } from './envelope-client.ts'
-import { FakeCarrier, MESSAGE_TOO_LARGE_ERROR_CODE } from './fake-carrier.ts'
+import { FakeLinkController } from './fake-local-link.ts'
 import {
     FAKE_HOME_ID,
     FAKE_RELAY_API,
     type FakeAnswer,
     FakeRelayMailbox,
 } from './fake-relay-mailbox.ts'
+import { MAX_FRAME_BYTES } from './link-frames.ts'
+import { dataChannelPipe } from './link-pipes.ts'
+import { LocalLink, LocalLinkCarrier } from './local-link.ts'
 import { RelayTransport } from './relay.ts'
 
 const rooms = [{ id: 'living', name: 'Living Room', sortOrder: 1 }]
@@ -24,11 +27,46 @@ const answer: FakeAnswer = (message) => {
             return { type: 'capabilityWatchAck' }
         case 'getRooms':
             return { type: 'rooms', rooms }
+        case 'listMembers':
+            return { type: 'members', members: manyMembers }
+        case 'commissionMatter':
+            return { type: 'commissionMatter', ok: true }
         case 'createRoom':
             return { type: 'room', room: { id: 'den', name: message.name } }
         default:
             return undefined
     }
+}
+
+const manyMembers = Array.from({ length: 1_500 }, (_, index) => ({
+    id: `member-${index}`,
+    userId: null,
+    email: `member-${index}@example.com`,
+    displayName: null,
+    role: 'member',
+    status: 'active',
+    createdAt: '2026-10-09T18:00:00.000Z',
+}))
+
+const CHANGE = {
+    type: 'capabilityChange',
+    epoch: '2b7e1c4a-8f3d-4a6b-9c1e-5d8a7b6c4e32',
+    revision: 5,
+    state: {
+        capabilityId: '6f1d7c6a-6a2e-4d0a-9c3e-3d6c1b9a4e21',
+        device: { protocol: 'matter', externalId: 'plug-1' },
+        physicalScope: { kind: 'device' },
+        kind: 'power',
+        value: {
+            value: 1500,
+            scale: 3,
+            constraintRevisionId: 'limits-1',
+        },
+        availability: { status: 'available' },
+        observedAt: '2026-10-09T18:00:00.000Z',
+        receivedAt: '2026-10-09T18:00:01.000Z',
+        revision: 5,
+    },
 }
 
 const timing = {
@@ -37,18 +75,33 @@ const timing = {
     controllerProbeTimeoutMs: 2_000,
 }
 
-async function overFakeCarrier(maxMessageBytes = 4_096) {
+async function overLocalLink(
+    options: {
+        maxMessageBytes?: number
+        pollIntervalMs?: number
+        keepaliveMs?: number
+    } = {}
+) {
     const controller = new FakeRelayMailbox({ answer })
     await controller.pair()
-    const carrier = new FakeCarrier({ controller, maxMessageBytes })
+    const core = new FakeLinkController({
+        envelopes: controller,
+        maxMessageBytes: options.maxMessageBytes,
+    })
     const client = new EnvelopeClient({
-        carrier,
+        carrier: new LocalLinkCarrier(
+            async () =>
+                new LocalLink(dataChannelPipe(core.connect()), {
+                    keepaliveMs: options.keepaliveMs,
+                })
+        ),
         controllerId: FAKE_HOME_ID,
         keyStore: controller.keyStore,
         counter: createMemoryRelayCounter(),
         ...timing,
+        pollIntervalMs: options.pollIntervalMs ?? timing.pollIntervalMs,
     })
-    return { controller, carrier, client }
+    return { controller, core, client }
 }
 
 async function until(condition: () => boolean, timeoutMs = 1_000) {
@@ -61,9 +114,9 @@ async function until(condition: () => boolean, timeoutMs = 1_000) {
     }
 }
 
-describe('EnvelopeClient over a carrier with a size limit', () => {
+describe('EnvelopeClient over a Local link', () => {
     it('seals requests and opens signed replies and pushes', async () => {
-        const { controller, carrier, client } = await overFakeCarrier()
+        const { controller, core, client } = await overLocalLink()
         await client.connect()
         try {
             assert.equal(client.mode, 'lan')
@@ -71,31 +124,12 @@ describe('EnvelopeClient over a carrier with a size limit', () => {
 
             const events: unknown[] = []
             client.subscribeEvents((event) => events.push(event))
-            const change = {
-                type: 'capabilityChange',
-                epoch: '2b7e1c4a-8f3d-4a6b-9c1e-5d8a7b6c4e32',
-                revision: 5,
-                state: {
-                    capabilityId: '6f1d7c6a-6a2e-4d0a-9c3e-3d6c1b9a4e21',
-                    device: { protocol: 'matter', externalId: 'plug-1' },
-                    physicalScope: { kind: 'device' },
-                    kind: 'power',
-                    value: {
-                        value: 1500,
-                        scale: 3,
-                        constraintRevisionId: 'limits-1',
-                    },
-                    availability: { status: 'available' },
-                    observedAt: '2026-10-09T18:00:00.000Z',
-                    receivedAt: '2026-10-09T18:00:01.000Z',
-                    revision: 5,
-                },
-            }
+            const change = CHANGE
             await controller.push(change)
             await until(() => events.length > 0)
             assert.deepEqual(events, [change])
 
-            const carried = JSON.stringify(carrier.sent)
+            const carried = JSON.stringify(core.received)
             assert.equal(carried.includes('getRooms'), false)
             assert.equal(controller.wire.length, 0, 'nothing crossed Convex')
         } finally {
@@ -103,26 +137,83 @@ describe('EnvelopeClient over a carrier with a size limit', () => {
         }
     })
 
-    it('refuses a request over the size limit before the Controller sees it', async () => {
-        const { controller, carrier, client } = await overFakeCarrier(2_048)
+    it('carries a reply larger than one data-channel message in frames', async () => {
+        const { core, client } = await overLocalLink({
+            maxMessageBytes: MAX_FRAME_BYTES,
+        })
         await client.connect()
         try {
-            const room = await client.createRoom({ name: 'Den' })
-            assert.equal(room.name, 'Den')
+            const members = await client.getMembers()
 
-            await assert.rejects(
-                client.createRoom({ name: 'D'.repeat(4_096) }),
-                (error: unknown) =>
-                    error instanceof ApiError &&
-                    error.code === MESSAGE_TOO_LARGE_ERROR_CODE
+            assert.equal(members.length, manyMembers.length)
+            const coreEnd = core.channels[0]?.peer
+            assert.ok((coreEnd?.largest ?? 0) <= MAX_FRAME_BYTES)
+            assert.equal(coreEnd?.refused, 0)
+        } finally {
+            client.disconnect()
+        }
+    })
+
+    it('reads a reply as soon as it arrives, without waiting to poll', async () => {
+        const { client } = await overLocalLink({ pollIntervalMs: 60_000 })
+        const started = Date.now()
+        await client.connect()
+        try {
+            assert.deepEqual(await client.getRooms(), rooms)
+            assert.ok(Date.now() - started < 5_000)
+        } finally {
+            client.disconnect()
+        }
+    })
+
+    it('fails a request in flight at once when Core closes the link', async () => {
+        const { controller, core, client } = await overLocalLink()
+        controller.answer = (message) =>
+            message.type === 'watchCapabilityChanges'
+                ? { type: 'capabilityWatchAck' }
+                : undefined
+        await client.connect()
+        let closed = 0
+        client.onClosed(() => {
+            closed += 1
+        })
+        const pending = client.getRooms()
+        await until(() => controller.pendingRequestIds().length > 0)
+
+        core.closeLinks()
+
+        await assert.rejects(
+            pending,
+            (error: unknown) =>
+                error instanceof ApiError &&
+                error.code === NOT_CONNECTED_ERROR_CODE
+        )
+        assert.equal(closed, 1)
+        client.disconnect()
+    })
+
+    it('keeps an idle link open with keepalives', async () => {
+        const { core, client } = await overLocalLink({ keepaliveMs: 5 })
+        await client.connect()
+        try {
+            await until(() =>
+                core.received.some((message) => message.type === 'keepalive')
             )
+        } finally {
+            client.disconnect()
+        }
+    })
+
+    it('commissions Matter, which only a Local link may carry', async () => {
+        const { client } = await overLocalLink()
+        await client.connect()
+        try {
             assert.deepEqual(
-                controller.opened
-                    .filter((m) => m.type === 'createRoom')
-                    .map((m) => m.name),
-                ['Den']
+                await client.commissionMatter({
+                    code: 'MT:Y.K9042C00KA0648G00',
+                }),
+                { ok: true }
             )
-            assert.equal(carrier.refused, 1)
         } finally {
             client.disconnect()
         }
@@ -134,7 +225,16 @@ describe('An Access Client on two carriers', () => {
         const controller = new FakeRelayMailbox({ answer })
         await controller.pair()
         const local = new EnvelopeClient({
-            carrier: new FakeCarrier({ controller, maxMessageBytes: 4_096 }),
+            carrier: new LocalLinkCarrier(
+                async () =>
+                    new LocalLink(
+                        dataChannelPipe(
+                            new FakeLinkController({
+                                envelopes: controller,
+                            }).connect()
+                        )
+                    )
+            ),
             controllerId: FAKE_HOME_ID,
             keyStore: controller.keyStore,
             ...timing,

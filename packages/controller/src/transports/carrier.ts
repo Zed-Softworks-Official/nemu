@@ -52,4 +52,13 @@ export interface EnvelopeCarrier {
     ): Promise<CarriedEnvelope[]>
     /** Drops envelopes already read, applied or not. */
     acknowledge(ids: string[]): void
+    /**
+     * A carrier that hands envelopes over as they arrive calls `listener`
+     * with `envelope` then, so replies and pushes are read without waiting
+     * for the next poll, and with `closed` once nothing more can arrive. A
+     * carrier without it is only polled.
+     */
+    subscribe?(listener: (event: CarrierEvent) => void): () => void
 }
+
+export type CarrierEvent = 'envelope' | 'closed'

@@ -142,6 +142,7 @@ export class FakeRelayMailbox {
     readonly watches: FakeWatch[] = []
     private nextId = 0
     private pending: Pending[] = []
+    private readonly storedListeners = new Set<() => void>()
 
     constructor(options: FakeRelayMailboxOptions = {}) {
         this.answer =
@@ -235,6 +236,20 @@ export class FakeRelayMailbox {
         return await this.store(pending.sealed, pending.keys, reply)
     }
 
+    /** Calls `listener` after each reply or push is stored. */
+    onStored(listener: () => void): () => void {
+        this.storedListeners.add(listener)
+        return () => {
+            this.storedListeners.delete(listener)
+        }
+    }
+
+    private keep(message: Stored): string {
+        this.stored.push(message)
+        for (const listener of this.storedListeners) listener()
+        return message._id
+    }
+
     /** Request IDs of the live watches, oldest first. */
     watchRequestIds(): string[] {
         return this.watches.map((w) => w.header.requestId)
@@ -284,9 +299,11 @@ export class FakeRelayMailbox {
 
     /** Stores a sealed push, as Core's `respondAsController` would. */
     deliver(sealed: SealedPush): string {
-        const _id = `msg-${this.nextId++}`
-        this.stored.push({ _id, kind: 'push', sealed: structuredClone(sealed) })
-        return _id
+        return this.keep({
+            _id: `msg-${this.nextId++}`,
+            kind: 'push',
+            sealed: structuredClone(sealed),
+        })
     }
 
     /** A push Convex made up on the newest watch: right header, junk bytes. */
@@ -345,9 +362,8 @@ export class FakeRelayMailbox {
             (p) => p.header.requestId === requestId
         )
         if (!pending) throw new Error(`no pending request ${requestId}`)
-        const _id = `msg-${this.nextId++}`
-        this.stored.push({
-            _id,
+        return this.keep({
+            _id: `msg-${this.nextId++}`,
             kind: 'response',
             sealed: {
                 header: responseHeaderFor(pending.header),
@@ -355,7 +371,6 @@ export class FakeRelayMailbox {
                 signature: b64urlEncode(new Uint8Array(64).fill(4)),
             },
         })
-        return _id
     }
 
     pendingRequestIds(): string[] {
@@ -548,8 +563,10 @@ export class FakeRelayMailbox {
             controllerSigner: signer,
         })
         if (this.tamper) sealed = this.tamper(sealed)
-        const _id = `msg-${this.nextId++}`
-        this.stored.push({ _id, kind: 'response', sealed })
-        return _id
+        return this.keep({
+            _id: `msg-${this.nextId++}`,
+            kind: 'response',
+            sealed,
+        })
     }
 }
