@@ -6,7 +6,30 @@ import {
     pairFakeAccessClient,
 } from '@nemu/controller/testing'
 
+import { NetworkStateType } from 'expo-network'
+
 import type { HomeSessionServices } from '~/components/home-session'
+import type { NetworkReader } from '~/lib/home-network'
+
+/**
+ * This phone's network as `controller.clientNetwork` describes it: on the
+ * Home Wi-Fi, on cellular, or on a network it can't identify.
+ */
+export function fakePhoneNetwork(controller: FakeController): NetworkReader {
+    const type = () => {
+        const { homeNetwork, homeNetworkSignal } = controller.clientNetwork
+        if (!homeNetworkSignal) return NetworkStateType.UNKNOWN
+        return homeNetwork ? NetworkStateType.WIFI : NetworkStateType.CELLULAR
+    }
+    return {
+        getNetworkStateAsync: async () => ({
+            type: type(),
+            isConnected: true,
+        }),
+        getIpAddressAsync: async () =>
+            type() === NetworkStateType.WIFI ? '192.168.1.23' : '0.0.0.0',
+    }
+}
 
 /**
  * Home session services for tests: an in-memory key store paired with each
@@ -62,6 +85,7 @@ export async function pairedServices(
                 return controller.identity()
             },
         },
+        network: fakePhoneNetwork(controller),
         pairOnLan: async (_home, _baseUrl, staging, progress) => {
             progress.onStep?.({ step: 'pairing' })
             await pairFakeAccessClient(controller, staging)
