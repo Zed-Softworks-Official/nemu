@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use nemu_home::updater_control::{
     AvailableRelease, ReleaseStatus, SwitchChannelOutcome, UPDATER_UNAVAILABLE, UpdaterControl,
 };
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 /// Default path of the Updater control socket inside the `nemu-core`
@@ -99,6 +100,8 @@ impl SocketUpdater {
             maintenance_mode: flag("maintenanceMode"),
             rollback_snapshot_available: flag("rollbackSnapshotAvailable"),
             rollback_stuck: flag("rollbackStuck"),
+            update: readable(status, "update"),
+            last_update_result: readable(status, "lastUpdateResult"),
         })
     }
 }
@@ -178,25 +181,34 @@ impl UpdaterControl for SocketUpdater {
 }
 
 fn available_release(status: &Value) -> Option<AvailableRelease> {
-    serde_json::from_value(status.get("availableRelease")?.clone()).ok()
+    readable(status, "availableRelease")
+}
+
+/// A field an older Updater does not send, or one this Core cannot read, is
+/// unknown rather than an error (ADR-0016).
+fn readable<T: DeserializeOwned>(status: &Value, name: &str) -> Option<T> {
+    serde_json::from_value(status.get(name)?.clone()).ok()
 }
 
 #[cfg(test)]
 mod tests {
+    use nemu_home::updater_control::{
+        RollbackReason, StepProgress, Update, UpdateKind, UpdateResult, UpdateStep,
+    };
+
     use super::{AvailableRelease, UpdaterControl};
 
     fn fake_updater_socket(
         replies: Vec<&'static str>,
     ) -> (std::path::PathBuf, std::thread::JoinHandle<Vec<String>>) {
         use std::io::{BufRead, BufReader, Write};
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let dir = std::path::PathBuf::from(format!(
             "/tmp/nemu-core-sock-{}-{}",
             std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
         ));
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let socket = dir.join("updater.sock");
         let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
@@ -269,6 +281,62 @@ mod tests {
         assert_eq!(status.platform_version, "0.1.1");
         assert_eq!(status.channel, "canary");
         assert_eq!(server.join().unwrap(), [r#"{"op":"localStatus"}"#]);
+    }
+
+    #[test]
+    fn the_status_reads_the_update_and_the_last_update_result() {
+        let (socket, server) = fake_updater_socket(vec![
+            r#"{"ok":true,"status":{"platformVersion":"0.4.9","channel":"stable","maintenanceMode":true,"update":{"kind":"install","steps":["preparing","installing","checkingHealth"],"step":"checkingHealth","stepProgress":{"done":12,"total":60},"targetPlatformVersion":"0.4.10","previousPlatformVersion":"0.4.9","startedAt":1764590400,"stuck":false},"lastUpdateResult":{"outcome":"rolledBack","reason":"commitFailed"}}}"#,
+        ]);
+        let updater = super::SocketUpdater::new(&socket);
+
+        let status = updater.status_check().expect("status check");
+
+        assert_eq!(
+            status.update,
+            Some(Update {
+                kind: UpdateKind::Install,
+                steps: vec![
+                    UpdateStep::Preparing,
+                    UpdateStep::Installing,
+                    UpdateStep::CheckingHealth
+                ],
+                step: UpdateStep::CheckingHealth,
+                step_progress: StepProgress {
+                    done: 12,
+                    total: 60
+                },
+                stuck: false,
+                target_platform_version: Some("0.4.10".to_string()),
+                previous_platform_version: Some("0.4.9".to_string()),
+                reason: None,
+            })
+        );
+        assert_eq!(
+            status.last_update_result,
+            Some(UpdateResult::RolledBack {
+                reason: Some(RollbackReason::CommitFailed)
+            })
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn update_fields_an_updater_does_not_send_or_cannot_be_read_are_unknown() {
+        let (socket, server) = fake_updater_socket(vec![
+            r#"{"ok":true,"status":{"platformVersion":"0.4.9","channel":"stable"}}"#,
+            r#"{"ok":true,"status":{"platformVersion":"0.4.9","channel":"stable","update":null,"lastUpdateResult":null}}"#,
+            r#"{"ok":true,"status":{"platformVersion":"0.4.9","channel":"stable","update":{"kind":"sideways"},"lastUpdateResult":{"outcome":"exploded"}}}"#,
+        ]);
+        let updater = super::SocketUpdater::new(&socket);
+
+        for _ in 0..3 {
+            let status = updater.status_check().expect("status check");
+            assert_eq!(status.platform_version, "0.4.9");
+            assert_eq!(status.update, None);
+            assert_eq!(status.last_update_result, None);
+        }
+        server.join().unwrap();
     }
 
     #[test]

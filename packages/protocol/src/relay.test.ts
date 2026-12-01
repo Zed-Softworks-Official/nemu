@@ -118,4 +118,25 @@ describe('Sealed Relay plaintext (NEM-129)', () => {
         })
         assert.equal(parsed.type, 'commandResult')
     })
+
+    it('reads the Update and Update result in a Relay Release status', () => {
+        const reply = {
+            type: 'releaseStatus',
+            platformVersion: '0.4.9',
+            channel: 'stable',
+            newerReleaseAvailable: false,
+            maintenanceMode: true,
+            rollbackSnapshotAvailable: true,
+            rollbackStuck: false,
+            update: {
+                kind: 'install',
+                steps: ['preparing', 'installing', 'checkingHealth'],
+                step: 'preparing',
+                stepProgress: { done: 1024, total: 4096 },
+                stuck: false,
+            },
+            lastUpdateResult: { outcome: 'rollbackStuck' },
+        }
+        assert.deepEqual(relayReplyMessageSchema.parse(reply), reply)
+    })
 })
