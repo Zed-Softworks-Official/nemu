@@ -96,6 +96,7 @@ coverage/
 # Logs
 # ═══════════════════════════════════════════════════════════════════════════════
 *.log
+!platform/log-reader/tests/fixtures/*.log
 logs/
 npm-debug.log*
 yarn-debug.log*

@@ -1,0 +1,11 @@
+2026-11-30 12:00:00.000 UTC [1] LOG:  starting PostgreSQL 16.4 on x86_64-pc-linux-musl
+2026-11-30 12:00:00.100 UTC [1] LOG:  database system is ready to accept connections
+2026-11-30 12:00:01.000 UTC [57] ERROR:  duplicate key value violates unique constraint "devices_protocol_external_id_key"
+2026-11-30 12:00:01.000 UTC [57] DETAIL:  Key (protocol, external_id)=(zigbee, 0x00124b0029a1b2c3) already exists.
+2026-11-30 12:00:01.000 UTC [57] STATEMENT:  INSERT INTO devices (protocol, external_id, name) VALUES ('zigbee', '0x00124b0029a1b2c3', 'Kitchen light')
+	  ON CONFLICT DO NOTHING
+2026-11-30 12:00:02.000 UTC [58] FATAL:  password authentication failed for user "nemu"
+2026-11-30 12:00:03.000 UTC [59] ERROR:  invalid input syntax for type json
+2026-11-30 12:00:03.000 UTC [59] CONTEXT:  JSON data, line 1: {"state":x...
+
+PostgreSQL Database directory appears to contain a database; Skipping initialization

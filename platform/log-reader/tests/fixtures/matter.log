@@ -1,0 +1,13 @@
+2026-11-30T12:00:00.000Z INFO matter mqtt connected to 127.0.0.1:1883
+2026-11-30T12:00:01.000Z INFO matter commissioned node 4886718345
+2026-11-30T12:00:02.000Z WARN matter set on a1b2c3d4e5 failed: Error: timed out
+2026-11-30T12:00:03.000Z ERROR matter handling matter/a1b2c3d4e5/set failed: SyntaxError: Unexpected token
+2026-11-30T12:00:04.000Z INFO matter ignored set keys: color_temp, brightness
+2026-11-30T12:00:04.500Z WARN matter set for unknown device a1b2c3d4e5
+2026-11-30 12:00:05.123 INFO   PairedNode           peer@1:0x1234abcd Subscription established
+2026-11-30 12:00:06.456 DEBUG  InteractionClient    peer@1:0x1234abcd attribute 1/onOff/onOff = true
+  "onOff": true,
+2026-10-24T04:02:33.017073Z  INFO nemu_matter::service: commissioning over BLE with home Wi-Fi network="Home WiFi 5G"
+2026-10-24T04:05:00.000000Z  INFO nemu_matter::service: publishing commissioned Matter node node_id=2 devices=1
+2026-10-24T04:06:00.000000Z  WARN nemu_matter::service: invoke failed error=operational error: connect to node 2 failed: operational error: node forgotten device_id="2" endpoint=3
+2026-10-24T04:07:00.000000Z  WARN nemu_matter::service: wildcard read failed error=operational error: connect to node 2 failed: driver error: device discovery failed: operational node 1122334455667788-0000000000000002 not found via mDNS

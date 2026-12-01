@@ -1,0 +1,9 @@
+2026-11-30T12:00:00.100000Z  INFO starting nemu-core listen=0.0.0.0:6368 mqtt=mosquitto:1883 bridges=2
+2026-11-30T12:00:00.200000Z  INFO database migrations applied; pool ready
+2026-11-30T12:00:01.000000Z  INFO removed device missing from bridge/devices protocol=zigbee external_id=0x00124b0029a1b2c3
+2026-11-30T12:00:02.000000Z  WARN mqtt message handling error topic=zigbee2mqtt/Kitchen light/set error=invalid payload {"state":"ON","brightness":200}
+2026-11-30T12:00:03.000000Z  WARN failed to record command publication error=connection refused command_id=7d0c6f1e-3b7a-4a59-9d2b-2f6f1d7c8e11
+2026-11-30T12:00:04.000000Z  WARN initial Convex registration failed; will retry from relay loop error=HTTP 401 token=eyJhbGciOiJFZERTQSJ9.abc.def
+2026-11-30T12:00:05.000000Z  WARN failed to connect error=postgres://nemu:s3cr3t-pass@postgres:5432/nemu refused
+2026-11-30T12:00:06.000000Z  WARN mqtt message handling error topic=zigbee2mqtt/0x00124b0029a1b2c3 error=EOF while parsing {"state":"ON","color":{"x":0.3
+2026-11-30T12:00:07.000000Z DEBUG failed to refresh device state protocol=matter topic_id=a1b2c3d4e5 error=timed out

@@ -1,0 +1,7 @@
+1764504000: mosquitto version 2.0.20 starting
+1764504000: Opening ipv4 listen socket on port 1883.
+1764504001: New connection from 172.18.0.5:41234 on port 1883.
+1764504001: New client connected from 172.18.0.5:41234 as nemu-core (p2, c1, k60, u'nemu').
+1764504002: Received PUBLISH from zigbee2mqtt (d0, q0, r1, m0, 'zigbee2mqtt/Kitchen light', ... (48 bytes))
+1764504003: Sending PUBLISH to nemu-core (d0, q0, r0, m0, 'zigbee2mqtt/Kitchen light', ... (48 bytes))
+1764504005: Received PUBLISH from nemu-core (d0, q1, r0, m3, 'zigbee2mqtt/Hallway
