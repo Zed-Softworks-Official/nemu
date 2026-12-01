@@ -23,6 +23,7 @@ use nemu_home::DbPool;
 use nemu_home::identity::ControllerIdentity;
 use nemu_home::relay_crypto::controller_auth::{self, Registration, SessionChallenge};
 use nemu_home::relay_crypto::wire::{b64url_decode, b64url_encode};
+use nemu_home::system::SystemMonitor;
 
 /// A Controller session this close to expiry is renewed before use.
 const RENEW_BEFORE_MS: i64 = 5 * 60 * 1000;
@@ -183,6 +184,8 @@ pub struct ControllerSessions {
     current: Mutex<Option<ControllerSession>>,
     /// Convex has accepted a registration from this process.
     accepted: AtomicBool,
+    /// Hears of every successful Convex call, the passive Convex link signal.
+    system: Arc<SystemMonitor>,
 }
 
 fn now_ms() -> i64 {
@@ -200,6 +203,7 @@ impl ControllerSessions {
         transport: Box<dyn ConvexAuthTransport>,
         identity: Arc<ControllerIdentity>,
         lan_ip: Option<String>,
+        system: Arc<SystemMonitor>,
     ) -> Self {
         Self {
             transport,
@@ -207,6 +211,7 @@ impl ControllerSessions {
             lan_ip,
             current: Mutex::new(None),
             accepted: AtomicBool::new(false),
+            system,
         }
     }
 
@@ -214,11 +219,13 @@ impl ControllerSessions {
         site_url: &str,
         identity: Arc<ControllerIdentity>,
         lan_ip: Option<String>,
+        system: Arc<SystemMonitor>,
     ) -> Result<Self, String> {
         Ok(Self::new(
             Box::new(HttpTransport::new(site_url)?),
             identity,
             lan_ip,
+            system,
         ))
     }
 
@@ -282,6 +289,7 @@ impl ControllerSessions {
             })
             .await?;
         info!(controller_id = %identity.controller_id, "registered controller with Convex");
+        self.system.record_convex_success();
         *self.current.lock().await = Some(session);
         self.accepted.store(true, Ordering::Release);
         Ok(())
@@ -297,6 +305,7 @@ impl ControllerSessions {
             return Ok(session.token.clone());
         }
         let session = self.new_session().await?;
+        self.system.record_convex_success();
         let token = session.token.clone();
         *current = Some(session);
         Ok(token)
@@ -345,6 +354,8 @@ impl ControllerSessions {
             .map_err(|e| format!("request failed: {e}"))?;
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             self.invalidate().await;
+        } else if response.status().is_success() {
+            self.system.record_convex_success();
         }
         Ok(response)
     }
@@ -362,7 +373,9 @@ mod tests {
     use nemu_home::crypto::{ControllerEncryptionKey, ControllerKeypair, derive_controller_id};
     use nemu_home::identity::is_registered;
     use nemu_home::pairing::claim;
-    use nemu_home::test_support::{HOME_TABLES, clear_memberships, test_pool, unreachable_pool};
+    use nemu_home::test_support::{
+        FakeHost, HOME_TABLES, clear_memberships, test_pool, unreachable_pool,
+    };
 
     /// Convex's side of the challenge, as `controllers.ts` does it: single-use
     /// nonces bound to a Controller ID, an ID that must derive from the
@@ -505,6 +518,7 @@ mod tests {
             Box::new(Shared(fake.clone())),
             identity(controller_id, keypair),
             Some("192.168.1.20".to_string()),
+            Arc::new(SystemMonitor::new(Arc::new(FakeHost::default()))),
         )
     }
 
