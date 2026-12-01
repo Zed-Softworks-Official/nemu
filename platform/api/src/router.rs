@@ -135,6 +135,10 @@ pub fn router(state: ApiState) -> Router {
         .route("/api/history/health", get(history_health::history_health))
         .route("/api/system/status", get(health::system_status))
         .route("/api/system/trend", get(health::health_trend))
+        .route(
+            "/api/system/logs/{service}",
+            get(health::service_log_snapshot),
+        )
         .route("/api/updates", get(updates::status))
         .route("/api/updates/apply", post(updates::apply))
         .route("/api/updates/rollback", post(updates::rollback))

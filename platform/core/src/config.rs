@@ -39,6 +39,8 @@ pub struct Config {
     pub lan_zone: String,
     /// The host Updater's control socket (ADR-0033).
     pub updater_socket: PathBuf,
+    /// The host Log reader's socket (ADR-0042).
+    pub log_reader_socket: PathBuf,
     /// `NEMU_HOST_FIRMWARE`: the host's `/sys/firmware`, mounted where
     /// Docker doesn't mask it, for the device-tree model.
     pub host_firmware: Option<PathBuf>,
@@ -100,6 +102,11 @@ impl Config {
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from(crate::updater_control::DEFAULT_UPDATER_SOCKET)),
+            log_reader_socket: env::var("NEMU_LOG_READER_SOCKET")
+                .ok()
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(crate::log_reader::DEFAULT_LOG_READER_SOCKET)),
             host_firmware: env::var_os("NEMU_HOST_FIRMWARE")
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from),
