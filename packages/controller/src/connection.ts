@@ -38,6 +38,7 @@ import {
     type SessionResponse,
     type SwitchReleaseChannelResponse,
     type SystemStatus,
+    serviceLogErrorCode,
     statusFromMode,
     type UpdateStatusResponse,
 } from '@nemu/protocol'
@@ -72,7 +73,11 @@ import {
 } from './storage.ts'
 import { LanTransport } from './transports/lan.ts'
 import { type RelayApi, RelayTransport } from './transports/relay.ts'
-import type { ControllerTransport } from './transports/types.ts'
+import type {
+    ControllerTransport,
+    ServiceLogTail,
+    ServiceLogTailListener,
+} from './transports/types.ts'
 
 /**
  * How the connection reaches Controllers. Defaults use real HTTP,
@@ -705,6 +710,26 @@ export class ControllerConnection {
             throw new Error('Service logs are not supported by this controller')
         }
         return await this.readingHealth(() => read(request))
+    }
+
+    /**
+     * A live Service log tail, for Owners on the Home network only
+     * (ADR-0042). When LAN is lost the tail ends with `lanLost`; it never
+     * moves to Relay, where only a snapshot is offered.
+     */
+    async tailServiceLog(
+        request: ServiceLogRequest,
+        listener: ServiceLogTailListener
+    ): Promise<ServiceLogTail> {
+        const transport = this.requireConnectedTransport('Service log tail')
+        const tail = transport.tailServiceLog?.bind(transport)
+        if (transport.mode !== 'lan' || !tail) {
+            throw new ApiError(
+                serviceLogErrorCode.tailNeedsLan,
+                'Live tail needs the Home network.'
+            )
+        }
+        return await tail(request, listener)
     }
 
     /**

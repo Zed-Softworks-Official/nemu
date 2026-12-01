@@ -14,6 +14,10 @@ import {
     importHistoryBackupMessageSchema,
 } from './history.ts'
 import { accessClientApprovalEventSchema } from './local-pairing.ts'
+import {
+    endServiceLogTailMessageSchema,
+    tailServiceLogMessageSchema,
+} from './service-log.ts'
 
 export const deviceEventSchema = z.discriminatedUnion('type', [
     z.object({
@@ -103,5 +107,7 @@ export const clientWsMessageSchema = z.union([
     importHistoryBackupMessageSchema.extend({
         requestId: z.string(),
     }),
+    tailServiceLogMessageSchema,
+    endServiceLogTailMessageSchema,
 ])
 export type ClientWsMessage = z.infer<typeof clientWsMessageSchema>

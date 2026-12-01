@@ -43,6 +43,7 @@ import {
     type SaveMatterWifiRequest,
     type ServiceLogRequest,
     type ServiceLogSnapshot,
+    type ServiceLogTailEndReason,
     type ServiceReport,
     type SessionResponse,
     type SessionRole,
@@ -60,7 +61,11 @@ import {
 import type { ControllerConnectors } from './connection.ts'
 import type { ProbeResult } from './discovery.ts'
 import type { ReleaseUpdateKind } from './release-update.ts'
-import type { ControllerTransport } from './transports/types.ts'
+import type {
+    ControllerTransport,
+    ServiceLogTail,
+    ServiceLogTailListener,
+} from './transports/types.ts'
 
 export type FakeControllerOptions = {
     controllerId: string
@@ -212,6 +217,14 @@ export class FakeController {
     readonly serviceLogRequests: ({
         via: TransportMode
     } & ServiceLogRequest)[] = []
+    /** Service log tails Core started. */
+    readonly serviceLogTailRequests: ({
+        via: TransportMode
+    } & ServiceLogRequest)[] = []
+    private readonly serviceLogTails = new Set<{
+        transport: FakeTransport
+        listener: ServiceLogTailListener
+    }>()
     /** Transports that carried a Release status read. */
     readonly releaseStatusRequests: TransportMode[] = []
     /** The Release a rollback returns to. */
@@ -628,6 +641,57 @@ export class FakeController {
         via: TransportMode,
         request: ServiceLogRequest
     ): ServiceLogSnapshot {
+        this.refuseServiceLog(via)
+        this.serviceLogRequests.push({ via, ...request })
+        return structuredClone(this.serviceLog)
+    }
+
+    /**
+     * A tail on `transport`, as Core runs one on the LAN WebSocket: Owners
+     * only, and at most four on the Controller.
+     * @internal
+     */
+    startServiceLogTail(
+        transport: FakeTransport,
+        request: ServiceLogRequest,
+        listener: ServiceLogTailListener
+    ): ServiceLogTail {
+        this.refuseServiceLog(transport.mode)
+        if (this.serviceLogTails.size >= 4) {
+            throw new ApiError(
+                serviceLogErrorCode.tailLimitReached,
+                '4 Service logs are already live on this Controller. Close one first.'
+            )
+        }
+        this.serviceLogTailRequests.push({ via: transport.mode, ...request })
+        const tail = { transport, listener }
+        this.serviceLogTails.add(tail)
+        return {
+            snapshot: structuredClone(this.serviceLog),
+            close: () => {
+                if (this.serviceLogTails.delete(tail)) listener.onEnd('closed')
+            },
+        }
+    }
+
+    /** Appends `line` to every Service log being tailed. */
+    appendServiceLog(line: string): void {
+        for (const { listener } of this.serviceLogTails) listener.onLine(line)
+    }
+
+    /** @internal Ends the tails `transport` carries. */
+    endServiceLogTails(
+        transport: FakeTransport,
+        reason: ServiceLogTailEndReason
+    ): void {
+        for (const tail of this.serviceLogTails) {
+            if (tail.transport !== transport) continue
+            this.serviceLogTails.delete(tail)
+            tail.listener.onEnd(reason)
+        }
+    }
+
+    private refuseServiceLog(via: TransportMode): void {
         this.requireActiveMembership()
         const refuse = (code: string, message: string, status: number) =>
             via === 'relay'
@@ -647,8 +711,6 @@ export class FakeController {
                 503
             )
         }
-        this.serviceLogRequests.push({ via, ...request })
-        return structuredClone(this.serviceLog)
     }
 
     /** Replace Devices and tell clients to refetch inventory. */
@@ -817,6 +879,14 @@ export class FakeController {
         return room
     }
 
+    /** The Home network drops: LAN stops answering, and Relay still does. */
+    loseLan(): void {
+        this.lanReachable = false
+        for (const transport of this.transports) {
+            if (transport.mode === 'lan') transport.fail()
+        }
+    }
+
     /** Disconnect live transports, as if the network dropped. */
     goOffline(): void {
         this.lanReachable = false
@@ -876,6 +946,7 @@ export class FakeTransport implements ControllerTransport {
 
     disconnect(): void {
         this.controller.track(this, false)
+        this.controller.endServiceLogTails(this, 'lanLost')
     }
 
     deliver(event: DeviceEvent): void {
@@ -884,6 +955,7 @@ export class FakeTransport implements ControllerTransport {
 
     fail(): void {
         this.failed = true
+        this.controller.endServiceLogTails(this, 'lanLost')
     }
 
     async getDevices(): Promise<Device[]> {
@@ -1073,6 +1145,14 @@ export class FakeTransport implements ControllerTransport {
     ): Promise<ServiceLogSnapshot> {
         this.authorize()
         return this.controller.readServiceLog(this.mode, request)
+    }
+
+    async tailServiceLog(
+        request: ServiceLogRequest,
+        listener: ServiceLogTailListener
+    ): Promise<ServiceLogTail> {
+        this.authorize()
+        return this.controller.startServiceLogTail(this, request, listener)
     }
 
     async designateHomeMeter(): Promise<HomeMeterDesignation> {
