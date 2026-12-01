@@ -19,6 +19,12 @@ type Level = Reading['level']
 
 type LastRead = { status: SystemStatus; readAt: Date }
 
+const homeNetworkLabel = {
+    true: 'This phone reaches the Home network.',
+    false: 'This phone is not on the Home network.',
+    unknown: 'This phone can’t tell whether it is on the Home network.',
+} as const
+
 /**
  * The Controller's own health, read-only and the same for every Membership
  * (amended ADR-0006). Trends, diagnostics, and actions stay on the dashboard
@@ -85,9 +91,7 @@ export function SystemStatusView({
                         Controller unreachable
                     </Text>
                     <Text className="text-muted-foreground text-sm">
-                        {unreachable.homeNetwork
-                            ? 'This phone reaches the Home network.'
-                            : 'This phone is not on the Home network.'}
+                        {homeNetworkLabel[`${unreachable.homeNetwork}`]}
                     </Text>
                     <Text className="text-muted-foreground text-sm">
                         {unreachable.relay
