@@ -271,6 +271,29 @@ impl SystemMonitor {
             cpu: Mutex::default(),
             services: Mutex::default(),
             trend: tokio::sync::Mutex::default(),
+            last_convex_success: Mutex::default(),
+        }
+    }
+
+    /// Notes a successful Convex call: a Controller session issued or
+    /// renewed, or a Convex endpoint that answered with success.
+    pub fn record_convex_success(&self) {
+        *locked(&self.last_convex_success) = Some(self.now());
+    }
+
+    /// The Convex link, measured passively: the Controller sends Convex no
+    /// probes. A live Relay subscription is a Convex call still answering.
+    /// `None` while Convex has never answered and no Relay is configured.
+    pub fn convex_link(&self, relay_link: Option<bool>) -> Option<ServiceStatus> {
+        if relay_link == Some(true) {
+            self.record_convex_success();
+        }
+        let now = self.now();
+        match *locked(&self.last_convex_success) {
+            Some(at) if now - at < CONVEX_DEGRADED_AFTER => Some(ServiceStatus::Up),
+            Some(at) if now - at < CONVEX_DOWN_AFTER => Some(ServiceStatus::Degraded),
+            Some(_) => Some(ServiceStatus::Down),
+            None => relay_link.map(|_| ServiceStatus::Down),
         }
     }
 
@@ -326,7 +349,7 @@ async fn service_statuses(
         (Service::RelayLink, health.relay_link().map(flag)),
         (
             Service::ConvexLink,
-            Some(home.system.convex_link(health.relay())),
+            home.system.convex_link(health.relay_link()),
         ),
     ]
     .into_iter()

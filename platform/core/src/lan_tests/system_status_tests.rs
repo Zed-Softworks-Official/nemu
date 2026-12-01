@@ -207,7 +207,6 @@ async fn an_owner_and_a_member_get_the_same_system_status() {
             ("zigbee", "down", "critical"),
             ("matter", "down", "critical"),
             ("updater", "down", "critical"),
-            ("convexLink", "down", "critical"),
         ]
     );
 }
