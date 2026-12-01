@@ -88,3 +88,43 @@ async fn a_message_over_the_size_limit_closes_the_link() {
     let closed = tokio::time::timeout(common::WAIT, link.recv()).await;
     assert_eq!(closed, Ok(None), "the link closed");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_that_never_connects_closes_and_frees_its_place() {
+    let endpoint = loopback_endpoint_with(EndpointConfig {
+        max_links_per_client: 1,
+        connect_timeout: Duration::from_millis(1500),
+        ..EndpointConfig::default()
+    });
+    let browser = Browser::offer().await;
+    let (_answer, mut link) = endpoint
+        .accept(ClientKey::new("a"), &browser.offer)
+        .await
+        .unwrap();
+
+    let closed = tokio::time::timeout(common::WAIT, link.recv()).await;
+    assert_eq!(closed, Ok(None), "the link closed");
+    endpoint
+        .accept(ClientKey::new("a"), &Browser::offer().await.offer)
+        .await
+        .expect("a link that never connected frees its place");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_short_idle_timeout_does_not_close_a_link_before_it_connects() {
+    let endpoint = loopback_endpoint_with(EndpointConfig {
+        idle_timeout: Duration::from_millis(500),
+        connect_timeout: common::WAIT,
+        ..EndpointConfig::default()
+    });
+    let mut browser = Browser::offer().await;
+    let (answer, mut link) = endpoint
+        .accept(ClientKey::new("a"), &browser.offer)
+        .await
+        .unwrap();
+
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    browser.accept_answer(&answer.sdp).await;
+    browser.send(b"late but here").await;
+    assert_eq!(link.recv().await.unwrap(), b"late but here");
+}
