@@ -94,10 +94,17 @@ services:
       NEMU_LAN_ZONE: ${NEMU_LAN_ZONE:-}
       # Host Updater control socket (ADR-0033). Only nemu-core mounts it.
       NEMU_UPDATER_SOCKET: /run/nemu-updater/updater.sock
+      # The System status reads the device-tree model from here (NEM-236).
+      NEMU_HOST_FIRMWARE: /run/nemu-host/firmware
     ports:
       - "6368:6368"
     volumes:
       - ./run:/run/nemu-updater
+      # Host readings for the System status. Docker masks /sys/firmware, so
+      # the device-tree model is mounted elsewhere. The thermal zones are
+      # already visible through the read-only /sys; the mount keeps them so.
+      - /sys/firmware:/run/nemu-host/firmware:ro
+      - /sys/class/thermal:/sys/class/thermal:ro
     networks:
       - nemu
 

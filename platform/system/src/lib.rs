@@ -73,23 +73,30 @@ pub trait Host: Send + Sync {
 #[derive(Debug, Clone)]
 pub struct HostReader {
     root: PathBuf,
+    firmware: PathBuf,
 }
 
 impl HostReader {
     /// Reads `proc` and `sys` under `root`: `/` on a real host, a fixture folder in tests.
     pub fn rooted_at(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        let root = root.into();
+        Self {
+            firmware: root.join("sys/firmware"),
+            root,
+        }
+    }
+
+    /// Reads the device-tree model from the host's `/sys/firmware` mounted at `firmware`.
+    /// Docker masks `/sys/firmware` in a container, so it has to be mounted elsewhere.
+    pub fn with_firmware_at(self, firmware: impl Into<PathBuf>) -> Self {
+        Self {
+            firmware: firmware.into(),
+            ..self
+        }
     }
 
     fn read(&self, relative: &str) -> Result<(PathBuf, String), Unavailable> {
-        let path = self.root.join(relative);
-        match std::fs::read_to_string(&path) {
-            Ok(text) => Ok((path, text)),
-            Err(source) if source.kind() == io::ErrorKind::NotFound => {
-                Err(Unavailable::Missing { path })
-            }
-            Err(source) => Err(Unavailable::Unreadable { path, source }),
-        }
+        read_file(self.root.join(relative))
     }
 
     fn memory(&self) -> Result<Memory, Unavailable> {
@@ -129,8 +136,7 @@ impl HostReader {
     }
 
     fn model(&self) -> Result<HostModel, Unavailable> {
-        let model = self
-            .read("sys/firmware/devicetree/base/model")
+        let model = read_file(self.firmware.join("devicetree/base/model"))
             .ok()
             .map(|(_, text)| text.trim_end_matches('\0').trim().to_owned())
             .filter(|model| !model.is_empty());
@@ -201,6 +207,16 @@ impl HostReader {
         let (path, text) = self.read(&format!("{THERMAL_ZONES}/{zone}/temp"))?;
         let millidegrees: i32 = text.trim().parse().map_err(|_| malformed(path))?;
         Ok(Celsius(f64::from(millidegrees) / 1000.0))
+    }
+}
+
+fn read_file(path: PathBuf) -> Result<(PathBuf, String), Unavailable> {
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok((path, text)),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => {
+            Err(Unavailable::Missing { path })
+        }
+        Err(source) => Err(Unavailable::Unreadable { path, source }),
     }
 }
 

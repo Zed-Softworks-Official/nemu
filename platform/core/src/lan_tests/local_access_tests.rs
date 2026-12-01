@@ -75,7 +75,11 @@ pub(crate) fn clear_tombstones(conn: &mut PgConnection) -> QueryResult<usize> {
 }
 
 pub(crate) fn app_state(pool: DbPool) -> HomeState {
-    let mut state = nemu_home::test_support::home(pool, CONTROLLER_ID);
+    app_state_on_host(pool, Arc::new(nemu_system::HostReader::rooted_at("/")))
+}
+
+fn app_state_on_host(pool: DbPool, host: Arc<dyn nemu_system::Host>) -> HomeState {
+    let mut state = nemu_home::test_support::home_on_host(pool, CONTROLLER_ID, host);
     state.account_verifier = Some(Arc::new(super::local_pairing_tests::test_account_verifier()));
     state
 }
@@ -96,6 +100,13 @@ pub(super) struct Home {
 impl Home {
     pub(super) async fn new() -> Self {
         let state = app_state(empty_home().await);
+        let app = router(state.clone());
+        Self { state, app }
+    }
+
+    /// A Home reading `host` instead of the real one.
+    pub(super) async fn on_host(host: Arc<dyn nemu_system::Host>) -> Self {
+        let state = app_state_on_host(empty_home().await, host);
         let app = router(state.clone());
         Self { state, app }
     }

@@ -32,6 +32,7 @@ pub struct Home {
     pub commands: Arc<dyn CommandPublisher>,
     pub events: broadcast::Sender<DeviceEvent>,
     pub health: Arc<HealthFlags>,
+    pub system: Arc<crate::system::SystemMonitor>,
     pub identity: Arc<ControllerIdentity>,
     /// Verifies `nemu-pairing` Clerk tokens as Account proof (NEM-161). `None`
     /// without `NEMU_CLERK_ISSUER`; pairing then can't verify an Account.

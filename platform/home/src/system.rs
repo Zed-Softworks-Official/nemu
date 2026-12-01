@@ -1,0 +1,438 @@
+//! The System status read: the Controller's own health as every Membership
+//! sees it (amended ADR-0006). LAN and Relay both call [`read_system_status`].
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use chrono::{DateTime, Duration, Utc};
+use nemu_system::{CpuTimes, FilesystemUsage, Host, HostModel};
+use serde::Serialize;
+use serde::ser::SerializeStruct;
+
+use crate::caller::AuthenticatedClient;
+use crate::capabilities::history_budget::{self, free_space_floor};
+use crate::error::Result;
+use crate::health::check_db;
+use crate::pairing::members::active_membership;
+use crate::state::Home;
+
+const TEMPERATURE_WARNING_CELSIUS: f64 = 70.0;
+const TEMPERATURE_CRITICAL_CELSIUS: f64 = 80.0;
+const MEMORY_WARNING_PERCENT: u64 = 85;
+const MEMORY_CRITICAL_PERCENT: u64 = 95;
+const DISK_WARNING_PERCENT: u64 = 85;
+const DISK_CRITICAL_PERCENT: u64 = 95;
+const CPU_BUSY_PERCENT: f64 = 90.0;
+const CPU_BUSY_SUSTAINED: Duration = Duration::minutes(5);
+const SAMPLE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Unit {
+    Percent,
+    Celsius,
+    Bytes,
+    Seconds,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Severity {
+    Ok,
+    Warning,
+    Critical,
+}
+
+/// One numeric reading: its value and level, or unavailable, never 0.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Reading<T> {
+    measured: Option<(T, Severity)>,
+    unit: Unit,
+}
+
+impl<T> Reading<T> {
+    fn measured(value: T, unit: Unit, level: Severity) -> Self {
+        Self {
+            measured: Some((value, level)),
+            unit,
+        }
+    }
+
+    fn unavailable(unit: Unit) -> Self {
+        Self {
+            measured: None,
+            unit,
+        }
+    }
+
+    fn from_option(value: Option<T>, unit: Unit, level: impl FnOnce(&T) -> Severity) -> Self {
+        match value {
+            Some(value) => {
+                let level = level(&value);
+                Self::measured(value, unit, level)
+            }
+            None => Self::unavailable(unit),
+        }
+    }
+}
+
+impl<T: Serialize> Serialize for Reading<T> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        enum Level {
+            Ok,
+            Warning,
+            Critical,
+            Unavailable,
+        }
+        let (value, level) = match &self.measured {
+            Some((value, Severity::Ok)) => (Some(value), Level::Ok),
+            Some((value, Severity::Warning)) => (Some(value), Level::Warning),
+            Some((value, Severity::Critical)) => (Some(value), Level::Critical),
+            None => (None, Level::Unavailable),
+        };
+        let mut reading = serializer.serialize_struct("Reading", 3)?;
+        reading.serialize_field("value", &value)?;
+        reading.serialize_field("unit", &self.unit)?;
+        reading.serialize_field("level", &level)?;
+        reading.end()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Service {
+    Core,
+    Postgresql,
+    MqttBroker,
+    Zigbee,
+    Matter,
+    RelayLink,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ServiceStatus {
+    Up,
+    Degraded,
+    Down,
+}
+
+impl ServiceStatus {
+    fn from_flag(up: bool) -> Self {
+        if up { Self::Up } else { Self::Down }
+    }
+
+    fn level(self) -> Severity {
+        match self {
+            Self::Up => Severity::Ok,
+            Self::Degraded => Severity::Warning,
+            Self::Down => Severity::Critical,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceReport {
+    pub service: Service,
+    pub status: ServiceStatus,
+    pub level: Severity,
+    /// When the status last changed.
+    pub since: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", content = "name", rename_all = "camelCase")]
+pub enum Hardware {
+    Model(String),
+    Architecture(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Identity {
+    pub platform_version: Option<String>,
+    pub release_channel: Option<String>,
+    pub core_uptime: Reading<u64>,
+    pub host_uptime: Reading<u64>,
+    pub controller_id: String,
+    pub hardware: Option<Hardware>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostStatus {
+    pub cpu: Reading<f64>,
+    pub cpu_temperature: Reading<f64>,
+    pub memory_used: Reading<u64>,
+    pub memory_total: Reading<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Storage {
+    pub disk_total: Reading<u64>,
+    pub disk_used: Reading<u64>,
+    pub disk_free: Reading<u64>,
+    pub database_size: Reading<u64>,
+    pub history_usage: Reading<u64>,
+    pub history_budget: Reading<u64>,
+    pub free_space_floor: Reading<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemStatus {
+    pub identity: Identity,
+    pub host: HostStatus,
+    pub storage: Storage,
+    pub services: Vec<ServiceReport>,
+}
+
+/// The CPU busy share between the last two samples, and since when it has
+/// stayed above [`CPU_BUSY_PERCENT`].
+#[derive(Debug, Default)]
+struct CpuTracker {
+    last: Option<(CpuTimes, DateTime<Utc>)>,
+    percent: Option<f64>,
+    busy_since: Option<DateTime<Utc>>,
+}
+
+impl CpuTracker {
+    fn observe(&mut self, sample: Option<CpuTimes>, now: DateTime<Utc>) {
+        let Some(times) = sample else {
+            *self = Self::default();
+            return;
+        };
+        if let Some((earlier, earlier_at)) = self.last
+            && let Some(percent) = times.busy_percent_since(&earlier)
+        {
+            self.percent = Some(percent);
+            self.busy_since =
+                (percent > CPU_BUSY_PERCENT).then(|| self.busy_since.unwrap_or(earlier_at));
+        }
+        self.last = Some((times, now));
+    }
+
+    fn reading(&self, now: DateTime<Utc>) -> Reading<f64> {
+        let sustained = self
+            .busy_since
+            .is_some_and(|since| now - since >= CPU_BUSY_SUSTAINED);
+        Reading::from_option(self.percent, Unit::Percent, |_| {
+            if sustained {
+                Severity::Warning
+            } else {
+                Severity::Ok
+            }
+        })
+    }
+}
+
+/// Reads the host and keeps what one read can't tell: CPU use between
+/// samples and when each service last changed. Memory only.
+pub struct SystemMonitor {
+    host: Arc<dyn Host>,
+    /// Added to the wall clock. Tests move time forward with it.
+    offset: Mutex<Duration>,
+    cpu: Mutex<CpuTracker>,
+    services: Mutex<HashMap<Service, (ServiceStatus, DateTime<Utc>)>>,
+}
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+impl SystemMonitor {
+    pub fn new(host: Arc<dyn Host>) -> Self {
+        Self {
+            host,
+            offset: Mutex::new(Duration::zero()),
+            cpu: Mutex::default(),
+            services: Mutex::default(),
+        }
+    }
+
+    pub fn now(&self) -> DateTime<Utc> {
+        Utc::now() + *locked(&self.offset)
+    }
+
+    /// Moves this Controller's System status clock forward.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn advance(&self, by: Duration) {
+        *locked(&self.offset) += by;
+    }
+
+    fn observe_services(
+        &self,
+        statuses: Vec<(Service, ServiceStatus)>,
+        now: DateTime<Utc>,
+    ) -> Vec<ServiceReport> {
+        let mut known = locked(&self.services);
+        statuses
+            .into_iter()
+            .map(|(service, status)| {
+                let entry = known.entry(service).or_insert((status, now));
+                if entry.0 != status {
+                    *entry = (status, now);
+                }
+                ServiceReport {
+                    service,
+                    status,
+                    level: status.level(),
+                    since: entry.1,
+                }
+            })
+            .collect()
+    }
+}
+
+async fn service_statuses(home: &Home) -> Vec<(Service, ServiceStatus)> {
+    let flag = ServiceStatus::from_flag;
+    vec![
+        (Service::Core, ServiceStatus::Up),
+        (Service::Postgresql, flag(check_db(home).await)),
+        (Service::MqttBroker, flag(home.health.mqtt())),
+        (Service::Zigbee, flag(home.health.zigbee())),
+        (Service::Matter, flag(home.health.matter())),
+        (Service::RelayLink, flag(home.health.relay())),
+    ]
+}
+
+/// Samples the CPU and services, so the sustained-CPU rule and each
+/// service's `since` hold even while nobody reads the System status.
+async fn sample(home: &Home) -> (Reading<f64>, Vec<ServiceReport>) {
+    let monitor = &home.system;
+    let statuses = service_statuses(home).await;
+    let cpu_times = monitor.host.readings().cpu.ok();
+    let now = monitor.now();
+    let mut cpu = locked(&monitor.cpu);
+    cpu.observe(cpu_times, now);
+    (cpu.reading(now), monitor.observe_services(statuses, now))
+}
+
+pub fn spawn_sampler(home: Home) {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(SAMPLE_INTERVAL);
+        loop {
+            interval.tick().await;
+            sample(&home).await;
+        }
+    });
+}
+
+pub async fn read_system_status(home: &Home, auth: &AuthenticatedClient) -> Result<SystemStatus> {
+    active_membership(&home.db, auth).await?;
+    let (cpu, services) = sample(home).await;
+    let readings = home.system.host.readings();
+    let disk = home.capabilities.postgres_data_dir().usage().ok();
+    let release = home.updater.status().ok();
+    let history = history_budget::load_snapshot(home)
+        .await
+        .ok()
+        .map(|snapshot| snapshot.view());
+    let memory = readings.memory.ok();
+    Ok(SystemStatus {
+        identity: Identity {
+            platform_version: release.as_ref().map(|r| r.platform_version.clone()),
+            release_channel: release.map(|r| r.channel),
+            core_uptime: seconds(readings.core_uptime.ok()),
+            host_uptime: seconds(readings.host_uptime.ok()),
+            controller_id: home.identity.controller_id.clone(),
+            hardware: readings.model.ok().map(|model| match model {
+                HostModel::Model(name) => Hardware::Model(name),
+                HostModel::Architecture(name) => Hardware::Architecture(name),
+            }),
+        },
+        host: HostStatus {
+            cpu,
+            cpu_temperature: Reading::from_option(
+                readings.temperature.ok().map(|celsius| celsius.0),
+                Unit::Celsius,
+                |&celsius| temperature_level(celsius),
+            ),
+            memory_used: Reading::from_option(
+                memory.map(|memory| memory.used_bytes),
+                Unit::Bytes,
+                |&used| memory.map_or(Severity::Ok, |m| memory_level(used, m.total_bytes)),
+            ),
+            memory_total: bytes(memory.map(|memory| memory.total_bytes)),
+        },
+        storage: storage(
+            disk,
+            history_budget::database_size_bytes(home).await.ok(),
+            history,
+        ),
+        services,
+    })
+}
+
+fn storage(
+    disk: Option<FilesystemUsage>,
+    database_size: Option<u64>,
+    history: Option<history_budget::HistoryBudgetView>,
+) -> Storage {
+    let floor = disk.map(|disk| free_space_floor(disk.total_bytes, 0));
+    let level = disk.map_or(Severity::Ok, |disk| disk_level(disk, floor.unwrap_or(0)));
+    Storage {
+        disk_total: bytes(disk.map(|disk| disk.total_bytes)),
+        disk_used: Reading::from_option(disk.map(|disk| disk.used_bytes), Unit::Bytes, |_| level),
+        disk_free: Reading::from_option(disk.map(|disk| disk.free_bytes), Unit::Bytes, |_| level),
+        database_size: bytes(database_size),
+        history_usage: bytes(history.as_ref().map(|view| view.usage_bytes)),
+        history_budget: bytes(history.as_ref().map(|view| view.budget_bytes)),
+        free_space_floor: bytes(floor),
+    }
+}
+
+fn bytes(value: Option<u64>) -> Reading<u64> {
+    Reading::from_option(value, Unit::Bytes, |_| Severity::Ok)
+}
+
+fn seconds(value: Option<std::time::Duration>) -> Reading<u64> {
+    Reading::from_option(value.map(|d| d.as_secs()), Unit::Seconds, |_| Severity::Ok)
+}
+
+fn temperature_level(celsius: f64) -> Severity {
+    if celsius >= TEMPERATURE_CRITICAL_CELSIUS {
+        Severity::Critical
+    } else if celsius >= TEMPERATURE_WARNING_CELSIUS {
+        Severity::Warning
+    } else {
+        Severity::Ok
+    }
+}
+
+/// `part / whole` against percent thresholds, in exact integer arithmetic.
+fn share_level(part: u64, whole: u64, warning: u64, critical: u64) -> Severity {
+    let at_least = |percent: u64| u128::from(part) * 100 >= u128::from(whole) * u128::from(percent);
+    if whole == 0 {
+        Severity::Ok
+    } else if at_least(critical) {
+        Severity::Critical
+    } else if at_least(warning) {
+        Severity::Warning
+    } else {
+        Severity::Ok
+    }
+}
+
+fn memory_level(used: u64, total: u64) -> Severity {
+    share_level(used, total, MEMORY_WARNING_PERCENT, MEMORY_CRITICAL_PERCENT)
+}
+
+fn disk_level(disk: FilesystemUsage, floor: u64) -> Severity {
+    if disk.free_bytes < floor {
+        return Severity::Critical;
+    }
+    share_level(
+        disk.used_bytes,
+        disk.total_bytes,
+        DISK_WARNING_PERCENT,
+        DISK_CRITICAL_PERCENT,
+    )
+}

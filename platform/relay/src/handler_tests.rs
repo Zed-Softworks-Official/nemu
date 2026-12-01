@@ -224,6 +224,29 @@ async fn a_sealed_request_is_answered_as_its_access_client() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_owner_and_a_member_read_the_same_system_status() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut owner = home.client("user_owner", "owner", 1).await;
+    let mut member = home.client("user_member", "member", 2).await;
+
+    let sent = owner.seal("r1", json!({ "type": "getSystemStatus" }));
+    let for_owner = home.exchange(&owner, &sent).await;
+    let sent = member.seal("r1", json!({ "type": "getSystemStatus" }));
+    let for_member = home.exchange(&member, &sent).await;
+
+    assert_eq!(for_owner["type"], "systemStatus", "{for_owner}");
+    assert_eq!(for_owner["identity"]["controllerId"], CONTROLLER_ID);
+    assert_eq!(for_owner["services"][0]["service"], "core");
+    assert_eq!(for_owner["services"], for_member["services"]);
+    assert_eq!(
+        for_owner["identity"]["controllerId"],
+        for_member["identity"]["controllerId"]
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn the_role_is_read_on_every_request() {
     let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;

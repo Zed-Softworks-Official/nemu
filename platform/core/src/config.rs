@@ -39,6 +39,9 @@ pub struct Config {
     pub lan_zone: String,
     /// The host Updater's control socket (ADR-0033).
     pub updater_socket: PathBuf,
+    /// `NEMU_HOST_FIRMWARE`: the host's `/sys/firmware`, mounted where
+    /// Docker doesn't mask it, for the device-tree model.
+    pub host_firmware: Option<PathBuf>,
     /// `NEMU_CONVEX_URL`: overrides the Convex cloud URL derived from the
     /// site URL. Read as set, even when empty; the Relay ignores an unusable
     /// value with a warning.
@@ -94,6 +97,9 @@ impl Config {
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from(crate::updater_control::DEFAULT_UPDATER_SOCKET)),
+            host_firmware: env::var_os("NEMU_HOST_FIRMWARE")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from),
             convex_url_override: env::var("NEMU_CONVEX_URL").ok(),
             lan_zone: env::var("NEMU_LAN_ZONE")
                 .ok()
