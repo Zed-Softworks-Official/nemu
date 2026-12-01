@@ -9,17 +9,10 @@ import {
 } from '@nemu/ui/components/sidebar'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { useCallback } from 'react'
 import { navigation } from '~/lib/navigation'
 
 export function NavMain() {
     const pathname = usePathname()
-    const isActive = useCallback(
-        (href: string) => {
-            return pathname === href
-        },
-        [pathname]
-    )
 
     return (
         <SidebarGroup>
@@ -29,7 +22,7 @@ export function NavMain() {
                         <SidebarMenuItem key={item.href}>
                             <SidebarMenuButton
                                 asChild
-                                isActive={isActive(item.href)}
+                                isActive={isInSection(pathname, item.href)}
                             >
                                 <Link href={item.href}>
                                     <item.icon className="size-4" />
@@ -42,4 +35,9 @@ export function NavMain() {
             </SidebarGroupContent>
         </SidebarGroup>
     )
+}
+
+function isInSection(pathname: string, href: string) {
+    if (href === '/') return pathname === href
+    return pathname === href || pathname.startsWith(`${href}/`)
 }
