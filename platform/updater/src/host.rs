@@ -613,6 +613,10 @@ pub(crate) fn service_block(compose: &str, service: &str) -> String {
     let mut lines = Vec::new();
     let mut inside = false;
     for line in compose.lines() {
+        let top_level = !line.is_empty() && !line.starts_with(' ') && !line.starts_with('#');
+        if inside && top_level {
+            break;
+        }
         let header = line.starts_with("  ")
             && !line.starts_with("   ")
             && line.trim_end().ends_with(':')
@@ -642,6 +646,13 @@ mod tests {
         config_hash_label, digest_from_reference, log_reader_answers, mounted_stack_files,
         parse_config_hashes, parse_health,
     };
+
+    #[test]
+    fn the_last_service_does_not_claim_mounts_from_a_top_level_section_after_it() {
+        let compose = "services:\n  nemu-core:\n    image: core\n  zigbee2mqtt:\n    image: z2m\nx-broker-config: ./mosquitto/mosquitto.conf\n";
+
+        assert!(mounted_stack_files(compose, "zigbee2mqtt").is_empty());
+    }
 
     #[test]
     fn the_log_reader_is_up_when_its_socket_answers_and_down_when_it_is_missing() {
