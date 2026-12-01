@@ -83,7 +83,6 @@ pub struct HealthView {
     pub internet_reachable: bool,
     pub convex_reachable: bool,
     pub devices_online: bool,
-    /// The Log reader socket answered.
     pub log_reader_answers: bool,
 }
 
