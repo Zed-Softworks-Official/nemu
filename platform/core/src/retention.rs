@@ -23,7 +23,7 @@ pub fn spawn(home: Home) {
                 warn!(%error, "audit retention sweep failed");
             }
             // Diagnostic partitions go before any product History cleanup.
-            if let Err(error) = nemu_home::diagnostics::prune_before_history(pool, now).await {
+            if let Err(error) = nemu_home::diagnostics::prune_before_history(&home, now).await {
                 warn!(%error, "diagnostic retention sweep failed");
             }
             match nemu_home::capabilities::sweep_history_budget(&home, now, history_cleanup).await {
