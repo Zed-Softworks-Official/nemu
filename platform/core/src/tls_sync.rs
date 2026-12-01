@@ -17,8 +17,7 @@ use rustls::pki_types::CertificateDer;
 use serde::Deserialize;
 use tracing::{info, warn};
 
-use crate::listen::SharedTls;
-use crate::tls;
+use crate::tls::{self, LanTls};
 use nemu_db::schema::settings;
 use nemu_home::DbPool;
 use nemu_home::identity::{get_string, set_string};
@@ -79,7 +78,7 @@ pub struct CsrClock {
     last_sent: Option<Instant>,
 }
 
-pub fn spawn_tls_sync(state: RelayState, tls: SharedTls, operator_files: bool, lan_zone: &str) {
+pub fn spawn_tls_sync(state: RelayState, tls: LanTls, operator_files: bool, lan_zone: &str) {
     if operator_files {
         info!("NEMU_TLS_CERT_PATH set; skipping cloud TLS sync");
         return;
@@ -277,13 +276,6 @@ async fn clear_pending_key(pool: &DbPool) -> Result<(), String> {
     .map_err(|e| format!("db interact error: {e}"))?
 }
 
-fn install(tls: &SharedTls, config: rustls::ServerConfig) {
-    match tls.write() {
-        Ok(mut guard) => *guard = Some(Arc::new(config)),
-        Err(poisoned) => *poisoned.into_inner() = Some(Arc::new(config)),
-    }
-}
-
 /// One round, for `own_hostname` only: install a certificate Convex ordered for Core's waiting key,
 /// or, when the installed one is missing, not Core's own or due for
 /// renewal, make a key and send its CSR.
@@ -291,7 +283,7 @@ pub async fn sync_once(
     pool: &DbPool,
     transport: &impl TlsTransport,
     own_hostname: &str,
-    tls: &SharedTls,
+    tls: &LanTls,
     clock: &mut CsrClock,
 ) -> Result<SyncOutcome, String> {
     let installed = tls::load_issued_pems(pool).await?;
@@ -316,7 +308,7 @@ pub async fn sync_once(
         let config = tls::server_config_from_pem(cert, key)?;
         tls::persist_issued_tls(pool, cert, key, &status.hostname).await?;
         clear_pending_key(pool).await?;
-        install(tls, config);
+        tls.install(config, cert, key);
         clock.last_sent = None;
         info!(hostname = %status.hostname, "installed LAN certificate for this Controller's own key");
         return Ok(SyncOutcome::Installed);
@@ -368,7 +360,7 @@ pub async fn sync_once(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Mutex, RwLock};
+    use std::sync::Mutex;
 
     use super::*;
 
@@ -462,8 +454,8 @@ mod tests {
         pool
     }
 
-    fn shared() -> SharedTls {
-        Arc::new(RwLock::new(None))
+    fn shared() -> LanTls {
+        LanTls::new(None)
     }
 
     #[test]
@@ -537,7 +529,7 @@ mod tests {
             Some((cert.clone(), key))
         );
         assert!(pending_key(&pool).await.unwrap().is_none());
-        assert!(tls.read().unwrap().is_some());
+        assert!(tls.served().read().unwrap().is_some());
 
         assert_eq!(
             sync_once(&pool, &convex, HOSTNAME, &tls, &mut clock)
@@ -634,7 +626,7 @@ mod tests {
             SyncOutcome::Waiting
         );
         assert_eq!(tls::load_issued_pems(&pool).await.unwrap(), None);
-        assert!(tls.read().unwrap().is_none());
+        assert!(tls.served().read().unwrap().is_none());
     }
 
     #[tokio::test]
@@ -643,7 +635,11 @@ mod tests {
         let _home = nemu_db::HOME_TABLES.lock().await;
         let pool = fresh_pool().await;
         let convex = FakeConvex::new();
-        let tls = shared();
+        let updater_dir =
+            std::env::temp_dir().join(format!("nemu-tls-sync-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&updater_dir).unwrap();
+        let copy = updater_dir.join("lan-tls.pem");
+        let tls = LanTls::new(Some(copy.clone()));
         let mut clock = CsrClock::default();
         sync_once(&pool, &convex, HOSTNAME, &tls, &mut clock)
             .await
@@ -669,8 +665,28 @@ mod tests {
                 .await
                 .unwrap()
                 .map(|(_, key)| key),
-            Some(first_key)
+            Some(first_key.clone())
         );
+        let first_cert = tls::load_issued_pems(&pool).await.unwrap().unwrap().0;
+        assert_eq!(
+            std::fs::read_to_string(&copy).unwrap(),
+            format!("{first_cert}{first_key}")
+        );
+
+        let renewed = issue_for(&renewal_key);
+        convex.serve(renewed.clone(), 90);
+        assert_eq!(
+            sync_once(&pool, &convex, HOSTNAME, &tls, &mut clock)
+                .await
+                .unwrap(),
+            SyncOutcome::Installed
+        );
+        // The Updater serves the renewed certificate too (ADR-0043).
+        assert_eq!(
+            std::fs::read_to_string(&copy).unwrap(),
+            format!("{renewed}{renewal_key}")
+        );
+        let _ = std::fs::remove_dir_all(updater_dir);
     }
 
     #[tokio::test]

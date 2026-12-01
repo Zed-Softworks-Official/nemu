@@ -1,10 +1,14 @@
+use std::io::Write;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, UdpSocket};
-use std::sync::Arc;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
 
 use rustls::ServerConfig;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use tracing::{info, warn};
 
+use crate::listen::SharedTls;
 use nemu_home::DbPool;
 use nemu_home::identity::{KEY_LAN_HOSTNAME, get_string, set_string};
 
@@ -14,8 +18,66 @@ const KEY_TLS_SAN: &str = "tls_san";
 const KEY_TLS_LE_CERT: &str = "tls_le_cert_pem";
 const KEY_TLS_LE_KEY: &str = "tls_le_key_pem";
 
-pub struct TlsMaterial {
-    pub config: Arc<ServerConfig>,
+/// The LAN certificate Core serves, and the copy it hands the Updater.
+///
+/// The Updater serves Update status on its own LAN port with the same
+/// certificate while PostgreSQL is paused (ADR-0043), so every certificate
+/// Core starts serving is also written to `updater_copy`: the chain then the
+/// key, mode 0600, in a directory the Updater gives to Core's user. Hard
+/// rule 5 holds: the key stays on the Controller host.
+#[derive(Clone)]
+pub struct LanTls {
+    served: SharedTls,
+    updater_copy: Option<PathBuf>,
+}
+
+impl LanTls {
+    pub fn new(updater_copy: Option<PathBuf>) -> Self {
+        Self {
+            served: Arc::new(RwLock::new(None)),
+            updater_copy,
+        }
+    }
+
+    pub fn served(&self) -> SharedTls {
+        Arc::clone(&self.served)
+    }
+
+    /// Serves `config`, built from these PEMs. A copy the Updater can't
+    /// receive only costs it the LAN status endpoint.
+    pub fn install(&self, config: ServerConfig, cert_pem: &str, key_pem: &str) {
+        match self.served.write() {
+            Ok(mut guard) => *guard = Some(Arc::new(config)),
+            Err(poisoned) => *poisoned.into_inner() = Some(Arc::new(config)),
+        }
+        let Some(path) = &self.updater_copy else {
+            return;
+        };
+        match write_private(path, &format!("{cert_pem}{key_pem}")) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                info!(path = %path.display(), "no Updater LAN certificate directory; not sharing the certificate");
+            }
+            Err(error) => {
+                warn!(path = %path.display(), %error, "could not share the LAN certificate with the Updater");
+            }
+        }
+    }
+}
+
+/// Replaces `path` by rename, so the Updater never reads half a file.
+fn write_private(path: &Path, contents: &str) -> std::io::Result<()> {
+    let staged = path.with_extension("next");
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&staged)?;
+    file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    file.write_all(contents.as_bytes())?;
+    file.sync_all()?;
+    std::fs::rename(&staged, path)
 }
 
 pub async fn load_server_config(
@@ -23,7 +85,8 @@ pub async fn load_server_config(
     cert_path: Option<&str>,
     key_path: Option<&str>,
     extra_sans: &[String],
-) -> Result<TlsMaterial, String> {
+    tls: &LanTls,
+) -> Result<(), String> {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     let (cert_pem, key_pem) = match (cert_path, key_path) {
@@ -46,9 +109,8 @@ pub async fn load_server_config(
     };
 
     let config = server_config_from_pem(&cert_pem, &key_pem)?;
-    Ok(TlsMaterial {
-        config: Arc::new(config),
-    })
+    tls.install(config, &cert_pem, &key_pem);
+    Ok(())
 }
 
 async fn load_or_create_self_signed(
@@ -158,7 +220,10 @@ pub fn server_config_from_pem(cert_pem: &str, key_pem: &str) -> Result<ServerCon
         .map_err(|e| format!("invalid TLS key PEM: {e}"))?
         .ok_or_else(|| "TLS key PEM contained no private key".to_string())?;
 
-    let mut config = ServerConfig::builder()
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let mut config = ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| format!("invalid TLS protocol versions: {e}"))?
         .with_no_client_auth()
         .with_single_cert(certs, key)
         .map_err(|e| format!("invalid TLS material: {e}"))?;
@@ -252,4 +317,85 @@ pub async fn persist_issued_tls(
     })
     .await
     .map_err(|e| format!("db interact error: {e}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    struct TempDir(std::path::PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "nemu-core-tls-{}-{}",
+                std::process::id(),
+                uuid::Uuid::new_v4()
+            ));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn loading_the_certificate_hands_the_updater_the_same_chain_and_key() {
+        let dir = TempDir::new();
+        let (cert, key) = generate_self_signed(&[]).unwrap();
+        let cert_path = dir.0.join("cert.pem");
+        let key_path = dir.0.join("key.pem");
+        std::fs::write(&cert_path, &cert).unwrap();
+        std::fs::write(&key_path, &key).unwrap();
+        let updater_dir = dir.0.join("lan-tls");
+        std::fs::create_dir(&updater_dir).unwrap();
+        let copy = updater_dir.join("lan-tls.pem");
+        let tls = LanTls::new(Some(copy.clone()));
+
+        load_server_config(
+            &nemu_db::unreachable_pool(),
+            cert_path.to_str(),
+            key_path.to_str(),
+            &[],
+            &tls,
+        )
+        .await
+        .unwrap();
+
+        assert!(tls.served().read().unwrap().is_some());
+        let written = std::fs::read_to_string(&copy).unwrap();
+        assert_eq!(written, format!("{cert}{key}"));
+        let mode = std::fs::metadata(&copy).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[tokio::test]
+    async fn without_the_updaters_directory_the_certificate_still_loads() {
+        let dir = TempDir::new();
+        let (cert, key) = generate_self_signed(&[]).unwrap();
+        let cert_path = dir.0.join("cert.pem");
+        let key_path = dir.0.join("key.pem");
+        std::fs::write(&cert_path, &cert).unwrap();
+        std::fs::write(&key_path, &key).unwrap();
+        let tls = LanTls::new(Some(dir.0.join("missing/lan-tls.pem")));
+
+        load_server_config(
+            &nemu_db::unreachable_pool(),
+            cert_path.to_str(),
+            key_path.to_str(),
+            &[],
+            &tls,
+        )
+        .await
+        .unwrap();
+
+        assert!(tls.served().read().unwrap().is_some());
+        assert!(!dir.0.join("missing").exists());
+    }
 }

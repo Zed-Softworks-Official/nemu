@@ -219,29 +219,25 @@ async fn main() {
     spawn_relay_loop(relay.clone());
     pairing::approvals::spawn_expiry_loop(home.clone());
 
-    let initial_tls = if config.tls_enabled {
-        match tls::load_server_config(
+    let lan_tls = tls::LanTls::new(config.updater_lan_tls_file.clone());
+    if config.tls_enabled {
+        if let Err(error) = tls::load_server_config(
             &home.db,
             config.tls_cert_path.as_deref(),
             config.tls_key_path.as_deref(),
             &config.tls_extra_sans,
+            &lan_tls,
         )
         .await
         {
-            Ok(material) => Some(material.config),
-            Err(error) => {
-                warn!(%error, "failed to enable TLS; serving HTTP only");
-                None
-            }
+            warn!(%error, "failed to enable TLS; serving HTTP only");
         }
     } else {
         tls::warn_if_disabled();
-        None
-    };
-    let shared_tls: listen::SharedTls = std::sync::Arc::new(std::sync::RwLock::new(initial_tls));
+    }
     let operator_files = config.tls_cert_path.is_some();
     if config.tls_enabled {
-        tls_sync::spawn_tls_sync(relay, shared_tls.clone(), operator_files, &config.lan_zone);
+        tls_sync::spawn_tls_sync(relay, lan_tls.clone(), operator_files, &config.lan_zone);
     }
 
     let app = nemu_api::router(ApiState {
@@ -252,7 +248,7 @@ async fn main() {
         .await
         .unwrap_or_else(|e| panic!("failed to bind {}: {e}", config.listen_addr));
 
-    listen::serve(listener, app, shared_tls)
+    listen::serve(listener, app, lan_tls.served())
         .await
         .expect("server error");
 }
