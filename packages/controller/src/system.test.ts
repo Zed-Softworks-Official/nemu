@@ -3,6 +3,7 @@ import { describe, it } from 'node:test'
 import type { Reading } from '@nemu/protocol'
 import {
     formatReading,
+    formatReadingAge,
     formatSince,
     formatUsage,
     levelLabel,
@@ -100,5 +101,15 @@ describe('System reading formatting', () => {
                 ['unavailable', 'Unavailable'],
             ]
         )
+    })
+
+    it('says how old the last readings are', () => {
+        const now = Date.parse('2026-11-30T12:00:00.000Z')
+        assert.equal(
+            formatReadingAge(now - 30_000, now),
+            'less than a minute ago'
+        )
+        assert.equal(formatReadingAge(now - 3 * 60_000, now), '3 min ago')
+        assert.equal(formatReadingAge(now - 125 * 60_000, now), '2 h 5 min ago')
     })
 })

@@ -90,6 +90,14 @@ export function formatSince(since: string, now: number): string | null {
     return formatDuration(Math.max(0, (now - at) / 1000))
 }
 
+/** How old readings taken at `readAt` are, as "3 min ago". */
+export function formatReadingAge(readAt: number, now: number): string {
+    const seconds = (now - readAt) / 1000
+    return seconds < 60
+        ? 'less than a minute ago'
+        : `${formatDuration(seconds)} ago`
+}
+
 export function formatDuration(seconds: number): string {
     const minutes = Math.floor(seconds / 60)
     if (minutes < 1) return 'under a minute'
