@@ -116,3 +116,33 @@ async fn a_check_from_a_new_address_naming_an_unknown_link_is_dropped() {
         "the dropped check claimed nothing, so the link it names answers"
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn dropping_the_endpoint_closes_its_links_and_frees_its_port() {
+    let address = SocketAddr::from(([127, 0, 0, 1], free_udp_port()));
+    let endpoint = endpoint_on(address);
+    let mut browser = Browser::offer().await;
+    let (answer, mut link) = endpoint
+        .accept(ClientKey::new("a"), &browser.offer)
+        .await
+        .unwrap();
+    browser.accept_answer(&answer.sdp).await;
+    browser.send(b"hello").await;
+    assert_eq!(link.recv().await.unwrap(), b"hello");
+
+    drop(endpoint);
+
+    let closed = tokio::time::timeout(common::WAIT, link.recv()).await;
+    assert_eq!(closed, Ok(None), "the link outlived its endpoint");
+    assert!(browser.closed().await, "the browser's channel stayed open");
+    let rebound = tokio::time::timeout(common::WAIT, async {
+        loop {
+            if std::net::UdpSocket::bind(address).is_ok() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(rebound.is_ok(), "the endpoint's port stayed bound");
+}

@@ -51,11 +51,26 @@ impl Mux {
     /// Binds each configured address not bound yet, and returns the local
     /// addresses links offer as host candidates. A wildcard address stands
     /// for every current non-loopback interface address of its family.
+    /// A socket for an address no longer configured, such as one of an
+    /// interface that went away, is closed once no link offers it.
     pub fn listen(&self, bind: &[SocketAddr]) -> io::Result<Vec<SocketAddr>> {
+        self.listen_on(&resolve(bind)?)
+    }
+
+    fn listen_on(&self, addresses: &[SocketAddr]) -> io::Result<Vec<SocketAddr>> {
         let mut sockets = self.sockets.lock().unwrap();
+        let routes = self.routes.lock().unwrap();
+        sockets.retain(|bound| {
+            let keep = addresses.contains(&bound.requested) || routes.offered(bound.local);
+            if !keep {
+                bound.reader.abort();
+            }
+            keep
+        });
+        drop(routes);
         let mut locals = Vec::new();
         let mut failure = None;
-        for requested in resolve(bind)? {
+        for &requested in addresses {
             if let Some(bound) = sockets.iter().find(|bound| bound.requested == requested) {
                 locals.push(bound.local);
                 continue;
@@ -90,11 +105,18 @@ impl Mux {
         })
     }
 
-    pub fn register(&self, ufrag: String, packets: mpsc::Sender<Packet>) -> Registration {
+    /// Claims `ufrag` for a link that offered `locals` as its candidates.
+    pub fn register(
+        &self,
+        ufrag: String,
+        locals: &[SocketAddr],
+        packets: mpsc::Sender<Packet>,
+    ) -> Registration {
         let mut routes = self.routes.lock().unwrap();
         routes.next_link += 1;
         let link = routes.next_link;
         routes.ufrags.insert(ufrag, Inbox { link, packets });
+        routes.locals.insert(link, locals.to_vec());
         Registration {
             routes: self.routes.clone(),
             link,
@@ -127,6 +149,7 @@ impl Drop for Registration {
         let mut routes = self.routes.lock().unwrap();
         routes.ufrags.retain(|_, inbox| inbox.link != self.link);
         routes.peers.retain(|_, inbox| inbox.link != self.link);
+        routes.locals.remove(&self.link);
     }
 }
 
@@ -135,6 +158,8 @@ struct Routes {
     next_link: u64,
     ufrags: HashMap<String, Inbox>,
     peers: HashMap<(SocketAddr, SocketAddr), Inbox>,
+    /// The local addresses each link offered as candidates.
+    locals: HashMap<u64, Vec<SocketAddr>>,
 }
 
 #[derive(Clone)]
@@ -144,6 +169,10 @@ struct Inbox {
 }
 
 impl Routes {
+    fn offered(&self, local: SocketAddr) -> bool {
+        self.locals.values().any(|locals| locals.contains(&local))
+    }
+
     fn deliver(&mut self, packet: Packet) {
         let key = (packet.local, packet.peer);
         let inbox = match self.peers.get(&key) {
@@ -233,5 +262,50 @@ fn is_lan_interface(ip: IpAddr) -> bool {
 fn push_unique(addresses: &mut Vec<SocketAddr>, address: SocketAddr) {
     if !addresses.contains(&address) {
         addresses.push(address);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    fn free_address() -> SocketAddr {
+        std::net::UdpSocket::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+    }
+
+    async fn bindable(address: SocketAddr) -> bool {
+        for _ in 0..50 {
+            if std::net::UdpSocket::bind(address).is_ok() {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        false
+    }
+
+    #[tokio::test]
+    async fn a_socket_for_an_address_that_is_gone_is_released_once_no_link_uses_it() {
+        let mux = Mux::default();
+        let kept = free_address();
+        let gone = free_address();
+        mux.listen_on(&[kept, gone]).unwrap();
+        let (packets, _inbox) = mpsc::channel(1);
+        let registration = mux.register("ufrag".to_owned(), &[gone], packets);
+
+        assert_eq!(mux.listen_on(&[kept]).unwrap(), [kept]);
+        assert!(
+            std::net::UdpSocket::bind(gone).is_err(),
+            "a link still uses the socket"
+        );
+
+        drop(registration);
+        mux.listen_on(&[kept]).unwrap();
+        assert!(bindable(gone).await, "the socket stayed bound");
+        assert!(std::net::UdpSocket::bind(kept).is_err());
     }
 }

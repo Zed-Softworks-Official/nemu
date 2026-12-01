@@ -14,7 +14,6 @@ use std::sync::Arc;
 use tokio::sync::{Semaphore, mpsc};
 
 use nemu_relay::RelayState;
-use nemu_relay::handler::RequestPath;
 use nemu_relay::link::{handle_link_message, push_message};
 
 pub use webrtc::{LocalLinks, endpoint_config};
@@ -47,15 +46,12 @@ async fn serve(relay: RelayState, mut carrier: impl Carrier) {
             message = carrier.recv() => {
                 let Some(message) = message else { return };
                 let Ok(permit) = in_flight.clone().acquire_owned().await else { return };
-                let path = if carrier.on_home_network().await {
-                    RequestPath::LocalLink(link)
-                } else {
-                    RequestPath::Relay
-                };
+                let on_home_network = carrier.on_home_network().await;
                 let relay = relay.clone();
                 let replies_tx = replies_tx.clone();
                 tokio::spawn(async move {
-                    if let Some(reply) = handle_link_message(&relay, path, &message).await {
+                    let reply = handle_link_message(&relay, link, on_home_network, &message);
+                    if let Some(reply) = reply.await {
                         let _ = replies_tx.send(reply);
                     }
                     drop(permit);
@@ -66,7 +62,8 @@ async fn serve(relay: RelayState, mut carrier: impl Carrier) {
                     return;
                 }
             }
-            Some(push) = pushes.recv() => {
+            push = pushes.recv() => {
+                let Some(push) = push else { return };
                 let Some(message) = push_message(push) else { continue };
                 if carrier.send(message).await.is_err() {
                     return;
