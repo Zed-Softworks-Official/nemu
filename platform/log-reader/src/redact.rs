@@ -171,11 +171,26 @@ static Z2M_RECEIVED: LazyLock<Regex> =
 static Z2M_DEVICE_ROW: LazyLock<Regex> = LazyLock::new(|| regex(r"^.+ \(0x[0-9a-fA-F]{16}\): "));
 static QUOTED: LazyLock<Regex> = LazyLock::new(|| regex(r"'[^']*'"));
 
-/// Zigbee2MQTT quotes friendly names, topics and payloads.
+/// What the image's entrypoint prints around a start, and the `)` that ends
+/// the version line's commit hash.
+static Z2M_ENTRYPOINT: LazyLock<RegexSet> = LazyLock::new(|| {
+    RegexSet::new([
+        r"^Using '/[\w/.-]+' as data directory$",
+        r"^Starting Zigbee2MQTT without watchdog\.$",
+        r"^Migration notes written in /[\w/.-]+\.log$",
+        r"^Onboarding page is available at http://[\d.]+:\d+/$",
+        r"^\)$",
+    ])
+    .expect("redaction pattern")
+});
+
+/// Zigbee2MQTT quotes friendly names, topics and payloads. Any other line
+/// without the prefix may continue a multi-line message.
 fn zigbee(line: &str) -> Redacted {
-    let Some(parts) = Z2M_PREFIX.captures(line) else {
+    if Z2M_ENTRYPOINT.is_match(line) {
         return Ok(line.to_string());
-    };
+    }
+    let parts = Z2M_PREFIX.captures(line).ok_or(Unredactable)?;
     let (prefix, message) = (&parts[1], &parts[2]);
     let message = if message.starts_with("MQTT publish: ") {
         Z2M_PUBLISH.captures(message).map(|publish| {
@@ -247,6 +262,8 @@ static MATTER_DEVICE: LazyLock<Regex> =
 static MATTER_JS: LazyLock<Regex> =
     LazyLock::new(|| regex(r"^\d{4}-\d{2}-\d{2} [\d:.]+ \w+\s+\S+\s+"));
 static MATTER_JS_VALUE: LazyLock<Regex> = LazyLock::new(|| regex(r" = .*$"));
+static MATTER_DISCRIMINATOR: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"(?i)\b(discriminator)(\s*[=:]\s*|\s+)(?:0x[0-9a-f]+|\d+)\b"));
 
 /// Lines that continue a matter.js warning or a Node.js crash without naming
 /// a Device: a missing cluster, a stack frame, the Node.js version.
@@ -263,6 +280,13 @@ static MATTER_SAFE_CONTINUATION: LazyLock<RegexSet> = LazyLock::new(|| {
 /// Any other line in neither format continues a multi-line structure, which
 /// may hold Device state.
 fn matter(line: &str) -> Redacted {
+    let line = matter_line(line)?;
+    Ok(MATTER_DISCRIMINATOR
+        .replace_all(&line, "$1$2[redacted]")
+        .into_owned())
+}
+
+fn matter_line(line: &str) -> Redacted {
     if MATTER_SAFE_CONTINUATION.is_match(line) {
         return Ok(line.to_string());
     }
@@ -315,14 +339,27 @@ fn generic(line: &str) -> Redacted {
     Ok(line.into_owned())
 }
 
+/// A socket address as matter.js prints a bind failure: `{::}:5540`.
+static BRACED_BIND_ADDRESS: LazyLock<Regex> = LazyLock::new(|| regex(r"^\{([0-9A-Fa-f:.]+)\}:\d+"));
+
 fn mask_json(line: &str) -> Redacted {
     let mut out = String::with_capacity(line.len());
     let mut depth = 0usize;
     let (mut in_string, mut escaped) = (false, false);
-    for char in line.chars() {
+    let mut copy_until = 0;
+    for (index, char) in line.char_indices() {
+        if index < copy_until {
+            out.push(char);
+            continue;
+        }
         if depth == 0 {
             if char == '{' {
-                depth = 1;
+                if let Some(bind) = braced_bind_address(&line[index..]) {
+                    copy_until = index + bind;
+                    out.push(char);
+                } else {
+                    depth = 1;
+                }
             } else {
                 out.push(char);
             }
@@ -347,4 +384,12 @@ fn mask_json(line: &str) -> Redacted {
     } else {
         Err(Unredactable)
     }
+}
+
+/// The length of the bind address at the start of `text`, when its braces
+/// hold an IP address rather than a payload.
+fn braced_bind_address(text: &str) -> Option<usize> {
+    let bind = BRACED_BIND_ADDRESS.captures(text)?;
+    bind[1].parse::<std::net::IpAddr>().ok()?;
+    Some(bind[0].len())
 }
