@@ -48,6 +48,9 @@ import {
 import {
     serviceLogRequestSchema,
     serviceLogSnapshotSchema,
+    serviceLogTailPushSchemas,
+    serviceLogTailReplySchemas,
+    serviceLogTailRequestSchemas,
 } from './service-log.ts'
 import { systemStatusSchema } from './system-status.ts'
 
@@ -184,9 +187,24 @@ export const controllerRequestSchema = z.union([
         since: z.string().optional(),
     }),
     serviceLogRequestSchema.extend({ type: z.literal('getServiceLog') }),
+    ...serviceLogTailRequestSchemas,
 ])
 
 export type ControllerRequest = z.infer<typeof controllerRequestSchema>
+
+/**
+ * Controller requests the Controller runs only on a Local link (ADR-0044),
+ * as `LocalLinkOnly` in Core: Matter pairing codes and Wi-Fi credentials
+ * (ADR-0034, until NEM-98), and a Service log tail, which streams. A client
+ * never seals one for the Relay.
+ */
+export const LOCAL_LINK_ONLY_REQUESTS: ReadonlySet<ControllerRequest['type']> =
+    new Set<ControllerRequest['type']>([
+        'commissionMatter',
+        'getMatterWifi',
+        'saveMatterWifi',
+        'tailServiceLog',
+    ])
 
 /** One reply, as a sealed response's plaintext. */
 export const controllerReplySchema = z.union([
@@ -242,17 +260,27 @@ export const controllerReplySchema = z.union([
     serviceLogSnapshotSchema.extend({
         type: z.literal('serviceLogSnapshot'),
     }),
+    ...serviceLogTailReplySchemas,
 ])
 export type ControllerReply = z.infer<typeof controllerReplySchema>
 
 /**
- * One push, as a sealed push's plaintext. Pushes ride the capability
- * watch: its changes and snapshots, and commissioning progress. Progress
- * never answers a request, so it is not a reply.
+ * One push on a capability watch: its changes and snapshots, and
+ * commissioning progress.
  */
-export const controllerPushSchema = z.union([
+export const capabilityWatchPushSchema = z.union([
     capabilityChangeEventSchema,
     capabilitySnapshotEventSchema,
     commissioningStepEventSchema,
+])
+export type CapabilityWatchPush = z.infer<typeof capabilityWatchPushSchema>
+
+/**
+ * One push, as a sealed push's plaintext: on a capability watch, or on a
+ * Service log tail. A push never answers a request, so it is not a reply.
+ */
+export const controllerPushSchema = z.union([
+    ...capabilityWatchPushSchema.options,
+    ...serviceLogTailPushSchemas,
 ])
 export type ControllerPush = z.infer<typeof controllerPushSchema>

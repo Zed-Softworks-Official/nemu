@@ -304,5 +304,5 @@ fn reply_without_opening(
 }
 
 #[cfg(test)]
-#[path = "handler_tests.rs"]
+#[path = "handler_tests/mod.rs"]
 mod tests;

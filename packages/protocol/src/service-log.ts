@@ -99,3 +99,29 @@ export const serviceLogTailEventSchema = z.discriminatedUnion('type', [
     }),
 ])
 export type ServiceLogTailEvent = z.infer<typeof serviceLogTailEventSchema>
+
+const serviceLogTailStartedSchema = serviceLogTailEventSchema.options[0]
+const serviceLogLineSchema = serviceLogTailEventSchema.options[1]
+const serviceLogTailEndedSchema = serviceLogTailEventSchema.options[2]
+
+/**
+ * A tail as Controller requests (ADR-0044), on a Local link only. The
+ * sealed request's requestId names the tail; `endServiceLogTail` names it
+ * to end it.
+ */
+export const serviceLogTailRequestSchemas = [
+    serviceLogRequestSchema.extend({ type: z.literal('tailServiceLog') }),
+    endServiceLogTailMessageSchema,
+] as const
+
+/** A tail's snapshot answers its request; ending it answers with the end. */
+export const serviceLogTailReplySchemas = [
+    serviceLogTailStartedSchema,
+    serviceLogTailEndedSchema,
+] as const
+
+/** Each appended line, and the end of a log, are pushes down the link. */
+export const serviceLogTailPushSchemas = [
+    serviceLogLineSchema,
+    serviceLogTailEndedSchema,
+] as const

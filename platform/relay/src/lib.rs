@@ -10,6 +10,7 @@ mod outbox_sink;
 pub mod registration;
 mod state;
 pub mod store;
+mod tails;
 mod watches;
 
 pub use client::spawn_relay_loop;

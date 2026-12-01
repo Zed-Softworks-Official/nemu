@@ -224,6 +224,18 @@ pub(crate) enum ControllerRequest {
         #[serde(flatten)]
         request: nemu_home::service_log::ServiceLogRequest,
     },
+    /// [`LocalLinkOnly`]: its lines are pushes down the link.
+    #[serde(rename = "tailServiceLog")]
+    TailServiceLog {
+        #[serde(flatten)]
+        request: nemu_home::service_log::ServiceLogRequest,
+    },
+    /// Ends the tail started by the request `requestId` names.
+    #[serde(rename = "endServiceLogTail")]
+    EndServiceLogTail {
+        #[serde(rename = "requestId")]
+        request_id: String,
+    },
 }
 
 impl ControllerRequest {
@@ -249,6 +261,8 @@ impl ControllerRequest {
                 | ControllerRequest::GetServiceLog { .. }
                 | ControllerRequest::GetMatterWifi
                 | ControllerRequest::GetDevice { .. }
+                | ControllerRequest::TailServiceLog { .. }
+                | ControllerRequest::EndServiceLogTail { .. }
         )
     }
 
@@ -668,6 +682,19 @@ pub(crate) async fn dispatch(
                 .await
                 .map(fit_in_reply),
         ),
+        ControllerRequest::TailServiceLog { request } => match path {
+            RequestPath::LocalLink(link) => typed_outcome(
+                crate::tails::start(state, auth, link, (header, keys), request).await,
+                |started| started,
+            ),
+            RequestPath::Relay => LocalLinkOnly::TailServiceLog.refusal(),
+        },
+        ControllerRequest::EndServiceLogTail { request_id } => {
+            state
+                .service_log_tails
+                .end(auth.access_client_id, &request_id)
+                .await
+        }
         ControllerRequest::ReleaseStatus => body_outcome(
             "releaseStatus",
             nemu_home::updates::read_release_status(&state.home, auth).await,
