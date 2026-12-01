@@ -25,7 +25,7 @@ use rtc::peer_connection::state::RTCPeerConnectionState;
 use rtc::peer_connection::transport::{CandidateConfig, CandidateHostConfig, RTCIceCandidate};
 use rtc::sansio::Protocol;
 use rtc::shared::{TaggedBytesMut, TransportContext, TransportProtocol};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 use frame::Reassembler;
@@ -99,10 +99,13 @@ pub struct Answer {
     pub fingerprint: String,
 }
 
+/// Answers offers and drives their links. Dropping it closes every link
+/// and, with them, its sockets.
 pub struct Endpoint {
     config: EndpointConfig,
     links: Arc<Mutex<HashMap<ClientKey, usize>>>,
     mux: Arc<Mux>,
+    open: watch::Sender<()>,
 }
 
 impl Endpoint {
@@ -111,6 +114,7 @@ impl Endpoint {
             config,
             links: Arc::default(),
             mux: Arc::default(),
+            open: watch::Sender::new(()),
         }
     }
 
@@ -120,12 +124,13 @@ impl Endpoint {
         let (pc, answer, ufrag) = answer(offer, &locals)?;
 
         let (packets_tx, packets) = mpsc::channel(PACKET_QUEUE);
-        let registration = self.mux.register(ufrag, packets_tx);
+        let registration = self.mux.register(ufrag, &locals, packets_tx);
         let (inbound_tx, inbound) = mpsc::channel(INBOUND_QUEUE);
         let (commands_tx, commands) = mpsc::channel(COMMAND_QUEUE);
         tokio::spawn(drive(Driver {
             pc,
             mux: self.mux.clone(),
+            endpoint: self.open.subscribe(),
             _registration: registration,
             slot: slot.clone(),
             packets,
@@ -289,6 +294,7 @@ impl Link {
 struct Driver {
     pc: RTCPeerConnection,
     mux: Arc<Mux>,
+    endpoint: watch::Receiver<()>,
     _registration: Registration,
     slot: Arc<Slot>,
     packets: mpsc::Receiver<Packet>,
@@ -366,6 +372,7 @@ impl Driver {
             let wake = self.pc.poll_timeout().map(Instant::from_std);
             tokio::select! {
                 _ = tokio::time::sleep_until(deadline) => return,
+                _ = self.endpoint.changed() => return,
                 _ = tokio::time::sleep_until(wake.unwrap_or(deadline)), if wake.is_some() => {
                     let _ = self.pc.handle_timeout(std::time::Instant::now());
                 }

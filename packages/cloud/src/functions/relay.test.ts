@@ -978,6 +978,23 @@ describe('Relay mailbox cleanup', () => {
         ])
     })
 
+    test('removes a message whose deleteAt is exactly now, which reads already treat as gone', async () => {
+        const { t } = setup()
+        const cleanupAt = Date.now() + 60_000
+        await seedMessages({ t, count: 1, deleteAt: cleanupAt, prefix: 'due' })
+        await seedMessages({
+            t,
+            count: 1,
+            deleteAt: cleanupAt + 1,
+            prefix: 'live',
+        })
+
+        vi.setSystemTime(cleanupAt)
+        expect(await t.mutation(internal.relay.cleanup, {})).toBe(1)
+
+        expect(await remainingRequestIds(t)).toEqual(['live-0'])
+    })
+
     test('keeps rescheduling until a backlog bigger than one batch is gone', async () => {
         const { t } = setup()
         const backlog = CLEANUP_BATCH_SIZE * 2 + 50

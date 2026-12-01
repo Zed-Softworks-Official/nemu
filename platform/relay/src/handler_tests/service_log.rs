@@ -5,7 +5,6 @@
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Utc};
-use nemu_home::relay_crypto::envelope::SealedPush;
 use nemu_home::relay_crypto::replay::ReplayWindow;
 use nemu_home::service_log::{
     LogReaderFailure, LoggedService, ServiceLogFuture, ServiceLogReader, ServiceLogSnapshot,
@@ -14,7 +13,7 @@ use nemu_home::service_log::{
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use super::{Client, Home, RequestPath, Watching, error_code, next_push};
+use super::{Client, Home, RequestPath, Watching, error_code, next_link_push};
 use nemu_home::test_support;
 
 /// The Log reader, as a test scripts it: what a snapshot returns, the
@@ -96,7 +95,7 @@ async fn reading(logs: &Arc<FakeLogReader>) -> Home {
 /// One open Local link, as its listener reads it.
 struct Link {
     path: RequestPath,
-    pushes: mpsc::Receiver<SealedPush>,
+    pushes: crate::Pushes,
 }
 
 fn link(home: &Home) -> Link {
@@ -155,7 +154,7 @@ async fn an_owners_tail_starts_with_the_snapshot_then_pushes_lines_down_its_link
     logs.append("coordinator ready").await;
     logs.append("permit join on").await;
     for line in ["coordinator ready", "permit join on"] {
-        let push = next_push(&mut link.pushes).await;
+        let push = next_link_push(&mut link.pushes).await;
         assert_eq!(push.header.request_id, "tail-1");
         assert_eq!(
             owner.open_push(&mut tail, &push),
