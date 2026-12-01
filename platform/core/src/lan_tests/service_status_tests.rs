@@ -10,7 +10,7 @@ use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use axum::http::StatusCode;
 use chrono::Duration;
@@ -177,6 +177,57 @@ async fn the_updater_is_down_when_its_socket_does_not_answer() {
     drop(updater);
 
     assert_eq!(status_of(&household, "updater").await, "down");
+}
+
+/// An Updater control socket that takes every call and never answers.
+struct HungUpdater {
+    path: PathBuf,
+    calls: Arc<AtomicUsize>,
+}
+
+impl HungUpdater {
+    fn start() -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "nemu-updater-hung-{}-{}.sock",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        let listener = UnixListener::bind(&path).unwrap();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counted = calls.clone();
+        std::thread::spawn(move || {
+            let mut held = Vec::new();
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { return };
+                counted.fetch_add(1, Ordering::SeqCst);
+                held.push(stream);
+            }
+        });
+        Self { path, calls }
+    }
+}
+
+impl Drop for HungUpdater {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_hung_updater_is_down_within_seconds_after_one_call() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let mut household = household().await;
+    let updater = HungUpdater::start();
+    household.home.state.updater = Arc::new(SocketUpdater::new(&updater.path));
+    household.home = household.home.rebuilt();
+
+    let started = std::time::Instant::now();
+    let body = household.status().await;
+
+    assert!(started.elapsed() < std::time::Duration::from_secs(10));
+    assert_eq!(service(&body, "updater")["status"], "down");
+    assert_eq!(updater.calls.load(Ordering::SeqCst), 1);
 }
 
 #[tokio::test]

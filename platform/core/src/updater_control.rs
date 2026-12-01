@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 /// container. Compose bind-mounts the host's `/opt/nemu/run` here (ADR-0033).
 pub const DEFAULT_UPDATER_SOCKET: &str = "/run/nemu-updater/updater.sock";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(45);
+const STATUS_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 const MAINTENANCE_TIMEOUT: Duration = Duration::from_secs(2);
 const MAINTENANCE_CACHE: Duration = Duration::from_secs(2);
 
@@ -76,9 +77,9 @@ impl SocketUpdater {
     }
 }
 
-impl UpdaterControl for SocketUpdater {
-    fn status(&self) -> Result<ReleaseStatus, String> {
-        let value = self.request(json!({ "op": "status" }), REQUEST_TIMEOUT)?;
+impl SocketUpdater {
+    fn status_within(&self, timeout: Duration) -> Result<ReleaseStatus, String> {
+        let value = self.request(json!({ "op": "status" }), timeout)?;
         let status = value
             .get("status")
             .ok_or_else(|| "the Updater sent no status".to_string())?;
@@ -99,6 +100,16 @@ impl UpdaterControl for SocketUpdater {
             rollback_snapshot_available: flag("rollbackSnapshotAvailable"),
             rollback_stuck: flag("rollbackStuck"),
         })
+    }
+}
+
+impl UpdaterControl for SocketUpdater {
+    fn status(&self) -> Result<ReleaseStatus, String> {
+        self.status_within(REQUEST_TIMEOUT)
+    }
+
+    fn status_check(&self) -> Result<ReleaseStatus, String> {
+        self.status_within(STATUS_CHECK_TIMEOUT)
     }
 
     fn install(&self, platform_version: Option<&str>) -> Result<(), String> {
