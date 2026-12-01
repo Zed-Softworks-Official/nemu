@@ -301,38 +301,43 @@ fn postgresql_masks_statements_and_row_details() {
 
 #[test]
 fn postgresql_first_start_output_comes_back_unchanged() {
-    let path = format!(
-        "{}/tests/fixtures/postgresql-first-start.log",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let recorded: Vec<String> = std::fs::read_to_string(path)
-        .unwrap()
-        .lines()
-        .map(str::to_string)
-        .collect();
     assert_eq!(
         redacted(
             Service::Postgresql,
             "postgresql",
             "postgresql-first-start.log"
         ),
-        recorded
+        fixture_lines("postgresql-first-start.log")
     );
 }
 
+fn fixture_lines(file: &str) -> Vec<String> {
+    let path = format!("{}/tests/fixtures/{file}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+/// Recorded from Mosquitto 2.1.2 and 2.0.22 with infra/prod's
+/// mosquitto.conf: starts, connections, a keepalive timeout, a taken-over
+/// session, a protocol error, a reload, a restart and a stop.
 #[test]
-fn the_mqtt_broker_masks_topics_and_usernames() {
+fn the_mqtt_broker_masks_usernames_under_the_shipped_configuration() {
     assert_eq!(
         redacted(Service::MqttBroker, "mqttBroker", "mqtt-broker.log"),
-        [
-            "1764504000: mosquitto version 2.0.20 starting",
-            "1764504000: Opening ipv4 listen socket on port 1883.",
-            "1764504001: New connection from 172.18.0.5:41234 on port 1883.",
-            "1764504001: New client connected from 172.18.0.5:41234 as nemu-core (p2, c1, k60, u'[redacted]').",
-            "1764504002: Received PUBLISH from zigbee2mqtt (d0, q0, r1, m0, '[topic]', ... (48 bytes))",
-            "1764504003: Sending PUBLISH to nemu-core (d0, q0, r0, m0, '[topic]', ... (48 bytes))",
-            "[redacted line]",
-        ]
+        fixture_lines("mqtt-broker.redacted.log")
+    );
+}
+
+/// The same traffic with `log_type all`, which logs every packet, topic and
+/// subscription.
+#[test]
+fn the_mqtt_broker_masks_topics_and_usernames_at_every_log_type() {
+    assert_eq!(
+        redacted(Service::MqttBroker, "mqttBroker", "mqtt-broker-debug.log"),
+        fixture_lines("mqtt-broker-debug.redacted.log")
     );
 }
 
@@ -722,30 +727,38 @@ fn snapshot_of(service: Service, wire_name: &str, lines: &[&str]) -> Vec<String>
 }
 
 #[test]
-fn the_mqtt_broker_masks_subscription_topics() {
+fn the_mqtt_broker_redacts_every_line_it_does_not_know() {
     assert_eq!(
         snapshot_of(
             Service::MqttBroker,
             "mqttBroker",
             &[
-                "1764504010: Received SUBSCRIBE from nemu-core",
-                "1764504010: \tzigbee2mqtt/Porch light (QoS 1)",
-                "1764504010: nemu-core 1 zigbee2mqtt/Porch light",
-                "1764504010: Sending SUBACK to nemu-core",
-                "1764504011: Received UNSUBSCRIBE from nemu-core",
-                "1764504011: \tzigbee2mqtt/Porch light",
-                "1764504011: nemu-core zigbee2mqtt/Porch light",
-                "zigbee2mqtt/Porch light",
+                "1796102659: client-unsub plainname",
+                "1796102659: \tplainname",
+                "1796102659: client-unsub 0 plainname",
+                "1796102659: Received UNSUBSCRIBE from client-unsub",
+                "1796102659: \tplainname",
+                "1796102659: client-other plainname",
+                "1796102659: Sending UNSUBACK to client-unsub",
+                "1796102659: client-unsub plainname",
+                "1796102660: Error: Unable to open log file /tmp/plainname.",
+                "1796102660: Client client-pub disconnected. plainname",
+                "1796102660: New client connected from ::1:59000 as client pub (p4, c1, k60).",
+                "plainname",
             ],
         ),
         [
-            "1764504010: Received SUBSCRIBE from nemu-core",
-            "1764504010: \t[topic] (QoS 1)",
-            "1764504010: nemu-core 1 [topic]",
-            "1764504010: Sending SUBACK to nemu-core",
-            "1764504011: Received UNSUBSCRIBE from nemu-core",
-            "1764504011: \t[topic]",
-            "1764504011: nemu-core [topic]",
+            "[redacted line]",
+            "[redacted line]",
+            "[redacted line]",
+            "1796102659: Received UNSUBSCRIBE from client-unsub",
+            "1796102659: \t[topic]",
+            "[redacted line]",
+            "1796102659: Sending UNSUBACK to client-unsub",
+            "[redacted line]",
+            "[redacted line]",
+            "[redacted line]",
+            "[redacted line]",
             "[redacted line]",
         ]
     );

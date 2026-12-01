@@ -18,10 +18,12 @@ pub const REDACTED_LINE: &str = "[redacted line]";
 
 /// Redacts one service's lines in the order it wrote them. It remembers
 /// whether the last line left a private key open, so a key's body lines are
-/// masked although no single one of them names a key.
+/// masked although no single one of them names a key, and which Mosquitto
+/// request lists the topics on the lines that follow it.
 pub struct Redactor {
     service: Service,
     in_private_key: bool,
+    topic_list: Option<TopicList>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -48,6 +50,7 @@ impl Redactor {
         Self {
             service,
             in_private_key: false,
+            topic_list: None,
         }
     }
 
@@ -58,6 +61,7 @@ impl Redactor {
             .iter()
             .find_map(|line| last_key_marker(line))
             .is_some_and(|marker| marker == KeyMarker::End);
+        self.topic_list = None;
         lines.iter().map(|line| self.line(line)).collect()
     }
 
@@ -69,36 +73,36 @@ impl Redactor {
                 REDACTED_LINE.to_string()
             }
             None if self.in_private_key => REDACTED_LINE.to_string(),
-            None => redact(self.service, line),
+            None => self.redact(line),
         }
     }
-}
 
-fn redact(service: Service, line: &str) -> String {
-    let line = ANSI.replace_all(line, "");
-    if line.trim().is_empty() {
-        return line.into_owned();
+    fn redact(&mut self, line: &str) -> String {
+        let line = ANSI.replace_all(line, "");
+        if line.trim().is_empty() {
+            return line.into_owned();
+        }
+        self.service_rule(&line)
+            .and_then(|line| generic(&line))
+            .unwrap_or_else(|Unredactable| REDACTED_LINE.to_string())
     }
-    service_rule(service, &line)
-        .and_then(|line| generic(&line))
-        .unwrap_or_else(|Unredactable| REDACTED_LINE.to_string())
+
+    fn service_rule(&mut self, line: &str) -> Redacted {
+        match self.service {
+            Service::Core => core(line),
+            Service::Postgresql => postgresql(line),
+            Service::MqttBroker => mqtt_broker(&mut self.topic_list, line),
+            Service::Zigbee => zigbee(line),
+            Service::Matter => matter(line),
+            Service::Updater | Service::LogReader => Ok(line.to_string()),
+        }
+    }
 }
 
 /// A line a rule recognises as carrying a payload but can't parse.
 struct Unredactable;
 
 type Redacted = Result<String, Unredactable>;
-
-fn service_rule(service: Service, line: &str) -> Redacted {
-    match service {
-        Service::Core => core(line),
-        Service::Postgresql => postgresql(line),
-        Service::MqttBroker => mqtt_broker(line),
-        Service::Zigbee => zigbee(line),
-        Service::Matter => matter(line),
-        Service::Updater | Service::LogReader => Ok(line.to_string()),
-    }
-}
 
 fn regex(pattern: &str) -> Regex {
     Regex::new(pattern).expect("redaction pattern")
@@ -247,33 +251,133 @@ fn postgresql_entry(line: &str) -> Redacted {
 }
 
 static MOSQUITTO_PREFIX: LazyLock<Regex> = LazyLock::new(|| regex(r"^(\d+: )(.*)$"));
-static MOSQUITTO_PUBLISH: LazyLock<Regex> =
-    LazyLock::new(|| regex(r"(\(d\d, q\d, r\d, m\d+, )'.*'(, \.\.\. \(\d+ bytes\)\))"));
-static MOSQUITTO_USERNAME: LazyLock<Regex> = LazyLock::new(|| regex(r"\bu'[^']*'"));
-/// A topic a client subscribed to or left, on its own line under the request.
-static MOSQUITTO_FILTER: LazyLock<Regex> = LazyLock::new(|| regex(r"^\t.*?( \(QoS \d\))?$"));
-/// `client qos topic`, logged for each subscription.
-static MOSQUITTO_SUBSCRIPTION: LazyLock<Regex> = LazyLock::new(|| regex(r"^([\w.:@-]+ [0-2] ).+$"));
-/// `client topic`, logged for each unsubscription.
-static MOSQUITTO_UNSUBSCRIPTION: LazyLock<Regex> =
-    LazyLock::new(|| regex(r"^([\w.:@-]+ )\S*[/#+$].*$"));
 
-/// Every Mosquitto line starts with its timestamp. Topics name Devices.
-fn mqtt_broker(line: &str) -> Redacted {
+/// A client ID and a socket address, as Mosquitto prints them.
+const CLIENT: &str = r"[\w.:@-]+";
+const ADDRESS: &str = r"[0-9A-Fa-f:.]+:\d+";
+
+/// What the 2.0 image's entrypoint prints, without a timestamp, when the
+/// config is mounted read-only.
+static MOSQUITTO_ENTRYPOINT: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"^chown: /mosquitto/[\w/.-]+: Read-only file system$"));
+
+/// Mosquitto 2.x messages that name no topic and no username, recorded with
+/// infra/prod's mosquitto.conf and with `log_type all`.
+static MOSQUITTO_FIXED: LazyLock<RegexSet> = LazyLock::new(|| {
+    RegexSet::new(
+        [
+            r"^Info: running mosquitto as user: [\w-]+\.$",
+            r"^mosquitto version [\d.]+ (?:starting|running|terminating)$",
+            r"^Config loaded from /[\w/.-]+\.$",
+            r"^(?:Bridge|Persistence|TLS|TLS-PSK|Websockets) support available\.$",
+            r"^Opening ipv[46] listen socket on port \d+\.$",
+            r"^Saving in-memory database to /[\w/.-]+\.$",
+            r"^Reloading config\.$",
+            r"^Restored \d+ (?:base messages|retained messages|clients|subscriptions|client messages)$",
+            r"^No will message specified\.$",
+            r"^Will message specified \(\d+ bytes\) \(r\d, q\d\)\.$",
+            r"^New connection from ADDRESS on port \d+\.$",
+            r"^Protocol error from ADDRESS: First packet not CONNECT \(\d+\)\.$",
+            r"^Client (?:<unknown>|CLIENT) disconnected due to protocol error\.$",
+            r"^Client CLIENT \[(?:ADDRESS|\(null\):0)\] disconnected(?:: [a-z ]+)?\.$",
+            r"^Client CLIENT (?:disconnected|closed its connection|already connected, closing old connection|has exceeded timeout, disconnecting)\.$",
+            r"^(?:Received (?:SUBSCRIBE|UNSUBSCRIBE|DISCONNECT|PINGREQ) from|Sending (?:SUBACK|UNSUBACK|PINGRESP) to) CLIENT$",
+            r"^Sending CONNACK to CLIENT \(\d+, \d+\)$",
+            r"^Sending (?:PUBACK|PUBREC|PUBREL|PUBCOMP) to CLIENT \(m\d+(?:, rc\d+)?\)$",
+            r"^Received (?:PUBACK|PUBREC|PUBREL|PUBCOMP) from CLIENT \(Mid: \d+(?:, RC:\d+)?\)$",
+        ]
+        .map(mosquitto_pattern),
+    )
+    .expect("redaction pattern")
+});
+static MOSQUITTO_CONNECTED: LazyLock<Regex> = LazyLock::new(|| {
+    regex(&mosquitto_pattern(
+        r"^(New client connected from ADDRESS as CLIENT \(p\d, c\d, k\d+)(, u'.*')?(\)\.)$",
+    ))
+});
+static MOSQUITTO_PUBLISH: LazyLock<Regex> = LazyLock::new(|| {
+    regex(&mosquitto_pattern(
+        r"^((?:Received PUBLISH from|Sending PUBLISH to) CLIENT \(d\d, q\d, r\d, m\d+, )'.*'(, \.\.\. \(\d+ bytes\)\))$",
+    ))
+});
+static MOSQUITTO_LIST_START: LazyLock<Regex> = LazyLock::new(|| {
+    regex(&mosquitto_pattern(
+        r"^(?:Received (SUBSCRIBE|UNSUBSCRIBE) from (CLIENT)|Will message specified .*)$",
+    ))
+});
+static MOSQUITTO_QOS: LazyLock<Regex> = LazyLock::new(|| regex(r" \(QoS [0-2]\)$"));
+
+fn mosquitto_pattern(pattern: &str) -> String {
+    pattern
+        .replace("CLIENT", CLIENT)
+        .replace("ADDRESS", ADDRESS)
+}
+
+/// The topics Mosquitto lists, one per line, under a request: those a client
+/// subscribes to or leaves, or its will's.
+enum TopicList {
+    Subscribe(String),
+    Unsubscribe(String),
+    Will,
+}
+
+impl TopicList {
+    fn starting(message: &str) -> Option<Self> {
+        let start = MOSQUITTO_LIST_START.captures(message)?;
+        Some(match start.get(1).map(|request| request.as_str()) {
+            Some("SUBSCRIBE") => Self::Subscribe(start[2].to_string()),
+            Some(_) => Self::Unsubscribe(start[2].to_string()),
+            None => Self::Will,
+        })
+    }
+
+    /// `message` with its topic masked, when it is one of this list's lines.
+    fn topic(&self, message: &str) -> Option<String> {
+        let filter = message.starts_with('\t');
+        match self {
+            Self::Will | Self::Unsubscribe(_) if filter => Some("\t[topic]".to_string()),
+            Self::Subscribe(_) if filter => MOSQUITTO_QOS
+                .find(message)
+                .map(|qos| format!("\t[topic]{}", qos.as_str())),
+            Self::Will => None,
+            Self::Unsubscribe(client) => {
+                let topic = message.strip_prefix(client.as_str())?.strip_prefix(' ')?;
+                (!topic.is_empty()).then(|| format!("{client} [topic]"))
+            }
+            Self::Subscribe(client) => {
+                let rest = message.strip_prefix(client.as_str())?.strip_prefix(' ')?;
+                let (qos, topic) = rest.split_once(' ')?;
+                (matches!(qos, "0" | "1" | "2") && !topic.is_empty())
+                    .then(|| format!("{client} {qos} [topic]"))
+            }
+        }
+    }
+}
+
+/// Only the message shapes Mosquitto 2.x is known to print pass, with
+/// topics and usernames masked; topics name Devices. A topic line passes
+/// only under the request that lists it.
+fn mqtt_broker(topic_list: &mut Option<TopicList>, line: &str) -> Redacted {
+    if MOSQUITTO_ENTRYPOINT.is_match(line) {
+        return Ok(line.to_string());
+    }
     let parts = MOSQUITTO_PREFIX.captures(line).ok_or(Unredactable)?;
     let (stamp, message) = (&parts[1], &parts[2]);
-    let message = MOSQUITTO_USERNAME.replace_all(message, "u'[redacted]'");
-    let message = if message.contains("PUBLISH ") {
+    if let Some(topic) = topic_list.as_ref().and_then(|list| list.topic(message)) {
+        return Ok(format!("{stamp}{topic}"));
+    }
+    *topic_list = TopicList::starting(message);
+    let message = if MOSQUITTO_FIXED.is_match(message) {
+        message.to_string()
+    } else if let Some(connected) = MOSQUITTO_CONNECTED.captures(message) {
+        let username = connected.get(2).map_or("", |_| ", u'[redacted]'");
+        format!("{}{username}{}", &connected[1], &connected[3])
+    } else if MOSQUITTO_PUBLISH.is_match(message) {
         MOSQUITTO_PUBLISH
-            .is_match(&message)
-            .then(|| MOSQUITTO_PUBLISH.replace(&message, "$1'[topic]'$2"))
-            .ok_or(Unredactable)?
-    } else if MOSQUITTO_FILTER.is_match(&message) {
-        MOSQUITTO_FILTER.replace(&message, "\t[topic]$1")
-    } else if MOSQUITTO_SUBSCRIPTION.is_match(&message) {
-        MOSQUITTO_SUBSCRIPTION.replace(&message, "$1[topic]")
+            .replace(message, "$1'[topic]'$2")
+            .into_owned()
     } else {
-        MOSQUITTO_UNSUBSCRIPTION.replace(&message, "$1[topic]")
+        return Err(Unredactable);
     };
     Ok(format!("{stamp}{message}"))
 }
