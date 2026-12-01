@@ -4,12 +4,15 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use ed25519_dalek::VerifyingKey;
 
-use crate::manifest::{ManifestHost, ReleaseManifest, SettingMigration, log_reader_stack_path};
+use crate::manifest::{
+    ManifestHost, ReleaseManifest, ServiceImage, SettingMigration, log_reader_stack_path,
+};
+use crate::update::{self, Meter, RollbackReason, UpdateStep};
 use crate::{
     ReleaseChannel, StatusError, read_stored_release, release_is_eligible, write_stored_release,
 };
 
-const MAINTENANCE_FILE: &str = "updater/maintenance";
+pub(crate) const MAINTENANCE_FILE: &str = "updater/maintenance";
 pub(crate) const SNAPSHOT_DIR: &str = "updater/rollback-snapshot";
 pub(crate) const GENERATION_FILE: &str = "updater/wrapper-generation";
 pub(crate) const BINARY_DIR: &str = "updater/bin";
@@ -17,7 +20,7 @@ pub(crate) const BINARY_DIR: &str = "updater/bin";
 pub(crate) const LOG_READER_BINARY: &str = "log-reader/nemu-logs";
 pub(crate) const PREVIOUS_LOG_READER: &str = "previous-log-reader";
 pub(crate) const HOURLY_CHECK_DEFAULT_SECS: u64 = 60 * 60;
-const HEALTH_GATE_SECS: u64 = 60;
+pub(crate) const HEALTH_GATE_SECS: u64 = 60;
 const HEALTH_GATE_LIMIT_SECS: u64 = 600;
 const GIB: u64 = 1024 * 1024 * 1024;
 /// Room kept free beyond the rollback snapshot for image pulls and the running
@@ -212,20 +215,44 @@ pub fn install(
     let matter_required = core_was_up && before.matter_online;
     let running = env.runtime.services().map_err(InstallError::Unavailable)?;
     let changed_stacks = changed_stack_files(controller_dir, &manifest);
+    let previous = read_stored_release(controller_dir)
+        .ok()
+        .flatten()
+        .and_then(|stored| stored.platform_version);
 
     set_maintenance(controller_dir, true)?;
+    let mut preparing = update::begin_install(
+        controller_dir,
+        &manifest.platform_version,
+        previous,
+        env.clock.now(),
+        snapshot_bytes,
+    );
     if let Err(error) = env.runtime.quiesce() {
         set_maintenance(controller_dir, false)?;
+        update::abandoned(controller_dir, RollbackReason::SnapshotFailed);
         return Err(InstallError::Unavailable(error));
     }
-    if let Err(error) = write_snapshot(controller_dir, &running, zigbee_required, matter_required) {
+    if let Err(error) = write_snapshot(
+        controller_dir,
+        &running,
+        zigbee_required,
+        matter_required,
+        &mut preparing,
+    ) {
         let _ = env.runtime.resume();
         clear_snapshot(controller_dir);
         set_maintenance(controller_dir, false)?;
+        update::abandoned(controller_dir, RollbackReason::SnapshotFailed);
         return Err(error);
     }
+    preparing.complete();
     if let Err(error) = env.runtime.resume() {
-        let _ = crate::rollback::restore_after_failed_gate(controller_dir, env);
+        let _ = crate::rollback::restore_after_failed_install(
+            controller_dir,
+            env,
+            RollbackReason::RecreateFailed,
+        );
         return Err(InstallError::Unavailable(error));
     }
     if let Err(error) = apply_release(
@@ -237,7 +264,11 @@ pub fn install(
         &changed_stacks,
         env,
     ) {
-        let _ = crate::rollback::restore_after_failed_gate(controller_dir, env);
+        let _ = crate::rollback::restore_after_failed_install(
+            controller_dir,
+            env,
+            RollbackReason::RecreateFailed,
+        );
         return Err(error);
     }
     let gate = GateRequirements {
@@ -245,27 +276,41 @@ pub fn install(
         matter: matter_required,
         log_reader: log_reader.is_some(),
     };
-    if let Err(error) = wait_for_health(env, gate) {
-        let _ = crate::rollback::restore_after_failed_gate(controller_dir, env);
+    if let Err(error) = wait_for_health(controller_dir, env, gate) {
+        let _ = crate::rollback::restore_after_failed_install(
+            controller_dir,
+            env,
+            RollbackReason::HealthCheckFailed,
+        );
         return Err(error);
     }
-
-    if let Err(error) = commit_binary(controller_dir, &binary) {
-        let _ = crate::rollback::restore_after_failed_gate(controller_dir, env);
-        return Err(error);
-    }
-    if let Some(next_pin) = next_pin
-        && let Err(error) = crate::wrapper::commit_pin(controller_dir, &next_pin)
-    {
-        let _ = crate::rollback::restore_after_failed_gate(controller_dir, env);
-        return Err(InstallError::Unavailable(error.to_string()));
-    }
-    if let Err(error) = record_installed(controller_dir, &manifest, env.arch) {
-        let _ = crate::rollback::restore_after_failed_gate(controller_dir, env);
+    if let Err(error) = commit(controller_dir, &manifest, &binary, next_pin, env.arch) {
+        let _ = crate::rollback::restore_after_failed_install(
+            controller_dir,
+            env,
+            RollbackReason::CommitFailed,
+        );
         return Err(error);
     }
     set_maintenance(controller_dir, false)?;
+    update::installed(controller_dir, &manifest.platform_version);
     Ok(())
+}
+
+/// Makes the healthy Release the one the wrapper starts and the Home records.
+fn commit(
+    controller_dir: &Path,
+    manifest: &ReleaseManifest,
+    binary: &[u8],
+    next_pin: Option<VerifyingKey>,
+    arch: UpdaterArch,
+) -> Result<(), InstallError> {
+    commit_binary(controller_dir, binary)?;
+    if let Some(next_pin) = next_pin {
+        crate::wrapper::commit_pin(controller_dir, &next_pin)
+            .map_err(|error| InstallError::Unavailable(error.to_string()))?;
+    }
+    record_installed(controller_dir, manifest, arch)
 }
 
 /// Installs a newer Release when the stored interval has elapsed.
@@ -432,33 +477,18 @@ fn apply_release(
         .runtime
         .definition_hashes()
         .map_err(InstallError::Unavailable)?;
-    for service in &manifest.services {
-        let current = running.iter().find(|item| item.service == service.service);
-        let digest_changed = current
-            .map(|item| item.digest != service.digest)
-            .unwrap_or(true);
-        let mount_changed = current
-            .map(|item| {
-                item.mounted_stack_files
-                    .iter()
-                    .any(|path| changed_stacks.iter().any(|changed| changed == path))
-            })
-            .unwrap_or(false);
-        // Compared with what the container was created from, not with the
-        // previous stack file: an older Updater may have written this
-        // definition without recreating the service.
-        let definition_changed = current
-            .and_then(|item| item.definition_hash.as_deref())
-            .is_some_and(|created_from| {
-                defined
-                    .iter()
-                    .any(|(name, hash)| name == &service.service && hash.as_str() != created_from)
-            });
-        if digest_changed || mount_changed || definition_changed {
-            env.runtime
-                .recreate(&service.service, &service.digest)
-                .map_err(InstallError::Unavailable)?;
-        }
+    let changed: Vec<_> = manifest
+        .services
+        .iter()
+        .filter(|service| service_changed(service, running, changed_stacks, &defined))
+        .collect();
+    let mut installing =
+        update::enter(controller_dir, UpdateStep::Installing, changed.len() as u64);
+    for service in changed {
+        env.runtime
+            .recreate(&service.service, &service.digest)
+            .map_err(InstallError::Unavailable)?;
+        installing.add(1);
     }
     if changed_stacks
         .iter()
@@ -480,6 +510,38 @@ fn apply_release(
     Ok(())
 }
 
+/// A service is recreated when its image, a stack file it mounts, or its
+/// compose definition changed.
+fn service_changed(
+    service: &ServiceImage,
+    running: &[RunningService],
+    changed_stacks: &[String],
+    defined: &[(String, String)],
+) -> bool {
+    let current = running.iter().find(|item| item.service == service.service);
+    let digest_changed = current
+        .map(|item| item.digest != service.digest)
+        .unwrap_or(true);
+    let mount_changed = current
+        .map(|item| {
+            item.mounted_stack_files
+                .iter()
+                .any(|path| changed_stacks.iter().any(|changed| changed == path))
+        })
+        .unwrap_or(false);
+    // Compared with what the container was created from, not with the
+    // previous stack file: an older Updater may have written this
+    // definition without recreating the service.
+    let definition_changed = current
+        .and_then(|item| item.definition_hash.as_deref())
+        .is_some_and(|created_from| {
+            defined
+                .iter()
+                .any(|(name, hash)| name == &service.service && hash.as_str() != created_from)
+        });
+    digest_changed || mount_changed || definition_changed
+}
+
 /// What must be up, beside Core and its dependencies, for the gate to pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct GateRequirements {
@@ -488,10 +550,14 @@ pub(crate) struct GateRequirements {
     pub log_reader: bool,
 }
 
+/// Passes after [`HEALTH_GATE_SECS`] in a row with Core and every required
+/// service healthy. Any flap starts the count again.
 pub(crate) fn wait_for_health(
+    controller_dir: &Path,
     env: &InstallEnv<'_>,
     required: GateRequirements,
 ) -> Result<(), InstallError> {
+    let mut checking = update::enter(controller_dir, UpdateStep::CheckingHealth, HEALTH_GATE_SECS);
     let started = env.clock.now();
     let mut healthy_since = None;
     loop {
@@ -500,16 +566,20 @@ pub(crate) fn wait_for_health(
             return Err(InstallError::HealthGate);
         }
         let sample = env.health.during_gate(now);
-        if sample.core_healthy() {
+        let healthy = sample.core_healthy()
+            && (!required.zigbee || sample.zigbee_online)
+            && (!required.matter || sample.matter_online)
+            && (!required.log_reader || sample.log_reader_answers);
+        if healthy {
             let since = *healthy_since.get_or_insert(now);
-            let required_up = (!required.zigbee || sample.zigbee_online)
-                && (!required.matter || sample.matter_online)
-                && (!required.log_reader || sample.log_reader_answers);
-            if required_up && now.saturating_sub(since) >= HEALTH_GATE_SECS {
+            let seconds = now.saturating_sub(since);
+            checking.set(seconds);
+            if seconds >= HEALTH_GATE_SECS {
                 return Ok(());
             }
         } else {
             healthy_since = None;
+            checking.set(0);
         }
         let next = now.saturating_add(1);
         if !env.clock.wait_until(next) || env.clock.now() <= now {
@@ -684,6 +754,7 @@ fn write_snapshot(
     running: &[RunningService],
     zigbee_required: bool,
     matter_required: bool,
+    meter: &mut Meter<'_>,
 ) -> Result<(), InstallError> {
     let root = controller_dir.join(SNAPSHOT_DIR);
     if root.exists() {
@@ -691,24 +762,31 @@ fn write_snapshot(
     }
     std::fs::create_dir_all(&root).map_err(|_| InstallError::SnapshotFailed)?;
     for (source, dest) in SNAPSHOT_TREES {
-        copy_tree(&controller_dir.join(source), &root.join(dest))?;
+        copy_tree(&controller_dir.join(source), &root.join(dest), meter)?;
     }
     for path in STACK_FILES {
-        copy_tree(&controller_dir.join(path), &root.join("stack").join(path))?;
+        copy_tree(
+            &controller_dir.join(path),
+            &root.join("stack").join(path),
+            meter,
+        )?;
     }
     copy_tree(
         &controller_dir.join(MATTER_TRUST_ROOT_SCRIPT),
         &root.join("stack").join(MATTER_TRUST_ROOT_SCRIPT),
+        meter,
     )?;
     copy_tree(
         &controller_dir.join(LOG_READER_BINARY),
         &root.join(PREVIOUS_LOG_READER),
+        meter,
     )?;
     let generation = current_generation(controller_dir);
     if generation > 0 {
         copy_tree(
             &controller_dir.join(BINARY_DIR).join(generation.to_string()),
             &root.join("previous-updater"),
+            meter,
         )?;
     }
     crate::rollback::capture(
@@ -726,7 +804,12 @@ fn clear_snapshot(controller_dir: &Path) {
     let _ = std::fs::remove_dir_all(controller_dir.join(SNAPSHOT_DIR));
 }
 
-pub(crate) fn copy_tree(source: &Path, dest: &Path) -> Result<(), InstallError> {
+/// Copies `source` to `dest`, counting the bytes copied on `meter`.
+pub(crate) fn copy_tree(
+    source: &Path,
+    dest: &Path,
+    meter: &mut Meter<'_>,
+) -> Result<(), InstallError> {
     if !source.exists() {
         return Ok(());
     }
@@ -734,19 +817,20 @@ pub(crate) fn copy_tree(source: &Path, dest: &Path) -> Result<(), InstallError> 
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent).map_err(|_| InstallError::SnapshotFailed)?;
         }
-        std::fs::copy(source, dest).map_err(|_| InstallError::SnapshotFailed)?;
+        let copied = std::fs::copy(source, dest).map_err(|_| InstallError::SnapshotFailed)?;
+        meter.add(copied);
         return Ok(());
     }
     std::fs::create_dir_all(dest).map_err(|_| InstallError::SnapshotFailed)?;
     let entries = std::fs::read_dir(source).map_err(|_| InstallError::SnapshotFailed)?;
     for entry in entries {
         let entry = entry.map_err(|_| InstallError::SnapshotFailed)?;
-        copy_tree(&entry.path(), &dest.join(entry.file_name()))?;
+        copy_tree(&entry.path(), &dest.join(entry.file_name()), meter)?;
     }
     Ok(())
 }
 
-fn tree_size(path: &Path) -> u64 {
+pub(crate) fn tree_size(path: &Path) -> u64 {
     if !path.exists() {
         return 0;
     }
@@ -829,547 +913,20 @@ pub(crate) fn set_maintenance(controller_dir: &Path, held: bool) -> Result<(), I
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-    use std::sync::{Arc, Mutex};
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
 
     use base64::Engine;
     use base64::engine::general_purpose::STANDARD as BASE64;
-    use ed25519_dalek::SigningKey;
 
     use super::{
-        BINARY_DIR, GENERATION_FILE, HEALTH_GATE_LIMIT_SECS, HealthView, InstallEnv, InstallError,
-        LOG_READER_BINARY, MAINTENANCE_FILE, RunningService, SNAPSHOT_DIR, SpaceReport,
-        UpdaterArch, hourly_check, install,
+        BINARY_DIR, HEALTH_GATE_LIMIT_SECS, HealthView, InstallError, LOG_READER_BINARY,
+        MAINTENANCE_FILE, SNAPSHOT_DIR, UpdaterArch,
     };
-    use crate::manifest::{
-        ManifestHost, ManifestHostError, ReleaseManifest, ServiceImage, SettingMigration,
-        StackFile, UpdaterBinaries, log_reader_stack_path, sign_manifest,
-    };
-    use crate::{
-        RELEASE_SERVICES, ReleaseChannel, installed_release_path, load_release_key, status,
-    };
-
-    const PREVIOUS_UPDATER: &[u8] = b"previous-updater";
-    const CURRENT_PIN: &str = "updater/release-public-key";
-    const PREVIOUS_WRAPPER: &str = "updater/previous-wrapper";
-    const AMD64_UPDATER: &[u8] = b"amd64-generation-2";
-    const ARM64_UPDATER: &[u8] = b"arm64-generation-2";
-    const PREVIOUS_LOG_READER: &[u8] = b"previous-log-reader";
-    const AMD64_LOG_READER: &[u8] = b"amd64-log-reader-2";
-    const GIB: u64 = 1024 * 1024 * 1024;
-
-    struct TempHome(PathBuf);
-
-    impl TempHome {
-        fn new() -> Self {
-            static NEXT: AtomicU64 = AtomicU64::new(0);
-            let n = NEXT.fetch_add(1, Ordering::Relaxed);
-            let nanos = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .expect("clock")
-                .as_nanos();
-            let path = std::env::temp_dir().join(format!("nemu-updater-install-{nanos}-{n}"));
-            fs::create_dir_all(&path).expect("temp home");
-            Self(path)
-        }
-
-        fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for TempHome {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    struct FakeHost {
-        manifests: Vec<(ReleaseChannel, Vec<u8>)>,
-    }
-
-    impl ManifestHost for FakeHost {
-        fn fetch(&self, channel: ReleaseChannel) -> Result<Option<Vec<u8>>, ManifestHostError> {
-            Ok(self
-                .manifests
-                .iter()
-                .find(|(stored, _)| *stored == channel)
-                .map(|(_, bytes)| bytes.clone()))
-        }
-    }
-
-    type DuringGateHook = Box<dyn Fn(u64) + Send>;
-
-    struct World {
-        home: PathBuf,
-        now: AtomicU64,
-        horizon: AtomicU64,
-        total: AtomicU64,
-        free: AtomicU64,
-        services: Mutex<Vec<RunningService>>,
-        recreated: Mutex<Vec<(String, String)>>,
-        resume_failures: AtomicU64,
-        recreate_failures: AtomicU64,
-        reran_trust_roots: AtomicBool,
-        log: Mutex<Vec<String>>,
-        before: Mutex<HealthView>,
-        during: Mutex<Vec<(u64, HealthView)>>,
-        during_hook: Mutex<Option<DuringGateHook>>,
-    }
-
-    impl World {
-        fn new(home: &Path) -> Self {
-            Self {
-                home: home.to_path_buf(),
-                now: AtomicU64::new(0),
-                horizon: AtomicU64::new(20_000),
-                total: AtomicU64::new(100 * GIB),
-                free: AtomicU64::new(80 * GIB),
-                services: Mutex::new(Vec::new()),
-                recreated: Mutex::new(Vec::new()),
-                resume_failures: AtomicU64::new(0),
-                recreate_failures: AtomicU64::new(0),
-                reran_trust_roots: AtomicBool::new(false),
-                log: Mutex::new(Vec::new()),
-                before: Mutex::new(healthy()),
-                during: Mutex::new(vec![(0, healthy())]),
-                during_hook: Mutex::new(None),
-            }
-        }
-
-        fn note(&self, phase: &str) {
-            let maintenance = self.home.join(MAINTENANCE_FILE).is_file();
-            let snapshot = self.home.join(SNAPSHOT_DIR).is_dir();
-            let generation = fs::read_to_string(self.home.join(GENERATION_FILE))
-                .unwrap_or_default()
-                .trim()
-                .to_string();
-            self.log.lock().expect("log").push(format!(
-                "{phase} maintenance={maintenance} snapshot={snapshot} generation={generation}"
-            ));
-        }
-
-        /// Stands in for compose's config hash: the service's block in the
-        /// compose file now on disk.
-        fn defined(&self, service: &str) -> Option<String> {
-            let compose = fs::read_to_string(self.home.join("docker-compose.yml")).ok()?;
-            let block = crate::host::service_block(&compose, service);
-            (!block.is_empty()).then_some(block)
-        }
-
-        /// Marks every running container as created from the stack on disk.
-        fn created_from_stack_on_disk(&self) {
-            let mut services = self.services.lock().expect("services");
-            for running in services.iter_mut() {
-                running.definition_hash = self.defined(&running.service);
-            }
-        }
-
-        fn running_definition(&self, service: &str) -> Option<String> {
-            self.services
-                .lock()
-                .expect("services")
-                .iter()
-                .find(|running| running.service == service)
-                .and_then(|running| running.definition_hash.clone())
-        }
-
-        fn recreated_services(&self) -> Vec<String> {
-            self.recreated
-                .lock()
-                .expect("recreated")
-                .iter()
-                .map(|(service, _)| service.clone())
-                .collect()
-        }
-    }
-
-    impl super::ContainerRuntime for World {
-        fn services(&self) -> Result<Vec<RunningService>, String> {
-            Ok(self.services.lock().expect("services").clone())
-        }
-
-        fn quiesce(&self) -> Result<(), String> {
-            self.note("quiesce");
-            Ok(())
-        }
-
-        fn resume(&self) -> Result<(), String> {
-            self.note("resume");
-            if self.resume_failures.load(Ordering::SeqCst) > 0 {
-                self.resume_failures.fetch_sub(1, Ordering::SeqCst);
-                return Err("resume failed".to_string());
-            }
-            Ok(())
-        }
-
-        fn recreate(&self, service: &str, digest: &str) -> Result<(), String> {
-            self.note(&format!("recreate {service}"));
-            if self.recreate_failures.load(Ordering::SeqCst) > 0 {
-                self.recreate_failures.fetch_sub(1, Ordering::SeqCst);
-                return Err("recreate failed".to_string());
-            }
-            self.recreated
-                .lock()
-                .expect("recreated")
-                .push((service.to_string(), digest.to_string()));
-            let definition = self.defined(service);
-            if let Some(running) = self
-                .services
-                .lock()
-                .expect("services")
-                .iter_mut()
-                .find(|running| running.service == service)
-            {
-                running.definition_hash = definition;
-            }
-            Ok(())
-        }
-
-        fn definition_hashes(&self) -> Result<Vec<(String, String)>, String> {
-            Ok(RELEASE_SERVICES
-                .iter()
-                .filter_map(|service| {
-                    self.defined(service)
-                        .map(|hash| ((*service).to_string(), hash))
-                })
-                .collect())
-        }
-
-        fn rerun_matter_trust_roots(&self, script: &Path) -> Result<(), String> {
-            let _ = script;
-            self.reran_trust_roots.store(true, Ordering::SeqCst);
-            Ok(())
-        }
-
-        fn restart_log_reader(&self) -> Result<(), String> {
-            self.note("restart-log-reader");
-            Ok(())
-        }
-    }
-
-    impl super::CoreHealth for World {
-        fn before_install(&self) -> HealthView {
-            self.before.lock().expect("before").clone()
-        }
-
-        fn during_gate(&self, at_seconds: u64) -> HealthView {
-            self.note("health");
-            if let Some(hook) = self.during_hook.lock().expect("hook").as_ref() {
-                hook(at_seconds);
-            }
-            let during = self.during.lock().expect("during");
-            during
-                .iter()
-                .rev()
-                .find(|(at, _)| *at <= at_seconds)
-                .map(|(_, view)| view.clone())
-                .unwrap_or_else(healthy)
-        }
-    }
-
-    impl super::FreeSpace for World {
-        fn report(&self) -> Result<SpaceReport, String> {
-            self.note("space");
-            Ok(SpaceReport {
-                filesystem_total_bytes: self.total.load(Ordering::SeqCst),
-                free_bytes: self.free.load(Ordering::SeqCst),
-            })
-        }
-    }
-
-    impl super::Clock for World {
-        fn now(&self) -> u64 {
-            self.now.load(Ordering::SeqCst)
-        }
-
-        fn wait_until(&self, deadline: u64) -> bool {
-            if deadline > self.horizon.load(Ordering::SeqCst) {
-                return false;
-            }
-            self.now.store(deadline, Ordering::SeqCst);
-            true
-        }
-    }
-
-    fn healthy() -> HealthView {
-        HealthView {
-            answered: true,
-            postgres_ok: true,
-            mosquitto_ok: true,
-            zigbee_online: true,
-            matter_online: true,
-            internet_reachable: true,
-            convex_reachable: true,
-            devices_online: true,
-            log_reader_answers: true,
-        }
-    }
-
-    fn digest(n: u8) -> String {
-        format!("sha256:{n:064x}")
-    }
-
-    fn release_signing_key() -> SigningKey {
-        SigningKey::from_bytes(&[0x11; 32])
-    }
-
-    fn other_signing_key() -> SigningKey {
-        SigningKey::from_bytes(&[0x22; 32])
-    }
-
-    fn next_signing_key() -> SigningKey {
-        SigningKey::from_bytes(&[0x33; 32])
-    }
-
-    fn place_first_wrapper(home: &Path, key: &SigningKey) {
-        let path = home.join(CURRENT_PIN);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, key.verifying_key().to_bytes()).unwrap();
-    }
-
-    fn encoded_pin(key: &SigningKey) -> String {
-        BASE64.encode(key.verifying_key().to_bytes())
-    }
-
-    fn pinned_services(matter: u8) -> Vec<ServiceImage> {
-        RELEASE_SERVICES
-            .iter()
-            .enumerate()
-            .map(|(index, service)| {
-                let n = if *service == "nemu-matter" {
-                    matter
-                } else {
-                    (index + 1) as u8
-                };
-                ServiceImage {
-                    service: (*service).to_string(),
-                    image: format!("example/{service}"),
-                    digest: digest(n),
-                }
-            })
-            .collect()
-    }
-
-    fn running_like_release(matter: u8) -> Vec<RunningService> {
-        pinned_services(matter)
-            .into_iter()
-            .map(|service| {
-                let mounted = if service.service == "mosquitto" {
-                    vec!["mosquitto/mosquitto.conf".to_string()]
-                } else {
-                    Vec::new()
-                };
-                RunningService {
-                    service: service.service,
-                    digest: service.digest,
-                    mounted_stack_files: mounted,
-                    definition_hash: None,
-                }
-            })
-            .collect()
-    }
-
-    fn zigbee_configuration() -> String {
-        "\
-homeassistant:
-  enabled: false
-mqtt:
-  server: mqtt://old:1883
-serial:
-  port: /dev/ttyUSB0
-  adapter: zstack
-frontend:
-  enabled: false
-availability:
-  enabled: false
-devices:
-  lamp:
-    friendly_name: Lamp
-"
-        .to_string()
-    }
-
-    fn release_manifest(services: Vec<ServiceImage>, migrate_serial: bool) -> ReleaseManifest {
-        let mut migrations = vec![
-            SettingMigration {
-                key: "mqtt".to_string(),
-                value: "server: mqtt://mosquitto:1883\n".to_string(),
-            },
-            SettingMigration {
-                key: "availability".to_string(),
-                value: "enabled: true\n".to_string(),
-            },
-        ];
-        if migrate_serial {
-            migrations.push(SettingMigration {
-                key: "serial".to_string(),
-                value: "port: /dev/ttyACM0\n".to_string(),
-            });
-        }
-        let matter = services
-            .iter()
-            .find(|service| service.service == "nemu-matter")
-            .expect("matter")
-            .digest
-            .clone();
-        ReleaseManifest {
-            platform_version: "0.4.10".to_string(),
-            services,
-            stack_files: vec![
-                StackFile {
-                    path: "docker-compose.yml".to_string(),
-                    contents: format!(
-                        "name: nemu\nservices:\n  nemu-matter:\n    image: example/nemu-matter@{matter}\n  postgres:\n    image: example/postgres@{postgres}\n",
-                        postgres = digest(4),
-                    ),
-                },
-                StackFile {
-                    path: "mosquitto/mosquitto.conf".to_string(),
-                    contents: "listener 1883\nallow_anonymous false\n".to_string(),
-                },
-                StackFile {
-                    path: "fetch-matter-roots.sh".to_string(),
-                    contents: "#!/bin/sh\necho new-roots\n".to_string(),
-                },
-            ],
-            migrations,
-            updater: UpdaterBinaries {
-                amd64: BASE64.encode(AMD64_UPDATER),
-                arm64: BASE64.encode(ARM64_UPDATER),
-            },
-            next_pin: None,
-            release_notes: None,
-            hotfix: false,
-        }
-    }
-
-    fn signed_with(manifest: &ReleaseManifest, key: &SigningKey) -> Vec<u8> {
-        sign_manifest(manifest, key)
-    }
-
-    fn seed_home(home: &Path) {
-        fs::write(home.join("docker-compose.yml"), "services: {}\n").unwrap();
-        fs::create_dir_all(home.join("mosquitto/data")).unwrap();
-        fs::write(home.join("mosquitto/mosquitto.conf"), "listener 1883\n").unwrap();
-        fs::write(home.join("mosquitto/data/mosquitto.db"), b"broker").unwrap();
-        fs::write(
-            home.join(".env"),
-            "POSTGRES_PASSWORD=secret-value\nNEMU_ZIGBEE_DEVICE=/dev/ttyUSB0\n",
-        )
-        .unwrap();
-        fs::write(
-            home.join("docker-compose.override.yml"),
-            "services:\n  zigbee2mqtt:\n    devices:\n      - \"/dev/ttyUSB0:/dev/ttyACM0\"\n",
-        )
-        .unwrap();
-        fs::create_dir_all(home.join("zigbee2mqtt")).unwrap();
-        fs::write(
-            home.join("zigbee2mqtt/configuration.yaml"),
-            zigbee_configuration(),
-        )
-        .unwrap();
-        fs::write(
-            home.join("zigbee2mqtt/coordinator_backup.json"),
-            b"{\"network\":1}",
-        )
-        .unwrap();
-        fs::write(home.join("zigbee2mqtt/database.db"), b"zigbee-db").unwrap();
-        fs::create_dir_all(home.join("identity")).unwrap();
-        fs::write(home.join("identity/controller-id"), b"controller-1").unwrap();
-        fs::write(home.join("identity/keypair"), b"private-key").unwrap();
-        fs::create_dir_all(home.join("tls")).unwrap();
-        fs::write(home.join("tls/cert.pem"), b"cert").unwrap();
-        fs::write(home.join("tls/key.pem"), b"key").unwrap();
-        fs::create_dir_all(home.join("volumes/postgres")).unwrap();
-        fs::write(home.join("volumes/postgres/PG_VERSION"), b"16\n").unwrap();
-        fs::create_dir_all(home.join("volumes/matter")).unwrap();
-        fs::write(home.join("volumes/matter/fabric"), b"matter-fabric").unwrap();
-        fs::create_dir_all(home.join("history")).unwrap();
-        fs::write(home.join("history/energy.json"), b"history-kept").unwrap();
-        fs::write(home.join("fetch-matter-roots.sh"), "#!/bin/sh\necho old\n").unwrap();
-        fs::create_dir_all(home.join(BINARY_DIR)).unwrap();
-        fs::write(home.join(GENERATION_FILE), "1\n").unwrap();
-        fs::write(home.join(BINARY_DIR).join("1"), PREVIOUS_UPDATER).unwrap();
-        fs::create_dir_all(installed_release_path(home).parent().unwrap()).unwrap();
-        fs::write(
-            installed_release_path(home),
-            r#"{"channel":"stable","platformVersion":"0.4.9","hourlyCheckSeconds":7200}"#,
-        )
-        .unwrap();
-    }
-
-    fn host_for(bytes: Vec<u8>) -> FakeHost {
-        FakeHost {
-            manifests: vec![(ReleaseChannel::Stable, bytes)],
-        }
-    }
-
-    fn run_install(home: &Path, world: &World, host: &FakeHost) -> Result<(), InstallError> {
-        run_install_with(home, world, host, &release_signing_key())
-    }
-
-    fn run_install_with(
-        home: &Path,
-        world: &World,
-        host: &FakeHost,
-        key: &SigningKey,
-    ) -> Result<(), InstallError> {
-        run_install_confirming(home, world, host, key, None)
-    }
-
-    fn run_install_confirming(
-        home: &Path,
-        world: &World,
-        host: &FakeHost,
-        key: &SigningKey,
-        confirmed: Option<&str>,
-    ) -> Result<(), InstallError> {
-        let public = key.verifying_key();
-        install(
-            home,
-            &InstallEnv {
-                manifests: host,
-                release_key: Some(&public),
-                runtime: world,
-                health: world,
-                space: world,
-                clock: world,
-                arch: UpdaterArch::Amd64,
-            },
-            confirmed,
-        )
-    }
-
-    fn run_hourly(home: &Path, world: &World, host: &FakeHost) -> Result<bool, InstallError> {
-        let key = release_signing_key();
-        let public = key.verifying_key();
-        hourly_check(
-            home,
-            &InstallEnv {
-                manifests: host,
-                release_key: Some(&public),
-                runtime: world,
-                health: world,
-                space: world,
-                clock: world,
-                arch: UpdaterArch::Amd64,
-            },
-        )
-    }
-
-    fn read_stored(home: &Path) -> crate::StoredRelease {
-        serde_json::from_slice(&fs::read(installed_release_path(home)).unwrap()).unwrap()
-    }
-
-    fn generation(home: &Path) -> String {
-        fs::read_to_string(home.join(GENERATION_FILE))
-            .unwrap()
-            .trim()
-            .to_string()
-    }
+    use crate::manifest::{ReleaseManifest, StackFile, log_reader_stack_path};
+    use crate::test_support::*;
+    use crate::{ReleaseChannel, installed_release_path, load_release_key, status};
 
     #[test]
     fn an_install_keeps_home_data_and_commits_the_binary_only_after_the_gate() {
@@ -2428,27 +1985,6 @@ volumes:
             fs::read(snapshot.join("postgres/after-release")).unwrap(),
             b"new"
         );
-    }
-
-    fn run_rollback(
-        home: &Path,
-        world: &World,
-        host: &FakeHost,
-    ) -> Result<(), crate::rollback::RollbackError> {
-        let key = release_signing_key();
-        let public = key.verifying_key();
-        crate::rollback::rollback(
-            home,
-            &InstallEnv {
-                manifests: host,
-                release_key: Some(&public),
-                runtime: world,
-                health: world,
-                space: world,
-                clock: world,
-                arch: UpdaterArch::Amd64,
-            },
-        )
     }
 
     fn digest_count(world: &World, service: &str, digest: &str) -> usize {

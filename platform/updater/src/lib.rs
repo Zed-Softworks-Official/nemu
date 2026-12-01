@@ -13,6 +13,9 @@ mod manifest;
 mod publish;
 mod rollback;
 mod supervise;
+#[cfg(test)]
+mod test_support;
+mod update;
 mod version;
 mod wrapper;
 
@@ -29,6 +32,7 @@ pub use host::{
 };
 pub use install::{UpdaterArch, hourly_check, maintenance_mode};
 pub use supervise::{VERSION_BANNER, run as run_wrapper};
+pub use update::{RollbackReason, StepProgress, Update, UpdateKind, UpdateResult, UpdateStep};
 
 pub use manifest::{
     ManifestError, ManifestHost, ManifestHostError, MissingManifestHost, RELEASE_SERVICES,
@@ -89,6 +93,12 @@ pub struct ReleaseStatus {
     /// True when a rollback could not finish. Maintenance stays until a later
     /// rollback retry, and the failed Release is not applied again.
     pub rollback_stuck: bool,
+    /// The Update running now.
+    #[serde(default)]
+    pub update: Option<Update>,
+    /// How the last Update ended, until the next one starts.
+    #[serde(default)]
+    pub last_update_result: Option<UpdateResult>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -214,6 +224,8 @@ fn installed_status(controller_dir: &Path) -> Result<(StoredRelease, ReleaseStat
         maintenance_mode: install::maintenance_mode(controller_dir),
         rollback_snapshot_available: install::snapshot_kept(controller_dir),
         rollback_stuck: rollback::rollback_stuck(controller_dir),
+        update: update::current(controller_dir),
+        last_update_result: update::last_result(controller_dir),
     };
     Ok((stored, report))
 }
