@@ -81,9 +81,7 @@ const FIRST_SEEN: &[(&str, &str)] = &[
     ("mqttBroker", "down"),
     ("zigbee", "down"),
     ("matter", "down"),
-    ("wifi", "down"),
     ("updater", "down"),
-    ("relayLink", "down"),
     ("convexLink", "down"),
 ];
 
