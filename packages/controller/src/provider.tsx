@@ -69,7 +69,6 @@ import {
     type ControllerUnreachable,
     type PairingLoss,
 } from './connection.ts'
-import type { ReleaseUpdate, ReleaseUpdateKind } from './release-update.ts'
 import type { RelayApi } from './transports/relay.ts'
 import type { FollowedUpdate, UpdateMemoryStore } from './update-follower.ts'
 
@@ -150,15 +149,6 @@ type ControllerContextValue = {
     getServiceLog: (request: ServiceLogRequest) => Promise<ServiceLogSnapshot>
     installRelease: (platformVersion?: string) => Promise<ApplyUpdateResponse>
     rollbackRelease: () => Promise<ApplyUpdateResponse>
-    /** The install or rollback this client started, if any. */
-    releaseUpdate: ReleaseUpdate | null
-    /** Starts an install or rollback and follows the restart. */
-    startReleaseUpdate: (
-        kind: ReleaseUpdateKind,
-        /** Install only this Release. */
-        confirmedVersion?: string
-    ) => Promise<void>
-    dismissReleaseUpdate: () => void
     /** Whatever Update the Controller reports, whoever started it. */
     followedUpdate: FollowedUpdate
     switchReleaseChannel: (
@@ -235,15 +225,6 @@ export function ControllerProvider({
 
     const [status, setStatus] = useState<ConnectionStatus>(
         statusFromMode('probing')
-    )
-
-    const [releaseUpdate, setReleaseUpdate] = useState<ReleaseUpdate | null>(
-        null
-    )
-
-    useEffect(
-        () => connection.subscribeReleaseUpdate(setReleaseUpdate),
-        [connection]
     )
 
     const [followedUpdate, setFollowedUpdate] = useState<FollowedUpdate>(() =>
@@ -417,15 +398,6 @@ export function ControllerProvider({
             connection.installRelease(platformVersion),
         [connection]
     )
-    const startReleaseUpdate = useCallback(
-        (kind: ReleaseUpdateKind, confirmedVersion?: string) =>
-            connection.startReleaseUpdate(kind, confirmedVersion),
-        [connection]
-    )
-    const dismissReleaseUpdate = useCallback(
-        () => connection.dismissReleaseUpdate(),
-        [connection]
-    )
     const rollbackRelease = useCallback(
         () => connection.rollbackRelease(),
         [connection]
@@ -477,9 +449,6 @@ export function ControllerProvider({
             getServiceLog,
             installRelease,
             rollbackRelease,
-            releaseUpdate,
-            startReleaseUpdate,
-            dismissReleaseUpdate,
             followedUpdate,
             switchReleaseChannel,
         }),
@@ -524,9 +493,6 @@ export function ControllerProvider({
             getServiceLog,
             installRelease,
             rollbackRelease,
-            releaseUpdate,
-            startReleaseUpdate,
-            dismissReleaseUpdate,
             followedUpdate,
             switchReleaseChannel,
         ]

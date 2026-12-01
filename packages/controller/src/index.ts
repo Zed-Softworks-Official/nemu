@@ -114,11 +114,6 @@ export {
     type RelayCounter,
     type WebRelayCounterOptions,
 } from './relay-counter.ts'
-export type {
-    ReleaseUpdate,
-    ReleaseUpdateKind,
-    ReleaseUpdateOutcome,
-} from './release-update.ts'
 export {
     clearRememberedBaseUrl,
     clearRememberedControllerId,

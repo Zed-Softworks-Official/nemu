@@ -15,8 +15,9 @@ import { errorMessage } from '~/lib/connection'
 
 /**
  * Confirms installing the available Release: its version and release notes.
- * Once the Controller has started, the sheet closes and Settings follows the
- * restart. While the Controller is unreachable it stays open, disabled.
+ * Install only sends the request: once the Controller accepts it the sheet
+ * closes, and the Updating page shows the Update when the Controller reports
+ * it. While the Controller is unreachable the sheet stays open, disabled.
  */
 export function UpdateSheet({ onClose }: { onClose: () => void }) {
     const { release, error } = useReleaseStatus()
@@ -46,6 +47,8 @@ export function UpdateSheet({ onClose }: { onClose: () => void }) {
     )
 }
 
+const NOT_STARTED = 'The Controller did not start the update'
+
 function Confirmation({
     release,
     onStarted,
@@ -54,27 +57,23 @@ function Confirmation({
     onStarted: () => void
 }) {
     const { reachable } = useControllerSheet()
-    const { releaseUpdate, startReleaseUpdate } = useController()
+    const { installRelease } = useController()
     const [starting, setStarting] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const available = release.availableRelease
     const notes = available?.releaseNotes?.trim()
-    const busy =
-        starting ||
-        release.maintenanceMode ||
-        releaseUpdate?.phase === 'updating'
+    const busy = starting || release.maintenanceMode
 
     async function install() {
         if (!reachable || busy) return
         setStarting(true)
         setError(null)
         try {
-            await startReleaseUpdate('install', available?.platformVersion)
+            const { started } = await installRelease(available?.platformVersion)
+            if (!started) throw new Error(NOT_STARTED)
             onStarted()
         } catch (cause) {
-            setError(
-                errorMessage(cause, 'The Controller did not start the update')
-            )
+            setError(errorMessage(cause, NOT_STARTED))
             setStarting(false)
         }
     }
