@@ -52,6 +52,7 @@ pub struct HealthFlags {
     pub(crate) mqtt_connected: AtomicBool,
     pub(crate) zigbee_online: AtomicBool,
     pub(crate) matter_online: AtomicBool,
+    pub(crate) wifi_online: AtomicBool,
     /// The Relay subscription is live.
     pub(crate) relay_connected: AtomicBool,
 }
@@ -80,11 +81,19 @@ impl HealthFlags {
         self.matter_online.load(Ordering::Relaxed)
     }
 
+    pub fn set_wifi(&self, online: bool) {
+        self.wifi_online.store(online, Ordering::Relaxed);
+    }
+
+    pub fn wifi(&self) -> bool {
+        self.wifi_online.load(Ordering::Relaxed)
+    }
+
     pub fn set_relay(&self, connected: bool) {
         self.relay_connected.store(connected, Ordering::Relaxed);
     }
 
-    pub(crate) fn relay(&self) -> bool {
+    pub fn relay(&self) -> bool {
         self.relay_connected.load(Ordering::Relaxed)
     }
 }
