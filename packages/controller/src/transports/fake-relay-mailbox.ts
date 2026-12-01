@@ -42,7 +42,8 @@ import type { RelayApi } from './relay.ts'
  * way Core answers them: a bad signature is dropped unanswered. A `watchCapabilityChanges` it acknowledges
  * becomes a live watch, which `push` seals capability events and
  * commissioning progress to under the watch's exported key and next counter,
- * as Core's push loop does.
+ * as Core's push loop does. Other carriers reach the same Controller
+ * through `receive`, `held` and `take`.
  */
 
 export const FAKE_RELAY_API = {
@@ -95,6 +96,8 @@ export class FakeRelayMailbox {
     /** Actions the Controller opened, in order. */
     readonly opened: Array<{ type: string } & Record<string, unknown>> = []
     readonly acks: string[][] = []
+    /** Requests the Controller refused before opening them. */
+    refusals = 0
     /** The requestIds of each `relay:responses` query, in order. */
     readonly queried: string[][] = []
     readonly stored: Stored[] = []
@@ -372,10 +375,7 @@ export class FakeRelayMailbox {
                 const messageIds = args.messageIds as string[]
                 this.acks.push(messageIds)
                 if (this.failAcknowledge) throw new Error('offline')
-                for (const id of messageIds) {
-                    const index = this.stored.findIndex((m) => m._id === id)
-                    if (index >= 0) this.stored.splice(index, 1)
-                }
+                this.take(messageIds)
                 return null
             }
             if (ref !== FAKE_RELAY_API.send) throw new Error('unknown ref')
@@ -389,7 +389,7 @@ export class FakeRelayMailbox {
             const sealed = args.sealed as SealedRequest
             // Convex keeps nothing but the sealed envelope.
             this.wire.push(structuredClone(sealed))
-            await this.controller(
+            await this.receive(
                 this.tamperRequest ? this.tamperRequest(sealed) : sealed
             )
             return `request-${this.wire.length}`
@@ -414,16 +414,41 @@ export class FakeRelayMailbox {
             }
             if (ref !== FAKE_RELAY_API.responses) throw new Error('unknown ref')
             this.queried.push([...args.requestIds])
-            return this.stored.filter(
-                (m) =>
-                    m.sealed.header.controllerId === args.controllerId &&
-                    m.sealed.header.accessClientId === args.accessClientId &&
-                    args.requestIds.includes(m.sealed.header.requestId)
+            return this.held(
+                args.controllerId,
+                args.accessClientId,
+                args.requestIds
             )
         },
     } as unknown as ConvexReactClient
 
-    private async controller(sealed: SealedRequest): Promise<void> {
+    /** Replies and pushes held for any of `requestIds`. */
+    held(
+        controllerId: string,
+        accessClientId: string,
+        requestIds: string[]
+    ): Stored[] {
+        return this.stored.filter(
+            (m) =>
+                m.sealed.header.controllerId === controllerId &&
+                m.sealed.header.accessClientId === accessClientId &&
+                requestIds.includes(m.sealed.header.requestId)
+        )
+    }
+
+    /** Drops held messages, as an acknowledgement does. */
+    take(messageIds: string[]): void {
+        for (const id of messageIds) {
+            const index = this.stored.findIndex((m) => m._id === id)
+            if (index >= 0) this.stored.splice(index, 1)
+        }
+    }
+
+    /**
+     * The Controller reading one sealed request off any carrier: it opens,
+     * answers and seals the reply, or refuses it as Core does.
+     */
+    async receive(sealed: SealedRequest): Promise<void> {
         const record = await this.keyStore.load(FAKE_HOME_ID)
         let opened: ReturnType<typeof openRequest>
         try {
@@ -449,6 +474,7 @@ export class FakeRelayMailbox {
             })
         } catch (error) {
             if (!(error instanceof RelayCryptoError)) throw error
+            this.refusals += 1
             const reply = this.refusal(error.code)
             if (!reply) return
             const keys = replyKeys({
