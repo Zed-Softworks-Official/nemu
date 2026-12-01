@@ -10,6 +10,7 @@ use std::sync::Mutex;
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{mpsc, watch};
 use tracing::debug;
+use uuid::Uuid;
 
 use nemu_home::relay_crypto::envelope::SealedPush;
 
@@ -17,6 +18,10 @@ use nemu_home::relay_crypto::envelope::SealedPush;
 /// past this closes the link rather than be lost, so the client falls back
 /// and resyncs instead of watching state that silently went stale.
 const PUSH_QUEUE: usize = 256;
+
+/// Local links one Access Client may hold open at once, whatever carries
+/// them.
+pub const MAX_LINKS_PER_CLIENT: usize = 4;
 
 /// One open Local link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -35,6 +40,8 @@ struct LinkTable {
 
 struct Entry {
     pushes: mpsc::Sender<SealedPush>,
+    /// The first Access Client authenticated on the link.
+    client: Option<Uuid>,
     /// Never sent on: removing the entry drops it, which ends [`Pushes`].
     _open: watch::Sender<()>,
 }
@@ -74,6 +81,7 @@ impl OpenLinks {
             id,
             Entry {
                 pushes,
+                client: None,
                 _open: open,
             },
         );
@@ -99,6 +107,31 @@ impl OpenLinks {
                 link.closed().await;
             }
         }
+    }
+
+    /// Lets `client` use the link, which it claims if no client has yet.
+    /// A client already holding [`MAX_LINKS_PER_CLIENT`] other open links
+    /// may not: the link is closed instead, and this returns `false`.
+    pub(crate) fn claim(&self, id: LocalLinkId, client: Uuid) -> bool {
+        let mut table = self.lock();
+        let held = table
+            .links
+            .values()
+            .filter(|link| link.client == Some(client) && !link.pushes.is_closed())
+            .count();
+        let Some(link) = table.links.get_mut(&id) else {
+            return true;
+        };
+        if link.client.is_some() || link.pushes.is_closed() {
+            return true;
+        }
+        if held >= MAX_LINKS_PER_CLIENT {
+            debug!("an Access Client opened more Local links than it may; closing one");
+            table.links.remove(&id);
+            return false;
+        }
+        link.client = Some(client);
+        true
     }
 
     /// Hands `push` to the link. Returns `false` once the link is closed,
