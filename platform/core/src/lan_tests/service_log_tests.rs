@@ -8,21 +8,27 @@ use std::sync::{Arc, Mutex};
 
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
+use futures_util::{SinkExt, StreamExt};
 use nemu_home::relay_crypto::envelope::{RequestHeader, open_response, seal_request};
 use nemu_home::service_log::{
     LogReaderFailure, LoggedService, ServiceLogFuture, ServiceLogReader, ServiceLogSnapshot,
+    ServiceLogTail,
 };
 use nemu_relay::handler::{INITIAL_IDENTITY_EPOCH, handle_sealed_request};
 use serde_json::json;
+use tokio::io::DuplexStream;
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::Message;
 
 use super::local_access_tests::{CONTROLLER_ID, Client, identity_body, pair};
 use super::system_status_tests::{Household, household, relay_action, service};
 
-/// The Log reader, as a test scripts it: what a snapshot returns, and the
-/// requests it was asked.
+/// The Log reader, as a test scripts it: what a snapshot returns, the
+/// requests it was asked, and the tails it is feeding.
 struct FakeLogReader {
     snapshot: Mutex<Result<ServiceLogSnapshot, LogReaderFailure>>,
     asked: Mutex<Vec<(LoggedService, Option<DateTime<Utc>>)>>,
+    tails: Mutex<Vec<tokio::sync::mpsc::Sender<String>>>,
 }
 
 impl FakeLogReader {
@@ -33,6 +39,7 @@ impl FakeLogReader {
                 truncated,
             })),
             asked: Mutex::default(),
+            tails: Mutex::default(),
         })
     }
 
@@ -40,11 +47,30 @@ impl FakeLogReader {
         Arc::new(Self {
             snapshot: Mutex::new(Err(failure)),
             asked: Mutex::default(),
+            tails: Mutex::default(),
         })
     }
 
     fn asked(&self) -> Vec<(LoggedService, Option<DateTime<Utc>>)> {
         self.asked.lock().unwrap().clone()
+    }
+
+    /// Appends `line` to every log being tailed.
+    async fn append(&self, line: &str) {
+        let tails = self.tails.lock().unwrap().clone();
+        for tail in tails {
+            let _ = tail.send(line.to_string()).await;
+        }
+    }
+
+    /// How many tails Core still reads.
+    fn live_tails(&self) -> usize {
+        self.tails
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|tail| !tail.is_closed())
+            .count()
     }
 }
 
@@ -56,6 +82,20 @@ impl ServiceLogReader for FakeLogReader {
     ) -> ServiceLogFuture<'_, ServiceLogSnapshot> {
         self.asked.lock().unwrap().push((service, since));
         let answer = self.snapshot.lock().unwrap().clone();
+        Box::pin(async move { answer })
+    }
+
+    fn tail(
+        &self,
+        service: LoggedService,
+        since: Option<DateTime<Utc>>,
+    ) -> ServiceLogFuture<'_, ServiceLogTail> {
+        self.asked.lock().unwrap().push((service, since));
+        let answer = self.snapshot.lock().unwrap().clone().map(|snapshot| {
+            let (sender, lines) = tokio::sync::mpsc::channel(16);
+            self.tails.lock().unwrap().push(sender);
+            ServiceLogTail { snapshot, lines }
+        });
         Box::pin(async move { answer })
     }
 
@@ -385,4 +425,215 @@ async fn the_log_reader_is_a_service_in_controller_health() {
     assert_eq!(service(&up, "logReader")["status"], "up", "{up}");
     assert_eq!(service(&down, "logReader")["status"], "down", "{down}");
     assert_eq!(service(&down, "logReader")["level"], "critical", "{down}");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_tail_over_relay_is_refused_because_it_needs_lan() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let logs = FakeLogReader::answering(&["never read"], false);
+    let household = reading_logs(logs.clone()).await;
+
+    let refused = service_log_over_relay(
+        &household,
+        &household.owner,
+        1,
+        json!({ "type": "tailServiceLog", "service": "core" }),
+    )
+    .await;
+
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert_eq!(refused["error"]["code"], "tail_needs_lan", "{refused}");
+    assert!(logs.asked().is_empty());
+}
+
+type Socket = WebSocketStream<DuplexStream>;
+
+async fn send(socket: &mut Socket, message: serde_json::Value) {
+    socket
+        .send(Message::Text(message.to_string().into()))
+        .await
+        .unwrap();
+}
+
+/// The next message that answers a client request, skipping the Device and
+/// health events every socket gets.
+async fn next_reply(socket: &mut Socket) -> serde_json::Value {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let message = socket.next().await.expect("socket open").unwrap();
+            let Message::Text(text) = message else {
+                continue;
+            };
+            let message: serde_json::Value = serde_json::from_str(&text).unwrap();
+            if message.get("requestId").is_some() {
+                return message;
+            }
+        }
+    })
+    .await
+    .expect("a reply")
+}
+
+async fn start_tail(socket: &mut Socket, request_id: &str, service: &str) -> serde_json::Value {
+    send(
+        socket,
+        json!({ "type": "tailServiceLog", "requestId": request_id, "service": service }),
+    )
+    .await;
+    next_reply(socket).await
+}
+
+fn started(request_id: &str, lines: &[&str]) -> serde_json::Value {
+    json!({
+        "type": "serviceLogTailStarted",
+        "requestId": request_id,
+        "lines": lines,
+        "truncated": false,
+    })
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_owners_lan_tail_starts_with_the_snapshot_then_appends_lines_until_closed() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let logs = FakeLogReader::answering(&["zigbee started"], true);
+    let household = reading_logs(logs.clone()).await;
+    let mut socket = household.home.websocket(&household.owner_session).await;
+
+    send(
+        &mut socket,
+        json!({
+            "type": "tailServiceLog",
+            "requestId": "tail-1",
+            "service": "zigbee",
+            "since": "2026-11-30T10:00:00Z",
+        }),
+    )
+    .await;
+    assert_eq!(
+        next_reply(&mut socket).await,
+        json!({
+            "type": "serviceLogTailStarted",
+            "requestId": "tail-1",
+            "lines": ["zigbee started"],
+            "truncated": true,
+        })
+    );
+    logs.append("coordinator ready").await;
+    logs.append("permit join on").await;
+    assert_eq!(
+        next_reply(&mut socket).await,
+        json!({ "type": "serviceLogLine", "requestId": "tail-1", "line": "coordinator ready" })
+    );
+    assert_eq!(
+        next_reply(&mut socket).await,
+        json!({ "type": "serviceLogLine", "requestId": "tail-1", "line": "permit join on" })
+    );
+
+    send(
+        &mut socket,
+        json!({ "type": "endServiceLogTail", "requestId": "tail-1" }),
+    )
+    .await;
+    assert_eq!(
+        next_reply(&mut socket).await,
+        json!({ "type": "serviceLogTailEnded", "requestId": "tail-1", "reason": "closed" })
+    );
+    assert_eq!(logs.live_tails(), 0);
+    assert_eq!(
+        logs.asked(),
+        [(
+            LoggedService::Zigbee,
+            Some("2026-11-30T10:00:00Z".parse().unwrap())
+        )]
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_member_is_refused_a_lan_tail() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let logs = FakeLogReader::answering(&["never read"], false);
+    let household = reading_logs(logs.clone()).await;
+    let mut socket = household.home.websocket(&household.member_session).await;
+
+    let refused = start_tail(&mut socket, "tail-1", "core").await;
+
+    assert_eq!(refused["type"], "commandResult", "{refused}");
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert_eq!(refused["error"]["code"], "owner_required", "{refused}");
+    assert!(logs.asked().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn the_fifth_tail_on_a_controller_is_refused_until_a_lan_connection_drops() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let logs = FakeLogReader::answering(&["core started"], false);
+    let household = reading_logs(logs.clone()).await;
+    let mut laptop = household.home.websocket(&household.owner_session).await;
+    let mut phone = household.home.websocket(&household.owner_session).await;
+
+    for request_id in ["tail-1", "tail-2", "tail-3"] {
+        assert_eq!(
+            start_tail(&mut laptop, request_id, "core").await,
+            started(request_id, &["core started"])
+        );
+    }
+    assert_eq!(
+        start_tail(&mut phone, "tail-4", "zigbee").await,
+        started("tail-4", &["core started"])
+    );
+    let refused = start_tail(&mut phone, "tail-5", "matter").await;
+    assert_eq!(refused["ok"], false, "{refused}");
+    assert_eq!(refused["error"]["code"], "tail_limit_reached", "{refused}");
+    assert_eq!(logs.live_tails(), 4);
+
+    drop(laptop);
+    let reopened = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let reply = start_tail(&mut phone, "tail-6", "matter").await;
+            if reply["ok"] != false {
+                return reply;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the dropped socket's tails end");
+
+    assert_eq!(reopened, started("tail-6", &["core started"]));
+    assert_eq!(logs.live_tails(), 2);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_tail_ends_after_thirty_minutes_without_a_word_from_its_client() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let logs = FakeLogReader::answering(&[], false);
+    let household = reading_logs(logs.clone()).await;
+    let mut socket = household.home.websocket(&household.owner_session).await;
+    assert_eq!(
+        start_tail(&mut socket, "tail-1", "core").await,
+        started("tail-1", &[])
+    );
+    tokio::time::pause();
+
+    tokio::time::advance(std::time::Duration::from_secs(29 * 60)).await;
+    let again = start_tail(&mut socket, "tail-1", "core").await;
+    assert_eq!(again["error"]["code"], "tail_already_running", "{again}");
+    tokio::time::advance(std::time::Duration::from_secs(29 * 60)).await;
+    logs.append("still here").await;
+    assert_eq!(
+        next_reply(&mut socket).await,
+        json!({ "type": "serviceLogLine", "requestId": "tail-1", "line": "still here" })
+    );
+    tokio::time::advance(std::time::Duration::from_secs(60)).await;
+
+    assert_eq!(
+        next_reply(&mut socket).await,
+        json!({ "type": "serviceLogTailEnded", "requestId": "tail-1", "reason": "idle" })
+    );
+    assert_eq!(logs.live_tails(), 0);
 }

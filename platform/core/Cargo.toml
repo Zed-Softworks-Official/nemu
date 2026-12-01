@@ -38,5 +38,8 @@ uuid.workspace = true
 nemu-db = { workspace = true, features = ["test-support"] }
 nemu-home = { workspace = true, features = ["test-support"] }
 ed25519-dalek.workspace = true
+futures-util.workspace = true
 rand.workspace = true
 ring.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+tokio-tungstenite.workspace = true

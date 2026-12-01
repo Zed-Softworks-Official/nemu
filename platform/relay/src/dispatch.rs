@@ -223,6 +223,8 @@ pub(crate) enum ActionRejection {
     /// An action that needs the Home network arrived over Relay
     /// ([`LAN_ONLY_ACTIONS`]).
     LanOnly { action: String },
+    /// A Service log tail, which runs only over the LAN WebSocket (ADR-0042).
+    TailNeedsLan,
     /// A known action arrived in a shape this Controller cannot read.
     ProtocolMismatch { detail: String },
     /// Not a JSON action at all. Carries no detail, because a parse error
@@ -248,6 +250,9 @@ pub(crate) fn parse_action(plaintext: &[u8]) -> Result<RelayAction, ActionReject
     else {
         return Err(ActionRejection::Unreadable);
     };
+    if action == "tailServiceLog" {
+        return Err(ActionRejection::TailNeedsLan);
+    }
     if LAN_ONLY_ACTIONS.contains(&action.as_str()) {
         return Err(ActionRejection::LanOnly { action });
     }
@@ -274,6 +279,10 @@ pub(crate) fn rejection_reply(rejection: &ActionRejection) -> JsonValue {
             &format!(
                 "{action:?} is not available over Relay. It needs this phone on the Home network."
             ),
+        ),
+        ActionRejection::TailNeedsLan => error_message(
+            relay_error::TAIL_NEEDS_LAN,
+            "Live tail needs the Home network. Over Relay, read a Service log snapshot.",
         ),
         ActionRejection::ProtocolMismatch { detail } => error_message(
             relay_error::PROTOCOL_MISMATCH,
