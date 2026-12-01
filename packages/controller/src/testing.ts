@@ -20,6 +20,7 @@ import {
     type CommissioningProgress,
     type CommissionRequest,
     type CommissionResponse,
+    type ControllerRequest,
     type CreateRoomRequest,
     type Device,
     type DeviceCommand,
@@ -33,6 +34,7 @@ import {
     type IdentifyResponse,
     type LanSocket,
     type LanUpdateStatus,
+    LOCAL_LINK_ONLY_REQUESTS,
     MAINTENANCE_ERROR_CODE,
     type MatterWifiResponse,
     type PatchDeviceRequest,
@@ -460,17 +462,17 @@ export class FakeController {
     /**
      * Apply one commissioning request with the Controller's rules: active
      * Owners and Members only, and nothing carrying a Matter pairing code or
-     * Wi-Fi credentials over Relay (ADR-0034, NEM-63). Zigbee commissioning
+     * Wi-Fi credentials off a Local link (ADR-0034, ADR-0044). Zigbee commissioning
      * started over Relay is audited before it starts.
      * @internal
      */
     commission<T>(
-        type: string,
+        type: ControllerRequest['type'],
         via: TransportMode,
         apply: () => T,
         startsZigbee = false
     ): T {
-        this.refuseLanOnly(type, via)
+        this.refuseOffLocalLink(type, via)
         this.requireActiveMembership()
         if (via === 'relay' && startsZigbee) {
             this.relayCommissioningAudit.push({ protocol: 'zigbee' })
@@ -479,15 +481,26 @@ export class FakeController {
         return apply()
     }
 
-    /** @internal Like Core's `LocalLinkOnly` rule for Matter actions. */
-    refuseLanOnly(type: string, via: TransportMode): void {
-        const lanOnly = ['commissionMatter', 'getMatterWifi', 'saveMatterWifi']
-        if (via === 'relay' && lanOnly.includes(type)) {
-            throw new ApiError(
-                'unsupported_action',
-                `${JSON.stringify(type)} is not available over Relay. It needs this phone on the Home network.`
+    /**
+     * @internal Core's one Local link rule (ADR-0044): the requests in
+     * `LOCAL_LINK_ONLY_REQUESTS` run only on a Local link, which a `lan`
+     * transport stands in for. Each refusal keeps the code Core sends.
+     */
+    refuseOffLocalLink(
+        type: ControllerRequest['type'],
+        via: TransportMode
+    ): void {
+        if (via === 'lan' || !LOCAL_LINK_ONLY_REQUESTS.has(type)) return
+        if (type === 'tailServiceLog') {
+            throw new SignedRefusal(
+                serviceLogErrorCode.tailNeedsLan,
+                'Live tail needs the Home network. Over Relay, read a Service log snapshot.'
             )
         }
+        throw new ApiError(
+            'unsupported_action',
+            `${JSON.stringify(type)} is not available over Relay. It needs this phone on the Home network.`
+        )
     }
 
     /** @internal */
@@ -754,6 +767,7 @@ export class FakeController {
         request: ServiceLogRequest,
         listener: ServiceLogTailListener
     ): ServiceLogTail {
+        this.refuseOffLocalLink('tailServiceLog', transport.mode)
         this.refuseServiceLog(transport.mode)
         if (this.serviceLogTails.size >= 4) {
             throw new ApiError(
@@ -1221,7 +1235,7 @@ export class FakeTransport implements ControllerTransport {
     /** Reading saved Wi-Fi is not a commissioning step, so it isn't recorded. */
     async getMatterWifi(): Promise<MatterWifiResponse> {
         this.authorize()
-        this.controller.refuseLanOnly('getMatterWifi', this.mode)
+        this.controller.refuseOffLocalLink('getMatterWifi', this.mode)
         this.controller.requireActiveMembership()
         return structuredClone(this.controller.matterWifi)
     }
@@ -1239,7 +1253,7 @@ export class FakeTransport implements ControllerTransport {
     }
 
     private commission<T>(
-        type: string,
+        type: ControllerRequest['type'],
         apply: () => T,
         startsZigbee = false
     ): T {
