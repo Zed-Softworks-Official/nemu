@@ -3,11 +3,13 @@
  * and mobile word and colour the same reading the same way. Each surface maps
  * a level to its own styles.
  */
-import type {
-    Reading,
-    ReadingLevel,
-    ReleaseChannel,
-    ServiceStatus,
+import {
+    type LoggedService,
+    loggedServiceSchema,
+    type Reading,
+    type ReadingLevel,
+    type ReleaseChannel,
+    type ServiceStatus,
 } from '@nemu/protocol'
 
 export const levelLabel: Record<ReadingLevel, string> = {
@@ -38,6 +40,11 @@ const SERVICE_LABELS: Record<string, string> = {
     updater: 'Updater',
     relayLink: 'Relay link',
     convexLink: 'Convex link',
+}
+
+/** Whether the service runs as a process, so has a Service log. */
+export function hasServiceLog(service: string): service is LoggedService {
+    return loggedServiceSchema.safeParse(service).success
 }
 
 /** A service this client doesn't know yet still shows, under its own name. */
