@@ -164,7 +164,8 @@ type UnreachableListener = (unreachable: ControllerUnreachable | null) => void
 
 /**
  * How a try to attach over Relay ended. `unpaired`: this client holds no
- * usable keys for the Home, so Relay was never a way to reach it.
+ * usable keys for the Home, or the Controller refused them, so Relay was
+ * never a way to reach it.
  */
 type RelayAttempt =
     | 'attached'
@@ -980,6 +981,8 @@ export class ControllerConnection {
             relay = this.watchAccess(created)
             await relay.connect()
         } catch (error) {
+            // A refusal of this client's keys is reported as pairing loss.
+            if (pairAgainReason(error)) return 'unpaired'
             return relayUnreached(error) ? 'relayUnreached' : 'controllerSilent'
         }
         if (!this.attachIfCurrent(relay, signal)) return 'relayUnreached'
