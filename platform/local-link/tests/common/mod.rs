@@ -83,6 +83,23 @@ impl Browser {
         }
     }
 
+    /// The offer with each candidate's address replaced by an mDNS `.local`
+    /// name, the way browsers hide their local address.
+    pub fn offer_hiding_addresses(&self) -> String {
+        self.offer
+            .lines()
+            .map(|line| {
+                if line.starts_with("a=candidate:") {
+                    line.replace("127.0.0.1", "1f0e6c2a-7d3b-4c55-9a1e-2b8f3d4c5e6f.local")
+                } else {
+                    line.to_owned()
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\r\n")
+            + "\r\n"
+    }
+
     pub async fn accept_answer(&mut self, answer_sdp: &str) {
         let answer = RTCSessionDescription::answer(answer_sdp.to_owned()).unwrap();
         self.pc.set_remote_description(answer).await.unwrap();
