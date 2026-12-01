@@ -1,11 +1,12 @@
 'use client'
 
-import { useController } from '@nemu/controller'
+import { type ServiceLogTail, useController } from '@nemu/controller'
 import { serviceLabel } from '@nemu/controller/system'
 import {
     ApiError,
     type LoggedService,
     type ServiceLogSnapshot,
+    type ServiceLogTailEndReason,
     serviceLogErrorCode,
 } from '@nemu/protocol'
 import { Button } from '@nemu/ui/components/button'
@@ -14,18 +15,26 @@ import { Input } from '@nemu/ui/components/input'
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import {
     ArrowLeftIcon,
+    CircleStopIcon,
     DownloadIcon,
     LockIcon,
+    PauseIcon,
+    PlayIcon,
     RefreshCwIcon,
     ScissorsIcon,
     SearchIcon,
+    TimerOffIcon,
     TriangleAlertIcon,
+    WifiOffIcon,
 } from 'lucide-react'
 import Link from 'next/link'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { PageHeader } from './page-header'
 
 const MINUTE_MS = 60_000
+
+/** The most lines the page keeps; a long tail drops the oldest. */
+const MAX_LINES = 2_000
 
 const SINCE_RANGES = [
     { label: '15 min', ms: 15 * MINUTE_MS },
@@ -36,12 +45,100 @@ const SINCE_RANGES = [
 
 type SinceRange = (typeof SINCE_RANGES)[number]
 
-type Failure = 'ownerRequired' | 'logReaderUnavailable' | 'unreadable'
+type Failure =
+    | 'ownerRequired'
+    | 'logReaderUnavailable'
+    | 'tailLimitReached'
+    | 'tailNeedsLan'
+    | 'unreadable'
+
+/**
+ * Where the shown lines come from: a Relay snapshot, a running LAN tail
+ * (shown as it arrives, or held while paused), or a tail that ended and
+ * froze the view.
+ */
+type Feed =
+    | { kind: 'snapshot' }
+    | { kind: 'live' }
+    | { kind: 'paused'; held: string[] }
+    | { kind: 'ended'; reason: ServiceLogTailEndReason }
 
 type Read =
     | { kind: 'loading' }
-    | { kind: 'loaded'; snapshot: ServiceLogSnapshot }
+    | {
+          kind: 'loaded'
+          lines: string[]
+          truncated: boolean
+          dropped: boolean
+          feed: Feed
+      }
     | { kind: 'failed'; failure: Failure }
+
+type ReadEvent =
+    | { type: 'loading' }
+    | { type: 'loaded'; snapshot: ServiceLogSnapshot; live: boolean }
+    | { type: 'failed'; failure: Failure }
+    | { type: 'line'; line: string }
+    | { type: 'ended'; reason: ServiceLogTailEndReason }
+    | { type: 'pause' }
+    | { type: 'resume' }
+
+function kept(lines: string[]): string[] {
+    return lines.length > MAX_LINES ? lines.slice(-MAX_LINES) : lines
+}
+
+function readReducer(read: Read, event: ReadEvent): Read {
+    switch (event.type) {
+        case 'loading':
+            return { kind: 'loading' }
+        case 'failed':
+            return { kind: 'failed', failure: event.failure }
+        case 'loaded':
+            return {
+                kind: 'loaded',
+                lines: kept(event.snapshot.lines),
+                truncated: event.snapshot.truncated,
+                dropped: event.snapshot.lines.length > MAX_LINES,
+                feed: event.live ? { kind: 'live' } : { kind: 'snapshot' },
+            }
+    }
+    if (read.kind !== 'loaded') return read
+    const { feed } = read
+    const shown = (lines: string[], next: Feed): Read => ({
+        ...read,
+        lines: kept(lines),
+        dropped: read.dropped || lines.length > MAX_LINES,
+        feed: next,
+    })
+    const held = feed.kind === 'paused' ? feed.held : []
+    switch (event.type) {
+        case 'line':
+            if (feed.kind === 'live') {
+                return shown([...read.lines, event.line], feed)
+            }
+            if (feed.kind === 'paused') {
+                return {
+                    ...read,
+                    feed: { kind: 'paused', held: kept([...held, event.line]) },
+                }
+            }
+            return read
+        case 'ended':
+            if (feed.kind !== 'live' && feed.kind !== 'paused') return read
+            return shown([...read.lines, ...held], {
+                kind: 'ended',
+                reason: event.reason,
+            })
+        case 'pause':
+            return feed.kind === 'live'
+                ? { ...read, feed: { kind: 'paused', held: [] } }
+                : read
+        case 'resume':
+            return feed.kind === 'paused'
+                ? shown([...read.lines, ...held], { kind: 'live' })
+                : read
+    }
+}
 
 function failureOf(error: unknown): Failure {
     if (!(error instanceof ApiError)) return 'unreadable'
@@ -50,43 +147,86 @@ function failureOf(error: unknown): Failure {
             return 'ownerRequired'
         case serviceLogErrorCode.logReaderUnavailable:
             return 'logReaderUnavailable'
+        case serviceLogErrorCode.tailLimitReached:
+            return 'tailLimitReached'
+        case serviceLogErrorCode.tailNeedsLan:
+            return 'tailNeedsLan'
         default:
             return 'unreadable'
     }
 }
 
 export function ServiceLog({ service }: { service: LoggedService }) {
-    const { status, getServiceLog } = useController()
-    const connected = status.mode === 'lan' || status.mode === 'relay'
+    const { connection, reprobe } = useController()
+    const mode = connection.getStatus().mode
+    const connected = mode === 'lan' || mode === 'relay'
+    const [reached, setReached] = useState(connected ? connection : null)
+    if (connected && reached !== connection) setReached(connection)
     const [range, setRange] = useState<SinceRange>(SINCE_RANGES[3])
     const [attempt, setAttempt] = useState(0)
-    const [read, setRead] = useState<Read>({ kind: 'loading' })
+    const [read, dispatch] = useReducer(readReducer, { kind: 'loading' })
     const [search, setSearch] = useState('')
-    const snapshot = read.kind === 'loaded' ? read.snapshot : null
+    const loaded = read.kind === 'loaded' ? read : null
     const shown = useMemo(
-        () => matching(snapshot?.lines ?? [], search),
-        [snapshot, search]
+        () => matching(loaded?.lines ?? [], search),
+        [loaded?.lines, search]
     )
+    const linesRef = useRef<HTMLOListElement>(null)
+    const following = loaded?.feed.kind === 'live'
+    const readAgain = () => setAttempt((n) => n + 1)
+    const reconnectAndReadAgain = () => {
+        void reprobe().finally(readAgain)
+    }
 
     useEffect(() => {
-        if (!connected) return
+        if (!reached) return
         let cancelled = false
-        const since = new Date(Date.now() - range.ms).toISOString()
-        setRead({ kind: 'loading' })
-        getServiceLog({ service, since }).then(
+        let tail: ServiceLogTail | null = null
+        const request = {
+            service,
+            since: new Date(Date.now() - range.ms).toISOString(),
+        }
+        const live = reached.getStatus().mode === 'lan'
+        dispatch({ type: 'loading' })
+        const snapshot = live
+            ? reached
+                  .tailServiceLog(request, {
+                      onLine: (line) => {
+                          if (!cancelled) dispatch({ type: 'line', line })
+                      },
+                      onEnd: (reason) => {
+                          if (!cancelled) dispatch({ type: 'ended', reason })
+                      },
+                  })
+                  .then((started) => {
+                      tail = started
+                      if (cancelled) started.close()
+                      return started.snapshot
+                  })
+            : reached.getServiceLog(request)
+        snapshot.then(
             (next) => {
-                if (!cancelled) setRead({ kind: 'loaded', snapshot: next })
+                if (!cancelled)
+                    dispatch({ type: 'loaded', snapshot: next, live })
             },
             (error: unknown) => {
                 if (!cancelled) {
-                    setRead({ kind: 'failed', failure: failureOf(error) })
+                    dispatch({ type: 'failed', failure: failureOf(error) })
                 }
             }
         )
         return () => {
             cancelled = true
+            tail?.close()
         }
-    }, [attempt, connected, getServiceLog, range, service])
+    }, [attempt, range, reached, service])
+
+    useEffect(() => {
+        const list = linesRef.current
+        if (following && list && shown.length > 0) {
+            list.scrollTop = list.scrollHeight
+        }
+    }, [following, shown])
 
     return (
         <div className="mx-auto flex w-full max-w-7xl flex-col gap-6">
@@ -100,7 +240,7 @@ export function ServiceLog({ service }: { service: LoggedService }) {
                             </Link>
                         </Button>
                         <Button
-                            disabled={snapshot === null}
+                            disabled={loaded === null}
                             onClick={() => downloadLines(service, shown)}
                             size="sm"
                             variant="outline"
@@ -110,7 +250,7 @@ export function ServiceLog({ service }: { service: LoggedService }) {
                         </Button>
                     </>
                 }
-                description="Redacted output from this service, read from your Controller when you open it."
+                description="Redacted output from this service, read from your Controller. It updates live on your Home network."
                 eyebrow="Service log"
                 title={serviceLabel(service)}
             />
@@ -144,15 +284,30 @@ export function ServiceLog({ service }: { service: LoggedService }) {
             {read.kind === 'failed' ? (
                 <FailureNotice
                     failure={read.failure}
-                    onRetry={() => setAttempt((n) => n + 1)}
+                    onRetry={
+                        read.failure === 'tailNeedsLan'
+                            ? reconnectAndReadAgain
+                            : readAgain
+                    }
                     service={service}
                 />
             ) : (
                 <Card>
                     <CardContent className="flex flex-col gap-3">
-                        {snapshot ? (
+                        {loaded ? (
                             <>
-                                {snapshot.truncated ? (
+                                {loaded.feed.kind === 'ended' ? (
+                                    <EndedNotice
+                                        onResume={
+                                            loaded.feed.reason === 'lanLost'
+                                                ? reconnectAndReadAgain
+                                                : readAgain
+                                        }
+                                        reason={loaded.feed.reason}
+                                        service={service}
+                                    />
+                                ) : null}
+                                {loaded.truncated ? (
                                     <div className="flex gap-3 rounded-lg border border-warning/30 bg-warning/5 p-3">
                                         <ScissorsIcon className="mt-0.5 size-4 shrink-0 text-warning" />
                                         <div className="text-sm">
@@ -168,11 +323,20 @@ export function ServiceLog({ service }: { service: LoggedService }) {
                                         </div>
                                     </div>
                                 ) : null}
-                                <p className="text-muted-foreground text-xs">
-                                    {search
-                                        ? `${shown.length} of ${snapshot.lines.length} lines`
-                                        : `${snapshot.lines.length} lines`}
-                                </p>
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <p className="text-muted-foreground text-xs">
+                                        {lineCount(loaded, shown, search)}
+                                    </p>
+                                    <FeedControls
+                                        feed={loaded.feed}
+                                        onPause={() =>
+                                            dispatch({ type: 'pause' })
+                                        }
+                                        onResume={() =>
+                                            dispatch({ type: 'resume' })
+                                        }
+                                    />
+                                </div>
                                 {search && shown.length === 0 ? (
                                     <p className="text-muted-foreground text-sm">
                                         No loaded line contains “{search}”.
@@ -181,6 +345,7 @@ export function ServiceLog({ service }: { service: LoggedService }) {
                                     <ol
                                         aria-label="Log lines"
                                         className="max-h-[65vh] overflow-auto rounded-md bg-muted/40 p-3 font-mono text-xs leading-relaxed"
+                                        ref={linesRef}
                                     >
                                         {shown.map((line, index) => (
                                             <li
@@ -200,6 +365,117 @@ export function ServiceLog({ service }: { service: LoggedService }) {
                 </Card>
             )}
         </div>
+    )
+}
+
+function lineCount(
+    loaded: { lines: string[]; dropped: boolean },
+    shown: string[],
+    search: string
+): string {
+    const total = loaded.lines.length.toLocaleString('en-US')
+    const count = search
+        ? `${shown.length.toLocaleString('en-US')} of ${total} lines`
+        : `${total} lines`
+    return loaded.dropped
+        ? `${count} · older lines dropped to keep the latest ${MAX_LINES.toLocaleString('en-US')}`
+        : count
+}
+
+function FeedControls({
+    feed,
+    onPause,
+    onResume,
+}: {
+    feed: Feed
+    onPause: () => void
+    onResume: () => void
+}) {
+    switch (feed.kind) {
+        case 'snapshot':
+            return (
+                <p className="text-muted-foreground text-xs">
+                    Snapshot. Live tail works on your Home network.
+                </p>
+            )
+        case 'ended':
+            return null
+        case 'live':
+            return (
+                <div className="flex items-center gap-2">
+                    <span className="flex items-center gap-1.5 font-medium text-success text-xs">
+                        <span className="size-2 animate-pulse rounded-full bg-success" />
+                        Live
+                    </span>
+                    <Button onClick={onPause} size="sm" variant="outline">
+                        <PauseIcon data-icon="inline-start" />
+                        Pause
+                    </Button>
+                </div>
+            )
+        case 'paused':
+            return (
+                <div className="flex items-center gap-2">
+                    <span className="text-muted-foreground text-xs">
+                        Paused
+                        {feed.held.length > 0
+                            ? ` · ${feed.held.length.toLocaleString('en-US')} new ${feed.held.length === 1 ? 'line' : 'lines'}`
+                            : ''}
+                    </span>
+                    <Button onClick={onResume} size="sm" variant="outline">
+                        <PlayIcon data-icon="inline-start" />
+                        Resume
+                    </Button>
+                </div>
+            )
+    }
+}
+
+function EndedNotice({
+    reason,
+    service,
+    onResume,
+}: {
+    reason: ServiceLogTailEndReason
+    service: LoggedService
+    onResume: () => void
+}) {
+    const label = serviceLabel(service)
+    const copy = {
+        lanLost: {
+            icon: WifiOffIcon,
+            title: 'Live tail needs the Home network',
+            description:
+                'This browser lost its connection to your Controller on the Home network, so these lines stopped updating.',
+            action: 'Try again',
+        },
+        idle: {
+            icon: TimerOffIcon,
+            title: 'Live tail stopped after 30 minutes without activity',
+            description:
+                'Nemu ends a live tail nobody is using, so these lines stopped updating.',
+            action: 'Resume live tail',
+        },
+        closed: {
+            icon: CircleStopIcon,
+            title: 'Live tail ended',
+            description: `The ${label} log stopped, for example because the service restarted, so these lines stopped updating.`,
+            action: 'Resume live tail',
+        },
+    }[reason]
+    const Icon = copy.icon
+    return (
+        <output className="flex flex-col gap-3 rounded-lg border border-warning/30 bg-warning/5 p-3 sm:flex-row sm:items-center">
+            <Icon className="size-4 shrink-0 text-warning" />
+            <div className="min-w-0 flex-1 text-sm">
+                <p className="font-medium">{copy.title}</p>
+                <p className="text-muted-foreground">{copy.description}</p>
+            </div>
+            <Button onClick={onResume} size="sm" variant="outline">
+                <RefreshCwIcon data-icon="inline-start" />
+                {copy.action}
+            </Button>
+        </output>
     )
 }
 
@@ -225,6 +501,20 @@ function FailureNotice({
             icon: TriangleAlertIcon,
             title: "The Log reader can't be reached",
             description: `Nemu reads every Service log through the Log reader, so this says nothing about ${label} itself. ${label}’s own status is on the System page.`,
+            retry: true,
+        },
+        tailLimitReached: {
+            icon: TriangleAlertIcon,
+            title: '4 Service logs are already live on this Controller',
+            description:
+                'A Controller runs at most 4 live tails at once. Close a Service log open in another tab or on another device, then retry.',
+            retry: true,
+        },
+        tailNeedsLan: {
+            icon: WifiOffIcon,
+            title: 'Live tail needs the Home network',
+            description:
+                'This browser is no longer reaching your Controller on the Home network. Retry to read a snapshot instead.',
             retry: true,
         },
         unreadable: {
