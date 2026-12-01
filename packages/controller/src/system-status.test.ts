@@ -72,6 +72,7 @@ for (const via of ['lan', 'relay'] as const) {
                     error instanceof ApiError &&
                     error.code === 'inactive_membership'
             )
+            assert.equal(connection.getStatus().mode, via)
         })
     })
 }
@@ -84,5 +85,32 @@ describe('System status while unreachable', () => {
         await connection.reprobe()
         await assert.rejects(connection.getSystemStatus())
         assert.deepEqual(controller.systemStatusRequests, [])
+    })
+
+    it('falls back to the Relay when a read over LAN fails', async () => {
+        const controller = home()
+        const connection = await connected('lan', controller)
+        controller.lanReachable = false
+        for (const transport of controller.connectedTransports()) {
+            transport.fail()
+        }
+        await assert.rejects(connection.getSystemStatus())
+        assert.equal(connection.getStatus().mode, 'relay')
+        assert.deepEqual(
+            await connection.getSystemStatus(),
+            controller.systemStatus
+        )
+    })
+
+    it('reports the Controller unreachable when a read over LAN fails and the Relay finds nothing', async () => {
+        const controller = home()
+        const connection = await connected('lan', controller)
+        controller.goOffline()
+        await assert.rejects(connection.getSystemStatus())
+        assert.equal(connection.getStatus().mode, 'offline')
+        assert.deepEqual(connection.getUnreachable(), {
+            homeNetwork: true,
+            relay: true,
+        })
     })
 })
