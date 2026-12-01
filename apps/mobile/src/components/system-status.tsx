@@ -21,7 +21,7 @@ import { ActivityIndicator, ScrollView, View } from 'react-native'
 
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
-import { errorMessage } from '~/lib/connection'
+import { errorMessage, isConnected } from '~/lib/connection'
 
 const REFRESH_EVERY_MS = 5_000
 
@@ -51,7 +51,7 @@ export function SystemStatusView({
     now?: () => Date
 }) {
     const { status, unreachable, getSystemStatus } = useController()
-    const connected = status.mode === 'lan' || status.mode === 'relay'
+    const connected = isConnected(status)
     const polling = active && connected
     const [last, setLast] = useState<LastRead | null>(null)
     const [failure, setFailure] = useState<string | null>(null)

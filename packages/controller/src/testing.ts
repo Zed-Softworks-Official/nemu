@@ -1117,11 +1117,6 @@ function requireName(raw: string): string {
     return name
 }
 
-/**
- * Connectors that route discovery, identify, LAN, and Relay to fake
- * Controllers. Discovery returns the first reachable Controller whose
- * `baseUrl` is a candidate (or any reachable one without candidates).
- */
 /** A healthy Raspberry Pi 5 Controller with every service up. */
 export function healthySystemStatus(): SystemStatus {
     const gib = 1024 ** 3
@@ -1173,6 +1168,11 @@ export function healthySystemStatus(): SystemStatus {
     }
 }
 
+/**
+ * Connectors that route discovery, identify, LAN, and Relay to fake
+ * Controllers. Discovery returns the first reachable Controller whose
+ * `baseUrl` is a candidate (or any reachable one without candidates).
+ */
 export function fakeControllerConnectors(
     ...controllers: FakeController[]
 ): ControllerConnectors {
