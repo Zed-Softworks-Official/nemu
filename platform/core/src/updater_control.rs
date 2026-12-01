@@ -75,9 +75,7 @@ impl SocketUpdater {
             _ => call(),
         }
     }
-}
 
-impl SocketUpdater {
     fn status_within(&self, timeout: Duration) -> Result<ReleaseStatus, String> {
         let value = self.request(json!({ "op": "status" }), timeout)?;
         let status = value
