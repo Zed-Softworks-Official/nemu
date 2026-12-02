@@ -47,6 +47,16 @@ RUN usermod --login nemu --move-home --home /home/nemu node \
     && mkdir -p /data \
     && chown nemu:nemu /data
 
+# noble sends HCI commands on a raw socket, which needs CAP_NET_RAW. Compose's
+# cap_add does not reach a non-root process, so the node binary carries the
+# capability itself. Only NET_RAW, which Docker grants by default: a file
+# capability the container's bounding set lacks makes every exec fail.
+RUN apt-get update \
+    && apt-get install --yes --no-install-recommends libcap2-bin \
+    && setcap cap_net_raw+ep "$(readlink -f /usr/local/bin/node)" \
+    && apt-get purge --yes --auto-remove libcap2-bin \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 
 COPY --from=builder /src/node_modules node_modules
