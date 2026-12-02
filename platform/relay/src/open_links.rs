@@ -9,6 +9,7 @@ use std::sync::Mutex;
 
 use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{mpsc, watch};
+use tokio::time::Instant;
 use tracing::debug;
 use uuid::Uuid;
 
@@ -42,6 +43,8 @@ struct Entry {
     pushes: mpsc::Sender<SealedPush>,
     /// The first Access Client authenticated on the link.
     client: Option<Uuid>,
+    /// When that client last sent a request on the link.
+    heard_at: Instant,
     /// Never sent on: removing the entry drops it, which ends [`Pushes`].
     _open: watch::Sender<()>,
 }
@@ -82,6 +85,7 @@ impl OpenLinks {
             Entry {
                 pushes,
                 client: None,
+                heard_at: Instant::now(),
                 _open: open,
             },
         );
@@ -132,6 +136,23 @@ impl OpenLinks {
         }
         link.client = Some(client);
         true
+    }
+
+    /// Notes that the link's Access Client just sent a request on it.
+    pub(crate) fn heard(&self, id: LocalLinkId) {
+        if let Some(link) = self.lock().links.get_mut(&id) {
+            link.heard_at = Instant::now();
+        }
+    }
+
+    /// When the link's Access Client last sent a request on it, or `None`
+    /// once the link is closed.
+    pub(crate) fn heard_at(&self, id: LocalLinkId) -> Option<Instant> {
+        self.lock()
+            .links
+            .get(&id)
+            .filter(|link| !link.pushes.is_closed())
+            .map(|link| link.heard_at)
     }
 
     /// Hands `push` to the link. Returns `false` once the link is closed,

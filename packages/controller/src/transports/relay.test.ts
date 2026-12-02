@@ -1571,6 +1571,20 @@ describe('RelayTransport Access Client approvals', () => {
         state: 'pending' as const,
     }
 
+    it('emits requests and decisions pushed on the capability watch', async () => {
+        await withWatch({}, async ({ mailbox, events }) => {
+            const pending = { type: 'accessClientApproval', approval }
+            const denied = {
+                type: 'accessClientApproval',
+                approval: { ...approval, state: 'denied' },
+            }
+            await mailbox.push(pending)
+            await mailbox.push(denied)
+            await until(() => events.length === 2)
+            assert.deepEqual(events, [pending, denied])
+        })
+    })
+
     it('lists pending requests and decides one, sealed like any request', async () => {
         await withRelay(
             {
