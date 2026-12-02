@@ -1304,6 +1304,56 @@ async fn a_push_goes_down_an_open_local_link_and_never_also_over_the_relay() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_approval_request_is_pushed_to_each_approver_down_one_path() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut owner = home.client("user_owner", "owner", 1).await;
+    let mut member = home.client("user_member", "member", 2).await;
+    let mut other = home.client("user_other", "member", 3).await;
+    let mut relay = push_loop(&home);
+    let mut owner_watch = owner.watch(&home, "owner-relay", None).await;
+    member.watch(&home, "member-relay", None).await;
+    let (link, mut link_pushes) = home.state().open_links.open();
+    let mut member_on_link = member
+        .watch_on(&home, RequestPath::LocalLink(link), "member-link", None)
+        .await;
+    other.watch(&home, "other-relay", None).await;
+
+    let approval_id =
+        test_support::request_approval(&home.state().home, "user_member", "new phone", 9).await;
+
+    // The requesting Membership's client has a Local link, so its push goes
+    // there and not also over the Relay.
+    let on_link = member.open_push(&mut member_on_link, &next_link_push(&mut link_pushes).await);
+    assert_eq!(on_link["type"], "accessClientApproval", "{on_link}");
+    assert_eq!(on_link["approval"]["approvalId"], approval_id.as_str());
+    assert_eq!(on_link["approval"]["state"], "pending");
+    // The Owner may decide it; the other Member may not, so it sees nothing.
+    let on_relay = next_push(&mut relay).await;
+    assert_eq!(on_relay.header.request_id, "owner-relay");
+    let for_owner = owner.open_push(&mut owner_watch, &on_relay);
+    assert_eq!(for_owner, on_link);
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(
+        relay.try_recv().is_err(),
+        "an extra push went over the Relay"
+    );
+
+    // Deciding it is pushed too.
+    let sent = owner.seal(
+        "decide",
+        json!({ "type": "decideAccessClientApproval", "approvalId": approval_id, "decision": "deny" }),
+    );
+    assert_eq!(
+        home.exchange(&owner, &sent).await["approval"]["state"],
+        "denied"
+    );
+    let decided = member.open_push(&mut member_on_link, &next_link_push(&mut link_pushes).await);
+    assert_eq!(decided["approval"]["state"], "denied", "{decided}");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn commissioning_progress_is_sealed_on_the_capability_watch() {
     let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;

@@ -42,6 +42,7 @@ import {
     importHistoryBackupMessageSchema,
 } from './history.ts'
 import {
+    accessClientApprovalEventSchema,
     accessClientApprovalRelayReplySchemas,
     accessClientApprovalRelayRequestSchemas,
 } from './local-pairing.ts'
@@ -272,13 +273,14 @@ export const controllerReplySchema = z.union([
 export type ControllerReply = z.infer<typeof controllerReplySchema>
 
 /**
- * One push on a capability watch: its changes and snapshots, and
- * commissioning progress.
+ * One push on a capability watch: its changes and snapshots, commissioning
+ * progress, and the approval requests its Access Client may decide.
  */
 export const capabilityWatchPushSchema = z.union([
     capabilityChangeEventSchema,
     capabilitySnapshotEventSchema,
     commissioningStepEventSchema,
+    accessClientApprovalEventSchema,
 ])
 export type CapabilityWatchPush = z.infer<typeof capabilityWatchPushSchema>
 
