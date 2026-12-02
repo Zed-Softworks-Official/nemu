@@ -189,6 +189,46 @@ pub async fn is_claimable(pool: &DbPool, now: DateTime<Utc>) -> Result<bool, Str
     Ok(matches!(status(pool, now).await?, ClaimStatus::Open { .. }))
 }
 
+/// Whether Core answers a Local link offer from the Account `subject`, whose
+/// Convex-verified email is `email` (ADR-0044). A claimed Home answers only
+/// an Account with a Membership in it or a pending Invitation to it; an
+/// unclaimed one answers anyone while its Claim window is open, and nobody
+/// otherwise.
+pub async fn may_open_link(
+    pool: &DbPool,
+    subject: &str,
+    email: Option<&str>,
+    now: DateTime<Utc>,
+) -> Result<bool, String> {
+    let subject = subject.trim().to_string();
+    let email = email.and_then(|email| normalize_email(email).ok());
+    interact(pool, move |conn| {
+        match status_on(conn, now)? {
+            ClaimStatus::Open { .. } => return Ok(true),
+            ClaimStatus::Closed => return Ok(false),
+            ClaimStatus::Claimed { .. } => {}
+        }
+        if subject.is_empty() {
+            return Ok(false);
+        }
+        let member = diesel::select(diesel::dsl::exists(
+            members::table.filter(members::user_id.eq(&subject)),
+        ))
+        .get_result::<bool>(conn)?;
+        let Some(email) = email.filter(|_| !member) else {
+            return Ok(member);
+        };
+        Ok(diesel::select(diesel::dsl::exists(
+            members::table
+                .filter(members::email.eq(email))
+                .filter(members::status.eq("pending"))
+                .filter(members::user_id.is_null().or(members::user_id.eq(&subject))),
+        ))
+        .get_result::<bool>(conn)?)
+    })
+    .await
+}
+
 fn registered_on(conn: &mut Conn, controller_id: &str) -> Result<bool, anyhow::Error> {
     identity::registered_on(conn, controller_id).map_err(anyhow::Error::msg)
 }

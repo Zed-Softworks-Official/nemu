@@ -85,6 +85,30 @@ describe('Connection-setup mailbox', () => {
         expect(await controller.query(api.setup.offersForMe, {})).toEqual([])
     })
 
+    test("the Controller reads the poster's verified email, so Core can tell an invitee", async () => {
+        const { t, controller } = setup()
+        await seedController(t)
+        const invitee = t.withIdentity({
+            subject: 'invitee-1',
+            issuer: 'https://clerk.nemu.test',
+            email: ' Invitee@Example.com ',
+        })
+
+        const setupId = await invitee.mutation(api.setup.postOffer, {
+            controllerId: CONTROLLER_ID,
+            offer: OFFER,
+        })
+
+        expect(await controller.query(api.setup.offersForMe, {})).toEqual([
+            {
+                setupId,
+                offer: OFFER,
+                accountId: 'invitee-1',
+                accountEmail: 'invitee@example.com',
+            },
+        ])
+    })
+
     test('only the Controller it names reads an offer or answers it', async () => {
         const { t, client } = setup()
         await seedController(t)

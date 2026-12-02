@@ -24,6 +24,7 @@ use webrtc::peer_connection::{
 use super::fixture::{CONTROLLER_ID, Client, Home, identity_body, pair};
 use super::service_log_tests::FakeLogReader;
 use crate::local_link::LocalLinks;
+use crate::local_link::OfferRefused;
 use nemu_home::relay_crypto::envelope::{
     RequestHeader, RequestKeys, SealedPush, SealedRequest, SealedResponse, open_push,
     open_response, seal_request,
@@ -278,7 +279,75 @@ fn offer_from(account_id: &str, browser: &Browser) -> LinkOffer {
         setup_id: "setup-1".into(),
         offer: browser.offer.clone(),
         account_id: account_id.into(),
+        account_email: None,
     }
+}
+
+fn offer_with_email(account_id: &str, email: &str, browser: &Browser) -> LinkOffer {
+    LinkOffer {
+        account_email: Some(email.into()),
+        ..offer_from(account_id, browser)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_claimed_controller_answers_only_its_members_and_invitees() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    home.member(Some("owner-1"), "owner@example.com", "owner", "active")
+        .await;
+    home.member(None, "invitee@example.com", "member", "pending")
+        .await;
+    let links = loopback_links(&home, EndpointConfig::default());
+    let browser = Browser::offer().await;
+
+    links
+        .answer_offer(&offer_from("owner-1", &browser))
+        .await
+        .expect("a Member's offer is answered");
+    links
+        .answer_offer(&offer_with_email(
+            "invitee-1",
+            "Invitee@Example.com",
+            &browser,
+        ))
+        .await
+        .expect("an invitee's offer is answered");
+    for stranger in [
+        offer_from("stranger-1", &browser),
+        offer_with_email("stranger-1", "stranger@example.com", &browser),
+    ] {
+        assert!(matches!(
+            links.answer_offer(&stranger).await.unwrap_err(),
+            OfferRefused::NotForThisAccount
+        ));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_unclaimed_controller_answers_anyone_only_while_its_claim_window_is_open() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let links = loopback_links(&home, EndpointConfig::default());
+    let browser = Browser::offer().await;
+
+    assert!(matches!(
+        links
+            .answer_offer(&offer_from("stranger-1", &browser))
+            .await
+            .unwrap_err(),
+        OfferRefused::NotForThisAccount
+    ));
+    nemu_home::pairing::claim::open_on_boot(&home.state.db, CONTROLLER_ID, chrono::Utc::now())
+        .await
+        .unwrap()
+        .expect("the window opens");
+    links
+        .answer_offer(&offer_from("stranger-1", &browser))
+        .await
+        .expect("anyone may claim while the window is open");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -291,7 +360,7 @@ async fn a_browser_reaches_the_handler_as_a_local_link_with_a_signed_host_only_a
     let mut browser = Browser::offer().await;
 
     let signed = links
-        .answer_offer(&offer_from("account-1", &browser))
+        .answer_offer(&offer_from("user-1", &browser))
         .await
         .unwrap();
 
@@ -327,7 +396,7 @@ async fn an_envelope_larger_than_64_kb_reaches_the_handler_over_webrtc() {
     let links = loopback_links(&home, EndpointConfig::default());
     let mut browser = Browser::offer().await;
     let signed = links
-        .answer_offer(&offer_from("account-1", &browser))
+        .answer_offer(&offer_from("user-1", &browser))
         .await
         .unwrap();
     browser.accept_answer(&signed.answer).await;
@@ -347,6 +416,10 @@ async fn an_envelope_larger_than_64_kb_reaches_the_handler_over_webrtc() {
 async fn an_account_gets_only_as_many_links_as_the_limit() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let home = Home::new().await;
+    home.member(Some("account-1"), "one@example.com", "owner", "active")
+        .await;
+    home.member(Some("account-2"), "two@example.com", "member", "active")
+        .await;
     let links = loopback_links(
         &home,
         EndpointConfig {
@@ -367,7 +440,7 @@ async fn an_account_gets_only_as_many_links_as_the_limit() {
             .answer_offer(&offer_from("account-1", &second))
             .await
             .unwrap_err(),
-        LinkError::TooManyLinks
+        OfferRefused::Link(LinkError::TooManyLinks)
     ));
     links
         .answer_offer(&offer_from("account-2", &second))
@@ -390,7 +463,7 @@ async fn a_link_an_access_client_claims_frees_its_accounts_unpaired_slot() {
     );
     let mut first = Browser::offer().await;
     let signed = links
-        .answer_offer(&offer_from("account-1", &first))
+        .answer_offer(&offer_from("user-1", &first))
         .await
         .unwrap();
     first.accept_answer(&signed.answer).await;
@@ -402,7 +475,7 @@ async fn a_link_an_access_client_claims_frees_its_accounts_unpaired_slot() {
     // second tab of the same Account gets its own link.
     let second = Browser::offer().await;
     links
-        .answer_offer(&offer_from("account-1", &second))
+        .answer_offer(&offer_from("user-1", &second))
         .await
         .expect("the claimed link no longer holds the Account's slot");
 }
@@ -412,6 +485,8 @@ async fn a_link_an_access_client_claims_frees_its_accounts_unpaired_slot() {
 async fn an_idle_link_is_closed() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let home = Home::new().await;
+    home.member(Some("account-1"), "one@example.com", "owner", "active")
+        .await;
     let links = loopback_links(
         &home,
         EndpointConfig {
@@ -506,7 +581,7 @@ async fn the_updater_link_is_set_up_through_core_which_signs_the_updaters_answer
     let links = loopback_links(&home, EndpointConfig::default());
     let mut browser = Browser::offer().await;
     let signed = links
-        .answer_offer(&offer_from("account-1", &browser))
+        .answer_offer(&offer_from("user-1", &browser))
         .await
         .unwrap();
     browser.accept_answer(&signed.answer).await;

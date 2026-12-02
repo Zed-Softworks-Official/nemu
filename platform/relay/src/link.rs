@@ -73,6 +73,10 @@ pub struct LinkOffer {
     /// The poster's identity reference, which the per-client link limit is
     /// keyed on: a browser has no Access Client before it pairs.
     pub account_id: String,
+    /// The poster's email, as Convex verified it, so Core can tell an
+    /// invitee whose Invitation names only an email.
+    #[serde(default)]
+    pub account_email: Option<String>,
 }
 
 /// Answers browser offers. Core's WebRTC endpoint implements it; the Relay
