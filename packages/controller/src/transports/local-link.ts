@@ -39,6 +39,12 @@ export type LocalLinkOptions = {
     keepaliveMs?: number
     /** How long a pairing handshake waits for Core's reply. */
     handshakeTimeoutMs?: number
+    /**
+     * How long a reply or push waits to be read. Past the envelope
+     * client's command timeout nobody asks for it: a late reply, or a
+     * line pushed to a tail already closed.
+     */
+    holdMs?: number
 }
 
 /**
@@ -47,7 +53,11 @@ export type LocalLinkOptions = {
  */
 const MAX_HELD = 512
 
-type Held = CarriedEnvelope & { accessClientId: string; requestId: string }
+type Held = CarriedEnvelope & {
+    accessClientId: string
+    requestId: string
+    heldAt: number
+}
 
 type WaitingHandshake = {
     resolve(reply: PairingHandshakeReply): void
@@ -74,6 +84,7 @@ export class LocalLink {
     private readonly listeners = new Set<(event: CarrierEvent) => void>()
     private readonly ended = new AbortController()
     private readonly handshakeTimeoutMs: number
+    private readonly holdMs: number
     private waiting: WaitingHandshake | null = null
     private handshakes: Promise<unknown> = Promise.resolve()
     private readonly keepalive: ReturnType<typeof setInterval>
@@ -81,6 +92,7 @@ export class LocalLink {
 
     constructor(attach: AttachLinkPipe, options: LocalLinkOptions = {}) {
         this.handshakeTimeoutMs = options.handshakeTimeoutMs ?? 10_000
+        this.holdMs = options.holdMs ?? 60_000
         this.pipe = attach({
             message: (text) => this.receive(text),
             close: () => this.end(),
@@ -206,12 +218,17 @@ export class LocalLink {
             return
         }
         const { header } = message.sealed
+        const now = Date.now()
+        while (this.held[0] && now - this.held[0].heldAt > this.holdMs) {
+            this.held.shift()
+        }
         this.held.push({
             id: `link-${this.nextId++}`,
             kind: message.type,
             sealed: message.sealed,
             accessClientId: header.accessClientId,
             requestId: header.requestId,
+            heldAt: now,
         })
         if (this.held.length > MAX_HELD) {
             // The reader has fallen behind: a fresh link, not a lost reply.

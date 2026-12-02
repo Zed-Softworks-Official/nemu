@@ -4,7 +4,9 @@ import type { LinkPipeEvents } from './local-link.ts'
 import { LocalLink } from './local-link.ts'
 
 /** A Local link over a pipe the test speaks for Core on. */
-function linkToCore(options: { handshakeTimeoutMs?: number } = {}) {
+function linkToCore(
+    options: { handshakeTimeoutMs?: number; holdMs?: number } = {}
+) {
     const core = {
         events: null as LinkPipeEvents | null,
         sent: [] as string[],
@@ -72,5 +74,16 @@ describe('LocalLink', () => {
         for (let i = 0; i <= 512; i++) core.reply(response(`request-${i}`))
 
         assert.equal(link.isOpen(), false)
+    })
+
+    it('drops replies nobody read in time, so late ones do not close the link', async () => {
+        const { link, core } = linkToCore({ holdMs: 50 })
+        for (let i = 0; i < 400; i++) core.reply(response(`late-${i}`))
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        for (let i = 0; i < 400; i++) core.reply(response(`later-${i}`))
+
+        assert.equal(link.isOpen(), true)
+        assert.equal(link.read('client', ['late-0']).length, 0)
+        assert.equal(link.read('client', ['later-0']).length, 1)
     })
 })
