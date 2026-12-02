@@ -9,6 +9,7 @@ import {
     deriveControllerId,
     ed25519PublicKey,
     ed25519Signer,
+    type LocalLinkPeer,
     signLocalLinkAnswer,
 } from '@nemu/protocol/relay-crypto'
 import { ControllerConnection } from './connection.ts'
@@ -78,7 +79,7 @@ function release(
     }
 }
 
-async function home() {
+async function home(answerPeer: LocalLinkPeer = 'updater') {
     let releaseStatus = release()
     const controller: FakeRelayMailbox = new FakeRelayMailbox({
         controllerId: HOME,
@@ -98,6 +99,7 @@ async function home() {
                     const signed = await signLocalLinkAnswer(
                         ed25519Signer(secret),
                         {
+                            peer: answerPeer,
                             controllerId: HOME,
                             publicKey: ed25519PublicKey(secret),
                             offer: String(message.offer),
@@ -162,6 +164,18 @@ function coreGoesDown(core: FakeLinkController): void {
 }
 
 describe('The Updater link', () => {
+    it("is refused when Core's signature is for its own link, not the Updater's", async () => {
+        const { core, updater, connect } = await home('core')
+        const connection = connect()
+
+        await connection.start()
+        await settle()
+
+        assert.equal(connection.getStatus().mode, 'lan')
+        assert.equal(core.open, 1)
+        assert.equal(updater.open, 0)
+    })
+
     it('is set up through Core and follows the Update while Core is down', async () => {
         const { controller, core, updater, connect, setRelease } = await home()
         const connection = connect()

@@ -27,7 +27,7 @@ use crate::local_link::LocalLinks;
 use nemu_home::relay_crypto::envelope::{
     RequestHeader, RequestKeys, SealedRequest, SealedResponse, open_response, seal_request,
 };
-use nemu_home::relay_crypto::local_link_answer::sign_answer;
+use nemu_home::relay_crypto::local_link_answer::{AnswerPeer, sign_answer};
 use nemu_home::relay_crypto::replay::ReplayWindow;
 use nemu_home::updater_control::{
     ReleaseStatus, SwitchChannelOutcome, UpdaterControl, UpdaterLinkAnswer,
@@ -526,6 +526,7 @@ async fn the_updater_link_is_set_up_through_core_which_signs_the_updaters_answer
     assert_eq!(answered_for, &client.access_client_id);
     let vouched = sign_answer(
         &home.state.identity.keypair.signing_key,
+        AnswerPeer::Updater,
         CONTROLLER_ID,
         &to_updater.offer,
         &updaters.answer,

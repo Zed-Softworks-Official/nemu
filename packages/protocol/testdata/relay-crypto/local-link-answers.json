@@ -16,6 +16,7 @@
         {
             "name": "signed answer",
             "expected": {
+                "peer": "core",
                 "controllerId": "nemu_0cb1ef35616da6cc1a4985f9bf251b3c",
                 "offer": "v=0\r\no=- 4611731400430051336 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=ice-ufrag:browserufrag\r\na=ice-pwd:browserpasswordbrowserpassword\r\na=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99\r\na=setup:actpass\r\na=mid:0\r\na=sctp-port:5000\r\na=candidate:1 1 udp 2113937151 1f0e6c2a-7d3b-4c55-9a1e-2b8f3d4c5e6f.local 54400 typ host\r\n"
             },
@@ -26,12 +27,28 @@
                 "fingerprint": "sha-256 3C:4E:0B:91:7A:22:5F:D8:61:0C:9E:B4:47:13:A2:6D:F0:88:39:CE:57:1B:E4:72:9A:05:D6:33:8F:C1:6E:20",
                 "signature": "gl7422nTWHu1orUmdI94AdXQn06dZI9PKaF8_6FgGpIsceRniUFXQEDLDYMG_L5OJrXG0TeIKKzA0YKdJfHEDA"
             }
+        },
+        {
+            "name": "the Updater's answer, vouched for by Core",
+            "expected": {
+                "peer": "updater",
+                "controllerId": "nemu_0cb1ef35616da6cc1a4985f9bf251b3c",
+                "offer": "v=0\r\no=- 4611731400430051336 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=ice-ufrag:browserufrag\r\na=ice-pwd:browserpasswordbrowserpassword\r\na=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99\r\na=setup:actpass\r\na=mid:0\r\na=sctp-port:5000\r\na=candidate:1 1 udp 2113937151 1f0e6c2a-7d3b-4c55-9a1e-2b8f3d4c5e6f.local 54400 typ host\r\n"
+            },
+            "signed": {
+                "controllerId": "nemu_0cb1ef35616da6cc1a4985f9bf251b3c",
+                "publicKey": "Hfuhiv_xFocpbRWgqPv5gwFaqyYemu3a-6xNjFj3oT4",
+                "answer": "v=0\r\no=- 2210837418620716542 2 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=ice-ufrag:controllerufrag\r\na=ice-pwd:controllerpasswordcontrollerpass\r\na=fingerprint:sha-256 3C:4E:0B:91:7A:22:5F:D8:61:0C:9E:B4:47:13:A2:6D:F0:88:39:CE:57:1B:E4:72:9A:05:D6:33:8F:C1:6E:20\r\na=setup:active\r\na=mid:0\r\na=sctp-port:5000\r\na=candidate:1 1 udp 2130706431 192.168.1.20 6368 typ host\r\na=end-of-candidates\r\n",
+                "fingerprint": "sha-256 3C:4E:0B:91:7A:22:5F:D8:61:0C:9E:B4:47:13:A2:6D:F0:88:39:CE:57:1B:E4:72:9A:05:D6:33:8F:C1:6E:20",
+                "signature": "hQwCHG6X09nGzAcj9-DEoZm60TCIYAGFCnrmdVdHdsVd8o_zua4yYjRNxUBF-q1WH9tIZWxdEKNAHSR5SQNzBw"
+            }
         }
     ],
     "rejections": [
         {
             "name": "with its answer SDP tampered",
             "expected": {
+                "peer": "core",
                 "controllerId": "nemu_0cb1ef35616da6cc1a4985f9bf251b3c",
                 "offer": "v=0\r\no=- 4611731400430051336 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=ice-ufrag:browserufrag\r\na=ice-pwd:browserpasswordbrowserpassword\r\na=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99\r\na=setup:actpass\r\na=mid:0\r\na=sctp-port:5000\r\na=candidate:1 1 udp 2113937151 1f0e6c2a-7d3b-4c55-9a1e-2b8f3d4c5e6f.local 54400 typ host\r\n"
             },
@@ -47,6 +64,7 @@
         {
             "name": "with another DTLS fingerprint",
             "expected": {
+                "peer": "core",
                 "controllerId": "nemu_0cb1ef35616da6cc1a4985f9bf251b3c",
                 "offer": "v=0\r\no=- 4611731400430051336 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=ice-ufrag:browserufrag\r\na=ice-pwd:browserpasswordbrowserpassword\r\na=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99\r\na=setup:actpass\r\na=mid:0\r\na=sctp-port:5000\r\na=candidate:1 1 udp 2113937151 1f0e6c2a-7d3b-4c55-9a1e-2b8f3d4c5e6f.local 54400 typ host\r\n"
             },
@@ -62,6 +80,7 @@
         {
             "name": "answering another browser's offer",
             "expected": {
+                "peer": "core",
                 "controllerId": "nemu_0cb1ef35616da6cc1a4985f9bf251b3c",
                 "offer": "v=0\r\no=- 4611731400430051336 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=ice-ufrag:otherufrag\r\na=ice-pwd:browserpasswordbrowserpassword\r\na=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99\r\na=setup:actpass\r\na=mid:0\r\na=sctp-port:5000\r\na=candidate:1 1 udp 2113937151 1f0e6c2a-7d3b-4c55-9a1e-2b8f3d4c5e6f.local 54400 typ host\r\n"
             },
@@ -75,8 +94,41 @@
             "code": "bad_signature"
         },
         {
+            "name": "Core's answer presented as the Updater's",
+            "expected": {
+                "peer": "updater",
+                "controllerId": "nemu_0cb1ef35616da6cc1a4985f9bf251b3c",
+                "offer": "v=0\r\no=- 4611731400430051336 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=ice-ufrag:browserufrag\r\na=ice-pwd:browserpasswordbrowserpassword\r\na=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99\r\na=setup:actpass\r\na=mid:0\r\na=sctp-port:5000\r\na=candidate:1 1 udp 2113937151 1f0e6c2a-7d3b-4c55-9a1e-2b8f3d4c5e6f.local 54400 typ host\r\n"
+            },
+            "signed": {
+                "controllerId": "nemu_0cb1ef35616da6cc1a4985f9bf251b3c",
+                "publicKey": "Hfuhiv_xFocpbRWgqPv5gwFaqyYemu3a-6xNjFj3oT4",
+                "answer": "v=0\r\no=- 2210837418620716542 2 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=ice-ufrag:controllerufrag\r\na=ice-pwd:controllerpasswordcontrollerpass\r\na=fingerprint:sha-256 3C:4E:0B:91:7A:22:5F:D8:61:0C:9E:B4:47:13:A2:6D:F0:88:39:CE:57:1B:E4:72:9A:05:D6:33:8F:C1:6E:20\r\na=setup:active\r\na=mid:0\r\na=sctp-port:5000\r\na=candidate:1 1 udp 2130706431 192.168.1.20 6368 typ host\r\na=end-of-candidates\r\n",
+                "fingerprint": "sha-256 3C:4E:0B:91:7A:22:5F:D8:61:0C:9E:B4:47:13:A2:6D:F0:88:39:CE:57:1B:E4:72:9A:05:D6:33:8F:C1:6E:20",
+                "signature": "gl7422nTWHu1orUmdI94AdXQn06dZI9PKaF8_6FgGpIsceRniUFXQEDLDYMG_L5OJrXG0TeIKKzA0YKdJfHEDA"
+            },
+            "code": "bad_signature"
+        },
+        {
+            "name": "the Updater's answer presented as Core's",
+            "expected": {
+                "peer": "core",
+                "controllerId": "nemu_0cb1ef35616da6cc1a4985f9bf251b3c",
+                "offer": "v=0\r\no=- 4611731400430051336 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=ice-ufrag:browserufrag\r\na=ice-pwd:browserpasswordbrowserpassword\r\na=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99\r\na=setup:actpass\r\na=mid:0\r\na=sctp-port:5000\r\na=candidate:1 1 udp 2113937151 1f0e6c2a-7d3b-4c55-9a1e-2b8f3d4c5e6f.local 54400 typ host\r\n"
+            },
+            "signed": {
+                "controllerId": "nemu_0cb1ef35616da6cc1a4985f9bf251b3c",
+                "publicKey": "Hfuhiv_xFocpbRWgqPv5gwFaqyYemu3a-6xNjFj3oT4",
+                "answer": "v=0\r\no=- 2210837418620716542 2 IN IP4 0.0.0.0\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=ice-ufrag:controllerufrag\r\na=ice-pwd:controllerpasswordcontrollerpass\r\na=fingerprint:sha-256 3C:4E:0B:91:7A:22:5F:D8:61:0C:9E:B4:47:13:A2:6D:F0:88:39:CE:57:1B:E4:72:9A:05:D6:33:8F:C1:6E:20\r\na=setup:active\r\na=mid:0\r\na=sctp-port:5000\r\na=candidate:1 1 udp 2130706431 192.168.1.20 6368 typ host\r\na=end-of-candidates\r\n",
+                "fingerprint": "sha-256 3C:4E:0B:91:7A:22:5F:D8:61:0C:9E:B4:47:13:A2:6D:F0:88:39:CE:57:1B:E4:72:9A:05:D6:33:8F:C1:6E:20",
+                "signature": "hQwCHG6X09nGzAcj9-DEoZm60TCIYAGFCnrmdVdHdsVd8o_zua4yYjRNxUBF-q1WH9tIZWxdEKNAHSR5SQNzBw"
+            },
+            "code": "bad_signature"
+        },
+        {
             "name": "for another Controller ID",
             "expected": {
+                "peer": "core",
                 "controllerId": "nemu_3b952cf4e94d721ca28b805e02f05be2",
                 "offer": "v=0\r\no=- 4611731400430051336 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=ice-ufrag:browserufrag\r\na=ice-pwd:browserpasswordbrowserpassword\r\na=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99\r\na=setup:actpass\r\na=mid:0\r\na=sctp-port:5000\r\na=candidate:1 1 udp 2113937151 1f0e6c2a-7d3b-4c55-9a1e-2b8f3d4c5e6f.local 54400 typ host\r\n"
             },
@@ -92,6 +144,7 @@
         {
             "name": "claiming the Controller ID with another key",
             "expected": {
+                "peer": "core",
                 "controllerId": "nemu_0cb1ef35616da6cc1a4985f9bf251b3c",
                 "offer": "v=0\r\no=- 4611731400430051336 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=ice-ufrag:browserufrag\r\na=ice-pwd:browserpasswordbrowserpassword\r\na=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99\r\na=setup:actpass\r\na=mid:0\r\na=sctp-port:5000\r\na=candidate:1 1 udp 2113937151 1f0e6c2a-7d3b-4c55-9a1e-2b8f3d4c5e6f.local 54400 typ host\r\n"
             },
@@ -107,6 +160,7 @@
         {
             "name": "signing a fingerprint its SDP does not carry",
             "expected": {
+                "peer": "core",
                 "controllerId": "nemu_0cb1ef35616da6cc1a4985f9bf251b3c",
                 "offer": "v=0\r\no=- 4611731400430051336 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=ice-ufrag:browserufrag\r\na=ice-pwd:browserpasswordbrowserpassword\r\na=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99\r\na=setup:actpass\r\na=mid:0\r\na=sctp-port:5000\r\na=candidate:1 1 udp 2113937151 1f0e6c2a-7d3b-4c55-9a1e-2b8f3d4c5e6f.local 54400 typ host\r\n"
             },
@@ -122,6 +176,7 @@
         {
             "name": "with a truncated signature",
             "expected": {
+                "peer": "core",
                 "controllerId": "nemu_0cb1ef35616da6cc1a4985f9bf251b3c",
                 "offer": "v=0\r\no=- 4611731400430051336 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\na=group:BUNDLE 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\na=ice-ufrag:browserufrag\r\na=ice-pwd:browserpasswordbrowserpassword\r\na=fingerprint:sha-256 AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99\r\na=setup:actpass\r\na=mid:0\r\na=sctp-port:5000\r\na=candidate:1 1 udp 2113937151 1f0e6c2a-7d3b-4c55-9a1e-2b8f3d4c5e6f.local 54400 typ host\r\n"
             },

@@ -5,7 +5,7 @@ use crate::caller::AuthenticatedClient;
 use crate::error::{Error, Result};
 use crate::members::{require_active_member, require_owner};
 use crate::pairing::members::MembershipRefusal;
-use crate::relay_crypto::local_link_answer::{SignedAnswer, sign_answer};
+use crate::relay_crypto::local_link_answer::{AnswerPeer, SignedAnswer, sign_answer};
 use crate::state::Home;
 use crate::updater_control::{self, ForwardError, ReleaseStatus};
 
@@ -126,6 +126,7 @@ pub async fn open_updater_link(
     let identity = &state.identity;
     Ok(sign_answer(
         &identity.keypair.signing_key,
+        AnswerPeer::Updater,
         &identity.controller_id,
         offer,
         &link.answer,

@@ -7,16 +7,34 @@
 //! `@nemu/protocol/relay-crypto`'s `local-link-answer.ts`; both are pinned by
 //! `packages/protocol/testdata/relay-crypto/local-link-answers.json`.
 //!
-//! The signed bytes are `lv_cat("nemu-local-link-answer-v1", controllerId,
-//! publicKey, offer, answer, fingerprint)`: the browser's offer exactly as
-//! posted, the whole answer SDP, and the answer's DTLS fingerprint.
+//! The signed bytes are `lv_cat(label, controllerId, publicKey, offer,
+//! answer, fingerprint)`: the browser's offer exactly as posted, the whole
+//! answer SDP, and the answer's DTLS fingerprint. The label is
+//! `"nemu-local-link-answer-v1"` for Core's own answer and
+//! `"nemu-updater-link-answer-v1"` for the Updater's, which Core vouches
+//! for, so an answer for one can never open a link to the other.
 
 use ed25519_dalek::{Signer, SigningKey};
 use serde::{Deserialize, Serialize};
 
 use super::wire::{b64url_encode, lv_cat};
 
-const LABEL: &[u8] = b"nemu-local-link-answer-v1";
+/// Who answered the offer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnswerPeer {
+    Core,
+    /// The Updater, whose answer Core vouches for.
+    Updater,
+}
+
+impl AnswerPeer {
+    fn label(self) -> &'static [u8] {
+        match self {
+            Self::Core => b"nemu-local-link-answer-v1",
+            Self::Updater => b"nemu-updater-link-answer-v1",
+        }
+    }
+}
 
 /// What the Controller posts to the setup mailbox, as JSON.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +53,7 @@ pub struct SignedAnswer {
 
 pub fn sign_answer(
     key: &SigningKey,
+    peer: AnswerPeer,
     controller_id: &str,
     offer: &str,
     answer: &str,
@@ -42,7 +61,7 @@ pub fn sign_answer(
 ) -> SignedAnswer {
     let public_key = key.verifying_key().to_bytes();
     let message = lv_cat(&[
-        LABEL,
+        peer.label(),
         controller_id.as_bytes(),
         &public_key,
         offer.as_bytes(),
@@ -88,8 +107,14 @@ mod tests {
     }
 
     fn signed_like(key: &SigningKey, expected: &Value, signed: &Value) -> SignedAnswer {
+        let peer = match expected["peer"].as_str().unwrap() {
+            "core" => AnswerPeer::Core,
+            "updater" => AnswerPeer::Updater,
+            other => panic!("unknown peer {other}"),
+        };
         sign_answer(
             key,
+            peer,
             signed["controllerId"].as_str().unwrap(),
             expected["offer"].as_str().unwrap(),
             signed["answer"].as_str().unwrap(),

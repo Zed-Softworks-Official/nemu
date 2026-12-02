@@ -10,7 +10,7 @@ use tracing::warn;
 use super::{Carrier, serve};
 
 const LOCAL_LINK_PORT: u16 = 6368;
-use nemu_home::relay_crypto::local_link_answer::{SignedAnswer, sign_answer};
+use nemu_home::relay_crypto::local_link_answer::{AnswerPeer, SignedAnswer, sign_answer};
 use nemu_local_link::{ClientKey, Endpoint, EndpointConfig, Link};
 use nemu_relay::RelayState;
 use nemu_relay::handler::RequestPath;
@@ -55,6 +55,7 @@ impl LocalLinks {
         let identity = &self.relay.home.identity;
         let signed = sign_answer(
             &identity.keypair.signing_key,
+            AnswerPeer::Core,
             &identity.controller_id,
             &offer.offer,
             &answer.sdp,

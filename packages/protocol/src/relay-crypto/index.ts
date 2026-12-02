@@ -108,10 +108,12 @@ export {
     type LocalLinkAnswer,
     LocalLinkAnswerError,
     type LocalLinkAnswerRejection,
+    type LocalLinkPeer,
     localLinkAnswerMessage,
     type SignedLocalLinkAnswer,
     signedLocalLinkAnswerSchema,
     signLocalLinkAnswer,
+    UPDATER_LINK_ANSWER_LABEL,
     verifyLocalLinkAnswer,
 } from './local-link-answer.ts'
 export {
