@@ -7,7 +7,6 @@ import {
     clearRememberedControllerId,
     discardLegacyClientTokens,
     formatRequestedAt,
-    getRememberedBaseUrl,
     getRememberedControllerId,
     useAccessClientApprovalDecisions,
     useController,
@@ -46,7 +45,6 @@ import {
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PageHeader } from '~/components/dashboard/page-header'
-import { FixInsecureLanButton } from '~/components/header/fix-insecure-lan'
 import { env } from '~/env'
 import { dashboardKeyStore } from '~/lib/access-client-keys'
 
@@ -86,7 +84,6 @@ export default function SettingsPage() {
     const controller = controllers?.[0]
     const controllerId =
         controller?.controllerId ?? getRememberedControllerId() ?? '—'
-    const baseUrl = status.baseUrl ?? getRememberedBaseUrl()
     const connected = status.mode === 'lan' || status.mode === 'relay'
 
     const [members, setMembers] = useState<HouseholdMember[]>([])
@@ -401,17 +398,6 @@ export default function SettingsPage() {
                             </div>
                             <Separator />
                             <div className="grid gap-4 sm:grid-cols-2">
-                                <div className="sm:col-span-2">
-                                    <p className="text-muted-foreground text-xs">
-                                        Local address
-                                    </p>
-                                    <div className="mt-1 flex items-center gap-1">
-                                        <p className="min-w-0 break-all font-medium text-sm">
-                                            {baseUrl ?? '—'}
-                                        </p>
-                                        <FixInsecureLanButton align="start" />
-                                    </div>
-                                </div>
                                 <div className="sm:col-span-2">
                                     <p className="text-muted-foreground text-xs">
                                         Controller ID
