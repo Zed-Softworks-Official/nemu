@@ -1,6 +1,6 @@
 # External crypto review packet
 
-This packet is for the outside reviewer of NEM-124. It covers what to review, the threat model, where each piece lives, the evidence that already passes, and the decisions we want challenged. Everything here describes the code at commit [`85e9801`](https://github.com/Zed-Softworks-Official/nemu/tree/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c). Line numbers and file contents may differ on later commits.
+This packet is for the outside reviewer of NEM-124. It covers what to review, the threat model, where each piece lives, the evidence that already passes, and the decisions we want challenged. Everything here describes the code at commit [`85e9801`](https://github.com/Zed-Softworks-Official/nemu/tree/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c). Line numbers and file contents may differ on later commits. The [addendum](#addendum-controller-registration-v2-nem-338) at the end describes a later change to the Controller registration format.
 
 Nemu is a self-hosted smart-home **Controller** (Rust, "Core") on the home network, plus **Access Clients** (a Next.js dashboard and an Expo mobile app) that pair with it. When an Access Client is away from home it reaches the Controller through **Relay**, a mailbox in Convex, a hosted backend. The Controller is the authority for the Home. Convex only routes. The terms used here are defined in [`CONTEXT.md`](../../CONTEXT.md).
 
@@ -176,3 +176,34 @@ To regenerate the vectors after a deliberate change to the wire format, run `NEM
 - Should Invitation projections carry an expiry?
 
 **LAN certificates (out of scope, for context).** The Controller makes a P-256 key and sends Convex a CSR. Convex orders the certificate through ACME DNS-01 and never sees the key (NEM-122). Pairing doesn't trust this certificate.
+
+## Addendum: Controller registration v2 (NEM-338)
+
+ADR-0044 replaces LAN certificates with Local links, so Convex no longer holds a Controller's LAN address, LAN hostname, certificate, CSR or ACME account. This addendum describes the one change that affects item 8 of the scope.
+
+**The format.** The registration signature now covers:
+
+```
+lv_cat("nemu-controller-register-v2", controllerId, publicKey, name, nonce)
+```
+
+Version 1 also signed the Controller's LAN address, between `name` and `nonce`. Nothing else about the challenge changed: the nonce, its MAC, its expiry, its single use, the session signature (`nemu-controller-session-v1`) and the binding of a Controller ID to the key it was derived from (ADR-0041).
+
+**Why a new label.** Dropping a field changes how the signed bytes split into parts, and the label makes the change explicit. A version 1 signature can't verify as version 2, and the reverse is also true. Convex accepts only version 2, so a Controller must upgrade to register. There is no compatibility mode (ADR-0044).
+
+**What Convex keeps.** A registration stores the Controller ID, its public key, its name and when it registered. The response holds only the Controller session: `{ ok, token, expiresAt }`. Convex ignores any `lanIp` or `lanHostname` in the body and never stores either. `migrations:clearLanTlsFields` clears the fields that older registrations and certificate orders wrote, including the legacy `tlsKeyPem` (NEM-148). These fields stay optional in the schema until the migration has run in every deployment.
+
+**Threat model.** A Controller ID no longer appears in a LAN hostname, but it's still public: it appears in Relay headers, claim links and the "on your network" listing. The bullet "order a certificate for its hostname" no longer applies, because no certificate is ordered. The LAN certificates note under "Known decisions" is also obsolete.
+
+**Code.**
+
+| | Rust | TypeScript |
+| --- | --- | --- |
+| Signed bytes | `platform/home/src/relay_crypto/controller_auth.rs`: `registration_message` | `packages/protocol/src/relay-crypto/controller-auth.ts`: `controllerRegistrationMessage` |
+| Sender and verifier | `platform/relay/src/registration.rs`: `register_with_convex` | `packages/cloud/src/functions/controllers.ts`: `registerController`, `registerHttp` |
+
+**Evidence.**
+
+- The shared vectors in `packages/protocol/testdata/relay-crypto/vectors.json` carry the version 2 registration. They also carry two rejections that Rust and TypeScript must both refuse: a version 1 signature over a LAN address, and a registration whose name was rewritten. The version 1 signature in the vectors is byte-identical to the signature the version 1 vectors carried, so the builder reproduces the old format exactly.
+- `packages/cloud/src/functions/controllerAuth.test.ts` (`convex-test`) shows Convex refusing a version 1 registration and storing and answering no LAN address.
+- `packages/cloud/src/functions/privacy.test.ts` fails if any Convex function other than the clearing migration names a LAN address, LAN hostname, certificate or ACME field, or if a certificate route answers.
