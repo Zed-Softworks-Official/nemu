@@ -19,8 +19,6 @@ mod listen;
 mod local_link;
 mod log_reader;
 mod retention;
-mod tls;
-mod tls_sync;
 mod updater_control;
 
 use config::Config;
@@ -84,9 +82,9 @@ async fn main() {
         "controller identity ready"
     );
 
-    let lan_ip = lan_address::detect_lan_ipv4(&config.tls_extra_sans);
+    let lan_ip = lan_address::detect_lan_ipv4();
     if let Some(ip) = &lan_ip {
-        info!(lan_ip = %ip, "detected LAN IPv4 for trusted hostname");
+        info!(lan_ip = %ip, "detected LAN IPv4");
     }
 
     let identity = Arc::new(identity);
@@ -225,27 +223,7 @@ async fn main() {
     spawn_relay_loop(relay.clone(), Some(local_links));
     pairing::approvals::spawn_expiry_loop(home.clone());
 
-    let lan_tls = tls::LanTls::new();
-    if config.tls_enabled {
-        if let Err(error) = tls::load_server_config(
-            &home.db,
-            config.tls_cert_path.as_deref(),
-            config.tls_key_path.as_deref(),
-            &config.tls_extra_sans,
-            &lan_tls,
-        )
-        .await
-        {
-            warn!(%error, "failed to enable TLS; serving HTTP only");
-        }
-    } else {
-        tls::warn_if_disabled();
-    }
-    let link_routes = local_link::routes(relay.clone());
-    let operator_files = config.tls_cert_path.is_some();
-    if config.tls_enabled {
-        tls_sync::spawn_tls_sync(relay, lan_tls.clone(), operator_files, &config.lan_zone);
-    }
+    let link_routes = local_link::routes(relay);
 
     let app = nemu_api::router(ApiState {
         home,
@@ -256,9 +234,7 @@ async fn main() {
         .await
         .unwrap_or_else(|e| panic!("failed to bind {}: {e}", config.listen_addr));
 
-    listen::serve(listener, app, lan_tls.served())
-        .await
-        .expect("server error");
+    listen::serve(listener, app).await.expect("server error");
 }
 
 fn init_tracing() {
