@@ -123,10 +123,12 @@ describe('Recovery Key pairing on a Local link', () => {
         assert.deepEqual(Object.keys(body).sort(), [
             'adA',
             'clientLabel',
-            'pairingToken',
+            'sealedToken',
             'ya',
         ])
-        assert.equal(body.pairingToken, TOKEN)
+        // Sealed to the Controller: a listener on the link never reads it.
+        assert.equal(JSON.stringify(lan.handshakes).includes(TOKEN), false)
+        assert.deepEqual(lan.pairingTokens, [TOKEN])
     })
 
     it('refuses to pair when signed out, and sends no exchange', async () => {
@@ -161,7 +163,7 @@ describe('Recovery Key pairing on a Local link', () => {
         assert.equal(sent(lan).includes('confirmPairing'), false)
     })
 
-    it('refuses a grant not signed by the key it pinned', async () => {
+    it('refuses a Controller whose CPace keys are not the ones it signed', async () => {
         const lan = await home({
             advertisedKeys: {
                 signingKey: ed25519PublicKey(
@@ -179,9 +181,10 @@ describe('Recovery Key pairing on a Local link', () => {
                 ...identity,
                 keyStore,
             }),
-            { code: 'invalid_grant' }
+            { code: 'invalid_recovery_key' }
         )
         assert.equal(await keyStore.load(lan.controllerId), null)
+        assert.equal(sent(lan).includes('confirmPairing'), false)
     })
 
     // Rust's `verify_strict` and the clients must never disagree about a

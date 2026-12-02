@@ -66,10 +66,12 @@ import {
 import {
     LocalPairingError,
     openPairRequest,
+    openRecoveryToken,
     type PairingStart,
     pairingStartMessage,
     pairProofMessage,
     sealPairRequest,
+    sealRecoveryToken,
     signPairingStart,
     verifyPairingStart,
 } from './local-pairing.ts'
@@ -712,6 +714,28 @@ describe('local pairing (ADR-0039)', () => {
             )
         })
     }
+
+    it('seals and opens a Recovery Key run token', () => {
+        const t = v.recoveryToken
+        assert.deepEqual(
+            sealRecoveryToken(start, t.pairingToken, h(t.ikmE)),
+            t.sealed
+        )
+        assert.equal(
+            openRecoveryToken(t.sealed, start, h(controller.encryptionSecret)),
+            t.pairingToken
+        )
+        assert.equal(
+            errorCode(() =>
+                openRecoveryToken(
+                    t.otherRun,
+                    start,
+                    h(controller.encryptionSecret)
+                )
+            ),
+            'decrypt_failed'
+        )
+    })
 
     for (const r of v.rejections.requests) {
         it(`the Controller rejects a pair request ${r.name}`, () => {

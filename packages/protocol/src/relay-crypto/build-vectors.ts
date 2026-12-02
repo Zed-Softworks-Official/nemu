@@ -59,6 +59,7 @@ import {
     type SealedPairRequest,
     sealPairRequest,
     sealPairRequestPayload,
+    sealRecoveryToken,
     signPairingStart,
 } from './local-pairing.ts'
 import {
@@ -682,6 +683,22 @@ async function localPairingVectors(
                 await signer(controller).sign(pairingStartMessage(start))
             ),
             signed,
+        },
+        /** A Recovery Key run's `nemu-pairing` token, sealed to `start`. */
+        recoveryToken: {
+            pairingToken: base.pairingToken,
+            ikmE: hexEncode(seed('local-pairing/ikm/recovery-token')),
+            sealed: sealRecoveryToken(
+                start,
+                base.pairingToken,
+                seed('local-pairing/ikm/recovery-token')
+            ),
+            /** Sealed to `otherRun`, so `start` refuses it. */
+            otherRun: sealRecoveryToken(
+                otherRun,
+                base.pairingToken,
+                seed('local-pairing/ikm/recovery-token')
+            ),
         },
         /** Proofs by `keys.accessClient`, sealed to `keys.controller`. */
         requests: [

@@ -11,13 +11,14 @@ use chrono::{Duration, Utc};
 use serde_json::{Value, json};
 
 use super::fixture::{CONTROLLER_ID, Client, Home, identity_body, new_keys, pair};
-use super::local_pairing_tests::{expired_token, seal, started_from, token};
+use super::local_pairing_tests::{Started, expired_token, seal, started_from, token};
 use super::routing_tests::{FakeConvex, drain, routed_home, routing};
 use super::system_status_tests::{household, request_on};
 use nemu_home::pairing::claim::{self, ClaimStatus};
 use nemu_home::pairing::exchange::{MAX_RECOVERY_ATTEMPTS, RECOVERY_KEY_SETTING};
 use nemu_home::relay_crypto::cpace::{CpaceError, Initiator, PairingContext, PartyKeys};
 use nemu_home::relay_crypto::grant::verify_grant;
+use nemu_home::relay_crypto::local_pairing;
 use nemu_home::relay_crypto::projection::MembershipRoutingState;
 use nemu_home::relay_crypto::wire::{b64url_decode, b64url_encode};
 use nemu_relay::handler::{RequestPath, handle_handshake};
@@ -273,24 +274,36 @@ async fn a_members_new_access_client_waits_on_a_local_link_until_their_other_one
 }
 
 /// Recovery Key recovery on a Local link: a CPace run, then its key
-/// exchange with the Account's token, then its confirmation.
+/// exchange with the Account's token sealed to the run's signed start, then
+/// its confirmation.
 async fn try_recover(
     home: &Home,
     recovery_key: &str,
     seed: u8,
     pairing_token: &str,
 ) -> Result<Value, Value> {
-    let claims = json!({ "clientLabel": "phone", "pairingToken": pairing_token });
-    try_recover_with(home, recovery_key, seed, claims).await
+    let token = pairing_token.to_string();
+    try_recover_with(home, recovery_key, seed, move |started| {
+        json!({ "clientLabel": "phone", "sealedToken": seal_token(started, &token) })
+    })
+    .await
+}
+
+fn seal_token(started: &Started, pairing_token: &str) -> Value {
+    json!(
+        local_pairing::seal_recovery_token_with_ikm(&started.start(), pairing_token, &[7; 32])
+            .unwrap()
+    )
 }
 
 /// [`try_recover`] with the key exchange's fields besides the CPace message
-/// given whole, so a test can leave one out or add one.
+/// built whole from the run's signed start, so a test can leave one out or
+/// add one.
 async fn try_recover_with(
     home: &Home,
     recovery_key: &str,
     seed: u8,
-    claims: Value,
+    claims: impl FnOnce(&Started) -> Value,
 ) -> Result<Value, Value> {
     let (_, keys) = new_keys(seed);
     let run = handshake(
@@ -302,7 +315,10 @@ async fn try_recover_with(
         return Err(run);
     }
     assert_eq!(run["controllerId"], CONTROLLER_ID);
+    let started = started_from(home, &run["start"]);
     let run_id = run["runId"].as_str().unwrap().to_string();
+    assert_eq!(started.run_id, run_id);
+    let claims = claims(&started);
     let sid = b64url_decode(run["sid"].as_str().unwrap()).unwrap();
     let context = PairingContext {
         code: recovery_key,
@@ -390,6 +406,55 @@ async fn the_recovery_key_pairs_only_a_new_owner_access_client_on_a_local_link()
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_recovery_run_takes_the_pairing_token_only_sealed_to_its_own_start() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    home.member(Some("owner-1"), "owner@example.com", "owner", "active")
+        .await;
+    let recovery_key = "ABCD-EFGH-JKLM-NPQR";
+    nemu_home::identity::write_setting(&home.state.db, RECOVERY_KEY_SETTING, recovery_key)
+        .await
+        .unwrap();
+    let owner_token = token("owner-1", "owner@example.com");
+
+    // A token in the clear, as a passive listener on the Local link would
+    // read it, is never accepted.
+    let plain = owner_token.clone();
+    let clear = try_recover_with(
+        &home,
+        recovery_key,
+        22,
+        move |_| json!({ "clientLabel": "phone", "pairingToken": plain }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(code(&clear), "protocol_mismatch", "{clear}");
+
+    // A token sealed to another run's start doesn't open in this one.
+    let other = handshake(
+        &home,
+        json!({ "type": "startPairing", "secret": "recoveryKey" }),
+    )
+    .await;
+    let other_run = started_from(&home, &other["start"]);
+    let replayed = seal_token(&other_run, &owner_token);
+    let moved = try_recover_with(
+        &home,
+        recovery_key,
+        23,
+        move |_| json!({ "clientLabel": "phone", "sealedToken": replayed }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(code(&moved), "invalid_pairing_message", "{moved}");
+
+    try_recover(&home, recovery_key, 24, &owner_token)
+        .await
+        .expect("a token sealed to the run's own start pairs the Owner");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_recovery_run_without_a_verified_account_takes_no_guess() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let home = Home::new().await;
@@ -413,21 +478,23 @@ async fn a_recovery_run_without_a_verified_account_takes_no_guess() {
             let refused = try_recover(&home, recovery_key, 19, bad).await.unwrap_err();
             assert_eq!(code(&refused), "invalid_account_proof", "{refused}");
         }
-        let missing = try_recover_with(&home, recovery_key, 19, json!({ "clientLabel": "phone" }))
-            .await
-            .unwrap_err();
-        assert_eq!(code(&missing), "protocol_mismatch", "{missing}");
-        let claimed = try_recover_with(
+        let missing = try_recover_with(
             &home,
             recovery_key,
             19,
+            |_| json!({ "clientLabel": "phone" }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(code(&missing), "protocol_mismatch", "{missing}");
+        let claimed = try_recover_with(&home, recovery_key, 19, |started| {
             json!({
                 "clientLabel": "phone",
-                "pairingToken": token("member-1", "member@example.com"),
+                "sealedToken": seal_token(started, &token("member-1", "member@example.com")),
                 "userId": "owner-1",
                 "email": "owner@example.com",
-            }),
-        )
+            })
+        })
         .await
         .unwrap_err();
         assert_eq!(code(&claimed), "protocol_mismatch", "{claimed}");

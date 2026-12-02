@@ -265,6 +265,18 @@
                 "signature": "xLaD1Rb4l6ZzwEJ4kWPRP1gSVScHoCHsf9W_-vR64e-oYP-feSEtOedxYBEePcRpTLGC3odG2YrSRNKYW2XCAA"
             }
         },
+        "recoveryToken": {
+            "pairingToken": "nemu-pairing-token/user_2abc",
+            "ikmE": "a90b5b8f48568df28012ba62ac48241057263557efae93e430a3744c798a7d72",
+            "sealed": {
+                "enc": "kGJj3SYL3QYjMRv15_pKX6Tzo383TO16c4_e5Iqd7zo",
+                "ciphertext": "mFmdd_YJdWxnYmXYwYOnMZnvUPKPoVWC8frX1Ai6TQVh0olEMsAkNJaxMjEPVBqMUYKouGal3DH_jH3o_KfkqT6dwWbEL66ljGFR9lZiXQTWfUSaR95sijVffHiTxmkfytcvup9G3KAMTngyGA"
+            },
+            "otherRun": {
+                "enc": "kGJj3SYL3QYjMRv15_pKX6Tzo383TO16c4_e5Iqd7zo",
+                "ciphertext": "mFmdd_YJdWxnYmXYwYOnMZnvUPKPoVWC8frX1Ai6TQXyFo_YqXFPVyqG8dSOdpkIr71qRjHcUCLGAWg8-eVnBj6dwWbEL66ljGFR9lZiXQTWfUSaR95sijVffHiTsUH5w9TCxFZJxaiUDjIlGA"
+            }
+        },
         "requests": [
             {
                 "name": "pair request",
