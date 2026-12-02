@@ -69,6 +69,7 @@ import {
     type ControllerUnreachable,
     type PairingLoss,
 } from './connection.ts'
+import type { LocalLinkSetupApi } from './transports/local-link-open.ts'
 import type { RelayApi } from './transports/relay.ts'
 import type { FollowedUpdate, UpdateMemoryStore } from './update-follower.ts'
 
@@ -168,6 +169,11 @@ export type ControllerProviderProps = {
      */
     accessClientKeyStore: AccessClientKeyStore
     lanCandidates?: string[]
+    /**
+     * The Convex setup mailbox. With `convex`, the browser reaches the
+     * Controller over a WebRTC Local link first (ADR-0044).
+     */
+    localLinkSetupApi?: LocalLinkSetupApi
     /** The selected Home. Scopes LAN discovery, Relay, and keys. */
     controllerId?: string | null
     /** Replace network access, e.g. with `fakeControllerConnectors`. */
@@ -188,6 +194,7 @@ export function ControllerProvider({
     relayApi,
     accessClientKeyStore,
     lanCandidates,
+    localLinkSetupApi,
     controllerId,
     connectors,
     connection: providedConnection,
@@ -206,6 +213,7 @@ export function ControllerProvider({
                 relayApi,
                 accessClientKeyStore,
                 lanCandidates,
+                localLinkSetupApi,
                 controllerId,
                 connectors,
                 updateMemoryStore,
@@ -217,6 +225,7 @@ export function ControllerProvider({
             relayApi,
             accessClientKeyStore,
             lanCandidates,
+            localLinkSetupApi,
             controllerId,
             connectors,
             updateMemoryStore,
