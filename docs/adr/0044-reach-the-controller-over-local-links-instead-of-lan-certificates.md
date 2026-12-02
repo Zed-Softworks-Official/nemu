@@ -1,8 +1,8 @@
 # Reach the Controller over Local links instead of LAN certificates
 
-Status: proposed.
+Status: accepted; implemented in NEM-318.
 
-This supersedes the LAN TLS paragraph of ADR-0009. It amends ADR-0023 (one protocol, now one envelope format on every path), ADR-0034 (the LAN-only actions become a Local link rule), ADR-0039 (how Presence is proven) and ADR-0043 (how clients read Update status while Core is down).
+This supersedes the LAN TLS paragraph of ADR-0009. It amends ADR-0011 (Convex keeps no ACME records), ADR-0023 (one protocol, now one envelope format on every path), ADR-0034 (the LAN-only actions become a Local link rule), ADR-0039 (how Presence is proven), ADR-0042 (the Service log tail runs only on a Local link) and ADR-0043 (how clients read Update status while Core is down).
 
 The web dashboard runs on `https://app.nemu.sh`, so the browser only lets it reach the Controller over a connection it trusts. Until now that meant a publicly trusted certificate per Controller: a `nemu-<id>.lan.nemu.sh` hostname, DNS-01 orders through Convex with Vercel DNS credentials, a renewal loop, and a self-signed fallback that made first setup start with a "Trust controller" page. Pairing doesn't need any of it. The Controller already proves who it is by signing with its identity key, which the client checks against the Controller ID (ADR-0041), and Relay envelopes are already sealed end to end (ADR-0001). TLS was there only because browsers demand it.
 
@@ -11,7 +11,7 @@ We drop LAN certificates entirely and reach the Controller over a **Local link**
 - **Browser.** A WebRTC data channel to Core. The browser and Core exchange offers through a short-lived Convex mailbox that signed-in Accounts can use before pairing. Core signs its offer, including its DTLS fingerprint, with its identity key. Only host addresses are offered, with no STUN or TURN, so a Local link is always a direct LAN path. Away from home the browser uses the Relay.
 - **Mobile app.** A plain WebSocket to Core, found over mDNS or a typed IP address, trusting only the Controller key it pinned at pairing. It needs no internet, so ADR-0003 still holds.
 - **One message format.** Every request from an Access Client, on every path, is a sealed, signed envelope. The action set becomes the only Access Client API. The HTTP API for Access Clients and Local sessions are retired. Core keeps plain HTTP only for health, identify and the WebSocket upgrade, and stops serving TLS.
-- **Presence.** Core tags each request with the path it arrived on. Presence checks (First-Owner claim, Local pairing, Recovery Key recovery, deleting a Home) and the Matter and Wi-Fi actions require a Local link.
+- **Presence.** Core tags each request with the path it arrived on. Presence checks (First-Owner claim, Local pairing, Recovery Key recovery, deleting a Home), the Matter and Wi-Fi actions, the Service log tail and opening an Updater link require a Local link.
 - **Updater.** While Core is up, the browser asks Core to set up a second WebRTC link to the Updater. Core passes the offer over the Unix socket and vouches for the Updater's answer in its own signed response, so the link stays open while Core is paused or restarting. The Updater accepts offers only from its socket. The app reads the ADR-0043 status body over plain HTTP on 6369. The LAN certificate file, CORS and private-network-access headers go.
 - **Convex.** It loses the LAN hostname, LAN IP, certificate and CSR fields, the ACME accounts, the DNS-01 flow, and the Vercel DNS credentials. It gains only short-lived connection offers, which are traffic metadata under privacy rule 3, and lists unclaimed Controllers by public IP only while their Claim window is open.
 
@@ -32,3 +32,18 @@ We drop LAN certificates entirely and reach the Controller over a **Local link**
 - The app needs iOS's Local Network permission and a cleartext exception for local addresses. Security comes from the envelopes, not the transport.
 - The Controller's signed registration no longer carries a LAN IP or hostname, so its wire format and test vectors change.
 - Clients and Controllers switch together, with no period in which both protocols work. This lands before the Open Beta.
+
+## Implementation notes
+
+- **One crate, one port per endpoint.** The WebRTC endpoint is the `local-link` crate (`nemu-local-link`, ADR-0038). Every link of an endpoint shares one UDP port: Core's 6368 and the Updater's 6369. With host networking, the LAN must reach TCP and UDP 6368 and TCP and UDP 6369.
+- **Link limits.** Core's WebRTC endpoint holds at most 4 unclaimed links per Account, for offers from a browser that hasn't paired yet. Once an Access Client's request claims a link, the link no longer counts against its Account; that Access Client holds at most 4 open Local links, whatever carries them, so two browsers on one Account each get their own.
+- **Pushes take one path.** Capability changes and Access Client approval events go to an Access Client's watches on an open Local link if it has one, otherwise to its Relay watches, never both.
+- **Update status is polled.** The browser reads the status body over its Updater link, and the app over plain HTTP on 6369, on the Update follower's poll. The Updater pushes nothing.
+- **Android cleartext is allowed for every address.** Android can't scope a cleartext rule to private address ranges, so the app permits it everywhere. Its cloud URLs are all `https://`, and Local links carry only sealed envelopes. iOS uses `NSAllowsLocalNetworking`.
+- **Claim window discovery.** Convex lists an unclaimed Controller to Accounts on the same public network: its public IPv4 address, or its IPv6 /64 prefix, kept only while the Claim window is open.
+- **No pairing token in the clear.** A Local link's handshakes aren't sealed, and the app's link is plain `ws://`, so every `nemu-pairing` token is sealed to the Controller. A signed run seals it in the pair request. A Recovery Key run starts with the same signed start and seals the token to it (HPKE info `nemu-recovery-token-v1`), so a listener on the LAN can't replay it into a signed run.
+- **The Updater link's status body.** Each `{"type":"status","read":n}` message gets the status body that plain HTTP on 6369 serves, plus the same `read` number, so the browser matches a reply to its read. The browser's keepalive needs no reply.
+- **Retired Convex fields stay optional.** The `controllers` table keeps its LAN address, hostname and certificate fields optional so older rows still match. Nothing writes them, and `migrations:clearLanTlsFields` clears them. They leave the schema once that migration has run in every deployment.
+- **Dropped HTTP routes.** The audit log, History budget and History health routes went with Core's authenticated HTTP API, with no sealed request in their place yet.
+- **Home deletion is deferred.** No handshake or sealed request deletes a Home. Canary had none either.
+- **Delete `*.lan.nemu.sh` records before revoking Convex's Vercel token.** Each record maps a Controller ID to a private LAN IP, and nothing in the system can remove them after this change. Before Convex's Vercel token is revoked or unset, list every `*.lan.nemu.sh` record in the Vercel DNS zone and delete it. The zone listing finds them all, so this doesn't depend on Convex's `lanHostname` values.

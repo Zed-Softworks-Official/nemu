@@ -13,6 +13,7 @@ export {
     equalBytes,
     hexDecode,
     hexEncode,
+    lvCat,
     utf8Decode,
     utf8Encode,
 } from './bytes.ts'
@@ -33,7 +34,6 @@ export {
     CONTROLLER_ID_LABEL,
     deriveControllerId,
     isControllerId,
-    lanHostnameFor,
 } from './controller-id.ts'
 export {
     accessClientAssociatedData,
@@ -104,12 +104,26 @@ export {
     verifyInvitationProjection,
 } from './invitation.ts'
 export {
+    LOCAL_LINK_ANSWER_LABEL,
+    type LocalLinkAnswer,
+    LocalLinkAnswerError,
+    type LocalLinkAnswerRejection,
+    type LocalLinkPeer,
+    localLinkAnswerMessage,
+    type SignedLocalLinkAnswer,
+    signedLocalLinkAnswerSchema,
+    signLocalLinkAnswer,
+    UPDATER_LINK_ANSWER_LABEL,
+    verifyLocalLinkAnswer,
+} from './local-link-answer.ts'
+export {
     encodePairRequestPayload,
     LocalPairingError,
     type LocalPairingErrorCode as LocalPairingRejection,
     MAX_PAIRING_LABEL_BYTES,
     MAX_PAIRING_TOKEN_BYTES,
     openPairRequest,
+    openRecoveryToken,
     PAIR_PROOF_LABEL,
     PAIR_REQUEST_INFO,
     PAIR_REQUEST_PAYLOAD_LABEL,
@@ -120,11 +134,16 @@ export {
     type PairRequest,
     pairingStartMessage,
     pairProofMessage,
+    RECOVERY_TOKEN_INFO,
+    RECOVERY_TOKEN_LABEL,
     type SealedPairRequest,
+    type SealedRecoveryToken,
     type SealPairRequestInput,
     type SignedPairingStart,
     sealedPairRequestSchema,
+    sealedRecoveryTokenSchema,
     sealPairRequest,
+    sealRecoveryToken,
     signedPairingStartSchema,
     signPairingStart,
     verifyPairingStart,
@@ -151,19 +170,6 @@ export {
     type ReplayResult,
     type ReplayWindow,
 } from './replay.ts'
-export {
-    LAN_REFUSAL_LABEL,
-    type LanRefusal,
-    LOCAL_SESSION_LABEL,
-    LOCAL_SESSION_NONCE_LENGTH,
-    type LocalSessionChallenge,
-    lanRefusalMessage,
-    localSessionMessage,
-    signLanRefusal,
-    signLocalSessionChallenge,
-    verifyLanRefusal,
-    verifyLocalSessionChallenge,
-} from './session.ts'
 export {
     acceptableSigningKey,
     type Ed25519Signer,

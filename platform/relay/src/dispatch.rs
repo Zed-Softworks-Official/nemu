@@ -1,9 +1,11 @@
-//! The actions a sealed Relay request can carry, and running them.
+//! The Controller requests a sealed request can carry, on any path, and
+//! running them.
 //!
 //! A request's plaintext is one action as JSON (`{"type": ...}`); the reply's
 //! plaintext is one message in the same shape LAN callers get (ADR-0023).
 
-use serde::Deserialize;
+use serde::de::value::StrDeserializer;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value as JsonValue, json};
 use uuid::Uuid;
 
@@ -22,6 +24,7 @@ use nemu_home::service_log::ServiceLogSnapshot;
 use nemu_home::setup::{self, load_rooms};
 use nemu_protocol::{DecisionBody, relay_error};
 
+use crate::handler::RequestPath;
 use crate::state::RelayState;
 
 /// The domain [`Decision`] a wire [`DecisionBody`] names.
@@ -34,7 +37,7 @@ fn into_decision(body: DecisionBody) -> Decision {
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
-pub(crate) enum RelayAction {
+pub(crate) enum ControllerRequest {
     #[serde(rename = "command")]
     Command {
         #[serde(rename = "deviceId")]
@@ -130,6 +133,27 @@ pub(crate) enum RelayAction {
         )]
         room_id: Option<String>,
     },
+    #[serde(rename = "getDevice")]
+    GetDevice {
+        #[serde(rename = "deviceId")]
+        device_id: String,
+    },
+    #[serde(rename = "patchDevice")]
+    PatchDevice {
+        #[serde(rename = "deviceId")]
+        device_id: String,
+        #[serde(flatten)]
+        patch: setup::DevicePatch,
+    },
+    /// Renames one outlet of a Matter power strip.
+    #[serde(rename = "patchOutlet")]
+    PatchOutlet {
+        #[serde(rename = "deviceId")]
+        device_id: String,
+        #[serde(rename = "outletId")]
+        outlet_id: String,
+        name: String,
+    },
     #[serde(rename = "removeDevice")]
     RemoveDevice {
         #[serde(rename = "deviceId")]
@@ -165,6 +189,23 @@ pub(crate) enum RelayAction {
     /// over LAN can still be stopped after the client moves to Relay.
     #[serde(rename = "cancelMatterCommission")]
     CancelMatterCommission,
+    /// [`LocalLinkOnly`]: carries a pairing code and Wi-Fi credentials.
+    #[serde(rename = "commissionMatter")]
+    CommissionMatter {
+        #[serde(flatten)]
+        request: nemu_home::commissioning::CommissionRequest,
+    },
+    /// [`LocalLinkOnly`]
+    #[serde(rename = "getMatterWifi")]
+    GetMatterWifi,
+    /// [`LocalLinkOnly`]: carries Wi-Fi credentials.
+    #[serde(rename = "saveMatterWifi")]
+    SaveMatterWifi {
+        #[serde(rename = "wifiSsid")]
+        wifi_ssid: String,
+        #[serde(rename = "wifiPassword")]
+        wifi_password: String,
+    },
     #[serde(rename = "permitJoin")]
     PermitJoin {
         #[serde(default)]
@@ -184,34 +225,54 @@ pub(crate) enum RelayAction {
         #[serde(flatten)]
         request: nemu_home::service_log::ServiceLogRequest,
     },
+    /// [`LocalLinkOnly`]: its lines are pushes down the link.
+    #[serde(rename = "tailServiceLog")]
+    TailServiceLog {
+        #[serde(flatten)]
+        request: nemu_home::service_log::ServiceLogRequest,
+    },
+    /// Ends the tail started by the request `requestId` names.
+    #[serde(rename = "endServiceLogTail")]
+    EndServiceLogTail {
+        #[serde(rename = "requestId")]
+        request_id: String,
+    },
+    /// [`LocalLinkOnly`]: a browser's offer for a link to the Updater.
+    #[serde(rename = "openUpdaterLink")]
+    OpenUpdaterLink { offer: String },
 }
 
-impl RelayAction {
+impl ControllerRequest {
     /// Reads change nothing and store no outcome. Every other action is a
     /// write: its outcome is stored, and a retry gets it back.
     pub(crate) fn is_read(&self) -> bool {
         matches!(
             self,
-            RelayAction::GetDevices
-                | RelayAction::GetRooms
-                | RelayAction::ListMembers
-                | RelayAction::ListAccessClients
-                | RelayAction::ListAccessClientApprovals
-                | RelayAction::GetCapabilitySnapshot
-                | RelayAction::WatchCapabilityChanges { .. }
-                | RelayAction::HistoryQuery { .. }
-                | RelayAction::GetHomeMeterDesignation
-                | RelayAction::ExportHistoryBackup
-                | RelayAction::ReleaseStatus
-                | RelayAction::GetSession
-                | RelayAction::GetSystemStatus
-                | RelayAction::GetHealthTrend { .. }
-                | RelayAction::GetServiceLog { .. }
+            ControllerRequest::GetDevices
+                | ControllerRequest::GetRooms
+                | ControllerRequest::ListMembers
+                | ControllerRequest::ListAccessClients
+                | ControllerRequest::ListAccessClientApprovals
+                | ControllerRequest::GetCapabilitySnapshot
+                | ControllerRequest::WatchCapabilityChanges { .. }
+                | ControllerRequest::HistoryQuery { .. }
+                | ControllerRequest::GetHomeMeterDesignation
+                | ControllerRequest::ExportHistoryBackup
+                | ControllerRequest::ReleaseStatus
+                | ControllerRequest::GetSession
+                | ControllerRequest::GetSystemStatus
+                | ControllerRequest::GetHealthTrend { .. }
+                | ControllerRequest::GetServiceLog { .. }
+                | ControllerRequest::GetMatterWifi
+                | ControllerRequest::GetDevice { .. }
+                | ControllerRequest::TailServiceLog { .. }
+                | ControllerRequest::EndServiceLogTail { .. }
+                | ControllerRequest::OpenUpdaterLink { .. }
         )
     }
 
     pub(crate) fn is_command(&self) -> bool {
-        matches!(self, RelayAction::Command { .. })
+        matches!(self, ControllerRequest::Command { .. })
     }
 }
 
@@ -220,11 +281,8 @@ impl RelayAction {
 pub(crate) enum ActionRejection {
     /// This Controller does not know the requested action.
     UnsupportedAction { action: String },
-    /// An action that needs the Home network arrived over Relay
-    /// ([`LAN_ONLY_ACTIONS`]).
-    LanOnly { action: String },
-    /// A Service log tail, which runs only over the LAN WebSocket (ADR-0042).
-    TailNeedsLan,
+    /// A [`LocalLinkOnly`] action that arrived over the Relay.
+    NeedsLocalLink(LocalLinkOnly),
     /// A known action arrived in a shape this Controller cannot read.
     ProtocolMismatch { detail: String },
     /// Not a JSON action at all. Carries no detail, because a parse error
@@ -232,15 +290,67 @@ pub(crate) enum ActionRejection {
     Unreadable,
 }
 
-/// Actions that only run over LAN, refused before their contents are
-/// parsed. They carry Matter pairing codes or Wi-Fi credentials. Envelopes
-/// are now sealed end to end, but ADR-0034's interim limit stands until
-/// NEM-98 lifts it. Clients refuse to send them; this is defence in depth. A
-/// Presence check that gains a Relay message belongs here too.
-pub(crate) const LAN_ONLY_ACTIONS: &[&str] =
-    &["commissionMatter", "getMatterWifi", "saveMatterWifi"];
+/// Actions the Controller runs only for a request that arrived on a Local
+/// link. The rule is checked on the action's type before its contents are
+/// parsed, so a refusal never reads or quotes them.
+///
+/// Matter commissioning and Matter Wi-Fi carry pairing codes and Wi-Fi
+/// credentials: ADR-0034's interim limit stands until NEM-98 lifts it, and
+/// clients refuse to send them over the Relay. A Service log tail streams
+/// (ADR-0042). An Updater link is set up only while the browser has a Local
+/// link to Core (ADR-0044). A Presence check that gains a request belongs
+/// here too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum LocalLinkOnly {
+    CommissionMatter,
+    GetMatterWifi,
+    SaveMatterWifi,
+    TailServiceLog,
+    OpenUpdaterLink,
+}
 
-pub(crate) fn parse_action(plaintext: &[u8]) -> Result<RelayAction, ActionRejection> {
+impl LocalLinkOnly {
+    /// The Local-link-only action named `action`: each variant's name is
+    /// its action, as in [`ControllerRequest`].
+    fn of(action: &str) -> Option<Self> {
+        Self::deserialize(StrDeserializer::<serde::de::value::Error>::new(action)).ok()
+    }
+
+    fn action(self) -> String {
+        serde_json::to_value(self)
+            .ok()
+            .and_then(|name| name.as_str().map(str::to_owned))
+            .unwrap_or_default()
+    }
+
+    /// The refusal of this action over the Relay. Clients read these codes,
+    /// so each keeps the one it had before Local links.
+    fn refusal(self) -> JsonValue {
+        match self {
+            Self::TailServiceLog => error_message(
+                relay_error::TAIL_NEEDS_LAN,
+                "Live tail needs the Home network. Over Relay, read a Service log snapshot.",
+            ),
+            Self::OpenUpdaterLink => error_message(
+                relay_error::UNSUPPORTED_ACTION,
+                "The Updater link needs a Local link to the Controller.",
+            ),
+            Self::CommissionMatter | Self::GetMatterWifi | Self::SaveMatterWifi => error_message(
+                relay_error::UNSUPPORTED_ACTION,
+                &format!(
+                    "{:?} is not available over Relay. It needs this phone on the Home network.",
+                    self.action()
+                ),
+            ),
+        }
+    }
+}
+
+pub(crate) fn parse_action(
+    plaintext: &[u8],
+    path: RequestPath,
+) -> Result<ControllerRequest, ActionRejection> {
     let raw: JsonValue =
         serde_json::from_slice(plaintext).map_err(|_| ActionRejection::Unreadable)?;
     let Some(action) = raw
@@ -250,13 +360,12 @@ pub(crate) fn parse_action(plaintext: &[u8]) -> Result<RelayAction, ActionReject
     else {
         return Err(ActionRejection::Unreadable);
     };
-    if action == "tailServiceLog" {
-        return Err(ActionRejection::TailNeedsLan);
+    if path == RequestPath::Relay
+        && let Some(local_only) = LocalLinkOnly::of(&action)
+    {
+        return Err(ActionRejection::NeedsLocalLink(local_only));
     }
-    if LAN_ONLY_ACTIONS.contains(&action.as_str()) {
-        return Err(ActionRejection::LanOnly { action });
-    }
-    serde_json::from_value::<RelayAction>(raw).map_err(|error| {
+    serde_json::from_value::<ControllerRequest>(raw).map_err(|error| {
         if error.to_string().starts_with("unknown variant") {
             ActionRejection::UnsupportedAction { action }
         } else {
@@ -274,16 +383,7 @@ pub(crate) fn rejection_reply(rejection: &ActionRejection) -> JsonValue {
             relay_error::UNSUPPORTED_ACTION,
             &format!("This Controller does not support {action:?}. Update the Controller."),
         ),
-        ActionRejection::LanOnly { action } => error_message(
-            relay_error::UNSUPPORTED_ACTION,
-            &format!(
-                "{action:?} is not available over Relay. It needs this phone on the Home network."
-            ),
-        ),
-        ActionRejection::TailNeedsLan => error_message(
-            relay_error::TAIL_NEEDS_LAN,
-            "Live tail needs the Home network. Over Relay, read a Service log snapshot.",
-        ),
+        ActionRejection::NeedsLocalLink(action) => action.refusal(),
         ActionRejection::ProtocolMismatch { detail } => error_message(
             relay_error::PROTOCOL_MISMATCH,
             &format!("This Controller cannot read the request: {detail}"),
@@ -300,14 +400,15 @@ pub(crate) fn rejection_reply(rejection: &ActionRejection) -> JsonValue {
 pub(crate) async fn dispatch(
     state: &RelayState,
     auth: &AuthenticatedClient,
+    path: RequestPath,
     request: (&RequestHeader, &RequestKeys),
     command_ledger_id: &str,
-    action: RelayAction,
+    action: ControllerRequest,
 ) -> JsonValue {
     let (header, keys) = request;
     let request_id = header.request_id.as_str();
     match action {
-        RelayAction::GetDevices => {
+        ControllerRequest::GetDevices => {
             let devices = state.home.registry.list().await;
             let mut resources = Vec::with_capacity(devices.len());
             for device in devices {
@@ -315,11 +416,11 @@ pub(crate) async fn dispatch(
             }
             build_devices_response(resources)
         }
-        RelayAction::GetRooms => typed_outcome(
+        ControllerRequest::GetRooms => typed_outcome(
             load_rooms(&state.home).await,
             |rooms| json!({ "type": "rooms", "rooms": rooms }),
         ),
-        RelayAction::Command {
+        ControllerRequest::Command {
             ref device_id,
             ref payload,
         } => {
@@ -332,29 +433,29 @@ pub(crate) async fn dispatch(
                 Err(err) => build_command_result(false, None, Some((err.code(), err.to_string()))),
             }
         }
-        RelayAction::ListMembers => typed_outcome(
+        ControllerRequest::ListMembers => typed_outcome(
             list_household_members(&state.home).await,
             |members| json!({ "type": "members", "members": members }),
         ),
-        RelayAction::InviteMember { email } => typed_outcome(
+        ControllerRequest::InviteMember { email } => typed_outcome(
             invite_member(&state.home, auth, &email).await,
             |member| json!({ "type": "member", "member": member }),
         ),
-        RelayAction::RemoveMember { member_id } => {
+        ControllerRequest::RemoveMember { member_id } => {
             done_outcome(remove_member(&state.home, auth, &member_id).await)
         }
-        RelayAction::ListAccessClients => typed_outcome(
+        ControllerRequest::ListAccessClients => typed_outcome(
             list_household_access_clients(&state.home).await,
             |access_clients| json!({ "type": "accessClients", "accessClients": access_clients }),
         ),
-        RelayAction::RevokeAccessClient { access_client_id } => {
+        ControllerRequest::RevokeAccessClient { access_client_id } => {
             done_outcome(revoke_household_access_client(&state.home, auth, &access_client_id).await)
         }
-        RelayAction::ListAccessClientApprovals => typed_outcome(
+        ControllerRequest::ListAccessClientApprovals => typed_outcome(
             list_access_client_approvals(&state.home, auth).await,
             |approvals| json!({ "type": "accessClientApprovals", "approvals": approvals }),
         ),
-        RelayAction::DecideAccessClientApproval {
+        ControllerRequest::DecideAccessClientApproval {
             approval_id,
             decision,
         } => typed_outcome(
@@ -362,18 +463,19 @@ pub(crate) async fn dispatch(
                 .await,
             |approval| json!({ "type": "accessClientApproval", "approval": approval }),
         ),
-        RelayAction::RevokeCurrent => done_outcome(revoke_current(&state.home, auth).await),
-        RelayAction::LeaveHome => done_outcome(leave_home(&state.home, auth).await),
-        RelayAction::GetCapabilitySnapshot => {
+        ControllerRequest::RevokeCurrent => done_outcome(revoke_current(&state.home, auth).await),
+        ControllerRequest::LeaveHome => done_outcome(leave_home(&state.home, auth).await),
+        ControllerRequest::GetCapabilitySnapshot => {
             let event = DeviceEvent::from_capability_snapshot(state.home.capabilities.snapshot());
             serde_json::to_value(&event).unwrap_or(JsonValue::Null)
         }
-        RelayAction::WatchCapabilityChanges { renews } => {
+        ControllerRequest::WatchCapabilityChanges { renews } => {
             // Bound to the Access Client; pushes are sealed with the key
             // exported from this request.
             match crate::watches::register(
                 state,
                 auth.access_client_id,
+                path,
                 header,
                 keys,
                 renews.as_deref(),
@@ -390,7 +492,7 @@ pub(crate) async fn dispatch(
                 }
             }
         }
-        RelayAction::HistoryQuery { query } => {
+        ControllerRequest::HistoryQuery { query } => {
             match nemu_home::capabilities::history_query::query_for_client(&state.home, auth, query)
                 .await
             {
@@ -406,7 +508,7 @@ pub(crate) async fn dispatch(
                 Err(error) => error_message(error.code(), error.message()),
             }
         }
-        RelayAction::GetHomeMeterDesignation => {
+        ControllerRequest::GetHomeMeterDesignation => {
             match nemu_home::capabilities::home_meter::read_designation_for_client(
                 &state.home,
                 auth,
@@ -421,7 +523,7 @@ pub(crate) async fn dispatch(
                 Err(error) => error_message(error.code(), &error.message()),
             }
         }
-        RelayAction::DesignateHomeMeter { selection } => {
+        ControllerRequest::DesignateHomeMeter { selection } => {
             match nemu_home::capabilities::home_meter::designate_for_client(
                 &state.home,
                 auth,
@@ -437,7 +539,7 @@ pub(crate) async fn dispatch(
                 Err(error) => error_message(error.code(), &error.message()),
             }
         }
-        RelayAction::ExportHistoryBackup => {
+        ControllerRequest::ExportHistoryBackup => {
             match nemu_home::capabilities::history_backup::export_for_client(&state.home, auth)
                 .await
             {
@@ -449,7 +551,7 @@ pub(crate) async fn dispatch(
                 Err(error) => error_message(error.code(), error.message()),
             }
         }
-        RelayAction::ImportHistoryBackup { archive } => {
+        ControllerRequest::ImportHistoryBackup { archive } => {
             match nemu_home::capabilities::history_backup::import_for_client(
                 &state.home,
                 auth,
@@ -464,23 +566,23 @@ pub(crate) async fn dispatch(
                 Err(error) => error_message(error.code(), error.message()),
             }
         }
-        RelayAction::SwitchReleaseChannel { channel } => body_outcome(
+        ControllerRequest::SwitchReleaseChannel { channel } => body_outcome(
             "switchReleaseChannel",
             nemu_home::updates::switch_release_channel(&state.home, auth, &channel).await,
         ),
-        RelayAction::InstallRelease { platform_version } => body_outcome(
+        ControllerRequest::InstallRelease { platform_version } => body_outcome(
             "installRelease",
             nemu_home::updates::install_release(&state.home, auth, platform_version.as_deref())
                 .await,
         ),
-        RelayAction::RollbackRelease => body_outcome(
+        ControllerRequest::RollbackRelease => body_outcome(
             "rollbackRelease",
             nemu_home::updates::rollback_release(&state.home, auth).await,
         ),
-        RelayAction::RenameDevice { device_id, name } => {
+        ControllerRequest::RenameDevice { device_id, name } => {
             device_outcome(setup::rename_device(&state.home, auth, &device_id, &name).await)
         }
-        RelayAction::AssignRoom {
+        ControllerRequest::AssignRoom {
             device_id,
             component_id,
             room_id,
@@ -496,30 +598,70 @@ pub(crate) async fn dispatch(
             )
             .await,
         ),
-        RelayAction::RemoveDevice { device_id } => {
+        ControllerRequest::GetDevice { device_id } => {
+            device_outcome(setup::read_device(&state.home, auth, &device_id).await)
+        }
+        ControllerRequest::PatchDevice { device_id, patch } => {
+            device_outcome(setup::patch_device(&state.home, auth, &device_id, patch).await)
+        }
+        ControllerRequest::PatchOutlet {
+            device_id,
+            outlet_id,
+            name,
+        } => done_outcome(
+            setup::rename_outlet(&state.home, auth, &device_id, &outlet_id, &name).await,
+        ),
+        ControllerRequest::RemoveDevice { device_id } => {
             done_outcome(setup::remove_device(&state.home, auth, &device_id).await)
         }
-        RelayAction::CreateRoom { name, sort_order } => {
+        ControllerRequest::CreateRoom { name, sort_order } => {
             room_outcome(setup::create_room(&state.home, auth, &name, sort_order).await)
         }
-        RelayAction::UpdateRoom {
+        ControllerRequest::UpdateRoom {
             room_id,
             name,
             sort_order,
         } => room_outcome(
             setup::update_room(&state.home, auth, &room_id, name.as_deref(), sort_order).await,
         ),
-        RelayAction::DeleteRoom {
+        ControllerRequest::DeleteRoom {
             room_id,
             destination_room_id,
         } => done_outcome(
             setup::delete_room(&state.home, auth, &room_id, destination_room_id.as_deref()).await,
         ),
-        RelayAction::CancelMatterCommission => typed_outcome(
+        ControllerRequest::CancelMatterCommission => typed_outcome(
             nemu_home::commissioning::cancel_matter_commission(&state.home, auth).await,
             |()| json!({ "type": "cancelMatterCommission", "ok": true }),
         ),
-        RelayAction::PermitJoin { seconds } => typed_outcome(
+        ControllerRequest::CommissionMatter { request } => typed_outcome(
+            nemu_home::commissioning::commission_matter(
+                &state.home,
+                auth,
+                nemu_home::commissioning::Via::Lan,
+                request,
+            )
+            .await,
+            |()| json!({ "type": "commissionMatter", "ok": true }),
+        ),
+        ControllerRequest::GetMatterWifi => body_outcome(
+            "matterWifi",
+            nemu_home::commissioning::read_matter_wifi(&state.home, auth).await,
+        ),
+        ControllerRequest::SaveMatterWifi {
+            wifi_ssid,
+            wifi_password,
+        } => body_outcome(
+            "matterWifi",
+            nemu_home::commissioning::save_matter_wifi(
+                &state.home,
+                auth,
+                &wifi_ssid,
+                &wifi_password,
+            )
+            .await,
+        ),
+        ControllerRequest::PermitJoin { seconds } => typed_outcome(
             nemu_home::commissioning::permit_zigbee_join(
                 &state.home,
                 auth,
@@ -529,25 +671,45 @@ pub(crate) async fn dispatch(
             .await,
             |seconds| json!({ "type": "permitJoin", "ok": true, "seconds": seconds }),
         ),
-        RelayAction::GetSession => body_outcome(
+        ControllerRequest::GetSession => body_outcome(
             "session",
             nemu_home::session::read_session(&state.home, auth).await,
         ),
-        RelayAction::GetSystemStatus => body_outcome(
+        ControllerRequest::GetSystemStatus => body_outcome(
             "systemStatus",
             nemu_home::system::read_system_status(&state.home, auth).await,
         ),
-        RelayAction::GetHealthTrend { since } => body_outcome(
+        ControllerRequest::GetHealthTrend { since } => body_outcome(
             "healthTrend",
             nemu_home::health_trend::read_health_trend(&state.home, auth, since).await,
         ),
-        RelayAction::GetServiceLog { request } => body_outcome(
+        ControllerRequest::GetServiceLog { request } => body_outcome(
             "serviceLogSnapshot",
             nemu_home::service_log::read_service_log(&state.home, auth, request)
                 .await
                 .map(fit_in_reply),
         ),
-        RelayAction::ReleaseStatus => body_outcome(
+        ControllerRequest::TailServiceLog { request } => match path {
+            RequestPath::LocalLink(link) => typed_outcome(
+                crate::tails::start(state, auth, link, (header, keys), request).await,
+                |started| started,
+            ),
+            RequestPath::Relay => LocalLinkOnly::TailServiceLog.refusal(),
+        },
+        ControllerRequest::EndServiceLogTail { request_id } => {
+            state
+                .service_log_tails
+                .end(auth.access_client_id, &request_id)
+                .await
+        }
+        ControllerRequest::OpenUpdaterLink { offer } => match path {
+            RequestPath::LocalLink(_) => body_outcome(
+                "updaterLink",
+                nemu_home::updates::open_updater_link(&state.home, auth, &offer).await,
+            ),
+            RequestPath::Relay => LocalLinkOnly::OpenUpdaterLink.refusal(),
+        },
+        ControllerRequest::ReleaseStatus => body_outcome(
             "releaseStatus",
             nemu_home::updates::read_release_status(&state.home, auth).await,
         ),
@@ -663,4 +825,29 @@ pub(crate) fn api_error_message(error: &Error) -> JsonValue {
 
 pub(crate) fn error_message(code: &str, message: &str) -> JsonValue {
     build_command_result(false, None, Some((code, message.to_string())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_local_link_only_action_is_refused_over_the_relay_by_its_own_name() {
+        for name in [
+            "commissionMatter",
+            "getMatterWifi",
+            "saveMatterWifi",
+            "tailServiceLog",
+            "openUpdaterLink",
+        ] {
+            let only = LocalLinkOnly::of(name).expect(name);
+            assert_eq!(only.action(), name);
+            let plaintext = serde_json::to_vec(&json!({ "type": name })).unwrap();
+            assert!(matches!(
+                parse_action(&plaintext, RequestPath::Relay),
+                Err(ActionRejection::NeedsLocalLink(refused)) if refused == only
+            ));
+        }
+        assert_eq!(LocalLinkOnly::of("getRooms"), None);
+    }
 }

@@ -70,7 +70,7 @@ Under `/opt/nemu`:
 
 Core also keeps the Health trend journal (`NEMU_HEALTH_TREND_JOURNAL_PATH`) on the Docker named volume `core-data`, outside `/opt/nemu`, so a Rollback doesn't revert the last 24 hours of Controller health readings and a Home backup doesn't carry them. Core reads the host's CPU temperature and uptime from the `/sys` and `/proc` Docker already shows it, and the hardware model through a read-only mount of `/sys/firmware` (at `/run/nemu-host/firmware`). It measures the disk that holds PostgreSQL's data through a read-only mount of `volumes/postgres` (at `/run/nemu-host/postgres`, set as `NEMU_POSTGRES_DATA_DIR`).
 
-Outside `/opt/nemu`, it installs `nemu-updater.service` and `nemu-logs.service` (systemd), and `/etc/avahi/services/nemu.service`, which advertises the Controller by mDNS as `_nemu._tcp` on port 6368 with its `controllerId` in a TXT record. The mobile app browses for it to find a Controller to claim or pair with, then identifies it over `/api/identify`. The installer installs and enables `avahi-daemon` if it is missing; avahi also answers for `<hostname>.local`, so a host named `nemu` is reachable as `nemu.local`. Docker Engine and the Compose plugin are installed from Docker’s official Ubuntu apt repository if missing, and `jq` and `openssl` from Ubuntu’s.
+Outside `/opt/nemu`, it installs `nemu-updater.service` and `nemu-logs.service` (systemd), and `/etc/avahi/services/nemu.service`, which advertises the Controller by mDNS as `_nemu._tcp` on port 6368 with its `controllerId` in a TXT record. The mobile app browses for it to find a Controller to claim, pair with or control, identifies it over `/api/identify`, then opens its Local link, a WebSocket to `ws://<address>:6368/link`. On a network that blocks mDNS, the person types the Controller's IP address in the app instead; it stays on the phone. The installer installs and enables `avahi-daemon` if it is missing; avahi also answers for `<hostname>.local`, so a host named `nemu` is reachable as `nemu.local`. Docker Engine and the Compose plugin are installed from Docker’s official Ubuntu apt repository if missing, and `jq` and `openssl` from Ubuntu’s.
 
 Before anything from a Release runs, the installer downloads the channel manifest from `https://get.nemu.sh/releases/<channel>.json` and verifies its ed25519 signature with OpenSSL against the release key. That key is pinned in the script, or the Home's own pin on a re-run. The Updater checks it again before laying the Release down.
 
@@ -98,7 +98,7 @@ commissioning.
 
 ## Claim the Controller
 
-A new Controller has no Owner. For 30 minutes after its first boot it has an open **Claim window**: the first signed-in Account to pair from the Home network becomes its Owner, with no code. The installer prints a claim link to the Controller's own address and the time the window closes, then waits and prints which Account claimed the Home. If that isn't you, an OS-level reset undoes the claim.
+A new Controller has no Owner. For 30 minutes after its first boot it has an open **Claim window**: the first signed-in Account to pair from the Home network becomes its Owner, with no code. The installer prints a claim link, `https://app.nemu.sh/setup?controller=<Controller ID>`, and the time the window closes, then waits and prints which Account claimed the Home. If that isn't you, an OS-level reset undoes the claim.
 
 To reopen a window that closed before anyone claimed the Controller, or to check who claimed it:
 
@@ -109,9 +109,11 @@ docker compose -f /opt/nemu/docker-compose.yml exec nemu-core nemu-core claim st
 
 A claimed Controller refuses `claim open` and any further claim. Over the LAN, `/api/identify` says only whether the Controller is claimable, never who claimed it.
 
-Controller API: `http://<host-ip>:6368` and `https://<host-ip>:6368` on the same port (opportunistic TLS). Pair from [https://app.nemu.sh](https://app.nemu.sh). After the controller registers, the dashboard prefers `https://{controllerId}.lan.nemu.sh:6368` with a Let's Encrypt certificate (your home LAN address is published under that hostname so the browser can trust it). The controller makes that certificate's private key itself and keeps it; Nemu cloud only receives a certificate signing request and orders the certificate. Until that cert is issued, the first HTTPS visit uses a self-signed certificate — continue past the browser warning once so the dashboard can use `wss://`.
+Controller API: `http://<host-ip>:6368`, plain HTTP. It serves only `/api/health`, `/api/identify`, and the app's Local link at `ws://<host-ip>:6368/link`; anything else answers `protocol_mismatch`, telling an older app to update. The browser reaches Core over a WebRTC Local link on UDP 6368, whose setup offers pass through Convex (ADR-0044). Access Clients seal every request end to end, so Core holds no TLS certificate. Pair from [https://app.nemu.sh](https://app.nemu.sh).
 
-Update status: `https://<host-ip>:6369`, served by the host Updater with the same LAN certificate. It is read-only and unauthenticated, and returns only whether an Update is running, its kind, its step and the step's progress, so LAN clients can follow an Update while Core restarts (ADR-0043). If a firewall restricts port 6368 on the host, open 6369 the same way. Core copies its certificate and key to `/opt/nemu/run/lan-tls/` (`NEMU_UPDATER_LAN_TLS_FILE` in the container; empty turns it off); until that file exists, port 6369 completes no TLS handshake.
+`nemu-core` runs with host networking, so it offers its real LAN addresses for WebRTC and binds 6368 directly on the host. It reaches PostgreSQL (port 6370) and Mosquitto on `127.0.0.1`, where both publish their ports on loopback only.
+
+Update status: `http://<host-ip>:6369`, served by the host Updater. It is read-only and unauthenticated, and returns only whether an Update is running, its kind, its step and the step's progress, so the app can follow an Update while Core restarts (ADR-0043). The browser reads the same status over a WebRTC link to the Updater on UDP 6369, which only Core can set up (ADR-0044). If a firewall restricts the host, open TCP and UDP 6368 (Core) and TCP and UDP 6369 (the Updater) to the LAN.
 
 ## Updates
 

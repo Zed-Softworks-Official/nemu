@@ -6,18 +6,12 @@ import {
     ConvexProviderWithClerk,
     ConvexReactClient,
     useConvexAuth,
-    useQuery,
 } from '@nemu/cloud'
-import {
-    ControllerProvider,
-    lanDiscoveryCandidates,
-    lanUrlsFromHostnames,
-    type RelayApi,
-} from '@nemu/controller'
-import { useMemo } from 'react'
+import { ControllerProvider, type RelayApi } from '@nemu/controller'
 
 import { env } from '~/env'
 import { dashboardKeyStore } from '~/lib/access-client-keys'
+import { localLinkSetupApi } from '~/lib/local-link'
 
 const convex = new ConvexReactClient(
     env.NEXT_PUBLIC_CONVEX_URL.replace(/\/$/, '')
@@ -43,22 +37,13 @@ export function NemuProvider(props: { children: React.ReactNode }) {
 }
 
 function PairedControllerProvider(props: { children: React.ReactNode }) {
-    const { isSignedIn } = useAuth()
     const { isAuthenticated } = useConvexAuth()
-    const mine = useQuery(api.controllers.listMine, isSignedIn ? {} : 'skip')
-    const lanCandidates = useMemo(
-        () =>
-            lanDiscoveryCandidates(
-                lanUrlsFromHostnames((mine ?? []).map((row) => row.lanHostname))
-            ),
-        [mine]
-    )
 
     return (
         <ControllerProvider
             accessClientKeyStore={dashboardKeyStore}
             convex={convex}
-            lanCandidates={lanCandidates}
+            localLinkSetupApi={localLinkSetupApi}
             relayAllowed={isAuthenticated}
             relayApi={relayApi}
         >

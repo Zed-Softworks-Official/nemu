@@ -7,15 +7,18 @@ import {
     ControllerProvider,
     createAccessClientPairing,
     identifyController,
+    type LocalLink,
     type LocalPairingProgress,
-    lanDiscoveryCandidates,
-    lanUrlsFromHostnames,
     type PairAgainReason,
     type RelayApi,
+    readUpdaterStatusAt,
     type UpdateMemoryStore,
     useController,
 } from '@nemu/controller'
-import type { IdentifyResponse } from '@nemu/protocol'
+import {
+    CONTROLLER_ID_MISMATCH_ERROR_CODE,
+    type IdentifyResponse,
+} from '@nemu/protocol'
 import {
     createContext,
     type ReactNode,
@@ -33,6 +36,16 @@ import {
     type HomeSubnetStore,
     type NetworkReader,
 } from '~/lib/home-network'
+import {
+    identifyUrl,
+    type LinkAttempt,
+    type LocalAddress,
+    type OpenLink,
+    openAppLink,
+    reachController,
+    readUpdaterStatusNear,
+    type TypedAddressStore,
+} from '~/lib/local-link-reach'
 import type { LanBrowser } from '~/lib/mdns-browser'
 import type { ActiveHomeStore } from '~/lib/secure-credential-store'
 
@@ -44,9 +57,11 @@ import type { ActiveHomeStore } from '~/lib/secure-credential-store'
 export type MobileHome = {
     controllerId: string
     name: string
-    lanHostname?: string
-    /** Where the Controller answered on this network, when the phone found it. */
-    baseUrl?: string
+    /**
+     * The Controller's IP address the person typed, for a network that
+     * blocks mDNS. It stays on this phone.
+     */
+    address?: string
 }
 
 /** How this phone is joining a Home it holds no Membership in yet. */
@@ -58,12 +73,22 @@ export type LanController =
           kind: 'registered'
           controllerId: string
           name: string
-          baseUrl: string
+          /** Where it answered: an IP address or an mDNS host name. */
+          host: string
+          /** The person typed this address. */
+          typed: boolean
           /** Whether it accepts a First-Owner claim now. */
           claimable: boolean
       }
     /** Not registered with Nemu cloud yet, so it shows no ID (ADR-0041). */
-    | { kind: 'connecting'; name: string; baseUrl: string }
+    | { kind: 'connecting'; name: string; host: string }
+
+/** What a search of this network found, and where nothing answered. */
+export type FoundControllers = {
+    controllers: LanController[]
+    /** Each address searched where no Controller answered. */
+    unanswered: LinkAttempt[]
+}
 
 /**
  * Everything the Home session needs from the platform and the cloud.
@@ -74,26 +99,41 @@ export type HomeSessionServices = {
     accessClientKeyStore: AccessClientKeyStore
     activeHomeStore: ActiveHomeStore
     homeSubnetStore: HomeSubnetStore
+    /** The IP address typed for each Home, kept only on this phone. */
+    typedAddressStore: TypedAddressStore
+    /**
+     * Where each Home's Local link last opened, kept on this phone so the
+     * Updater can be read there after a restart while Core is down.
+     */
+    lastHostStore: TypedAddressStore
     updateMemoryStore?: UpdateMemoryStore
     /** Override Controller network access (tests only). */
     connectors?: Partial<ControllerConnectors>
     /** This phone's network state; expo-network by default. */
     network?: NetworkReader
     /**
-     * Local pairing on the home network (`pairLocally` with `keyStore:
-     * staging` and `progress`). The Controller decides whether this pairs a
-     * Member's new phone (after an approval), accepts an Invitation or makes
-     * the first Owner of a new Controller.
+     * Asks the Controller at a URL who it is; `identifyController` by
+     * default.
      */
-    pairOnLan: (
+    identify?: (baseUrl: string) => Promise<IdentifyResponse>
+    /**
+     * Pairing on a Local link to the Home's Controller
+     * (`pairOverLocalLink` with `keyStore: staging` and `progress`). The
+     * Controller decides whether this pairs a Member's new phone (after an
+     * approval), accepts an Invitation or makes the first Owner of a new
+     * Controller.
+     */
+    pairOnLink: (
         home: MobileHome,
-        baseUrl: string,
+        link: LocalLink,
         staging: AccessClientKeyStore,
         progress: LocalPairingProgress
     ) => Promise<void>
+    /** Opens the WebSocket Local link at a URL; `openWebSocketLink` by default. */
+    openLink?: OpenLink
     /**
      * mDNS browsing for Controllers on this network. Without it, the phone
-     * looks only at the fixed LAN addresses.
+     * looks only at the address the person typed.
      */
     browseLan?: LanBrowser
 }
@@ -114,10 +154,23 @@ type HomeSessionValue = {
     /** How the active Home is being joined, or null for a Membership. */
     joining: JoinKind | null
     /**
-     * Every Controller that answers on this network, once each, by
-     * `controllerId`, in the order they were found.
+     * Every Controller that answers on this network, at `typed` and at the
+     * addresses mDNS finds, once each, by `controllerId`, in the order they
+     * were found.
      */
-    findControllers: (signal?: AbortSignal) => Promise<LanController[]>
+    findControllers: (
+        signal?: AbortSignal,
+        typed?: string | null
+    ) => Promise<FoundControllers>
+    /** The active Home's typed IP address, if any. */
+    typedAddress: string | null
+    /** Keeps an IP address for the active Home on this phone, or forgets it. */
+    setTypedAddress: (address: string | null) => void
+    /**
+     * Why each address the active Home's last pairing tried did not link,
+     * in order. Empty when it found no address at all.
+     */
+    linkAttempts: LinkAttempt[]
     /** Return to Home selection. Credentials stay with their Home. */
     switchHome: () => void
     createPairing: (home: MobileHome) => AccessClientPairing
@@ -137,18 +190,6 @@ type HomeSessionValue = {
 
 const HomeSessionContext = createContext<HomeSessionValue | null>(null)
 
-export function lanCandidatesForHome(
-    home: MobileHome | null,
-    found: string[] = []
-): string[] {
-    if (!home) return []
-    return lanDiscoveryCandidates([
-        ...(home.baseUrl ? [home.baseUrl] : []),
-        ...lanUrlsFromHostnames([home.lanHostname]),
-        ...found,
-    ])
-}
-
 /**
  * Asks every address who it is and keeps one entry per `controllerId`, so
  * the person picks a Controller by its identity, never by whichever
@@ -156,22 +197,31 @@ export function lanCandidatesForHome(
  * ID yet, so it is listed once per address.
  */
 export async function findLanControllers(
-    candidates: string[],
+    addresses: LocalAddress[],
     identify: (baseUrl: string) => Promise<IdentifyResponse>
-): Promise<LanController[]> {
+): Promise<FoundControllers> {
     const answers = await Promise.allSettled(
-        candidates.map((baseUrl) => identify(baseUrl))
+        addresses.map((address) => identify(identifyUrl(address.host)))
     )
-    const controllers: LanController[] = []
+    const found: FoundControllers = { controllers: [], unanswered: [] }
+    const { controllers } = found
     for (const [index, answer] of answers.entries()) {
-        if (answer.status !== 'fulfilled') continue
+        const address = addresses[index]
+        if (!address) continue
+        if (answer.status !== 'fulfilled') {
+            found.unanswered.push({
+                host: address.host,
+                typed: address.typed === true,
+                outcome: 'no_answer',
+            })
+            continue
+        }
         const identity = answer.value
-        const baseUrl = (candidates[index] ?? '').replace(/\/$/, '')
         if (!identity.registered) {
             controllers.push({
                 kind: 'connecting',
                 name: identity.name,
-                baseUrl,
+                host: address.host,
             })
             continue
         }
@@ -188,11 +238,21 @@ export async function findLanControllers(
             kind: 'registered',
             controllerId,
             name: identity.name,
-            baseUrl,
+            host: address.host,
+            typed: address.typed === true,
             claimable: identity.claimable === true,
         })
     }
-    return controllers
+    return found
+}
+
+/** Browses mDNS, finding nothing when browsing fails. */
+async function browse(
+    browseLan: LanBrowser | undefined,
+    signal?: AbortSignal
+): Promise<LocalAddress[]> {
+    if (!browseLan) return []
+    return browseLan({ signal }).catch(() => [])
 }
 
 type HomeSessionProviderProps = {
@@ -222,10 +282,15 @@ export function HomeSessionProvider({
         accessClientKeyStore,
         activeHomeStore,
         homeSubnetStore,
+        typedAddressStore,
+        lastHostStore,
         updateMemoryStore,
         connectors,
         network,
+        browseLan,
+        identify: askWho,
     } = services
+    const openLink = services.openLink ?? openAppLink
     const [selectedId, setSelectedId] = useState(() => activeHomeStore.get())
     // A Home being claimed or joined by Invitation. It is not in the Home
     // list until the Controller records the Membership in Convex.
@@ -248,19 +313,24 @@ export function HomeSessionProvider({
     const found =
         joined?.home ?? homes?.find((home) => home.controllerId === selectedId)
     const foundName = found?.name
-    const foundLanHostname = found?.lanHostname
-    const foundBaseUrl = found?.baseUrl
+    // A typed address change bumps this, so the active Home reads it again.
+    const [typedRevision, setTypedRevision] = useState(0)
+    const foundAddress = useMemo(() => {
+        void typedRevision
+        return selectedId === null
+            ? undefined
+            : (typedAddressStore.get(selectedId) ?? undefined)
+    }, [selectedId, typedAddressStore, typedRevision])
     const activeHome = useMemo<MobileHome | null>(
         () =>
             selectedId !== null && foundName !== undefined
                 ? {
                       controllerId: selectedId,
                       name: foundName,
-                      lanHostname: foundLanHostname,
-                      baseUrl: foundBaseUrl,
+                      address: foundAddress,
                   }
                 : null,
-        [selectedId, foundName, foundLanHostname, foundBaseUrl]
+        [selectedId, foundName, foundAddress]
     )
     const joining = joined?.kind ?? null
 
@@ -318,11 +388,26 @@ export function HomeSessionProvider({
 
     const joinHome = useCallback(
         (home: MobileHome, kind: JoinKind) => {
+            // An address typed to find a new Controller stays with it.
+            if (home.address) {
+                typedAddressStore.set(home.controllerId, home.address)
+                setTypedRevision((n) => n + 1)
+            }
             setJoin({ home, kind })
             activeHomeStore.set(home.controllerId)
             setSelectedId(home.controllerId)
         },
-        [activeHomeStore]
+        [activeHomeStore, typedAddressStore]
+    )
+
+    const setTypedAddress = useCallback(
+        (address: string | null) => {
+            if (!selectedId) return
+            if (address) typedAddressStore.set(selectedId, address)
+            else typedAddressStore.clear(selectedId)
+            setTypedRevision((n) => n + 1)
+        },
+        [selectedId, typedAddressStore]
     )
 
     const switchHome = useCallback(() => {
@@ -352,57 +437,161 @@ export function HomeSessionProvider({
 
     const identify = useCallback(
         (baseUrl: string) =>
-            connectors?.identify
-                ? connectors.identify(baseUrl)
-                : identifyController(baseUrl),
-        [connectors]
+            askWho ? askWho(baseUrl) : identifyController(baseUrl),
+        [askWho]
     )
-    const { browseLan } = services
 
     const findControllers = useCallback(
-        async (signal?: AbortSignal) => {
-            const found = (await browseLan?.({ signal })) ?? []
-            // mDNS finds nothing without the native module or a local
-            // network permission, so the Account's known Home addresses and
-            // `nemu.local` (from `lanDiscoveryCandidates`) are asked too.
-            const known = (homes ?? []).flatMap((home) => [
-                ...(home.baseUrl ? [home.baseUrl] : []),
-                ...lanUrlsFromHostnames([home.lanHostname]),
-            ])
-            return findLanControllers(
-                lanDiscoveryCandidates([...found, ...known]),
-                identify
-            )
+        async (signal?: AbortSignal, typed?: string | null) => {
+            const addresses: LocalAddress[] = [
+                ...(typed ? [{ host: typed, typed: true }] : []),
+                ...(await browse(browseLan, signal)).filter(
+                    (address) => address.host !== typed
+                ),
+            ]
+            return findLanControllers(addresses, identify)
         },
-        [browseLan, homes, identify]
+        [browseLan, identify]
+    )
+
+    const [attempts, setAttempts] = useState<{
+        controllerId: string
+        attempts: LinkAttempt[]
+    } | null>(null)
+    const linkAttempts =
+        attempts && attempts.controllerId === activeId
+            ? attempts.attempts
+            : NO_ATTEMPTS
+
+    /**
+     * Opens a Local link to `home`: at its typed address and the address it
+     * last linked at first, then at every address mDNS finds.
+     */
+    const reachHome = useCallback(
+        async (
+            home: MobileHome,
+            signal: AbortSignal,
+            onAttempt?: (attempt: LinkAttempt) => void
+        ): Promise<LocalLink> => {
+            const { controllerId } = home
+            const last = lastHostStore.get(controllerId)
+            const known: LocalAddress[] = [
+                ...(home.address ? [{ host: home.address, typed: true }] : []),
+                ...(last ? [{ host: last }] : []),
+            ]
+            const reach = async (addresses: LocalAddress[]) => {
+                const { link, host } = await reachController({
+                    controllerId,
+                    addresses,
+                    identify,
+                    openLink,
+                    signal,
+                    onAttempt,
+                })
+                if (last !== host) lastHostStore.set(controllerId, host)
+                return link
+            }
+            if (known.length > 0) {
+                try {
+                    return await reach(known)
+                } catch (error) {
+                    if (signal.aborted) throw error
+                }
+            }
+            const tried = new Set(known.map((address) => address.host))
+            const found = (await browse(browseLan, signal)).filter(
+                (address) => !tried.has(address.host)
+            )
+            return reach(found)
+        },
+        [browseLan, identify, openLink, lastHostStore]
     )
 
     const createPairing = useCallback(
-        (home: MobileHome) =>
-            withLanBrowsing(browseLan, (found) =>
-                createAccessClientPairing({
-                    home,
-                    lanCandidates: lanCandidatesForHome(home, found),
-                    keyStore: accessClientKeyStore,
-                    identify,
-                    pairOnLan: (baseUrl, staging, progress) =>
-                        services.pairOnLan(home, baseUrl, staging, progress),
+        (home: MobileHome) => {
+            const tried: LinkAttempt[] = []
+            const publish = () =>
+                setAttempts({
+                    controllerId: home.controllerId,
+                    attempts: [...tried],
                 })
-            ),
-        [accessClientKeyStore, browseLan, identify, services]
+            return createAccessClientPairing({
+                home,
+                keyStore: accessClientKeyStore,
+                // mDNS browsing, then `identify` at each address it found.
+                linkTimeoutMs: 15_000,
+                openLocalLink: (signal) => {
+                    tried.length = 0
+                    publish()
+                    return reachHome(home, signal, (attempt) => {
+                        tried.push(attempt)
+                        publish()
+                    })
+                },
+                pairOnLocalLink: async (link, staging, progress) => {
+                    try {
+                        await services.pairOnLink(home, link, staging, progress)
+                    } catch (error) {
+                        if (isMismatch(error)) {
+                            const last = tried.at(-1)
+                            if (last) {
+                                tried[tried.length - 1] = {
+                                    ...last,
+                                    outcome: 'wrong_identity',
+                                }
+                                publish()
+                            }
+                        }
+                        throw error
+                    }
+                },
+            })
+        },
+        [accessClientKeyStore, reachHome, services]
     )
 
     const homeNetwork = useMemo(
         () => createHomeNetwork(homeSubnetStore, activeId, network),
         [homeSubnetStore, activeId, network]
     )
-    const controllerConnectors = useMemo(
-        () => ({ ...connectors, onHomeNetwork: homeNetwork.check }),
-        [connectors, homeNetwork]
-    )
-    const lanCandidates = useMemo(
-        () => lanCandidatesForHome(activeHome),
-        [activeHome]
+    const homeName = activeHome?.name
+    const homeAddress = activeHome?.address
+    const controllerConnectors = useMemo<Partial<ControllerConnectors>>(
+        () => ({
+            // At home the app reaches the Controller only over its Local
+            // link (ADR-0044).
+            openLocalLink: ({ controllerId, signal }) =>
+                reachHome(
+                    {
+                        controllerId,
+                        name: homeName ?? '',
+                        address: homeAddress,
+                    },
+                    signal
+                ),
+            // While Core restarts, the Updater answers its status in plain
+            // HTTP: at the host the Local link last opened at, even before
+            // a restart of this app, or at an address mDNS advertises for
+            // this Home.
+            readUpdaterStatus: ({ controllerId }) =>
+                readUpdaterStatusNear({
+                    controllerId,
+                    hosts: [lastHostStore.get(controllerId), homeAddress],
+                    browseLan: () => browse(browseLan),
+                    read: readUpdaterStatusAt,
+                }),
+            ...connectors,
+            onHomeNetwork: homeNetwork.check,
+        }),
+        [
+            connectors,
+            homeNetwork,
+            reachHome,
+            homeName,
+            homeAddress,
+            lastHostStore,
+            browseLan,
+        ]
     )
 
     const value = useMemo(
@@ -415,6 +604,9 @@ export function HomeSessionProvider({
             joinHome,
             joining,
             findControllers,
+            typedAddress: activeHome?.address ?? null,
+            setTypedAddress,
+            linkAttempts,
             switchHome,
             createPairing,
             completePairing,
@@ -430,6 +622,8 @@ export function HomeSessionProvider({
             joinHome,
             joining,
             findControllers,
+            setTypedAddress,
+            linkAttempts,
             switchHome,
             createPairing,
             completePairing,
@@ -448,7 +642,8 @@ export function HomeSessionProvider({
                 controllerId={activeHome?.controllerId ?? null}
                 convex={convex}
                 key={activeHome?.controllerId ?? 'no-home'}
-                lanCandidates={lanCandidates}
+                // mDNS browsing, then `identify` at each address it found.
+                localLinkTimeoutMs={15_000}
                 relayAllowed={relayAllowed}
                 relayApi={relayApi}
                 updateMemoryStore={updateMemoryStore}
@@ -463,75 +658,15 @@ export function HomeSessionProvider({
     )
 }
 
-/**
- * Pairing that first browses mDNS, so the Controller is looked for at every
- * address that answers on this network as well as the fixed ones. Each
- * start browses again and pairs with a fresh run; cancel stops both.
- */
-function withLanBrowsing(
-    browseLan: LanBrowser | undefined,
-    create: (found: string[]) => AccessClientPairing
-): AccessClientPairing {
-    if (!browseLan) return create([])
-    const listeners = new Set<(state: AccessClientPairingState) => void>()
-    let state: AccessClientPairingState = { phase: 'idle' }
-    let attempt = 0
-    let abort: AbortController | null = null
-    let inner: {
-        pairing: AccessClientPairing
-        unsubscribe: () => void
-    } | null = null
+const NO_ATTEMPTS: LinkAttempt[] = []
 
-    const set = (next: AccessClientPairingState) => {
-        state = next
-        for (const listener of listeners) listener(next)
-    }
-
-    const drop = () => {
-        inner?.unsubscribe()
-        inner = null
-    }
-
-    async function start(): Promise<void> {
-        const id = ++attempt
-        abort?.abort()
-        drop()
-        const controller = new AbortController()
-        abort = controller
-        set({ phase: 'discovering' })
-        const found = await (browseLan as LanBrowser)({
-            signal: controller.signal,
-        }).catch(() => [])
-        if (id !== attempt) return
-        const pairing = create(found)
-        const unsubscribe = pairing.subscribe((next) => {
-            if (id === attempt && next.phase !== 'idle') set(next)
-        })
-        inner = { pairing, unsubscribe }
-        await pairing.start()
-    }
-
-    return {
-        getState: () => state,
-        subscribe(listener) {
-            listeners.add(listener)
-            listener(state)
-            return () => {
-                listeners.delete(listener)
-            }
-        },
-        start,
-        cancel() {
-            if (state.phase === 'paired') return
-            attempt += 1
-            abort?.abort()
-            abort = null
-            inner?.pairing.cancel()
-            drop()
-            set({ phase: 'cancelled' })
-        },
-        retry: () => start(),
-    }
+function isMismatch(error: unknown): boolean {
+    return (
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === CONTROLLER_ID_MISMATCH_ERROR_CODE
+    )
 }
 
 /** What each reason to pair again tells the person, for every reason. */

@@ -2,10 +2,13 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 
 import { sessionResponseSchema } from './api.ts'
-import { relayReplyMessageSchema, relayRequestMessageSchema } from './relay.ts'
+import {
+    controllerReplySchema,
+    controllerRequestSchema,
+} from './controller-request.ts'
 
 describe('Role in the session (NEM-86)', () => {
-    it('parses the LAN session response for Owners and Members', () => {
+    it('parses the session reply for Owners and Members', () => {
         for (const role of ['owner', 'member'] as const) {
             assert.deepEqual(sessionResponseSchema.parse({ role }), { role })
         }
@@ -20,12 +23,12 @@ describe('Role in the session (NEM-86)', () => {
     })
 
     it('sends getSession over Relay with no arguments', () => {
-        const parsed = relayRequestMessageSchema.parse({ type: 'getSession' })
+        const parsed = controllerRequestSchema.parse({ type: 'getSession' })
         assert.deepEqual(parsed, { type: 'getSession' })
     })
 
     it('answers over Relay with the same shape as LAN', () => {
-        const parsed = relayReplyMessageSchema.parse({
+        const parsed = controllerReplySchema.parse({
             type: 'session',
             role: 'member',
         })

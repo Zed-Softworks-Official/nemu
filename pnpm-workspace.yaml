@@ -34,7 +34,6 @@ catalog:
   "@clerk/nextjs": ^7.5.18
   "@clerk/ui": ^1.25.2
   convex: ^1.51.0
-  axios: ^1.18.1
 
 overrides:
   convex: "catalog:"

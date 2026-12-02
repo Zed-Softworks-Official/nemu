@@ -1,0 +1,1623 @@
+//! Seam 2 (NEM-63 spec): Core's Relay handler in-process, fed sealed
+//! envelopes from a fake Relay mailbox. The Access Client side seals with
+//! Core's own `relay_crypto`, which the shared wire vectors tie to the
+//! TypeScript client, and checks every reply against the Controller key it
+//! pinned at pairing.
+//!
+//! These tests need the isolated test PostgreSQL
+//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
+
+use std::sync::Arc;
+
+use ed25519_dalek::SigningKey;
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+use super::*;
+use crate::state::RelayState;
+use nemu_home::DbPool;
+use nemu_home::crypto::{ControllerEncryptionKey, ControllerKeypair};
+use nemu_home::identity::ControllerIdentity;
+use nemu_home::pairing::access_clients::{AccessClientInput, insert_access_client};
+use nemu_home::pairing::members::{find_member_by_user_id, insert_member};
+use nemu_home::relay_crypto::envelope::{open_response, seal_request};
+use nemu_home::relay_crypto::hpke;
+use nemu_home::relay_crypto::wire::{b64url_decode, b64url_encode};
+use nemu_home::test_support;
+
+mod service_log;
+
+const CONTROLLER_ID: &str = "nemu_00000000cafef00d";
+
+async fn empty_home() -> DbPool {
+    let pool = test_support::test_pool();
+    test_support::clear_memberships(&pool).await;
+    test_support::clear_rooms(&pool).await;
+    test_support::clear_health_trend(&pool).await;
+    pool
+}
+
+fn app_state(pool: DbPool, identity: Arc<ControllerIdentity>) -> RelayState {
+    let mut home = test_support::home(pool, CONTROLLER_ID);
+    home.identity = identity;
+    RelayState::new(home, None)
+}
+
+fn controller_identity() -> Arc<ControllerIdentity> {
+    Arc::new(ControllerIdentity {
+        controller_id: CONTROLLER_ID.to_string(),
+        name: "Test Home".to_string(),
+        keypair: ControllerKeypair::generate(),
+        encryption_key: ControllerEncryptionKey::generate(),
+    })
+}
+
+/// Every path between one Access Client and Core: what the client sends on
+/// a path, Core handles as arriving there; what Core answers, the client
+/// reads.
+struct Mailbox {
+    state: RelayState,
+}
+
+impl Mailbox {
+    async fn deliver(&self, path: RequestPath, sealed: &SealedRequest) -> Option<SealedResponse> {
+        handle_sealed_request(&self.state, path, sealed).await
+    }
+}
+
+/// An Access Client paired with the Home, holding the Controller keys it
+/// pinned at pairing.
+struct Client {
+    id: String,
+    signing: SigningKey,
+    controller_signing_key: [u8; 32],
+    controller_encryption_key: [u8; 32],
+    counter: u64,
+    epoch: u64,
+}
+
+struct Sent {
+    sealed: SealedRequest,
+    keys: RequestKeys,
+}
+
+impl Client {
+    fn header(&mut self, request_id: &str) -> RequestHeader {
+        self.counter += 1;
+        RequestHeader {
+            controller_id: CONTROLLER_ID.into(),
+            identity_epoch: self.epoch,
+            access_client_id: self.id.clone(),
+            request_id: request_id.into(),
+            counter: self.counter,
+            expires_at: now_ms() + 20_000,
+        }
+    }
+
+    fn seal_with(&self, header: RequestHeader, action: &Value, signing: &SigningKey) -> Sent {
+        let (sealed, keys) = seal_request(
+            header,
+            action.to_string().as_bytes(),
+            &self.controller_encryption_key,
+            signing,
+        )
+        .unwrap();
+        Sent { sealed, keys }
+    }
+
+    fn seal(&mut self, request_id: &str, action: Value) -> Sent {
+        let header = self.header(request_id);
+        self.seal_with(header, &action, &self.signing.clone())
+    }
+
+    /// Opens Core's reply against the pinned Controller key.
+    fn open(&self, sent: &Sent, reply: Option<SealedResponse>) -> Value {
+        let reply = reply.expect("Core answers this request");
+        let plaintext = open_response(
+            &reply,
+            &sent.sealed,
+            &sent.keys,
+            &self.controller_signing_key,
+        )
+        .expect("the reply opens with the pinned Controller key");
+        serde_json::from_slice(&plaintext).unwrap()
+    }
+}
+
+fn now_ms() -> u64 {
+    u64::try_from(Utc::now().timestamp_millis()).unwrap()
+}
+
+struct Home {
+    mailbox: Mailbox,
+}
+
+impl Home {
+    async fn new() -> Self {
+        let state = app_state(empty_home().await, controller_identity());
+        Self {
+            mailbox: Mailbox { state },
+        }
+    }
+
+    /// A Home whose adapters are `commands`.
+    async fn with_commands(commands: Arc<dyn nemu_home::CommandPublisher>) -> Self {
+        Self::configured(|home| home.commands = commands).await
+    }
+
+    /// A Home that `configure` set up.
+    async fn configured(configure: impl FnOnce(&mut nemu_home::Home)) -> Self {
+        let mut home = test_support::home(empty_home().await, CONTROLLER_ID);
+        home.identity = controller_identity();
+        configure(&mut home);
+        Self {
+            mailbox: Mailbox {
+                state: RelayState::new(home, None),
+            },
+        }
+    }
+
+    fn state(&self) -> &RelayState {
+        &self.mailbox.state
+    }
+
+    /// A path on a Local link nobody reads pushes from.
+    fn local_link(&self) -> RequestPath {
+        RequestPath::LocalLink(self.state().open_links.open().0)
+    }
+
+    /// Restarts Core on the same database and keys.
+    fn restart(&self) -> Self {
+        let state = self.state();
+        Self {
+            mailbox: Mailbox {
+                state: app_state(state.home.db.clone(), state.home.identity.clone()),
+            },
+        }
+    }
+
+    async fn client(&self, user_id: &str, role: &str, seed: u8) -> Client {
+        let member = insert_member(
+            &self.state().home.db,
+            Some(user_id),
+            &format!("{user_id}@example.com"),
+            None,
+            role,
+            "active",
+            None,
+        )
+        .await
+        .unwrap();
+        let signing = SigningKey::from_bytes(&[seed; 32]);
+        let id = Uuid::new_v4();
+        insert_access_client(
+            &self.state().home.db,
+            AccessClientInput {
+                id,
+                member_id: member.id,
+                label: "phone".into(),
+                signing_key: signing.verifying_key().to_bytes(),
+                encryption_key: hpke::public_key(&[seed.wrapping_add(100); 32]),
+            },
+            None,
+        )
+        .await
+        .unwrap();
+        let identity = &self.state().home.identity;
+        Client {
+            id: id.to_string(),
+            signing,
+            controller_signing_key: identity.keypair.signing_key.verifying_key().to_bytes(),
+            controller_encryption_key: identity.encryption_key.public_key,
+            counter: 0,
+            epoch: INITIAL_IDENTITY_EPOCH,
+        }
+    }
+
+    async fn exchange(&self, client: &Client, sent: &Sent) -> Value {
+        self.exchange_on(RequestPath::Relay, client, sent).await
+    }
+
+    async fn exchange_on(&self, path: RequestPath, client: &Client, sent: &Sent) -> Value {
+        client.open(sent, self.mailbox.deliver(path, &sent.sealed).await)
+    }
+
+    async fn count_rooms(&self, name: &str) -> usize {
+        nemu_home::setup::load_rooms(&self.state().home)
+            .await
+            .unwrap()
+            .iter()
+            .filter(|room| room.name == name)
+            .count()
+    }
+}
+
+fn error_code(reply: &Value) -> &str {
+    reply["error"]["code"].as_str().unwrap_or("")
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_sealed_request_is_answered_as_its_access_client() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+
+    let sent = client.seal("r1", json!({ "type": "getSession" }));
+    // Convex sees the header and opaque bytes, never the action.
+    let on_the_wire = serde_json::to_string(&sent.sealed).unwrap();
+    assert!(!on_the_wire.contains("getSession"), "{on_the_wire}");
+
+    let reply = home.exchange(&client, &sent).await;
+    assert_eq!(reply, json!({ "type": "session", "role": "owner" }));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn requests_sent_together_on_one_local_link_are_each_answered_once() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let path = home.local_link();
+    let sent: Vec<Sent> = (1..=8)
+        .map(|n| client.seal(&format!("r{n}"), json!({ "type": "getSession" })))
+        .collect();
+
+    let replies = futures_util::future::join_all(
+        sent.iter()
+            .map(|sent| home.mailbox.deliver(path, &sent.sealed)),
+    )
+    .await;
+
+    for (sent, reply) in sent.iter().zip(replies) {
+        assert_eq!(
+            client.open(sent, reply),
+            json!({ "type": "session", "role": "owner" })
+        );
+    }
+    // A true replay is still refused.
+    let replayed = home.exchange_on(path, &client, &sent[3]).await;
+    assert_eq!(error_code(&replayed), "replayed", "{replayed}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_replayed_request_claims_no_local_link() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let sent = client.seal("r1", json!({ "type": "getSession" }));
+    let links: Vec<_> = (0..8).map(|_| home.state().open_links.open()).collect();
+
+    // One recorded request, sent down every link at once.
+    futures_util::future::join_all(links.iter().map(|(link, _)| {
+        home.mailbox
+            .deliver(RequestPath::LocalLink(*link), &sent.sealed)
+    }))
+    .await;
+
+    let claimed = links
+        .iter()
+        .filter(|(link, _)| home.state().open_links.is_claimed(*link))
+        .count();
+    assert_eq!(claimed, 1);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_owner_and_a_member_read_the_same_system_status() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut owner = home.client("user_owner", "owner", 1).await;
+    let mut member = home.client("user_member", "member", 2).await;
+
+    let sent = owner.seal("r1", json!({ "type": "getSystemStatus" }));
+    let for_owner = home.exchange(&owner, &sent).await;
+    let sent = member.seal("r1", json!({ "type": "getSystemStatus" }));
+    let for_member = home.exchange(&member, &sent).await;
+
+    assert_eq!(for_owner["type"], "systemStatus", "{for_owner}");
+    assert_eq!(for_owner["identity"]["controllerId"], CONTROLLER_ID);
+    assert_eq!(for_owner["services"][0]["service"], "core");
+    assert_eq!(for_owner["services"], for_member["services"]);
+    assert_eq!(
+        for_owner["identity"]["controllerId"],
+        for_member["identity"]["controllerId"]
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_member_reads_the_health_trend_over_the_relay() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut member = home.client("user_member", "member", 2).await;
+    nemu_home::system::tick(&home.state().home).await;
+
+    let sent = member.seal("r1", json!({ "type": "getHealthTrend" }));
+    let reply = home.exchange(&member, &sent).await;
+    let sent = member.seal(
+        "r2",
+        json!({ "type": "getHealthTrend", "since": reply["samples"][0]["at"] }),
+    );
+    let newer = home.exchange(&member, &sent).await;
+
+    assert_eq!(reply["type"], "healthTrend", "{reply}");
+    assert_eq!(reply["samples"].as_array().unwrap().len(), 1, "{reply}");
+    assert_eq!(reply["events"][0]["service"], "core");
+    assert_eq!(newer["samples"], json!([]), "{newer}");
+    assert_eq!(newer["events"], json!([]), "{newer}");
+}
+
+/// Convex refuses a Relay reply whose ciphertext is longer than this.
+const MAX_OPAQUE_CHARS: usize = 256 * 1024;
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_full_day_of_health_trend_arrives_in_replies_convex_accepts() {
+    use chrono::{Duration, DurationRound, Utc};
+
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut member = home.client("user_member", "member", 2).await;
+    let start = (Utc::now() - Duration::hours(24))
+        .duration_trunc(Duration::minutes(1))
+        .unwrap();
+    let day: Vec<_> = (0..24 * 60)
+        .map(|minute| start + Duration::minutes(minute))
+        .collect();
+    // A change at every sample's instant puts one on each page's edge.
+    test_support::seed_health_trend(&home.state().home.db, day.clone(), day.clone()).await;
+
+    let (mut samples, mut events) = (Vec::new(), Vec::new());
+    let mut since = Value::Null;
+    for page in 0.. {
+        assert!(page < 10, "the trend never finished paging");
+        let sent = member.seal(
+            &format!("r{page}"),
+            json!({ "type": "getHealthTrend", "since": since }),
+        );
+        let sealed = home.mailbox.deliver(RequestPath::Relay, &sent.sealed).await;
+        let ciphertext = serde_json::to_value(&sealed).unwrap()["ciphertext"]
+            .as_str()
+            .unwrap()
+            .len();
+        assert!(
+            ciphertext <= MAX_OPAQUE_CHARS,
+            "page {page}: {ciphertext} chars"
+        );
+        let reply = member.open(&sent, sealed);
+        assert_eq!(reply["type"], "healthTrend", "{reply}");
+        samples.extend(
+            reply["samples"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s["at"].clone()),
+        );
+        events.extend(
+            reply["events"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|e| e["at"].clone()),
+        );
+        if reply["more"] != json!(true) {
+            break;
+        }
+        since = samples.last().unwrap().clone();
+    }
+
+    let expected: Vec<Value> = day.iter().map(|at| json!(at)).collect();
+    assert_eq!(samples, expected);
+    assert_eq!(events, expected);
+}
+
+/// When `client` was last seen, as `listAccessClients` reports it.
+async fn last_seen(home: &Home, client: &mut Client) -> Value {
+    let sent = client.seal(
+        &Uuid::new_v4().to_string(),
+        json!({ "type": "listAccessClients" }),
+    );
+    let reply = home.exchange(client, &sent).await;
+    let clients = reply["accessClients"].as_array().expect("{reply}").clone();
+    clients
+        .into_iter()
+        .find(|listed| listed["id"] == client.id.as_str())
+        .expect("the client lists itself")["lastSeenAt"]
+        .clone()
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_access_client_is_seen_when_it_sends_a_request_on_any_path() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut relay = home.client("user_owner", "owner", 1).await;
+    let mut local = home.client("user_member", "member", 2).await;
+
+    assert!(last_seen(&home, &mut relay).await.is_string());
+    let link = home.local_link();
+    let sent = local.seal("r1", json!({ "type": "getSession" }));
+    home.exchange_on(link, &local, &sent).await;
+    assert!(last_seen(&home, &mut local).await.is_string());
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_access_client_is_seen_at_most_once_a_few_minutes() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let id = Uuid::parse_str(&client.id).unwrap();
+    use chrono::DurationRound;
+    let a_minute_ago = (Utc::now() - chrono::Duration::minutes(1))
+        .duration_trunc(chrono::Duration::seconds(1))
+        .unwrap();
+    test_support::set_access_client_last_seen(&home.state().home.db, id, a_minute_ago).await;
+
+    assert_eq!(
+        last_seen(&home, &mut client).await,
+        json!(a_minute_ago.to_rfc3339())
+    );
+
+    let an_hour_ago = Utc::now() - chrono::Duration::hours(1);
+    test_support::set_access_client_last_seen(&home.state().home.db, id, an_hour_ago).await;
+    let seen = last_seen(&home, &mut client).await;
+    let seen = chrono::DateTime::parse_from_rfc3339(seen.as_str().unwrap()).unwrap();
+    assert!(seen > Utc::now() - chrono::Duration::minutes(1), "{seen}");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn the_role_is_read_on_every_request() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_member", "member", 2).await;
+
+    let sent = client.seal("r1", json!({ "type": "getSession" }));
+    assert_eq!(home.exchange(&client, &sent).await["role"], "member");
+
+    test_support::set_member_role(&home.state().home.db, "user_member", "owner").await;
+    let sent = client.seal("r2", json!({ "type": "getSession" }));
+    assert_eq!(home.exchange(&client, &sent).await["role"], "owner");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn envelopes_for_another_home_or_garbled_ones_are_dropped() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+
+    let mut header = client.header("r1");
+    header.controller_id = "nemu_00000000deadbeef".into();
+    let sent = client.seal_with(header, &json!({ "type": "getSession" }), &client.signing);
+    assert!(
+        home.mailbox
+            .deliver(RequestPath::Relay, &sent.sealed)
+            .await
+            .is_none()
+    );
+
+    let mut sent = client.seal("r2", json!({ "type": "getSession" }));
+    sent.sealed.enc = "!!".into();
+    assert!(
+        home.mailbox
+            .deliver(RequestPath::Relay, &sent.sealed)
+            .await
+            .is_none()
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_retired_epoch_is_answered_with_the_current_one_and_readdressed() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    // A restore moved the Home to epoch 2.
+    let conn = home.state().home.db.get().await.unwrap();
+    conn.interact(|conn| nemu_home::identity::set_string(conn, IDENTITY_EPOCH_SETTING, "2"))
+        .await
+        .unwrap()
+        .unwrap();
+
+    let sent = client.seal("r1", json!({ "type": "getSession" }));
+    let reply = home.exchange(&client, &sent).await;
+    assert_eq!(error_code(&reply), "retired_epoch");
+    assert_eq!(reply["error"]["details"]["identityEpoch"], 2);
+
+    client.epoch = 2;
+    let sent = client.seal("r1", json!({ "type": "getSession" }));
+    assert_eq!(home.exchange(&client, &sent).await["type"], "session");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_envelope_past_its_expiry_and_skew_is_refused() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let action = json!({ "type": "createRoom", "name": "Late Room" });
+
+    let mut header = client.header("r1");
+    header.expires_at = now_ms() - CLOCK_SKEW - 1_000;
+    let sent = client.seal_with(header, &action, &client.signing);
+    let reply = home.exchange(&client, &sent).await;
+    assert_eq!(error_code(&reply), "request_expired");
+    assert_eq!(home.count_rooms("Late Room").await, 0);
+
+    // Inside the 60 seconds of skew it still runs.
+    let mut header = client.header("r2");
+    header.expires_at = now_ms() - CLOCK_SKEW + 5_000;
+    let sent = client.seal_with(header, &action, &client.signing);
+    assert_eq!(home.exchange(&client, &sent).await["type"], "room");
+    assert_eq!(home.count_rooms("Late Room").await, 1);
+}
+
+const CLOCK_SKEW: u64 = nemu_home::relay_crypto::envelope::CLOCK_SKEW_MS;
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn unknown_and_tombstoned_access_clients_are_told_to_pair_again() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let mut stranger = home.client("user_other", "member", 3).await;
+    stranger.id = Uuid::new_v4().to_string();
+
+    let sent = stranger.seal("r1", json!({ "type": "getSession" }));
+    assert_eq!(
+        error_code(&home.exchange(&stranger, &sent).await),
+        "unknown_access_client"
+    );
+
+    let sent = client.seal("r2", json!({ "type": "revokeCurrent" }));
+    assert_eq!(home.exchange(&client, &sent).await["ok"], true);
+    // Revocation tombstoned it, so it can never come back.
+    let sent = client.seal("r3", json!({ "type": "getSession" }));
+    let reply = home.exchange(&client, &sent).await;
+    assert_eq!(error_code(&reply), "tombstoned_access_client");
+    assert!(
+        reply["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Pair it again")
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_request_signed_by_another_key_gets_no_reply() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let impostor = SigningKey::from_bytes(&[42u8; 32]);
+
+    let header = client.header("r1");
+    let sent = client.seal_with(
+        header,
+        &json!({ "type": "createRoom", "name": "Forged Room" }),
+        &impostor,
+    );
+    // Whoever signed it, the Controller answers nothing: a signed
+    // `bad_signature` would let Convex make a client drop its keys.
+    assert!(
+        home.mailbox
+            .deliver(RequestPath::Relay, &sent.sealed)
+            .await
+            .is_none()
+    );
+    assert_eq!(home.count_rooms("Forged Room").await, 0);
+}
+
+/// Convex rewrites a client's request in the mailbox. Nothing the Controller
+/// sends back may open as the reply to the request the client sent, so no
+/// refusal it earns can make that client drop its keys.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_tampered_request_earns_no_reply_its_sender_accepts() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let sent = client.seal("r1", json!({ "type": "createRoom", "name": "Tampered" }));
+
+    let mut flipped = sent.sealed.clone();
+    let mut signature = b64url_decode(&flipped.signature).unwrap();
+    signature[0] ^= 1;
+    flipped.signature = b64url_encode(&signature);
+    let mut recounted = sent.sealed.clone();
+    recounted.header.counter += 7;
+    let mut extended = sent.sealed.clone();
+    extended.header.expires_at += 60_000;
+    for tampered in [flipped, recounted, extended] {
+        assert!(
+            home.mailbox
+                .deliver(RequestPath::Relay, &tampered)
+                .await
+                .is_none()
+        );
+    }
+
+    // A rewrite the Controller refuses before the signature check
+    // (expired) is answered, but bound to the rewritten request: it does not
+    // open as the reply to the one the client sent.
+    let mut expired = sent.sealed.clone();
+    expired.header.expires_at = now_ms() - CLOCK_SKEW - 1_000;
+    let reply = home
+        .mailbox
+        .deliver(RequestPath::Relay, &expired)
+        .await
+        .expect("an expired request is answered");
+    assert_eq!(
+        open_response(
+            &reply,
+            &sent.sealed,
+            &sent.keys,
+            &client.controller_signing_key
+        )
+        .unwrap_err(),
+        RelayRejection::BadSignature
+    );
+    assert_eq!(home.count_rooms("Tampered").await, 0);
+
+    // The untouched request still runs.
+    assert_eq!(home.exchange(&client, &sent).await["type"], "room");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn one_counter_spans_both_paths() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let link = home.local_link();
+    let first = client.seal(
+        "first",
+        json!({ "type": "createRoom", "name": "Path Room" }),
+    );
+    let second = client.seal("second", json!({ "type": "getSession" }));
+
+    // Sent in order, but the Local link delivers first: within the replay
+    // window, the later counter does not shut out the earlier one.
+    assert_eq!(
+        home.exchange_on(link, &client, &second).await["type"],
+        "session"
+    );
+    assert_eq!(home.exchange(&client, &first).await["type"], "room");
+
+    // A request replayed on the other path is refused.
+    let replayed = home.exchange_on(link, &client, &first).await;
+    assert_eq!(error_code(&replayed), "replayed", "{replayed}");
+    let replayed = home.exchange(&client, &second).await;
+    assert_eq!(error_code(&replayed), "replayed", "{replayed}");
+    assert_eq!(home.count_rooms("Path Room").await, 1);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_replayed_counter_is_refused_even_after_a_restart() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let sent = client.seal("r1", json!({ "type": "createRoom", "name": "Once Room" }));
+    assert_eq!(home.exchange(&client, &sent).await["type"], "room");
+
+    // Someone who recorded the envelope sends it again, to a restarted Core.
+    let restarted = home.restart();
+    let reply = restarted.exchange(&client, &sent).await;
+    assert_eq!(error_code(&reply), "replayed");
+    assert_eq!(reply["error"]["details"]["highestCounter"], 1);
+    assert_eq!(home.count_rooms("Once Room").await, 1);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_counter_behind_the_window_is_refused_with_the_highest_seen() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    client.counter = 99;
+    let sent = client.seal("r1", json!({ "type": "getSession" }));
+    assert_eq!(home.exchange(&client, &sent).await["type"], "session");
+
+    // A client that lost its counter starts again from 1.
+    client.counter = 0;
+    let sent = client.seal("r2", json!({ "type": "getSession" }));
+    let reply = home.exchange(&client, &sent).await;
+    assert_eq!(error_code(&reply), "outside_window");
+    assert_eq!(reply["error"]["details"]["highestCounter"], 100);
+
+    // Counters inside the window but out of order still work, which is what
+    // several tabs sending at once look like.
+    client.counter = 90;
+    let sent = client.seal("r3", json!({ "type": "getSession" }));
+    assert_eq!(home.exchange(&client, &sent).await["type"], "session");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_retried_write_returns_its_stored_outcome_without_running_again() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let action = json!({ "type": "createRoom", "name": "Retry Room" });
+
+    let first = client.seal("write-1", action.clone());
+    let created = home.exchange(&client, &first).await;
+    assert_eq!(created["type"], "room");
+
+    // The reply was lost; the client seals the same request again under a
+    // new counter.
+    let retry = client.seal("write-1", action);
+    assert_eq!(home.restart().exchange(&client, &retry).await, created);
+    assert_eq!(home.count_rooms("Retry Room").await, 1);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_reused_request_id_with_a_different_body_is_refused() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+
+    let first = client.seal("write-1", json!({ "type": "createRoom", "name": "First" }));
+    assert_eq!(home.exchange(&client, &first).await["type"], "room");
+    let other = client.seal("write-1", json!({ "type": "createRoom", "name": "Second" }));
+    assert_eq!(
+        error_code(&home.exchange(&client, &other).await),
+        "request_id_reused"
+    );
+    assert_eq!(home.count_rooms("Second").await, 0);
+
+    // Another Access Client's requestIds are its own.
+    let mut other_client = home.client("user_two", "owner", 4).await;
+    let theirs = other_client.seal("write-1", json!({ "type": "createRoom", "name": "Second" }));
+    assert_eq!(home.exchange(&other_client, &theirs).await["type"], "room");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_retried_command_returns_the_ledger_outcome_once() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let action = json!({
+        "type": "command",
+        "deviceId": Uuid::new_v4().to_string(),
+        "payload": { "on": true },
+    });
+
+    let first = client.seal("cmd-1", action.clone());
+    let outcome = home.exchange(&client, &first).await;
+    assert_eq!(outcome["ok"], false);
+    assert_eq!(error_code(&outcome), "device_not_found");
+    let retry = client.seal("cmd-1", action);
+    assert_eq!(home.exchange(&client, &retry).await, outcome);
+
+    let ledger_id = store::command_ledger_id(client.id.parse().unwrap(), "cmd-1");
+    let row = nemu_home::ledger::get(&home.state().home.db, &ledger_id)
+        .await
+        .unwrap();
+    assert!(row.is_some(), "the Command ledger holds the Command once");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn reads_store_no_outcome() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+
+    let sent = client.seal("read-1", json!({ "type": "getSession" }));
+    assert_eq!(home.exchange(&client, &sent).await["role"], "owner");
+    // The same requestId may carry another read.
+    let sent = client.seal("read-1", json!({ "type": "listMembers" }));
+    assert_eq!(home.exchange(&client, &sent).await["type"], "members");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn local_link_only_actions_are_refused_over_the_relay_and_pass_on_a_local_link() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+
+    let matter_refusal = |action: &str| {
+        (
+            "unsupported_action",
+            format!(
+                "{action:?} is not available over Relay. It needs this phone on the Home network."
+            ),
+        )
+    };
+    let cases = [
+        (
+            json!({ "type": "commissionMatter", "code": "34970112332" }),
+            matter_refusal("commissionMatter"),
+        ),
+        (
+            json!({ "type": "getMatterWifi" }),
+            matter_refusal("getMatterWifi"),
+        ),
+        (
+            json!({ "type": "saveMatterWifi", "wifiSsid": "home", "wifiPassword": "hunter2" }),
+            matter_refusal("saveMatterWifi"),
+        ),
+        (
+            json!({ "type": "tailServiceLog", "service": "core" }),
+            (
+                "tail_needs_lan",
+                "Live tail needs the Home network. Over Relay, read a Service log snapshot."
+                    .to_string(),
+            ),
+        ),
+        (
+            json!({ "type": "openUpdaterLink", "offer": "v=0" }),
+            (
+                "unsupported_action",
+                "The Updater link needs a Local link to the Controller.".to_string(),
+            ),
+        ),
+    ];
+    for (action, (code, message)) in cases {
+        let sent = client.seal("relay", action);
+        let refused = home.exchange_on(RequestPath::Relay, &client, &sent).await;
+        assert_eq!(error_code(&refused), code, "{refused}");
+        assert_eq!(refused["error"]["message"], message, "{refused}");
+        for secret in ["34970112332", "hunter2"] {
+            assert!(!refused.to_string().contains(secret), "{refused}");
+        }
+    }
+}
+
+/// A Matter adapter that records what it is asked to commission.
+#[derive(Default)]
+struct RecordingMatter {
+    commissioned: std::sync::Mutex<Vec<Value>>,
+    renamed: std::sync::Mutex<Vec<(String, String)>>,
+}
+
+impl nemu_home::command_publisher::CommandPublisher for RecordingMatter {
+    fn publish_set<'a>(
+        &'a self,
+        _protocol: nemu_home::devices::Protocol,
+        _topic_id: &'a str,
+        _payload: &'a Value,
+        _command_id: &'a str,
+    ) -> nemu_home::command_publisher::PublishFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn permit_join(&self, _seconds: u32) -> nemu_home::command_publisher::PublishFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn rename_device<'a>(
+        &'a self,
+        _protocol: nemu_home::devices::Protocol,
+        from: &'a str,
+        to: &'a str,
+    ) -> nemu_home::command_publisher::PublishFuture<'a, ()> {
+        self.renamed
+            .lock()
+            .unwrap()
+            .push((from.to_string(), to.to_string()));
+        Box::pin(async { Ok(()) })
+    }
+
+    fn remove_device<'a>(
+        &'a self,
+        _protocol: nemu_home::devices::Protocol,
+        _external_id: &'a str,
+    ) -> nemu_home::command_publisher::PublishFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn commission(&self, payload: Value) -> nemu_home::command_publisher::PublishFuture<'_, Value> {
+        self.commissioned.lock().unwrap().push(payload);
+        Box::pin(async { Ok(json!({ "status": "ok" })) })
+    }
+
+    fn cancel_commission(&self) -> nemu_home::command_publisher::PublishFuture<'_, Value> {
+        Box::pin(async { Ok(json!({ "status": "ok" })) })
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn matter_commissioning_on_a_local_link_hands_the_code_to_the_matter_adapter() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let matter = Arc::new(RecordingMatter::default());
+    let home = Home::with_commands(matter.clone()).await;
+    let mut client = home.client("user_member", "member", 1).await;
+
+    let sent = client.seal(
+        "commission",
+        json!({
+            "type": "commissionMatter",
+            "code": " 34970112332 ",
+            "wifiSsid": "home",
+            "wifiPassword": "hunter22",
+        }),
+    );
+    let reply = home.exchange_on(home.local_link(), &client, &sent).await;
+
+    assert_eq!(reply, json!({ "type": "commissionMatter", "ok": true }));
+    assert_eq!(
+        *matter.commissioned.lock().unwrap(),
+        vec![json!({ "code": "34970112332", "wifiSsid": "home", "wifiPassword": "hunter22" })]
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_device_is_read_patched_and_its_outlet_renamed_on_either_path() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let matter = Arc::new(RecordingMatter::default());
+    let home = Home::with_commands(matter.clone()).await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let external_id = format!("strip-{}", Uuid::new_v4());
+    let strip = home
+        .state()
+        .home
+        .registry
+        .upsert_from_join(
+            &home.state().home,
+            nemu_home::devices::Protocol::Matter,
+            &external_id,
+            "Strip",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    let device_id = strip.id.to_string();
+    let sent = client.seal("room", json!({ "type": "createRoom", "name": "Den" }));
+    let room = home.exchange(&client, &sent).await;
+    let room_id = room["room"]["id"].as_str().unwrap().to_string();
+
+    for (path, name) in [
+        (RequestPath::Relay, "Desk strip"),
+        (home.local_link(), "Shelf strip"),
+    ] {
+        let sent = client.seal("get", json!({ "type": "getDevice", "deviceId": device_id }));
+        let read = home.exchange_on(path, &client, &sent).await;
+        assert_eq!(read["type"], "device", "{read}");
+        assert_eq!(read["device"]["id"], device_id, "{read}");
+
+        let sent = client.seal(
+            &format!("patch-{name}"),
+            json!({ "type": "patchDevice", "deviceId": device_id, "name": name, "roomId": room_id }),
+        );
+        let patched = home.exchange_on(path, &client, &sent).await;
+        assert_eq!(patched["type"], "device", "{patched}");
+        assert_eq!(patched["device"]["name"], name, "{patched}");
+        assert_eq!(patched["device"]["roomId"], room_id.as_str(), "{patched}");
+
+        let sent = client.seal(
+            &format!("outlet-{name}"),
+            json!({ "type": "patchOutlet", "deviceId": device_id, "outletId": "2", "name": name }),
+        );
+        let renamed = home.exchange_on(path, &client, &sent).await;
+        assert_eq!(renamed, json!({ "type": "commandResult", "ok": true }));
+        assert_eq!(
+            matter.renamed.lock().unwrap().last(),
+            Some(&(format!("{external_id}#2"), name.to_string()))
+        );
+    }
+
+    let sent = client.seal(
+        "unassign",
+        json!({ "type": "patchDevice", "deviceId": device_id, "roomId": null }),
+    );
+    let unassigned = home.exchange(&client, &sent).await;
+    assert_eq!(unassigned["device"]["name"], "Shelf strip", "{unassigned}");
+    assert!(unassigned["device"].get("roomId").is_none(), "{unassigned}");
+
+    let sent = client.seal(
+        "missing",
+        json!({ "type": "getDevice", "deviceId": Uuid::new_v4().to_string() }),
+    );
+    let missing = home.exchange(&client, &sent).await;
+    assert_eq!(error_code(&missing), "device_not_found", "{missing}");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn matter_wifi_is_saved_and_read_on_a_local_link_without_its_password() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+
+    let sent = client.seal(
+        "save",
+        json!({ "type": "saveMatterWifi", "wifiSsid": "attic", "wifiPassword": "hunter22" }),
+    );
+    let saved = home.exchange_on(home.local_link(), &client, &sent).await;
+    let expected = json!({ "type": "matterWifi", "configured": true, "networkName": "attic" });
+    assert_eq!(saved, expected);
+
+    let sent = client.seal("read", json!({ "type": "getMatterWifi" }));
+    let read = home.exchange_on(home.local_link(), &client, &sent).await;
+    assert_eq!(read, expected);
+}
+
+// ---------------------------------------------------------------------------
+// Capability-watch pushes (NEM-132)
+
+use crate::watches::{CAPABILITY_WATCH_TTL, CapabilityPushes, Push};
+use nemu_home::relay_crypto::envelope::{SealedPush, open_push};
+use nemu_home::relay_crypto::replay::ReplayWindow;
+
+/// A watch as its Access Client holds it: the registering request's header
+/// and keys, and the pushes it has accepted so far.
+struct Watching {
+    sent: Sent,
+    window: ReplayWindow,
+}
+
+impl Client {
+    async fn watch(&mut self, home: &Home, request_id: &str, renews: Option<&str>) -> Watching {
+        self.watch_on(home, RequestPath::Relay, request_id, renews)
+            .await
+    }
+
+    async fn watch_on(
+        &mut self,
+        home: &Home,
+        path: RequestPath,
+        request_id: &str,
+        renews: Option<&str>,
+    ) -> Watching {
+        let mut action = json!({ "type": "watchCapabilityChanges" });
+        if let Some(renews) = renews {
+            action["renews"] = json!(renews);
+        }
+        let sent = self.seal(request_id, action);
+        assert_eq!(
+            home.exchange_on(path, self, &sent).await,
+            json!({ "type": "capabilityWatchAck" })
+        );
+        Watching {
+            sent,
+            window: ReplayWindow::default(),
+        }
+    }
+
+    /// Opens a push against the watch and the pinned Controller key.
+    fn open_push(&self, watching: &mut Watching, push: &SealedPush) -> Value {
+        let (plaintext, window) = open_push(
+            push,
+            &watching.sent.sealed.header,
+            &watching.sent.keys,
+            &self.controller_signing_key,
+            &watching.window,
+        )
+        .expect("the push opens with the watch's key and the pinned Controller key");
+        watching.window = window;
+        serde_json::from_slice(&plaintext).unwrap()
+    }
+}
+
+fn change(home: &Home) -> nemu_home::events::DeviceEvent {
+    nemu_home::events::DeviceEvent::from_capability_snapshot(
+        home.state().home.capabilities.snapshot(),
+    )
+}
+
+fn pushes_on<'a>(pushes: &'a [Push], watching: &Watching) -> Vec<&'a SealedPush> {
+    on_watch(pushes.iter().map(|push| &push.sealed), watching)
+}
+
+fn on_watch<'a>(
+    pushes: impl IntoIterator<Item = &'a SealedPush>,
+    watching: &Watching,
+) -> Vec<&'a SealedPush> {
+    pushes
+        .into_iter()
+        .filter(|push| push.header.request_id == watching.sent.sealed.header.request_id)
+        .collect()
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn each_change_is_sealed_to_the_watch_with_a_rising_counter() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let mut pushes = CapabilityPushes::new(home.state().clone());
+    let mut watching = client.watch(&home, "w1", None).await;
+    let event = change(&home);
+
+    let only_sealed = |pushes: Vec<Push>| -> Vec<SealedPush> {
+        pushes.into_iter().map(|push| push.sealed).collect()
+    };
+    let first = only_sealed(pushes.seal(&event).await);
+    let second = only_sealed(pushes.seal(&event).await);
+    assert_eq!((first.len(), second.len()), (1, 1));
+    assert_eq!(first[0].header.counter, 1);
+    assert_eq!(second[0].header.counter, 2);
+    // Bound to the Access Client and the watch's request, nothing else.
+    assert_eq!(first[0].header.access_client_id, client.id);
+    assert_eq!(first[0].header.request_id, "w1");
+
+    // Convex sees the push header and opaque bytes.
+    let on_the_wire = serde_json::to_value(&first[0]).unwrap();
+    let mut keys: Vec<_> = on_the_wire.as_object().unwrap().keys().cloned().collect();
+    keys.sort();
+    assert_eq!(keys, ["ciphertext", "header", "signature"]);
+    assert!(!on_the_wire.to_string().contains("capabilitySnapshot"));
+
+    let expected = serde_json::to_value(&event).unwrap();
+    assert_eq!(client.open_push(&mut watching, &first[0]), expected);
+    assert_eq!(client.open_push(&mut watching, &second[0]), expected);
+    // The client refuses the same push twice.
+    assert!(
+        open_push(
+            &first[0],
+            &watching.sent.sealed.header,
+            &watching.sent.keys,
+            &client.controller_signing_key,
+            &watching.window,
+        )
+        .is_err()
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_renewal_replaces_only_the_watch_it_names() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let mut pushes = CapabilityPushes::new(home.state().clone());
+    // Two tabs of one browser share an Access Client and watch separately.
+    let tab_a = client.watch(&home, "tab-a-1", None).await;
+    let mut tab_b = client.watch(&home, "tab-b-1", None).await;
+    let mut tab_a_renewed = client.watch(&home, "tab-a-2", Some("tab-a-1")).await;
+
+    let sealed = pushes.seal(&change(&home)).await;
+    assert_eq!(sealed.len(), 2);
+    assert!(pushes_on(&sealed, &tab_a).is_empty());
+    // The renewed watch starts its own counter at 1, under its own key.
+    let on_renewed = pushes_on(&sealed, &tab_a_renewed);
+    assert_eq!(on_renewed[0].header.counter, 1);
+    client.open_push(&mut tab_a_renewed, on_renewed[0]);
+    let on_b = pushes_on(&sealed, &tab_b);
+    client.open_push(&mut tab_b, on_b[0]);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_watch_ends_at_its_ttl() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let mut pushes = CapabilityPushes::new(home.state().clone());
+    client.watch(&home, "w1", None).await;
+
+    let later =
+        std::time::Instant::now() + CAPABILITY_WATCH_TTL + std::time::Duration::from_secs(1);
+    assert!(pushes.seal_at(&change(&home), later).await.is_empty());
+    // Expired for good: nothing comes back once the clock is "now" again.
+    assert!(pushes.seal(&change(&home)).await.is_empty());
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn revoking_an_access_client_ends_its_watch_at_once() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut phone = home.client("user_owner", "owner", 1).await;
+    let mut laptop = home.client("user_owner_2", "owner", 2).await;
+    let mut pushes = CapabilityPushes::new(home.state().clone());
+    phone.watch(&home, "phone-w", None).await;
+    let laptop_watch = laptop.watch(&home, "laptop-w", None).await;
+
+    let sent = phone.seal("r1", json!({ "type": "revokeCurrent" }));
+    assert_eq!(home.exchange(&phone, &sent).await["ok"], true);
+
+    let sealed = pushes.seal(&change(&home)).await;
+    assert_eq!(sealed.len(), 1, "only the laptop still watches");
+    assert_eq!(pushes_on(&sealed, &laptop_watch).len(), 1);
+
+    // A revoked client cannot register a new watch either.
+    let sent = phone.seal("phone-w2", json!({ "type": "watchCapabilityChanges" }));
+    assert_eq!(
+        error_code(&home.exchange(&phone, &sent).await),
+        "tombstoned_access_client"
+    );
+    assert_eq!(pushes.seal(&change(&home)).await.len(), 1);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn removing_a_member_ends_their_watches_at_once() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut owner = home.client("user_owner", "owner", 1).await;
+    let mut member = home.client("user_member", "member", 2).await;
+    let mut pushes = CapabilityPushes::new(home.state().clone());
+    let owner_watch = owner.watch(&home, "owner-w", None).await;
+    member.watch(&home, "member-w", None).await;
+
+    let member_id = find_member_by_user_id(&home.state().home.db, "user_member")
+        .await
+        .unwrap()
+        .expect("the Member exists")
+        .id;
+    let sent = owner.seal(
+        "r1",
+        json!({ "type": "removeMember", "memberId": member_id.to_string() }),
+    );
+    assert_eq!(home.exchange(&owner, &sent).await["ok"], true);
+
+    let sealed = pushes.seal(&change(&home)).await;
+    assert_eq!(sealed.len(), 1);
+    assert_eq!(pushes_on(&sealed, &owner_watch).len(), 1);
+}
+
+// ---------------------------------------------------------------------------
+// Commissioning progress over Relay (NEM-123)
+
+use nemu_home::commissioning_progress::{
+    CommissioningFailureReason, CommissioningProgress, CommissioningStep,
+    parse_commissioning_progress,
+};
+use nemu_home::events::{DeviceEvent, InterviewStatus};
+
+/// Runs the push loop as the Relay client does, returning its sealed pushes.
+fn push_loop(home: &Home) -> tokio::sync::mpsc::Receiver<SealedPush> {
+    let (out, sealed) = tokio::sync::mpsc::channel(16);
+    tokio::spawn(CapabilityPushes::new(home.state().clone()).run(out));
+    sealed
+}
+
+async fn next_push(sealed: &mut tokio::sync::mpsc::Receiver<SealedPush>) -> SealedPush {
+    tokio::time::timeout(std::time::Duration::from_secs(5), sealed.recv())
+        .await
+        .expect("a push within 5 s")
+        .expect("the push loop is running")
+}
+
+async fn next_link_push(pushes: &mut crate::Pushes) -> SealedPush {
+    tokio::time::timeout(std::time::Duration::from_secs(5), pushes.recv())
+        .await
+        .expect("a push within 5 s")
+        .expect("the link is open")
+}
+
+/// What the adapter publishes on `bridge/commissioning`, as Core reads it.
+fn adapter_step(home: &Home, payload: Value) {
+    let progress = parse_commissioning_progress(&payload.to_string()).unwrap();
+    home.state()
+        .home
+        .emit(DeviceEvent::CommissioningStep(progress));
+}
+
+const STEPS: [&str; 3] = ["discovering", "connecting", "verifying"];
+
+fn step(n: usize) -> Value {
+    json!({ "status": "active", "step": STEPS[n] })
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_push_goes_down_an_open_local_link_and_never_also_over_the_relay() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut phone = home.client("user_owner", "owner", 1).await;
+    let mut laptop = home.client("user_member", "member", 2).await;
+    let mut relay = push_loop(&home);
+    let mut phone_on_relay = phone.watch(&home, "phone-relay", None).await;
+    let mut laptop_on_relay = laptop.watch(&home, "laptop-relay", None).await;
+    let (link, mut link_pushes) = home.state().open_links.open();
+    let mut phone_on_link = phone
+        .watch_on(&home, RequestPath::LocalLink(link), "phone-link", None)
+        .await;
+
+    for (n, name) in STEPS.iter().enumerate().take(2) {
+        adapter_step(&home, step(n));
+        let on_link = next_link_push(&mut link_pushes).await;
+        assert_eq!(phone.open_push(&mut phone_on_link, &on_link)["step"], *name);
+        // The laptop has no Local link, so its push still goes over the Relay.
+        let on_relay = next_push(&mut relay).await;
+        assert_eq!(on_relay.header.request_id, "laptop-relay");
+        assert_eq!(
+            laptop.open_push(&mut laptop_on_relay, &on_relay)["step"],
+            *name
+        );
+    }
+    assert!(
+        relay.try_recv().is_err(),
+        "the phone's push also went over the Relay"
+    );
+
+    // Once the link closes, the phone's pushes go over the Relay again.
+    drop(link_pushes);
+    adapter_step(&home, step(2));
+    let mut by_watch = std::collections::HashMap::new();
+    for _ in 0..2 {
+        let push = next_push(&mut relay).await;
+        by_watch.insert(push.header.request_id.clone(), push);
+    }
+    assert_eq!(
+        phone.open_push(&mut phone_on_relay, &by_watch["phone-relay"])["step"],
+        STEPS[2]
+    );
+    assert_eq!(
+        laptop.open_push(&mut laptop_on_relay, &by_watch["laptop-relay"])["step"],
+        STEPS[2]
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_approval_request_is_pushed_to_each_approver_down_one_path() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut owner = home.client("user_owner", "owner", 1).await;
+    let mut member = home.client("user_member", "member", 2).await;
+    let mut other = home.client("user_other", "member", 3).await;
+    let mut relay = push_loop(&home);
+    let mut owner_watch = owner.watch(&home, "owner-relay", None).await;
+    member.watch(&home, "member-relay", None).await;
+    let (link, mut link_pushes) = home.state().open_links.open();
+    let mut member_on_link = member
+        .watch_on(&home, RequestPath::LocalLink(link), "member-link", None)
+        .await;
+    other.watch(&home, "other-relay", None).await;
+
+    let approval_id =
+        test_support::request_approval(&home.state().home, "user_member", "new phone", 9).await;
+
+    // The requesting Membership's client has a Local link, so its push goes
+    // there and not also over the Relay.
+    let on_link = member.open_push(&mut member_on_link, &next_link_push(&mut link_pushes).await);
+    assert_eq!(on_link["type"], "accessClientApproval", "{on_link}");
+    assert_eq!(on_link["approval"]["approvalId"], approval_id.as_str());
+    assert_eq!(on_link["approval"]["state"], "pending");
+    // The Owner may decide it; the other Member may not, so it sees nothing.
+    let on_relay = next_push(&mut relay).await;
+    assert_eq!(on_relay.header.request_id, "owner-relay");
+    let for_owner = owner.open_push(&mut owner_watch, &on_relay);
+    assert_eq!(for_owner, on_link);
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert!(
+        relay.try_recv().is_err(),
+        "an extra push went over the Relay"
+    );
+
+    // Deciding it is pushed too.
+    let sent = owner.seal(
+        "decide",
+        json!({ "type": "decideAccessClientApproval", "approvalId": approval_id, "decision": "deny" }),
+    );
+    assert_eq!(
+        home.exchange(&owner, &sent).await["approval"]["state"],
+        "denied"
+    );
+    let decided = member.open_push(&mut member_on_link, &next_link_push(&mut link_pushes).await);
+    assert_eq!(decided["approval"]["state"], "denied", "{decided}");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn commissioning_progress_is_sealed_on_the_capability_watch() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut owner = home.client("user_owner", "owner", 1).await;
+    let mut member = home.client("user_member", "member", 2).await;
+    let mut owner_watch = owner.watch(&home, "owner-w", None).await;
+    let mut member_watch = member.watch(&home, "member-w", None).await;
+    let mut sealed = push_loop(&home);
+
+    // The older events carry free text, so they stay on the LAN WebSocket.
+    home.state().home.emit(DeviceEvent::CommissionProgress {
+        stage: "wifi".into(),
+        message: Some("Sending your Wi-Fi details".into()),
+    });
+    home.state().home.emit(DeviceEvent::Interview {
+        external_id: "commissioning".into(),
+        status: InterviewStatus::Failed,
+        error: Some("Use the 2.4 GHz network".into()),
+        message: None,
+    });
+    adapter_step(&home, json!({ "status": "active", "step": "discovering" }));
+    adapter_step(
+        &home,
+        json!({ "status": "failed", "step": "configuring_network", "reason": "network_rejected" }),
+    );
+
+    let mut pushes = Vec::new();
+    for _ in 0..4 {
+        pushes.push(next_push(&mut sealed).await);
+    }
+    let on_owner = on_watch(&pushes, &owner_watch);
+    let on_member = on_watch(&pushes, &member_watch);
+    assert_eq!((on_owner.len(), on_member.len()), (2, 2));
+    // Each watch's own counter, as capability changes use.
+    assert_eq!(
+        on_owner
+            .iter()
+            .map(|p| p.header.counter)
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
+
+    // Convex sees the push header and opaque bytes, nothing of the step.
+    for push in &pushes {
+        let on_the_wire = serde_json::to_value(push).unwrap().to_string();
+        for clear in ["commissioningStep", "discovering", "configuring_network"] {
+            assert!(!on_the_wire.contains(clear), "{on_the_wire}");
+        }
+    }
+
+    let discovering =
+        json!({ "type": "commissioningStep", "status": "active", "step": "discovering" });
+    let failed = json!({
+        "type": "commissioningStep",
+        "status": "failed",
+        "step": "configuring_network",
+        "reason": "network_rejected",
+    });
+    for (client, watching, pushes) in [
+        (&owner, &mut owner_watch, &on_owner),
+        (&member, &mut member_watch, &on_member),
+    ] {
+        assert_eq!(client.open_push(watching, pushes[0]), discovering);
+        assert_eq!(client.open_push(watching, pushes[1]), failed);
+    }
+
+    // Progress and capability changes share the watch's counter.
+    let event = change(&home);
+    let next = CapabilityPushes::new(home.state().clone())
+        .seal(&event)
+        .await;
+    let next = pushes_on(&next, &owner_watch);
+    assert_eq!(next[0].header.counter, 3);
+    assert_eq!(
+        owner.open_push(&mut owner_watch, next[0]),
+        serde_json::to_value(&event).unwrap()
+    );
+}
+
+/// The privacy check of `commissioning_progress.rs`, carried through to the
+/// Relay: whatever the adapter publishes, a watch only ever opens a step,
+/// a status and a reason.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn no_pairing_code_passcode_or_wifi_credential_reaches_a_watch() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let mut watching = client.watch(&home, "w1", None).await;
+    let mut sealed = push_loop(&home);
+
+    let secrets = [
+        ("code", "34970112332"),
+        ("pairingCode", "MT:Y.K9042C00KA0648G00"),
+        ("passcode", "20202021"),
+        ("wifiSsid", "home-ssid"),
+        ("wifiPassword", "hunter2"),
+        ("message", "pairing code 34970112332 refused"),
+    ];
+    for (key, value) in secrets {
+        let mut payload = json!({ "status": "active", "step": "configuring_network" });
+        payload[key] = json!(value);
+        // Refused at the MQTT boundary, so never an event to push.
+        assert!(parse_commissioning_progress(&payload.to_string()).is_err());
+    }
+    for progress in [
+        CommissioningProgress::Active {
+            step: CommissioningStep::ConfiguringNetwork,
+        },
+        CommissioningProgress::Completed {},
+        CommissioningProgress::Failed {
+            step: CommissioningStep::ConfiguringNetwork,
+            reason: CommissioningFailureReason::NetworkRejected,
+        },
+    ] {
+        home.state()
+            .home
+            .emit(DeviceEvent::CommissioningStep(progress));
+        let push = next_push(&mut sealed).await;
+        let opened = client.open_push(&mut watching, &push);
+        let mut keys: Vec<_> = opened.as_object().unwrap().keys().cloned().collect();
+        keys.retain(|key| !["type", "status", "step", "reason"].contains(&key.as_str()));
+        assert!(keys.is_empty(), "{opened}");
+        let text = format!("{opened}{}", serde_json::to_string(&push).unwrap());
+        for (_, secret) in secrets {
+            assert!(!text.contains(secret), "{text}");
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Local link pushes without Convex (ADR-0003: the Home works with no internet)
+
+use crate::registration::{
+    ControllerSession, ControllerSessions, ConvexAuthTransport, RegisterBody, SessionBody,
+};
+
+/// A Convex that never answers, as during an internet outage.
+struct Unreachable;
+
+type Never<'a, T> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, String>> + Send + 'a>>;
+
+impl ConvexAuthTransport for Unreachable {
+    fn challenge<'a>(&'a self, _controller_id: &'a str) -> Never<'a, String> {
+        Box::pin(std::future::pending())
+    }
+
+    fn register<'a>(&'a self, _body: &'a RegisterBody) -> Never<'a, ControllerSession> {
+        Box::pin(std::future::pending())
+    }
+
+    fn session<'a>(&'a self, _body: &'a SessionBody) -> Never<'a, ControllerSession> {
+        Box::pin(std::future::pending())
+    }
+}
+
+impl Home {
+    /// This Home with Convex configured but unreachable.
+    fn offline(self) -> Self {
+        let mut state = self.mailbox.state;
+        let sessions = ControllerSessions::new(
+            Box::new(Unreachable),
+            state.home.identity.clone(),
+            state.home.system.clone(),
+        );
+        state.convex = Some(crate::ConvexLink {
+            site_url: "https://127.0.0.1:9".to_string(),
+            sessions: Arc::new(sessions),
+            cloud_url_override: None,
+        });
+        Self {
+            mailbox: Mailbox { state },
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn local_link_pushes_flow_with_no_convex_configured() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut phone = home.client("user_owner", "owner", 1).await;
+    crate::spawn_relay_loop(home.state().clone(), None);
+    let (link, mut link_pushes) = home.state().open_links.open();
+    let mut phone_on_link = phone
+        .watch_on(&home, RequestPath::LocalLink(link), "phone-link", None)
+        .await;
+
+    adapter_step(&home, step(0));
+    let push = next_link_push(&mut link_pushes).await;
+    assert_eq!(phone.open_push(&mut phone_on_link, &push)["step"], STEPS[0]);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn local_link_pushes_keep_flowing_while_convex_is_unreachable() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await.offline();
+    let mut phone = home.client("user_owner", "owner", 1).await;
+    let mut laptop = home.client("user_member", "member", 2).await;
+    crate::spawn_relay_loop(home.state().clone(), None);
+    // The laptop is away: its pushes wait on the Relay, which never takes them.
+    let _laptop_on_relay = laptop.watch(&home, "laptop-relay", None).await;
+    let (link, mut link_pushes) = home.state().open_links.open();
+    let mut phone_on_link = phone
+        .watch_on(&home, RequestPath::LocalLink(link), "phone-link", None)
+        .await;
+
+    for n in 0..crate::client::PUSH_QUEUE * 2 {
+        let name = STEPS[n % STEPS.len()];
+        adapter_step(&home, step(n % STEPS.len()));
+        let push = next_link_push(&mut link_pushes).await;
+        assert_eq!(phone.open_push(&mut phone_on_link, &push)["step"], name);
+    }
+}

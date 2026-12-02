@@ -55,18 +55,15 @@ flowchart LR
 	core --- updater
 ```
 
-Clients try the Controller on the home network first and fall back to Relay. `nemu-core` serves the Controller API on port 6368 and talks to the device adapters over MQTT. The Updater is a systemd service that installs signed Releases and returns to the previous Release if a health check fails.
+Clients try a Local link to the Controller on the home network first and fall back to Relay. `nemu-core` serves the Controller API on port 6368 and talks to the device adapters over MQTT. The Updater is a systemd service that installs signed Releases and returns to the previous Release if a health check fails.
 
-Clerk handles sign-in. Convex handles invitations, Controller registration, TLS certificates, and Relay messages.
+Clerk handles sign-in. Convex handles invitations, Controller registration, Local link setup, and Relay messages.
 
 ## What stays in your home
 
 The Controller is the only durable store for your device inventory, state, and history. Convex has no tables for them.
 
-Two gaps remain in the alpha:
-
-- **Relay messages are not end-to-end encrypted.** Convex can read a message until it is deleted. Each message has a five-minute expiry.
-- **Convex creates and stores the private key for the Controller's LAN certificate.** The [decision to keep Controller private keys local](docs/adr/0009-keep-controller-private-keys-local.md) is accepted but not implemented.
+Relay messages are encrypted end to end, and each one expires after five minutes. On the Home network, phones and browsers reach the Controller directly over Local links, which carry the same sealed messages ([ADR-0044](docs/adr/0044-reach-the-controller-over-local-links-instead-of-lan-certificates.md)). To set up a browser's Local link, Convex holds only short-lived offers.
 
 ## Set up a development environment
 
@@ -156,7 +153,7 @@ To run the Matter adapter too, use `pnpm infra:full`. It needs Linux for host ne
 | [`platform/matter-harness`](platform/matter-harness) | MQTT parity suite for the Matter adapter, with simulated Devices |
 | [`platform/updater`](platform/updater) | Updater and Release publisher, in Rust |
 | [`packages/cloud`](packages/cloud) | Convex schema and functions |
-| [`packages/controller`](packages/controller) | Client connection code for LAN and Relay |
+| [`packages/controller`](packages/controller) | Client connection code for Local links and Relay |
 | [`packages/protocol`](packages/protocol) | TypeScript and Zod types for the Controller API |
 | [`packages/ui`](packages/ui) | Shared UI components |
 | [`packages/assets`](packages/assets) | Logos, icons, and art |

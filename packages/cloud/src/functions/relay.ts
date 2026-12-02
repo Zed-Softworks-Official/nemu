@@ -380,9 +380,10 @@ export const cleanup = internalMutation({
     args: {},
     returns: v.number(),
     handler: async (ctx) => {
+        const now = Date.now()
         const expired = await ctx.db
             .query('relayMessages')
-            .withIndex('by_delete_at', (q) => q.lt('deleteAt', Date.now()))
+            .withIndex('by_delete_at', (q) => q.lte('deleteAt', now))
             .take(CLEANUP_BATCH_SIZE)
 
         for (const message of expired) {

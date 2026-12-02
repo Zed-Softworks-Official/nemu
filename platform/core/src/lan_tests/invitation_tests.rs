@@ -10,11 +10,10 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use axum::http::StatusCode;
 use diesel::prelude::*;
 use serde_json::json;
 
-use super::local_access_tests::{CONTROLLER_ID, Home, identity_body, open_session, pair};
+use super::fixture::{CONTROLLER_ID, Home, code, done, identity_body, pair};
 use nemu_db::schema::settings;
 use nemu_home::pairing::invitations::{INVITATION_EPOCH_SETTING, InvitationSink, publish_pending};
 use nemu_home::pairing::routing::PublishOutcome;
@@ -98,7 +97,7 @@ async fn drain(home: &Home, convex: &FakeConvex) -> usize {
     }
 }
 
-async fn owner(home: &Home) -> super::local_access_tests::Client {
+async fn owner(home: &Home) -> super::fixture::Client {
     pair(home, 71, identity_body("owner-1", "owner@example.com")).await
 }
 
@@ -109,20 +108,17 @@ async fn an_owner_invites_and_revokes_and_each_change_is_signed_and_published() 
     let home = invitation_home().await;
     let convex = FakeConvex::for_home(&home);
     let owner = owner(&home).await;
-    let session = open_session(&home, &owner).await.unwrap();
     // The first run covers epoch 1 with every pending Invitation: none yet.
     assert_eq!(drain(&home, &convex).await, 0);
 
-    let (status, invited) = home
-        .call(
-            "POST",
-            "/api/members",
-            Some(&session),
-            Some(json!({ "email": "  Guest@Example.com " })),
+    let invited = home
+        .ask(
+            &owner,
+            json!({ "type": "inviteMember", "email": "  Guest@Example.com " }),
         )
         .await;
-    assert_eq!(status, StatusCode::CREATED);
-    let invitation_id = invited["id"].as_str().unwrap().to_string();
+    assert_eq!(invited["type"], "member", "{invited}");
+    let invitation_id = invited["member"]["id"].as_str().unwrap().to_string();
     assert_eq!(drain(&home, &convex).await, 1);
     assert_eq!(
         convex.latest(&invitation_id),
@@ -130,24 +126,20 @@ async fn an_owner_invites_and_revokes_and_each_change_is_signed_and_published() 
     );
 
     // Inviting the same address again changes nothing.
-    home.call(
-        "POST",
-        "/api/members",
-        Some(&session),
-        Some(json!({ "email": "guest@example.com" })),
+    home.ask(
+        &owner,
+        json!({ "type": "inviteMember", "email": "guest@example.com" }),
     )
     .await;
     assert_eq!(drain(&home, &convex).await, 0);
 
-    let (status, _) = home
-        .call(
-            "DELETE",
-            &format!("/api/members/{invitation_id}"),
-            Some(&session),
-            None,
+    let removed = home
+        .ask(
+            &owner,
+            json!({ "type": "removeMember", "memberId": invitation_id }),
         )
         .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(done(&removed), "{removed}");
     assert_eq!(drain(&home, &convex).await, 1);
     assert_eq!(
         convex.latest(&invitation_id).map(|(_, state, _)| state),
@@ -165,19 +157,15 @@ async fn a_member_cannot_invite() {
     home.member(Some("member-1"), "member@example.com", "member", "active")
         .await;
     let member = pair(&home, 72, identity_body("member-1", "member@example.com")).await;
-    let session = open_session(&home, &member).await.unwrap();
 
-    let (status, body) = home
-        .call(
-            "POST",
-            "/api/members",
-            Some(&session),
-            Some(json!({ "email": "guest@example.com" })),
+    let reply = home
+        .ask(
+            &member,
+            json!({ "type": "inviteMember", "email": "guest@example.com" }),
         )
         .await;
 
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    assert_eq!(body["error"]["code"], "owner_required");
+    assert_eq!(code(&reply), "owner_required", "{reply}");
     assert_eq!(drain(&home, &convex).await, 0);
     assert_eq!(convex.count(), 0);
 }

@@ -99,6 +99,14 @@ impl UpdaterControl for MissingUpdater {
     fn maintenance_mode(&self) -> bool {
         false
     }
+
+    fn open_link(
+        &self,
+        _client: &str,
+        _offer: &str,
+    ) -> Result<crate::updater_control::UpdaterLinkAnswer, String> {
+        Err(UPDATER_UNAVAILABLE.to_string())
+    }
 }
 
 /// A [`ServiceLogReader`] whose socket is missing: unavailable, as on a
@@ -252,7 +260,7 @@ pub fn home_on_host(pool: DbPool, controller_id: &str, host: Arc<dyn nemu_system
             crate::service_log::MAX_TAILS,
         )),
         pairing_runs: Arc::default(),
-        local_sessions: Arc::default(),
+        revocations: Arc::default(),
         approvals: Arc::default(),
         account_verifier: None,
     }
@@ -355,6 +363,48 @@ pub async fn set_member_role(pool: &DbPool, user_id: &str, role: &str) {
     .await;
 }
 
+/// Sets when an Access Client was last seen, as if its last request came
+/// at `at`.
+pub async fn set_access_client_last_seen(
+    pool: &DbPool,
+    access_client_id: uuid::Uuid,
+    at: chrono::DateTime<chrono::Utc>,
+) {
+    use crate::db::schema::access_clients;
+    use diesel::prelude::*;
+
+    on_test_database(pool, move |conn| {
+        diesel::update(access_clients::table.find(access_client_id))
+            .set(access_clients::last_seen_at.eq(Some(at)))
+            .execute(conn)
+            .map(|_| ())
+    })
+    .await;
+}
+
+/// Asks for approval of a new Access Client, `label`, for `user_id`'s
+/// Membership, as a new device of that Membership pairing at home does.
+/// Returns the approval ID.
+pub async fn request_approval(home: &Home, user_id: &str, label: &str, seed: u8) -> String {
+    let member = crate::pairing::members::find_member_by_user_id(&home.db, user_id)
+        .await
+        .expect("read the Membership")
+        .expect("the Membership exists");
+    let signing = ed25519_dalek::SigningKey::from_bytes(&[seed; 32]);
+    crate::pairing::approvals::request(
+        home,
+        crate::pairing::approvals::NewApproval {
+            member: &member,
+            label,
+            signing_key: signing.verifying_key().to_bytes(),
+            encryption_key: crate::relay_crypto::hpke::public_key(&[seed.wrapping_add(100); 32]),
+        },
+    )
+    .await
+    .expect("the approval request is created")
+    .approval_id
+}
+
 /// Stores a full minute of readings at each of `at`, and a `wifi` status
 /// change at each of `changes`, as the sampler would have.
 pub async fn seed_health_trend(
@@ -398,4 +448,26 @@ pub async fn seed_health_trend(
         Ok(())
     })
     .await;
+}
+
+/// Deletes an Access Client's row without announcing it, as a revocation
+/// whose broadcast a listener missed.
+pub async fn delete_access_client_quietly(pool: &DbPool, access_client_id: uuid::Uuid) {
+    use crate::db::schema::access_clients;
+    use diesel::prelude::*;
+
+    on_test_database(pool, move |conn| {
+        diesel::delete(access_clients::table.find(access_client_id))
+            .execute(conn)
+            .map(|_| ())
+    })
+    .await;
+}
+
+/// Announces `count` revocations of Access Clients nobody holds, enough to
+/// overflow a revocation listener that isn't reading.
+pub fn flood_revocations(home: &Home, count: usize) {
+    for _ in 0..count {
+        home.revocations.announce(uuid::Uuid::new_v4());
+    }
 }

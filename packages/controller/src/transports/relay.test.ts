@@ -245,7 +245,6 @@ async function connectionOver(
         controllerId: FAKE_HOME_ID,
         accessClientKeyStore: mailbox.keyStore,
         connectors: {
-            discover: async () => null,
             createRelayTransport: () => relay,
         },
     })
@@ -627,12 +626,12 @@ describe('Matter pairing codes and Wi-Fi credentials', () => {
         const { mailbox, relay } = await relayWith({
             answer: answering({ type: 'commandResult', ok: true }),
         })
-        for (const operation of [
-            'commissionMatter',
-            'getMatterWifi',
-            'saveMatterWifi',
+        for (const sent of [
+            relay.commissionMatter({ code: '34970112332' }),
+            relay.getMatterWifi(),
+            relay.saveMatterWifi({ wifiSsid: 'home', wifiPassword: 'pw' }),
         ]) {
-            assert.equal(operation in relay, false, operation)
+            await assert.rejects(sent, { code: 'needs_local_link' })
         }
         // Even a message forced past the types has no envelope.
         const forced = relay as unknown as {
@@ -642,8 +641,11 @@ describe('Matter pairing codes and Wi-Fi credentials', () => {
             { type: 'commissionMatter', code: '34970112332' },
             { type: 'getMatterWifi' },
             { type: 'saveMatterWifi', wifiSsid: 'home', wifiPassword: 'pw' },
+            { type: 'tailServiceLog', service: 'core' },
         ]) {
-            await assert.rejects(forced.request(message))
+            await assert.rejects(forced.request(message), {
+                code: 'needs_local_link',
+            })
         }
         assert.deepEqual(mailbox.wire, [])
 
@@ -652,7 +654,6 @@ describe('Matter pairing codes and Wi-Fi credentials', () => {
             controllerId: FAKE_HOME_ID,
             accessClientKeyStore: mailbox.keyStore,
             connectors: {
-                discover: async () => null,
                 createRelayTransport: () => relay,
             },
         })
@@ -692,7 +693,7 @@ describe('ControllerConnection over Relay', () => {
             convex: mailbox.convex,
             relayApi: FAKE_RELAY_API,
             accessClientKeyStore: mailbox.keyStore,
-            connectors: { discover: async () => null },
+            connectors: {},
         })
         await connection.start()
         try {
@@ -711,7 +712,6 @@ describe('ControllerConnection over Relay', () => {
             controllerId: FAKE_HOME_ID,
             accessClientKeyStore: mailbox.keyStore,
             connectors: {
-                discover: async () => null,
                 createRelayTransport: ({ controllerId }) =>
                     new RelayTransport({
                         convex: mailbox.convex,
@@ -745,7 +745,6 @@ describe('ControllerConnection over Relay', () => {
             controllerId: FAKE_HOME_ID,
             accessClientKeyStore: mailbox.keyStore,
             connectors: {
-                discover: async () => null,
                 createRelayTransport: ({ controllerId }) =>
                     new RelayTransport({
                         convex: mailbox.convex,
@@ -834,7 +833,7 @@ describe('ControllerConnection over Relay', () => {
             convex: mailbox.convex,
             relayApi: FAKE_RELAY_API,
             accessClientKeyStore: mailbox.keyStore,
-            connectors: { discover: async () => null },
+            connectors: {},
         })
         await connection.start()
         try {
@@ -920,7 +919,6 @@ describe('Relay without a network', () => {
                 controllerId: FAKE_HOME_ID,
                 accessClientKeyStore: mailbox.keyStore,
                 connectors: {
-                    discover: async () => null,
                     createRelayTransport: ({ controllerId }) =>
                         new RelayTransport({
                             convex: mailbox.convex,
@@ -1572,6 +1570,20 @@ describe('RelayTransport Access Client approvals', () => {
         expiresAt: '2026-11-29T10:05:00Z',
         state: 'pending' as const,
     }
+
+    it('emits requests and decisions pushed on the capability watch', async () => {
+        await withWatch({}, async ({ mailbox, events }) => {
+            const pending = { type: 'accessClientApproval', approval }
+            const denied = {
+                type: 'accessClientApproval',
+                approval: { ...approval, state: 'denied' },
+            }
+            await mailbox.push(pending)
+            await mailbox.push(denied)
+            await until(() => events.length === 2)
+            assert.deepEqual(events, [pending, denied])
+        })
+    })
 
     it('lists pending requests and decides one, sealed like any request', async () => {
         await withRelay(

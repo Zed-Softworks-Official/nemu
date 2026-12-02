@@ -22,26 +22,45 @@ node scripts/generate-controller-jwt.mjs
 # then push Convex so auth.config picks up the JWKS
 ```
 
-## LAN certificates (NEM-122)
+## Connection setup and the Claim window (ADR-0044)
 
-The Controller makes its LAN TLS key and sends a CSR to
-`/controllers/tls/csr`. Convex orders the certificate on DNS-01 and stores
-only the chain. Once the Controller reports it has installed a certificate
-for its own key, Convex revokes the old one whose key it made.
+A browser reaches its Controller over a Local link that it sets up through
+a short-lived mailbox: `setup:postOffer` (an Account, rate-limited per
+Account and per Controller), `setup:offersForMe` and
+`setup:answerAsController` (the Controller), and `setup:answer` (only the
+poster). Offers and answers are deleted two minutes after they are posted.
 
-## Migrations after deploying the NEM-140 trust model
+A Controller reports its Claim window at `/controllers/claim-window`. While
+the window is open, Convex keeps the public network the request came from,
+and `/controllers/on-your-network` (an Account bearer token) lists the
+Controllers waiting to be claimed on the caller's network. Both are HTTP
+routes because a websocket query carries no client address.
 
-Deployments that ran a release from before NEM-122 and NEM-135 still hold
-data the new model drops. After deploying, run each of these once; each
-works in batches and reschedules itself until it is done:
+**Client address.** Convex does not hand an HTTP action the client address
+directly. `lib/setup.ts` reads the right-most `X-Forwarded-For` entry, the
+one Convex's edge appends, so a caller cannot choose it by sending its own
+header. An IPv4 address must match exactly; IPv6 matches on the /64 prefix.
+This header behaviour is not yet checked on a real deployment: confirm it on
+Canary before the dashboard relies on the listing.
+
+## Migrations
+
+Deployments that ran an older release still hold data the current model
+drops. After deploying, run each of these once; each works in batches and
+reschedules itself until it is done:
 
 ```bash
-npx convex run migrations:retireLegacyTlsKeys
 npx convex run migrations:deleteRetiredTables
+npx convex run migrations:clearLanTlsFields
 ```
 
-- `retireLegacyTlsKeys` deletes every LAN TLS key Convex made and keeps each
-  certificate for revocation. `controllers.tlsKeyPem` leaves the schema once
-  this has run in every deployment (NEM-148).
-- `deleteRetiredTables` deletes the rows left in the dropped `pairings` and
-  `invites` tables.
+- `deleteRetiredTables` deletes the rows left in the dropped `pairings`,
+  `invites` and `acmeAccounts` tables.
+- `clearLanTlsFields` clears every Controller's LAN address, LAN hostname,
+  LAN certificate, CSR and legacy key (ADR-0044, NEM-338), including the
+  `tlsKeyPem` that `retireLegacyTlsKeys` was for (NEM-148). These fields stay
+  optional in the schema until it has run in every deployment; it returns 0
+  when run again.
+
+Controllers register with the version 2 format, which signs no LAN address.
+Convex refuses version 1, so a Controller must be upgraded to register.

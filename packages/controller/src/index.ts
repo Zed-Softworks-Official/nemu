@@ -33,6 +33,11 @@ export type {
     PairingMethod,
 } from './access-client-pairing.ts'
 export { createAccessClientPairing } from './access-client-pairing.ts'
+export type { ControllerOnYourNetwork } from './claim-discovery.ts'
+export {
+    claimLinkControllerId,
+    controllersOnYourNetwork,
+} from './claim-discovery.ts'
 export {
     COMMISSIONING_STEP_LABELS,
     commissioningFailedStepLabel,
@@ -46,48 +51,26 @@ export type {
     PairingLoss,
 } from './connection.ts'
 export { ControllerConnection } from './connection.ts'
-export type { ProbeResult } from './discovery.ts'
 export {
-    buildTlsTrustUrl,
-    claimLinkController,
-    DEFAULT_HTTPS_LAN_CANDIDATES,
-    DEFAULT_LAN_CANDIDATES,
-    discoverController,
+    hostWithPort,
     identifyController,
-    isLanControllerOrigin,
-    isLocalDevDashboard,
-    isLoopbackControllerUrl,
-    isSelfSignedLanUrl,
-    lanDiscoveryCandidates,
-    lanUrlsFromHostnames,
-    probeController,
-    TLS_TRUST_URL,
-    TLS_TRUSTED_MESSAGE,
-    upgradeToHttps,
+    readUpdaterStatusAt,
 } from './discovery.ts'
-export type { ControllerHttpOptions, LocalSessionAuth } from './http.ts'
-export { createControllerHttp, toApiError } from './http.ts'
+export {
+    pairOverLocalLink,
+    recoverOverLocalLink,
+} from './local-link-pairing.ts'
 export type {
     LocalPairingProgress,
     LocalPairingStep,
     PairLocallyInput,
-    PairLocallyResult,
 } from './local-pairing.ts'
-export {
-    PAIRING_CANCELLED_ERROR_CODE,
-    pairLocally,
-} from './local-pairing.ts'
-export type { LocalSessionOptions } from './local-session.ts'
-export { LocalSession, NOT_PAIRED_ERROR_CODE } from './local-session.ts'
-export type {
-    PairWithRecoveryKeyInput,
-    PairWithRecoveryKeyResult,
-} from './pairing.ts'
+export { PAIRING_CANCELLED_ERROR_CODE } from './local-pairing.ts'
+export type { PairWithRecoveryKeyInput } from './pairing.ts'
 export {
     INVALID_GRANT_ERROR_CODE,
     INVALID_RECOVERY_KEY_ERROR_CODE,
     PAIRING_TOKEN_TEMPLATE,
-    pairWithRecoveryKey,
     SIGNED_OUT_ERROR_CODE,
     WRONG_HOME_ERROR_CODE,
 } from './pairing.ts'
@@ -115,16 +98,27 @@ export {
     type WebRelayCounterOptions,
 } from './relay-counter.ts'
 export {
-    clearRememberedBaseUrl,
     clearRememberedControllerId,
     discardLegacyClientTokens,
-    getRememberedBaseUrl,
     getRememberedControllerId,
-    setRememberedBaseUrl,
     setRememberedControllerId,
     webUpdateMemoryStore,
 } from './storage.ts'
-export { LanTransport } from './transports/lan.ts'
+export type { LocalLinkOptions } from './transports/local-link.ts'
+export { LocalLink } from './transports/local-link.ts'
+export type {
+    LocalLinkSetup,
+    LocalLinkSetupApi,
+    OpenWebRtcLinkOptions,
+    OpenWebSocketLinkOptions,
+} from './transports/local-link-open.ts'
+export {
+    convexLocalLinkSetup,
+    LOCAL_LINK_PORT,
+    localLinkUrl,
+    openWebRtcLink,
+    openWebSocketLink,
+} from './transports/local-link-open.ts'
 export type { RelayApi, RelayTransportOptions } from './transports/relay.ts'
 export { RelayTransport } from './transports/relay.ts'
 export type {

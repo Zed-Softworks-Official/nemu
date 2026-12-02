@@ -5,7 +5,7 @@
 //! Ed25519 Controller identity key ([`nemu_home::relay_crypto::controller_auth`]).
 //! The Controller ID is derived from that key (ADR-0041), and Convex refuses
 //! any other key for it. Every other Convex endpoint Core
-//! calls (Relay, projections, TLS) takes the Controller session, a
+//! calls (Relay, projections, connection setup) takes the Controller session, a
 //! short-lived JWT, as a bearer token. [`ControllerSessions`] keeps one and
 //! renews it before it expires.
 
@@ -13,6 +13,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
@@ -42,8 +43,6 @@ pub struct RegisterBody {
     pub controller_id: String,
     pub public_key: String,
     pub name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub lan_ip: Option<String>,
     pub nonce: String,
     pub signature: String,
 }
@@ -99,6 +98,24 @@ pub fn convex_cloud_url(site_url: &str, override_url: Option<&str>) -> String {
         .replace(".convex.site", ".convex.cloud")
 }
 
+/// How long a Convex HTTP call may take to connect, and in all. Posts share
+/// one client, so a hung connection must not hold up the ones after it.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The client every Convex HTTP call goes through.
+pub(crate) fn http_client() -> reqwest::Client {
+    http_client_with(CONNECT_TIMEOUT, REQUEST_TIMEOUT)
+}
+
+fn http_client_with(connect: Duration, request: Duration) -> reqwest::Client {
+    reqwest::Client::builder()
+        .connect_timeout(connect)
+        .timeout(request)
+        .build()
+        .expect("the HTTP client builds with the process's TLS provider")
+}
+
 /// The Convex HTTP actions, over the site URL.
 pub struct HttpTransport {
     client: reqwest::Client,
@@ -110,7 +127,7 @@ impl HttpTransport {
         let site_url = normalize_https_url(site_url)
             .ok_or_else(|| "Convex site URL must be a valid https URL".to_string())?;
         Ok(Self {
-            client: reqwest::Client::new(),
+            client: http_client(),
             site_url,
         })
     }
@@ -180,12 +197,12 @@ impl ConvexAuthTransport for HttpTransport {
 pub struct ControllerSessions {
     transport: Box<dyn ConvexAuthTransport>,
     identity: Arc<ControllerIdentity>,
-    lan_ip: Option<String>,
     current: Mutex<Option<ControllerSession>>,
     /// Convex has accepted a registration from this process.
     accepted: AtomicBool,
     /// Hears of every successful Convex call, the passive Convex link signal.
     system: Arc<SystemMonitor>,
+    client: reqwest::Client,
 }
 
 fn now_ms() -> i64 {
@@ -202,29 +219,26 @@ impl ControllerSessions {
     pub fn new(
         transport: Box<dyn ConvexAuthTransport>,
         identity: Arc<ControllerIdentity>,
-        lan_ip: Option<String>,
         system: Arc<SystemMonitor>,
     ) -> Self {
         Self {
             transport,
             identity,
-            lan_ip,
             current: Mutex::new(None),
             accepted: AtomicBool::new(false),
             system,
+            client: http_client(),
         }
     }
 
     pub fn http(
         site_url: &str,
         identity: Arc<ControllerIdentity>,
-        lan_ip: Option<String>,
         system: Arc<SystemMonitor>,
     ) -> Result<Self, String> {
         Ok(Self::new(
             Box::new(HttpTransport::new(site_url)?),
             identity,
-            lan_ip,
             system,
         ))
     }
@@ -266,14 +280,12 @@ impl ControllerSessions {
         let nonce_text = self.transport.challenge(&identity.controller_id).await?;
         let nonce = decode_nonce(&nonce_text)?;
         let public_key = identity.keypair.signing_key.verifying_key().to_bytes();
-        let lan_ip = self.lan_ip.as_deref().unwrap_or("");
         let signature = controller_auth::sign_registration(
             &identity.keypair.signing_key,
             &Registration {
                 controller_id: &identity.controller_id,
                 public_key: &public_key,
                 name: &identity.name,
-                lan_ip,
                 nonce: &nonce,
             },
         );
@@ -283,7 +295,6 @@ impl ControllerSessions {
                 controller_id: identity.controller_id.clone(),
                 public_key: identity.keypair.public_key_b64.clone(),
                 name: identity.name.clone(),
-                lan_ip: self.lan_ip.clone(),
                 nonce: nonce_text,
                 signature: b64url_encode(&signature),
             })
@@ -340,12 +351,12 @@ impl ControllerSessions {
     /// drops the session, so the next call signs a new challenge.
     pub async fn post(
         &self,
-        client: &reqwest::Client,
         url: &str,
         body: &impl Serialize,
     ) -> Result<reqwest::Response, String> {
         let token = self.token().await?;
-        let response = client
+        let response = self
+            .client
             .post(url)
             .bearer_auth(token)
             .json(body)
@@ -363,6 +374,32 @@ impl ControllerSessions {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn a_convex_post_that_hangs_gives_up_instead_of_holding_later_posts() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((socket, _)) = listener.accept().await {
+                held.push(socket);
+            }
+        });
+        let client = super::http_client_with(
+            std::time::Duration::from_millis(200),
+            std::time::Duration::from_millis(300),
+        );
+
+        let posted = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            client
+                .post(format!("http://{address}/relay/respond"))
+                .send(),
+        )
+        .await
+        .expect("the client's own timeout ends the post");
+        assert!(posted.unwrap_err().is_timeout());
+    }
+
     use std::collections::HashMap;
     use std::sync::Mutex as StdMutex;
 
@@ -392,7 +429,7 @@ mod tests {
         issued: u32,
         sessions: u32,
         session_ttl_ms: i64,
-        last_lan_ip: Option<String>,
+        last_body: Option<serde_json::Value>,
     }
 
     impl FakeConvex {
@@ -449,7 +486,6 @@ mod tests {
                     controller_id: &body.controller_id,
                     public_key: &key,
                     name: &body.name,
-                    lan_ip: body.lan_ip.as_deref().unwrap_or(""),
                     nonce: &nonce,
                 });
                 let signature = b64url_decode(&body.signature).unwrap_or_default();
@@ -462,7 +498,7 @@ mod tests {
                 {
                     let mut state = self.0.state.lock().unwrap();
                     state.keys.insert(body.controller_id.clone(), key);
-                    state.last_lan_ip = body.lan_ip.clone();
+                    state.last_body = serde_json::to_value(body).ok();
                 }
                 Ok(self.0.mint(&body.controller_id))
             })
@@ -517,7 +553,6 @@ mod tests {
         ControllerSessions::new(
             Box::new(Shared(fake.clone())),
             identity(controller_id, keypair),
-            Some("192.168.1.20".to_string()),
             Arc::new(SystemMonitor::new(
                 Arc::new(FakeHost::default()),
                 nemu_home::test_support::test_file("health-trend.journal"),
@@ -539,7 +574,14 @@ mod tests {
         );
         let state = fake.state.lock().unwrap();
         assert_eq!(state.issued, 1, "the registration session is reused");
-        assert_eq!(state.last_lan_ip.as_deref(), Some("192.168.1.20"));
+        let sent = state.last_body.as_ref().expect("a registration body");
+        let mut fields: Vec<_> = sent.as_object().unwrap().keys().cloned().collect();
+        fields.sort();
+        assert_eq!(
+            fields,
+            ["controllerId", "name", "nonce", "publicKey", "signature"],
+            "version 2 sends no LAN address"
+        );
     }
 
     #[tokio::test]

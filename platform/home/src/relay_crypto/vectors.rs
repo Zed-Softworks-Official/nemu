@@ -22,8 +22,8 @@ use super::local_pairing::{
     self, PairRequest, PairingStart, SealedPairRequest, SignedPairingStart,
 };
 use super::projection::{self, SignedMembershipProjection};
+use super::public_keys;
 use super::replay::ReplayWindow;
-use super::session::{self, LocalSessionChallenge};
 
 fn vectors() -> Value {
     let path = concat!(
@@ -157,10 +157,6 @@ fn controller_id_is_derived_from_the_identity_key() {
     assert_eq!(
         crate::crypto::derive_controller_id(&h32(&v["signingPublic"])),
         s(&v["controllerId"])
-    );
-    assert_eq!(
-        crate::identity::lan_hostname_for(s(&v["controllerId"]), s(&v["lanZone"])),
-        s(&v["lanHostname"])
     );
 }
 
@@ -596,17 +592,15 @@ fn controller_registrations_and_sessions_sign_verify_and_reject() {
             s(&v["controllerId"]).to_string(),
             h32(&v["publicKey"]),
             s(&v["controllerName"]).to_string(),
-            s(&v["lanIp"]).to_string(),
             h(&v["nonce"]),
         )
     };
     for v in array(&vectors["controllerRegistrations"]) {
-        let (controller_id, public_key, name, lan_ip, nonce) = registration(v);
+        let (controller_id, public_key, name, nonce) = registration(v);
         let r = Registration {
             controller_id: &controller_id,
             public_key: &public_key,
             name: &name,
-            lan_ip: &lan_ip,
             nonce: &nonce,
         };
         assert_eq!(
@@ -623,12 +617,11 @@ fn controller_registrations_and_sessions_sign_verify_and_reject() {
         ));
     }
     for r in array(&vectors["rejections"]["controllerRegistrations"]) {
-        let (controller_id, public_key, name, lan_ip, nonce) = registration(r);
+        let (controller_id, public_key, name, nonce) = registration(r);
         let message = controller_auth::registration_message(&Registration {
             controller_id: &controller_id,
             public_key: &public_key,
             name: &name,
-            lan_ip: &lan_ip,
             nonce: &nonce,
         });
         assert!(
@@ -673,74 +666,33 @@ fn controller_registrations_and_sessions_sign_verify_and_reject() {
 }
 
 #[test]
-fn local_session_challenges_sign_verify_and_reject() {
-    let vectors = vectors();
-    let keys = keys(&vectors);
-    let challenge = |v: &Value| {
-        (
-            s(&v["controllerId"]).to_string(),
-            s(&v["accessClientId"]).to_string(),
-            h(&v["nonce"]),
-        )
-    };
-    for v in array(&vectors["localSessions"]) {
-        let (controller_id, access_client_id, nonce) = challenge(v);
-        let c = LocalSessionChallenge {
-            controller_id: &controller_id,
-            access_client_id: &access_client_id,
-            nonce: &nonce,
-        };
-        assert_eq!(
-            hex::encode(session::sign_challenge(&keys.access_client.signing, &c)),
-            s(&v["signature"])
-        );
-        session::verify_challenge(&keys.access_client.signing_public, &c, &h(&v["signature"]))
-            .unwrap();
-    }
-    for r in array(&vectors["rejections"]["localSessions"]) {
-        let (controller_id, access_client_id, nonce) = challenge(r);
-        let c = LocalSessionChallenge {
-            controller_id: &controller_id,
-            access_client_id: &access_client_id,
-            nonce: &nonce,
-        };
-        assert!(
-            session::verify_challenge(&keys.access_client.signing_public, &c, &h(&r["signature"]))
-                .is_err(),
-            "{}",
-            s(&r["name"])
-        );
-    }
-}
-
-#[test]
 fn ed25519_and_x25519_edge_cases_are_refused() {
     let vectors = vectors();
     let edge = &vectors["ed25519"];
     let key = |v: &Value| -> [u8; 32] { h(&v["bytes"]).try_into().unwrap() };
     for v in array(&edge["weakSigningKeys"]) {
         assert!(
-            !session::acceptable_signing_key(&key(v)),
+            !public_keys::acceptable_signing_key(&key(v)),
             "{}",
             s(&v["name"])
         );
     }
     for v in array(&edge["weakEncryptionKeys"]) {
         assert!(
-            !session::acceptable_encryption_key(&key(v)),
+            !public_keys::acceptable_encryption_key(&key(v)),
             "{}",
             s(&v["name"])
         );
     }
     let keys = keys(&vectors);
     for party in [&keys.controller, &keys.access_client] {
-        assert!(session::acceptable_signing_key(&party.signing_public));
+        assert!(public_keys::acceptable_signing_key(&party.signing_public));
     }
 
     let v = &edge["cofactoredOnly"];
     let public: [u8; 32] = h(&v["signer"]).try_into().unwrap();
     let signature: [u8; 64] = h(&v["signature"]).try_into().unwrap();
-    assert!(session::acceptable_signing_key(&public));
+    assert!(public_keys::acceptable_signing_key(&public));
     let verifying = ed25519_dalek::VerifyingKey::from_bytes(&public).unwrap();
     let signature = ed25519_dalek::Signature::from_bytes(&signature);
     assert!(
@@ -867,6 +819,28 @@ fn local_pairing_starts_and_requests_seal_open_and_reject() {
         );
     }
 
+    let t = &v["recoveryToken"];
+    let sealed: local_pairing::SealedRecoveryToken =
+        serde_json::from_value(t["sealed"].clone()).unwrap();
+    assert_eq!(
+        local_pairing::seal_recovery_token_with_ikm(&start, s(&t["pairingToken"]), &h(&t["ikmE"]))
+            .unwrap(),
+        sealed
+    );
+    assert_eq!(
+        local_pairing::open_recovery_token(&sealed, &start, &keys.controller.encryption_secret)
+            .unwrap(),
+        s(&t["pairingToken"])
+    );
+    let other: local_pairing::SealedRecoveryToken =
+        serde_json::from_value(t["otherRun"].clone()).unwrap();
+    assert_eq!(
+        local_pairing::open_recovery_token(&other, &start, &keys.controller.encryption_secret)
+            .unwrap_err()
+            .to_string(),
+        "decrypt_failed"
+    );
+
     for r in array(&v["rejections"]["requests"]) {
         let sealed: SealedPairRequest = serde_json::from_value(r["sealed"].clone()).unwrap();
         let error = local_pairing::open(&sealed, &start, &keys.controller.encryption_secret)
@@ -877,41 +851,6 @@ fn local_pairing_starts_and_requests_seal_open_and_reject() {
             "{}",
             s(&r["name"])
         );
-    }
-}
-
-#[test]
-fn lan_refusals_sign_and_reject() {
-    let vectors = vectors();
-    let keys = keys(&vectors);
-    let verifies = |v: &Value| {
-        let nonce = h(&v["clientNonce"]);
-        let refusal = session::LanRefusal {
-            controller_id: s(&v["controllerId"]),
-            access_client_id: s(&v["accessClientId"]),
-            code: s(&v["code"]),
-            client_nonce: &nonce,
-        };
-        let signature: [u8; 64] = h(&v["signature"]).try_into().unwrap();
-        let valid = ed25519_dalek::VerifyingKey::from_bytes(&keys.controller.signing_public)
-            .unwrap()
-            .verify_strict(
-                &session::refusal_message(&refusal),
-                &ed25519_dalek::Signature::from_bytes(&signature),
-            )
-            .is_ok();
-        (
-            hex::encode(session::sign_refusal(&keys.controller.signing, &refusal)),
-            valid,
-        )
-    };
-    for v in array(&vectors["lanRefusals"]) {
-        let (signature, valid) = verifies(v);
-        assert_eq!(signature, s(&v["signature"]), "{}", s(&v["name"]));
-        assert!(valid, "{}", s(&v["name"]));
-    }
-    for r in array(&vectors["rejections"]["lanRefusals"]) {
-        assert!(!verifies(r).1, "{}", s(&r["name"]));
     }
 }
 

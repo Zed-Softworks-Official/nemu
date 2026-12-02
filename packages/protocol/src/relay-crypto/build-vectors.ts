@@ -20,7 +20,7 @@ import {
     signControllerRegistration,
     signControllerSession,
 } from './controller-auth.ts'
-import { deriveControllerId, lanHostnameFor } from './controller-id.ts'
+import { deriveControllerId } from './controller-id.ts'
 import {
     CpaceInitiator,
     CpaceResponder,
@@ -59,13 +59,13 @@ import {
     type SealedPairRequest,
     sealPairRequest,
     sealPairRequestPayload,
+    sealRecoveryToken,
     signPairingStart,
 } from './local-pairing.ts'
 import {
     type MembershipProjection,
     signMembershipProjection,
 } from './projection.ts'
-import { signLanRefusal, signLocalSessionChallenge } from './session.ts'
 import { ed25519PublicKey, ed25519Signer } from './signing.ts'
 
 /** Deterministic 32 bytes for a vector input. */
@@ -684,6 +684,22 @@ async function localPairingVectors(
             ),
             signed,
         },
+        /** A Recovery Key run's `nemu-pairing` token, sealed to `start`. */
+        recoveryToken: {
+            pairingToken: base.pairingToken,
+            ikmE: hexEncode(seed('local-pairing/ikm/recovery-token')),
+            sealed: sealRecoveryToken(
+                start,
+                base.pairingToken,
+                seed('local-pairing/ikm/recovery-token')
+            ),
+            /** Sealed to `otherRun`, so `start` refuses it. */
+            otherRun: sealRecoveryToken(
+                otherRun,
+                base.pairingToken,
+                seed('local-pairing/ikm/recovery-token')
+            ),
+        },
         /** Proofs by `keys.accessClient`, sealed to `keys.controller`. */
         requests: [
             await requestVector('pair request', 'Alex’s iPhone'),
@@ -938,36 +954,6 @@ export async function buildRelayCryptoVectors() {
     const [grantHeader, grantPayload, grantSignature] = grantJws.split('.')
     const noneHeader = b64urlEncode(utf8Encode('{"alg":"none","typ":"JWT"}'))
 
-    const sessionChallenge = {
-        controllerId: CONTROLLER_ID,
-        accessClientId: grant.accessClientId,
-        nonce: seed('local-session/nonce'),
-    }
-    const sessionSignature = await signLocalSessionChallenge(
-        signer(accessClient),
-        sessionChallenge
-    )
-    const lanRefusal = {
-        controllerId: CONTROLLER_ID,
-        accessClientId: grant.accessClientId,
-        code: 'tombstoned_access_client',
-        clientNonce: seed('lan-refusal/client-nonce'),
-    }
-    const lanRefusalSignature = await signLanRefusal(
-        signer(controller),
-        lanRefusal
-    )
-    const lanRefusalJson = (
-        overrides: Partial<Record<keyof typeof lanRefusal, string>> = {}
-    ) => ({
-        controllerId: lanRefusal.controllerId,
-        accessClientId: lanRefusal.accessClientId,
-        code: lanRefusal.code,
-        clientNonce: hexEncode(lanRefusal.clientNonce),
-        signature: hexEncode(lanRefusalSignature),
-        ...overrides,
-    })
-
     const activeProjection: MembershipProjection = {
         controllerId: CONTROLLER_ID,
         identityEpoch: IDENTITY_EPOCH,
@@ -1004,12 +990,22 @@ export async function buildRelayCryptoVectors() {
         controllerId: CONTROLLER_ID,
         publicKey: hexDecode(controller.signingPublic),
         name: 'Home',
-        lanIp: '192.168.1.20',
         nonce: seed('controller-auth/register-nonce'),
     }
     const registrationSignature = await signControllerRegistration(
         signer(controller),
         registration
+    )
+    // Version 1 signed the LAN address too (NEM-338 retired it).
+    const version1RegistrationSignature = await signer(controller).sign(
+        lvCat(
+            utf8Encode('nemu-controller-register-v1'),
+            utf8Encode(registration.controllerId),
+            registration.publicKey,
+            utf8Encode(registration.name),
+            utf8Encode('192.168.1.20'),
+            registration.nonce
+        )
     )
     const impostorRegistration = {
         ...registration,
@@ -1027,7 +1023,6 @@ export async function buildRelayCryptoVectors() {
         controllerId: r.controllerId,
         publicKey: hexEncode(r.publicKey),
         controllerName: r.name,
-        lanIp: r.lanIp,
         nonce: hexEncode(r.nonce),
         signature: hexEncode(signature),
         ...overrides,
@@ -1083,8 +1078,6 @@ export async function buildRelayCryptoVectors() {
         controllerId: {
             signingPublic: controller.signingPublic,
             controllerId: CONTROLLER_ID,
-            lanZone: 'nemu.sh',
-            lanHostname: lanHostnameFor(CONTROLLER_ID, 'nemu.sh'),
         },
         ed25519: ed25519EdgeCases(),
         pairing: pairingVectors(controller, accessClient),
@@ -1138,35 +1131,11 @@ export async function buildRelayCryptoVectors() {
             { name: 'accepted Invitation', signed: signedAcceptedInvitation },
             { name: 'revoked Invitation', signed: signedRevokedInvitation },
         ],
-        /** Signed by `keys.accessClient` (NEM-126). */
-        localSessions: [
-            {
-                name: 'Local session challenge',
-                controllerId: sessionChallenge.controllerId,
-                accessClientId: sessionChallenge.accessClientId,
-                nonce: hexEncode(sessionChallenge.nonce),
-                signature: hexEncode(sessionSignature),
-            },
-        ],
-        /** Signed by `keys.controller` over the Access Client's nonce. */
-        lanRefusals: [
-            { name: 'Local session refused: tombstoned', ...lanRefusalJson() },
-        ],
         /** Signed by the key each registers (NEM-134). */
         controllerRegistrations: [
             {
                 name: 'Controller registration',
                 ...registrationJson(registration, registrationSignature),
-            },
-            {
-                name: 'Controller registration without a LAN address',
-                ...registrationJson(
-                    { ...registration, lanIp: '' },
-                    await signControllerRegistration(signer(controller), {
-                        ...registration,
-                        lanIp: '',
-                    })
-                ),
             },
         ],
         /** Signed by `keys.controller` over a Convex nonce (NEM-134). */
@@ -1187,10 +1156,17 @@ export async function buildRelayCryptoVectors() {
                     ),
                 },
                 {
-                    name: 'with its LAN address rewritten',
+                    name: 'with its name rewritten',
                     ...registrationJson(registration, registrationSignature, {
-                        lanIp: '10.0.0.66',
+                        controllerName: 'Cabin',
                     }),
+                },
+                {
+                    name: 'signed in the version 1 format, over a LAN address',
+                    ...registrationJson(
+                        registration,
+                        version1RegistrationSignature
+                    ),
                 },
                 {
                     name: 'over another nonce',
@@ -1218,53 +1194,6 @@ export async function buildRelayCryptoVectors() {
                     ...controllerSessionJson({
                         signature: hexEncode(registrationSignature),
                     }),
-                },
-            ],
-            /** Each must fail verification against `keys.controller`. */
-            lanRefusals: [
-                {
-                    name: 'over another client nonce',
-                    ...lanRefusalJson({
-                        clientNonce: hexEncode(seed('lan-refusal/other')),
-                    }),
-                },
-                {
-                    name: 'for another Access Client',
-                    ...lanRefusalJson({ accessClientId: 'ac_other' }),
-                },
-                {
-                    name: 'with another code',
-                    ...lanRefusalJson({ code: 'unknown_access_client' }),
-                },
-                {
-                    name: 'for another Controller',
-                    ...lanRefusalJson({
-                        controllerId: 'nemu_fedcba9876543210',
-                    }),
-                },
-            ],
-            /** Each must fail verification against `keys.accessClient`. */
-            localSessions: [
-                {
-                    name: 'for another Access Client',
-                    controllerId: sessionChallenge.controllerId,
-                    accessClientId: 'ac_other',
-                    nonce: hexEncode(sessionChallenge.nonce),
-                    signature: hexEncode(sessionSignature),
-                },
-                {
-                    name: 'for another Controller',
-                    controllerId: 'nemu_fedcba9876543210',
-                    accessClientId: sessionChallenge.accessClientId,
-                    nonce: hexEncode(sessionChallenge.nonce),
-                    signature: hexEncode(sessionSignature),
-                },
-                {
-                    name: 'over another nonce',
-                    controllerId: sessionChallenge.controllerId,
-                    accessClientId: sessionChallenge.accessClientId,
-                    nonce: hexEncode(seed('local-session/other-nonce')),
-                    signature: hexEncode(sessionSignature),
                 },
             ],
             /**

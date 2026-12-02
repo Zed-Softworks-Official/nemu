@@ -1,5 +1,5 @@
-// `pairLocally` against a LAN Controller over real HTTP: the signed start's
-// key must derive the Controller ID before anything secret is made or sent
+// Local pairing as handshakes on a Local link: the signed start's key must
+// derive the Controller ID before anything secret is made or sent
 // (ADR-0039, ADR-0041). No Convex is involved.
 
 import assert from 'node:assert/strict'
@@ -15,31 +15,37 @@ import {
     createMemoryAccessClientKeyStore,
 } from './access-client-keys.ts'
 import {
-    FakeLanController,
-    type FakeLanControllerOptions,
-} from './fake-lan-controller.ts'
-import {
-    type LocalPairingStep,
-    type PairLocallyInput,
-    pairLocally,
-} from './local-pairing.ts'
+    FakePairingController,
+    type FakePairingControllerOptions,
+} from './fake-pairing-controller.ts'
+import { pairOverLocalLink } from './local-link-pairing.ts'
+import type { LocalPairingStep, PairLocallyInput } from './local-pairing.ts'
+import { FakeLinkController } from './transports/fake-local-link.ts'
+import { dataChannelPipe } from './transports/link-pipes.ts'
+import { LocalLink } from './transports/local-link.ts'
 
 const TOKEN = 'user_kitchen'
 
-let controller: FakeLanController | undefined
+const links: LocalLink[] = []
 
 afterEach(() => {
-    controller?.stop()
-    controller = undefined
+    for (const link of links.splice(0)) link.close()
 })
 
-async function home(options: FakeLanControllerOptions = {}) {
-    controller = await new FakeLanController(options).start()
-    return controller
+async function home(options: FakePairingControllerOptions = {}) {
+    return new FakePairingController(options)
+}
+
+/** Pairs over a new Local link to `lan`. */
+function pairLocally(lan: FakePairingController, input: PairLocallyInput) {
+    const core = new FakeLinkController({ pairing: lan })
+    const link = new LocalLink(dataChannelPipe(core.connect()))
+    links.push(link)
+    return pairOverLocalLink(link, input)
 }
 
 function input(
-    lan: FakeLanController,
+    lan: FakePairingController,
     overrides: Partial<PairLocallyInput> = {}
 ) {
     const generated: AccessClientKeyStore = createMemoryAccessClientKeyStore()
@@ -70,18 +76,15 @@ function input(
     return { value, calls, steps, keyStore }
 }
 
-const paths = (lan: FakeLanController) =>
-    lan.requests.map(
-        (r) =>
-            `${r.method} ${r.path.replace(/(runs|approvals)\/[^/]+/, '$1/:id')}`
-    )
+const paths = (lan: FakePairingController) =>
+    lan.handshakes.map((message) => message.type)
 
-describe('pairLocally', () => {
+describe('Local pairing on a Local link', () => {
     it('pairs with a nemu-pairing token, pinning the keys of the start it verified', async () => {
         const lan = await home()
         const { value, calls, steps, keyStore } = input(lan)
 
-        const { enrollment } = await pairLocally(lan.baseUrl, value)
+        const enrollment = await pairLocally(lan, value)
 
         const record = await keyStore.load(lan.controllerId)
         assert.ok(record)
@@ -97,11 +100,8 @@ describe('pairLocally', () => {
         assert.deepEqual(calls.templates, ['nemu-pairing'])
         assert.deepEqual(lan.pairingTokens, [TOKEN])
         // The token only travels sealed.
-        assert.equal(JSON.stringify(lan.requests).includes(TOKEN), false)
-        assert.deepEqual(paths(lan), [
-            'POST /api/pairing/runs',
-            'POST /api/pairing/runs/:id/pair',
-        ])
+        assert.equal(JSON.stringify(lan.handshakes).includes(TOKEN), false)
+        assert.deepEqual(paths(lan), ['startPairing', 'pair'])
         assert.deepEqual(
             steps.map((s) => s.step),
             ['verifyingController', 'pairing']
@@ -113,12 +113,12 @@ describe('pairLocally', () => {
         const lan = await home({ controllerId: deriveControllerId(other) })
         const { value, calls, keyStore } = input(lan)
 
-        await assert.rejects(pairLocally(lan.baseUrl, value), {
+        await assert.rejects(pairLocally(lan, value), {
             code: 'controller_id_mismatch',
         })
         assert.deepEqual(calls.templates, [])
         assert.equal(calls.keys, 0)
-        assert.deepEqual(paths(lan), ['POST /api/pairing/runs'])
+        assert.deepEqual(paths(lan), ['startPairing'])
         assert.equal(await keyStore.load(lan.controllerId), null)
     })
 
@@ -135,11 +135,11 @@ describe('pairLocally', () => {
         })
         const { value, calls } = input(lan)
 
-        await assert.rejects(pairLocally(lan.baseUrl, value), {
+        await assert.rejects(pairLocally(lan, value), {
             code: 'controller_id_mismatch',
         })
         assert.deepEqual(calls.templates, [])
-        assert.deepEqual(paths(lan), ['POST /api/pairing/runs'])
+        assert.deepEqual(paths(lan), ['startPairing'])
     })
 
     it('refuses a start from another Home', async () => {
@@ -148,7 +148,7 @@ describe('pairLocally', () => {
             controllerId: deriveControllerId(new Uint8Array(32).fill(9)),
         })
 
-        await assert.rejects(pairLocally(lan.baseUrl, value), {
+        await assert.rejects(pairLocally(lan, value), {
             code: 'wrong_home',
         })
         assert.deepEqual(calls.templates, [])
@@ -158,7 +158,7 @@ describe('pairLocally', () => {
         const lan = await home({ pairOutcome: { refuse: 'not_a_member' } })
         const { value, keyStore } = input(lan)
 
-        await assert.rejects(pairLocally(lan.baseUrl, value), {
+        await assert.rejects(pairLocally(lan, value), {
             code: 'not_a_member',
         })
         assert.equal(await keyStore.load(lan.controllerId), null)
@@ -175,7 +175,7 @@ describe('pairLocally', () => {
             },
         })
 
-        const { enrollment } = await pairLocally(lan.baseUrl, value)
+        const enrollment = await pairLocally(lan, value)
 
         assert.deepEqual(
             steps.map((s) => s.step),
@@ -185,7 +185,7 @@ describe('pairLocally', () => {
             (await keyStore.load(lan.controllerId))?.enrollment,
             enrollment
         )
-        assert.ok(paths(lan).includes('GET /api/pairing/approvals/:id'))
+        assert.ok(paths(lan).includes('getApprovalStatus'))
     })
 
     for (const [decision, code] of [
@@ -202,7 +202,7 @@ describe('pairLocally', () => {
                 },
             })
 
-            await assert.rejects(pairLocally(lan.baseUrl, value), { code })
+            await assert.rejects(pairLocally(lan, value), { code })
             assert.equal(await keyStore.load(lan.controllerId), null)
         })
     }
@@ -218,7 +218,7 @@ describe('pairLocally', () => {
             },
         })
 
-        await assert.rejects(pairLocally(lan.baseUrl, value), {
+        await assert.rejects(pairLocally(lan, value), {
             code: 'pairing_cancelled',
         })
         assert.equal(await keyStore.load(lan.controllerId), null)

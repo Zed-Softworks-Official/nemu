@@ -62,18 +62,29 @@ function browserStorage(): RelayCounterStorage | null {
     }
 }
 
+/** In-memory sequences by key, so every carrier in one process shares one. */
+const memoryCounters = new Map<string, RelayCounter>()
+
 /**
- * One sequence shared by every tab of this Access Client: each value is read,
- * bumped and written back under a Web Lock. Without Web Locks or storage it
- * falls back to memory, which the Controller's refusal then corrects.
+ * One sequence shared by every tab and carrier of this Access Client: each
+ * value is read, bumped and written back under a Web Lock. Without Web
+ * Locks or storage it falls back to one sequence in this process's memory,
+ * which the Controller's refusal corrects after a restart.
  */
 export function createWebRelayCounter(
     options: WebRelayCounterOptions
 ): RelayCounter {
     const locks = options.locks ?? browserLocks()
     const storage = options.storage ?? browserStorage()
-    if (!locks || !storage) return createMemoryRelayCounter()
     const key = `nemu.relayCounter.${options.controllerId}.${options.accessClientId}`
+    if (!locks || !storage) {
+        let counter = memoryCounters.get(key)
+        if (!counter) {
+            counter = createMemoryRelayCounter()
+            memoryCounters.set(key, counter)
+        }
+        return counter
+    }
     const read = (): number => {
         const value = Number(storage.getItem(key) ?? 0)
         return Number.isSafeInteger(value) && value > 0 ? value : 0

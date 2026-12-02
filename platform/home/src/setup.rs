@@ -198,6 +198,69 @@ pub struct RoomAssignment {
     pub room_id: Option<String>,
 }
 
+/// One Device, as the Device list shows it.
+pub async fn read_device(
+    state: &Home,
+    auth: &AuthenticatedClient,
+    device_id: &str,
+) -> Result<DeviceResource, SetupError> {
+    authorize_caller(state, auth).await?;
+    let device = state
+        .registry
+        .get(parse_id(device_id)?)
+        .await
+        .ok_or(SetupError::DeviceNotFound)?;
+    Ok(state.registry.to_resource(state, &device).await)
+}
+
+/// A change to a Device's name, its Room, or both.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DevicePatch {
+    pub name: Option<String>,
+    /// Absent leaves the Room alone; `Some(None)` clears it.
+    #[serde(default, deserialize_with = "present")]
+    pub room_id: Option<Option<String>>,
+}
+
+fn present<'de, D>(deserializer: D) -> Result<Option<Option<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    <Option<String> as serde::Deserialize>::deserialize(deserializer).map(Some)
+}
+
+/// Renames a Device and assigns its Room. A bad Room is refused before the
+/// rename, so it changes nothing.
+pub async fn patch_device(
+    state: &Home,
+    auth: &AuthenticatedClient,
+    device_id: &str,
+    patch: DevicePatch,
+) -> Result<DeviceResource, SetupError> {
+    if patch.name.is_some()
+        && let Some(room_id) = &patch.room_id
+    {
+        check_room_target(state, auth, room_id.as_deref()).await?;
+    }
+    let mut resource = None;
+    if let Some(name) = patch.name {
+        resource = Some(rename_device(state, auth, device_id, &name).await?);
+    }
+    if let Some(room_id) = patch.room_id {
+        let assignment = RoomAssignment {
+            device_id: device_id.to_string(),
+            component_id: None,
+            room_id,
+        };
+        resource = Some(assign_room(state, auth, assignment).await?);
+    }
+    match resource {
+        Some(resource) => Ok(resource),
+        None => read_device(state, auth, device_id).await,
+    }
+}
+
 /// Rename a Device. The adapter learns the new name before Core stores it.
 pub async fn rename_device(
     state: &Home,
@@ -530,10 +593,13 @@ pub(crate) fn remove_already_gone(error: &str) -> bool {
 /// Renames one outlet of a Matter power strip on the Matter adapter.
 pub async fn rename_outlet(
     state: &Home,
-    device_id: Uuid,
+    auth: &AuthenticatedClient,
+    device_id: &str,
     outlet_id: &str,
     name: &str,
 ) -> crate::error::Result<()> {
+    authorize_caller(state, auth).await?;
+    let device_id = parse_id(device_id)?;
     let device = state
         .registry
         .get(device_id)
@@ -592,6 +658,16 @@ pub async fn load_rooms(state: &crate::Home) -> crate::error::Result<Vec<RoomRes
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_null_room_clears_the_assignment_and_an_absent_one_leaves_it() {
+        let cleared: DevicePatch = serde_json::from_str(r#"{"roomId":null}"#).unwrap();
+        assert_eq!(cleared.room_id, Some(None));
+        let untouched: DevicePatch = serde_json::from_str(r#"{"name":"Lamp"}"#).unwrap();
+        assert_eq!(untouched.room_id, None);
+        let assigned: DevicePatch = serde_json::from_str(r#"{"roomId":"r"}"#).unwrap();
+        assert_eq!(assigned.room_id, Some(Some("r".into())));
+    }
 
     #[test]
     fn a_room_deletion_needs_a_destination_other_than_itself() {

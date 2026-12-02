@@ -1,0 +1,22 @@
+[package]
+name = "nemu-local-link"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+
+[dependencies]
+bytes.workspace = true
+rtc.workspace = true
+thiserror.workspace = true
+# Not the workspace's "full" tokio: the Updater links this crate and keeps
+# its runtime small.
+tokio = { version = "1.52.3", features = ["rt", "net", "sync", "time", "macros"] }
+
+[dev-dependencies]
+async-trait.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
+webrtc.workspace = true
+
+[lints.rust]
+# Crate internals are crate-private; a `pub` must be reachable from the root.
+unreachable_pub = "warn"

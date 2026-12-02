@@ -92,9 +92,9 @@ export interface AccessClientKeyStore {
 
 /**
  * A refusal this client verified came from the Controller it paired with:
- * a Relay reply that opened under this request's keys and the pinned
- * Controller key, a signed Local session refusal over this client's nonce,
- * or a verified Membership routing projection. Only one of these may make
+ * a sealed reply, over the Relay or a Local link, that opened under this
+ * request's keys and the pinned Controller key, or a verified Membership
+ * routing projection. Only one of these may make
  * the client drop its keys; the same code in anything unverified (a plain
  * HTTP error, which anyone on the network can send) changes nothing.
  */

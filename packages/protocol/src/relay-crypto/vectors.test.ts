@@ -17,11 +17,7 @@ import {
     verifyControllerRegistration,
     verifyControllerSession,
 } from './controller-auth.ts'
-import {
-    deriveControllerId,
-    isControllerId,
-    lanHostnameFor,
-} from './controller-id.ts'
+import { deriveControllerId, isControllerId } from './controller-id.ts'
 import {
     CpaceError,
     CpaceInitiator,
@@ -65,10 +61,12 @@ import {
 import {
     LocalPairingError,
     openPairRequest,
+    openRecoveryToken,
     type PairingStart,
     pairingStartMessage,
     pairProofMessage,
     sealPairRequest,
+    sealRecoveryToken,
     signPairingStart,
     verifyPairingStart,
 } from './local-pairing.ts'
@@ -83,12 +81,6 @@ import {
     EMPTY_REPLAY_WINDOW,
     type ReplayWindow,
 } from './replay.ts'
-import {
-    signLanRefusal,
-    signLocalSessionChallenge,
-    verifyLanRefusal,
-    verifyLocalSessionChallenge,
-} from './session.ts'
 import {
     acceptableSigningKey,
     ed25519Signer,
@@ -169,14 +161,6 @@ describe('Controller ID (ADR-0041)', () => {
     it('is the first 16 bytes of the hashed identity key, after nemu_', () => {
         assert.equal(v.controllerId, 'nemu_25d5ba67a8c15121c405e90e7fdffe80')
         assert.equal(deriveControllerId(h(v.signingPublic)), v.controllerId)
-    })
-
-    it('names the LAN hostname for the ID under the LAN zone', () => {
-        assert.equal(
-            v.lanHostname,
-            'nemu-25d5ba67a8c15121c405e90e7fdffe80.lan.nemu.sh'
-        )
-        assert.equal(lanHostnameFor(v.controllerId, v.lanZone), v.lanHostname)
     })
 
     it('accepts only the derived format', () => {
@@ -726,6 +710,28 @@ describe('local pairing (ADR-0039)', () => {
         })
     }
 
+    it('seals and opens a Recovery Key run token', () => {
+        const t = v.recoveryToken
+        assert.deepEqual(
+            sealRecoveryToken(start, t.pairingToken, h(t.ikmE)),
+            t.sealed
+        )
+        assert.equal(
+            openRecoveryToken(t.sealed, start, h(controller.encryptionSecret)),
+            t.pairingToken
+        )
+        assert.equal(
+            errorCode(() =>
+                openRecoveryToken(
+                    t.otherRun,
+                    start,
+                    h(controller.encryptionSecret)
+                )
+            ),
+            'decrypt_failed'
+        )
+    })
+
     for (const r of v.rejections.requests) {
         it(`the Controller rejects a pair request ${r.name}`, () => {
             assert.equal(
@@ -737,50 +743,6 @@ describe('local pairing (ADR-0039)', () => {
                     )
                 ),
                 r.expectedError
-            )
-        })
-    }
-})
-
-describe('LAN pair-again refusals', () => {
-    const refusal = (v: {
-        controllerId: string
-        accessClientId: string
-        code: string
-        clientNonce: string
-    }) => ({
-        controllerId: v.controllerId,
-        accessClientId: v.accessClientId,
-        code: v.code,
-        clientNonce: h(v.clientNonce),
-    })
-
-    for (const v of fixture.lanRefusals) {
-        it(`signs and verifies: ${v.name}`, async () => {
-            const signature = await signLanRefusal(
-                ed25519Signer(h(controller.signingSecret)),
-                refusal(v)
-            )
-            assert.equal(hexEncode(signature), v.signature)
-            assert.ok(
-                verifyLanRefusal(
-                    h(controller.signingPublic),
-                    refusal(v),
-                    h(v.signature)
-                )
-            )
-        })
-    }
-
-    for (const r of fixture.rejections.lanRefusals) {
-        it(`rejects a refusal ${r.name}`, () => {
-            assert.equal(
-                verifyLanRefusal(
-                    h(controller.signingPublic),
-                    refusal(r),
-                    h(r.signature)
-                ),
-                false
             )
         })
     }
@@ -830,13 +792,11 @@ describe('Controller authentication', () => {
         controllerId: string
         publicKey: string
         controllerName: string
-        lanIp: string
         nonce: string
     }) => ({
         controllerId: v.controllerId,
         publicKey: h(v.publicKey),
         name: v.controllerName,
-        lanIp: v.lanIp,
         nonce: h(v.nonce),
     })
     const session = (v: { controllerId: string; nonce: string }) => ({
@@ -889,48 +849,6 @@ describe('Controller authentication', () => {
                 verifyControllerSession(
                     h(controller.signingPublic),
                     session(r),
-                    h(r.signature)
-                ),
-                false
-            )
-        })
-    }
-})
-
-describe('Local session challenges', () => {
-    const challenge = (v: {
-        controllerId: string
-        accessClientId: string
-        nonce: string
-    }) => ({
-        controllerId: v.controllerId,
-        accessClientId: v.accessClientId,
-        nonce: h(v.nonce),
-    })
-
-    for (const v of fixture.localSessions) {
-        it(`signs and verifies: ${v.name}`, async () => {
-            const signature = await signLocalSessionChallenge(
-                ed25519Signer(h(accessClient.signingSecret)),
-                challenge(v)
-            )
-            assert.equal(hexEncode(signature), v.signature)
-            assert.ok(
-                verifyLocalSessionChallenge(
-                    h(accessClient.signingPublic),
-                    challenge(v),
-                    h(v.signature)
-                )
-            )
-        })
-    }
-
-    for (const r of fixture.rejections.localSessions) {
-        it(`rejects a challenge signed ${r.name}`, () => {
-            assert.equal(
-                verifyLocalSessionChallenge(
-                    h(accessClient.signingPublic),
-                    challenge(r),
                     h(r.signature)
                 ),
                 false

@@ -69,7 +69,6 @@ fn sessions_with(household: &Household, reachable: &Arc<AtomicBool>) -> Controll
             reachable: reachable.clone(),
         }),
         state.identity.clone(),
-        None,
         state.system.clone(),
     )
 }
@@ -99,7 +98,7 @@ async fn the_relay_link_is_listed_only_once_a_relay_is_configured() {
 }
 
 async fn probe(household: &Household) -> Value {
-    let (status, body) = household.home.call("GET", "/api/health", None, None).await;
+    let (status, body) = household.home.call("GET", "/api/health").await;
     assert_eq!(status, StatusCode::OK);
     body
 }

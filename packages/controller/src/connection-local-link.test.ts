@@ -1,0 +1,219 @@
+// Path selection (ADR-0044): the connection tries a Local link first, falls
+// back to the Relay when none opens in time, keeps retrying the link in the
+// background while on the Relay, and switches back once one opens. Both
+// paths reach the same sealing Controller, with one request counter.
+
+import assert from 'node:assert/strict'
+import { afterEach, describe, it } from 'node:test'
+import { ControllerConnection } from './connection.ts'
+import { createMemoryRelayCounter } from './relay-counter.ts'
+import {
+    FakeLinkController,
+    FakePeerConnection,
+} from './transports/fake-local-link.ts'
+import {
+    FAKE_HOME_ID,
+    FAKE_RELAY_API,
+    type FakeAnswer,
+    FakeRelayMailbox,
+} from './transports/fake-relay-mailbox.ts'
+import { dataChannelPipe } from './transports/link-pipes.ts'
+import { LocalLink } from './transports/local-link.ts'
+import { openWebRtcLink } from './transports/local-link-open.ts'
+import { RelayTransport } from './transports/relay.ts'
+
+const answer: FakeAnswer = (message) => {
+    switch (message.type) {
+        case 'watchCapabilityChanges':
+            return { type: 'capabilityWatchAck' }
+        case 'getDevices':
+            return { type: 'devices', devices: [] }
+        default:
+            return undefined
+    }
+}
+
+const connections: ControllerConnection[] = []
+afterEach(() => {
+    for (const connection of connections.splice(0)) connection.stop()
+})
+
+async function until(condition: () => boolean, timeoutMs = 3_000) {
+    const started = Date.now()
+    while (!condition()) {
+        if (Date.now() - started > timeoutMs) {
+            throw new Error('condition not met in time')
+        }
+        await new Promise((resolve) => setTimeout(resolve, 2))
+    }
+}
+
+async function home() {
+    const controller = new FakeRelayMailbox({ answer })
+    await controller.pair()
+    const core = new FakeLinkController({ envelopes: controller })
+    let opened = 0
+    const counter = createMemoryRelayCounter()
+    const connect = (
+        overrides: Partial<
+            ConstructorParameters<typeof ControllerConnection>[0]
+        > = {}
+    ) => {
+        const connection = new ControllerConnection({
+            controllerId: FAKE_HOME_ID,
+            accessClientKeyStore: controller.keyStore,
+            reprobeIntervalMs: 10,
+            localLinkRetryMs: 40,
+            // Generous, so a link that opens never races it on a busy test
+            // machine. A test that waits it out sets its own.
+            localLinkTimeoutMs: 2_000,
+            connectors: {
+                openLocalLink: async () => {
+                    opened += 1
+                    return new LocalLink(dataChannelPipe(core.connect()))
+                },
+                createRelayTransport: ({ controllerId }) =>
+                    new RelayTransport({
+                        convex: controller.convex,
+                        api: FAKE_RELAY_API,
+                        controllerId,
+                        keyStore: controller.keyStore,
+                        counter,
+                        pollIntervalMs: 1,
+                    }),
+            },
+            ...overrides,
+        })
+        connections.push(connection)
+        return connection
+    }
+    return { controller, core, connect, attempts: () => opened }
+}
+
+describe('Choosing a path to the Controller', () => {
+    it('uses a Local link first, with nothing crossing Convex', async () => {
+        const { controller, core, connect } = await home()
+        const connection = connect()
+
+        await connection.start()
+
+        assert.equal(connection.getStatus().mode, 'lan')
+        assert.deepEqual(await connection.getDevices(), [])
+        assert.equal(core.open, 1)
+        assert.deepEqual(controller.wire, [])
+    })
+
+    it('falls back to the Relay once no link opens in time', async () => {
+        const { controller, core, connect } = await home()
+        // The browser posts its offer, but no Controller on this network
+        // picks it up.
+        const offers: string[] = []
+        const setup = {
+            postOffer: async ({ offer }: { offer: string }) => {
+                offers.push(offer)
+                return `setup-${offers.length}`
+            },
+            answer: async () => null,
+        }
+        const connection = connect({
+            localLinkTimeoutMs: 100,
+            connectors: {
+                openLocalLink: ({ controllerId, signal }) =>
+                    openWebRtcLink({
+                        controllerId,
+                        signal,
+                        setup,
+                        answerPollMs: 1,
+                        createPeerConnection: () =>
+                            new FakePeerConnection(core),
+                    }),
+                createRelayTransport: ({ controllerId }) =>
+                    new RelayTransport({
+                        convex: controller.convex,
+                        api: FAKE_RELAY_API,
+                        controllerId,
+                        keyStore: controller.keyStore,
+                        pollIntervalMs: 1,
+                    }),
+            },
+        })
+        const started = Date.now()
+
+        await connection.start()
+
+        assert.equal(connection.getStatus().mode, 'relay')
+        assert.ok(Date.now() - started >= 100, 'waited for the link first')
+        assert.ok(offers.length >= 1)
+        assert.deepEqual(await connection.getDevices(), [])
+        assert.ok(controller.wire.length > 0)
+    })
+
+    it('bounds opening the link and its first answer by one timeout', async () => {
+        const { connect } = await home()
+        // A link that opens late, to a Controller that never answers on it.
+        const silent = new FakeLinkController({})
+        const connection = connect({
+            localLinkTimeoutMs: 200,
+            connectors: {
+                openLocalLink: async () => {
+                    await new Promise((resolve) => setTimeout(resolve, 150))
+                    return new LocalLink(dataChannelPipe(silent.connect()))
+                },
+                createRelayTransport: () => null,
+            },
+        })
+        const started = Date.now()
+
+        await connection.start()
+
+        const took = Date.now() - started
+        assert.ok(took >= 200, `gave up after ${took} ms`)
+        assert.ok(took < 330, `took ${took} ms, past one timeout`)
+    })
+
+    it('retries the link in the background while on the Relay, and switches to it', async () => {
+        const { core, connect, attempts } = await home()
+        core.reachable = false
+        const connection = connect()
+        await connection.start()
+        assert.equal(connection.getStatus().mode, 'relay')
+        const before = attempts()
+
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        // Retried on its own interval, not on every re-probe tick.
+        assert.ok(attempts() - before >= 1)
+        assert.ok(attempts() - before <= 3, `${attempts() - before} retries`)
+
+        core.reachable = true
+        await until(() => connection.getStatus().mode === 'lan')
+        assert.equal(core.open, 1)
+        assert.deepEqual(await connection.getDevices(), [])
+    })
+
+    it('falls back to the Relay when Core closes the link, then switches back', async () => {
+        const { core, connect } = await home()
+        const connection = connect()
+        await connection.start()
+        assert.equal(connection.getStatus().mode, 'lan')
+
+        core.reachable = false
+        core.closeLinks()
+        await until(() => connection.getStatus().mode === 'relay')
+
+        core.reachable = true
+        await until(() => connection.getStatus().mode === 'lan')
+        assert.deepEqual(await connection.getDevices(), [])
+    })
+
+    it('gives each tab its own link', async () => {
+        const { core, connect } = await home()
+        const first = connect()
+        const second = connect()
+
+        await Promise.all([first.start(), second.start()])
+
+        assert.equal(first.getStatus().mode, 'lan')
+        assert.equal(second.getStatus().mode, 'lan')
+        assert.equal(core.open, 2)
+    })
+})

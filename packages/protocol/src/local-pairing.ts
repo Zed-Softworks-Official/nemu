@@ -1,17 +1,28 @@
-// Local pairing without a Pairing code (ADR-0039, NEM-159): the HTTP and
-// Relay shapes around the signed start and the sealed pair request. The
-// bytes those carry, and the transcripts both sides sign, are defined and
-// documented in `relay-crypto/local-pairing.ts`.
+// Local pairing without a Pairing code (ADR-0039, NEM-159): the shapes
+// around the signed start and the sealed pair request. The bytes those
+// carry, and the transcripts both sides sign, are defined and documented in
+// `relay-crypto/local-pairing.ts`.
 //
-// Flow on the LAN:
-//   POST /api/pairing/runs                 -> SignedPairingStart
-//   POST /api/pairing/runs/{runId}/pair    SealedPairRequest -> PairResponse
-//   GET  /api/pairing/approvals/{id}       -> AccessClientApprovalStatus
-// Approvers list and decide over LAN or Relay.
+// Flow, as handshake messages on a Local link:
+//   startPairing                           -> SignedPairingStart
+//   pair { request: SealedPairRequest }    -> PairResponse
+//   getApprovalStatus { approvalId }       -> AccessClientApprovalStatus
+// Approvers list and decide with sealed requests, on a Local link or over
+// the Relay.
 
 import { z } from 'zod'
 
-import { pairingConfirmResponseSchema } from './api.ts'
+import {
+    pairingConfirmResponseSchema,
+    pairingExchangeRequestSchema,
+    pairingExchangeResponseSchema,
+    pairingSecretSchema,
+    startPairingResponseSchema,
+} from './api.ts'
+import {
+    sealedPairRequestSchema,
+    signedPairingStartSchema,
+} from './relay-crypto/local-pairing.ts'
 
 export {
     type SealedPairRequest,
@@ -98,7 +109,7 @@ export const accessClientApprovalSchema = z.object({
 export type AccessClientApproval = z.infer<typeof accessClientApprovalSchema>
 
 /**
- * `GET /api/pairing/approvals/{approvalId}`: what the waiting Access Client
+ * The `getApprovalStatus` handshake's answer: what the waiting Access Client
  * sees. Approved carries its Access grant.
  */
 export const accessClientApprovalStatusSchema = z.discriminatedUnion('state', [
@@ -112,8 +123,8 @@ export type AccessClientApprovalStatus = z.infer<
 >
 
 /**
- * `GET /api/access-client-approvals`: pending requests the caller may
- * decide. An Owner's list covers every Membership.
+ * `listAccessClientApprovals`: pending requests the caller may decide. An
+ * Owner's list covers every Membership.
  */
 export const accessClientApprovalsResponseSchema = z.object({
     approvals: z.array(accessClientApprovalSchema),
@@ -127,7 +138,7 @@ export type AccessClientApprovalDecision = z.infer<
     typeof accessClientApprovalDecisionSchema
 >
 
-/** `POST /api/access-client-approvals/{approvalId}`. */
+/** `decideAccessClientApproval`, besides its `approvalId`. */
 export const decideAccessClientApprovalRequestSchema = z.object({
     decision: accessClientApprovalDecisionSchema,
 })
@@ -144,10 +155,9 @@ export type DecideAccessClientApprovalResponse = z.infer<
 >
 
 /**
- * Live event on the LAN WebSocket (`/ws`) when a request is created,
- * decided or expires. Core sends it only to eligible approvers: Owners, and
- * the Access Clients of the requesting Membership. Over Relay, approvers
- * poll `listAccessClientApprovals`.
+ * A request created, decided or expired, pushed on the capability watch of
+ * each eligible approver: Owners, and the Access Clients of the requesting
+ * Membership. One missed is still in `listAccessClientApprovals`.
  */
 export const accessClientApprovalEventSchema = z.object({
     type: z.literal('accessClientApproval'),
@@ -175,3 +185,65 @@ export const accessClientApprovalRelayReplySchemas = [
         type: z.literal('accessClientApproval'),
     }),
 ] as const
+
+/**
+ * Pairing on a Local link (ADR-0039, ADR-0044): what a client with no
+ * Access grant yet sends, so it is not sealed. Core runs these only on a
+ * Local link. A signed run starts with `startPairing` and ends with `pair`;
+ * a Recovery Key run starts with `startPairing` naming the secret, then
+ * exchanges keys and confirms. A waiting Access Client reads its approval.
+ */
+export const pairingHandshakeSchema = z.discriminatedUnion('type', [
+    z.strictObject({
+        type: z.literal('startPairing'),
+        secret: pairingSecretSchema.optional(),
+    }),
+    z.strictObject({
+        type: z.literal('pair'),
+        request: sealedPairRequestSchema,
+    }),
+    pairingExchangeRequestSchema.strict().extend({
+        type: z.literal('exchangePairingKeys'),
+        runId: z.string().min(1),
+    }),
+    z.strictObject({
+        type: z.literal('confirmPairing'),
+        runId: z.string().min(1),
+        tagA: z.string(),
+    }),
+    z.strictObject({
+        type: z.literal('getApprovalStatus'),
+        approvalId: z.string().min(1),
+    }),
+])
+export type PairingHandshake = z.infer<typeof pairingHandshakeSchema>
+
+const pairingRefusalSchema = z.object({
+    type: z.literal('commandResult'),
+    ok: z.literal(false),
+    error: z.object({
+        code: z.string(),
+        message: z.string(),
+        details: z.unknown().optional(),
+    }),
+})
+
+/** Core's reply to a pairing handshake, or its refusal. */
+export const pairingHandshakeReplySchema = z.union([
+    signedPairingStartSchema.extend({
+        type: z.literal('signedPairingStart'),
+    }),
+    startPairingResponseSchema.extend({
+        type: z.literal('recoveryPairingStart'),
+    }),
+    ...pairResponseSchema.options.map((outcome) =>
+        outcome.extend({ type: z.literal('pairOutcome') })
+    ),
+    pairingExchangeResponseSchema.extend({ type: z.literal('pairingKeys') }),
+    pairingGrantSchema.extend({ type: z.literal('paired') }),
+    ...accessClientApprovalStatusSchema.options.map((status) =>
+        status.extend({ type: z.literal('approvalStatus') })
+    ),
+    pairingRefusalSchema,
+])
+export type PairingHandshakeReply = z.infer<typeof pairingHandshakeReplySchema>

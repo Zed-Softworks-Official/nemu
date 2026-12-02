@@ -44,8 +44,8 @@ pub struct Home {
     pub service_log_tail_slots: Arc<Semaphore>,
     /// CPace pairing runs in progress (ADR-0037). Memory only.
     pub pairing_runs: Arc<crate::pairing::exchange::PairingRuns>,
-    /// Local sessions and their challenges. Memory only.
-    pub local_sessions: Arc<crate::pairing::local_sessions::LocalSessions>,
+    /// Access Clients whose access just ended, so what they hold open ends.
+    pub revocations: Arc<crate::pairing::revocations::AccessClientRevocations>,
     /// Live Access Client approval events and their clock (NEM-166). The
     /// requests themselves are in PostgreSQL.
     pub approvals: Arc<crate::pairing::approvals::ApprovalHub>,
@@ -130,5 +130,10 @@ impl HealthFlags {
 impl Home {
     pub fn emit(&self, event: DeviceEvent) {
         let _ = self.events.send(event);
+    }
+
+    /// Announces an Access Client's revocation, so what it holds open ends.
+    pub(crate) fn drop_access_client(&self, access_client_id: uuid::Uuid) {
+        self.revocations.announce(access_client_id);
     }
 }

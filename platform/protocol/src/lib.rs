@@ -31,14 +31,17 @@ pub enum DecisionBody {
 /// The `error.code` values the Relay transport answers with itself, before
 /// or around a domain operation. Domain errors carry their own codes.
 ///
-/// `unknown_access_client` and `tombstoned_access_client` are not here: the
-/// LAN session check in `nemu-home` answers with them too, and that crate
-/// can't depend on this one.
+/// `unknown_access_client` and `tombstoned_access_client` are not here:
+/// `nemu-home`'s envelope check answers with them, and that crate can't
+/// depend on this one.
 pub mod relay_error {
     /// The action is unknown to this Controller, or needs the Home network.
     pub const UNSUPPORTED_ACTION: &str = "unsupported_action";
     /// The request opened but its action could not be read.
     pub const PROTOCOL_MISMATCH: &str = "protocol_mismatch";
+    /// A pairing handshake arrived over the Relay: it runs only on a Local
+    /// link.
+    pub const NEEDS_LOCAL_LINK: &str = "needs_local_link";
     /// A Service log tail arrived over Relay: it runs only over LAN.
     pub const TAIL_NEEDS_LAN: &str = "tail_needs_lan";
     /// A capability watch could not be registered.

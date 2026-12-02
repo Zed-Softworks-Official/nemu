@@ -7,28 +7,20 @@ export default defineSchema({
         publicKey: v.string(),
         name: v.string(),
         registeredAt: v.number(),
+        /**
+         * Retired (ADR-0044): a LAN address, hostname and LAN certificate
+         * state, kept optional only so rows written before NEM-338 still
+         * match. `migrations:clearLanTlsFields` clears them and nothing
+         * writes them. They leave the schema once it has run in every
+         * deployment.
+         */
         lanIp: v.optional(v.string()),
         lanHostname: v.optional(v.string()),
-        /** The LAN certificate chain, ordered for the Controller's CSR. */
         tlsCertPem: v.optional(v.string()),
         tlsExpiresAt: v.optional(v.number()),
-        /**
-         * The CSR waiting for a certificate (NEM-122). The Controller made
-         * its key pair; Convex never sees the private key.
-         */
         tlsCsrPem: v.optional(v.string()),
-        /** When an order for `tlsCsrPem` started, so only one runs at once. */
         tlsOrderStartedAt: v.optional(v.number()),
-        /**
-         * A certificate whose key Convex made, before NEM-122, waiting to be
-         * revoked once the Controller has fetched one for its own key.
-         */
         legacyTlsCertPem: v.optional(v.string()),
-        /**
-         * Before NEM-122 only: a LAN TLS private key Convex made. Nothing
-         * writes it; `retireLegacyTlsKeys` deletes every one. Leaves the
-         * schema once that has run in every deployment.
-         */
         tlsKeyPem: v.optional(v.string()),
     }).index('by_controller_id', ['controllerId']),
 
@@ -46,11 +38,6 @@ export default defineSchema({
     })
         .index('by_nonce', ['nonce'])
         .index('by_expires_at', ['expiresAt']),
-
-    acmeAccounts: defineTable({
-        directoryUrl: v.string(),
-        accountKeyPem: v.string(),
-    }).index('by_directory', ['directoryUrl']),
 
     /**
      * Signed Membership routing projections (ADR-0005, NEM-133): the latest
@@ -135,4 +122,40 @@ export default defineSchema({
         .index('by_controller_and_kind', ['controllerId', 'kind'])
         .index('by_request', ['controllerId', 'accessClientId', 'requestId'])
         .index('by_delete_at', ['deleteAt']),
+
+    /**
+     * Connection-setup mailbox (ADR-0044): an Account's Local link offer for
+     * one Controller, and that Controller's signed answer. Short-lived
+     * traffic metadata; Convex never parses either side.
+     */
+    setupOffers: defineTable({
+        controllerId: v.string(),
+        /** The poster's identity reference (its Clerk subject). */
+        accountId: v.string(),
+        /**
+         * The poster's normalized email from its verified identity, which
+         * Core matches against an Invitation that names only an email.
+         */
+        accountEmail: v.optional(v.string()),
+        offer: v.string(),
+        answer: v.optional(v.string()),
+        deleteAt: v.number(),
+    })
+        .index('by_controller', ['controllerId'])
+        .index('by_delete_at', ['deleteAt']),
+
+    /**
+     * Controllers whose Claim window is open (ADR-0044), with the public
+     * network they reach Convex from, so a browser on that network can list
+     * them. A row exists only while the window is open.
+     */
+    openClaimWindows: defineTable({
+        controllerId: v.string(),
+        /** An IPv4 address, or an IPv6 address's /64 prefix. */
+        publicNetwork: v.string(),
+        expiresAt: v.number(),
+    })
+        .index('by_controller', ['controllerId'])
+        .index('by_public_network', ['publicNetwork'])
+        .index('by_expires_at', ['expiresAt']),
 })

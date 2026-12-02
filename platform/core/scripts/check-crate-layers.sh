@@ -10,7 +10,8 @@
 #   protocol -> (none)
 #   db       -> (none)
 #   system   -> (none)
-#   updater  -> (none)
+#   updater  -> local-link
+#   local-link -> (none)
 #
 # Every dependency kind counts (normal, build and dev), so a transport can't
 # reach another transport through its tests either. A workspace crate missing
@@ -35,8 +36,9 @@ declare -A allowed=(
   [nemu-protocol]=""
   [nemu-db]=""
   [nemu-system]=""
-  [updater]=""
+  [updater]="nemu-local-link"
   [log-reader]=""
+  [nemu-local-link]=""
 )
 
 if [ "$#" -ge 1 ]; then

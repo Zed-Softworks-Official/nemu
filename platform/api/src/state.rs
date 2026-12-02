@@ -1,7 +1,6 @@
 use nemu_home::Home;
 
-/// What the HTTP and WebSocket routes run on: the Home, plus HTTP-only
-/// state.
+/// What `health` and `identify` run on: the Home, plus Core's version.
 #[derive(Clone)]
 pub struct ApiState {
     pub home: Home,

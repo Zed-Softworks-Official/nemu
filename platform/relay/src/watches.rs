@@ -1,5 +1,5 @@
-//! Capability watches over Relay, and their sealed pushes (ADR-0001,
-//! NEM-132, NEM-123).
+//! Capability watches, and their sealed pushes (ADR-0001, NEM-132,
+//! NEM-123, ADR-0044).
 //!
 //! An Access Client registers a watch with a sealed `watchCapabilityChanges`
 //! request. The watch keeps that request's header and the push key exported
@@ -17,24 +17,38 @@
 //! (`commissioning_progress.rs`), so it carries no pairing code, passcode or
 //! Wi-Fi credential. Starting commissioning stays LAN-only (NEM-98).
 //!
+//! Access Client approval requests ride it too, as they are created,
+//! decided or expire, but only to the watches of eligible approvers:
+//! Owners, and the Access Clients of the requesting Membership. The role is
+//! read per request, and a missed one is still in `listAccessClientApprovals`.
+//!
+//! A watch is registered on a path, a Local link or the Relay, and its
+//! pushes go back down it. An Access Client gets each push on one path: its
+//! watches on an open Local link if it has any, otherwise its Relay watches.
+//! A watch on a closed Local link ends.
+//!
 //! A watch ends when its TTL passes, when the Access Client renews it (the
 //! renewal names the watch it replaces), and at once when the Access Client
 //! is revoked: Leaving a Home, removing a Member, or revoking a device all
-//! end its Local sessions through `LocalSessions::drop_access_client`, whose
-//! broadcast also ends its watches here.
+//! announce it on `Home::revocations`, which ends its watches here.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use ed25519_dalek::SigningKey;
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
+use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{broadcast, mpsc};
 use tracing::{debug, warn};
 use uuid::Uuid;
 
+use crate::handler::RequestPath;
+use crate::open_links::OpenLinks;
 use crate::state::RelayState;
 use nemu_home::capabilities::CapabilityChange;
 use nemu_home::events::DeviceEvent;
+use nemu_home::pairing::access_clients::find_access_client;
+use nemu_home::pairing::approvals::AccessClientApproval;
 use nemu_home::pairing::tombstones::access_client_status;
 use nemu_home::relay_crypto::envelope::{
     AccessClientStatus, RequestHeader, RequestKeys, SealedPush, seal_push,
@@ -49,6 +63,7 @@ pub(crate) const MAX_WATCHES_PER_ACCESS_CLIENT: usize = 8;
 
 struct Watch {
     access_client_id: Uuid,
+    path: RequestPath,
     header: RequestHeader,
     keys: RequestKeys,
     /// The counter of the last push sealed on this watch; pushes start at 1.
@@ -73,6 +88,7 @@ impl CapabilityWatches {
     pub(crate) fn register(
         &self,
         access_client_id: Uuid,
+        path: RequestPath,
         header: RequestHeader,
         keys: RequestKeys,
         renews: Option<&str>,
@@ -98,6 +114,7 @@ impl CapabilityWatches {
         }
         watches.push(Watch {
             access_client_id,
+            path,
             header,
             keys,
             last_counter: 0,
@@ -122,21 +139,75 @@ impl CapabilityWatches {
         ids
     }
 
-    /// Seals `plaintext` once per watch live at `now`, each under its own
-    /// push key and next counter.
-    fn seal(&self, plaintext: &[u8], signing_key: &SigningKey, now: Instant) -> Vec<SealedPush> {
+    /// Seals `plaintext` once per watch live at `now` on its Access
+    /// Client's chosen path, each under its own push key and next counter.
+    /// With `to`, only those Access Clients' watches get it.
+    fn seal(
+        &self,
+        plaintext: &[u8],
+        signing_key: &SigningKey,
+        links: &OpenLinks,
+        now: Instant,
+        to: Option<&[Uuid]>,
+    ) -> Vec<Push> {
         let mut watches = self.lock();
-        watches.retain(|watch| watch.expires_at > now);
+        watches.retain(|watch| {
+            watch.expires_at > now
+                && match watch.path {
+                    RequestPath::LocalLink(link) => links.is_open(link),
+                    RequestPath::Relay => true,
+                }
+        });
+        let linked: Vec<Uuid> = watches
+            .iter()
+            .filter(|watch| matches!(watch.path, RequestPath::LocalLink(_)))
+            .map(|watch| watch.access_client_id)
+            .collect();
         watches
             .iter_mut()
+            .filter(|watch| {
+                matches!(watch.path, RequestPath::LocalLink(_))
+                    || !linked.contains(&watch.access_client_id)
+            })
+            .filter(|watch| to.is_none_or(|to| to.contains(&watch.access_client_id)))
             .filter_map(|watch| {
                 let counter = watch.last_counter + 1;
                 let sealed =
                     seal_push(&watch.header, &watch.keys, counter, plaintext, signing_key).ok()?;
                 watch.last_counter = counter;
-                Some(sealed)
+                Some(Push {
+                    path: watch.path,
+                    sealed,
+                })
             })
             .collect()
+    }
+}
+
+/// One sealed push, and the path it goes down.
+pub(crate) struct Push {
+    pub(crate) path: RequestPath,
+    pub(crate) sealed: SealedPush,
+}
+
+impl Push {
+    /// Sends the push down its path: over the Relay to `relay`, or to its
+    /// Local link. The Relay never holds up a Local link: a Relay push is
+    /// dropped when Convex is not configured or has fallen a full queue
+    /// behind, and its watch's next push skips a counter, so its client
+    /// re-reads the capability snapshot.
+    pub(crate) fn deliver(self, links: &OpenLinks, relay: &mpsc::Sender<SealedPush>) {
+        match self.path {
+            RequestPath::Relay => match relay.try_send(self.sealed) {
+                Ok(()) | Err(TrySendError::Closed(_)) => {}
+                Err(TrySendError::Full(_)) => {
+                    warn!("the Relay fell a full queue behind; dropping a push")
+                }
+            },
+            RequestPath::LocalLink(link) => {
+                links.send(link, self.sealed);
+            }
+        }
     }
 }
 
@@ -145,12 +216,14 @@ impl CapabilityWatches {
 pub(crate) async fn register(
     state: &RelayState,
     access_client_id: Uuid,
+    path: RequestPath,
     header: &RequestHeader,
     keys: &RequestKeys,
     renews: Option<&str>,
 ) -> Result<(), String> {
     state.capability_watches.register(
         access_client_id,
+        path,
         header.clone(),
         keys.clone(),
         renews,
@@ -163,35 +236,39 @@ pub(crate) async fn register(
     Ok(())
 }
 
-/// Seals capability changes and commissioning progress for every live
-/// watch, ending the watches of revoked Access Clients first.
+/// Seals capability changes, commissioning progress and approval requests
+/// for the live watches, ending the watches of revoked Access Clients first.
 pub(crate) struct CapabilityPushes {
     state: RelayState,
     revocations: broadcast::Receiver<Uuid>,
     changes: broadcast::Receiver<CapabilityChange>,
     events: broadcast::Receiver<DeviceEvent>,
+    approvals: broadcast::Receiver<AccessClientApproval>,
 }
 
 impl CapabilityPushes {
     /// Subscribes at once, so nothing emitted after this is missed.
     pub(crate) fn new(state: RelayState) -> Self {
-        let revocations = state.home.local_sessions.revocations();
+        let revocations = state.home.revocations.subscribe();
         let changes = state.home.capabilities.subscribe();
         let events = state.home.events.subscribe();
+        let approvals = state.home.approvals.subscribe();
         Self {
             state,
             revocations,
             changes,
             events,
+            approvals,
         }
     }
 
-    /// The sealed pushes of `event`, one per live watch.
-    pub(crate) async fn seal(&mut self, event: &DeviceEvent) -> Vec<SealedPush> {
+    /// The sealed pushes of `event`, one per live watch on its Access
+    /// Client's chosen path.
+    pub(crate) async fn seal(&mut self, event: &DeviceEvent) -> Vec<Push> {
         self.seal_at(event, Instant::now()).await
     }
 
-    pub(crate) async fn seal_at(&mut self, event: &DeviceEvent, now: Instant) -> Vec<SealedPush> {
+    pub(crate) async fn seal_at(&mut self, event: &DeviceEvent, now: Instant) -> Vec<Push> {
         self.end_revoked().await;
         let Ok(plaintext) = serde_json::to_vec(event) else {
             return Vec::new();
@@ -199,8 +276,38 @@ impl CapabilityPushes {
         self.state.capability_watches.seal(
             &plaintext,
             &self.state.home.identity.keypair.signing_key,
+            &self.state.open_links,
             now,
+            None,
         )
+    }
+
+    /// The sealed pushes of `approval`, one per live watch of an eligible
+    /// approver on its chosen path.
+    pub(crate) async fn seal_approval(&mut self, approval: &AccessClientApproval) -> Vec<Push> {
+        self.end_revoked().await;
+        let approvers = self.approvers(approval).await;
+        let message = serde_json::json!({ "type": "accessClientApproval", "approval": approval });
+        self.state.capability_watches.seal(
+            message.to_string().as_bytes(),
+            &self.state.home.identity.keypair.signing_key,
+            &self.state.open_links,
+            Instant::now(),
+            Some(&approvers),
+        )
+    }
+
+    /// The watching Access Clients whose Membership may decide `approval`.
+    async fn approvers(&self, approval: &AccessClientApproval) -> Vec<Uuid> {
+        let mut approvers = Vec::new();
+        for id in self.state.capability_watches.access_client_ids() {
+            match find_access_client(&self.state.home.db, id).await {
+                Ok(Some((_, member))) if approval.eligible(&member) => approvers.push(id),
+                Ok(_) => {}
+                Err(error) => warn!(%error, "approval push check failed; skipping the watch"),
+            }
+        }
+        approvers
     }
 
     /// Ends the watches of every Access Client revoked since the last call.
@@ -229,14 +336,16 @@ impl CapabilityPushes {
         }
     }
 
-    /// Seals every capability change and commissioning step until the
-    /// service stops, handing each push to `out` in order. A revocation ends
+    /// Seals every capability change, commissioning step and approval
+    /// request until the service stops, handing each Relay push to `out`
+    /// and each Local link push to its link, in order. A revocation ends
     /// its watches as it arrives.
     pub(crate) async fn run(mut self, out: mpsc::Sender<SealedPush>) {
         let mut revocations_open = true;
         let mut events_open = true;
+        let mut approvals_open = true;
         loop {
-            let event = tokio::select! {
+            let pushes = tokio::select! {
                 biased;
                 revoked = self.revocations.recv(), if revocations_open => {
                     match revoked {
@@ -246,16 +355,31 @@ impl CapabilityPushes {
                     }
                     continue;
                 }
-                change = self.changes.recv() => match change {
-                    Ok(change) => DeviceEvent::from_capability_change(change),
+                approval = self.approvals.recv(), if approvals_open => match approval {
+                    Ok(approval) => self.seal_approval(&approval).await,
+                    // Missed requests are still in the approval list.
                     Err(RecvError::Lagged(skipped)) => {
-                        warn!(skipped, "capability pushes lagged; pushing a snapshot");
-                        DeviceEvent::from_capability_snapshot(self.state.home.capabilities.snapshot())
+                        debug!(skipped, "approval pushes lagged");
+                        continue;
                     }
-                    Err(RecvError::Closed) => return,
+                    Err(RecvError::Closed) => {
+                        approvals_open = false;
+                        continue;
+                    }
                 },
+                change = self.changes.recv() => {
+                    let event = match change {
+                        Ok(change) => DeviceEvent::from_capability_change(change),
+                        Err(RecvError::Lagged(skipped)) => {
+                            warn!(skipped, "capability pushes lagged; pushing a snapshot");
+                            DeviceEvent::from_capability_snapshot(self.state.home.capabilities.snapshot())
+                        }
+                        Err(RecvError::Closed) => return,
+                    };
+                    self.seal(&event).await
+                }
                 event = self.events.recv(), if events_open => match event {
-                    Ok(event) if relay_pushes(&event) => event,
+                    Ok(event) if relay_pushes(&event) => self.seal(&event).await,
                     Ok(_) => continue,
                     // Progress is transient: a skipped step is followed by the next.
                     Err(RecvError::Lagged(skipped)) => {
@@ -268,10 +392,8 @@ impl CapabilityPushes {
                     }
                 },
             };
-            for push in self.seal(&event).await {
-                if out.send(push).await.is_err() {
-                    return;
-                }
+            for push in pushes {
+                push.deliver(&self.state.open_links, &out);
             }
         }
     }

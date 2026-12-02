@@ -1,13 +1,18 @@
-//! Suites that drive Core through both client transports at once: the LAN
-//! HTTP router (`nemu-api`) and the Relay handler (`nemu-relay`). They live
-//! in the binary because it is the only crate that depends on both.
+//! Suites that drive Core as its clients reach it: sealed requests on a
+//! Local link or over the Relay (`nemu-relay`), and the few plain HTTP
+//! routes Core still serves (`nemu-api`). They live in the binary because it
+//! is the only crate that depends on both.
 
+mod access_client_tests;
 mod approval_tests;
 mod claim_window_tests;
+mod fixture;
 mod health_trend_tests;
 mod invitation_tests;
-mod local_access_tests;
+mod local_link_handler_tests;
+mod local_link_tests;
 mod local_pairing_tests;
+mod retired_http_tests;
 mod routing_tests;
 mod service_log_tests;
 mod service_status_tests;

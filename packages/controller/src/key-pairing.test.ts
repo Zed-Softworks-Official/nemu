@@ -1,6 +1,6 @@
-// Seam 3 (NEM-63 spec): `pairWithRecoveryKey` with Access Client keys,
-// against a LAN Controller that runs CPace over plain HTTP. The Recovery Key
-// is the only pairing secret left (ADR-0039).
+// Seam 3 (NEM-63 spec): pairing with the Recovery Key and Access Client
+// keys, as CPace handshakes on a Local link. The Recovery Key is the only
+// pairing secret left (ADR-0039).
 
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
@@ -11,29 +11,51 @@ import {
     x25519PublicKey,
 } from '@nemu/protocol/relay-crypto'
 import { createMemoryAccessClientKeyStore } from './access-client-keys.ts'
-import { FakeLanController } from './fake-lan-controller.ts'
-import { pairWithRecoveryKey } from './pairing.ts'
+import { FakePairingController } from './fake-pairing-controller.ts'
+import { recoverOverLocalLink } from './local-link-pairing.ts'
+import type { PairWithRecoveryKeyInput } from './pairing.ts'
+import { FakeLinkController } from './transports/fake-local-link.ts'
+import { dataChannelPipe } from './transports/link-pipes.ts'
+import { LocalLink } from './transports/local-link.ts'
 
 const RECOVERY_KEY = 'test-recovery-key'
 const TOKEN = 'user_owner'
 
-let controller: FakeLanController | undefined
+const links: LocalLink[] = []
 
 afterEach(() => {
-    controller?.stop()
-    controller = undefined
+    for (const link of links.splice(0)) link.close()
     templates.length = 0
 })
 
 async function home(
-    options: ConstructorParameters<typeof FakeLanController>[0] = {}
+    options: ConstructorParameters<typeof FakePairingController>[0] = {}
 ) {
-    controller = await new FakeLanController({
+    return new FakePairingController({
         recoveryKey: RECOVERY_KEY,
         ...options,
-    }).start()
-    return controller
+    })
 }
+
+/** Pairs with the Recovery Key over a new Local link to `lan`. */
+function pairWithRecoveryKey(
+    lan: FakePairingController,
+    input: Omit<PairWithRecoveryKeyInput, 'controllerId'> & {
+        controllerId?: string
+    }
+) {
+    const core = new FakeLinkController({ pairing: lan })
+    const link = new LocalLink(dataChannelPipe(core.connect()))
+    links.push(link)
+    return recoverOverLocalLink(link, {
+        controllerId: lan.controllerId,
+        ...input,
+    })
+}
+
+/** The handshake types `lan` was sent, in order. */
+const sent = (lan: FakePairingController) =>
+    lan.handshakes.map((message) => message.type)
 
 const templates: string[] = []
 
@@ -46,19 +68,19 @@ const identity = {
     recoveryKey: RECOVERY_KEY,
 }
 
-describe('pairWithRecoveryKey with Access Client keys', () => {
+describe('Recovery Key pairing on a Local link', () => {
     it('pairs with CPace and keeps the keys, the grant and the pinned Controller keys', async () => {
         const lan = await home()
         const keyStore = createMemoryAccessClientKeyStore()
 
-        const result = await pairWithRecoveryKey(lan.baseUrl, {
+        const enrollment = await pairWithRecoveryKey(lan, {
             ...identity,
             keyStore,
         })
 
         const record = await keyStore.load(lan.controllerId)
         assert.ok(record)
-        assert.deepEqual(result.enrollment, record.enrollment)
+        assert.deepEqual(enrollment, record.enrollment)
         assert.deepEqual(record.enrollment.controllerSigningKey, lan.signingKey)
         assert.deepEqual(
             record.enrollment.controllerEncryptionKey,
@@ -75,30 +97,38 @@ describe('pairWithRecoveryKey with Access Client keys', () => {
         assert.deepEqual(grant.encryptionKey, record.keys.encryptionKey)
 
         // The key never goes over the wire, and nothing asks for a bearer token.
-        assert.equal(JSON.stringify(lan.requests).includes(RECOVERY_KEY), false)
-        assert.deepEqual(
-            lan.requests.map(
-                (r) =>
-                    `${r.method} ${r.path.replace(/runs\/[^/]+/, 'runs/:id')}`
-            ),
-            [
-                'GET /api/identify',
-                'POST /api/pairing/runs',
-                'POST /api/pairing/runs/:id/exchange',
-                'POST /api/pairing/runs/:id/confirm',
-            ]
+        assert.equal(
+            JSON.stringify(lan.handshakes).includes(RECOVERY_KEY),
+            false
         )
+        assert.deepEqual(sent(lan), [
+            'startPairing',
+            'exchangePairingKeys',
+            'confirmPairing',
+        ])
         // A CPace run names its secret: a bare start is a signed run.
-        assert.deepEqual(lan.requests[1]?.body, { secret: 'recoveryKey' })
+        assert.deepEqual(lan.handshakes[0], {
+            type: 'startPairing',
+            secret: 'recoveryKey',
+        })
         // The Account comes from the `nemu-pairing` token alone.
         assert.deepEqual(templates, ['nemu-pairing'])
-        assert.deepEqual(Object.keys(lan.requests[2]?.body ?? {}).sort(), [
+        const exchange = lan.handshakes[1]
+        assert.equal(exchange?.type, 'exchangePairingKeys')
+        const {
+            type: _,
+            runId: __,
+            ...body
+        } = exchange?.type === 'exchangePairingKeys' ? exchange : ({} as never)
+        assert.deepEqual(Object.keys(body).sort(), [
             'adA',
             'clientLabel',
-            'pairingToken',
+            'sealedToken',
             'ya',
         ])
-        assert.equal(lan.requests[2]?.body?.pairingToken, TOKEN)
+        // Sealed to the Controller: a listener on the link never reads it.
+        assert.equal(JSON.stringify(lan.handshakes).includes(TOKEN), false)
+        assert.deepEqual(lan.pairingTokens, [TOKEN])
     })
 
     it('refuses to pair when signed out, and sends no exchange', async () => {
@@ -106,7 +136,7 @@ describe('pairWithRecoveryKey with Access Client keys', () => {
         const keyStore = createMemoryAccessClientKeyStore()
 
         await assert.rejects(
-            pairWithRecoveryKey(lan.baseUrl, {
+            pairWithRecoveryKey(lan, {
                 ...identity,
                 getToken: async () => null,
                 keyStore,
@@ -114,7 +144,7 @@ describe('pairWithRecoveryKey with Access Client keys', () => {
             { code: 'signed_out' }
         )
         assert.equal(await keyStore.load(lan.controllerId), null)
-        assert.ok(!lan.requests.some((r) => r.path.endsWith('/exchange')))
+        assert.ok(!sent(lan).includes('exchangePairingKeys'))
     })
 
     it('refuses a Controller that does not know the key, and keeps nothing', async () => {
@@ -122,7 +152,7 @@ describe('pairWithRecoveryKey with Access Client keys', () => {
         const keyStore = createMemoryAccessClientKeyStore()
 
         await assert.rejects(
-            pairWithRecoveryKey(lan.baseUrl, {
+            pairWithRecoveryKey(lan, {
                 ...identity,
                 keyStore,
             }),
@@ -130,13 +160,10 @@ describe('pairWithRecoveryKey with Access Client keys', () => {
         )
         assert.equal(await keyStore.load(lan.controllerId), null)
         // It never sends its confirmation tag to a Controller it could not verify.
-        assert.equal(
-            lan.requests.some((r) => r.path.endsWith('/confirm')),
-            false
-        )
+        assert.equal(sent(lan).includes('confirmPairing'), false)
     })
 
-    it('refuses a grant not signed by the key it pinned', async () => {
+    it('refuses a Controller whose CPace keys are not the ones it signed', async () => {
         const lan = await home({
             advertisedKeys: {
                 signingKey: ed25519PublicKey(
@@ -150,13 +177,14 @@ describe('pairWithRecoveryKey with Access Client keys', () => {
         const keyStore = createMemoryAccessClientKeyStore()
 
         await assert.rejects(
-            pairWithRecoveryKey(lan.baseUrl, {
+            pairWithRecoveryKey(lan, {
                 ...identity,
                 keyStore,
             }),
-            { code: 'invalid_grant' }
+            { code: 'invalid_recovery_key' }
         )
         assert.equal(await keyStore.load(lan.controllerId), null)
+        assert.equal(sent(lan).includes('confirmPairing'), false)
     })
 
     // Rust's `verify_strict` and the clients must never disagree about a
@@ -189,7 +217,7 @@ describe('pairWithRecoveryKey with Access Client keys', () => {
             const lan = await home({ advertisedKeys: weak })
             const keyStore = createMemoryAccessClientKeyStore()
             await assert.rejects(
-                pairWithRecoveryKey(lan.baseUrl, {
+                pairWithRecoveryKey(lan, {
                     ...identity,
                     keyStore,
                 }),
@@ -197,7 +225,7 @@ describe('pairWithRecoveryKey with Access Client keys', () => {
             )
             assert.equal(await keyStore.load(lan.controllerId), null)
             assert.ok(
-                !lan.requests.some((r) => r.path.endsWith('/confirm')),
+                !sent(lan).includes('confirmPairing'),
                 'never confirms the exchange'
             )
         })
@@ -206,16 +234,13 @@ describe('pairWithRecoveryKey with Access Client keys', () => {
     it('refuses a Controller of another Home before pairing', async () => {
         const lan = await home()
         await assert.rejects(
-            pairWithRecoveryKey(lan.baseUrl, {
+            pairWithRecoveryKey(lan, {
                 ...identity,
                 keyStore: createMemoryAccessClientKeyStore(),
-                expectedControllerId: 'nemu_another_home',
+                controllerId: 'nemu_another_home',
             }),
             { code: 'wrong_home' }
         )
-        assert.deepEqual(
-            lan.requests.map((r) => r.path),
-            ['/api/identify']
-        )
+        assert.deepEqual(sent(lan), ['startPairing'])
     })
 })

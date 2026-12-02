@@ -59,16 +59,20 @@ An Account ending its own Membership in a Home. Every Access Client of that Memb
 **Access grant**:
 A Controller-signed authorization that binds an Access Client's public keys to one Membership. The grant remains valid until the Controller revokes it.
 
-**Local session**:
-A short-lived authorization the Controller gives an Access Client on the home network after the Access Client proves it holds its keys.
-_Avoid_: LAN token, session token
+**Local link**:
+A direct connection from an Access Client to the Controller over the Home network, whose traffic never passes through the cloud. It carries the same Controller requests as the Relay, and reaching the Controller over one is the proof of being in the Home.
+_Avoid_: Local session, LAN connection, LAN API
+
+**Controller request**:
+One sealed, signed request from an Access Client to the Controller. It is the same on a Local link and over the Relay, and it is the only way an Access Client asks the Controller for anything.
+_Avoid_: Relay action, API call
 
 **Controller session**:
 A short-lived authorization Convex gives a Controller after the Controller signs a challenge with its Controller identity key.
 _Avoid_: controller JWT, registration secret
 
 **Local pairing**:
-An Access Client receiving its Access grant from the Controller over the Home network. It requires a signed-in Account and one source of authority: a First-Owner claim, an Owner's own Account, an Invitation, or an Access Client approval. No typed code is involved.
+An Access Client receiving its Access grant from the Controller over a Local link. It requires a signed-in Account and one source of authority: a First-Owner claim, an Owner's own Account, an Invitation, or an Access Client approval. No typed code is involved.
 _Avoid_: Pairing code, code pairing
 
 **Claim window**:
@@ -223,10 +227,10 @@ A collection of aligned meter results whose physical scopes are known not to ove
 A bounded Controller-local record of raw protocol payloads used for troubleshooting. It is not History or Product analytics.
 
 **Relay**:
-The short-lived cloud path used when an Access Client cannot reach a Controller over the home network. Relay envelopes are encrypted end to end and contain no durable home model or history.
+The short-lived cloud path used when an Access Client cannot reach a Controller over a Local link. Relay envelopes are encrypted end to end and contain no durable home model or history.
 
 **Presence check**:
-An operation that requires the Access Client to reach the Controller over the Home network as proof of being in the Home. A First-Owner claim, Local pairing of a new Access Client (including accepting an Invitation), Recovery Key recovery, and deleting a Home are the only Presence checks; every other authorized operation works the same over Relay, except that Matter pairing codes and Wi-Fi credentials stay on the Home network until Relay envelopes are encrypted end to end (NEM-63).
+An operation the Controller accepts only over a Local link, as proof of being in the Home. A First-Owner claim, Local pairing of a new Access Client (including accepting an Invitation), Recovery Key recovery, and deleting a Home are the only Presence checks. Every other authorized operation works the same over the Relay, except that Matter pairing codes and Wi-Fi credentials stay on Local links until NEM-98 lifts that limit.
 
 **Release channel**:
 The stream of Releases assigned to a Home. Stable is the default; an Owner can move a Home to Canary, and the Home installs that channel's Release only when it is newer than the installed Release.

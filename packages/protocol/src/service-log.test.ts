@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
-
+import {
+    controllerPushSchema,
+    controllerReplySchema,
+    controllerRequestSchema,
+} from './controller-request.ts'
 import { clientWsMessageSchema } from './events.ts'
-import { relayReplyMessageSchema, relayRequestMessageSchema } from './relay.ts'
 import {
     loggedServiceSchema,
     serviceLogTailEventSchema,
@@ -34,11 +37,11 @@ describe('Service log over Relay', () => {
                 since: '2026-11-30T10:00:00Z',
             },
         ]) {
-            assert.deepEqual(relayRequestMessageSchema.parse(request), request)
+            assert.deepEqual(controllerRequestSchema.parse(request), request)
         }
         for (const service of ['wifi', 'relayLink', 'convexLink']) {
             assert.equal(
-                relayRequestMessageSchema.safeParse({
+                controllerRequestSchema.safeParse({
                     type: 'getServiceLog',
                     service,
                 }).success,
@@ -54,7 +57,7 @@ describe('Service log over Relay', () => {
             lines: ['core started', 'device [redacted] joined'],
             truncated: true,
         }
-        assert.deepEqual(relayReplyMessageSchema.parse(reply), reply)
+        assert.deepEqual(controllerReplySchema.parse(reply), reply)
     })
 })
 
@@ -93,6 +96,56 @@ describe('Service log tail on the LAN WebSocket', () => {
             },
         ]) {
             assert.deepEqual(serviceLogTailEventSchema.parse(event), event)
+        }
+    })
+})
+
+describe('Service log tail as Controller requests on a Local link', () => {
+    it('asks for a tail by its sealed request and ends it by that requestId', () => {
+        for (const message of [
+            {
+                type: 'tailServiceLog',
+                service: 'zigbee',
+                since: '2026-11-30T10:00:00Z',
+            },
+            { type: 'endServiceLogTail', requestId: 'tail-1' },
+        ]) {
+            assert.deepEqual(controllerRequestSchema.parse(message), message)
+        }
+    })
+
+    it('answers with the snapshot, and with the end', () => {
+        for (const reply of [
+            {
+                type: 'serviceLogTailStarted',
+                requestId: 'tail-1',
+                lines: ['zigbee started'],
+                truncated: true,
+            },
+            {
+                type: 'serviceLogTailEnded',
+                requestId: 'tail-1',
+                reason: 'closed',
+            },
+        ]) {
+            assert.deepEqual(controllerReplySchema.parse(reply), reply)
+        }
+    })
+
+    it('pushes each appended line and the end down the link', () => {
+        for (const push of [
+            {
+                type: 'serviceLogLine',
+                requestId: 'tail-1',
+                line: 'coordinator ready',
+            },
+            {
+                type: 'serviceLogTailEnded',
+                requestId: 'tail-1',
+                reason: 'closed',
+            },
+        ]) {
+            assert.deepEqual(controllerPushSchema.parse(push), push)
         }
     })
 })

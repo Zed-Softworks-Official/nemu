@@ -9,6 +9,7 @@ import {
     ed25519PublicKey,
     ed25519Verify,
     utf8Encode,
+    verifyGrant,
     x25519PublicKey,
 } from '@nemu/protocol/relay-crypto'
 import {
@@ -20,10 +21,11 @@ import {
     serializeEnrollment,
     stageAccessClientKeys,
 } from './access-client-keys.ts'
-import { FakeLanController } from './fake-lan-controller.ts'
-import { pairLocally } from './local-pairing.ts'
-import { LocalSession } from './local-session.ts'
-import { LanTransport } from './transports/lan.ts'
+import { FakePairingController } from './fake-pairing-controller.ts'
+import { pairOverLocalLink } from './local-link-pairing.ts'
+import { FakeLinkController } from './transports/fake-local-link.ts'
+import { dataChannelPipe } from './transports/link-pipes.ts'
+import { LocalLink } from './transports/local-link.ts'
 import {
     type AccessClientKeyDatabase,
     createWebAccessClientKeyStore,
@@ -388,11 +390,11 @@ describe('Web Access Client key store (dashboard)', () => {
     })
 })
 
-describe('Platform key stores with local pairing and Local sessions', () => {
-    let lan: FakeLanController | undefined
+describe('Platform key stores with local pairing', () => {
+    let link: LocalLink | undefined
     afterEach(() => {
-        lan?.stop()
-        lan = undefined
+        link?.close()
+        link = undefined
     })
 
     const stores: Array<[string, () => AccessClientKeyStore]> = [
@@ -407,28 +409,28 @@ describe('Platform key stores with local pairing and Local sessions', () => {
         ],
     ]
     for (const [platform, makeStore] of stores) {
-        it(`pairs the ${platform} store and opens a Local session with its keys`, async () => {
-            lan = await new FakeLanController().start()
+        it(`pairs the ${platform} store over a Local link and keeps a grant for its keys`, async () => {
+            const home = new FakePairingController()
+            const core = new FakeLinkController({ pairing: home })
+            link = new LocalLink(dataChannelPipe(core.connect()))
             const keyStore = makeStore()
 
-            const home = lan
-            const { enrollment } = await pairLocally(home.baseUrl, {
+            const enrollment = await pairOverLocalLink(link, {
                 controllerId: home.controllerId,
                 clientLabel: platform,
                 getToken: async () => 'user_1',
                 keyStore,
             })
 
-            const transport = new LanTransport({
-                baseUrl: lan.baseUrl,
-                localSession: new LocalSession({
-                    baseUrl: lan.baseUrl,
-                    controllerId: enrollment.controllerId,
-                    keyStore,
-                }),
-            })
-            assert.deepEqual(await transport.getDevices(), [])
-            assert.equal(lan.sessionCount(), 1)
+            const record = await keyStore.load(home.controllerId)
+            assert.ok(record)
+            assert.deepEqual(record.enrollment, enrollment)
+            const grant = verifyGrant(
+                record.enrollment.grant,
+                home.controllerId,
+                home.signingKey
+            )
+            assert.deepEqual(grant.signingKey, record.keys.signingKey)
         })
     }
 })

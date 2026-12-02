@@ -1,5 +1,9 @@
 import { z } from 'zod'
 import { parseDeviceList, roomSchema } from './device.ts'
+import {
+    sealedRecoveryTokenSchema,
+    signedPairingStartSchema,
+} from './relay-crypto/local-pairing.ts'
 
 export const apiErrorBodySchema = z.object({
     error: z.object({
@@ -50,7 +54,6 @@ export const registeredIdentitySchema = z.object({
     controllerId: z.string(),
     name: z.string(),
     version: z.string().optional(),
-    lanHostname: z.string().optional(),
     /** Whether the Controller accepts a First-Owner claim now. Never who claimed it. */
     claimable: z.boolean().optional(),
 })
@@ -133,15 +136,24 @@ export const saveMatterWifiRequestSchema = z.object({
 })
 export type SaveMatterWifiRequest = z.infer<typeof saveMatterWifiRequestSchema>
 
-export const patchDeviceRequestSchema = z
-    .object({
-        name: z.string().trim().min(1).optional(),
-        roomId: z.string().nullable().optional(),
-    })
-    .refine((value) => value.name !== undefined || value.roomId !== undefined, {
-        message: 'name or roomId is required',
-    })
+const devicePatchSchema = z.object({
+    name: z.string().trim().min(1).optional(),
+    roomId: z.string().nullable().optional(),
+})
+
+const changesSomething = (patch: z.infer<typeof devicePatchSchema>) =>
+    patch.name !== undefined || patch.roomId !== undefined
+
+export const patchDeviceRequestSchema = devicePatchSchema.refine(
+    changesSomething,
+    { message: 'name or roomId is required' }
+)
 export type PatchDeviceRequest = z.infer<typeof patchDeviceRequestSchema>
+
+/** `patchDevice`: a Device patch, addressed by its Device ID. */
+export const patchDeviceMessageSchema = devicePatchSchema
+    .extend({ type: z.literal('patchDevice'), deviceId: z.string().min(1) })
+    .refine(changesSomething, { message: 'name or roomId is required' })
 
 export const renameDeviceRequestSchema = z.object({
     deviceId: z.string().min(1),
@@ -163,8 +175,7 @@ export type AssignRoomRequest = z.infer<typeof assignRoomRequestSchema>
 /**
  * Delete a Room and move its Devices, and the Components explicitly assigned
  * to it, to a destination in one step. `destinationRoomId` is required:
- * another Room's ID, or `null` for No Room. LAN sends this as the body of
- * `DELETE /api/rooms/:id`.
+ * another Room's ID, or `null` for No Room.
  */
 export const deleteRoomRequestSchema = z.object({
     destinationRoomId: z.string().min(1).nullable(),
@@ -199,6 +210,8 @@ export const startPairingResponseSchema = z.object({
     runId: z.string(),
     sid: z.string(),
     controllerId: z.string(),
+    /** The run's start, signed by the Controller; the token is sealed to it. */
+    start: signedPairingStartSchema,
 })
 export type StartPairingResponse = z.infer<typeof startPairingResponseSchema>
 
@@ -206,8 +219,11 @@ export const pairingExchangeRequestSchema = z.object({
     ya: z.string(),
     adA: z.string(),
     clientLabel: z.string(),
-    /** The `nemu-pairing` token. The Controller takes the Account from it. */
-    pairingToken: z.string().min(1),
+    /**
+     * The `nemu-pairing` token, sealed to the run's signed start. The
+     * Controller takes the Account from it.
+     */
+    sealedToken: sealedRecoveryTokenSchema,
 })
 export type PairingExchangeRequest = z.infer<
     typeof pairingExchangeRequestSchema
@@ -236,35 +252,6 @@ export type PairingConfirmResponse = z.infer<
     typeof pairingConfirmResponseSchema
 >
 
-export const localSessionChallengeResponseSchema = z.object({
-    nonce: z.string(),
-})
-export type LocalSessionChallengeResponse = z.infer<
-    typeof localSessionChallengeResponseSchema
->
-
-export const openLocalSessionRequestSchema = z.object({
-    accessClientId: z.string(),
-    nonce: z.string(),
-    signature: z.string(),
-    /**
-     * The Access Client's fresh 32-byte nonce (base64url). A refusal that
-     * means "pair again" is signed over it (`relay-crypto` `LanRefusal`).
-     */
-    clientNonce: z.string(),
-})
-export type OpenLocalSessionRequest = z.infer<
-    typeof openLocalSessionRequestSchema
->
-
-export const openLocalSessionResponseSchema = z.object({
-    session: z.string(),
-    expiresInSeconds: z.number().int().positive(),
-})
-export type OpenLocalSessionResponse = z.infer<
-    typeof openLocalSessionResponseSchema
->
-
 /** One Access Client of the Home. `id` is its Access Client ID. */
 export const accessClientSchema = z.object({
     id: z.string(),
@@ -275,7 +262,7 @@ export const accessClientSchema = z.object({
 })
 export type AccessClient = z.infer<typeof accessClientSchema>
 
-/** `GET /api/access-clients`. */
+/** The `listAccessClients` reply, besides its `type`. */
 export const accessClientsResponseSchema = z.object({
     accessClients: z.array(accessClientSchema),
 })
@@ -306,7 +293,7 @@ export type InviteMemberRequest = z.infer<typeof inviteMemberRequestSchema>
 export const sessionRoleSchema = z.enum(['owner', 'member'])
 export type SessionRole = z.infer<typeof sessionRoleSchema>
 
-/** `GET /api/session`, and the body of the Relay `session` reply. */
+/** The body of the `session` reply to a `getSession` request. */
 export const sessionResponseSchema = z.object({ role: sessionRoleSchema })
 export type SessionResponse = z.infer<typeof sessionResponseSchema>
 
@@ -398,9 +385,10 @@ export const releaseStatusSchema = z.object({
 })
 
 /**
- * The body of the Updater's unauthenticated LAN Update status endpoint (port
- * 6369, ADR-0043). It carries no Platform version, reason or Home data: the
- * copying steps' progress is a percentage, out of 100, not bytes.
+ * The body of the Updater's unauthenticated LAN Update status (ADR-0043):
+ * plain HTTP on 6369 for the app, and the browser's Updater link (ADR-0044).
+ * It carries no Platform version, reason or Home data: the copying steps'
+ * progress is a percentage, out of 100, not bytes.
  */
 export const lanUpdateStatusSchema = z.discriminatedUnion('updating', [
     z.object({

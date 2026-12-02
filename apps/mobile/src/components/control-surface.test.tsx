@@ -81,7 +81,6 @@ async function renderSurface(
             accessClientKeyStore={accessClientKeyStore}
             connectors={connectors}
             controllerId={controller.controllerId}
-            lanCandidates={[controller.baseUrl]}
         >
             <CaptureReprobe />
             <HomeControlProvider>{view}</HomeControlProvider>
@@ -246,9 +245,15 @@ describe('connection status', () => {
         })
         await renderSurface(controller, <RoomsView />, {
             ...connectors,
-            discover: async (candidates, remembered) => {
-                await discovering
-                return connectors.discover(candidates, remembered)
+            createLocalLinkTransport: (options) => {
+                const link = connectors.createLocalLinkTransport(options)
+                if (!link) return null
+                const connect = link.connect.bind(link)
+                link.connect = async () => {
+                    await discovering
+                    await connect()
+                }
+                return link
             },
         })
         await screen.findByText('Connecting…')

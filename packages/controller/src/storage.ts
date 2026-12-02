@@ -6,11 +6,10 @@ import {
 } from './update-follower.ts'
 
 /**
- * The dashboard's remembered Home: which Controller it last used and where
- * that Controller answered on the home network. Not a credential; Access
- * Client keys live in their own store (`access-client-keys.ts`).
+ * The dashboard's remembered Home: which Controller it last used. Not a
+ * credential; Access Client keys live in their own store
+ * (`access-client-keys.ts`).
  */
-const BASE_URL_KEY = 'nemu.controller.baseUrl'
 const CONTROLLER_ID_KEY = 'nemu.controller.id'
 /** Where alpha builds kept bearer tokens (NEM-131 retired them). */
 const LEGACY_TOKEN_KEY = 'nemu.controller.clientToken'
@@ -19,25 +18,6 @@ const LAST_SEEN_UPDATE_KEY_PREFIX = 'nemu.controller.update.'
 
 function canUseStorage(): boolean {
     return typeof window !== 'undefined' && typeof localStorage !== 'undefined'
-}
-
-function normalizeBaseUrl(baseUrl: string): string {
-    return baseUrl.replace(/\/$/, '')
-}
-
-export function getRememberedBaseUrl(): string | null {
-    if (!canUseStorage()) return null
-    return localStorage.getItem(BASE_URL_KEY)
-}
-
-export function setRememberedBaseUrl(baseUrl: string): void {
-    if (!canUseStorage()) return
-    localStorage.setItem(BASE_URL_KEY, normalizeBaseUrl(baseUrl))
-}
-
-export function clearRememberedBaseUrl(): void {
-    if (!canUseStorage()) return
-    localStorage.removeItem(BASE_URL_KEY)
 }
 
 export function getRememberedControllerId(): string | null {
@@ -63,8 +43,7 @@ export function clearRememberedControllerId(): void {
 
 /**
  * Deletes every bearer token an alpha build left in this browser. They no
- * longer work (the Controller answers `bearer_token_retired`), and nothing
- * reads them.
+ * longer work, and nothing reads them.
  */
 export function discardLegacyClientTokens(): void {
     if (!canUseStorage()) return

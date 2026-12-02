@@ -12,10 +12,11 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use axum::http::StatusCode;
 use diesel::prelude::*;
 
-use super::local_access_tests::{CONTROLLER_ID, Home, identity_body, open_session, pair};
+use serde_json::json;
+
+use super::fixture::{CONTROLLER_ID, Home, done, identity_body, pair};
 use nemu_db::schema::settings;
 use nemu_home::pairing::routing::{
     ProjectionSink, PublishOutcome, ROUTING_EPOCH_SETTING, publish_pending,
@@ -26,7 +27,7 @@ use nemu_home::relay_crypto::projection::{
 use nemu_relay::handler::IDENTITY_EPOCH_SETTING;
 
 /// Convex's side, faked: verifies, then keeps the latest per Membership.
-struct FakeConvex {
+pub(super) struct FakeConvex {
     controller_key: [u8; 32],
     latest: Mutex<HashMap<String, MembershipProjection>>,
     received: Mutex<Vec<MembershipProjection>>,
@@ -34,7 +35,7 @@ struct FakeConvex {
 }
 
 impl FakeConvex {
-    fn for_home(home: &Home) -> Self {
+    pub(super) fn for_home(home: &Home) -> Self {
         Self {
             controller_key: home
                 .state
@@ -53,7 +54,7 @@ impl FakeConvex {
         self.failures_left.store(times, Ordering::SeqCst);
     }
 
-    fn latest(&self, membership_id: &str) -> Option<MembershipProjection> {
+    pub(super) fn latest(&self, membership_id: &str) -> Option<MembershipProjection> {
         self.latest.lock().unwrap().get(membership_id).cloned()
     }
 
@@ -88,7 +89,7 @@ impl ProjectionSink for FakeConvex {
 }
 
 /// A Home whose outbox starts empty, as if it had always been published.
-async fn routed_home() -> Home {
+pub(super) async fn routed_home() -> Home {
     let home = Home::new().await;
     let conn = home.state.db.get().await.unwrap();
     conn.interact(|conn| {
@@ -102,7 +103,7 @@ async fn routed_home() -> Home {
     home
 }
 
-async fn drain(home: &Home, convex: &FakeConvex) -> usize {
+pub(super) async fn drain(home: &Home, convex: &FakeConvex) -> usize {
     let mut published = 0;
     loop {
         match publish_pending(&home.state, convex).await.unwrap() {
@@ -112,7 +113,7 @@ async fn drain(home: &Home, convex: &FakeConvex) -> usize {
     }
 }
 
-fn routing(projection: &MembershipProjection) -> (&str, MembershipRoutingState, u64) {
+pub(super) fn routing(projection: &MembershipProjection) -> (&str, MembershipRoutingState, u64) {
     (
         projection.account_id.as_str(),
         projection.state,
@@ -205,21 +206,15 @@ async fn removing_a_member_and_leaving_a_home_publish_ended_projections() {
     let before = convex.latest(&removed.to_string()).unwrap();
     assert_eq!(before.state, MembershipRoutingState::Active);
 
-    let owner_session = open_session(&home, &owner).await.unwrap();
-    let (status, _) = home
-        .call(
-            "DELETE",
-            &format!("/api/members/{removed}"),
-            Some(&owner_session),
-            None,
+    let reply = home
+        .ask(
+            &owner,
+            json!({ "type": "removeMember", "memberId": removed.to_string() }),
         )
         .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    let leaver_session = open_session(&home, &leaver).await.unwrap();
-    let (status, _) = home
-        .call("POST", "/api/members/leave", Some(&leaver_session), None)
-        .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(done(&reply), "{reply}");
+    let reply = home.ask(&leaver, json!({ "type": "leaveHome" })).await;
+    assert!(done(&reply), "{reply}");
     // Leaving revokes the leaver's Access Client first (a republish), then
     // ends the Membership.
     assert_eq!(drain(&home, &convex).await, 3);
@@ -341,16 +336,16 @@ async fn pairing_and_revoking_access_clients_republish_who_may_use_relay() {
     assert_eq!(latest.state, MembershipRoutingState::Active);
     assert_eq!(latest.access_client_ids, both);
 
-    let session = open_session(&home, &phone).await.unwrap();
-    let (status, _) = home
-        .call(
-            "DELETE",
-            &format!("/api/access-clients/{}", tablet.access_client_id),
-            Some(&session),
-            None,
+    let reply = home
+        .ask(
+            &phone,
+            json!({
+                "type": "revokeAccessClient",
+                "accessClientId": tablet.access_client_id,
+            }),
         )
         .await;
-    assert!(status.is_success(), "{status}");
+    assert!(done(&reply), "{reply}");
     assert_eq!(drain(&home, &convex).await, 1);
     assert_eq!(
         convex

@@ -83,7 +83,7 @@ fn require_active(
 /// check.
 ///
 /// Each removed Access Client is tombstoned (see `pairing::tombstones`) and
-/// its Local sessions end at once.
+/// what it holds open ends at once.
 pub async fn leave_home(state: &Home, caller: &AuthenticatedClient) -> Result<()> {
     let user_id = caller.user_id.clone();
     let conn = state
@@ -152,7 +152,7 @@ pub async fn leave_home(state: &Home, caller: &AuthenticatedClient) -> Result<()
         .map_err(|e| Error::internal(format!("leave failed: {e}")))?;
     let access_client_ids = outcome.map_err(AccessExitError::into_error)?;
     for id in access_client_ids {
-        state.local_sessions.drop_access_client(id);
+        state.drop_access_client(id);
     }
     Ok(())
 }
@@ -164,7 +164,7 @@ pub async fn leave_home(state: &Home, caller: &AuthenticatedClient) -> Result<()
 /// state (none, pending, or inactive): revoking yourself only reduces access,
 /// and a phone that was removed must still be able to clear itself.
 ///
-/// A revoked Access Client is tombstoned and its Local sessions end at once.
+/// A revoked Access Client is tombstoned and what it holds open ends at once.
 pub async fn revoke_current(state: &Home, caller: &AuthenticatedClient) -> Result<()> {
     let audit = Some(crate::access_clients::revocation_audit(
         caller,
@@ -174,9 +174,7 @@ pub async fn revoke_current(state: &Home, caller: &AuthenticatedClient) -> Resul
     let deleted = delete_access_client(&state.db, caller.access_client_id, audit)
         .await
         .map_err(Error::internal)?;
-    state
-        .local_sessions
-        .drop_access_client(caller.access_client_id);
+    state.drop_access_client(caller.access_client_id);
     if deleted {
         Ok(())
     } else {
@@ -276,8 +274,8 @@ mod tests {
         .id
     }
 
-    /// An Access Client of `user_id`'s Membership, as the Relay handler and
-    /// Local sessions present it.
+    /// An Access Client of `user_id`'s Membership, as the request handler
+    /// presents it.
     async fn access_client(pool: &DbPool, user_id: &str, label: &str) -> AuthenticatedClient {
         let member = find_member_by_user_id(pool, user_id)
             .await

@@ -9,11 +9,10 @@
 //! The Controller refuses a tombstoned ID or public key everywhere:
 //! - Pairing never binds tombstoned keys to a new Access Client
 //!   ([`keys_tombstoned`], and [`keys_tombstoned_on`] inside the insert).
-//! - LAN: opening a Local session and every session-authenticated request
-//!   ask [`access_client_status`].
-//! - Relay: the sealed-envelope handler asks [`access_client_status`] for the
-//!   header's `accessClientId` before `relay_crypto::envelope::open_request`,
-//!   and passes the answer as the lookup.
+//! - Sealed requests, on a Local link or over the Relay: the handler asks
+//!   [`access_client_status`] for the header's `accessClientId` before
+//!   `relay_crypto::envelope::open_request`, and passes the answer as the
+//!   lookup.
 
 use diesel::prelude::*;
 use serde::{Deserialize, Serialize};

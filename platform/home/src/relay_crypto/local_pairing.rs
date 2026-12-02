@@ -34,6 +34,15 @@
 //!           pairingToken)
 //!    ```
 //!
+//! A Recovery Key run (ADR-0037) starts with the same signed start, and its
+//! key exchange carries the Account's `nemu-pairing` token sealed the same
+//! way (info `"nemu-recovery-token-v1"`, `start` as associated data), so a
+//! passive listener on the Local link never sees the token. The plaintext is
+//!
+//! ```text
+//! lv_cat("nemu-recovery-token-payload-v1", nonce, pairingToken)
+//! ```
+//!
 //! Each label names one message and nothing else signs or seals under it.
 //! The Controller takes the Account from the `nemu-pairing` token, which it
 //! verifies itself; this module only opens and checks the envelope.
@@ -42,13 +51,15 @@ use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
 use super::hpke;
-use super::session::{acceptable_encryption_key, acceptable_signing_key};
+use super::public_keys::{acceptable_encryption_key, acceptable_signing_key};
 use super::wire::{b64url_decode, b64url_decode_32, b64url_encode, lv_cat, lv_split};
 
 pub(crate) const START_LABEL: &[u8] = b"nemu-pairing-start-v1";
 pub const REQUEST_INFO: &[u8] = b"nemu-pair-request-v1";
 pub(crate) const PAYLOAD_LABEL: &[u8] = b"nemu-pair-request-payload-v1";
 pub(crate) const PROOF_LABEL: &[u8] = b"nemu-pair-proof-v1";
+pub const RECOVERY_TOKEN_INFO: &[u8] = b"nemu-recovery-token-v1";
+pub(crate) const RECOVERY_TOKEN_LABEL: &[u8] = b"nemu-recovery-token-payload-v1";
 
 /// A run's nonce is this many bytes.
 pub const NONCE_LEN: usize = 32;
@@ -88,7 +99,7 @@ pub struct PairingStart<'a> {
     pub encryption_key: &'a [u8; 32],
 }
 
-/// `POST /api/pairing/runs`: the Controller's signed start, base64url bytes.
+/// The `startPairing` answer: the Controller's signed start, base64url bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SignedPairingStart {
@@ -100,11 +111,20 @@ pub struct SignedPairingStart {
     pub(crate) signature: String,
 }
 
-/// `POST /api/pairing/runs/{runId}/pair`, base64url bytes.
+/// The `pair` handshake's request, base64url bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SealedPairRequest {
     pub run_id: String,
+    pub enc: String,
+    pub ciphertext: String,
+}
+
+/// A Recovery Key run's `nemu-pairing` token, sealed to the run's signed
+/// start. Base64url bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SealedRecoveryToken {
     pub enc: String,
     pub ciphertext: String,
 }
@@ -280,4 +300,53 @@ pub(crate) fn open(
         )
         .map_err(|_| PairRequestRejection::BadSignature)?;
     Ok(request)
+}
+
+/// The Access Client's side of a Recovery Key run's token, with the HPKE
+/// ephemeral key derived from `ikm_e`. Core never seals one; the wire
+/// vectors and tests use it, so it seals any token, even an empty one.
+pub fn seal_recovery_token_with_ikm(
+    start: &PairingStart<'_>,
+    pairing_token: &str,
+    ikm_e: &[u8],
+) -> Result<SealedRecoveryToken, PairRequestRejection> {
+    let (enc, mut ctx) =
+        hpke::setup_base_sender_with_ikm(start.encryption_key, RECOVERY_TOKEN_INFO, ikm_e)
+            .map_err(|_| PairRequestRejection::Malformed)?;
+    let ciphertext = ctx.seal(
+        &start_message(start),
+        &lv_cat(&[RECOVERY_TOKEN_LABEL, start.nonce, pairing_token.as_bytes()]),
+    );
+    Ok(SealedRecoveryToken {
+        enc: b64url_encode(&enc),
+        ciphertext: b64url_encode(&ciphertext),
+    })
+}
+
+/// Opens a Recovery Key run's sealed token against the run this Controller
+/// started. The token is unverified here, and may be empty.
+pub(crate) fn open_recovery_token(
+    sealed: &SealedRecoveryToken,
+    start: &PairingStart<'_>,
+    controller_encryption_secret: &[u8; 32],
+) -> Result<String, PairRequestRejection> {
+    let enc = b64url_decode_32(&sealed.enc).ok_or(PairRequestRejection::Malformed)?;
+    let ciphertext = b64url_decode(&sealed.ciphertext).ok_or(PairRequestRejection::Malformed)?;
+    let payload =
+        hpke::setup_base_receiver(&enc, controller_encryption_secret, RECOVERY_TOKEN_INFO)
+            .and_then(|mut ctx| ctx.open(&start_message(start), &ciphertext))
+            .map_err(|_| PairRequestRejection::DecryptFailed)?;
+    let parts = lv_split(&payload).ok_or(PairRequestRejection::Malformed)?;
+    let [label, nonce, token] = parts[..] else {
+        return Err(PairRequestRejection::Malformed);
+    };
+    if label != RECOVERY_TOKEN_LABEL || token.len() > MAX_PAIRING_TOKEN_BYTES {
+        return Err(PairRequestRejection::Malformed);
+    }
+    if nonce != start.nonce {
+        return Err(PairRequestRejection::WrongRun);
+    }
+    std::str::from_utf8(token)
+        .map(str::to_string)
+        .map_err(|_| PairRequestRejection::Malformed)
 }

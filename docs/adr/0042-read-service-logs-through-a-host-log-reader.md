@@ -1,10 +1,10 @@
 # Read Service logs through a host Log reader
 
-Status: proposed.
+Status: proposed. Amended by ADR-0044: live tailing requires a Local link.
 
 Owners can read a Controller service's Service log on the dashboard and on mobile. A separate host program, the Log reader, reads those logs and redacts them: Docker's logs for the compose services and journald for the Updater and itself. It runs as `nemu-logs.service` and listens on a Unix socket under the Controller directory that only `nemu-core` mounts. That socket offers only reading Service logs. The Log reader redacts every line under the Support bundle rules before it crosses the socket, so Core never holds an unredacted line. The Log reader is a Rust crate in the `platform/` workspace (`log-reader`), and its socket client lives in the `core` binary next to the Updater client (ADR-0038). Each Release includes the Log reader binary, and the installer and the Updater install it the same way they install the Updater. Core enforces that only Owners can read Service logs.
 
-Live tailing works only when the client reaches the Controller over LAN. Over Relay, a client gets a snapshot of the most recent lines. A Relay reply has to fit Convex's size limit, so a Relay snapshot can hold fewer lines than the same snapshot over LAN; it's then marked truncated. This is a stated exception to ADR-0023: the client must know which transport it's on, and a tail that loses LAN stops. It doesn't switch to Relay.
+Live tailing works only over a Local link (ADR-0044), and its lines arrive as sealed pushes on that link. Over Relay, a client gets a snapshot of the most recent lines. A Relay reply has to fit Convex's size limit, so a Relay snapshot can hold fewer lines than the same snapshot over a Local link; it's then marked truncated. This is a stated exception to ADR-0023: the client must know which path it's on, and a tail whose Local link closes stops. It doesn't switch to Relay.
 
 ## Considered options
 

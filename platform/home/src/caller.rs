@@ -2,8 +2,8 @@
 
 use uuid::Uuid;
 
-/// An Access Client paired with CPace, authenticated by a Local session on
-/// the home network or by a sealed request over Relay.
+/// An Access Client, authenticated by a sealed request on a Local link or
+/// over the Relay.
 #[derive(Debug, Clone)]
 pub struct AuthenticatedClient {
     pub access_client_id: Uuid,

@@ -1,76 +1,128 @@
+// Core's unauthenticated `identify` and the Updater's plain-HTTP status,
+// the two reads left on the home network outside a Local link.
+
 import assert from 'node:assert/strict'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { afterEach, describe, it } from 'node:test'
-import {
-    claimLinkController,
-    isLocalDevDashboard,
-    lanDiscoveryCandidates,
-} from './discovery.ts'
+import { ApiError } from '@nemu/protocol'
+import { identifyController, readUpdaterStatusAt } from './discovery.ts'
 
-const globals = globalThis as { window?: unknown }
+let server: Server | undefined
 
-describe('discovery on React Native', () => {
-    afterEach(() => {
-        delete globals.window
+afterEach(() => {
+    server?.closeAllConnections()
+    server?.close()
+    server = undefined
+})
+
+async function serve(
+    answer: (path: string) => { status: number; body: unknown }
+): Promise<string> {
+    const port = await listen(answer)
+    return `http://127.0.0.1:${port}`
+}
+
+async function listen(
+    answer: (path: string) => { status: number; body: unknown },
+    host = '127.0.0.1'
+): Promise<number> {
+    server = createServer((req, res) => {
+        const { status, body } = answer(req.url ?? '')
+        res.writeHead(status, { 'content-type': 'application/json' })
+        res.end(JSON.stringify(body))
+    })
+    await new Promise<void>((resolve) => server?.listen(0, host, resolve))
+    return (server.address() as AddressInfo).port
+}
+
+describe('identifyController', () => {
+    it('reads who a Controller is, which names no hostname', async () => {
+        const paths: string[] = []
+        const baseUrl = await serve((path) => {
+            paths.push(path)
+            return {
+                status: 200,
+                body: {
+                    registered: true,
+                    controllerId: `nemu_${'a'.repeat(32)}`,
+                    name: 'Lake House',
+                },
+            }
+        })
+
+        const identity = await identifyController(`${baseUrl}/`)
+
+        assert.deepEqual(identity, {
+            registered: true,
+            controllerId: `nemu_${'a'.repeat(32)}`,
+            name: 'Lake House',
+        })
+        assert.deepEqual(paths, ['/api/identify'])
     })
 
-    it('treats a window without location as not the local dashboard', () => {
-        // React Native defines `window` but not `window.location`.
-        globals.window = {}
-        assert.equal(isLocalDevDashboard(), false)
-        assert.doesNotThrow(() =>
-            lanDiscoveryCandidates(['https://home.lan.nemu.sh:6368'])
+    it('fails as an http_error when Core refuses', async () => {
+        const baseUrl = await serve(() => ({
+            status: 404,
+            body: { error: { code: 'not_found', message: 'Not Found' } },
+        }))
+
+        await assert.rejects(
+            identifyController(baseUrl),
+            (error: unknown) =>
+                error instanceof ApiError &&
+                error.code === 'http_error' &&
+                error.status === 404
+        )
+    })
+
+    it('fails as a network_error when nothing answers', async () => {
+        await assert.rejects(
+            identifyController('http://127.0.0.1:1', 1_000),
+            (error: unknown) =>
+                error instanceof ApiError && error.code === 'network_error'
         )
     })
 })
 
-describe('claimLinkController', () => {
-    it('keeps the origin of an issued, nemu.local or private LAN Controller over https', () => {
-        assert.equal(
-            claimLinkController('https://abc123.lan.nemu.sh:6368'),
-            'https://abc123.lan.nemu.sh:6368'
-        )
-        assert.equal(
-            claimLinkController('https://nemu.local:6368/'),
-            'https://nemu.local:6368'
-        )
-        for (const ip of [
-            '10.0.0.7',
-            '172.16.4.2',
-            '172.31.255.1',
-            '192.168.1.50',
-        ]) {
-            assert.equal(
-                claimLinkController(`https://${ip}:6368`),
-                `https://${ip}:6368`
-            )
+describe('readUpdaterStatusAt', () => {
+    it('reads the Update status the Updater serves at the host', async () => {
+        const paths: string[] = []
+        const status = {
+            updating: true,
+            kind: 'install',
+            step: 'installing',
+            stepProgress: { done: 2, total: 5 },
         }
-        assert.equal(
-            claimLinkController(' https://192.168.1.50:6368/setup?x=1#y '),
-            'https://192.168.1.50:6368'
+        const port = await listen((path) => {
+            paths.push(path)
+            return { status: 200, body: status }
+        })
+
+        assert.deepEqual(
+            await readUpdaterStatusAt('127.0.0.1', { port }),
+            status
         )
+        assert.deepEqual(paths, ['/'])
     })
 
-    it('refuses anything that is not a Controller on this network', () => {
-        for (const link of [
-            null,
-            '',
-            'not a url',
-            'http://192.168.1.50:6368',
-            'http://abc.lan.nemu.sh:6368',
-            'javascript:alert(1)',
-            'https://evil.example',
-            'https://lan.nemu.sh',
-            'https://abc.lan.nemu.sh.evil.example',
-            'https://evillan.nemu.sh',
-            'https://nemu.local.evil.example',
-            'https://8.8.8.8:6368',
-            'https://172.32.0.1',
-            'https://127.0.0.1:6368',
-            'https://169.254.1.1',
-            'https://user:pw@192.168.1.50:6368',
-            'https://192.168.1.50@evil.example',
-        ]) {
-            assert.equal(claimLinkController(link), null, String(link))
+    it('reads it at an IPv6 address', async () => {
+        const status = {
+            updating: true,
+            kind: 'install',
+            step: 'installing',
+            stepProgress: { done: 2, total: 5 },
         }
+        const port = await listen(() => ({ status: 200, body: status }), '::1')
+
+        assert.deepEqual(await readUpdaterStatusAt('::1', { port }), status)
+    })
+
+    it('fails as a network_error when no Updater answers', async () => {
+        await assert.rejects(
+            readUpdaterStatusAt('127.0.0.1', { port: 1, timeoutMs: 1_000 }),
+            (error: unknown) =>
+                error instanceof ApiError && error.code === 'network_error'
+        )
     })
 })

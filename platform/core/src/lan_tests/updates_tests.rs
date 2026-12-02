@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
-use axum::http::StatusCode;
 use nemu_home::updater_control::{
     ReleaseStatus, RollbackReason, StepProgress, SwitchChannelOutcome, Update, UpdateKind,
     UpdateResult, UpdateStep, UpdaterControl,
 };
 use serde_json::{Value, json};
 
+use super::fixture::{Client, body_of};
 use super::system_status_tests::{Household, household};
 
 struct ReportingUpdater {
@@ -33,6 +33,14 @@ impl UpdaterControl for ReportingUpdater {
     fn maintenance_mode(&self) -> bool {
         self.status.maintenance_mode
     }
+
+    fn open_link(
+        &self,
+        _client: &str,
+        _offer: &str,
+    ) -> Result<nemu_home::updater_control::UpdaterLinkAnswer, String> {
+        Err("not under test".to_string())
+    }
 }
 
 fn idle() -> ReleaseStatus {
@@ -56,13 +64,14 @@ async fn reporting(status: ReleaseStatus) -> Household {
     household
 }
 
-async fn release_status(household: &Household, session: &str) -> Value {
-    let (status, body) = household
-        .home
-        .call("GET", "/api/updates", Some(session), None)
-        .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    body
+async fn release_status(household: &Household, client: &Client) -> Value {
+    body_of(
+        household
+            .home
+            .ask(client, json!({ "type": "releaseStatus" }))
+            .await,
+        "releaseStatus",
+    )
 }
 
 #[tokio::test]
@@ -108,10 +117,7 @@ async fn only_an_owner_reads_the_running_updates_versions_and_reason() {
         "previousPlatformVersion": "0.4.10",
         "reason": "healthCheckFailed",
     });
-    assert_eq!(
-        release_status(&household, &household.owner_session).await,
-        owner
-    );
+    assert_eq!(release_status(&household, &household.owner).await, owner);
 
     let mut member = shared;
     member["update"] = json!({
@@ -121,10 +127,7 @@ async fn only_an_owner_reads_the_running_updates_versions_and_reason() {
         "stepProgress": { "done": 40, "total": 100 },
         "stuck": false,
     });
-    assert_eq!(
-        release_status(&household, &household.member_session).await,
-        member
-    );
+    assert_eq!(release_status(&household, &household.member).await, member);
 }
 
 #[tokio::test]
@@ -153,10 +156,10 @@ async fn only_an_owner_reads_the_update_results_version_and_reason() {
         })
         .await;
 
-        let read = release_status(&household, &household.owner_session).await;
+        let read = release_status(&household, &household.owner).await;
         assert_eq!(read["lastUpdateResult"], owner);
         assert_eq!(read["platformVersion"], "0.4.10");
-        let read = release_status(&household, &household.member_session).await;
+        let read = release_status(&household, &household.member).await;
         assert_eq!(read["lastUpdateResult"], member);
         assert_eq!(read["platformVersion"], "0.4.10");
     }

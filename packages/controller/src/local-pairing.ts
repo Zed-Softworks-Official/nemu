@@ -18,6 +18,7 @@ import {
 import {
     LocalPairingError,
     type PairingStart,
+    type SealedPairRequest,
     sealPairRequest,
     verifyPairingStart,
 } from '@nemu/protocol/relay-crypto'
@@ -26,7 +27,6 @@ import type {
     AccessClientKeyStore,
     AccessClientKeys,
 } from './access-client-keys.ts'
-import { createControllerHttp } from './http.ts'
 import {
     type GetPairingToken,
     requestPairingToken,
@@ -65,9 +65,15 @@ export type PairLocallyInput = LocalPairingProgress & {
     pollIntervalMs?: number
 }
 
-export type PairLocallyResult = {
-    baseUrl: string
-    enrollment: AccessClientEnrollment
+/**
+ * Where a pairing run's messages go: a Local link's handshakes. Each
+ * returns Core's answer unparsed, or throws its refusal as an `ApiError`
+ * carrying Core's code.
+ */
+export type PairingChannel = {
+    start(): Promise<unknown>
+    pair(request: SealedPairRequest): Promise<unknown>
+    approvalStatus(approvalId: string): Promise<unknown>
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 2_000
@@ -135,7 +141,7 @@ function transient(error: unknown): boolean {
 }
 
 /**
- * Pairs on the home network without a code:
+ * Pairs without a code:
  *
  * 1. starts a run and checks that the Controller's signed start is signed by
  *    the key `controllerId` derives from (nothing secret is made or sent
@@ -146,16 +152,14 @@ function transient(error: unknown): boolean {
  * 4. verifies the Access grant and pins the Controller's keys from the
  *    verified start.
  */
-export async function pairLocally(
-    baseUrl: string,
+export async function pairOver(
+    channel: PairingChannel,
     input: PairLocallyInput
-): Promise<PairLocallyResult> {
+): Promise<AccessClientEnrollment> {
     const { signal } = input
-    const normalized = baseUrl.replace(/\/$/, '')
-    const http = createControllerHttp(normalized, { timeoutMs: 8_000 })
 
     input.onStep?.({ step: 'verifyingController' })
-    const { data: started } = await http.post('/api/pairing/runs')
+    const started = await channel.start()
     throwIfAborted(signal)
 
     let start: PairingStart
@@ -183,10 +187,7 @@ export async function pairLocally(
         accessClientSigner: keys.signer,
     })
     throwIfAborted(signal)
-    const { data: answered } = await http.post(
-        `/api/pairing/runs/${encodeURIComponent(start.runId)}/pair`,
-        sealed
-    )
+    const answered = await channel.pair(sealed)
     throwIfAborted(signal)
     const reply = pairResponseSchema.parse(answered)
 
@@ -194,16 +195,13 @@ export async function pairLocally(
         reply.outcome === 'paired'
             ? reply
             : await awaitApproval(
-                  http,
+                  channel,
                   reply.approvalId,
                   reply.expiresAt,
                   input
               )
 
-    return {
-        baseUrl: normalized,
-        enrollment: await keep(paired, start, keys, input.keyStore),
-    }
+    return await keep(paired, start, keys, input.keyStore)
 }
 
 async function keep(
@@ -223,14 +221,13 @@ async function keep(
 }
 
 async function awaitApproval(
-    http: ReturnType<typeof createControllerHttp>,
+    channel: PairingChannel,
     approvalId: string,
     expiresAt: string,
     input: PairLocallyInput
 ): Promise<PairingGrant> {
     const { signal } = input
     const interval = input.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS
-    const path = `/api/pairing/approvals/${encodeURIComponent(approvalId)}`
     let deadline = Date.parse(expiresAt) + APPROVAL_EXPIRY_GRACE_MS
     input.onStep?.({ step: 'awaitingApproval', approvalId, expiresAt })
 
@@ -238,8 +235,9 @@ async function awaitApproval(
         await sleep(interval, signal)
         let status: AccessClientApprovalStatus
         try {
-            const { data } = await http.get(path)
-            status = accessClientApprovalStatusSchema.parse(data)
+            status = accessClientApprovalStatusSchema.parse(
+                await channel.approvalStatus(approvalId)
+            )
         } catch (error) {
             throwIfAborted(signal)
             // A phone that drops off Wi-Fi for a moment keeps waiting.

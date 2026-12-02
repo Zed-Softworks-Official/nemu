@@ -17,8 +17,6 @@ export type PendingInvitation = {
     controllerId: string
     invitationId: string
     homeName: string
-    /** The Controller's issued LAN hostname, where the phone looks for it. */
-    lanHostname?: string
 }
 
 /**
@@ -48,7 +46,6 @@ function Invitations(props: { invitations: PendingInvitation[] }) {
                             {
                                 controllerId: invitation.controllerId,
                                 name: invitation.homeName,
-                                lanHostname: invitation.lanHostname,
                             },
                             'invitation'
                         )

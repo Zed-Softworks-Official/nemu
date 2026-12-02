@@ -1,12 +1,10 @@
 import {
     ApiError,
-    CONTROLLER_UNREGISTERED_ERROR_CODE,
-    identifyResponseSchema,
     type PairingConfirmResponse,
+    type PairingExchangeRequest,
     pairingConfirmResponseSchema,
     pairingExchangeRequestSchema,
     pairingExchangeResponseSchema,
-    type RegisteredIdentity,
     startPairingResponseSchema,
 } from '@nemu/protocol'
 import {
@@ -18,14 +16,15 @@ import {
     CpaceInitiator,
     equalBytes,
     GrantError,
+    LocalPairingError,
+    sealRecoveryToken,
     verifyGrant,
+    verifyPairingStart,
 } from '@nemu/protocol/relay-crypto'
-import type { AxiosInstance } from 'axios'
 import type {
     AccessClientEnrollment,
     AccessClientKeyStore,
 } from './access-client-keys.ts'
-import { createControllerHttp } from './http.ts'
 
 /** Error code when there is no Clerk session to pair with. */
 export const SIGNED_OUT_ERROR_CODE = 'signed_out'
@@ -63,16 +62,10 @@ export type PairWithRecoveryKeyInput = {
     recoveryKey: string
     clientLabel: string
     getToken: GetPairingToken
-    /** Refuse to pair when the Controller is not this Home. */
-    expectedControllerId?: string
+    /** The Home to pair with; a run from another Controller is refused. */
+    controllerId: string
     /** Where the new Access Client keys and Access grant are kept. */
     keyStore: AccessClientKeyStore
-}
-
-export type PairWithRecoveryKeyResult = {
-    baseUrl: string
-    identity: RegisteredIdentity
-    enrollment: AccessClientEnrollment
 }
 
 /** Error code when the Access grant does not match the pairing. */
@@ -84,32 +77,8 @@ export const INVALID_GRANT_ERROR_CODE = 'invalid_grant'
  */
 export const INVALID_RECOVERY_KEY_ERROR_CODE = 'invalid_recovery_key'
 
-/** Error code when a LAN Controller is not the selected Home. */
+/** Error code when the Controller is not the selected Home. */
 export const WRONG_HOME_ERROR_CODE = 'wrong_home'
-
-async function identifyHome(
-    http: AxiosInstance,
-    expectedControllerId: string | undefined
-): Promise<RegisteredIdentity> {
-    const identifyRes = await http.get('/api/identify')
-    const identity = identifyResponseSchema.parse(identifyRes.data)
-    if (!identity.registered) {
-        throw new ApiError(
-            CONTROLLER_UNREGISTERED_ERROR_CODE,
-            'This Controller has not registered with Nemu cloud yet'
-        )
-    }
-    if (
-        expectedControllerId &&
-        identity.controllerId !== expectedControllerId
-    ) {
-        throw new ApiError(
-            WRONG_HOME_ERROR_CODE,
-            'This Controller belongs to a different Home'
-        )
-    }
-    return identity
-}
 
 function decode(text: string): Uint8Array {
     const bytes = b64urlDecode(text)
@@ -162,6 +131,24 @@ export function verifiedEnrollment(
     }
 }
 
+function verifiedRecoveryStart(
+    signed: unknown,
+    runId: string,
+    controllerId: string
+) {
+    try {
+        const start = verifyPairingStart(signed, { controllerId })
+        if (start.runId !== runId) throw new LocalPairingError('wrong_run')
+        return start
+    } catch (error) {
+        if (!(error instanceof LocalPairingError)) throw error
+        throw new ApiError(
+            error.code === 'wrong_home' ? WRONG_HOME_ERROR_CODE : error.code,
+            'The Controller did not prove it is this Home'
+        )
+    }
+}
+
 function invalidRecoveryKey(): ApiError {
     return new ApiError(
         INVALID_RECOVERY_KEY_ERROR_CODE,
@@ -171,51 +158,67 @@ function invalidRecoveryKey(): ApiError {
 
 /**
  * Pairs a new Owner Access Client on the home network with the Recovery Key,
- * the only pairing that still runs CPace (ADR-0037, ADR-0039). The Access
- * Client creates its own keys, so the exchange is as safe over plain HTTP or
- * a self-signed certificate as over trusted HTTPS. It pins the Controller's
+ * the only pairing that still runs CPace (ADR-0037, ADR-0039), as handshakes
+ * on a Local link. The Access Client creates its own keys, so the exchange
+ * needs no trusted transport. It pins the Controller's
  * keys from the exchange and keeps them with its keys and the Access grant.
  * No bearer token is issued or kept.
  */
-export async function pairWithRecoveryKey(
-    baseUrl: string,
+/**
+ * Where a Recovery Key run's messages go: a Local link's handshakes. Each returns Core's answer unparsed, or throws its
+ * refusal as an `ApiError` carrying Core's code.
+ */
+export type RecoveryPairingChannel = {
+    start(): Promise<unknown>
+    exchange(runId: string, body: PairingExchangeRequest): Promise<unknown>
+    confirm(runId: string, tagA: string): Promise<unknown>
+}
+
+/**
+ * Pairs a new Owner Access Client with the Recovery Key, the only pairing
+ * that still runs CPace (ADR-0037, ADR-0039). The Access Client creates its
+ * own keys and pins the Controller's keys from the exchange, keeping them
+ * with its keys and the Access grant. No bearer token is issued or kept.
+ */
+export async function recoverOver(
+    channel: RecoveryPairingChannel,
     input: PairWithRecoveryKeyInput
-): Promise<PairWithRecoveryKeyResult> {
-    const normalized = baseUrl.replace(/\/$/, '')
-    const http = createControllerHttp(normalized, { timeoutMs: 8_000 })
-    const identity = await identifyHome(http, input.expectedControllerId)
-    const controllerId = identity.controllerId
+): Promise<AccessClientEnrollment> {
+    const { controllerId } = input
     const keys = await input.keyStore.generate()
 
     // A start that names no secret is a signed run (ADR-0039), so a CPace
     // run always names its secret.
-    const { data: started } = await http.post('/api/pairing/runs', {
-        secret: 'recoveryKey',
-    })
-    const run = startPairingResponseSchema.parse(started)
+    const run = startPairingResponseSchema.parse(await channel.start())
     if (run.controllerId !== controllerId) {
         throw new ApiError(
             WRONG_HOME_ERROR_CODE,
             'This Controller belongs to a different Home'
         )
     }
-    const pairingToken = await requestPairingToken(input.getToken)
-    const runPath = `/api/pairing/runs/${encodeURIComponent(run.runId)}`
+    // The token is sealed to the Controller key that derives `controllerId`
+    // (ADR-0041), so a listener on the link can't replay it.
+    const start = verifiedRecoveryStart(run.start, run.runId, controllerId)
+    const sealedToken = sealRecoveryToken(
+        start,
+        await requestPairingToken(input.getToken)
+    )
     const initiator = new CpaceInitiator(
         { code: input.recoveryKey, controllerId, sid: decode(run.sid) },
         { signingKey: keys.signingKey, encryptionKey: keys.encryptionKey }
     )
 
-    const { data: answered } = await http.post(
-        `${runPath}/exchange`,
-        pairingExchangeRequestSchema.parse({
-            ya: b64urlEncode(initiator.message.ya),
-            adA: b64urlEncode(initiator.message.adA),
-            clientLabel: input.clientLabel,
-            pairingToken,
-        })
+    const reply = pairingExchangeResponseSchema.parse(
+        await channel.exchange(
+            run.runId,
+            pairingExchangeRequestSchema.parse({
+                ya: b64urlEncode(initiator.message.ya),
+                adA: b64urlEncode(initiator.message.adA),
+                clientLabel: input.clientLabel,
+                sealedToken,
+            })
+        )
     )
-    const reply = pairingExchangeResponseSchema.parse(answered)
     let outcome: ReturnType<CpaceInitiator['finish']>
     try {
         outcome = initiator.finish({
@@ -232,15 +235,16 @@ export async function pairWithRecoveryKey(
     // ours must agree on every key we pin: anything else is an impostor.
     if (
         !acceptableSigningKey(outcome.controllerKeys.signingKey) ||
-        !acceptableEncryptionKey(outcome.controllerKeys.encryptionKey)
+        !acceptableEncryptionKey(outcome.controllerKeys.encryptionKey) ||
+        !equalBytes(outcome.controllerKeys.signingKey, start.signingKey) ||
+        !equalBytes(outcome.controllerKeys.encryptionKey, start.encryptionKey)
     ) {
         throw invalidRecoveryKey()
     }
 
-    const { data: confirmed } = await http.post(`${runPath}/confirm`, {
-        tagA: b64urlEncode(outcome.tagA),
-    })
-    const paired = pairingConfirmResponseSchema.parse(confirmed)
+    const paired = pairingConfirmResponseSchema.parse(
+        await channel.confirm(run.runId, b64urlEncode(outcome.tagA))
+    )
     const enrollment = verifiedEnrollment(
         paired,
         controllerId,
@@ -248,5 +252,5 @@ export async function pairWithRecoveryKey(
         keys
     )
     await input.keyStore.save({ keys, enrollment })
-    return { baseUrl: normalized, identity, enrollment }
+    return enrollment
 }

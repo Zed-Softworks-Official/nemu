@@ -16,6 +16,7 @@ export default defineConfig({
         env: {
             SKIP_ENV_VALIDATION: '1',
             NEXT_PUBLIC_CONVEX_URL: 'https://convex.test',
+            NEXT_PUBLIC_CONVEX_SITE_URL: 'https://convex.site.test',
             NEXT_PUBLIC_SITE_URL: 'https://nemu.test',
             NEXT_PUBLIC_DASHBOARD_URL: 'https://dashboard.nemu.test',
         },

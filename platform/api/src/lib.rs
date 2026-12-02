@@ -1,31 +1,14 @@
-//! The HTTP and WebSocket transport (ADR-0023): routes, Local session
-//! authentication, and the mapping from domain errors to HTTP responses.
-//! Operations live in `nemu-home`; handlers only parse and shape.
+//! Core's plain HTTP server on the Home network (ADR-0044): the public
+//! `health` probe, `identify`, and an explicit incompatibility error for
+//! every route an older client still asks. Access Clients reach everything
+//! else through sealed requests on a Local link (Core's `/link` WebSocket,
+//! or a browser's WebRTC data channel) or over the Relay.
 
-mod approvals;
-mod audit;
-mod auth;
-mod devices;
 mod error;
 mod health;
-mod history_budget;
-mod history_health;
 mod identify;
-mod landing;
-mod local_access;
-mod matter;
-mod members;
-mod middleware;
-mod pairing;
-mod rooms;
 mod router;
-mod service_log_tail;
-mod session;
 mod state;
-mod updates;
-mod ws;
-mod zigbee;
 
-pub use error::status_of;
 pub use router::router;
 pub use state::ApiState;

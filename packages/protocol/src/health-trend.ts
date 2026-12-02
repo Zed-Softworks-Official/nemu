@@ -3,8 +3,8 @@ import { z } from 'zod'
 import { instantSchema, serviceStatusSchema } from './system-status.ts'
 
 // The Health trend: 24 hours of the Controller's own health, the same for
-// every Membership. LAN `GET /api/system/trend?since=` and Relay
-// `getHealthTrend` return it a page at a time. `since` returns only newer
+// every Membership. `getHealthTrend`, on a Local link or over the Relay,
+// returns it a page at a time. `since` returns only newer
 // points.
 
 /** One minute's readings. A reading the host could not take is null, never 0. */

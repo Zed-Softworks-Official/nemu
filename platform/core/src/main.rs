@@ -1,6 +1,6 @@
 //! Core: the one process that runs a Home. It reads configuration, owns
-//! the listener, LAN TLS and the Updater socket client, and wires the
-//! domain (`nemu-home`) to its transports (ADR-0038).
+//! the listener, the Local link listeners and the Updater socket client, and
+//! wires the domain (`nemu-home`) to its transports (ADR-0038, ADR-0044).
 
 use std::sync::Arc;
 
@@ -15,10 +15,10 @@ mod config;
 #[cfg(test)]
 mod lan_tests;
 mod listen;
+mod local_link;
 mod log_reader;
 mod retention;
-mod tls;
-mod tls_sync;
+mod tls_provider;
 mod updater_control;
 
 use config::Config;
@@ -33,6 +33,7 @@ use updater_control::SocketUpdater;
 
 #[tokio::main]
 async fn main() {
+    tls_provider::install();
     dotenv().ok();
 
     // Host subcommands (`claim status`, `claim open`) print only their result.
@@ -82,11 +83,6 @@ async fn main() {
         "controller identity ready"
     );
 
-    let lan_ip = tls::detect_lan_ipv4(&config.tls_extra_sans);
-    if let Some(ip) = &lan_ip {
-        info!(lan_ip = %ip, "detected LAN IPv4 for trusted hostname");
-    }
-
     let identity = Arc::new(identity);
     let reader = nemu_system::HostReader::rooted_at("/");
     let host: Arc<dyn nemu_system::Host> = Arc::new(match &config.host_firmware {
@@ -99,12 +95,8 @@ async fn main() {
     ));
     let convex = match &config.convex_site_url {
         Some(site_url) => {
-            match registration::ControllerSessions::http(
-                site_url,
-                identity.clone(),
-                lan_ip.clone(),
-                system.clone(),
-            ) {
+            match registration::ControllerSessions::http(site_url, identity.clone(), system.clone())
+            {
                 Ok(sessions) => {
                     if let Err(error) = sessions.register(&pool).await {
                         warn!(%error, "initial Convex registration failed; will retry from relay loop");
@@ -195,7 +187,7 @@ async fn main() {
         system,
         identity,
         pairing_runs: Arc::default(),
-        local_sessions: Arc::default(),
+        revocations: Arc::default(),
         approvals: Arc::default(),
         account_verifier,
         updater: Arc::new(SocketUpdater::new(config.updater_socket.clone())),
@@ -216,41 +208,25 @@ async fn main() {
     let relay = RelayState::new(home.clone(), convex);
 
     spawn_mqtt_loop(home.clone(), mqtt_handle, eventloop);
-    spawn_relay_loop(relay.clone());
+    let local_links = Arc::new(local_link::LocalLinks::new(
+        relay.clone(),
+        local_link::endpoint_config(),
+    ));
+    spawn_relay_loop(relay.clone(), Some(local_links));
     pairing::approvals::spawn_expiry_loop(home.clone());
 
-    let lan_tls = tls::LanTls::new(config.updater_lan_tls_file.clone());
-    if config.tls_enabled {
-        if let Err(error) = tls::load_server_config(
-            &home.db,
-            config.tls_cert_path.as_deref(),
-            config.tls_key_path.as_deref(),
-            &config.tls_extra_sans,
-            &lan_tls,
-        )
-        .await
-        {
-            warn!(%error, "failed to enable TLS; serving HTTP only");
-        }
-    } else {
-        tls::warn_if_disabled();
-    }
-    let operator_files = config.tls_cert_path.is_some();
-    if config.tls_enabled {
-        tls_sync::spawn_tls_sync(relay, lan_tls.clone(), operator_files, &config.lan_zone);
-    }
+    let link_routes = local_link::routes(relay);
 
     let app = nemu_api::router(ApiState {
         home,
         version: env!("CARGO_PKG_VERSION"),
-    });
+    })
+    .merge(link_routes);
     let listener = tokio::net::TcpListener::bind(&config.listen_addr)
         .await
         .unwrap_or_else(|e| panic!("failed to bind {}: {e}", config.listen_addr));
 
-    listen::serve(listener, app, lan_tls.served())
-        .await
-        .expect("server error");
+    listen::serve(listener, app).await.expect("server error");
 }
 
 fn init_tracing() {

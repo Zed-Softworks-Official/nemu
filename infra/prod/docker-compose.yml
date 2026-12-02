@@ -12,8 +12,8 @@ services:
     volumes:
       - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
       - ./mosquitto/data:/mosquitto/data
-    # Host-networked services (nemu-matter) can't reach the compose bridge
-    # network, so expose the broker on the host loopback only.
+    # Host-networked services (nemu-matter, nemu-core) can't reach the compose
+    # bridge network, so expose the broker on the host loopback only.
     ports:
       - "127.0.0.1:1883:1883"
     networks:
@@ -85,6 +85,11 @@ services:
       # Bind mounts under the Controller directory so the Updater can
       # snapshot Home data before an install (ADR-0028).
       - ./volumes/postgres:/var/lib/postgresql/data
+    # nemu-core runs on the host network, so it reaches PostgreSQL on the
+    # host loopback, on 6370 so a PostgreSQL already on the host keeps 5432.
+    # Nothing off the host can.
+    ports:
+      - "127.0.0.1:6370:5432"
     networks:
       - nemu
     healthcheck:
@@ -96,6 +101,10 @@ services:
   nemu-core:
     image: ghcr.io/zed-softworks-official/nemu-core:latest
     restart: unless-stopped
+    # Host networking, so Core offers its real LAN addresses as WebRTC
+    # candidates (ADR-0044). Its Local links need TCP and UDP 6368 reachable on
+    # the LAN; the Updater's link needs TCP and UDP 6369.
+    network_mode: host
     logging:
       driver: json-file
       options:
@@ -107,8 +116,8 @@ services:
       mosquitto:
         condition: service_started
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:-nemu}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-nemu}
-      MQTT_HOST: mosquitto
+      DATABASE_URL: postgres://${POSTGRES_USER:-nemu}:${POSTGRES_PASSWORD}@127.0.0.1:6370/${POSTGRES_DB:-nemu}
+      MQTT_HOST: 127.0.0.1
       MQTT_PORT: "1883"
       MQTT_BASE_TOPIC: zigbee2mqtt
       MQTT_MATTER_BASE_TOPIC: matter
@@ -116,9 +125,6 @@ services:
       NEMU_CONVEX_SITE_URL: ${NEMU_CONVEX_SITE_URL:-}
       NEMU_CLERK_ISSUER: ${NEMU_CLERK_ISSUER:-}
       NEMU_CONTROLLER_NAME: ${NEMU_CONTROLLER_NAME:-Home}
-      NEMU_TLS: ${NEMU_TLS:-1}
-      NEMU_TLS_SAN: ${NEMU_TLS_SAN:-}
-      NEMU_LAN_ZONE: ${NEMU_LAN_ZONE:-}
       # Host Updater control socket (ADR-0033). Only nemu-core mounts it.
       NEMU_UPDATER_SOCKET: /run/nemu-updater/updater.sock
       # Host Log reader socket (ADR-0042), in the same mount. Only nemu-core
@@ -132,8 +138,6 @@ services:
       # Disk readings and the History budget measure the filesystem that holds
       # PostgreSQL's data, which only the postgres container sees otherwise.
       NEMU_POSTGRES_DATA_DIR: /run/nemu-host/postgres
-    ports:
-      - "6368:6368"
     volumes:
       - ./run:/run/nemu-updater
       - core-data:/var/lib/nemu
@@ -141,8 +145,6 @@ services:
       # Docker masks /sys/firmware, so the device-tree model is mounted
       # elsewhere. The thermal zones and hwmon sensors are already visible.
       - /sys/firmware:/run/nemu-host/firmware:ro
-    networks:
-      - nemu
 
 volumes:
   # A named volume starts with the image's ownership, so Core can write it.

@@ -142,7 +142,7 @@ static FIELD: LazyLock<Regex> = LazyLock::new(|| regex(r"(?:^|\s)([A-Za-z_][\w.]
 static NEXT_FIELD: LazyLock<Regex> = LazyLock::new(|| regex(r" [A-Za-z_][\w.]*="));
 /// Fields whose values name no Device, Command or Device state. Every other
 /// field's value is masked, except `error`, whose quoted spans are.
-const SAFE_FIELDS: [&str; 16] = [
+const SAFE_FIELDS: [&str; 14] = [
     "addr",
     "bridges",
     "cloud_url",
@@ -151,8 +151,6 @@ const SAFE_FIELDS: [&str; 16] = [
     "devices",
     "endpoint",
     "failures",
-    "hostname",
-    "lan_ip",
     "listen",
     "mqtt",
     "peer",

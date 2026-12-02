@@ -42,7 +42,8 @@ import type { RelayApi } from './relay.ts'
  * way Core answers them: a bad signature is dropped unanswered. A `watchCapabilityChanges` it acknowledges
  * becomes a live watch, which `push` seals capability events and
  * commissioning progress to under the watch's exported key and next counter,
- * as Core's push loop does.
+ * as Core's push loop does. Other carriers reach the same Controller
+ * through `receive`, `held` and `take`.
  */
 
 export const FAKE_RELAY_API = {
@@ -72,7 +73,7 @@ type FakeWatch = { header: RequestHeader; keys: RequestKeys; counter: number }
 export type FakeAnswer = (
     message: { type: string } & Record<string, unknown>,
     header: RequestHeader
-) => unknown | undefined
+) => unknown | undefined | Promise<unknown>
 
 export type FakeRelayMailboxOptions = {
     /**
@@ -84,9 +85,12 @@ export type FakeRelayMailboxOptions = {
     /** The Controller's current identity epoch. */
     identityEpoch?: number
     connected?: boolean
+    /** The Home's Controller ID. Default `FAKE_HOME_ID`. */
+    controllerId?: string
 }
 
 export class FakeRelayMailbox {
+    readonly controllerId: string
     readonly controllerSigningSecret = new Uint8Array(32).fill(7)
     readonly controllerEncryptionSecret = new Uint8Array(32).fill(8)
     readonly keyStore: AccessClientKeyStore = createMemoryAccessClientKeyStore()
@@ -95,6 +99,8 @@ export class FakeRelayMailbox {
     /** Actions the Controller opened, in order. */
     readonly opened: Array<{ type: string } & Record<string, unknown>> = []
     readonly acks: string[][] = []
+    /** Requests the Controller refused before opening them. */
+    refusals = 0
     /** The requestIds of each `relay:responses` query, in order. */
     readonly queried: string[][] = []
     readonly stored: Stored[] = []
@@ -137,8 +143,11 @@ export class FakeRelayMailbox {
     answer: FakeAnswer
     /** Live capability watches, oldest first. */
     readonly watches: FakeWatch[] = []
+    /** Live Service log tails, by their request's requestId. */
+    readonly tails = new Map<string, FakeWatch>()
     private nextId = 0
     private pending: Pending[] = []
+    private readonly storedListeners = new Set<() => void>()
 
     constructor(options: FakeRelayMailboxOptions = {}) {
         this.answer =
@@ -148,6 +157,7 @@ export class FakeRelayMailbox {
                     ? { type: 'capabilityWatchAck' }
                     : undefined)
         this.identityEpoch = options.identityEpoch ?? 1
+        this.controllerId = options.controllerId ?? FAKE_HOME_ID
         this.online = options.connected ?? true
     }
 
@@ -176,7 +186,7 @@ export class FakeRelayMailbox {
         await this.keyStore.save({
             keys,
             enrollment: {
-                controllerId: FAKE_HOME_ID,
+                controllerId: this.controllerId,
                 accessClientId: FAKE_ACCESS_CLIENT_ID,
                 membershipId: 'membership-1',
                 grant: 'grant',
@@ -200,7 +210,7 @@ export class FakeRelayMailbox {
     ): Promise<SignedMembershipProjection> {
         const signed = await signMembershipProjection(
             {
-                controllerId: FAKE_HOME_ID,
+                controllerId: this.controllerId,
                 identityEpoch: this.identityEpoch,
                 membershipId: 'membership-1',
                 accountId: 'user-1',
@@ -232,6 +242,20 @@ export class FakeRelayMailbox {
         return await this.store(pending.sealed, pending.keys, reply)
     }
 
+    /** Calls `listener` after each reply or push is stored. */
+    onStored(listener: () => void): () => void {
+        this.storedListeners.add(listener)
+        return () => {
+            this.storedListeners.delete(listener)
+        }
+    }
+
+    private keep(message: Stored): string {
+        this.stored.push(message)
+        for (const listener of this.storedListeners) listener()
+        return message._id
+    }
+
     /** Request IDs of the live watches, oldest first. */
     watchRequestIds(): string[] {
         return this.watches.map((w) => w.header.requestId)
@@ -260,7 +284,8 @@ export class FakeRelayMailbox {
     ): Promise<SealedPush> {
         const target =
             typeof watch === 'string'
-                ? this.watches.find((w) => w.header.requestId === watch)
+                ? (this.watches.find((w) => w.header.requestId === watch) ??
+                  this.tails.get(watch))
                 : watch
         if (!target) throw new Error('no live watch')
         if (counter === undefined) {
@@ -279,11 +304,21 @@ export class FakeRelayMailbox {
         })
     }
 
+    /**
+     * Seals `event` on the tail `requestId` names, under its key and next
+     * counter, and stores the push, as Core's tail stream does.
+     */
+    async pushTail(requestId: string, event: unknown): Promise<string> {
+        return this.deliver(await this.sealPush(event, requestId))
+    }
+
     /** Stores a sealed push, as Core's `respondAsController` would. */
     deliver(sealed: SealedPush): string {
-        const _id = `msg-${this.nextId++}`
-        this.stored.push({ _id, kind: 'push', sealed: structuredClone(sealed) })
-        return _id
+        return this.keep({
+            _id: `msg-${this.nextId++}`,
+            kind: 'push',
+            sealed: structuredClone(sealed),
+        })
     }
 
     /** A push Convex made up on the newest watch: right header, junk bytes. */
@@ -317,6 +352,15 @@ export class FakeRelayMailbox {
         keys: RequestKeys,
         reply: unknown
     ): void {
+        const replied = (reply as { type?: string } | null)?.type
+        if (message.type === 'endServiceLogTail') {
+            this.tails.delete(String(message.requestId))
+            return
+        }
+        if (replied === 'serviceLogTailStarted') {
+            this.tails.set(header.requestId, { header, keys, counter: 0 })
+            return
+        }
         if (message.type !== 'watchCapabilityChanges') return
         if (
             (reply as { type?: string } | null)?.type !== 'capabilityWatchAck'
@@ -342,9 +386,8 @@ export class FakeRelayMailbox {
             (p) => p.header.requestId === requestId
         )
         if (!pending) throw new Error(`no pending request ${requestId}`)
-        const _id = `msg-${this.nextId++}`
-        this.stored.push({
-            _id,
+        return this.keep({
+            _id: `msg-${this.nextId++}`,
             kind: 'response',
             sealed: {
                 header: responseHeaderFor(pending.header),
@@ -352,7 +395,6 @@ export class FakeRelayMailbox {
                 signature: b64urlEncode(new Uint8Array(64).fill(4)),
             },
         })
-        return _id
     }
 
     pendingRequestIds(): string[] {
@@ -372,10 +414,7 @@ export class FakeRelayMailbox {
                 const messageIds = args.messageIds as string[]
                 this.acks.push(messageIds)
                 if (this.failAcknowledge) throw new Error('offline')
-                for (const id of messageIds) {
-                    const index = this.stored.findIndex((m) => m._id === id)
-                    if (index >= 0) this.stored.splice(index, 1)
-                }
+                this.take(messageIds)
                 return null
             }
             if (ref !== FAKE_RELAY_API.send) throw new Error('unknown ref')
@@ -389,7 +428,7 @@ export class FakeRelayMailbox {
             const sealed = args.sealed as SealedRequest
             // Convex keeps nothing but the sealed envelope.
             this.wire.push(structuredClone(sealed))
-            await this.controller(
+            await this.receive(
                 this.tamperRequest ? this.tamperRequest(sealed) : sealed
             )
             return `request-${this.wire.length}`
@@ -414,24 +453,49 @@ export class FakeRelayMailbox {
             }
             if (ref !== FAKE_RELAY_API.responses) throw new Error('unknown ref')
             this.queried.push([...args.requestIds])
-            return this.stored.filter(
-                (m) =>
-                    m.sealed.header.controllerId === args.controllerId &&
-                    m.sealed.header.accessClientId === args.accessClientId &&
-                    args.requestIds.includes(m.sealed.header.requestId)
+            return this.held(
+                args.controllerId,
+                args.accessClientId,
+                args.requestIds
             )
         },
     } as unknown as ConvexReactClient
 
-    private async controller(sealed: SealedRequest): Promise<void> {
-        const record = await this.keyStore.load(FAKE_HOME_ID)
+    /** Replies and pushes held for any of `requestIds`. */
+    held(
+        controllerId: string,
+        accessClientId: string,
+        requestIds: string[]
+    ): Stored[] {
+        return this.stored.filter(
+            (m) =>
+                m.sealed.header.controllerId === controllerId &&
+                m.sealed.header.accessClientId === accessClientId &&
+                requestIds.includes(m.sealed.header.requestId)
+        )
+    }
+
+    /** Drops held messages, as an acknowledgement does. */
+    take(messageIds: string[]): void {
+        for (const id of messageIds) {
+            const index = this.stored.findIndex((m) => m._id === id)
+            if (index >= 0) this.stored.splice(index, 1)
+        }
+    }
+
+    /**
+     * The Controller reading one sealed request off any carrier: it opens,
+     * answers and seals the reply, or refuses it as Core does.
+     */
+    async receive(sealed: SealedRequest): Promise<void> {
+        const record = await this.keyStore.load(this.controllerId)
         let opened: ReturnType<typeof openRequest>
         try {
             opened = openRequest({
                 sealed,
                 controllerEncryptionSecret: this.controllerEncryptionSecret,
                 policy: {
-                    controllerId: FAKE_HOME_ID,
+                    controllerId: this.controllerId,
                     identityEpoch: this.identityEpoch,
                     nowMs: Date.now(),
                 },
@@ -449,6 +513,7 @@ export class FakeRelayMailbox {
             })
         } catch (error) {
             if (!(error instanceof RelayCryptoError)) throw error
+            this.refusals += 1
             const reply = this.refusal(error.code)
             if (!reply) return
             const keys = replyKeys({
@@ -461,7 +526,7 @@ export class FakeRelayMailbox {
         this.window = opened.window
         const message = JSON.parse(utf8Decode(opened.plaintext) ?? 'null')
         this.opened.push(message)
-        const reply = this.answer(message, opened.header)
+        const reply = await this.answer(message, opened.header)
         this.registerWatch(message, opened.header, opened.keys, reply)
         if (reply === undefined) {
             this.pending.push({
@@ -522,8 +587,10 @@ export class FakeRelayMailbox {
             controllerSigner: signer,
         })
         if (this.tamper) sealed = this.tamper(sealed)
-        const _id = `msg-${this.nextId++}`
-        this.stored.push({ _id, kind: 'response', sealed })
-        return _id
+        return this.keep({
+            _id: `msg-${this.nextId++}`,
+            kind: 'response',
+            sealed,
+        })
     }
 }

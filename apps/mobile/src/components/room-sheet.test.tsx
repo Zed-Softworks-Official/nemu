@@ -85,7 +85,6 @@ function routes(controller: FakeController) {
                 accessClientKeyStore={accessClientKeyStore}
                 connectors={fakeControllerConnectors(controller)}
                 controllerId={controller.controllerId}
-                lanCandidates={[controller.baseUrl]}
             >
                 <CaptureReprobe />
                 <Slot />

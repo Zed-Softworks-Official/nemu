@@ -8,6 +8,7 @@ import {
     useAccessClientPairing,
     useHomeSession,
 } from '~/components/home-session'
+import { LinkAttemptList, TypedAddressField } from '~/components/local-address'
 import { Button } from '~/components/ui/button'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
@@ -17,8 +18,15 @@ const StyledSafeAreaView = styled(SafeAreaView)
 
 /** Guides an installation that is not paired through Access Client pairing. */
 export function PairHomeScreen() {
-    const { switchHome, completePairing, pairingNotice, joining } =
-        useHomeSession()
+    const {
+        switchHome,
+        completePairing,
+        pairingNotice,
+        joining,
+        linkAttempts,
+        typedAddress,
+        setTypedAddress,
+    } = useHomeSession()
     const { home, state, pairing } = useAccessClientPairing()
 
     if (!home || !pairing) return null
@@ -53,6 +61,18 @@ export function PairHomeScreen() {
                         joining={joining}
                         state={state}
                     />
+                    {state.phase === 'failed' &&
+                    LINK_FAILURES.has(state.reason) ? (
+                        <LinkAttemptList attempts={linkAttempts} />
+                    ) : null}
+                    {state.phase === 'idle' ||
+                    state.phase === 'failed' ||
+                    state.phase === 'cancelled' ? (
+                        <TypedAddressField
+                            address={typedAddress}
+                            onChange={setTypedAddress}
+                        />
+                    ) : null}
                 </View>
 
                 <View className="gap-3">
@@ -102,6 +122,12 @@ export function PairHomeScreen() {
         </View>
     )
 }
+
+/** Failures where the phone looked for the Controller matters. */
+const LINK_FAILURES = new Set<string>([
+    'not_on_home_network',
+    'controller_id_mismatch',
+])
 
 function inFlight(state: AccessClientPairingState): boolean {
     return (

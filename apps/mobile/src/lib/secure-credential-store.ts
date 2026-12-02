@@ -10,6 +10,7 @@ import * as SecureStore from 'expo-secure-store'
 
 import type { MobileHome } from '~/components/home-session'
 import type { HomeSubnetStore } from '~/lib/home-network'
+import type { TypedAddressStore } from '~/lib/local-link-reach'
 
 /** SecureStore keys allow only alphanumerics, `.`, `-`, and `_`. */
 function secureSegment(value: string): string {
@@ -112,6 +113,40 @@ export function createSecureHomeSubnetStore(
         get: (controllerId) => SecureStore.getItem(key(controllerId)),
         set(controllerId, subnet) {
             SecureStore.setItem(key(controllerId), subnet)
+        },
+        clear(controllerId) {
+            void SecureStore.deleteItemAsync(key(controllerId))
+        },
+    }
+}
+
+/** The IP address typed for each Home: it stays on this phone. */
+export function createSecureTypedAddressStore(
+    accountId: string
+): TypedAddressStore {
+    const key = (controllerId: string) =>
+        accountKey(accountId, `home-address.${secureSegment(controllerId)}`)
+    return {
+        get: (controllerId) => SecureStore.getItem(key(controllerId)),
+        set(controllerId, address) {
+            SecureStore.setItem(key(controllerId), address)
+        },
+        clear(controllerId) {
+            void SecureStore.deleteItemAsync(key(controllerId))
+        },
+    }
+}
+
+/** Where each Home's Local link last opened, on this phone. */
+export function createSecureLastHostStore(
+    accountId: string
+): TypedAddressStore {
+    const key = (controllerId: string) =>
+        accountKey(accountId, `last-host.${secureSegment(controllerId)}`)
+    return {
+        get: (controllerId) => SecureStore.getItem(key(controllerId)),
+        set(controllerId, host) {
+            SecureStore.setItem(key(controllerId), host)
         },
         clear(controllerId) {
             void SecureStore.deleteItemAsync(key(controllerId))
