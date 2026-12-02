@@ -323,3 +323,45 @@ async fn revoking_an_access_client_ends_its_tails_at_once() {
     .await
     .expect("the revoked Access Client's tail ends");
 }
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_tail_ends_after_thirty_minutes_without_a_word_from_its_client_on_its_link() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let logs = FakeLogReader::answering(&[], false);
+    let home = reading(&logs).await;
+    let mut owner = home.client("user_owner", "owner", 1).await;
+    let mut link = link(&home);
+    let (reply, mut tail) = owner
+        .tail(
+            &home,
+            &link,
+            json!({ "requestId": "tail-1", "service": "core" }),
+        )
+        .await;
+    assert_eq!(reply, started("tail-1", &[], false));
+    tokio::time::pause();
+
+    tokio::time::advance(std::time::Duration::from_secs(29 * 60)).await;
+    let sent = owner.seal("still-here", json!({ "type": "getSession" }));
+    assert_eq!(
+        home.exchange_on(link.path, &owner, &sent).await["type"],
+        "session"
+    );
+    tokio::time::advance(std::time::Duration::from_secs(29 * 60)).await;
+    // A line pushed to the client is not a word from it.
+    logs.append("still here").await;
+    let push = next_link_push(&mut link.pushes).await;
+    assert_eq!(
+        owner.open_push(&mut tail, &push),
+        json!({ "type": "serviceLogLine", "requestId": "tail-1", "line": "still here" })
+    );
+    tokio::time::advance(std::time::Duration::from_secs(60)).await;
+
+    let push = next_link_push(&mut link.pushes).await;
+    assert_eq!(
+        owner.open_push(&mut tail, &push),
+        json!({ "type": "serviceLogTailEnded", "requestId": "tail-1", "reason": "idle" })
+    );
+    assert_eq!(logs.live_tails(), 0);
+}

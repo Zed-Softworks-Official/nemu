@@ -155,10 +155,11 @@ async fn handle(
     let Some(caller) = caller else {
         return Ok(None);
     };
-    if let Some(link) = link
-        && !state.open_links.claim(link, caller.id)
-    {
-        return Ok(None);
+    if let Some(link) = link {
+        if !state.open_links.claim(link, caller.id) {
+            return Ok(None);
+        }
+        state.open_links.heard(link);
     }
     if !relay_requests::advance_window(&state.home.db, caller.id, window, opened.window).await? {
         // Another delivery of a request moved the window first.
