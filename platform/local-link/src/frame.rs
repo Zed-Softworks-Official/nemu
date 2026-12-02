@@ -8,12 +8,12 @@
 
 use bytes::BytesMut;
 
-pub const MAX_FRAME: usize = 64 * 1024;
+pub(crate) const MAX_FRAME: usize = 64 * 1024;
 const MAX_SLICE: usize = MAX_FRAME - 1;
 const MORE: u8 = 0;
 const LAST: u8 = 1;
 
-pub fn split(message: &[u8]) -> Vec<BytesMut> {
+pub(crate) fn split(message: &[u8]) -> Vec<BytesMut> {
     if message.is_empty() {
         return vec![BytesMut::from(&[LAST][..])];
     }
@@ -31,7 +31,7 @@ pub fn split(message: &[u8]) -> Vec<BytesMut> {
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
-pub enum FrameError {
+pub(crate) enum FrameError {
     #[error("a frame has no flag byte")]
     Empty,
     #[error("a frame has the unknown flag {0}")]
@@ -42,20 +42,20 @@ pub enum FrameError {
     MessageTooLarge(usize),
 }
 
-pub struct Reassembler {
+pub(crate) struct Reassembler {
     partial: Vec<u8>,
     max_message: usize,
 }
 
 impl Reassembler {
-    pub fn new(max_message: usize) -> Self {
+    pub(crate) fn new(max_message: usize) -> Self {
         Self {
             partial: Vec::new(),
             max_message,
         }
     }
 
-    pub fn push(&mut self, frame: &[u8]) -> Result<Option<Vec<u8>>, FrameError> {
+    pub(crate) fn push(&mut self, frame: &[u8]) -> Result<Option<Vec<u8>>, FrameError> {
         if frame.len() > MAX_FRAME {
             return Err(FrameError::FrameTooLarge);
         }
