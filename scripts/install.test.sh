@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Tests scripts/install.sh without installing anything: the claim link it
+# prints names the Controller ID that Core reports, and the dashboard reads it
+# from `controller`.
+#
+# Usage: scripts/install.test.sh
+
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+root="$(cd "$here/.." && pwd)"
+
+failed=0
+fail() {
+  echo "not ok - $*" >&2
+  failed=1
+}
+
+controller="ctl_7f3a9c"
+
+# A stand-in for curl that answers Core's /api/identify.
+stubs="$(mktemp -d)"
+trap 'rm -rf "$stubs"' EXIT
+cat >"$stubs/curl" <<STUB
+#!/bin/sh
+case "\$*" in
+  *http://127.0.0.1:6368/api/identify*) printf '{"controllerId":"${controller}","name":"Home"}\n' ;;
+  *) exit 7 ;;
+esac
+STUB
+chmod +x "$stubs/curl"
+
+link="$(PATH="$stubs:$PATH" NEMU_INSTALL_SOURCED=1 sh -c '. "$1"; claim_link "$(controller_id)"' sh "$root/scripts/install.sh")"
+expected="https://app.nemu.sh/setup?controller=${controller}"
+[[ "$link" == "$expected" ]] || fail "claim link: got '$link', want '$expected'"
+
+odd="$(NEMU_INSTALL_SOURCED=1 sh -c '. "$1"; claim_link "a b/c"' sh "$root/scripts/install.sh")"
+[[ "$odd" == "https://app.nemu.sh/setup?controller=a%20b%2Fc" ]] || fail "claim link does not encode the Controller ID: '$odd'"
+
+grep -q "params.has('controller')" "$root/apps/dashboard/src/app/setup/page.tsx" \
+  || fail "the dashboard setup page no longer reads the controller parameter"
+
+if grep -nE 'https://[^ ]*:6368|lan\.nemu\.sh|NEMU_LAN_ZONE=|NEMU_TLS' "$root/scripts/install.sh" | grep -v "sed -i"; then
+  fail "install.sh still names LAN HTTPS, lan.nemu.sh, or the LAN TLS settings"
+fi
+
+if [[ -f "$root/apps/web/public/install.sh" ]] && ! cmp -s "$root/scripts/install.sh" "$root/apps/web/public/install.sh"; then
+  fail "apps/web/public/install.sh differs from scripts/install.sh"
+fi
+
+if [[ "$failed" -ne 0 ]]; then
+  exit 1
+fi
+echo "ok - install.sh prints a claim link with the Controller ID"
