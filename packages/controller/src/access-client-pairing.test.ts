@@ -1,5 +1,5 @@
-// The Access Client pairing state machine with discovery and the Controller
-// faked: LAN Controllers over real HTTP. Pairing asks Convex nothing.
+// The Access Client pairing state machine with the Controller faked behind
+// an in-memory Local link. Pairing asks Convex nothing.
 
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
@@ -14,29 +14,38 @@ import {
     type AccessClientPairingState,
     createAccessClientPairing,
 } from './access-client-pairing.ts'
-import { identifyController } from './discovery.ts'
 import {
-    FakeLanController,
-    type FakeLanControllerOptions,
-} from './fake-lan-controller.ts'
-import { pairLocally } from './local-pairing.ts'
+    FakePairingController,
+    type FakePairingControllerOptions,
+} from './fake-pairing-controller.ts'
+import { pairOverLocalLink } from './local-link-pairing.ts'
+import { FakeLinkController } from './transports/fake-local-link.ts'
+import { dataChannelPipe } from './transports/link-pipes.ts'
+import { LocalLink } from './transports/local-link.ts'
 
-const started: FakeLanController[] = []
+const links: LocalLink[] = []
 
 afterEach(() => {
-    for (const lan of started.splice(0)) lan.stop()
+    for (const link of links.splice(0)) link.close()
 })
 
-async function lanController(options: FakeLanControllerOptions = {}) {
-    const lan = await new FakeLanController(options).start()
-    started.push(lan)
-    return lan
+async function lanController(options: FakePairingControllerOptions = {}) {
+    return new FakePairingController(options)
+}
+
+/** Opens a Local link to `controller`'s Core. */
+async function linkTo(controller: FakePairingController) {
+    const core = new FakeLinkController({ pairing: controller })
+    const link = new LocalLink(dataChannelPipe(core.connect()))
+    links.push(link)
+    return link
 }
 
 function setup(
-    home: FakeLanController,
+    home: FakePairingController,
     options: {
-        candidates?: string[]
+        /** The Controller the link reaches; `home` unless set. */
+        reaches?: FakePairingController
         overrides?: Partial<AccessClientPairingOptions>
         onAwaitingApproval?: (approvalId: string) => void
     } = {}
@@ -44,11 +53,10 @@ function setup(
     const keyStore = createMemoryAccessClientKeyStore()
     const pairing = createAccessClientPairing({
         home: { controllerId: home.controllerId, name: 'Beach House' },
-        lanCandidates: options.candidates ?? [home.baseUrl],
         keyStore,
-        identify: (baseUrl) => identifyController(baseUrl, 1_000),
-        pairOnLan: async (baseUrl, staging, progress) => {
-            await pairLocally(baseUrl, {
+        openLocalLink: () => linkTo(options.reaches ?? home),
+        pairOnLocalLink: async (link, staging, progress) => {
+            await pairOverLocalLink(link, {
                 ...progress,
                 controllerId: home.controllerId,
                 clientLabel: 'Kitchen phone',
@@ -77,7 +85,7 @@ function failedReason(state: AccessClientPairingState) {
 }
 
 describe('Access Client pairing for the selected Home', () => {
-    it('claims or accepts an Invitation on LAN without a code', async () => {
+    it('claims or accepts an Invitation on a Local link without a code', async () => {
         const home = await lanController()
         const { pairing, keyStore, states } = setup(home)
 
@@ -116,65 +124,32 @@ describe('Access Client pairing for the selected Home', () => {
         )
         assert.deepEqual(home.pairingTokens, [])
         assert.equal(
-            home.requests.some((r) => r.path.endsWith('/pair')),
+            home.handshakes.some((message) => message.type === 'pair'),
             false
         )
         assert.equal(await keyStore.load(home.controllerId), null)
     })
 
-    it('picks this Home by controllerId among several answering Controllers', async () => {
+    it('reports a link to another Home’s Controller as wrong_home', async () => {
         const neighbour = await lanController()
         const home = await lanController()
-        const { pairing, keyStore } = setup(home, {
-            candidates: [neighbour.baseUrl, home.baseUrl],
-        })
-
-        await pairing.start()
-
-        assert.equal(pairing.getState().phase, 'paired')
-        assert.ok(await keyStore.load(home.controllerId))
-        // The neighbour answered first and was only asked who it is.
-        assert.deepEqual(
-            neighbour.requests.map((r) => r.path),
-            ['/api/identify']
-        )
-    })
-
-    it('reports a LAN with only another Home’s Controller as wrong_home', async () => {
-        const neighbour = await lanController()
-        const home = await lanController()
-        const { pairing } = setup(home, { candidates: [neighbour.baseUrl] })
+        const { pairing, keyStore } = setup(home, { reaches: neighbour })
 
         await pairing.start()
 
         assert.equal(failedReason(pairing.getState()), 'wrong_home')
+        assert.deepEqual(neighbour.pairingTokens, [])
+        assert.equal(await keyStore.load(home.controllerId), null)
     })
 
-    it('asks to finish install first when only an unregistered Controller answers', async () => {
-        const home = await lanController()
-        const { pairing } = setup(home, {
-            overrides: {
-                identify: async () => ({
-                    registered: false,
-                    name: 'Test Home',
-                }),
-            },
-        })
-
-        await pairing.start()
-
-        const state = pairing.getState()
-        assert.equal(failedReason(state), 'controller_unregistered')
-        assert.match(
-            state.phase === 'failed' ? state.message : '',
-            /finish install/i
-        )
-    })
-
-    it('asks a Member to pair at home when the Home is not on this network', async () => {
+    it('asks a Member to pair at home when no Local link opens', async () => {
         const home = await lanController()
         const { pairing, keyStore, states } = setup(home, {
-            candidates: ['http://127.0.0.1:1'],
+            overrides: {
+                openLocalLink: async () => {
+                    throw new Error('No route to the Controller')
+                },
+            },
         })
 
         await pairing.start()
@@ -273,7 +248,7 @@ describe('Access Client pairing for the selected Home', () => {
         const home = await lanController()
         const { pairing, keyStore } = setup(home, {
             overrides: {
-                pairOnLan: async () => {
+                pairOnLocalLink: async () => {
                     throw new ApiError(
                         'tombstoned_access_client',
                         'This Access Client was revoked',
@@ -322,8 +297,8 @@ describe('Access Client pairing for the selected Home', () => {
         })
         const { pairing, keyStore } = setup(home, {
             overrides: {
-                pairOnLan: async (baseUrl, staging, progress) => {
-                    await pairLocally(baseUrl, {
+                pairOnLocalLink: async (link, staging, progress) => {
+                    await pairOverLocalLink(link, {
                         ...progress,
                         controllerId: home.controllerId,
                         clientLabel: 'Kitchen phone',

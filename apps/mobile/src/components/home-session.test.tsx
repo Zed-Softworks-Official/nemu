@@ -93,20 +93,13 @@ function setup(options?: {
         connectors: {
             ...fakeControllerConnectors(controller),
             openLocalLink: noLocalLink,
-            discover: async () =>
-                controller.lanReachable
-                    ? {
-                          baseUrl: controller.baseUrl,
-                          health: { status: 'ok' },
-                      }
-                    : null,
-            // Whichever LAN address pairing asks, this Home answers.
-            identify: async () => {
-                if (!controller.lanReachable) {
-                    throw new Error('Network Error')
-                }
-                return controller.identity()
-            },
+        },
+        // Whichever address pairing asks, this Home answers.
+        identify: async () => {
+            if (!controller.lanReachable) {
+                throw new Error('Network Error')
+            }
+            return controller.identity()
         },
         pairOnLink: async (_home, _link, staging, progress) => {
             progress.onStep?.({ step: 'pairing' })
@@ -345,9 +338,9 @@ describe('Returning to a paired Home', () => {
         }
         // The Controller answers on the LAN, but only Local links and the
         // Relay are the app's paths to it.
+        // Every address the phone asks answers as this Home.
+        services.identify = async () => controller.identity()
         services.connectors = {
-            // Every address the phone asks answers as this Home.
-            identify: async () => controller.identity(),
             createRelayTransport: fake.createRelayTransport,
         }
         await render(tree([LAKE]))

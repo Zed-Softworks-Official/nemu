@@ -276,31 +276,6 @@ describe('Service log sheet on the Home network', () => {
         expect(screen.queryByText('after the end')).toBeNull()
     })
 
-    it('reads a snapshot while the LAN socket reconnects, and tails once it reopens', async () => {
-        const controller = lake('owner')
-        await openSystem(controller)
-        await happen(() => controller.dropLanSocket())
-        await press(await screen.findByRole('button', { name: /^Core: Up/ }))
-
-        expect(await screen.findByText('listening on :8443')).toBeTruthy()
-        expect(screen.getByText('Live tail is reconnecting')).toBeTruthy()
-        expect(
-            screen.queryByText('Live tail needs the Home network')
-        ).toBeNull()
-        expect(controller.serviceLogRequests).toEqual([
-            { via: 'lan', service: 'core' },
-        ])
-
-        await happen(() => controller.reopenLanSocket())
-        expect(controller.serviceLogTailRequests).toEqual([])
-        await press(screen.getByRole('button', { name: 'Try again' }))
-
-        expect(await live()).toBeTruthy()
-        expect(
-            controller.serviceLogTailRequests.map((request) => request.via)
-        ).toEqual(['lan'])
-    })
-
     it('says when the snapshot left older lines out', async () => {
         const controller = lake('owner')
         controller.serviceLog = { lines: ['the newest line'], truncated: true }

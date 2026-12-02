@@ -126,7 +126,6 @@ async function home() {
             localLinkRetryMs: 1_000,
             updateMemoryStore,
             connectors: {
-                discover: async () => null,
                 createRelayTransport: () => null,
                 openLocalLink: async () =>
                     new LocalLink(dataChannelPipe(core.connect())),
@@ -136,7 +135,7 @@ async function home() {
                         createPeerConnection: () =>
                             new FakePeerConnection(updater),
                     }),
-                probeLanUpdateStatus: async () => {
+                readUpdaterStatus: async () => {
                     probes += 1
                     throw new Error('the browser has no plain-HTTP path')
                 },

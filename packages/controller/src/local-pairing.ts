@@ -27,7 +27,6 @@ import type {
     AccessClientKeyStore,
     AccessClientKeys,
 } from './access-client-keys.ts'
-import { createControllerHttp } from './http.ts'
 import {
     type GetPairingToken,
     requestPairingToken,
@@ -66,40 +65,15 @@ export type PairLocallyInput = LocalPairingProgress & {
     pollIntervalMs?: number
 }
 
-export type PairLocallyResult = {
-    baseUrl: string
-    enrollment: AccessClientEnrollment
-}
-
 /**
- * Where a pairing run's messages go: the LAN HTTP routes, or a Local
- * link's handshakes. Each returns Core's answer unparsed, or throws its
- * refusal as an `ApiError` carrying Core's code.
+ * Where a pairing run's messages go: a Local link's handshakes. Each
+ * returns Core's answer unparsed, or throws its refusal as an `ApiError`
+ * carrying Core's code.
  */
 export type PairingChannel = {
     start(): Promise<unknown>
     pair(request: SealedPairRequest): Promise<unknown>
     approvalStatus(approvalId: string): Promise<unknown>
-}
-
-function httpPairingChannel(baseUrl: string): PairingChannel {
-    const http = createControllerHttp(baseUrl, { timeoutMs: 8_000 })
-    return {
-        start: async () => (await http.post('/api/pairing/runs')).data,
-        pair: async (request) =>
-            (
-                await http.post(
-                    `/api/pairing/runs/${encodeURIComponent(request.runId)}/pair`,
-                    request
-                )
-            ).data,
-        approvalStatus: async (approvalId) =>
-            (
-                await http.get(
-                    `/api/pairing/approvals/${encodeURIComponent(approvalId)}`
-                )
-            ).data,
-    }
 }
 
 const DEFAULT_POLL_INTERVAL_MS = 2_000
@@ -167,7 +141,7 @@ function transient(error: unknown): boolean {
 }
 
 /**
- * Pairs on the home network without a code:
+ * Pairs without a code:
  *
  * 1. starts a run and checks that the Controller's signed start is signed by
  *    the key `controllerId` derives from (nothing secret is made or sent
@@ -178,16 +152,6 @@ function transient(error: unknown): boolean {
  * 4. verifies the Access grant and pins the Controller's keys from the
  *    verified start.
  */
-export async function pairLocally(
-    baseUrl: string,
-    input: PairLocallyInput
-): Promise<PairLocallyResult> {
-    const normalized = baseUrl.replace(/\/$/, '')
-    const enrollment = await pairOver(httpPairingChannel(normalized), input)
-    return { baseUrl: normalized, enrollment }
-}
-
-/** Runs the steps of `pairLocally` over `channel`. */
 export async function pairOver(
     channel: PairingChannel,
     input: PairLocallyInput

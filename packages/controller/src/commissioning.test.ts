@@ -20,7 +20,6 @@ async function connectTo(controller: FakeController) {
         accessClientKeyStore: fakeAccessClientKeyStore({
             [controller.controllerId]: 'client',
         }),
-        lanCandidates: [controller.baseUrl],
         connectors: fakeControllerConnectors(controller),
     })
     connections.push(connection)

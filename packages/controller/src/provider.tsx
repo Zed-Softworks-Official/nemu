@@ -121,7 +121,7 @@ type ControllerContextValue = {
     ) => Promise<void>
     forgetDevice: (deviceId: string) => Promise<void>
     /**
-     * Device and Room setup over LAN or Relay. Each rejects with an
+     * Device and Room setup over a Local link or Relay. Each rejects with an
      * `ApiError` whose `code` comes from the Controller, for example
      * `inactive_membership`, `destination_not_found`, or
      * `unsupported_action`.
@@ -163,17 +163,18 @@ export type ControllerProviderProps = {
     convex?: ConvexReactClient
     relayApi?: RelayApi
     /**
-     * This client's Access Client keys. Local sessions and sealed Relay
-     * requests are made with them; they are the only credential.
+     * This client's Access Client keys. Every request is sealed with them,
+     * on a Local link or the Relay; they are the only credential.
      */
     accessClientKeyStore: AccessClientKeyStore
-    lanCandidates?: string[]
+    /** How long a Local link may take to open and first answer. */
+    localLinkTimeoutMs?: number
     /**
      * The Convex setup mailbox. With `convex`, the browser reaches the
      * Controller over a WebRTC Local link first (ADR-0044).
      */
     localLinkSetupApi?: LocalLinkSetupApi
-    /** The selected Home. Scopes LAN discovery, Relay, and keys. */
+    /** The selected Home. Scopes its Local link, Relay, and keys. */
     controllerId?: string | null
     /** Replace network access, e.g. with `fakeControllerConnectors`. */
     connectors?: Partial<ControllerConnectors>
@@ -181,7 +182,7 @@ export type ControllerProviderProps = {
     connection?: ControllerConnection
     /** Auto-start connection manager (default true). */
     autoStart?: boolean
-    /** False until Convex has a user token. Local discovery still runs. */
+    /** False until Convex has a user token. Local links still open. */
     relayAllowed?: boolean
     /** Keeps the last-seen Update across app restarts. */
     updateMemoryStore?: UpdateMemoryStore
@@ -192,7 +193,7 @@ export function ControllerProvider({
     convex,
     relayApi,
     accessClientKeyStore,
-    lanCandidates,
+    localLinkTimeoutMs,
     localLinkSetupApi,
     controllerId,
     connectors,
@@ -211,7 +212,7 @@ export function ControllerProvider({
                 convex,
                 relayApi,
                 accessClientKeyStore,
-                lanCandidates,
+                localLinkTimeoutMs,
                 localLinkSetupApi,
                 controllerId,
                 connectors,
@@ -223,7 +224,7 @@ export function ControllerProvider({
             convex,
             relayApi,
             accessClientKeyStore,
-            lanCandidates,
+            localLinkTimeoutMs,
             localLinkSetupApi,
             controllerId,
             connectors,
@@ -588,7 +589,7 @@ const APPROVALS_REFRESH_MS = 15_000
 /**
  * Pending Access Client approval requests this Access Client may decide
  * (ADR-0039), oldest first: its own Membership's, or every Membership's for
- * an Owner. Over LAN they follow the live events; over Relay they are read
+ * an Owner. Over a Local link they follow the live events; over Relay they are read
  * again every 15 s. `decide` approves or denies one over either path and
  * keeps the Controller's refusal code.
  */
@@ -768,7 +769,7 @@ export function useDevicePairing(): {
     commissionProgress: CommissionProgress | null
     /**
      * The Protocol-neutral step commissioning has reached, or the step that
-     * failed. Arrives the same over LAN and over Relay.
+     * failed. Arrives the same over a Local link and over Relay.
      */
     commissioningStep: CommissioningProgress | null
     /** Connected over Relay, which never carries a Matter pairing code. */

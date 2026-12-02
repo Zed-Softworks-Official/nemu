@@ -70,7 +70,7 @@ describe('Service log page', () => {
     })
 
     for (const lanReachable of [true, false]) {
-        it(`shows the last day of the service's redacted lines over ${lanReachable ? 'LAN' : 'Relay'}`, async () => {
+        it(`shows the last day of the service's redacted lines over ${lanReachable ? 'a Local link' : 'Relay'}`, async () => {
             const controller = home({ lanReachable })
             controller.serviceLog = {
                 lines: ['zigbee started', 'coordinator [redacted]'],
@@ -272,53 +272,6 @@ describe('Service log page', () => {
             ).toBeInTheDocument()
         })
 
-        it('reads a snapshot over LAN while the LAN socket reconnects, then tails again once it is back', async () => {
-            const controller = home()
-            controller.serviceLog = {
-                lines: ['core started'],
-                truncated: false,
-            }
-            renderWithController(<ServiceLog service="core" />, controller)
-            await shownLines()
-            const range = screen.getByRole('group', { name: 'Since' })
-
-            act(() => controller.dropLanSocket())
-            const frozen = await screen.findByRole('status')
-            expect(
-                within(frozen).getByText('Live tail needs the Home network')
-            ).toBeInTheDocument()
-            fireEvent.click(within(range).getByRole('button', { name: '1 h' }))
-
-            await waitFor(() =>
-                expect(
-                    screen.getByText('Snapshot. Live tail is reconnecting.')
-                ).toBeInTheDocument()
-            )
-            expect(
-                screen.queryByText(
-                    'Snapshot. Live tail works on your Home network.'
-                )
-            ).not.toBeInTheDocument()
-            expect(controller.serviceLogRequests).toEqual([
-                {
-                    via: 'lan',
-                    service: 'core',
-                    since: '2026-11-30T13:05:00.000Z',
-                },
-            ])
-
-            act(() => controller.reopenLanSocket())
-            expect(controller.serviceLogTailRequests).toHaveLength(1)
-            fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
-
-            await waitFor(() =>
-                expect(screen.getByText('Live')).toBeInTheDocument()
-            )
-            expect(
-                controller.serviceLogTailRequests.map((request) => request.via)
-            ).toEqual(['lan', 'lan'])
-        })
-
         it('freezes after 30 minutes without activity, and resumes with a new tail', async () => {
             const controller = home()
             controller.serviceLog = {
@@ -425,20 +378,20 @@ describe('Service log page', () => {
             [controller.controllerId]: DASHBOARD_ACCESS_CLIENT_ID,
         })
         const connectors = fakeControllerConnectors(controller)
-        const page = (lanCandidates: string[]) => (
+        // New connectors make a new Controller connection.
+        const page = () => (
             <ControllerProvider
                 accessClientKeyStore={keys}
-                connectors={connectors}
+                connectors={{ ...connectors }}
                 controllerId={controller.controllerId}
-                lanCandidates={lanCandidates}
             >
                 <ServiceLog service="core" />
             </ControllerProvider>
         )
-        const view = render(page([controller.baseUrl]))
+        const view = render(page())
         expect(await shownLines()).toEqual(['core started'])
 
-        view.rerender(page([controller.baseUrl]))
+        view.rerender(page())
 
         await waitFor(() =>
             expect(controller.serviceLogTailRequests).toHaveLength(2)

@@ -11,6 +11,7 @@ import {
     type LocalPairingProgress,
     type PairAgainReason,
     type RelayApi,
+    readUpdaterStatusAt,
     type UpdateMemoryStore,
     useController,
 } from '@nemu/controller'
@@ -105,6 +106,11 @@ export type HomeSessionServices = {
     connectors?: Partial<ControllerConnectors>
     /** This phone's network state; expo-network by default. */
     network?: NetworkReader
+    /**
+     * Asks the Controller at a URL who it is; `identifyController` by
+     * default.
+     */
+    identify?: (baseUrl: string) => Promise<IdentifyResponse>
     /**
      * Pairing on a Local link to the Home's Controller
      * (`pairOverLocalLink` with `keyStore: staging` and `progress`). The
@@ -276,6 +282,7 @@ export function HomeSessionProvider({
         connectors,
         network,
         browseLan,
+        identify: askWho,
     } = services
     const openLink = services.openLink ?? openAppLink
     const [selectedId, setSelectedId] = useState(() => activeHomeStore.get())
@@ -424,10 +431,8 @@ export function HomeSessionProvider({
 
     const identify = useCallback(
         (baseUrl: string) =>
-            connectors?.identify
-                ? connectors.identify(baseUrl)
-                : identifyController(baseUrl),
-        [connectors]
+            askWho ? askWho(baseUrl) : identifyController(baseUrl),
+        [askWho]
     )
 
     const findControllers = useCallback(
@@ -552,8 +557,7 @@ export function HomeSessionProvider({
     const controllerConnectors = useMemo<Partial<ControllerConnectors>>(
         () => ({
             // At home the app reaches the Controller only over its Local
-            // link, never the LAN HTTP routes.
-            discover: async () => null,
+            // link (ADR-0044).
             openLocalLink: ({ controllerId, signal }) =>
                 reachHome(
                     {
@@ -563,14 +567,17 @@ export function HomeSessionProvider({
                     },
                     signal
                 ),
+            // While Core restarts, the Updater answers its status in plain
+            // HTTP at the host the Local link last opened at.
+            readUpdaterStatus: async ({ controllerId }) => {
+                const host = lastHosts.current.get(controllerId) ?? homeAddress
+                if (!host) throw new Error('No address for this Home')
+                return readUpdaterStatusAt(host)
+            },
             ...connectors,
             onHomeNetwork: homeNetwork.check,
         }),
         [connectors, homeNetwork, reachHome, homeName, homeAddress]
-    )
-    const lanCandidates = useMemo(
-        () => (homeAddress ? [identifyUrl(homeAddress)] : NO_CANDIDATES),
-        [homeAddress]
     )
 
     const value = useMemo(
@@ -621,7 +628,8 @@ export function HomeSessionProvider({
                 controllerId={activeHome?.controllerId ?? null}
                 convex={convex}
                 key={activeHome?.controllerId ?? 'no-home'}
-                lanCandidates={lanCandidates}
+                // mDNS browsing, then `identify` at each address it found.
+                localLinkTimeoutMs={15_000}
                 relayAllowed={relayAllowed}
                 relayApi={relayApi}
                 updateMemoryStore={updateMemoryStore}
@@ -637,7 +645,6 @@ export function HomeSessionProvider({
 }
 
 const NO_ATTEMPTS: LinkAttempt[] = []
-const NO_CANDIDATES: string[] = []
 
 function isMismatch(error: unknown): boolean {
     return (

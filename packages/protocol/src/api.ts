@@ -50,7 +50,6 @@ export const registeredIdentitySchema = z.object({
     controllerId: z.string(),
     name: z.string(),
     version: z.string().optional(),
-    lanHostname: z.string().optional(),
     /** Whether the Controller accepts a First-Owner claim now. Never who claimed it. */
     claimable: z.boolean().optional(),
 })
@@ -243,35 +242,6 @@ export const pairingConfirmResponseSchema = z.object({
 })
 export type PairingConfirmResponse = z.infer<
     typeof pairingConfirmResponseSchema
->
-
-export const localSessionChallengeResponseSchema = z.object({
-    nonce: z.string(),
-})
-export type LocalSessionChallengeResponse = z.infer<
-    typeof localSessionChallengeResponseSchema
->
-
-export const openLocalSessionRequestSchema = z.object({
-    accessClientId: z.string(),
-    nonce: z.string(),
-    signature: z.string(),
-    /**
-     * The Access Client's fresh 32-byte nonce (base64url). A refusal that
-     * means "pair again" is signed over it (`relay-crypto` `LanRefusal`).
-     */
-    clientNonce: z.string(),
-})
-export type OpenLocalSessionRequest = z.infer<
-    typeof openLocalSessionRequestSchema
->
-
-export const openLocalSessionResponseSchema = z.object({
-    session: z.string(),
-    expiresInSeconds: z.number().int().positive(),
-})
-export type OpenLocalSessionResponse = z.infer<
-    typeof openLocalSessionResponseSchema
 >
 
 /** One Access Client of the Home. `id` is its Access Client ID. */

@@ -12,7 +12,7 @@ export const DASHBOARD_ACCESS_CLIENT_ID = 'dashboard-access-client'
 
 /**
  * Render dashboard UI against a fake Controller through the shared
- * Controller client, so tests run the real LAN-then-Relay selection with
+ * Controller client, so tests run the real Local-link-then-Relay selection with
  * this browser's Access Client keys.
  */
 export function renderWithController(
@@ -27,7 +27,6 @@ export function renderWithController(
             accessClientKeyStore={accessClientKeyStore}
             connectors={fakeControllerConnectors(controller)}
             controllerId={controller.controllerId}
-            lanCandidates={[controller.baseUrl]}
         >
             {ui}
         </ControllerProvider>

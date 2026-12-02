@@ -66,7 +66,6 @@ function connect(
     const connection = new ControllerConnection({
         controllerId: HOME,
         accessClientKeyStore: fakeAccessClientKeyStore({ [HOME]: 'client-a' }),
-        lanCandidates: [controller.baseUrl],
         reprobeIntervalMs: 1_000,
         updateMemoryStore,
         connectors: fakeControllerConnectors(controller),

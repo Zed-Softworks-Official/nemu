@@ -1,13 +1,10 @@
 import {
     ApiError,
-    CONTROLLER_UNREGISTERED_ERROR_CODE,
-    identifyResponseSchema,
     type PairingConfirmResponse,
     type PairingExchangeRequest,
     pairingConfirmResponseSchema,
     pairingExchangeRequestSchema,
     pairingExchangeResponseSchema,
-    type RegisteredIdentity,
     startPairingResponseSchema,
 } from '@nemu/protocol'
 import {
@@ -21,12 +18,10 @@ import {
     GrantError,
     verifyGrant,
 } from '@nemu/protocol/relay-crypto'
-import type { AxiosInstance } from 'axios'
 import type {
     AccessClientEnrollment,
     AccessClientKeyStore,
 } from './access-client-keys.ts'
-import { createControllerHttp } from './http.ts'
 
 /** Error code when there is no Clerk session to pair with. */
 export const SIGNED_OUT_ERROR_CODE = 'signed_out'
@@ -64,16 +59,10 @@ export type PairWithRecoveryKeyInput = {
     recoveryKey: string
     clientLabel: string
     getToken: GetPairingToken
-    /** Refuse to pair when the Controller is not this Home. */
-    expectedControllerId?: string
+    /** The Home to pair with; a run from another Controller is refused. */
+    controllerId: string
     /** Where the new Access Client keys and Access grant are kept. */
     keyStore: AccessClientKeyStore
-}
-
-export type PairWithRecoveryKeyResult = {
-    baseUrl: string
-    identity: RegisteredIdentity
-    enrollment: AccessClientEnrollment
 }
 
 /** Error code when the Access grant does not match the pairing. */
@@ -85,32 +74,8 @@ export const INVALID_GRANT_ERROR_CODE = 'invalid_grant'
  */
 export const INVALID_RECOVERY_KEY_ERROR_CODE = 'invalid_recovery_key'
 
-/** Error code when a LAN Controller is not the selected Home. */
+/** Error code when the Controller is not the selected Home. */
 export const WRONG_HOME_ERROR_CODE = 'wrong_home'
-
-async function identifyHome(
-    http: AxiosInstance,
-    expectedControllerId: string | undefined
-): Promise<RegisteredIdentity> {
-    const identifyRes = await http.get('/api/identify')
-    const identity = identifyResponseSchema.parse(identifyRes.data)
-    if (!identity.registered) {
-        throw new ApiError(
-            CONTROLLER_UNREGISTERED_ERROR_CODE,
-            'This Controller has not registered with Nemu cloud yet'
-        )
-    }
-    if (
-        expectedControllerId &&
-        identity.controllerId !== expectedControllerId
-    ) {
-        throw new ApiError(
-            WRONG_HOME_ERROR_CODE,
-            'This Controller belongs to a different Home'
-        )
-    }
-    return identity
-}
 
 function decode(text: string): Uint8Array {
     const bytes = b64urlDecode(text)
@@ -179,8 +144,7 @@ function invalidRecoveryKey(): ApiError {
  * No bearer token is issued or kept.
  */
 /**
- * Where a Recovery Key run's messages go: the LAN HTTP routes, or a Local
- * link's handshakes. Each returns Core's answer unparsed, or throws its
+ * Where a Recovery Key run's messages go: a Local link's handshakes. Each returns Core's answer unparsed, or throws its
  * refusal as an `ApiError` carrying Core's code.
  */
 export type RecoveryPairingChannel = {
@@ -189,48 +153,15 @@ export type RecoveryPairingChannel = {
     confirm(runId: string, tagA: string): Promise<unknown>
 }
 
-function httpRecoveryChannel(http: AxiosInstance): RecoveryPairingChannel {
-    const runPath = (runId: string) =>
-        `/api/pairing/runs/${encodeURIComponent(runId)}`
-    return {
-        start: async () =>
-            (await http.post('/api/pairing/runs', { secret: 'recoveryKey' }))
-                .data,
-        exchange: async (runId, body) =>
-            (await http.post(`${runPath(runId)}/exchange`, body)).data,
-        confirm: async (runId, tagA) =>
-            (await http.post(`${runPath(runId)}/confirm`, { tagA })).data,
-    }
-}
-
 /**
- * Pairs a new Owner Access Client on the home network with the Recovery Key,
- * the only pairing that still runs CPace (ADR-0037, ADR-0039). The Access
- * Client creates its own keys, so the exchange is as safe over plain HTTP or
- * a self-signed certificate as over trusted HTTPS. It pins the Controller's
- * keys from the exchange and keeps them with its keys and the Access grant.
- * No bearer token is issued or kept.
+ * Pairs a new Owner Access Client with the Recovery Key, the only pairing
+ * that still runs CPace (ADR-0037, ADR-0039). The Access Client creates its
+ * own keys and pins the Controller's keys from the exchange, keeping them
+ * with its keys and the Access grant. No bearer token is issued or kept.
  */
-export async function pairWithRecoveryKey(
-    baseUrl: string,
-    input: PairWithRecoveryKeyInput
-): Promise<PairWithRecoveryKeyResult> {
-    const normalized = baseUrl.replace(/\/$/, '')
-    const http = createControllerHttp(normalized, { timeoutMs: 8_000 })
-    const identity = await identifyHome(http, input.expectedControllerId)
-    const enrollment = await recoverOver(httpRecoveryChannel(http), {
-        ...input,
-        controllerId: identity.controllerId,
-    })
-    return { baseUrl: normalized, identity, enrollment }
-}
-
-/** Runs the steps of `pairWithRecoveryKey` over `channel`. */
 export async function recoverOver(
     channel: RecoveryPairingChannel,
-    input: Omit<PairWithRecoveryKeyInput, 'expectedControllerId'> & {
-        controllerId: string
-    }
+    input: PairWithRecoveryKeyInput
 ): Promise<AccessClientEnrollment> {
     const { controllerId } = input
     const keys = await input.keyStore.generate()

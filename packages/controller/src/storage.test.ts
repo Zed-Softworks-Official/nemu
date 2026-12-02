@@ -2,9 +2,7 @@ import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 import {
     discardLegacyClientTokens,
-    getRememberedBaseUrl,
     getRememberedControllerId,
-    setRememberedBaseUrl,
     setRememberedControllerId,
 } from './storage.ts'
 
@@ -46,15 +44,10 @@ describe('the remembered Home', () => {
         delete globals.localStorage
     })
 
-    it('remembers the Home and its LAN address, which are not credentials', () => {
+    it('remembers the Home, which is not a credential', () => {
         setRememberedControllerId(HOME_A)
-        setRememberedBaseUrl('https://a.lan.nemu.sh:6368/')
         assert.equal(getRememberedControllerId(), HOME_A)
-        assert.equal(getRememberedBaseUrl(), 'https://a.lan.nemu.sh:6368')
-        assert.deepEqual(storage.keys().sort(), [
-            'nemu.controller.baseUrl',
-            'nemu.controller.id',
-        ])
+        assert.deepEqual(storage.keys(), ['nemu.controller.id'])
     })
 
     it('forgets every bearer token an alpha build left, and keeps the Home', () => {

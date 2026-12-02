@@ -14,9 +14,9 @@ import {
     createAccessClientPairing,
 } from './access-client-pairing.ts'
 import {
-    FakeLanController,
-    type FakeLanControllerOptions,
-} from './fake-lan-controller.ts'
+    FakePairingController,
+    type FakePairingControllerOptions,
+} from './fake-pairing-controller.ts'
 import {
     pairOverLocalLink,
     recoverOverLocalLink,
@@ -43,8 +43,8 @@ afterEach(() => {
     for (const link of links.splice(0)) link.close()
 })
 
-function home(options: FakeLanControllerOptions = {}) {
-    const pairing = new FakeLanController(options)
+function home(options: FakePairingControllerOptions = {}) {
+    const pairing = new FakePairingController(options)
     const core = new FakeLinkController({ pairing })
     const setup = new FakeLinkSetup({
         controllerId: pairing.controllerId,

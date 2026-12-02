@@ -34,10 +34,7 @@ vi.mock('~/lib/access-client-keys', () => ({
 }))
 
 function lake() {
-    return new FakeController({
-        controllerId: LAKE,
-        baseUrl: 'https://lake.lan.nemu.sh:6368',
-    })
+    return new FakeController({ controllerId: LAKE })
 }
 
 function renderGate(controller: FakeController) {
@@ -47,7 +44,6 @@ function renderGate(controller: FakeController) {
         <ControllerProvider
             accessClientKeyStore={keyStore}
             connectors={fakeControllerConnectors(controller)}
-            lanCandidates={[controller.baseUrl]}
         >
             <PairingGate>
                 <p>Home</p>

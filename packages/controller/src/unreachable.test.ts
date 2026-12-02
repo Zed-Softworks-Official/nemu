@@ -34,7 +34,6 @@ async function connected(
         controllerId: controller.controllerId,
         reprobeIntervalMs: 60_000,
         accessClientKeyStore: keyStore,
-        lanCandidates: [controller.baseUrl],
         connectors: { ...fakeControllerConnectors(controller), ...connectors },
     })
     connections.push(connection)

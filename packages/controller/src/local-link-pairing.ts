@@ -1,7 +1,6 @@
-// Pairing over a Local link (ADR-0039, ADR-0044): the same signed and
-// Recovery Key runs as on the LAN HTTP routes, carried as handshake
-// messages, which Core runs only on a Local link. The run's messages and
-// checks are `pairOver` and `recoverOver`; only the carrier differs.
+// Pairing over a Local link (ADR-0039, ADR-0044): the signed and Recovery
+// Key runs, carried as handshake messages, which Core runs only on a Local
+// link. The run's messages and checks are `pairOver` and `recoverOver`.
 
 import {
     ApiError,
@@ -76,8 +75,8 @@ function linkRecoveryChannel(link: LocalLink): RecoveryPairingChannel {
 /**
  * Pairs over `link` without a code: a First-Owner claim, an accepted
  * Invitation, an Owner's new Access Client, or a Member's one that waits
- * for approval. As `pairLocally`, nothing secret is made or sent before the
- * Controller's signed start verifies against `input.controllerId`.
+ * for approval. Nothing secret is made or sent before the Controller's
+ * signed start verifies against `input.controllerId`.
  */
 export function pairOverLocalLink(
     link: LocalLink,
@@ -89,9 +88,7 @@ export function pairOverLocalLink(
 /** Pairs a new Owner Access Client over `link` with the Recovery Key. */
 export function recoverOverLocalLink(
     link: LocalLink,
-    input: Omit<PairWithRecoveryKeyInput, 'expectedControllerId'> & {
-        controllerId: string
-    }
+    input: PairWithRecoveryKeyInput
 ): Promise<AccessClientEnrollment> {
     return recoverOver(linkRecoveryChannel(link), input)
 }

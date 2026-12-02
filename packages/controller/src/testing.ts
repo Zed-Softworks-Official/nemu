@@ -32,7 +32,6 @@ import {
     type HomeMeterDesignation,
     type HouseholdMember,
     type IdentifyResponse,
-    type LanSocket,
     type LanUpdateStatus,
     LOCAL_LINK_ONLY_REQUESTS,
     MAINTENANCE_ERROR_CODE,
@@ -67,7 +66,6 @@ import {
     SignedRefusal,
 } from './access-client-keys.ts'
 import type { ControllerConnectors } from './connection.ts'
-import type { ProbeResult } from './discovery.ts'
 import type {
     ControllerTransport,
     ServiceLogTail,
@@ -77,8 +75,9 @@ import type {
 export type FakeControllerOptions = {
     controllerId: string
     name?: string
-    /** LAN address this Controller answers on. */
+    /** Where this Controller answers `identify` on the Home network. */
     baseUrl?: string
+    /** A Local link to this Controller opens. */
     lanReachable?: boolean
     relayReachable?: boolean
     /** Access Client IDs already paired to this Membership. */
@@ -107,7 +106,7 @@ export class FakeController {
     readonly controllerId: string
     name: string
     baseUrl: string
-    /** The Controller answers on the Home network. */
+    /** A Local link to the Controller opens. */
     lanReachable: boolean
     /** The Controller answers over the Relay. */
     relayReachable: boolean
@@ -130,11 +129,6 @@ export class FakeController {
     }> = []
     /** False when the Controller is reached but fails to return its Devices. */
     devicesAvailable = true
-    /**
-     * Set true to act as a Controller that answers on LAN but refuses this
-     * client's Local session with an unsigned 401, while Relay still works.
-     */
-    lanSessionRefused = false
     /** Set false to act as a Controller that cannot answer a Rooms request. */
     roomsAvailable = true
     /**
@@ -1008,24 +1002,11 @@ export class FakeController {
         return room
     }
 
-    /** The Home network drops: LAN stops answering, and Relay still does. */
+    /** The Home network drops: the Local link closes, and Relay still answers. */
     loseLan(): void {
         this.lanReachable = false
         for (const transport of this.transports) {
             if (transport.mode === 'lan') transport.fail()
-        }
-    }
-
-    /** LAN WebSockets drop and reconnect, while LAN HTTP still answers. */
-    dropLanSocket(): void {
-        for (const transport of this.transports) {
-            if (transport.mode === 'lan') transport.setSocket('dropped')
-        }
-    }
-
-    reopenLanSocket(): void {
-        for (const transport of this.transports) {
-            if (transport.mode === 'lan') transport.setSocket('open')
         }
     }
 
@@ -1060,8 +1041,6 @@ export class FakeTransport implements ControllerTransport {
     /** The Access Client this transport acts for, or null without keys. */
     readonly accessClientId: string | null
     private readonly listeners = new Set<(event: DeviceEvent) => void>()
-    private readonly socketListeners = new Set<(socket: LanSocket) => void>()
-    private socket: LanSocket = 'open'
     private failed = false
 
     constructor(
@@ -1085,6 +1064,9 @@ export class FakeTransport implements ControllerTransport {
             throw new ApiError('network_error', 'Network Error')
         }
         this.failed = false
+        // A Local link's first watch is answered, or refused, by the
+        // Controller, as the envelope client's is.
+        if (this.mode === 'lan') this.authorize()
         this.controller.track(this, true)
     }
 
@@ -1095,24 +1077,6 @@ export class FakeTransport implements ControllerTransport {
 
     deliver(event: DeviceEvent): void {
         for (const listener of this.listeners) listener(event)
-    }
-
-    subscribeSocket(cb: (socket: LanSocket) => void): () => void {
-        if (this.mode !== 'lan') return () => {}
-        this.socketListeners.add(cb)
-        cb(this.socket)
-        return () => {
-            this.socketListeners.delete(cb)
-        }
-    }
-
-    /** @internal */
-    setSocket(socket: LanSocket): void {
-        this.socket = socket
-        if (socket === 'dropped') {
-            this.controller.endServiceLogTails(this, 'lanLost')
-        }
-        for (const listener of this.socketListeners) listener(socket)
     }
 
     fail(): void {
@@ -1315,12 +1279,6 @@ export class FakeTransport implements ControllerTransport {
         listener: ServiceLogTailListener
     ): Promise<ServiceLogTail> {
         this.authorize()
-        if (this.socket === 'dropped') {
-            throw new ApiError(
-                serviceLogErrorCode.tailNeedsLan,
-                'Live tail needs the Home network.'
-            )
-        }
         return this.controller.startServiceLogTail(this, request, listener)
     }
 
@@ -1400,13 +1358,9 @@ export class FakeTransport implements ControllerTransport {
         const id = this.accessClientId
         this.controller.presentedAccessClientIds.push(id)
         if (id === null) {
-            throw new ApiError('unauthorized', 'Missing Local session', 401)
+            throw new ApiError('not_paired', 'No keys for this Home')
         }
-        if (this.mode === 'lan' && this.controller.lanSessionRefused) {
-            throw new ApiError('unauthorized', 'Local session refused', 401)
-        }
-        // As the real transports report them once verified: a sealed Relay
-        // reply, or a Local session refusal signed over the client's nonce.
+        // As the envelope client reports them once verified: a sealed reply.
         if (this.controller.tombstoned(id)) {
             throw new SignedRefusal(
                 'tombstoned_access_client',
@@ -1493,67 +1447,32 @@ const FAKE_UPDATE_STEPS: Record<UpdateKind, [UpdateStep, ...UpdateStep[]]> = {
 }
 
 /**
- * Connectors that route discovery, identify, LAN, and Relay to fake
- * Controllers. Discovery returns the first reachable Controller whose
- * `baseUrl` is a candidate (or any reachable one without candidates).
+ * Connectors that route Local links, the Relay, and the Updater's status to
+ * fake Controllers. A Local link opens to the Controller of that Home while
+ * this device is on its network and it answers there.
  */
 export function fakeControllerConnectors(
     ...controllers: FakeController[]
 ): ControllerConnectors {
-    const byBaseUrl = (baseUrl: string) =>
-        controllers.find(
-            (controller) =>
-                controller.clientNetwork.homeNetwork &&
-                controller.lanReachable &&
-                controller.baseUrl === baseUrl.replace(/\/$/, '')
-        )
+    const home = (controllerId: string) =>
+        controllers.find((candidate) => candidate.controllerId === controllerId)
 
     return {
-        async discover(
-            candidates,
-            rememberedBaseUrl
-        ): Promise<ProbeResult | null> {
-            const ordered = [
-                ...(rememberedBaseUrl ? [rememberedBaseUrl] : []),
-                ...(candidates ?? controllers.map((c) => c.baseUrl)),
-            ]
-            for (const baseUrl of ordered) {
-                const controller = byBaseUrl(baseUrl)
-                if (controller) {
-                    return {
-                        baseUrl: controller.baseUrl,
-                        health: { status: 'ok' },
-                    }
-                }
-            }
-            return null
-        },
-        async identify(baseUrl) {
-            const controller = byBaseUrl(baseUrl)
-            if (!controller) {
-                throw new ApiError('network_error', 'Network Error')
-            }
-            return controller.identity()
-        },
-        createLanTransport({ baseUrl, accessClientId }) {
-            const controller = byBaseUrl(baseUrl)
-            if (!controller) {
-                throw new ApiError('network_error', 'Network Error')
-            }
-            return controller.createTransport('lan', accessClientId)
+        createLocalLinkTransport({ controllerId, accessClientId }) {
+            return (
+                home(controllerId)?.createTransport('lan', accessClientId) ??
+                null
+            )
         },
         createRelayTransport({ controllerId, accessClientId }) {
-            const controller = controllers.find(
-                (candidate) => candidate.controllerId === controllerId
+            return (
+                home(controllerId)?.createTransport('relay', accessClientId) ??
+                null
             )
-            return controller?.createTransport('relay', accessClientId) ?? null
         },
-        async probeLanUpdateStatus(url) {
-            const hostname = new URL(url).hostname
-            const controller = controllers.find(
-                (candidate) => new URL(candidate.baseUrl).hostname === hostname
-            )
-            if (!controller) {
+        async readUpdaterStatus({ controllerId }) {
+            const controller = home(controllerId)
+            if (!controller?.clientNetwork.homeNetwork) {
                 throw new ApiError('network_error', 'Network Error')
             }
             return controller.readLanUpdateStatus()
@@ -1652,5 +1571,5 @@ export function fakeAccessClientKeyStore(
 }
 
 export { createMemoryAccessClientKeyStore } from './access-client-keys.ts'
-export type { FakeLanControllerOptions } from './fake-lan-controller.ts'
-export { FakeLanController } from './fake-lan-controller.ts'
+export type { FakePairingControllerOptions } from './fake-pairing-controller.ts'
+export { FakePairingController } from './fake-pairing-controller.ts'

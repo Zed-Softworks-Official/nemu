@@ -1,11 +1,7 @@
 'use client'
 
 import { api, useConvexAuth, useQuery } from '@nemu/cloud'
-import {
-    getRememberedControllerId,
-    isLocalDevDashboard,
-    useController,
-} from '@nemu/controller'
+import { getRememberedControllerId, useController } from '@nemu/controller'
 import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 
@@ -29,7 +25,7 @@ export function PairingGate(props: { children: React.ReactNode }) {
         api.controllers.listMine,
         isAuthenticated ? {} : 'skip'
     )
-    const { status, pairingLoss } = useController()
+    const { pairingLoss } = useController()
     const [hasKeys, setHasKeys] = useState<boolean | null>(null)
 
     useEffect(() => {
@@ -68,18 +64,6 @@ export function PairingGate(props: { children: React.ReactNode }) {
         if (hasKeys && homes.length > 0) return
         router.replace('/setup')
     }, [authLoading, hasKeys, isAuthenticated, pairingLoss, homes, router])
-
-    useEffect(() => {
-        if (authLoading || !isAuthenticated) return
-        if (homes === undefined || status.mode !== 'lan') return
-        if (!status.controllerId || !isLocalDevDashboard()) return
-        const pairedHere = homes.some(
-            (row) => row.controllerId === status.controllerId
-        )
-        if (!pairedHere) {
-            router.replace('/setup')
-        }
-    }, [authLoading, isAuthenticated, homes, router, status])
 
     useEffect(() => {
         if (!isUnresolved) return

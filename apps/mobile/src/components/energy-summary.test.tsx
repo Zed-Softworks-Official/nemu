@@ -130,7 +130,6 @@ async function renderEnergy(
             accessClientKeyStore={accessClientKeyStore}
             connectors={fakeControllerConnectors(controller)}
             controllerId={controller.controllerId}
-            lanCandidates={[controller.baseUrl]}
         >
             <CaptureReprobe />
             <HomeControlProvider>
