@@ -1,4 +1,8 @@
-import { type LinkClientMessage, linkClientMessageSchema } from '@nemu/protocol'
+import {
+    type LanUpdateStatus,
+    type LinkClientMessage,
+    linkClientMessageSchema,
+} from '@nemu/protocol'
 import {
     ed25519PublicKey,
     ed25519Signer,
@@ -95,10 +99,16 @@ export class FakeDataChannel implements OpeningDataChannel {
     }
 }
 
+/** What a fake peer connection opens its data channel to. */
+export type FakeLinkEndpoint = {
+    readonly maxMessageBytes: number
+    attach(client: FakeDataChannel): void
+}
+
 /**
- * A browser's peer connection to a fake Core: its offer is never parsed,
- * and once it takes an answer its data channel opens to `core`, if Core
- * can be reached.
+ * A browser's peer connection to a fake Core or Updater: its offer is never
+ * parsed, and once it takes an answer its data channel opens to `core`, if
+ * it can be reached.
  */
 export class FakePeerConnection implements LinkPeerConnection {
     localDescription: { sdp: string } | null = null
@@ -106,9 +116,9 @@ export class FakePeerConnection implements LinkPeerConnection {
     remoteAnswer: string | null = null
     closed = false
     private channel: FakeDataChannel | null = null
-    private readonly core: FakeLinkController
+    private readonly core: FakeLinkEndpoint
 
-    constructor(core: FakeLinkController) {
+    constructor(core: FakeLinkEndpoint) {
         this.core = core
     }
 
@@ -275,6 +285,50 @@ export class FakeLinkController {
     /** @internal */
     forget(end: FakeLinkEnd): void {
         this.ends.delete(end)
+    }
+}
+
+/**
+ * The Updater's link endpoint for tests: each link answers
+ * `{"type":"status"}` with `status`, as the Updater does.
+ */
+export class FakeUpdater implements FakeLinkEndpoint {
+    status: LanUpdateStatus = {
+        updating: false,
+        kind: null,
+        step: null,
+        stepProgress: null,
+    }
+    /** Whether a link can open: the Updater is running. */
+    reachable = true
+    /** Links opened so far. */
+    opened = 0
+    readonly maxMessageBytes = MAX_FRAME_BYTES
+    private readonly ends = new Set<LinkPipe>()
+
+    /** Links open now. */
+    get open(): number {
+        return this.ends.size
+    }
+
+    attach(client: FakeDataChannel): void {
+        if (!this.reachable) return
+        const end = new FakeDataChannel(this.maxMessageBytes)
+        FakeDataChannel.join(client, end)
+        this.opened += 1
+        const pipe = dataChannelPipe(end)({
+            message: (text) => {
+                if (JSON.parse(text).type !== 'status') return
+                pipe.send(JSON.stringify(this.status))
+            },
+            close: () => this.ends.delete(pipe),
+        })
+        this.ends.add(pipe)
+    }
+
+    /** The Updater exits to restart, which closes every link. */
+    exit(): void {
+        for (const end of [...this.ends]) end.close()
     }
 }
 

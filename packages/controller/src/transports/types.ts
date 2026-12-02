@@ -115,6 +115,11 @@ export interface ControllerTransport {
     /** Leaving a Home: ends the caller's Membership and all its Access Clients. */
     leaveHome?(): Promise<void>
     getReleaseStatus?(): Promise<UpdateStatusResponse>
+    /**
+     * Passes a browser's Updater link offer to Core, on a Local link only
+     * (ADR-0044), and returns Core's signed answer, still unverified.
+     */
+    openUpdaterLink?(offer: string): Promise<unknown>
     getSession?(): Promise<SessionResponse>
     /** With `platformVersion`, no other Release is installed. */
     installRelease?(platformVersion?: string): Promise<ApplyUpdateResponse>
