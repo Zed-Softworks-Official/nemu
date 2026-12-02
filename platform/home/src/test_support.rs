@@ -363,6 +363,25 @@ pub async fn set_member_role(pool: &DbPool, user_id: &str, role: &str) {
     .await;
 }
 
+/// Sets when an Access Client was last seen, as if its last request came
+/// at `at`.
+pub async fn set_access_client_last_seen(
+    pool: &DbPool,
+    access_client_id: uuid::Uuid,
+    at: chrono::DateTime<chrono::Utc>,
+) {
+    use crate::db::schema::access_clients;
+    use diesel::prelude::*;
+
+    on_test_database(pool, move |conn| {
+        diesel::update(access_clients::table.find(access_client_id))
+            .set(access_clients::last_seen_at.eq(Some(at)))
+            .execute(conn)
+            .map(|_| ())
+    })
+    .await;
+}
+
 /// Stores a full minute of readings at each of `at`, and a `wifi` status
 /// change at each of `changes`, as the sampler would have.
 pub async fn seed_health_trend(
