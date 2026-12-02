@@ -330,6 +330,9 @@ impl Driver {
         let mut deadline = Instant::now() + self.connect_timeout;
         let mut waiting: Vec<(Vec<u8>, oneshot::Sender<bool>)> = Vec::new();
         let mut reassembler = Reassembler::new(self.max_message_bytes);
+        // A whole message the reader has no room for yet. While one waits,
+        // the channel is read no further, but timers and commands still run.
+        let mut held: Option<Vec<u8>> = None;
         loop {
             self.flush().await;
             while let Some(event) = self.pc.poll_event() {
@@ -358,7 +361,10 @@ impl Driver {
                     _ => {}
                 }
             }
-            while let Some(read) = self.pc.poll_read() {
+            while held.is_none() {
+                let Some(read) = self.pc.poll_read() else {
+                    break;
+                };
                 let RTCMessage::DataChannelMessage(id, message) = read.message else {
                     continue;
                 };
@@ -367,11 +373,11 @@ impl Driver {
                 }
                 deadline = Instant::now() + self.idle_timeout;
                 match reassembler.push(&message.data) {
-                    Ok(Some(whole)) => {
-                        if self.inbound.send(whole).await.is_err() {
-                            return;
-                        }
-                    }
+                    Ok(Some(whole)) => match self.inbound.try_send(whole) {
+                        Ok(()) => {}
+                        Err(mpsc::error::TrySendError::Full(whole)) => held = Some(whole),
+                        Err(mpsc::error::TrySendError::Closed(_)) => return,
+                    },
                     Ok(None) => {}
                     Err(_) => return,
                 }
@@ -381,6 +387,10 @@ impl Driver {
             tokio::select! {
                 _ = tokio::time::sleep_until(deadline) => return,
                 _ = self.endpoint.changed() => return,
+                room = self.inbound.clone().reserve_owned(), if held.is_some() => {
+                    let (Ok(room), Some(whole)) = (room, held.take()) else { return };
+                    room.send(whole);
+                }
                 _ = tokio::time::sleep_until(wake.unwrap_or(deadline)), if wake.is_some() => {
                     let _ = self.pc.handle_timeout(std::time::Instant::now());
                 }
