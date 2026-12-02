@@ -110,9 +110,7 @@
     },
     "controllerId": {
         "signingPublic": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
-        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
-        "lanZone": "nemu.sh",
-        "lanHostname": "nemu-25d5ba67a8c15121c405e90e7fdffe80.lan.nemu.sh"
+        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80"
     },
     "ed25519": {
         "weakSigningKeys": [
@@ -766,18 +764,8 @@
             "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
             "publicKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
             "controllerName": "Home",
-            "lanIp": "192.168.1.20",
             "nonce": "bd4d35109d86dc07404b80290903d7a36ae23e1b995f286082cf81067a82967e",
-            "signature": "a6c2b31d6215c57f87279c701f94428b17de68b7673e93cc8633de1afb2c7b3048417136534d68ffd7341a80e8e6b0780ba606b7c4c4f75c3516ee9faae8790f"
-        },
-        {
-            "name": "Controller registration without a LAN address",
-            "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
-            "publicKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
-            "controllerName": "Home",
-            "lanIp": "",
-            "nonce": "bd4d35109d86dc07404b80290903d7a36ae23e1b995f286082cf81067a82967e",
-            "signature": "52deaa83225d729576c017eb32dfd31bce170c75272af7ea4a24c7c188536fe6e31327ba450a35a4c5ca2ee71473eafa024114ce57bbdc2e13b3ba21d201b10f"
+            "signature": "ca1bf5d852e75787c264d905451d72dbc3d68902e01d30150d5bad24d3304170c3567e15a028f97e0834f0f969ed32c3f7c04d58ca3460e35cf73b2d98bdf80e"
         }
     ],
     "controllerSessions": [
@@ -795,16 +783,22 @@
                 "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                 "publicKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
                 "controllerName": "Home",
-                "lanIp": "192.168.1.20",
                 "nonce": "bd4d35109d86dc07404b80290903d7a36ae23e1b995f286082cf81067a82967e",
-                "signature": "268aca32582261ae814ac5bc9310e29c05b5334f3852a5e8e657fdf038bd7c4d0cc98ebd853576a938dad786cd1e126dfd7d72ff71f07e362fbf621c8c1f5205"
+                "signature": "eaea4991ce864b764905ee726472eba268cdcc4893a78fa4f7fd9694290d3c37ce91f218805a021740083e83b061bbb954e09b9586e9fade6b2bbbe77ea76805"
             },
             {
-                "name": "with its LAN address rewritten",
+                "name": "with its name rewritten",
+                "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
+                "publicKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
+                "controllerName": "Cabin",
+                "nonce": "bd4d35109d86dc07404b80290903d7a36ae23e1b995f286082cf81067a82967e",
+                "signature": "ca1bf5d852e75787c264d905451d72dbc3d68902e01d30150d5bad24d3304170c3567e15a028f97e0834f0f969ed32c3f7c04d58ca3460e35cf73b2d98bdf80e"
+            },
+            {
+                "name": "signed in the version 1 format, over a LAN address",
                 "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                 "publicKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
                 "controllerName": "Home",
-                "lanIp": "10.0.0.66",
                 "nonce": "bd4d35109d86dc07404b80290903d7a36ae23e1b995f286082cf81067a82967e",
                 "signature": "a6c2b31d6215c57f87279c701f94428b17de68b7673e93cc8633de1afb2c7b3048417136534d68ffd7341a80e8e6b0780ba606b7c4c4f75c3516ee9faae8790f"
             },
@@ -813,9 +807,8 @@
                 "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                 "publicKey": "4851bb81fda08639647b7a4ac2b73621f2c2f5a3d60e74bea304455d5fe1e92c",
                 "controllerName": "Home",
-                "lanIp": "192.168.1.20",
                 "nonce": "882cdb455d7bf1b5fdeca586912ee7ab7f4bb01d564f0f7461ebe844d81544c8",
-                "signature": "a6c2b31d6215c57f87279c701f94428b17de68b7673e93cc8633de1afb2c7b3048417136534d68ffd7341a80e8e6b0780ba606b7c4c4f75c3516ee9faae8790f"
+                "signature": "ca1bf5d852e75787c264d905451d72dbc3d68902e01d30150d5bad24d3304170c3567e15a028f97e0834f0f969ed32c3f7c04d58ca3460e35cf73b2d98bdf80e"
             }
         ],
         "controllerSessions": [
@@ -835,7 +828,7 @@
                 "name": "used as a registration signature",
                 "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                 "nonce": "5b311a20b8d10b4fff24a88f0a13043eb36f7be4e855a248e113995b1deaf0e0",
-                "signature": "a6c2b31d6215c57f87279c701f94428b17de68b7673e93cc8633de1afb2c7b3048417136534d68ffd7341a80e8e6b0780ba606b7c4c4f75c3516ee9faae8790f"
+                "signature": "ca1bf5d852e75787c264d905451d72dbc3d68902e01d30150d5bad24d3304170c3567e15a028f97e0834f0f969ed32c3f7c04d58ca3460e35cf73b2d98bdf80e"
             }
         ],
         "requests": [

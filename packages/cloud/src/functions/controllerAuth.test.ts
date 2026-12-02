@@ -11,8 +11,10 @@ import {
     deriveControllerId,
     ed25519PublicKey,
     ed25519Signer,
+    lvCat,
     signControllerRegistration,
     signControllerSession,
+    utf8Encode,
 } from '@nemu/protocol/relay-crypto'
 import { convexTest } from 'convex-test'
 import { decodeJwt, exportPKCS8, generateKeyPair } from 'jose'
@@ -91,14 +93,12 @@ async function registrationBody(
         signWith = secret,
         controllerId = CONTROLLER_ID,
         name = 'Home',
-        lanIp,
         nonce,
     }: {
         secret?: Uint8Array
         signWith?: Uint8Array
         controllerId?: string
         name?: string
-        lanIp?: string
         nonce?: string
     } = {}
 ) {
@@ -110,7 +110,6 @@ async function registrationBody(
             controllerId,
             publicKey,
             name,
-            lanIp: lanIp ?? '',
             nonce: nonceBytes(challengeNonce),
         }
     )
@@ -118,7 +117,6 @@ async function registrationBody(
         controllerId,
         publicKey: base64(publicKey),
         name,
-        ...(lanIp ? { lanIp } : {}),
         nonce: challengeNonce,
         signature: b64urlEncode(signature),
     }
@@ -227,16 +225,51 @@ describe('Registering a Controller', () => {
         expect((await storedController(t))?.name).toBe('Home')
     })
 
-    test('a signed LAN address cannot be rewritten', async () => {
+    test('a registration in the old format, which signed a LAN address, is refused', async () => {
         const t = setup()
-        const body = await registrationBody(t, { lanIp: '192.168.1.20' })
+        const nonce = await challenge(t)
+        const publicKey = ed25519PublicKey(controllerSecret)
+        const v1 = lvCat(
+            utf8Encode('nemu-controller-register-v1'),
+            utf8Encode(CONTROLLER_ID),
+            publicKey,
+            utf8Encode('Home'),
+            utf8Encode('192.168.1.20'),
+            nonceBytes(nonce)
+        )
+        const signature = await ed25519Signer(controllerSecret).sign(v1)
 
         const attempt = await post(t, '/controllers/register', {
-            ...body,
-            lanIp: '10.0.0.66',
+            controllerId: CONTROLLER_ID,
+            publicKey: base64(publicKey),
+            name: 'Home',
+            lanIp: '192.168.1.20',
+            nonce,
+            signature: b64urlEncode(signature),
         })
 
-        expect(attempt.status).toBe(403)
+        expect(attempt).toEqual({
+            status: 403,
+            body: { error: 'bad_signature' },
+        })
+        expect(await storedController(t)).toBeNull()
+    })
+
+    test('registration keeps and answers no LAN address or hostname, whatever the body carries', async () => {
+        const t = setup()
+        const body = await registrationBody(t)
+
+        const { status, body: answer } = await post(
+            t,
+            '/controllers/register',
+            { ...body, lanIp: '192.168.1.20', lanHostname: 'evil.lan' }
+        )
+
+        expect(status).toBe(200)
+        expect(Object.keys(answer).sort()).toEqual(['expiresAt', 'ok', 'token'])
+        const stored = await storedController(t)
+        expect(stored).not.toHaveProperty('lanIp')
+        expect(stored).not.toHaveProperty('lanHostname')
     })
 
     test('a nonce cannot be used twice', async () => {
@@ -448,7 +481,6 @@ describe('Controller endpoints need a Controller session', () => {
         ['/relay/pending', { controllerId: CONTROLLER_ID }],
         ['/relay/respond', { sealed: {} }],
         ['/membership/publish', { signed: {} }],
-        ['/controllers/tls', { controllerId: CONTROLLER_ID }],
     ] as const
 
     for (const [path, body] of endpoints) {

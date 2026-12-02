@@ -3,14 +3,15 @@
 // identity key, and Convex verifies the signature against the key the
 // Controller registered before minting a Controller session. Registration
 // signs over the key being registered, so the first registration of a
-// Controller ID binds it to that key. Twin of Core's
+// Controller ID binds it to that key. Version 2 signs no LAN address
+// (ADR-0044); Convex refuses version 1. Twin of Core's
 // `relay_crypto::controller_auth`.
 
 import { lvCat, utf8Encode } from './bytes.ts'
 import { type Ed25519Signer, ed25519Verify } from './signing.ts'
 
 export const CONTROLLER_REGISTER_LABEL = utf8Encode(
-    'nemu-controller-register-v1'
+    'nemu-controller-register-v2'
 )
 export const CONTROLLER_SESSION_LABEL = utf8Encode('nemu-controller-session-v1')
 
@@ -22,8 +23,6 @@ export type ControllerRegistration = {
     /** The Ed25519 Controller identity key being registered. */
     publicKey: Uint8Array
     name: string
-    /** The Controller's RFC 1918 LAN address, or `''` when it has none. */
-    lanIp: string
     nonce: Uint8Array
 }
 
@@ -41,7 +40,6 @@ export function controllerRegistrationMessage(
         utf8Encode(registration.controllerId),
         registration.publicKey,
         utf8Encode(registration.name),
-        utf8Encode(registration.lanIp),
         registration.nonce
     )
 }

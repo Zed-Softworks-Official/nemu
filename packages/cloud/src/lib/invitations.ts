@@ -63,8 +63,6 @@ export type PendingInvitation = {
     controllerId: string
     invitationId: string
     homeName: string
-    /** Where an invited browser finds the Controller (NEM-162). */
-    lanHostname?: string
 }
 
 /**
@@ -92,9 +90,6 @@ export async function pendingInvitationsFor(
             controllerId: row.controllerId,
             invitationId: row.invitationId,
             homeName: controller.name,
-            ...(controller.lanHostname
-                ? { lanHostname: controller.lanHostname }
-                : {}),
         })
     }
     return results

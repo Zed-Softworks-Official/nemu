@@ -20,7 +20,6 @@ import { codedError } from './errors'
 export const CHALLENGE_TTL_MS = 60_000
 
 const MAX_NAME_LENGTH = 128
-const MAX_LAN_IP_LENGTH = 64
 
 export type ControllerAuthErrorCode =
     | 'malformed'
@@ -54,13 +53,6 @@ export function isControllerName(value: unknown): value is string {
         typeof value === 'string' &&
         value.length > 0 &&
         value.length <= MAX_NAME_LENGTH
-    )
-}
-
-export function isLanIpField(value: unknown): value is string | undefined {
-    return (
-        value === undefined ||
-        (typeof value === 'string' && value.length <= MAX_LAN_IP_LENGTH)
     )
 }
 
@@ -223,7 +215,6 @@ export function checkRegistrationSignature(input: {
     controllerId: string
     publicKey: Uint8Array
     name: string
-    lanIp: string
     nonce: Uint8Array
     signature: string
 }): void {

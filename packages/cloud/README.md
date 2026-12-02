@@ -43,26 +43,24 @@ header. An IPv4 address must match exactly; IPv6 matches on the /64 prefix.
 This header behaviour is not yet checked on a real deployment: confirm it on
 Canary before the dashboard relies on the listing.
 
-## LAN certificates (NEM-122)
+## Migrations
 
-The Controller makes its LAN TLS key and sends a CSR to
-`/controllers/tls/csr`. Convex orders the certificate on DNS-01 and stores
-only the chain. Once the Controller reports it has installed a certificate
-for its own key, Convex revokes the old one whose key it made.
-
-## Migrations after deploying the NEM-140 trust model
-
-Deployments that ran a release from before NEM-122 and NEM-135 still hold
-data the new model drops. After deploying, run each of these once; each
-works in batches and reschedules itself until it is done:
+Deployments that ran an older release still hold data the current model
+drops. After deploying, run each of these once; each works in batches and
+reschedules itself until it is done:
 
 ```bash
-npx convex run migrations:retireLegacyTlsKeys
 npx convex run migrations:deleteRetiredTables
+npx convex run migrations:clearLanTlsFields
 ```
 
-- `retireLegacyTlsKeys` deletes every LAN TLS key Convex made and keeps each
-  certificate for revocation. `controllers.tlsKeyPem` leaves the schema once
-  this has run in every deployment (NEM-148).
-- `deleteRetiredTables` deletes the rows left in the dropped `pairings` and
-  `invites` tables.
+- `deleteRetiredTables` deletes the rows left in the dropped `pairings`,
+  `invites` and `acmeAccounts` tables.
+- `clearLanTlsFields` clears every Controller's LAN address, LAN hostname,
+  LAN certificate, CSR and legacy key (ADR-0044, NEM-338), including the
+  `tlsKeyPem` that `retireLegacyTlsKeys` was for (NEM-148). These fields stay
+  optional in the schema until it has run in every deployment; it returns 0
+  when run again.
+
+Controllers register with the version 2 format, which signs no LAN address.
+Convex refuses version 1, so a Controller must be upgraded to register.

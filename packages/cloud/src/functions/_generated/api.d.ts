@@ -8,7 +8,6 @@
  * @module
  */
 
-import type * as acmeActions from '../acmeActions.js'
 import type * as controllerJwtActions from '../controllerJwtActions.js'
 import type * as controllers from '../controllers.js'
 import type * as crons from '../crons.js'
@@ -25,7 +24,6 @@ import type {
 } from 'convex/server'
 
 declare const fullApi: ApiFromModules<{
-    acmeActions: typeof acmeActions
     controllerJwtActions: typeof controllerJwtActions
     controllers: typeof controllers
     crons: typeof crons
