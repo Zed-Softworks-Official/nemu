@@ -42,7 +42,7 @@ pub enum PairOutcome {
     /// the Access Client is bound and has its grant.
     Paired(PairedAccessClient),
     /// A Member's new Access Client: it waits on the approval
-    /// request on the LAN (`GET /api/pairing/approvals/{approvalId}`).
+    /// request on a Local link (the `getApprovalStatus` handshake).
     AwaitingApproval(CreatedApproval),
 }
 

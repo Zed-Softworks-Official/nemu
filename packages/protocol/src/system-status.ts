@@ -3,8 +3,8 @@ import { z } from 'zod'
 import { releaseChannelSchema } from './api.ts'
 
 // The Controller's own health, the same for every Membership (amended
-// ADR-0006). LAN `GET /api/system/status` and Relay `getSystemStatus` return
-// this same shape. Levels come from the Controller; clients only colour them.
+// ADR-0006). `getSystemStatus`, on a Local link or over the Relay, returns
+// it. Levels come from the Controller; clients only colour them.
 
 const unitSchema = z.enum(['percent', 'celsius', 'bytes', 'seconds'])
 const measuredLevelSchema = z.enum(['ok', 'warning', 'critical'])

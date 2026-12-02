@@ -116,7 +116,7 @@ export type PairingStart = {
     encryptionKey: Uint8Array
 }
 
-/** `POST /api/pairing/runs`: the Controller's signed start. Base64url bytes. */
+/** The `startPairing` answer: the Controller's signed start. Base64url bytes. */
 export const signedPairingStartSchema = z.strictObject({
     runId: id,
     controllerId: id,
@@ -219,7 +219,7 @@ export type PairRequest = {
     label: string
 }
 
-/** `POST /api/pairing/runs/{runId}/pair`. Base64url bytes. */
+/** The `pair` handshake's request. Base64url bytes. */
 export const sealedPairRequestSchema = z.strictObject({
     runId: id,
     enc: z.string(),
