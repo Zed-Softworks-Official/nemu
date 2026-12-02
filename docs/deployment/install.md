@@ -98,7 +98,7 @@ commissioning.
 
 ## Claim the Controller
 
-A new Controller has no Owner. For 30 minutes after its first boot it has an open **Claim window**: the first signed-in Account to pair from the Home network becomes its Owner, with no code. The installer prints a claim link to the Controller's own address and the time the window closes, then waits and prints which Account claimed the Home. If that isn't you, an OS-level reset undoes the claim.
+A new Controller has no Owner. For 30 minutes after its first boot it has an open **Claim window**: the first signed-in Account to pair from the Home network becomes its Owner, with no code. The installer prints a claim link, `https://app.nemu.sh/setup?controller=<Controller ID>`, and the time the window closes, then waits and prints which Account claimed the Home. If that isn't you, an OS-level reset undoes the claim.
 
 To reopen a window that closed before anyone claimed the Controller, or to check who claimed it:
 
@@ -109,9 +109,11 @@ docker compose -f /opt/nemu/docker-compose.yml exec nemu-core nemu-core claim st
 
 A claimed Controller refuses `claim open` and any further claim. Over the LAN, `/api/identify` says only whether the Controller is claimable, never who claimed it.
 
-Controller API: `http://<host-ip>:6368`, plain HTTP. It serves only `/api/health`, `/api/identify`, and the app's Local link at `ws://<host-ip>:6368/link`; anything else answers `protocol_mismatch`, telling an older app to update. The browser reaches Core over a WebRTC Local link on UDP 6368, set up through the Relay (ADR-0044). Access Clients seal every request end to end, so Core holds no TLS certificate. Pair from [https://app.nemu.sh](https://app.nemu.sh).
+Controller API: `http://<host-ip>:6368`, plain HTTP. It serves only `/api/health`, `/api/identify`, and the app's Local link at `ws://<host-ip>:6368/link`; anything else answers `protocol_mismatch`, telling an older app to update. The browser reaches Core over a WebRTC Local link on UDP 6368, whose setup offers pass through Convex (ADR-0044). Access Clients seal every request end to end, so Core holds no TLS certificate. Pair from [https://app.nemu.sh](https://app.nemu.sh).
 
-Update status: `http://<host-ip>:6369`, served by the host Updater. It is read-only and unauthenticated, and returns only whether an Update is running, its kind, its step and the step's progress, so the app can follow an Update while Core restarts (ADR-0043). The browser reads the same status over a WebRTC link to the Updater on UDP 6369, which only Core can set up (ADR-0044). If a firewall restricts port 6368 on the host, open TCP and UDP 6369 the same way.
+`nemu-core` runs with host networking, so it offers its real LAN addresses for WebRTC and binds 6368 directly on the host. It reaches PostgreSQL and Mosquitto on `127.0.0.1`, where both publish their ports on loopback only.
+
+Update status: `http://<host-ip>:6369`, served by the host Updater. It is read-only and unauthenticated, and returns only whether an Update is running, its kind, its step and the step's progress, so the app can follow an Update while Core restarts (ADR-0043). The browser reads the same status over a WebRTC link to the Updater on UDP 6369, which only Core can set up (ADR-0044). If a firewall restricts the host, open TCP and UDP 6368 (Core) and TCP and UDP 6369 (the Updater) to the LAN.
 
 ## Updates
 
