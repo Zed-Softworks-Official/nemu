@@ -6,9 +6,11 @@ Any Membership's Access Client, Owner or Member, may start Device commissioning 
 
 More generally, Relay matches LAN for every authorized operation except the three Presence checks: accepting an Invitation (ADR-0020), Recovery Key recovery (ADR-0012), and deleting a Home (ADR-0025). Those still need the Access Client to reach the Controller over the Home network. Every other operation has the same request, outcome, and authorization over both transports (ADR-0023), and Core enforces the Membership's permissions the same way on each (ADR-0005, ADR-0006).
 
-## Interim limit until Relay envelopes are encrypted
+## Interim limit on pairing codes and Wi-Fi credentials
 
-Added on 2026-11-23. Relay envelopes are not encrypted end to end yet (ADR-0001). Until NEM-63 ships, nothing carrying a Matter pairing code or Wi-Fi credentials crosses Relay in either direction, for any role: starting Matter commissioning and reading or saving the Controller's Matter Wi-Fi need the Home network. Clients refuse them before building an envelope, and Core rejects them over Relay with `unsupported_action`. Zigbee permit-join, and cancelling Matter commissioning, carry neither and work over Relay for every Membership. The decision above otherwise stands, and NEM-63 removes this limit.
+Added on 2026-11-23. Nothing carrying a Matter pairing code or Wi-Fi credentials crosses Relay in either direction, for any role: starting Matter commissioning and reading or saving the Controller's Matter Wi-Fi need the Home network. Zigbee permit-join, and cancelling Matter commissioning, carry neither and work over Relay for every Membership. The decision above otherwise stands.
+
+Amended by ADR-0044. Relay envelopes are now encrypted end to end (NEM-63 is done), but the limit holds until NEM-98 lifts it. It is now part of ADR-0044's single Local link rule: these actions require a Local link, clients refuse them before building an envelope for the Relay, and Core still refuses them over the Relay with `unsupported_action`. The Presence checks below require a Local link under the same rule.
 
 ## Considered options
 
@@ -16,4 +18,4 @@ ADR-0032 let only Owners commission over Relay, so a Member on the Home Wi‑Fi 
 
 ## Consequences
 
-Core's Relay handler stops rejecting a Member's commissioning request with `unsupported_action`, and the mobile UI offers commissioning over Relay to every Membership. A new operation that differs between LAN and Relay needs to be a Presence check, or it needs a new decision that amends this one.
+Core's Relay handler stops rejecting a Member's commissioning request with `unsupported_action`, and the mobile UI offers commissioning over Relay to every Membership. A new operation that differs between a Local link and Relay needs to be a Presence check, or it needs a new decision that amends this one.
