@@ -919,8 +919,7 @@ Nemu is installed.
 
   Install dir:  ${INSTALL_DIR}
   LAN API:      http://${host_ip:-<host-ip>}:6368
-  LAN HTTPS:    https://${host_ip:-<host-ip>}:6368
-  mDNS:         _nemu._tcp on port 6368 (https://nemu.local:6368 if the host is named nemu)
+  mDNS:         _nemu._tcp on port 6368 (http://nemu.local:6368 if the host is named nemu)
   Dashboard:    https://app.nemu.sh
 
 Release channel: ${CHANNEL} (Platform ${INSTALLED_VERSION:-unknown})
@@ -938,19 +937,15 @@ claim_status() {
   docker compose -f "${COMPOSE_FILE}" exec -T nemu-core nemu-core claim status 2>/dev/null || true
 }
 
-# The Controller's own address: its issued LAN hostname once it has one,
-# else its LAN IP.
-controller_url() {
-  host="$(curl -fsS "http://127.0.0.1:6368/api/identify" 2>/dev/null | jq -r '.lanHostname // empty' 2>/dev/null || true)"
-  if [ -z "${host}" ]; then
-    host="$(primary_ip)"
-  fi
-  printf 'https://%s:6368\n' "${host:-nemu.local}"
+# The Controller ID Core shows once it has registered, which the dashboard's
+# claim link names.
+controller_id() {
+  curl -fsS "http://127.0.0.1:6368/api/identify" 2>/dev/null | jq -r '.controllerId // empty' 2>/dev/null || true
 }
 
 claim_link() {
-  url="$(jq -rn --arg url "$1" '$url | @uri')"
-  printf '%s/setup?controller=%s\n' "${DASHBOARD_URL}" "${url}"
+  id="$(jq -rn --arg id "$1" '$id | @uri')"
+  printf '%s/setup?controller=%s\n' "${DASHBOARD_URL}" "${id}"
 }
 
 # Prints the claim link and the window's expiry, then waits for the claim
@@ -974,7 +969,7 @@ print_claim() {
 Claim this Controller as its Owner. Sign in from a phone or computer on this
 network and open:
 
-  $(claim_link "$(controller_url)")
+  $(claim_link "$(controller_id)")
 
 The Claim window closes at ${status#open until } (or at the first claim).
 Reopen it later with:

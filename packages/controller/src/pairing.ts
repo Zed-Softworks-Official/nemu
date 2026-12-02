@@ -137,9 +137,9 @@ function invalidRecoveryKey(): ApiError {
 
 /**
  * Pairs a new Owner Access Client on the home network with the Recovery Key,
- * the only pairing that still runs CPace (ADR-0037, ADR-0039). The Access
- * Client creates its own keys, so the exchange is as safe over plain HTTP or
- * a self-signed certificate as over trusted HTTPS. It pins the Controller's
+ * the only pairing that still runs CPace (ADR-0037, ADR-0039), as handshakes
+ * on a Local link. The Access Client creates its own keys, so the exchange
+ * needs no trusted transport. It pins the Controller's
  * keys from the exchange and keeps them with its keys and the Access grant.
  * No bearer token is issued or kept.
  */
