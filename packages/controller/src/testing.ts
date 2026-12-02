@@ -1652,3 +1652,5 @@ export function fakeAccessClientKeyStore(
 }
 
 export { createMemoryAccessClientKeyStore } from './access-client-keys.ts'
+export type { FakeLanControllerOptions } from './fake-lan-controller.ts'
+export { FakeLanController } from './fake-lan-controller.ts'
