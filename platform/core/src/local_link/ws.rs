@@ -1,16 +1,20 @@
 //! The app's Local link: a plain WebSocket at `ws://<address>:6368/link`
-//! that carries sealed envelopes and handshake messages only.
+//! that carries sealed envelopes and handshake messages only. A connection
+//! from outside the Home network is refused before the upgrade, so the app
+//! falls back to the Relay.
 
-use std::net::SocketAddr;
 use std::time::Duration;
 
+use axum::Extension;
 use axum::Router;
+use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{ConnectInfo, State};
-use axum::response::Response;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 
-use super::{Carrier, is_home_network, serve};
+use super::{Carrier, serve};
+use crate::listen::Peers;
 use nemu_relay::RelayState;
 use nemu_relay::handler::RequestPath;
 
@@ -27,22 +31,19 @@ pub fn routes(relay: RelayState) -> Router {
 
 async fn upgrade(
     State(relay): State<RelayState>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Extension(peers): Extension<Peers>,
     upgrade: WebSocketUpgrade,
 ) -> Response {
-    let path = if is_home_network(peer.ip()) {
-        RequestPath::LocalLink
-    } else {
-        RequestPath::Relay
-    };
+    if !nemu_local_link::same_home_network(peers.local.ip(), peers.peer.ip()) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     upgrade
         .max_message_size(MAX_MESSAGE_BYTES)
-        .on_upgrade(move |socket| serve(relay, WsCarrier { socket, path }))
+        .on_upgrade(move |socket| serve(relay, WsCarrier { socket }))
 }
 
 struct WsCarrier {
     socket: WebSocket,
-    path: RequestPath,
 }
 
 impl Carrier for WsCarrier {
@@ -66,7 +67,7 @@ impl Carrier for WsCarrier {
             .map_err(|_| ())
     }
 
-    fn path(&self) -> impl Future<Output = RequestPath> + Send {
-        std::future::ready(self.path)
+    fn on_home_network(&self) -> impl Future<Output = bool> + Send {
+        std::future::ready(true)
     }
 }

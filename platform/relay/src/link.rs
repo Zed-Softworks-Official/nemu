@@ -7,9 +7,9 @@
 //! - `{"type":"handshake",...}`: a pairing handshake for a client with no
 //!   Access grant yet. Not answered yet; NEM-331 routes these.
 //!
-//! The carrier decides the [`RequestPath`]: a link proves Presence only from
-//! the Home network, and a request on one that does not counts as a Relay
-//! request. Anything else is dropped unanswered, like a malformed envelope.
+//! Every message here is a Local link request: the carrier closes a link
+//! that is not inside the Home network before it reaches this module.
+//! Anything else is dropped unanswered, like a malformed envelope.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -34,20 +34,14 @@ enum Outbound {
     Response { sealed: SealedResponse },
 }
 
-/// Handles one message that arrived on Local link `link`. It counts as a
-/// Local link request only `on_home_network`, and as a Relay request
-/// otherwise. Returns the message to send back on the same link, if any.
+/// Handles one message that arrived on Local link `link`, inside the Home
+/// network. Returns the message to send back on the same link, if any.
 pub async fn handle_link_message(
     state: &RelayState,
     link: LocalLinkId,
-    on_home_network: bool,
     message: &[u8],
 ) -> Option<Vec<u8>> {
-    let path = if on_home_network {
-        RequestPath::LocalLink(link)
-    } else {
-        RequestPath::Relay
-    };
+    let path = RequestPath::LocalLink(link);
     let reply = match serde_json::from_slice::<Inbound>(message).ok()? {
         Inbound::Request { sealed } => Outbound::Response {
             sealed: handle_link_request(state, link, path, &sealed).await?,
