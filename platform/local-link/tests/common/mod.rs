@@ -12,16 +12,16 @@ use webrtc::peer_connection::{
     RTCSessionDescription,
 };
 
-pub const WAIT: Duration = Duration::from_secs(15);
+pub(crate) const WAIT: Duration = Duration::from_secs(15);
 const LAST: u8 = 1;
 const MORE: u8 = 0;
 const CHUNK_PAYLOAD: usize = 64 * 1024 - 1;
 
-pub fn loopback_endpoint() -> Endpoint {
+pub(crate) fn loopback_endpoint() -> Endpoint {
     loopback_endpoint_with(EndpointConfig::default())
 }
 
-pub fn loopback_endpoint_with(config: EndpointConfig) -> Endpoint {
+pub(crate) fn loopback_endpoint_with(config: EndpointConfig) -> Endpoint {
     Endpoint::new(EndpointConfig {
         bind: vec!["127.0.0.1:0".parse().unwrap()],
         ..config
@@ -30,7 +30,7 @@ pub fn loopback_endpoint_with(config: EndpointConfig) -> Endpoint {
 
 /// A webrtc-rs peer that offers the way the dashboard does, and frames
 /// messages by hand from the documented wire format.
-pub struct Browser {
+pub(crate) struct Browser {
     pc: Arc<dyn PeerConnection>,
     channel: Arc<dyn DataChannel>,
     opened: Option<oneshot::Receiver<()>>,
@@ -52,7 +52,7 @@ impl PeerConnectionEventHandler for Gathered {
 }
 
 impl Browser {
-    pub async fn offer() -> Self {
+    pub(crate) async fn offer() -> Self {
         let (gathered, gathering) = oneshot::channel();
         let pc: Arc<dyn PeerConnection> = Arc::new(
             PeerConnectionBuilder::new()
@@ -85,7 +85,7 @@ impl Browser {
 
     /// The offer with each candidate's address replaced by an mDNS `.local`
     /// name, the way browsers hide their local address.
-    pub fn offer_hiding_addresses(&self) -> String {
+    pub(crate) fn offer_hiding_addresses(&self) -> String {
         self.offer
             .lines()
             .map(|line| {
@@ -100,7 +100,7 @@ impl Browser {
             + "\r\n"
     }
 
-    pub async fn accept_answer(&mut self, answer_sdp: &str) {
+    pub(crate) async fn accept_answer(&mut self, answer_sdp: &str) {
         let answer = RTCSessionDescription::answer(answer_sdp.to_owned()).unwrap();
         self.pc.set_remote_description(answer).await.unwrap();
         if let Some(opened) = self.opened.take() {
@@ -108,7 +108,7 @@ impl Browser {
         }
     }
 
-    pub async fn send(&self, message: &[u8]) {
+    pub(crate) async fn send(&self, message: &[u8]) {
         let mut chunks = message.chunks(CHUNK_PAYLOAD).peekable();
         if chunks.peek().is_none() {
             self.channel
@@ -124,21 +124,21 @@ impl Browser {
         }
     }
 
-    pub async fn recv(&mut self) -> Vec<u8> {
+    pub(crate) async fn recv(&mut self) -> Vec<u8> {
         tokio::time::timeout(WAIT, self.messages.recv())
             .await
             .expect("no message from the endpoint")
             .expect("the browser's channel closed")
     }
 
-    pub async fn closed(&mut self) -> bool {
+    pub(crate) async fn closed(&mut self) -> bool {
         matches!(
             tokio::time::timeout(WAIT, self.messages.recv()).await,
             Ok(None)
         )
     }
 
-    pub async fn close(&self) {
+    pub(crate) async fn close(&self) {
         let _ = self.pc.close().await;
     }
 }
@@ -172,7 +172,7 @@ async fn read_frames(
 }
 
 /// A UDP port on loopback that nothing was bound to a moment ago.
-pub fn free_udp_port() -> u16 {
+pub(crate) fn free_udp_port() -> u16 {
     std::net::UdpSocket::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
@@ -180,7 +180,7 @@ pub fn free_udp_port() -> u16 {
         .port()
 }
 
-pub fn sdp_attribute<'a>(sdp: &'a str, name: &str) -> &'a str {
+pub(crate) fn sdp_attribute<'a>(sdp: &'a str, name: &str) -> &'a str {
     sdp.lines()
         .find_map(|line| line.trim().strip_prefix(&format!("a={name}:")))
         .unwrap_or_else(|| panic!("no a={name} in {sdp}"))

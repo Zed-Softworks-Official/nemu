@@ -57,7 +57,7 @@ impl Mux {
     /// for every current non-loopback interface address of its family.
     /// A socket for an address no longer configured, such as one of an
     /// interface that went away, is closed once no link offers it.
-    pub fn listen(&self, bind: &[SocketAddr]) -> io::Result<Vec<SocketAddr>> {
+    pub(crate) fn listen(&self, bind: &[SocketAddr]) -> io::Result<Vec<SocketAddr>> {
         self.listen_on(&resolve(bind)?)
     }
 
@@ -110,7 +110,7 @@ impl Mux {
     }
 
     /// Claims `ufrag` for a link that offered `locals` as its candidates.
-    pub fn register(
+    pub(crate) fn register(
         &self,
         ufrag: String,
         locals: &[SocketAddr],
@@ -127,7 +127,7 @@ impl Mux {
         }
     }
 
-    pub async fn send(&self, local: SocketAddr, peer: SocketAddr, data: &[u8]) {
+    pub(crate) async fn send(&self, local: SocketAddr, peer: SocketAddr, data: &[u8]) {
         let socket = self
             .sockets
             .lock()
