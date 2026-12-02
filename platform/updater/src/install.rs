@@ -39,7 +39,6 @@ const ZIGBEE_CONFIGURATION: &str = "zigbee2mqtt/configuration.yaml";
 pub(crate) const SNAPSHOT_TREES: &[(&str, &str)] = &[
     ("volumes/postgres", "postgres"),
     ("identity", "identity"),
-    ("tls", "tls"),
     ("zigbee2mqtt", "adapters/zigbee2mqtt"),
     ("volumes/matter", "adapters/matter"),
     ("mosquitto/data", "adapters/mosquitto"),
@@ -1082,8 +1081,10 @@ mod tests {
             fs::read(snapshot.join("identity/keypair")).unwrap(),
             b"private-key"
         );
-        assert_eq!(fs::read(snapshot.join("tls/cert.pem")).unwrap(), b"cert");
-        assert_eq!(fs::read(snapshot.join("tls/key.pem")).unwrap(), b"key");
+        assert!(
+            !snapshot.join("tls").exists(),
+            "the retired LAN TLS key is not snapshotted"
+        );
         assert_eq!(
             fs::read(snapshot.join("adapters/zigbee2mqtt/database.db")).unwrap(),
             b"zigbee-db"
@@ -2123,6 +2124,29 @@ volumes:
         );
         assert!(home.path().join(SNAPSHOT_DIR).is_dir());
         assert!(!home.path().join(MAINTENANCE_FILE).is_file());
+    }
+
+    #[test]
+    fn a_rollback_from_a_snapshot_with_a_tls_folder_does_not_restore_it() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        let world = World::new(home.path());
+        *world.services.lock().unwrap() = running_like_release(3);
+        let host = host_for(signed_with(
+            &release_manifest(pinned_services(9), false),
+            &release_signing_key(),
+        ));
+        run_install(home.path(), &world, &host).expect("install");
+        // An older Updater snapshotted the retired LAN TLS folder.
+        let old_tls = home.path().join(SNAPSHOT_DIR).join("tls");
+        fs::create_dir_all(&old_tls).unwrap();
+        fs::write(old_tls.join("key.pem"), b"key").unwrap();
+        fs::remove_dir_all(home.path().join("tls")).unwrap();
+
+        run_rollback(home.path(), &world, &host).expect("rollback");
+
+        assert_eq!(generation(home.path()), "1");
+        assert!(!home.path().join("tls").exists());
     }
 
     #[test]
