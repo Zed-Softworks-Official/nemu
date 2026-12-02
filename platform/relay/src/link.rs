@@ -11,9 +11,9 @@
 //!   capability watch event or Service log line for an Access Client whose
 //!   pushes go down this link.
 //!
-//! The carrier decides the [`RequestPath`]: a link proves Presence only from
-//! the Home network, and a request on one that does not counts as a Relay
-//! request. Anything else is dropped unanswered, like a malformed envelope.
+//! Every message here is a Local link request: the carrier closes a link
+//! that is not inside the Home network before it reaches this module.
+//! Anything else is dropped unanswered, like a malformed envelope.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -21,15 +21,21 @@ use std::pin::Pin;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
-use crate::handler::{LocalLinkId, RequestPath, handle_handshake, handle_link_request};
+use crate::handler::{LocalLinkId, RequestPath, handle_handshake, handle_sealed_request};
 use crate::state::RelayState;
 use nemu_home::relay_crypto::envelope::{SealedPush, SealedRequest, SealedResponse};
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 enum Inbound {
-    Request { sealed: SealedRequest },
-    Handshake { message: JsonValue },
+    Request {
+        sealed: SealedRequest,
+    },
+    Handshake {
+        message: JsonValue,
+    },
+    /// Says an idle link is still there; it needs no reply.
+    Keepalive,
 }
 
 #[derive(Serialize)]
@@ -40,27 +46,22 @@ enum Outbound {
     Push { sealed: SealedPush },
 }
 
-/// Handles one message that arrived on Local link `link`. It counts as a
-/// Local link request only `on_home_network`, and as a Relay request
-/// otherwise. Returns the message to send back on the same link, if any.
+/// Handles one message that arrived on Local link `link`, inside the Home
+/// network. Returns the message to send back on the same link, if any.
 pub async fn handle_link_message(
     state: &RelayState,
     link: LocalLinkId,
-    on_home_network: bool,
     message: &[u8],
 ) -> Option<Vec<u8>> {
-    let path = if on_home_network {
-        RequestPath::LocalLink(link)
-    } else {
-        RequestPath::Relay
-    };
+    let path = RequestPath::LocalLink(link);
     let reply = match serde_json::from_slice::<Inbound>(message).ok()? {
         Inbound::Request { sealed } => Outbound::Response {
-            sealed: handle_link_request(state, link, path, &sealed).await?,
+            sealed: handle_sealed_request(state, path, &sealed).await?,
         },
         Inbound::Handshake { message } => Outbound::Handshake {
             message: handle_handshake(state, path, message.to_string().as_bytes()).await,
         },
+        Inbound::Keepalive => return None,
     };
     serde_json::to_vec(&reply).ok()
 }
@@ -79,6 +80,10 @@ pub struct LinkOffer {
     /// The poster's identity reference, which the per-client link limit is
     /// keyed on: a browser has no Access Client before it pairs.
     pub account_id: String,
+    /// The poster's email, as Convex verified it, so Core can tell an
+    /// invitee whose Invitation names only an email.
+    #[serde(default)]
+    pub account_email: Option<String>,
 }
 
 /// Answers browser offers. Core's WebRTC endpoint implements it; the Relay
@@ -89,4 +94,15 @@ pub trait LinkOffers: Send + Sync {
         &'a self,
         offer: &'a LinkOffer,
     ) -> Pin<Box<dyn Future<Output = Option<String>> + Send + 'a>>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_keepalive_is_a_link_message_of_its_own() {
+        let keepalive = serde_json::from_slice::<Inbound>(br#"{"type":"keepalive"}"#);
+        assert!(matches!(keepalive, Ok(Inbound::Keepalive)));
+    }
 }

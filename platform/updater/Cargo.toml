@@ -16,7 +16,7 @@ thiserror = "2.0.12"
 tokio = { version = "1.52.3", features = ["rt"] }
 
 [dev-dependencies]
-async-trait = "0.1"
-bytes = "1"
+async-trait.workspace = true
+bytes.workspace = true
 tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "time", "sync"] }
-webrtc = { version = "0.21.2", default-features = false, features = ["runtime-tokio", "crypto-ring"] }
+webrtc.workspace = true

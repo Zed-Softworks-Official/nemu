@@ -10,13 +10,13 @@ import {
     CONTROLLER_UNREGISTERED_ERROR_CODE,
 } from '@nemu/protocol'
 import {
-    isControllerId,
+    type LocalLinkPeer,
     verifyLocalLinkAnswer,
 } from '@nemu/protocol/relay-crypto'
 import type { ConvexReactClient } from 'convex/react'
 import type { FunctionReference } from 'convex/server'
 import { ConvexError } from 'convex/values'
-import { z } from 'zod'
+import { hostWithPort } from '../discovery.ts'
 import {
     dataChannelPipe,
     type LinkDataChannel,
@@ -36,8 +36,14 @@ export const LOCAL_LINK_PORT = 6368
 
 /** The Convex setup mailbox, as the browser uses it. */
 export type LocalLinkSetup = {
-    /** Posts an offer for a Controller and returns its setup ID. */
-    postOffer(args: { controllerId: string; offer: string }): Promise<string>
+    /**
+     * Posts an offer for a Controller and returns its setup ID, or rejects
+     * once `signal` aborts first.
+     */
+    postOffer(
+        args: { controllerId: string; offer: string },
+        signal?: AbortSignal
+    ): Promise<string>
     /** The Controller's signed answer, or `null` until it has answered. */
     answer(args: { setupId: string }): Promise<string | null>
 }
@@ -73,15 +79,39 @@ function unregistered(error: unknown): unknown {
         : error
 }
 
+/**
+ * When Convex auth is ready. After a reload the Convex client signs in a
+ * moment after the page starts, and an offer posted before then fails.
+ */
+export type ConvexAuthReady = {
+    ready: () => boolean
+    pollMs?: number
+}
+
+/**
+ * The setup mailbox through `convex`. With `auth`, an offer waits until
+ * Convex auth is ready instead of failing; the link's own timeout bounds
+ * the wait.
+ */
 export function convexLocalLinkSetup(
     convex: ConvexReactClient,
-    api: LocalLinkSetupApi
+    api: LocalLinkSetupApi,
+    auth?: ConvexAuthReady
 ): LocalLinkSetup {
     return {
-        postOffer: (args) =>
-            convex.mutation(api.postOffer, args).catch((error: unknown) => {
-                throw unregistered(error)
-            }),
+        postOffer: async (args, signal) => {
+            while (auth && !auth.ready()) {
+                if (signal?.aborted) throw linkClosed()
+                await new Promise((resolve) =>
+                    setTimeout(resolve, auth.pollMs ?? 100)
+                )
+            }
+            return convex
+                .mutation(api.postOffer, args)
+                .catch((error: unknown) => {
+                    throw unregistered(error)
+                })
+        },
         answer: (args) => convex.query(api.answer, args),
     }
 }
@@ -201,6 +231,8 @@ function impostor(): ApiError {
 
 type OpenVerifiedChannelOptions = {
     controllerId: string
+    /** Who must have answered: Core, or the Updater that Core vouches for. */
+    peer: LocalLinkPeer
     /** Hands the offer to the Controller and returns its signed answer. */
     exchange: (offer: string) => Promise<unknown>
     signal: AbortSignal
@@ -236,6 +268,7 @@ async function openVerifiedChannel(
         let answer: string
         try {
             ;({ answer } = verifyLocalLinkAnswer(signed, {
+                peer: options.peer,
                 controllerId,
                 offer,
             }))
@@ -272,13 +305,17 @@ export async function openWebRtcLink(
 ): Promise<LocalLink> {
     const { controllerId, setup, signal } = options
     const { attach, close } = await openVerifiedChannel({
+        peer: 'core',
         controllerId,
         signal,
         ...(options.createPeerConnection && {
             createPeerConnection: options.createPeerConnection,
         }),
         exchange: async (offer) => {
-            const setupId = await setup.postOffer({ controllerId, offer })
+            const setupId = await setup.postOffer(
+                { controllerId, offer },
+                signal
+            )
             const signed = await awaitAnswer(
                 setup,
                 setupId,
@@ -317,7 +354,10 @@ export type OpenUpdaterLinkOptions = {
 export async function openUpdaterLink(
     options: OpenUpdaterLinkOptions
 ): Promise<UpdaterLink> {
-    const { attach, close } = await openVerifiedChannel(options)
+    const { attach, close } = await openVerifiedChannel({
+        ...options,
+        peer: 'updater',
+    })
     const link = new UpdaterLink(attach, options.link)
     link.closed.addEventListener('abort', close, { once: true })
     return link
@@ -333,8 +373,7 @@ const WEB_SOCKET_OPEN = 1
 
 /** The app's Local link address for a Controller at `host`. */
 export function localLinkUrl(host: string): string {
-    const bracketed = host.includes(':') ? `[${host}]` : host
-    return `ws://${bracketed}:${LOCAL_LINK_PORT}/link`
+    return `ws://${hostWithPort(host, LOCAL_LINK_PORT)}/link`
 }
 
 export type OpenWebSocketLinkOptions = {
@@ -382,50 +421,4 @@ export async function openWebSocketLink(
     } finally {
         signal.removeEventListener('abort', close)
     }
-}
-
-const onYourNetworkSchema = z.object({
-    controllers: z.array(
-        z.object({ controllerId: z.string(), name: z.string() })
-    ),
-})
-
-export type ControllerOnYourNetwork = { controllerId: string; name: string }
-
-/**
- * The Controllers waiting to be claimed on this browser's network, from
- * Convex's `GET /controllers/on-your-network`. A wrong entry cannot lead to
- * a claim: the link to it must still verify and be direct.
- */
-export async function controllersOnYourNetwork(options: {
-    /** The Convex site URL (`*.convex.site`). */
-    siteUrl: string
-    /** A Convex session token for the signed-in Account. */
-    token: string
-    fetch?: typeof fetch
-}): Promise<ControllerOnYourNetwork[]> {
-    const response = await (options.fetch ?? fetch)(
-        `${options.siteUrl.replace(/\/$/, '')}/controllers/on-your-network`,
-        { headers: { authorization: `Bearer ${options.token}` } }
-    )
-    if (!response.ok) {
-        throw new ApiError(
-            'network_error',
-            `Listing the Controllers on this network failed (${response.status})`,
-            response.status
-        )
-    }
-    const { controllers } = onYourNetworkSchema.parse(await response.json())
-    return controllers.filter((controller) =>
-        isControllerId(controller.controllerId)
-    )
-}
-
-/**
- * The Controller ID a claim link names (`/setup?controller=<id>`), or
- * `null` when it names none.
- */
-export function claimLinkControllerId(search: string): string | null {
-    const value = new URLSearchParams(search).get('controller')
-    return isControllerId(value) ? value : null
 }

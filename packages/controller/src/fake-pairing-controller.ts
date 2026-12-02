@@ -14,6 +14,7 @@ import {
     ed25519Signer,
     issueGrant,
     openPairRequest,
+    openRecoveryToken,
     type PairingStart,
     signPairingStart,
     x25519PublicKey,
@@ -63,7 +64,7 @@ export class FakePairingController {
     readonly encryptionSecret = crypto.getRandomValues(new Uint8Array(32))
     readonly signingKey: Uint8Array
     readonly encryptionKey: Uint8Array
-    /** Every pairing token a sealed pair request carried, in order. */
+    /** Every pairing token a sealed pair request or token carried, in order. */
     readonly pairingTokens: string[] = []
     /** Every handshake a Local link carried, in order. */
     readonly handshakes: PairingHandshake[] = []
@@ -73,7 +74,12 @@ export class FakePairingController {
     private readonly advertised: Keys
     private readonly runs = new Map<
         string,
-        { sid: Uint8Array; responder?: CpaceResponder; userId?: string }
+        {
+            sid: Uint8Array
+            start: PairingStart
+            responder?: CpaceResponder
+            userId?: string
+        }
     >()
     private readonly starts = new Map<string, PairingStart>()
     private readonly approvals = new Map<string, FakeApproval>()
@@ -141,14 +147,17 @@ export class FakePairingController {
         }
     }
 
-    private async startLocal() {
-        const start: PairingStart = {
-            runId: crypto.randomUUID(),
+    private newStart(runId: string, keys: Keys): PairingStart {
+        return {
+            runId,
             controllerId: this.controllerId,
             nonce: crypto.getRandomValues(new Uint8Array(32)),
-            signingKey: this.advertised.signingKey,
-            encryptionKey: this.advertised.encryptionKey,
+            ...keys,
         }
+    }
+
+    private async startLocal() {
+        const start = this.newStart(crypto.randomUUID(), this.advertised)
         this.starts.set(start.runId, start)
         const signed = await signPairingStart(
             ed25519Signer(this.signingSecret),
@@ -219,17 +228,26 @@ export class FakePairingController {
         }
     }
 
-    private startRecovery(secret: string) {
+    private async startRecovery(secret: string) {
         // Recovery Key is the only CPace secret left.
         if (secret !== 'recoveryKey') throw new Refusal('bad_request')
         const runId = crypto.randomUUID()
         const sid = crypto.getRandomValues(new Uint8Array(16))
-        this.runs.set(runId, { sid })
+        // Signed with its own keys; `advertised` stands in only for CPace.
+        const start = this.newStart(runId, {
+            signingKey: this.signingKey,
+            encryptionKey: this.encryptionKey,
+        })
+        this.runs.set(runId, { sid, start })
         return {
             type: 'recoveryPairingStart',
             runId,
             sid: b64urlEncode(sid),
             controllerId: this.controllerId,
+            start: await signPairingStart(
+                ed25519Signer(this.signingSecret),
+                start
+            ),
         }
     }
 
@@ -241,9 +259,20 @@ export class FakePairingController {
         if (!run) throw new Refusal('pairing_run_not_found')
         // As Core, which takes the Account from the token alone.
         const fields = Object.keys(body).sort().join(',')
-        if (fields !== 'adA,clientLabel,pairingToken,ya') {
+        if (fields !== 'adA,clientLabel,sealedToken,ya') {
             throw new Refusal('bad_request')
         }
+        let pairingToken: string
+        try {
+            pairingToken = openRecoveryToken(
+                body.sealedToken,
+                run.start,
+                this.encryptionSecret
+            )
+        } catch {
+            throw new Refusal('invalid_pairing_message')
+        }
+        this.pairingTokens.push(pairingToken)
         run.responder = new CpaceResponder(
             {
                 code: this.recoveryKey,
@@ -254,7 +283,7 @@ export class FakePairingController {
             { ya: bytes(body.ya), adA: bytes(body.adA) }
         )
         // The fake takes the token itself as the Account.
-        run.userId = String(body.pairingToken)
+        run.userId = pairingToken
         const { yb, adB, tagB } = run.responder.message
         return {
             type: 'pairingKeys',

@@ -13,6 +13,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
@@ -97,6 +98,24 @@ pub fn convex_cloud_url(site_url: &str, override_url: Option<&str>) -> String {
         .replace(".convex.site", ".convex.cloud")
 }
 
+/// How long a Convex HTTP call may take to connect, and in all. Posts share
+/// one client, so a hung connection must not hold up the ones after it.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The client every Convex HTTP call goes through.
+pub(crate) fn http_client() -> reqwest::Client {
+    http_client_with(CONNECT_TIMEOUT, REQUEST_TIMEOUT)
+}
+
+fn http_client_with(connect: Duration, request: Duration) -> reqwest::Client {
+    reqwest::Client::builder()
+        .connect_timeout(connect)
+        .timeout(request)
+        .build()
+        .expect("the HTTP client builds with the process's TLS provider")
+}
+
 /// The Convex HTTP actions, over the site URL.
 pub struct HttpTransport {
     client: reqwest::Client,
@@ -108,7 +127,7 @@ impl HttpTransport {
         let site_url = normalize_https_url(site_url)
             .ok_or_else(|| "Convex site URL must be a valid https URL".to_string())?;
         Ok(Self {
-            client: reqwest::Client::new(),
+            client: http_client(),
             site_url,
         })
     }
@@ -183,6 +202,7 @@ pub struct ControllerSessions {
     accepted: AtomicBool,
     /// Hears of every successful Convex call, the passive Convex link signal.
     system: Arc<SystemMonitor>,
+    client: reqwest::Client,
 }
 
 fn now_ms() -> i64 {
@@ -207,6 +227,7 @@ impl ControllerSessions {
             current: Mutex::new(None),
             accepted: AtomicBool::new(false),
             system,
+            client: http_client(),
         }
     }
 
@@ -330,12 +351,12 @@ impl ControllerSessions {
     /// drops the session, so the next call signs a new challenge.
     pub async fn post(
         &self,
-        client: &reqwest::Client,
         url: &str,
         body: &impl Serialize,
     ) -> Result<reqwest::Response, String> {
         let token = self.token().await?;
-        let response = client
+        let response = self
+            .client
             .post(url)
             .bearer_auth(token)
             .json(body)
@@ -353,6 +374,32 @@ impl ControllerSessions {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn a_convex_post_that_hangs_gives_up_instead_of_holding_later_posts() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((socket, _)) = listener.accept().await {
+                held.push(socket);
+            }
+        });
+        let client = super::http_client_with(
+            std::time::Duration::from_millis(200),
+            std::time::Duration::from_millis(300),
+        );
+
+        let posted = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            client
+                .post(format!("http://{address}/relay/respond"))
+                .send(),
+        )
+        .await
+        .expect("the client's own timeout ends the post");
+        assert!(posted.unwrap_err().is_timeout());
+    }
+
     use std::collections::HashMap;
     use std::sync::Mutex as StdMutex;
 

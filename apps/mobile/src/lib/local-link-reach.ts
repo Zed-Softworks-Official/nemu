@@ -8,14 +8,13 @@
  */
 
 import {
+    hostWithPort,
+    LOCAL_LINK_PORT,
     type LocalLink,
     localLinkUrl,
     openWebSocketLink,
 } from '@nemu/controller'
 import { ApiError, type IdentifyResponse } from '@nemu/protocol'
-
-/** The port Core answers `identify` and the Local link on. */
-const CONTROLLER_PORT = 6368
 
 /** Where a Controller might be on this network. */
 export type LocalAddress = {
@@ -93,10 +92,9 @@ export function parseTypedAddress(text: string): string | null {
     return null
 }
 
-/** Where `identify` answers for a Controller at `host`. */
+/** Where `identify` answers for a Controller at `host`: Core's Local link port. */
 export function identifyUrl(host: string): string {
-    const bracketed = host.includes(':') ? `[${host}]` : host
-    return `http://${bracketed}:${CONTROLLER_PORT}`
+    return `http://${hostWithPort(host, LOCAL_LINK_PORT)}`
 }
 
 /** Each host once, the typed one first. */
@@ -184,5 +182,47 @@ export async function reachController(
     throw new ApiError(
         'not_on_home_network',
         'No address on this network opened a Local link to this Controller'
+    )
+}
+
+export type ReadUpdaterStatusNearOptions<T> = {
+    controllerId: string
+    /** Hosts this Home is known at, most likely first: where it last linked, then a typed address. */
+    hosts: Array<string | null | undefined>
+    /** mDNS, when no known host answers. */
+    browseLan: () => Promise<LocalAddress[]>
+    /** Reads the Updater's plain-HTTP status at one host. */
+    read: (host: string) => Promise<T>
+}
+
+/**
+ * Reads the Updater's status while Core is down (ADR-0043, ADR-0044): at
+ * each host this Home is known at, then at each address mDNS advertises
+ * for this Home's Controller ID. The Updater has no `identify`, so an
+ * address mDNS ties to no Controller, or to another, is never read.
+ */
+export async function readUpdaterStatusNear<T>(
+    options: ReadUpdaterStatusNearOptions<T>
+): Promise<T> {
+    const known = [
+        ...new Set(options.hosts.filter((host): host is string => !!host)),
+    ]
+    for (const host of known) {
+        try {
+            return await options.read(host)
+        } catch {}
+    }
+    const advertised = (await options.browseLan())
+        .filter((address) => address.controllerId === options.controllerId)
+        .map((address) => address.host)
+        .filter((host) => !known.includes(host))
+    for (const host of advertised) {
+        try {
+            return await options.read(host)
+        } catch {}
+    }
+    throw new ApiError(
+        'not_on_home_network',
+        'No address on this network answered for this Home’s Updater'
     )
 }

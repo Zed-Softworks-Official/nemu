@@ -93,6 +93,7 @@ async function overLocalLink(
         maxMessageBytes?: number
         pollIntervalMs?: number
         keepaliveMs?: number
+        commandTimeoutMs?: number
     } = {}
 ) {
     const controller = new FakeRelayMailbox({ answer })
@@ -113,6 +114,7 @@ async function overLocalLink(
         counter: createMemoryRelayCounter(),
         ...timing,
         pollIntervalMs: options.pollIntervalMs ?? timing.pollIntervalMs,
+        commandTimeoutMs: options.commandTimeoutMs ?? timing.commandTimeoutMs,
     })
     return { controller, core, client }
 }
@@ -174,6 +176,24 @@ describe('EnvelopeClient over a Local link', () => {
         try {
             assert.deepEqual(await client.getRooms(), rooms)
             assert.ok(Date.now() - started < 5_000)
+        } finally {
+            client.disconnect()
+        }
+    })
+
+    it('says a request on the link timed out on the Local link, not the Relay', async () => {
+        const { controller, client } = await overLocalLink({
+            commandTimeoutMs: 100,
+        })
+        controller.answer = (message) =>
+            message.type === 'watchCapabilityChanges'
+                ? { type: 'capabilityWatchAck' }
+                : undefined
+        await client.connect()
+        try {
+            await assert.rejects(client.getRooms(), {
+                message: 'Local link command timed out',
+            })
         } finally {
             client.disconnect()
         }

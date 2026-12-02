@@ -449,3 +449,25 @@ pub async fn seed_health_trend(
     })
     .await;
 }
+
+/// Deletes an Access Client's row without announcing it, as a revocation
+/// whose broadcast a listener missed.
+pub async fn delete_access_client_quietly(pool: &DbPool, access_client_id: uuid::Uuid) {
+    use crate::db::schema::access_clients;
+    use diesel::prelude::*;
+
+    on_test_database(pool, move |conn| {
+        diesel::delete(access_clients::table.find(access_client_id))
+            .execute(conn)
+            .map(|_| ())
+    })
+    .await;
+}
+
+/// Announces `count` revocations of Access Clients nobody holds, enough to
+/// overflow a revocation listener that isn't reading.
+pub fn flood_revocations(home: &Home, count: usize) {
+    for _ in 0..count {
+        home.revocations.announce(uuid::Uuid::new_v4());
+    }
+}

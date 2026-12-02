@@ -7,6 +7,10 @@
 // The browser trusts the data channel only after `verifyLocalLinkAnswer`
 // accepts the answer for the Controller ID it expected (ADR-0041). Twin of
 // Core's `relay_crypto::local_link_answer`.
+//
+// Core also vouches for the Updater's answer to an Updater link with the
+// same key. Each peer's answer is signed under its own label, so an answer
+// for one can never open a link to the other.
 
 import { z } from 'zod'
 
@@ -15,8 +19,20 @@ import { deriveControllerId } from './controller-id.ts'
 import { type Ed25519Signer, ed25519Verify } from './signing.ts'
 
 export const LOCAL_LINK_ANSWER_LABEL = utf8Encode('nemu-local-link-answer-v1')
+export const UPDATER_LINK_ANSWER_LABEL = utf8Encode(
+    'nemu-updater-link-answer-v1'
+)
+
+/** Who answered: Core itself, or the Updater, which Core vouches for. */
+export type LocalLinkPeer = 'core' | 'updater'
+
+const LABELS: Record<LocalLinkPeer, Uint8Array> = {
+    core: LOCAL_LINK_ANSWER_LABEL,
+    updater: UPDATER_LINK_ANSWER_LABEL,
+}
 
 export type LocalLinkAnswer = {
+    peer: LocalLinkPeer
     controllerId: string
     /** The Ed25519 Controller identity key the Controller ID derives from. */
     publicKey: Uint8Array
@@ -57,7 +73,7 @@ export class LocalLinkAnswerError extends Error {
 /** The bytes the Controller signs. */
 export function localLinkAnswerMessage(answer: LocalLinkAnswer): Uint8Array {
     return lvCat(
-        LOCAL_LINK_ANSWER_LABEL,
+        LABELS[answer.peer],
         utf8Encode(answer.controllerId),
         answer.publicKey,
         utf8Encode(answer.offer),
@@ -92,15 +108,16 @@ function fingerprints(sdp: string): string[] {
 }
 
 /**
- * Verifies an untrusted signed answer from the setup mailbox: it must come
- * from the key that the expected Controller ID derives from, answer this
+ * Verifies an untrusted signed answer from the setup mailbox, or Core's
+ * vouching for the Updater's: it must come from the key that the expected
+ * Controller ID derives from, be signed for the expected peer, answer this
  * browser's `offer`, and carry the signed DTLS fingerprint and no other.
  * Returns the answer SDP to hand to `setRemoteDescription`. Throws a
  * `LocalLinkAnswerError`.
  */
 export function verifyLocalLinkAnswer(
     signed: unknown,
-    expected: { controllerId: string; offer: string }
+    expected: { peer: LocalLinkPeer; controllerId: string; offer: string }
 ): { answer: string; fingerprint: string } {
     const parsed = signedLocalLinkAnswerSchema.safeParse(signed)
     if (!parsed.success) throw new LocalLinkAnswerError('malformed')
@@ -117,6 +134,7 @@ export function verifyLocalLinkAnswer(
         throw new LocalLinkAnswerError('wrong_key')
     }
     const message = localLinkAnswerMessage({
+        peer: expected.peer,
         controllerId,
         publicKey,
         offer: expected.offer,

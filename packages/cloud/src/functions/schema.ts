@@ -132,6 +132,11 @@ export default defineSchema({
         controllerId: v.string(),
         /** The poster's identity reference (its Clerk subject). */
         accountId: v.string(),
+        /**
+         * The poster's normalized email from its verified identity, which
+         * Core matches against an Invitation that names only an email.
+         */
+        accountEmail: v.optional(v.string()),
         offer: v.string(),
         answer: v.optional(v.string()),
         deleteAt: v.number(),

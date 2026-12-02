@@ -236,6 +236,11 @@ export class EnvelopeClient implements ControllerTransport {
             options.controllerProbeTimeoutMs ?? 10_000
     }
 
+    /** The path this client's requests take, as errors name it. */
+    private get pathName(): string {
+        return this.mode === 'lan' ? 'Local link' : 'Relay'
+    }
+
     async connect(): Promise<void> {
         // Without keys for this Home there is nothing to seal with.
         const record = await this.record()
@@ -1151,12 +1156,12 @@ export class EnvelopeClient implements ControllerTransport {
                     return
                 }
                 if (!this.connected) {
-                    reject(new Error('Relay transport disconnected'))
+                    reject(new Error(`${this.pathName} transport disconnected`))
                     return
                 }
                 const seen = this.arrivals
                 if (Date.now() > deadline) {
-                    reject(new Error('Relay command timed out'))
+                    reject(new Error(`${this.pathName} command timed out`))
                     return
                 }
                 try {

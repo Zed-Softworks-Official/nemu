@@ -9,6 +9,12 @@ import {
 /** The Updater's plain-HTTP Update status port (ADR-0043, ADR-0044). */
 const UPDATER_STATUS_PORT = 6369
 
+/** `host:port`, with an IPv6 address in brackets. */
+export function hostWithPort(host: string, port: number): string {
+    const bracketed = host.includes(':') ? `[${host}]` : host
+    return `${bracketed}:${port}`
+}
+
 /** GETs JSON at `url`, as `network_error` or `timeout` when it fails. */
 async function getJson(url: string, timeoutMs: number): Promise<unknown> {
     let response: Response
@@ -50,6 +56,6 @@ export async function readUpdaterStatusAt(
     host: string,
     { port = UPDATER_STATUS_PORT, timeoutMs = 2_000 } = {}
 ): Promise<LanUpdateStatus> {
-    const url = `http://${host}:${port}/`
+    const url = `http://${hostWithPort(host, port)}/`
     return lanUpdateStatusSchema.parse(await getJson(url, timeoutMs))
 }

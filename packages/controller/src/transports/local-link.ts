@@ -41,7 +41,10 @@ export type LocalLinkOptions = {
     handshakeTimeoutMs?: number
 }
 
-/** Replies and pushes held before the envelope client reads them. */
+/**
+ * Replies and pushes held before the envelope client reads them. Past this
+ * the link closes, and the client opens a new one or falls back.
+ */
 const MAX_HELD = 512
 
 type Held = CarriedEnvelope & { accessClientId: string; requestId: string }
@@ -147,9 +150,12 @@ export class LocalLink {
                 reject(linkClosed())
                 return
             }
+            // A reply names no handshake, so one that comes late would
+            // settle the next: the link closes instead.
             const timer = setTimeout(() => {
                 this.waiting = null
                 reject(new ApiError('timeout', 'The Controller did not answer'))
+                this.close()
             }, this.handshakeTimeoutMs)
             this.waiting = {
                 resolve: (reply) => {
@@ -207,7 +213,11 @@ export class LocalLink {
             accessClientId: header.accessClientId,
             requestId: header.requestId,
         })
-        if (this.held.length > MAX_HELD) this.held.shift()
+        if (this.held.length > MAX_HELD) {
+            // The reader has fallen behind: a fresh link, not a lost reply.
+            this.close()
+            return
+        }
         this.notify('envelope')
     }
 

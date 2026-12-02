@@ -252,6 +252,34 @@ async fn a_sealed_request_is_answered_as_its_access_client() {
     assert_eq!(reply, json!({ "type": "session", "role": "owner" }));
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn requests_sent_together_on_one_local_link_are_each_answered_once() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let path = home.local_link();
+    let sent: Vec<Sent> = (1..=8)
+        .map(|n| client.seal(&format!("r{n}"), json!({ "type": "getSession" })))
+        .collect();
+
+    let replies = futures_util::future::join_all(
+        sent.iter()
+            .map(|sent| home.mailbox.deliver(path, &sent.sealed)),
+    )
+    .await;
+
+    for (sent, reply) in sent.iter().zip(replies) {
+        assert_eq!(
+            client.open(sent, reply),
+            json!({ "type": "session", "role": "owner" })
+        );
+    }
+    // A true replay is still refused.
+    let replayed = home.exchange_on(path, &client, &sent[3]).await;
+    assert_eq!(error_code(&replayed), "replayed", "{replayed}");
+}
+
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn an_owner_and_a_member_read_the_same_system_status() {

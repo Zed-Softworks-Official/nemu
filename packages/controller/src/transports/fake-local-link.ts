@@ -375,6 +375,7 @@ export class FakeLinkSetup {
             : this.signingSecret
         const fingerprint = `sha-256 ${'AB:'.repeat(31)}AB`
         const answer: LocalLinkAnswer = {
+            peer: 'core',
             controllerId: this.controllerId,
             publicKey: ed25519PublicKey(secret),
             offer: args.offer,

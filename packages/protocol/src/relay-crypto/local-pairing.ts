@@ -29,7 +29,17 @@
 //               label, pairingToken)
 //
 //    It proves the client holds the key it asks the Controller to bind, for
-//    this run. Each label names one message and nothing else signs or seals
+//    this run.
+//
+// A Recovery Key run (ADR-0037) starts with the same signed start, and its
+// key exchange carries the Account's `nemu-pairing` token sealed the same
+// way (HPKE info "nemu-recovery-token-v1", the start transcript as
+// associated data), so a passive listener on the Local link never sees the
+// token. The plaintext is
+//
+//        lv_cat("nemu-recovery-token-payload-v1", nonce, pairingToken)
+//
+// Each label names one message and nothing else signs or seals
 //    under it, so no signature or ciphertext can stand in for another.
 
 import { z } from 'zod'
@@ -63,6 +73,8 @@ export const PAIR_REQUEST_PAYLOAD_LABEL = utf8Encode(
     'nemu-pair-request-payload-v1'
 )
 export const PAIR_PROOF_LABEL = utf8Encode('nemu-pair-proof-v1')
+export const RECOVERY_TOKEN_INFO = utf8Encode('nemu-recovery-token-v1')
+export const RECOVERY_TOKEN_LABEL = utf8Encode('nemu-recovery-token-payload-v1')
 
 /** A run's nonce is this many bytes. */
 export const PAIRING_NONCE_LENGTH = 32
@@ -403,4 +415,92 @@ export function openPairRequest(
         throw new LocalPairingError('bad_signature')
     }
     return request
+}
+
+// ---------------------------------------------------------------------------
+// Sealed Recovery Key token
+
+/** A Recovery Key run's `nemu-pairing` token, sealed to its start. Base64url bytes. */
+export const sealedRecoveryTokenSchema = z.strictObject({
+    enc: z.string(),
+    ciphertext: z.string(),
+})
+export type SealedRecoveryToken = z.infer<typeof sealedRecoveryTokenSchema>
+
+/**
+ * Seals a Recovery Key run's `nemu-pairing` token to the run's start, which
+ * `verifyPairingStart` returned. `ikmE` derives the HPKE ephemeral key; wire
+ * vectors only.
+ */
+export function sealRecoveryToken(
+    start: PairingStart,
+    pairingToken: string,
+    ikmE?: Uint8Array
+): SealedRecoveryToken {
+    const token = utf8Encode(pairingToken)
+    if (token.length === 0 || token.length > MAX_PAIRING_TOKEN_BYTES) {
+        throw new LocalPairingError('malformed')
+    }
+    let sender: ReturnType<typeof setupBaseSender>
+    try {
+        sender = setupBaseSender(start.encryptionKey, RECOVERY_TOKEN_INFO, ikmE)
+    } catch (error) {
+        if (error instanceof HpkeError) throw new LocalPairingError('malformed')
+        throw error
+    }
+    const ciphertext = sender.context.seal(
+        pairingStartMessage(start),
+        lvCat(RECOVERY_TOKEN_LABEL, start.nonce, token)
+    )
+    return {
+        enc: b64urlEncode(sender.enc),
+        ciphertext: b64urlEncode(ciphertext),
+    }
+}
+
+/**
+ * The Controller's side: opens a Recovery Key run's sealed token against the
+ * run it started. Core does this in Rust; this twin keeps the vectors and
+ * the fakes honest. The token is unverified here. Throws `LocalPairingError`.
+ */
+export function openRecoveryToken(
+    sealed: unknown,
+    start: PairingStart,
+    controllerEncryptionSecret: Uint8Array
+): string {
+    const parsed = sealedRecoveryTokenSchema.safeParse(sealed)
+    if (!parsed.success) throw new LocalPairingError('malformed')
+    const enc = b64urlDecodeLength(parsed.data.enc, 32)
+    const ciphertext = b64urlDecode(parsed.data.ciphertext)
+    if (enc === null || ciphertext === null) {
+        throw new LocalPairingError('malformed')
+    }
+    let payload: Uint8Array
+    try {
+        payload = setupBaseReceiver(
+            enc,
+            controllerEncryptionSecret,
+            RECOVERY_TOKEN_INFO
+        ).open(pairingStartMessage(start), ciphertext)
+    } catch (error) {
+        if (error instanceof HpkeError) {
+            throw new LocalPairingError('decrypt_failed')
+        }
+        throw error
+    }
+    const parts = lvSplit(payload)
+    if (parts?.length !== 3) throw new LocalPairingError('malformed')
+    const [label, nonce, token] = parts as [Uint8Array, Uint8Array, Uint8Array]
+    const pairingToken = utf8Decode(token)
+    if (
+        !equalBytes(label, RECOVERY_TOKEN_LABEL) ||
+        token.length > MAX_PAIRING_TOKEN_BYTES ||
+        pairingToken === null
+    ) {
+        throw new LocalPairingError('malformed')
+    }
+    if (!equalBytes(nonce, start.nonce)) {
+        throw new LocalPairingError('wrong_run')
+    }
+    return pairingToken
 }

@@ -137,6 +137,23 @@ export function createSecureTypedAddressStore(
     }
 }
 
+/** Where each Home's Local link last opened, on this phone. */
+export function createSecureLastHostStore(
+    accountId: string
+): TypedAddressStore {
+    const key = (controllerId: string) =>
+        accountKey(accountId, `last-host.${secureSegment(controllerId)}`)
+    return {
+        get: (controllerId) => SecureStore.getItem(key(controllerId)),
+        set(controllerId, host) {
+            SecureStore.setItem(key(controllerId), host)
+        },
+        clear(controllerId) {
+            void SecureStore.deleteItemAsync(key(controllerId))
+        },
+    }
+}
+
 const UPDATE_MEMORY_WRITE_EVERY_MS = 60_000
 
 export function createSecureUpdateMemoryStore(

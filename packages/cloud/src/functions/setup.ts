@@ -1,6 +1,7 @@
 import { v } from 'convex/values'
 import { requireControllerIdentity } from '../lib/auth'
 import { authedMutation, authedQuery } from '../lib/customFunctions'
+import { normalizeEmail } from '../lib/email'
 import { CLEANUP_BATCH_SIZE } from '../lib/relay'
 import {
     CLAIM_WINDOW_MS,
@@ -61,9 +62,11 @@ export const postOffer = authedMutation({
             throws: true,
         })
 
+        const accountEmail = normalizeEmail(ctx.identity.email)
         return await ctx.db.insert('setupOffers', {
             controllerId: args.controllerId,
             accountId: ctx.identity.subject,
+            ...(accountEmail && { accountEmail }),
             offer,
             deleteAt: Date.now() + SETUP_TTL_MS,
         })
@@ -85,7 +88,8 @@ export const answer = authedQuery({
 
 /**
  * Subscription target for the Controller: its unanswered offers, each with
- * the poster's identity reference, which Core keys its Local link limit on.
+ * the poster's identity reference, which Core keys its Local link limit on,
+ * and its email, with which Core answers only its Members and invitees.
  */
 export const offersForMe = query({
     args: {},
@@ -94,6 +98,7 @@ export const offersForMe = query({
             setupId: v.id('setupOffers'),
             offer: v.string(),
             accountId: v.string(),
+            accountEmail: v.optional(v.string()),
         })
     ),
     handler: async (ctx) => {
@@ -111,6 +116,9 @@ export const offersForMe = query({
                 setupId: setup._id,
                 offer: setup.offer,
                 accountId: setup.accountId,
+                ...(setup.accountEmail && {
+                    accountEmail: setup.accountEmail,
+                }),
             }))
     },
 })

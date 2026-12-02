@@ -24,16 +24,15 @@ async function serve(
 }
 
 async function listen(
-    answer: (path: string) => { status: number; body: unknown }
+    answer: (path: string) => { status: number; body: unknown },
+    host = '127.0.0.1'
 ): Promise<number> {
     server = createServer((req, res) => {
         const { status, body } = answer(req.url ?? '')
         res.writeHead(status, { 'content-type': 'application/json' })
         res.end(JSON.stringify(body))
     })
-    await new Promise<void>((resolve) =>
-        server?.listen(0, '127.0.0.1', resolve)
-    )
+    await new Promise<void>((resolve) => server?.listen(0, host, resolve))
     return (server.address() as AddressInfo).port
 }
 
@@ -105,6 +104,18 @@ describe('readUpdaterStatusAt', () => {
             status
         )
         assert.deepEqual(paths, ['/'])
+    })
+
+    it('reads it at an IPv6 address', async () => {
+        const status = {
+            updating: true,
+            kind: 'install',
+            step: 'installing',
+            stepProgress: { done: 2, total: 5 },
+        }
+        const port = await listen(() => ({ status: 200, body: status }), '::1')
+
+        assert.deepEqual(await readUpdaterStatusAt('::1', { port }), status)
     })
 
     it('fails as a network_error when no Updater answers', async () => {

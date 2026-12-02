@@ -22,6 +22,7 @@ import {
     createSecureActiveHomeStore,
     createSecureHomeListStore,
     createSecureHomeSubnetStore,
+    createSecureLastHostStore,
     createSecureTypedAddressStore,
     createSecureUpdateMemoryStore,
     forgetOldControllerIds,
@@ -97,6 +98,7 @@ function AccountHomes(props: { accountId: string; children: React.ReactNode }) {
             activeHomeStore: createSecureActiveHomeStore(accountId),
             homeSubnetStore: createSecureHomeSubnetStore(accountId),
             typedAddressStore: createSecureTypedAddressStore(accountId),
+            lastHostStore: createSecureLastHostStore(accountId),
             updateMemoryStore: createSecureUpdateMemoryStore(accountId),
             browseLan: browseMdns,
             // Local pairing (ADR-0039) on the WebSocket Local link

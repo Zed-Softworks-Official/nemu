@@ -1,5 +1,9 @@
 import { z } from 'zod'
 import { parseDeviceList, roomSchema } from './device.ts'
+import {
+    sealedRecoveryTokenSchema,
+    signedPairingStartSchema,
+} from './relay-crypto/local-pairing.ts'
 
 export const apiErrorBodySchema = z.object({
     error: z.object({
@@ -206,6 +210,8 @@ export const startPairingResponseSchema = z.object({
     runId: z.string(),
     sid: z.string(),
     controllerId: z.string(),
+    /** The run's start, signed by the Controller; the token is sealed to it. */
+    start: signedPairingStartSchema,
 })
 export type StartPairingResponse = z.infer<typeof startPairingResponseSchema>
 
@@ -213,8 +219,11 @@ export const pairingExchangeRequestSchema = z.object({
     ya: z.string(),
     adA: z.string(),
     clientLabel: z.string(),
-    /** The `nemu-pairing` token. The Controller takes the Account from it. */
-    pairingToken: z.string().min(1),
+    /**
+     * The `nemu-pairing` token, sealed to the run's signed start. The
+     * Controller takes the Account from it.
+     */
+    sealedToken: sealedRecoveryTokenSchema,
 })
 export type PairingExchangeRequest = z.infer<
     typeof pairingExchangeRequestSchema

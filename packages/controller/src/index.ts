@@ -33,6 +33,11 @@ export type {
     PairingMethod,
 } from './access-client-pairing.ts'
 export { createAccessClientPairing } from './access-client-pairing.ts'
+export type { ControllerOnYourNetwork } from './claim-discovery.ts'
+export {
+    claimLinkControllerId,
+    controllersOnYourNetwork,
+} from './claim-discovery.ts'
 export {
     COMMISSIONING_STEP_LABELS,
     commissioningFailedStepLabel,
@@ -46,7 +51,11 @@ export type {
     PairingLoss,
 } from './connection.ts'
 export { ControllerConnection } from './connection.ts'
-export { identifyController, readUpdaterStatusAt } from './discovery.ts'
+export {
+    hostWithPort,
+    identifyController,
+    readUpdaterStatusAt,
+} from './discovery.ts'
 export {
     pairOverLocalLink,
     recoverOverLocalLink,
@@ -98,16 +107,14 @@ export {
 export type { LocalLinkOptions } from './transports/local-link.ts'
 export { LocalLink } from './transports/local-link.ts'
 export type {
-    ControllerOnYourNetwork,
     LocalLinkSetup,
     LocalLinkSetupApi,
     OpenWebRtcLinkOptions,
     OpenWebSocketLinkOptions,
 } from './transports/local-link-open.ts'
 export {
-    claimLinkControllerId,
-    controllersOnYourNetwork,
     convexLocalLinkSetup,
+    LOCAL_LINK_PORT,
     localLinkUrl,
     openWebRtcLink,
     openWebSocketLink,
