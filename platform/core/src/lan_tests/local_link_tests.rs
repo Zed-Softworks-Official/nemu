@@ -377,6 +377,38 @@ async fn an_account_gets_only_as_many_links_as_the_limit() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_link_an_access_client_claims_frees_its_accounts_unpaired_slot() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let client = pair(&home, 44, identity_body("user-1", "owner@example.com")).await;
+    let links = loopback_links(
+        &home,
+        EndpointConfig {
+            max_links_per_client: 1,
+            ..EndpointConfig::default()
+        },
+    );
+    let mut first = Browser::offer().await;
+    let signed = links
+        .answer_offer(&offer_from("account-1", &first))
+        .await
+        .unwrap();
+    first.accept_answer(&signed.answer).await;
+    let session = seal(&client, 1, &json!({ "type": "getSession" }));
+    first.send(&request_message(&session)).await;
+    open(&client, &session, &first.recv().await);
+
+    // The first link now counts against its Access Client's limit, so a
+    // second tab of the same Account gets its own link.
+    let second = Browser::offer().await;
+    links
+        .answer_offer(&offer_from("account-1", &second))
+        .await
+        .expect("the claimed link no longer holds the Account's slot");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn an_idle_link_is_closed() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let home = Home::new().await;

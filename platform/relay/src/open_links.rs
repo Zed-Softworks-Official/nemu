@@ -138,6 +138,14 @@ impl OpenLinks {
         true
     }
 
+    /// Whether an Access Client has claimed the link.
+    pub fn is_claimed(&self, id: LocalLinkId) -> bool {
+        self.lock()
+            .links
+            .get(&id)
+            .is_some_and(|link| link.client.is_some())
+    }
+
     /// Notes that the link's Access Client just sent a request on it.
     pub(crate) fn heard(&self, id: LocalLinkId) {
         if let Some(link) = self.lock().links.get_mut(&id) {

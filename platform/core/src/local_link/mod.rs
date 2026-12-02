@@ -31,6 +31,9 @@ trait Carrier: Send {
     /// Whether a message arriving now came from the Home network; otherwise
     /// the link is closed.
     fn on_home_network(&self) -> impl Future<Output = bool> + Send;
+    /// The link now carries an Access Client's requests, and counts against
+    /// that Access Client's limit instead of whatever limited it before.
+    fn claimed(&mut self) {}
 }
 
 /// Serves one link until it closes. Requests run concurrently, and each
@@ -39,6 +42,7 @@ trait Carrier: Send {
 async fn serve(relay: RelayState, mut carrier: impl Carrier) {
     let (link, mut pushes) = relay.open_links.open();
     let in_flight = Arc::new(Semaphore::new(IN_FLIGHT_PER_LINK));
+    let mut claimed = false;
     let (replies_tx, mut replies) = mpsc::unbounded_channel::<Vec<u8>>();
     loop {
         tokio::select! {
@@ -59,6 +63,10 @@ async fn serve(relay: RelayState, mut carrier: impl Carrier) {
                 });
             }
             Some(reply) = replies.recv() => {
+                if !claimed && relay.open_links.is_claimed(link) {
+                    claimed = true;
+                    carrier.claimed();
+                }
                 if carrier.send(reply).await.is_err() {
                     return;
                 }

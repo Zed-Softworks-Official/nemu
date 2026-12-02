@@ -92,6 +92,12 @@ impl Carrier for LinkCarrier {
         self.0.send(&message).await.map_err(|_| ())
     }
 
+    fn claimed(&mut self) {
+        // Before pairing, a browser's links count against its Account. Once
+        // a link carries an Access Client's requests, `OpenLinks` counts it.
+        self.0.release_slot();
+    }
+
     async fn on_home_network(&self) -> bool {
         self.0
             .route()
