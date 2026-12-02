@@ -30,7 +30,7 @@ use tokio::time::Instant;
 
 use frame::Reassembler;
 use mux::{Mux, Packet, Registration};
-pub use route::{CandidateKind, Route, RouteEnd};
+pub use route::{CandidateKind, Route, RouteEnd, same_home_network};
 
 const INBOUND_QUEUE: usize = 32;
 const PACKET_QUEUE: usize = 256;

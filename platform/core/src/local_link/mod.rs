@@ -1,14 +1,13 @@
 //! Local links (ADR-0044): the app's WebSocket and the browser's WebRTC data
 //! channel. Each carries the messages of [`nemu_relay::link`] to the sealed
-//! handler, tagged with the path that proves Presence: a WebSocket from a
-//! Home network address, or a data channel on a route between Home network
-//! host addresses, is a Local link. Anything else is handled as if it came
-//! over the Relay.
+//! handler as Local link requests, which prove Presence. A link counts only
+//! inside the Home network ([`nemu_local_link::same_home_network`]): a link
+//! whose message arrives from outside it is closed unanswered, so its client
+//! falls back to the Relay.
 
 mod webrtc;
 mod ws;
 
-use std::net::IpAddr;
 use std::sync::Arc;
 
 use tokio::sync::{Semaphore, mpsc};
@@ -29,8 +28,8 @@ trait Carrier: Send {
     /// The next whole message, or `None` once the link has closed.
     fn recv(&mut self) -> impl Future<Output = Option<Vec<u8>>> + Send;
     fn send(&mut self, message: Vec<u8>) -> impl Future<Output = Result<(), ()>> + Send;
-    /// Whether a message arriving now came from the Home network, which
-    /// makes this a Local link; otherwise it counts as a Relay request.
+    /// Whether a message arriving now came from the Home network; otherwise
+    /// the link is closed.
     fn on_home_network(&self) -> impl Future<Output = bool> + Send;
 }
 
@@ -45,12 +44,14 @@ async fn serve(relay: RelayState, mut carrier: impl Carrier) {
         tokio::select! {
             message = carrier.recv() => {
                 let Some(message) = message else { return };
+                if !carrier.on_home_network().await {
+                    return;
+                }
                 let Ok(permit) = in_flight.clone().acquire_owned().await else { return };
-                let on_home_network = carrier.on_home_network().await;
                 let relay = relay.clone();
                 let replies_tx = replies_tx.clone();
                 tokio::spawn(async move {
-                    let reply = handle_link_message(&relay, link, on_home_network, &message);
+                    let reply = handle_link_message(&relay, link, &message);
                     if let Some(reply) = reply.await {
                         let _ = replies_tx.send(reply);
                     }
@@ -73,36 +74,53 @@ async fn serve(relay: RelayState, mut carrier: impl Carrier) {
     }
 }
 
-/// Whether a peer address is on the Home network: private or link-local
-/// IPv4, IPv6 link-local or unique local, or loopback.
-fn is_home_network(address: IpAddr) -> bool {
-    match address.to_canonical() {
-        IpAddr::V4(v4) => v4.is_private() || v4.is_link_local() || v4.is_loopback(),
-        IpAddr::V6(v6) => v6.is_loopback() || v6.is_unicast_link_local() || v6.is_unique_local(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
-    #[test]
-    fn only_home_network_peers_count_as_local() {
-        for local in [
-            "192.168.1.20",
-            "10.0.0.5",
-            "172.16.4.1",
-            "169.254.10.1",
-            "127.0.0.1",
-            "::1",
-            "fe80::1",
-            "fd12:3456::1",
-            "::ffff:192.168.1.20",
-        ] {
-            assert!(is_home_network(local.parse().unwrap()), "{local}");
+    /// A link whose messages come from `home_network` or not, recording what
+    /// Core sends back.
+    struct FakeCarrier {
+        inbox: mpsc::UnboundedReceiver<Vec<u8>>,
+        sent: mpsc::UnboundedSender<Vec<u8>>,
+        home_network: bool,
+    }
+
+    impl Carrier for FakeCarrier {
+        async fn recv(&mut self) -> Option<Vec<u8>> {
+            self.inbox.recv().await
         }
-        for remote in ["8.8.8.8", "100.64.0.1", "2001:db8::1", "::ffff:8.8.8.8"] {
-            assert!(!is_home_network(remote.parse().unwrap()), "{remote}");
+
+        async fn send(&mut self, message: Vec<u8>) -> Result<(), ()> {
+            self.sent.send(message).map_err(|_| ())
         }
+
+        fn on_home_network(&self) -> impl Future<Output = bool> + Send {
+            std::future::ready(self.home_network)
+        }
+    }
+
+    #[tokio::test]
+    async fn a_link_off_the_home_network_is_closed_unanswered_so_the_client_falls_back() {
+        let relay = RelayState::new(
+            nemu_home::test_support::home(nemu_db::unreachable_pool(), "nemu_test"),
+            None,
+        );
+        let (to_core, inbox) = mpsc::unbounded_channel();
+        let (sent, mut from_core) = mpsc::unbounded_channel();
+        to_core
+            .send(br#"{"type":"handshake","message":{"type":"startPairing"}}"#.to_vec())
+            .unwrap();
+        let carrier = FakeCarrier {
+            inbox,
+            sent,
+            home_network: false,
+        };
+
+        tokio::time::timeout(Duration::from_secs(5), serve(relay, carrier))
+            .await
+            .expect("Core closes the link");
+        assert!(from_core.try_recv().is_err(), "nothing was answered");
     }
 }
