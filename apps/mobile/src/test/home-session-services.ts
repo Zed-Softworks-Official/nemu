@@ -1,4 +1,4 @@
-import type { AccessClientKeyStore } from '@nemu/controller'
+import { type AccessClientKeyStore, LocalLink } from '@nemu/controller'
 import {
     createMemoryAccessClientKeyStore,
     type FakeController,
@@ -10,6 +10,7 @@ import { NetworkStateType } from 'expo-network'
 
 import type { HomeSessionServices } from '~/components/home-session'
 import type { HomeSubnetStore, NetworkReader } from '~/lib/home-network'
+import type { TypedAddressStore } from '~/lib/local-link-reach'
 
 /**
  * This phone's network as `controller.clientNetwork` describes it: on the
@@ -44,6 +45,33 @@ export function createMemoryHomeSubnetStore(): HomeSubnetStore {
             subnets.delete(controllerId)
         },
     }
+}
+
+/** Typed addresses kept in memory, as the secure store keeps them. */
+export function createMemoryTypedAddressStore(): TypedAddressStore {
+    const addresses = new Map<string, string>()
+    return {
+        get: (controllerId) => addresses.get(controllerId) ?? null,
+        set: (controllerId, address) => {
+            addresses.set(controllerId, address)
+        },
+        clear: (controllerId) => {
+            addresses.delete(controllerId)
+        },
+    }
+}
+
+/**
+ * A Local link that is open and carries nothing, for tests whose pairing
+ * stands in for the Controller's handshakes.
+ */
+export function idleLocalLink(): LocalLink {
+    return new LocalLink(() => ({ send: () => {}, close: () => {} }))
+}
+
+/** Every Local link fails to open: the app falls back to its fake LAN. */
+export async function noLocalLink(): Promise<LocalLink> {
+    throw new Error('No Local link in this test')
 }
 
 /**
@@ -84,8 +112,10 @@ export async function pairedServices(
             },
         },
         homeSubnetStore: createMemoryHomeSubnetStore(),
+        typedAddressStore: createMemoryTypedAddressStore(),
         connectors: {
             ...fakeControllerConnectors(controller),
+            openLocalLink: noLocalLink,
             discover: async () =>
                 controller.lanReachable
                     ? {
@@ -102,7 +132,7 @@ export async function pairedServices(
             },
         },
         network: fakePhoneNetwork(controller),
-        pairOnLan: async (_home, _baseUrl, staging, progress) => {
+        pairOnLink: async (_home, _link, staging, progress) => {
             progress.onStep?.({ step: 'pairing' })
             await pairFakeAccessClient(controller, staging)
         },

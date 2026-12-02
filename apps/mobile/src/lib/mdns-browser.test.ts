@@ -1,28 +1,31 @@
-import { browseMdns, serviceUrls } from '~/lib/mdns-browser'
+import { browseMdns, serviceAddresses } from '~/lib/mdns-browser'
 
-describe('serviceUrls', () => {
-    it('reaches a service at each IPv4 address, then its host name', () => {
+describe('serviceAddresses', () => {
+    it('reaches a service at each IPv4 address, then its host name, with its Controller ID', () => {
         expect(
-            serviceUrls({
+            serviceAddresses({
                 name: 'Lake House',
                 hostName: 'nemu-lake.local.',
                 addresses: ['192.168.1.20', 'fe80::1'],
                 port: 6368,
-                txt: {},
+                txt: { controllerId: 'nemu_lake' },
             })
-        ).toEqual(['http://192.168.1.20:6368', 'http://nemu-lake.local:6368'])
+        ).toEqual([
+            { host: '192.168.1.20', controllerId: 'nemu_lake' },
+            { host: 'nemu-lake.local', controllerId: 'nemu_lake' },
+        ])
     })
 
-    it('skips a service with no usable port', () => {
+    it('leaves the Controller ID out when the TXT record has none', () => {
         expect(
-            serviceUrls({
+            serviceAddresses({
                 name: 'x',
                 hostName: 'x.local.',
                 addresses: ['192.168.1.20'],
-                port: 0,
+                port: 6368,
                 txt: {},
             })
-        ).toEqual([])
+        ).toEqual([{ host: '192.168.1.20' }, { host: 'x.local' }])
     })
 })
 
