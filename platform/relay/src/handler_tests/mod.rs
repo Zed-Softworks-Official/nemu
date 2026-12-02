@@ -362,6 +362,61 @@ async fn a_full_day_of_health_trend_arrives_in_replies_convex_accepts() {
     assert_eq!(events, expected);
 }
 
+/// When `client` was last seen, as `listAccessClients` reports it.
+async fn last_seen(home: &Home, client: &mut Client) -> Value {
+    let sent = client.seal(
+        &Uuid::new_v4().to_string(),
+        json!({ "type": "listAccessClients" }),
+    );
+    let reply = home.exchange(client, &sent).await;
+    let clients = reply["accessClients"].as_array().expect("{reply}").clone();
+    clients
+        .into_iter()
+        .find(|listed| listed["id"] == client.id.as_str())
+        .expect("the client lists itself")["lastSeenAt"]
+        .clone()
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_access_client_is_seen_when_it_sends_a_request_on_any_path() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut relay = home.client("user_owner", "owner", 1).await;
+    let mut local = home.client("user_member", "member", 2).await;
+
+    assert!(last_seen(&home, &mut relay).await.is_string());
+    let link = home.local_link();
+    let sent = local.seal("r1", json!({ "type": "getSession" }));
+    home.exchange_on(link, &local, &sent).await;
+    assert!(last_seen(&home, &mut local).await.is_string());
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_access_client_is_seen_at_most_once_a_few_minutes() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let id = Uuid::parse_str(&client.id).unwrap();
+    use chrono::DurationRound;
+    let a_minute_ago = (Utc::now() - chrono::Duration::minutes(1))
+        .duration_trunc(chrono::Duration::seconds(1))
+        .unwrap();
+    test_support::set_access_client_last_seen(&home.state().home.db, id, a_minute_ago).await;
+
+    assert_eq!(
+        last_seen(&home, &mut client).await,
+        json!(a_minute_ago.to_rfc3339())
+    );
+
+    let an_hour_ago = Utc::now() - chrono::Duration::hours(1);
+    test_support::set_access_client_last_seen(&home.state().home.db, id, an_hour_ago).await;
+    let seen = last_seen(&home, &mut client).await;
+    let seen = chrono::DateTime::parse_from_rfc3339(seen.as_str().unwrap()).unwrap();
+    assert!(seen > Utc::now() - chrono::Duration::minutes(1), "{seen}");
+}
+
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn the_role_is_read_on_every_request() {
