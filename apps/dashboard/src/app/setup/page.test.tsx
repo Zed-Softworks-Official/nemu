@@ -1,16 +1,19 @@
 import type {
     AccessClientKeyStore,
+    ControllerOnYourNetwork,
+    LocalLink,
     LocalPairingProgress,
+    OpenWebRtcLinkOptions,
     PairLocallyInput,
 } from '@nemu/controller'
-import { ApiError, type IdentifyResponse } from '@nemu/protocol'
+import { ApiError } from '@nemu/protocol'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import SetupPage from './page'
 
 const HOME = 'nemu_25d5ba67a8c15121c405e90e7fdffe80'
-const FOUND_ON_LAN = 'https://192.168.1.60:6368'
+const GARAGE = 'nemu_0a1b2c3d4e5f60718293a4b5c6d7e8f9'
 
 const keys = vi.hoisted(() => ({ supported: true }))
 const router = vi.hoisted(() => ({
@@ -23,14 +26,21 @@ const cloud = vi.hoisted(() => ({
         controllerId: string
         invitationId: string
         homeName: string
-        lanHostname?: string
     }>,
     homes: [] as Array<{ controllerId: string }>,
+    onYourNetwork:
+        vi.fn<
+            (options: {
+                siteUrl: string
+                token: string
+            }) => Promise<ControllerOnYourNetwork[]>
+        >(),
 }))
-const lan = vi.hoisted(() => ({
-    identify: vi.fn<(baseUrl: string) => Promise<IdentifyResponse>>(),
+/** The Home network: which Controllers a Local link reaches, and how they pair. */
+const network = vi.hoisted(() => ({
+    open: vi.fn<(options: OpenWebRtcLinkOptions) => Promise<LocalLink>>(),
     pair: vi.fn<
-        (baseUrl: string, input: PairLocallyInput) => Promise<unknown>
+        (link: LocalLink, input: PairLocallyInput) => Promise<unknown>
     >(),
 }))
 
@@ -52,6 +62,7 @@ vi.mock('@nemu/cloud', () => ({
             listMine: 'controllers.listMine',
         },
         invitations: { listMine: 'invitations.listMine' },
+        setup: { postOffer: 'setup.postOffer', answer: 'setup.answer' },
     },
     useConvex: () => ({
         query: vi.fn(async (name: string) =>
@@ -65,13 +76,11 @@ vi.mock('@nemu/cloud', () => ({
 vi.mock('@nemu/controller', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@nemu/controller')>()),
     useController: () => ({ reprobe: vi.fn(async () => {}) }),
-    discoverController: async () => ({
-        baseUrl: FOUND_ON_LAN,
-        health: { status: 'ok' },
-    }),
-    identifyController: (baseUrl: string) => lan.identify(baseUrl),
-    pairLocally: (baseUrl: string, input: PairLocallyInput) =>
-        lan.pair(baseUrl, input),
+    openWebRtcLink: (options: OpenWebRtcLinkOptions) => network.open(options),
+    pairOverLocalLink: (link: LocalLink, input: PairLocallyInput) =>
+        network.pair(link, input),
+    controllersOnYourNetwork: (options: { siteUrl: string; token: string }) =>
+        cloud.onYourNetwork(options),
 }))
 
 vi.mock('~/lib/access-client-keys', () => ({
@@ -86,12 +95,17 @@ vi.mock('~/lib/access-client-keys', () => ({
     },
 }))
 
+/** A Local link to `controllerId`, as far as these tests need one. */
+function linkTo(controllerId: string): LocalLink {
+    return { controllerId, close: () => {} } as unknown as LocalLink
+}
+
 /** Keeps what a granted pairing would, so the state machine commits it. */
-async function grant(keyStore: AccessClientKeyStore) {
+async function grant(keyStore: AccessClientKeyStore, controllerId = HOME) {
     await keyStore.save({
         keys: {} as never,
         enrollment: {
-            controllerId: HOME,
+            controllerId,
             accessClientId: 'browser',
             membershipId: 'mem_1',
             grant: 'grant',
@@ -102,7 +116,13 @@ async function grant(keyStore: AccessClientKeyStore) {
 }
 
 function refuse(code: string) {
-    lan.pair.mockImplementation(async () => {
+    network.pair.mockImplementation(async () => {
+        throw new ApiError(code, code)
+    })
+}
+
+function linksRefused(code: string) {
+    network.open.mockImplementation(async () => {
         throw new ApiError(code, code)
     })
 }
@@ -113,27 +133,41 @@ function inviteToLakeHouse() {
             controllerId: HOME,
             invitationId: 'invitation-1',
             homeName: 'Lake House',
-            lanHostname: 'lake.lan.nemu.sh',
         },
     ]
+}
+
+function openClaimLink(controller: string) {
+    window.history.replaceState(
+        {},
+        '',
+        `/setup?controller=${encodeURIComponent(controller)}`
+    )
+}
+
+/** The Controller IDs a Local link was opened to. */
+function linkedTo(): string[] {
+    return network.open.mock.calls.map(([options]) => options.controllerId)
 }
 
 beforeEach(() => {
     keys.supported = true
     cloud.invitations = []
     cloud.homes = [{ controllerId: HOME }]
+    cloud.onYourNetwork.mockReset()
+    cloud.onYourNetwork.mockResolvedValue([])
     localStorage.clear()
     sessionStorage.clear()
     window.history.replaceState({}, '', '/setup')
     router.replace.mockReset()
-    lan.identify.mockReset()
-    lan.identify.mockResolvedValue({
-        registered: true as const,
-        controllerId: HOME,
-        name: 'Lake House',
-    })
-    lan.pair.mockReset()
-    lan.pair.mockImplementation(async (_url, input) => grant(input.keyStore))
+    network.open.mockReset()
+    network.open.mockImplementation(async ({ controllerId }) =>
+        linkTo(controllerId)
+    )
+    network.pair.mockReset()
+    network.pair.mockImplementation(async (_link, input) =>
+        grant(input.keyStore, input.controllerId)
+    )
 })
 
 describe('SetupPage', () => {
@@ -148,44 +182,38 @@ describe('SetupPage', () => {
             )
         ).toBeInTheDocument()
         expect(
-            screen.queryByRole('button', { name: 'Find controller' })
+            screen.queryByRole('button', { name: /Claim/ })
         ).not.toBeInTheDocument()
     })
 
-    it('asks for no Pairing code anywhere', async () => {
+    it('asks for no Pairing code, certificate trust or Controller address', async () => {
         inviteToLakeHouse()
-        lan.pair.mockImplementation(() => new Promise(() => {}))
+        network.pair.mockImplementation(() => new Promise(() => {}))
 
         render(<SetupPage />)
 
         expect(
-            await screen.findByRole('button', { name: 'Find controller' })
+            await screen.findByRole('button', { name: 'Join Lake House' })
         ).toBeInTheDocument()
         expect(screen.queryByLabelText('Pairing code')).not.toBeInTheDocument()
-        expect(screen.queryByText(/6-digit/)).not.toBeInTheDocument()
         expect(screen.queryByText(/pairing code/i)).not.toBeInTheDocument()
+        expect(
+            screen.queryByRole('button', { name: /Trust controller/ })
+        ).not.toBeInTheDocument()
+        expect(screen.queryByText(/certificate/i)).not.toBeInTheDocument()
+        expect(
+            screen.queryByLabelText(/Controller address/)
+        ).not.toBeInTheDocument()
 
         fireEvent.click(screen.getByRole('button', { name: 'Join Lake House' }))
         expect(
             await screen.findByText('Checking Lake House with Nemu cloud…')
         ).toBeInTheDocument()
-        expect(screen.queryByLabelText('Pairing code')).not.toBeInTheDocument()
         expect(screen.queryByRole('textbox')).not.toBeInTheDocument()
     })
 
-    it('joins an Invitation at the Home’s issued hostname with the pairing token', async () => {
+    it('joins an Invitation over a Local link to the Home’s Controller with the pairing token', async () => {
         inviteToLakeHouse()
-        // Only the Home answers; other candidates are elsewhere.
-        lan.identify.mockImplementation(async (url) => {
-            if (url !== 'https://lake.lan.nemu.sh:6368') {
-                throw new ApiError('network_error', 'down')
-            }
-            return {
-                registered: true as const,
-                controllerId: HOME,
-                name: 'Lake House',
-            }
-        })
 
         render(<SetupPage />)
         fireEvent.click(
@@ -193,8 +221,9 @@ describe('SetupPage', () => {
         )
 
         await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/'))
-        const [baseUrl, input] = lan.pair.mock.calls[0] ?? []
-        expect(baseUrl).toBe('https://lake.lan.nemu.sh:6368')
+        expect(linkedTo()).toEqual([HOME])
+        const [link, input] = network.pair.mock.calls[0] ?? []
+        expect(link).toMatchObject({ controllerId: HOME })
         expect(input?.controllerId).toBe(HOME)
         expect(await input?.getToken({ template: 'nemu-pairing' })).toBe(
             'clerk-token/nemu-pairing'
@@ -203,7 +232,7 @@ describe('SetupPage', () => {
 
     it('tells an invitee who is away from the Home network to pair at home', async () => {
         inviteToLakeHouse()
-        lan.identify.mockRejectedValue(new ApiError('network_error', 'down'))
+        linksRefused('network_error')
 
         render(<SetupPage />)
         fireEvent.click(
@@ -213,13 +242,13 @@ describe('SetupPage', () => {
         expect(
             await screen.findByText(/Pair at home: join this Home’s Wi-Fi/)
         ).toBeInTheDocument()
-        expect(lan.pair).not.toHaveBeenCalled()
+        expect(network.pair).not.toHaveBeenCalled()
     })
 
     it('waits for approval and continues on its own once approved', async () => {
         inviteToLakeHouse()
         let approve: () => void = () => {}
-        lan.pair.mockImplementation(async (_url, input) => {
+        network.pair.mockImplementation(async (_link, input) => {
             const progress: LocalPairingProgress = input
             progress.onStep?.({ step: 'pairing' })
             progress.onStep?.({
@@ -272,180 +301,169 @@ describe('SetupPage', () => {
         ).toBeInTheDocument()
     })
 
-    it('says this isn’t the Home’s Controller when its key does not derive its ID', async () => {
-        inviteToLakeHouse()
-        refuse('controller_id_mismatch')
+    describe('with a claim link', () => {
+        it('claims the Controller the link names over a Local link', async () => {
+            openClaimLink(HOME)
 
-        render(<SetupPage />)
-        fireEvent.click(
-            await screen.findByRole('button', { name: 'Join Lake House' })
-        )
-
-        expect(
-            await screen.findByText(/This isn’t your Home’s Controller/)
-        ).toBeInTheDocument()
-    })
-
-    it('opens a claim link’s Controller and shows that it can be claimed', async () => {
-        window.history.replaceState(
-            {},
-            '',
-            `/setup?controller=${encodeURIComponent('https://192.168.1.50:6368')}`
-        )
-        lan.identify.mockResolvedValue({
-            registered: true,
-            controllerId: HOME,
-            name: 'New Controller',
-            claimable: true,
-        })
-
-        render(<SetupPage />)
-
-        expect(
-            await screen.findByText('Claim New Controller')
-        ).toBeInTheDocument()
-        expect(
-            screen.getByText(/has no Owner yet\. Claim it to make it your Home/)
-        ).toBeInTheDocument()
-        fireEvent.click(
-            screen.getByRole('button', { name: 'Claim controller' })
-        )
-
-        await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/'))
-        expect(lan.pair.mock.calls[0]?.[0]).toBe('https://192.168.1.50:6368')
-        expect(lan.pair.mock.calls[0]?.[1].controllerId).toBe(HOME)
-    })
-
-    it('shows a claim link’s Controller as still connecting until it registers', async () => {
-        window.history.replaceState(
-            {},
-            '',
-            `/setup?controller=${encodeURIComponent('https://192.168.1.50:6368')}`
-        )
-        lan.identify.mockResolvedValueOnce({
-            registered: false,
-            name: 'New Controller',
-        })
-        lan.identify.mockResolvedValue({
-            registered: true,
-            controllerId: HOME,
-            name: 'New Controller',
-            claimable: true,
-        })
-
-        render(<SetupPage />)
-
-        expect(
-            await screen.findByText(/still connecting to Nemu cloud/)
-        ).toBeInTheDocument()
-        expect(
-            screen.queryByRole('button', { name: 'Claim controller' })
-        ).not.toBeInTheDocument()
-        expect(
-            await screen.findByRole(
-                'button',
-                { name: 'Claim controller' },
-                { timeout: 5_000 }
+            render(<SetupPage />)
+            fireEvent.click(
+                await screen.findByRole('button', { name: 'Claim controller' })
             )
-        ).toBeInTheDocument()
-    })
 
-    it('shows a Controller found on the LAN as still connecting until it registers', async () => {
-        lan.identify.mockResolvedValueOnce({
-            registered: false,
-            name: 'New Controller',
-        })
-        lan.identify.mockResolvedValue({
-            registered: true,
-            controllerId: HOME,
-            name: 'New Controller',
-            claimable: true,
-        })
-        render(<SetupPage />)
-
-        fireEvent.click(
-            await screen.findByRole('button', { name: 'Find controller' })
-        )
-
-        expect(
-            await screen.findByText(/still connecting to Nemu cloud/)
-        ).toBeInTheDocument()
-        fireEvent.click(
-            await screen.findByRole(
-                'button',
-                { name: 'Claim controller' },
-                { timeout: 5_000 }
+            await waitFor(() =>
+                expect(router.replace).toHaveBeenCalledWith('/')
             )
-        )
-        await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/'))
-        expect(lan.pair.mock.calls[0]?.[0]).toBe(FOUND_ON_LAN)
-    }, 10_000)
-
-    it('names the host command when the Claim window has closed', async () => {
-        window.history.replaceState(
-            {},
-            '',
-            `/setup?controller=${encodeURIComponent('https://abc.lan.nemu.sh:6368')}`
-        )
-        lan.identify.mockResolvedValue({
-            registered: true,
-            controllerId: HOME,
-            name: 'New Controller',
-            claimable: false,
+            expect(linkedTo()).toEqual([HOME])
+            expect(network.pair.mock.calls[0]?.[1].controllerId).toBe(HOME)
+            expect(cloud.onYourNetwork).not.toHaveBeenCalled()
         })
-        refuse('claim_window_closed')
 
-        render(<SetupPage />)
-        fireEvent.click(
-            await screen.findByRole('button', { name: 'Pair controller' })
-        )
+        it('refuses a claim from a browser that is not on the Home network', async () => {
+            openClaimLink(HOME)
+            linksRefused('network_error')
 
-        expect(
-            await screen.findByText(/nemu-core claim open/)
-        ).toBeInTheDocument()
-    })
-
-    it('says to finish install first for an unregistered Controller', async () => {
-        window.history.replaceState(
-            {},
-            '',
-            `/setup?controller=${encodeURIComponent('https://abc.lan.nemu.sh:6368')}`
-        )
-        lan.identify.mockResolvedValue({
-            registered: true,
-            controllerId: HOME,
-            name: 'New Controller',
-            claimable: true,
-        })
-        refuse('controller_unregistered')
-
-        render(<SetupPage />)
-        fireEvent.click(
-            await screen.findByRole('button', { name: 'Claim controller' })
-        )
-
-        expect(
-            await screen.findByText(/Finish install first/)
-        ).toBeInTheDocument()
-    })
-
-    it('ignores a claim link that is not a Controller on this network', async () => {
-        window.history.replaceState(
-            {},
-            '',
-            `/setup?controller=${encodeURIComponent('https://evil.example/setup')}`
-        )
-
-        render(<SetupPage />)
-
-        expect(
-            await screen.findByText(
-                /This claim link doesn’t point at a Nemu controller/
+            render(<SetupPage />)
+            fireEvent.click(
+                await screen.findByRole('button', { name: 'Claim controller' })
             )
-        ).toBeInTheDocument()
-        expect(lan.identify).not.toHaveBeenCalled()
-        expect(
-            screen.queryByRole('button', { name: 'Claim controller' })
-        ).not.toBeInTheDocument()
+
+            expect(
+                await screen.findByText(/Pair at home: join this Home’s Wi-Fi/)
+            ).toBeInTheDocument()
+            expect(network.pair).not.toHaveBeenCalled()
+            expect(router.replace).not.toHaveBeenCalledWith('/')
+        })
+
+        it('refuses a Controller whose answer has the wrong identity', async () => {
+            openClaimLink(HOME)
+            linksRefused('controller_id_mismatch')
+
+            render(<SetupPage />)
+            fireEvent.click(
+                await screen.findByRole('button', { name: 'Claim controller' })
+            )
+
+            expect(
+                await screen.findByText(/This isn’t your Home’s Controller/)
+            ).toBeInTheDocument()
+            expect(network.pair).not.toHaveBeenCalled()
+        })
+
+        it('says to finish install first when Nemu cloud does not know the Controller yet', async () => {
+            openClaimLink(HOME)
+            linksRefused('controller_unregistered')
+
+            render(<SetupPage />)
+            fireEvent.click(
+                await screen.findByRole('button', { name: 'Claim controller' })
+            )
+
+            expect(
+                await screen.findByText(/Finish install first/)
+            ).toBeInTheDocument()
+            expect(
+                screen.getByRole('button', { name: 'Try again' })
+            ).toBeInTheDocument()
+        })
+
+        it('names the host command when the Claim window has closed', async () => {
+            openClaimLink(HOME)
+            refuse('claim_window_closed')
+
+            render(<SetupPage />)
+            fireEvent.click(
+                await screen.findByRole('button', { name: 'Claim controller' })
+            )
+
+            expect(
+                await screen.findByText(/nemu-core claim open/)
+            ).toBeInTheDocument()
+        })
+
+        it('ignores a claim link that names no Controller', async () => {
+            openClaimLink('https://192.168.1.50:6368')
+
+            render(<SetupPage />)
+
+            expect(
+                await screen.findByText(
+                    /This claim link doesn’t name a Nemu controller/
+                )
+            ).toBeInTheDocument()
+            expect(
+                screen.queryByRole('button', { name: 'Claim controller' })
+            ).not.toBeInTheDocument()
+            expect(network.open).not.toHaveBeenCalled()
+        })
+    })
+
+    describe('without a claim link', () => {
+        it('lists the Controllers on this network waiting to be claimed, and claims the one picked', async () => {
+            cloud.onYourNetwork.mockResolvedValue([
+                { controllerId: GARAGE, name: 'Garage Controller' },
+                { controllerId: HOME, name: 'Lake House' },
+            ])
+            cloud.homes = [{ controllerId: HOME }]
+
+            render(<SetupPage />)
+
+            expect(
+                await screen.findByText('Garage Controller')
+            ).toBeInTheDocument()
+            expect(cloud.onYourNetwork).toHaveBeenCalledWith({
+                siteUrl: 'https://convex.site.test',
+                token: 'clerk-token/convex',
+            })
+            fireEvent.click(
+                screen.getByRole('button', { name: 'Claim Lake House' })
+            )
+
+            await waitFor(() =>
+                expect(router.replace).toHaveBeenCalledWith('/')
+            )
+            expect(linkedTo()).toEqual([HOME])
+        })
+
+        it('says when no Controller on this network is waiting to be claimed', async () => {
+            cloud.onYourNetwork.mockResolvedValue([])
+
+            render(<SetupPage />)
+
+            expect(
+                await screen.findByText(
+                    /No controller on this network is waiting to be claimed/
+                )
+            ).toBeInTheDocument()
+            expect(
+                screen.queryByRole('button', { name: /^Claim / })
+            ).not.toBeInTheDocument()
+            fireEvent.click(screen.getByRole('button', { name: 'Look again' }))
+            await waitFor(() =>
+                expect(cloud.onYourNetwork).toHaveBeenCalledTimes(2)
+            )
+        })
+
+        it('says when the list could not be fetched, and looks again', async () => {
+            cloud.onYourNetwork.mockRejectedValueOnce(
+                new ApiError('network_error', 'down')
+            )
+            cloud.onYourNetwork.mockResolvedValueOnce([
+                { controllerId: GARAGE, name: 'Garage Controller' },
+            ])
+
+            render(<SetupPage />)
+
+            expect(
+                await screen.findByText(
+                    /Couldn’t check for controllers on this network/
+                )
+            ).toBeInTheDocument()
+            fireEvent.click(screen.getByRole('button', { name: 'Look again' }))
+            expect(
+                await screen.findByRole('button', {
+                    name: 'Claim Garage Controller',
+                })
+            ).toBeInTheDocument()
+        })
     })
 })
