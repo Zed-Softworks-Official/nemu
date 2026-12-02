@@ -15,7 +15,9 @@ use tokio::sync::{Semaphore, mpsc};
 use nemu_relay::RelayState;
 use nemu_relay::link::{handle_link_message, push_message};
 
-pub use webrtc::{LocalLinks, OfferRefused, endpoint_config};
+#[cfg(test)]
+pub(crate) use webrtc::OfferRefused;
+pub use webrtc::{LocalLinks, endpoint_config};
 pub use ws::routes;
 
 /// Requests one link may have in flight. Past this the link is read no
