@@ -13,12 +13,16 @@ use std::time::Duration;
 use serde_json::{Value as JsonValue, json};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::task::JoinHandle;
+use tracing::warn;
 use uuid::Uuid;
 
 use crate::local_links::LocalLinkId;
 use crate::state::RelayState;
 use nemu_home::caller::AuthenticatedClient;
-use nemu_home::relay_crypto::envelope::{RequestHeader, RequestKeys, seal_push};
+use nemu_home::pairing::tombstones::access_client_status;
+use nemu_home::relay_crypto::envelope::{
+    AccessClientStatus, RequestHeader, RequestKeys, seal_push,
+};
 use nemu_home::service_log::{LiveTail, ServiceLogRequest, start_service_log_tail};
 
 /// A tail ends once its client sends nothing on its link for this long.
@@ -117,7 +121,9 @@ async fn stream(
             }
             revoked = revocations.recv() => match revoked {
                 Ok(id) if id == key.0 => break,
-                Ok(_) | Err(RecvError::Lagged(_)) => {}
+                Ok(_) => {}
+                Err(RecvError::Lagged(_)) if !still_active(&state, key.0).await => break,
+                Err(RecvError::Lagged(_)) => {}
                 Err(RecvError::Closed) => break,
             },
             line = tail.lines.recv() => {
@@ -133,6 +139,18 @@ async fn stream(
         }
     }
     state.service_log_tails.lock().remove(&key);
+}
+
+/// Revocations were missed: whether the database still serves the tail's
+/// Access Client. A failed check ends the tail; its client can start it again.
+async fn still_active(state: &RelayState, access_client_id: Uuid) -> bool {
+    match access_client_status(&state.home.db, &access_client_id.to_string()).await {
+        Ok(status) => matches!(status, AccessClientStatus::Active { .. }),
+        Err(error) => {
+            warn!(%error, "service log tail check failed; ending the tail");
+            false
+        }
+    }
 }
 
 fn ended(request_id: &str, reason: &str) -> JsonValue {

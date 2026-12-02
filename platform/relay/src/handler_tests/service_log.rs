@@ -326,6 +326,51 @@ async fn revoking_an_access_client_ends_its_tails_at_once() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_tail_that_missed_revocations_ends_unless_its_access_client_is_still_active() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let logs = FakeLogReader::answering(&[], false);
+    let home = reading(&logs).await;
+    let mut owner = home.client("user_owner", "owner", 1).await;
+    let mut laptop = home.client("user_owner_2", "owner", 2).await;
+    let mut link = link(&home);
+    let mut tails = Vec::new();
+    for (client, request_id) in [(&mut owner, "tail-1"), (&mut laptop, "tail-2")] {
+        let (reply, tail) = client
+            .tail(
+                &home,
+                &link,
+                json!({ "requestId": request_id, "service": "core" }),
+            )
+            .await;
+        assert_eq!(reply, started(request_id, &[], false));
+        tails.push(tail);
+    }
+    // Both tails are reading their revocations before the flood.
+    logs.append("ready").await;
+    for _ in 0..2 {
+        next_link_push(&mut link.pushes).await;
+    }
+
+    // The owner is revoked while every tail is too far behind to hear it.
+    test_support::delete_access_client_quietly(&home.state().home.db, owner.id.parse().unwrap())
+        .await;
+    test_support::flood_revocations(&home.state().home, 200);
+
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while logs.live_tails() > 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("the revoked Access Client's tail ends");
+    logs.append("still here").await;
+    let push = next_link_push(&mut link.pushes).await;
+    assert_eq!(push.header.request_id, "tail-2");
+    assert_eq!(logs.live_tails(), 1);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_tail_ends_after_thirty_minutes_without_a_word_from_its_client_on_its_link() {
     let _home = test_support::HOME_TABLES.lock().await;
     let logs = FakeLogReader::answering(&[], false);
