@@ -4,7 +4,8 @@
 //! A request's plaintext is one action as JSON (`{"type": ...}`); the reply's
 //! plaintext is one message in the same shape LAN callers get (ADR-0023).
 
-use serde::Deserialize;
+use serde::de::value::StrDeserializer;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value as JsonValue, json};
 use uuid::Uuid;
 
@@ -299,7 +300,8 @@ pub(crate) enum ActionRejection {
 /// (ADR-0042). An Updater link is set up only while the browser has a Local
 /// link to Core (ADR-0044). A Presence check that gains a request belongs
 /// here too.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) enum LocalLinkOnly {
     CommissionMatter,
     GetMatterWifi,
@@ -309,25 +311,17 @@ pub(crate) enum LocalLinkOnly {
 }
 
 impl LocalLinkOnly {
+    /// The Local-link-only action named `action`: each variant's name is
+    /// its action, as in [`ControllerRequest`].
     fn of(action: &str) -> Option<Self> {
-        match action {
-            "commissionMatter" => Some(Self::CommissionMatter),
-            "getMatterWifi" => Some(Self::GetMatterWifi),
-            "saveMatterWifi" => Some(Self::SaveMatterWifi),
-            "tailServiceLog" => Some(Self::TailServiceLog),
-            "openUpdaterLink" => Some(Self::OpenUpdaterLink),
-            _ => None,
-        }
+        Self::deserialize(StrDeserializer::<serde::de::value::Error>::new(action)).ok()
     }
 
-    fn action(self) -> &'static str {
-        match self {
-            Self::CommissionMatter => "commissionMatter",
-            Self::GetMatterWifi => "getMatterWifi",
-            Self::SaveMatterWifi => "saveMatterWifi",
-            Self::TailServiceLog => "tailServiceLog",
-            Self::OpenUpdaterLink => "openUpdaterLink",
-        }
+    fn action(self) -> String {
+        serde_json::to_value(self)
+            .ok()
+            .and_then(|name| name.as_str().map(str::to_owned))
+            .unwrap_or_default()
     }
 
     /// The refusal of this action over the Relay. Clients read these codes,
@@ -831,4 +825,29 @@ pub(crate) fn api_error_message(error: &Error) -> JsonValue {
 
 pub(crate) fn error_message(code: &str, message: &str) -> JsonValue {
     build_command_result(false, None, Some((code, message.to_string())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_local_link_only_action_is_refused_over_the_relay_by_its_own_name() {
+        for name in [
+            "commissionMatter",
+            "getMatterWifi",
+            "saveMatterWifi",
+            "tailServiceLog",
+            "openUpdaterLink",
+        ] {
+            let only = LocalLinkOnly::of(name).expect(name);
+            assert_eq!(only.action(), name);
+            let plaintext = serde_json::to_vec(&json!({ "type": name })).unwrap();
+            assert!(matches!(
+                parse_action(&plaintext, RequestPath::Relay),
+                Err(ActionRejection::NeedsLocalLink(refused)) if refused == only
+            ));
+        }
+        assert_eq!(LocalLinkOnly::of("getRooms"), None);
+    }
 }
