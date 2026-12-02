@@ -345,8 +345,8 @@ export class ControllerConnection {
 
     /**
      * Access Client approval requests as they are created, decided or
-     * expire, from the live events. Core sends them only to eligible
-     * approvers; where nothing is pushed, poll `listAccessClientApprovals`.
+     * expire, pushed on the capability watch. Core sends them only to
+     * eligible approvers; one missed is still in `listAccessClientApprovals`.
      */
     subscribeAccessClientApprovals(
         cb: (approval: AccessClientApproval) => void

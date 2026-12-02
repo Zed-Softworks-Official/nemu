@@ -382,6 +382,29 @@ pub async fn set_access_client_last_seen(
     .await;
 }
 
+/// Asks for approval of a new Access Client, `label`, for `user_id`'s
+/// Membership, as a new device of that Membership pairing at home does.
+/// Returns the approval ID.
+pub async fn request_approval(home: &Home, user_id: &str, label: &str, seed: u8) -> String {
+    let member = crate::pairing::members::find_member_by_user_id(&home.db, user_id)
+        .await
+        .expect("read the Membership")
+        .expect("the Membership exists");
+    let signing = ed25519_dalek::SigningKey::from_bytes(&[seed; 32]);
+    crate::pairing::approvals::request(
+        home,
+        crate::pairing::approvals::NewApproval {
+            member: &member,
+            label,
+            signing_key: signing.verifying_key().to_bytes(),
+            encryption_key: crate::relay_crypto::hpke::public_key(&[seed.wrapping_add(100); 32]),
+        },
+    )
+    .await
+    .expect("the approval request is created")
+    .approval_id
+}
+
 /// Stores a full minute of readings at each of `at`, and a `wifi` status
 /// change at each of `changes`, as the sampler would have.
 pub async fn seed_health_trend(
