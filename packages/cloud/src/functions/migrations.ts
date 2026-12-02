@@ -1,19 +1,16 @@
 import { isControllerId } from '@nemu/protocol/relay-crypto'
 import { v } from 'convex/values'
-import { deleteControllerRecords, vercelConfigured } from '../lib/lanDns'
-import { lanHostnameFor } from '../lib/lanHostname'
-import { controllerFor } from '../lib/projections'
 import { internal } from './_generated/api'
 import type { TableNames } from './_generated/dataModel'
-import { internalAction, internalMutation } from './_generated/server'
+import { internalMutation } from './_generated/server'
 
-// One-off data migrations for the NEM-140 trust model. Each runs in
-// batches and reschedules itself until it is done, so run it once per
-// deployment, after deploying:
+// One-off data migrations. Each runs in batches and reschedules itself
+// until it is done, so run it once per deployment, after deploying:
 //
 //     npx convex run migrations:retireLegacyTlsKeys
 //     npx convex run migrations:deleteRetiredTables
 //     npx convex run migrations:deleteOldFormatControllerIds
+//     npx convex run migrations:clearLanTlsFields
 
 const BATCH = 100
 
@@ -54,14 +51,15 @@ export const retireLegacyTlsKeys = internalMutation({
 })
 
 /**
- * Tables the schema no longer has (NEM-135): `pairings`, which held roles
- * and Home claims, and `invites`, which held unsigned Invitations. Convex
- * keeps a dropped table's rows until they are deleted.
+ * Tables the schema no longer has: `pairings`, which held roles and Home
+ * claims, and `invites`, which held unsigned Invitations (NEM-135), and
+ * `acmeAccounts`, which held the ACME account key (NEM-338). Convex keeps a
+ * dropped table's rows until they are deleted.
  */
-const RETIRED_TABLES = ['pairings', 'invites'] as const
+const RETIRED_TABLES = ['pairings', 'invites', 'acmeAccounts'] as const
 
 /**
- * NEM-135: deletes what is left in the retired tables. Returns how many
+ * Deletes what is left in the retired tables. Returns how many
  * rows this batch deleted.
  */
 export const deleteRetiredTables = internalMutation({
@@ -100,9 +98,7 @@ const CONTROLLER_TABLES = [
 /**
  * NEM-215: Controller IDs are now derived from identity keys (ADR-0041),
  * and Core re-derives its ID on boot. Deletes every row keyed by an old
- * random ID, table by table. An old Controller with a LAN IP is deleted
- * only once its LAN DNS records are, so rerunning retries a failed DNS
- * cleanup. Returns how many rows this batch deleted.
+ * random ID, table by table. Returns how many rows this batch deleted.
  */
 export const deleteOldFormatControllerIds = internalMutation({
     args: {
@@ -120,15 +116,6 @@ export const deleteOldFormatControllerIds = internalMutation({
         let deleted = 0
         for (const row of page.page) {
             if (isControllerId(row.controllerId)) continue
-            const hasLanRecords = 'lanIp' in row && row.lanIp !== undefined
-            if (hasLanRecords) {
-                await ctx.scheduler.runAfter(
-                    0,
-                    internal.migrations.deleteOldController,
-                    { controllerId: row.controllerId }
-                )
-                continue
-            }
             await ctx.db.delete(row._id)
             deleted += 1
         }
@@ -143,24 +130,50 @@ export const deleteOldFormatControllerIds = internalMutation({
     },
 })
 
-export const deleteOldController = internalAction({
-    args: { controllerId: v.string() },
-    returns: v.null(),
-    handler: async (ctx, args) => {
-        if (vercelConfigured()) {
-            await deleteControllerRecords(lanHostnameFor(args.controllerId))
-        }
-        await ctx.runMutation(internal.migrations.deleteControllerRow, args)
-        return null
-    },
-})
+/** The `controllers` fields that LAN TLS needed (ADR-0044). */
+export const RETIRED_CONTROLLER_FIELDS = [
+    'lanIp',
+    'lanHostname',
+    'tlsCertPem',
+    'tlsExpiresAt',
+    'tlsCsrPem',
+    'tlsOrderStartedAt',
+    'legacyTlsCertPem',
+    'tlsKeyPem',
+] as const
 
-export const deleteControllerRow = internalMutation({
-    args: { controllerId: v.string() },
-    returns: v.null(),
+/**
+ * NEM-338: Controllers are reached over Local links (ADR-0044), so Convex
+ * keeps no LAN address, hostname, certificate, CSR or key for them. The
+ * schema keeps these fields optional until this has run in every
+ * deployment. Returns how many Controllers this batch cleared.
+ */
+export const clearLanTlsFields = internalMutation({
+    args: { cursor: v.optional(v.string()) },
+    returns: v.number(),
     handler: async (ctx, args) => {
-        const row = await controllerFor(ctx, args.controllerId)
-        if (row) await ctx.db.delete(row._id)
-        return null
+        const page = await ctx.db
+            .query('controllers')
+            .paginate({ cursor: args.cursor ?? null, numItems: BATCH })
+        let cleared = 0
+        for (const controller of page.page) {
+            const held = RETIRED_CONTROLLER_FIELDS.filter(
+                (field) => controller[field] !== undefined
+            )
+            if (held.length === 0) continue
+            await ctx.db.patch(
+                controller._id,
+                Object.fromEntries(held.map((field) => [field, undefined]))
+            )
+            cleared += 1
+        }
+        if (!page.isDone) {
+            await ctx.scheduler.runAfter(
+                0,
+                internal.migrations.clearLanTlsFields,
+                { cursor: page.continueCursor }
+            )
+        }
+        return cleared
     },
 })

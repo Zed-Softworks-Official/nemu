@@ -13,6 +13,7 @@ export {
     equalBytes,
     hexDecode,
     hexEncode,
+    lvCat,
     utf8Decode,
     utf8Encode,
 } from './bytes.ts'
@@ -33,7 +34,6 @@ export {
     CONTROLLER_ID_LABEL,
     deriveControllerId,
     isControllerId,
-    lanHostnameFor,
 } from './controller-id.ts'
 export {
     accessClientAssociatedData,

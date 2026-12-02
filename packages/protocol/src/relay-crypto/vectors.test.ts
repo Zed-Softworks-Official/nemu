@@ -17,11 +17,7 @@ import {
     verifyControllerRegistration,
     verifyControllerSession,
 } from './controller-auth.ts'
-import {
-    deriveControllerId,
-    isControllerId,
-    lanHostnameFor,
-} from './controller-id.ts'
+import { deriveControllerId, isControllerId } from './controller-id.ts'
 import {
     CpaceError,
     CpaceInitiator,
@@ -163,14 +159,6 @@ describe('Controller ID (ADR-0041)', () => {
     it('is the first 16 bytes of the hashed identity key, after nemu_', () => {
         assert.equal(v.controllerId, 'nemu_25d5ba67a8c15121c405e90e7fdffe80')
         assert.equal(deriveControllerId(h(v.signingPublic)), v.controllerId)
-    })
-
-    it('names the LAN hostname for the ID under the LAN zone', () => {
-        assert.equal(
-            v.lanHostname,
-            'nemu-25d5ba67a8c15121c405e90e7fdffe80.lan.nemu.sh'
-        )
-        assert.equal(lanHostnameFor(v.controllerId, v.lanZone), v.lanHostname)
     })
 
     it('accepts only the derived format', () => {
@@ -780,13 +768,11 @@ describe('Controller authentication', () => {
         controllerId: string
         publicKey: string
         controllerName: string
-        lanIp: string
         nonce: string
     }) => ({
         controllerId: v.controllerId,
         publicKey: h(v.publicKey),
         name: v.controllerName,
-        lanIp: v.lanIp,
         nonce: h(v.nonce),
     })
     const session = (v: { controllerId: string; nonce: string }) => ({

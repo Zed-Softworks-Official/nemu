@@ -6,7 +6,7 @@ import { internalMutation } from './_generated/server'
 
 // Invitations (NEM-135). The Controller is the only Invitation authority:
 // Owners invite and revoke through the Controller's `inviteMember` and
-// `removeMember`, over LAN or Relay, and an invitee accepts at home. Convex
+// `removeMember`, over a Local link or Relay, and an invitee accepts at home. Convex
 // only lists what the Controller signed.
 
 /** The caller's pending Invitations, found by their Account's email. */
@@ -17,7 +17,6 @@ export const listMine = authedQuery({
             controllerId: v.string(),
             invitationId: v.string(),
             homeName: v.string(),
-            lanHostname: v.optional(v.string()),
         })
     ),
     handler: async (ctx) => {

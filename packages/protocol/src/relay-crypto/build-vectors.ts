@@ -20,7 +20,7 @@ import {
     signControllerRegistration,
     signControllerSession,
 } from './controller-auth.ts'
-import { deriveControllerId, lanHostnameFor } from './controller-id.ts'
+import { deriveControllerId } from './controller-id.ts'
 import {
     CpaceInitiator,
     CpaceResponder,
@@ -973,12 +973,22 @@ export async function buildRelayCryptoVectors() {
         controllerId: CONTROLLER_ID,
         publicKey: hexDecode(controller.signingPublic),
         name: 'Home',
-        lanIp: '192.168.1.20',
         nonce: seed('controller-auth/register-nonce'),
     }
     const registrationSignature = await signControllerRegistration(
         signer(controller),
         registration
+    )
+    // Version 1 signed the LAN address too (NEM-338 retired it).
+    const version1RegistrationSignature = await signer(controller).sign(
+        lvCat(
+            utf8Encode('nemu-controller-register-v1'),
+            utf8Encode(registration.controllerId),
+            registration.publicKey,
+            utf8Encode(registration.name),
+            utf8Encode('192.168.1.20'),
+            registration.nonce
+        )
     )
     const impostorRegistration = {
         ...registration,
@@ -996,7 +1006,6 @@ export async function buildRelayCryptoVectors() {
         controllerId: r.controllerId,
         publicKey: hexEncode(r.publicKey),
         controllerName: r.name,
-        lanIp: r.lanIp,
         nonce: hexEncode(r.nonce),
         signature: hexEncode(signature),
         ...overrides,
@@ -1052,8 +1061,6 @@ export async function buildRelayCryptoVectors() {
         controllerId: {
             signingPublic: controller.signingPublic,
             controllerId: CONTROLLER_ID,
-            lanZone: 'nemu.sh',
-            lanHostname: lanHostnameFor(CONTROLLER_ID, 'nemu.sh'),
         },
         ed25519: ed25519EdgeCases(),
         pairing: pairingVectors(controller, accessClient),
@@ -1113,16 +1120,6 @@ export async function buildRelayCryptoVectors() {
                 name: 'Controller registration',
                 ...registrationJson(registration, registrationSignature),
             },
-            {
-                name: 'Controller registration without a LAN address',
-                ...registrationJson(
-                    { ...registration, lanIp: '' },
-                    await signControllerRegistration(signer(controller), {
-                        ...registration,
-                        lanIp: '',
-                    })
-                ),
-            },
         ],
         /** Signed by `keys.controller` over a Convex nonce (NEM-134). */
         controllerSessions: [
@@ -1142,10 +1139,17 @@ export async function buildRelayCryptoVectors() {
                     ),
                 },
                 {
-                    name: 'with its LAN address rewritten',
+                    name: 'with its name rewritten',
                     ...registrationJson(registration, registrationSignature, {
-                        lanIp: '10.0.0.66',
+                        controllerName: 'Cabin',
                     }),
+                },
+                {
+                    name: 'signed in the version 1 format, over a LAN address',
+                    ...registrationJson(
+                        registration,
+                        version1RegistrationSignature
+                    ),
                 },
                 {
                     name: 'over another nonce',
