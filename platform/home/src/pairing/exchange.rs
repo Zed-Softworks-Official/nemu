@@ -41,7 +41,7 @@ use crate::relay_crypto::cpace::{
 use crate::relay_crypto::envelope::TOMBSTONED_ACCESS_CLIENT;
 use crate::relay_crypto::grant::{AccessGrant, issue_grant};
 use crate::relay_crypto::local_pairing::NONCE_LEN as START_NONCE_LEN;
-use crate::relay_crypto::session::{acceptable_encryption_key, acceptable_signing_key};
+use crate::relay_crypto::public_keys::{acceptable_encryption_key, acceptable_signing_key};
 use crate::state::Home;
 
 /// How long a run may take from start to confirmation.

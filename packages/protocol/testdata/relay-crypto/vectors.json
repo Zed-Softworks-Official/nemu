@@ -760,25 +760,6 @@
             }
         }
     ],
-    "localSessions": [
-        {
-            "name": "Local session challenge",
-            "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
-            "accessClientId": "ac_7f3a",
-            "nonce": "28d45eff3fdff9ea0995947e8ebcab753239bf8be5a6b1a15a4778d08edb7a21",
-            "signature": "20846fffcf3e681a92a1718d4843966c2dacf698cad9973b138cf665f215ed20c426f5bb47f3ce5cd74bc350ac218659615c1883c84238f25cae418cc9c23c0d"
-        }
-    ],
-    "lanRefusals": [
-        {
-            "name": "Local session refused: tombstoned",
-            "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
-            "accessClientId": "ac_7f3a",
-            "code": "tombstoned_access_client",
-            "clientNonce": "fee99a47a78f9aed91bc127dc9ed30ab7efcebd676f26cc1c3c14f60c39ab009",
-            "signature": "b176df5f5782c3e8533e64c3cf49e8010567d09e2fbdbdf651f2c866a9a06742ce8973eb951b7d7e804448ce9e0bf08179cd3af331d140a6925bfb2db5224a05"
-        }
-    ],
     "controllerRegistrations": [
         {
             "name": "Controller registration",
@@ -855,63 +836,6 @@
                 "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
                 "nonce": "5b311a20b8d10b4fff24a88f0a13043eb36f7be4e855a248e113995b1deaf0e0",
                 "signature": "a6c2b31d6215c57f87279c701f94428b17de68b7673e93cc8633de1afb2c7b3048417136534d68ffd7341a80e8e6b0780ba606b7c4c4f75c3516ee9faae8790f"
-            }
-        ],
-        "lanRefusals": [
-            {
-                "name": "over another client nonce",
-                "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
-                "accessClientId": "ac_7f3a",
-                "code": "tombstoned_access_client",
-                "clientNonce": "3d7c0988370429ac00421ca3ec66028552312b1f1c8c6c7448a8c14bac83aedb",
-                "signature": "b176df5f5782c3e8533e64c3cf49e8010567d09e2fbdbdf651f2c866a9a06742ce8973eb951b7d7e804448ce9e0bf08179cd3af331d140a6925bfb2db5224a05"
-            },
-            {
-                "name": "for another Access Client",
-                "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
-                "accessClientId": "ac_other",
-                "code": "tombstoned_access_client",
-                "clientNonce": "fee99a47a78f9aed91bc127dc9ed30ab7efcebd676f26cc1c3c14f60c39ab009",
-                "signature": "b176df5f5782c3e8533e64c3cf49e8010567d09e2fbdbdf651f2c866a9a06742ce8973eb951b7d7e804448ce9e0bf08179cd3af331d140a6925bfb2db5224a05"
-            },
-            {
-                "name": "with another code",
-                "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
-                "accessClientId": "ac_7f3a",
-                "code": "unknown_access_client",
-                "clientNonce": "fee99a47a78f9aed91bc127dc9ed30ab7efcebd676f26cc1c3c14f60c39ab009",
-                "signature": "b176df5f5782c3e8533e64c3cf49e8010567d09e2fbdbdf651f2c866a9a06742ce8973eb951b7d7e804448ce9e0bf08179cd3af331d140a6925bfb2db5224a05"
-            },
-            {
-                "name": "for another Controller",
-                "controllerId": "nemu_fedcba9876543210",
-                "accessClientId": "ac_7f3a",
-                "code": "tombstoned_access_client",
-                "clientNonce": "fee99a47a78f9aed91bc127dc9ed30ab7efcebd676f26cc1c3c14f60c39ab009",
-                "signature": "b176df5f5782c3e8533e64c3cf49e8010567d09e2fbdbdf651f2c866a9a06742ce8973eb951b7d7e804448ce9e0bf08179cd3af331d140a6925bfb2db5224a05"
-            }
-        ],
-        "localSessions": [
-            {
-                "name": "for another Access Client",
-                "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
-                "accessClientId": "ac_other",
-                "nonce": "28d45eff3fdff9ea0995947e8ebcab753239bf8be5a6b1a15a4778d08edb7a21",
-                "signature": "20846fffcf3e681a92a1718d4843966c2dacf698cad9973b138cf665f215ed20c426f5bb47f3ce5cd74bc350ac218659615c1883c84238f25cae418cc9c23c0d"
-            },
-            {
-                "name": "for another Controller",
-                "controllerId": "nemu_fedcba9876543210",
-                "accessClientId": "ac_7f3a",
-                "nonce": "28d45eff3fdff9ea0995947e8ebcab753239bf8be5a6b1a15a4778d08edb7a21",
-                "signature": "20846fffcf3e681a92a1718d4843966c2dacf698cad9973b138cf665f215ed20c426f5bb47f3ce5cd74bc350ac218659615c1883c84238f25cae418cc9c23c0d"
-            },
-            {
-                "name": "over another nonce",
-                "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
-                "accessClientId": "ac_7f3a",
-                "nonce": "9f254c050b1ddfbff0b385961da6b2d83bcda65f33247a89e6a7daa3fbbffe49",
-                "signature": "20846fffcf3e681a92a1718d4843966c2dacf698cad9973b138cf665f215ed20c426f5bb47f3ce5cd74bc350ac218659615c1883c84238f25cae418cc9c23c0d"
             }
         ],
         "requests": [

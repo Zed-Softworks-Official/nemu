@@ -10,12 +10,12 @@
 use chrono::{Duration, Utc};
 use serde_json::{Value, json};
 
-use super::local_access_tests::{CONTROLLER_ID, Client, Home, identity_body, new_keys, pair};
+use super::fixture::{CONTROLLER_ID, Client, Home, identity_body, new_keys, pair};
 use super::local_pairing_tests::{expired_token, seal, started_from, token};
 use super::routing_tests::{FakeConvex, drain, routed_home, routing};
 use super::system_status_tests::{household, request_on};
 use nemu_home::pairing::claim::{self, ClaimStatus};
-use nemu_home::pairing::exchange::RECOVERY_KEY_SETTING;
+use nemu_home::pairing::exchange::{MAX_RECOVERY_ATTEMPTS, RECOVERY_KEY_SETTING};
 use nemu_home::relay_crypto::cpace::{CpaceError, Initiator, PairingContext, PartyKeys};
 use nemu_home::relay_crypto::grant::verify_grant;
 use nemu_home::relay_crypto::projection::MembershipRoutingState;
@@ -280,6 +280,18 @@ async fn try_recover(
     seed: u8,
     pairing_token: &str,
 ) -> Result<Value, Value> {
+    let claims = json!({ "clientLabel": "phone", "pairingToken": pairing_token });
+    try_recover_with(home, recovery_key, seed, claims).await
+}
+
+/// [`try_recover`] with the key exchange's fields besides the CPace message
+/// given whole, so a test can leave one out or add one.
+async fn try_recover_with(
+    home: &Home,
+    recovery_key: &str,
+    seed: u8,
+    claims: Value,
+) -> Result<Value, Value> {
     let (_, keys) = new_keys(seed);
     let run = handshake(
         home,
@@ -298,18 +310,16 @@ async fn try_recover(
         sid: &sid,
     };
     let (initiator, message) = Initiator::start(&context, &keys);
-    let reply = handshake(
-        home,
-        json!({
-            "type": "exchangePairingKeys",
-            "runId": run_id,
-            "ya": b64url_encode(&message.ya),
-            "adA": b64url_encode(&message.ad_a),
-            "clientLabel": "phone",
-            "pairingToken": pairing_token,
-        }),
-    )
-    .await;
+    let mut exchange = json!({
+        "type": "exchangePairingKeys",
+        "runId": run_id,
+        "ya": b64url_encode(&message.ya),
+        "adA": b64url_encode(&message.ad_a),
+    });
+    for (field, value) in claims.as_object().unwrap() {
+        exchange[field] = value.clone();
+    }
+    let reply = handshake(home, exchange).await;
     if reply["type"] != "pairingKeys" {
         return Err(reply);
     }
@@ -376,6 +386,105 @@ async fn the_recovery_key_pairs_only_a_new_owner_access_client_on_a_local_link()
         .expect("the Recovery Key pairs the Owner");
     assert_eq!(paired["controllerId"], CONTROLLER_ID);
     assert_eq!(paired["membershipId"], owner_id.to_string());
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_recovery_run_without_a_verified_account_takes_no_guess() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    home.member(Some("owner-1"), "owner@example.com", "owner", "active")
+        .await;
+    home.member(Some("member-1"), "member@example.com", "member", "active")
+        .await;
+    let recovery_key = "ABCD-EFGH-JKLM-NPQR";
+    nemu_home::identity::write_setting(&home.state.db, RECOVERY_KEY_SETTING, recovery_key)
+        .await
+        .unwrap();
+
+    // The Account is the verified token's, never one the client names. A
+    // missing, empty, forged or expired token is refused however often it
+    // is tried, and none of those runs spends a Recovery Key guess.
+    let owner_token = token("owner-1", "owner@example.com");
+    let forged = format!("{}x", &owner_token[..owner_token.len() - 1]);
+    let expired = expired_token("owner-1", "owner@example.com");
+    for _ in 0..=MAX_RECOVERY_ATTEMPTS {
+        for bad in ["", "not-a-jwt", forged.as_str(), expired.as_str()] {
+            let refused = try_recover(&home, recovery_key, 19, bad).await.unwrap_err();
+            assert_eq!(code(&refused), "invalid_account_proof", "{refused}");
+        }
+        let missing = try_recover_with(&home, recovery_key, 19, json!({ "clientLabel": "phone" }))
+            .await
+            .unwrap_err();
+        assert_eq!(code(&missing), "protocol_mismatch", "{missing}");
+        let claimed = try_recover_with(
+            &home,
+            recovery_key,
+            19,
+            json!({
+                "clientLabel": "phone",
+                "pairingToken": token("member-1", "member@example.com"),
+                "userId": "owner-1",
+                "email": "owner@example.com",
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(code(&claimed), "protocol_mismatch", "{claimed}");
+    }
+
+    let paired = try_recover(&home, recovery_key, 20, &owner_token)
+        .await
+        .expect("no refused run spent a guess");
+    assert_eq!(paired["controllerId"], CONTROLLER_ID);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_wrong_recovery_key_fails_on_the_client_and_runs_out_of_guesses() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    home.member(Some("owner-1"), "owner@example.com", "owner", "active")
+        .await;
+    let recovery_key = "ABCD-EFGH-JKLM-NPQR";
+    nemu_home::identity::write_setting(&home.state.db, RECOVERY_KEY_SETTING, recovery_key)
+        .await
+        .unwrap();
+    let owner_token = token("owner-1", "owner@example.com");
+
+    for _ in 0..MAX_RECOVERY_ATTEMPTS {
+        let wrong = try_recover(&home, "WXYZ-WXYZ-WXYZ-WXYZ", 3, &owner_token)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            wrong,
+            json!({ "client": CpaceError::ConfirmationFailed.to_string() })
+        );
+    }
+    // Every run took a guess, so even the right key is now refused.
+    let refused = try_recover(&home, recovery_key, 3, &owner_token)
+        .await
+        .unwrap_err();
+    assert_eq!(code(&refused), "too_many_attempts", "{refused}");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn confirming_a_run_core_never_started_is_refused() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+
+    let refused = handshake(
+        &home,
+        json!({
+            "type": "confirmPairing",
+            "runId": uuid::Uuid::new_v4().to_string(),
+            "tagA": "AA",
+        }),
+    )
+    .await;
+
+    assert_eq!(code(&refused), "pairing_run_not_found", "{refused}");
 }
 
 #[tokio::test]

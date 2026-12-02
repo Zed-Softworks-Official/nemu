@@ -8,7 +8,7 @@ import {
 } from './controller-request.ts'
 
 describe('Role in the session (NEM-86)', () => {
-    it('parses the LAN session response for Owners and Members', () => {
+    it('parses the session reply for Owners and Members', () => {
         for (const role of ['owner', 'member'] as const) {
             assert.deepEqual(sessionResponseSchema.parse({ role }), { role })
         }

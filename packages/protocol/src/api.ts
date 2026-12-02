@@ -285,7 +285,7 @@ export type InviteMemberRequest = z.infer<typeof inviteMemberRequestSchema>
 export const sessionRoleSchema = z.enum(['owner', 'member'])
 export type SessionRole = z.infer<typeof sessionRoleSchema>
 
-/** `GET /api/session`, and the body of the Relay `session` reply. */
+/** The body of the `session` reply to a `getSession` request. */
 export const sessionResponseSchema = z.object({ role: sessionRoleSchema })
 export type SessionResponse = z.infer<typeof sessionResponseSchema>
 

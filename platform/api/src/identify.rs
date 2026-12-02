@@ -33,8 +33,6 @@ impl IdentifyResponse {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Registered {
     controller_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    lan_hostname: Option<String>,
     /// Whether a First-Owner claim would be accepted now. Never who claimed
     /// the Home: that is only for the host (ADR-0039).
     claimable: bool,
@@ -48,7 +46,6 @@ pub(crate) async fn identify(State(state): State<ApiState>) -> ApiResult<Json<Id
     let registration = if registered {
         Some(Registered {
             controller_id: home.identity.controller_id.clone(),
-            lan_hostname: nemu_home::identity::current_lan_hostname(&home.db).await,
             claimable: nemu_home::pairing::claim::is_claimable(&home.db, chrono::Utc::now())
                 .await
                 .map_err(Error::internal)?,

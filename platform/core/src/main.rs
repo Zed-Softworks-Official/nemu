@@ -197,7 +197,6 @@ async fn main() {
         system,
         identity,
         pairing_runs: Arc::default(),
-        local_sessions: Arc::default(),
         revocations: Arc::default(),
         approvals: Arc::default(),
         account_verifier,

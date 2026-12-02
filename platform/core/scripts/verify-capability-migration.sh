@@ -88,7 +88,8 @@ cargo test --locked -p nemu-home -- --ignored devices::setup_store::tests::
 cargo test --locked -p nemu-home -- --ignored devices::registry::tests::
 cargo test --locked -p nemu-home access::tests -- --ignored
 cargo test --locked -p nemu-home commissioning::tests -- --ignored
-cargo test --locked -p nemu lan_tests::local_access_tests -- --ignored
+cargo test --locked -p nemu lan_tests::access_client_tests -- --ignored
+cargo test --locked -p nemu lan_tests::retired_http_tests -- --ignored
 cargo test --locked -p nemu-relay handler::tests -- --ignored
 cargo test --locked -p nemu lan_tests::routing_tests -- --ignored
 cargo test --locked -p nemu lan_tests::health_trend_tests -- --ignored

@@ -21,7 +21,7 @@ use webrtc::peer_connection::{
     RTCSessionDescription,
 };
 
-use super::local_access_tests::{CONTROLLER_ID, Client, Home, identity_body, pair};
+use super::fixture::{CONTROLLER_ID, Client, Home, identity_body, pair};
 use super::service_log_tests::FakeLogReader;
 use crate::local_link::LocalLinks;
 use nemu_home::relay_crypto::envelope::{
