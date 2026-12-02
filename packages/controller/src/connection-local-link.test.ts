@@ -64,7 +64,9 @@ async function home() {
             accessClientKeyStore: controller.keyStore,
             reprobeIntervalMs: 10,
             localLinkRetryMs: 40,
-            localLinkTimeoutMs: 100,
+            // Generous, so a link that opens never races it on a busy test
+            // machine. A test that waits it out sets its own.
+            localLinkTimeoutMs: 2_000,
             connectors: {
                 openLocalLink: async () => {
                     opened += 1
@@ -114,6 +116,7 @@ describe('Choosing a path to the Controller', () => {
             answer: async () => null,
         }
         const connection = connect({
+            localLinkTimeoutMs: 100,
             connectors: {
                 openLocalLink: ({ controllerId, signal }) =>
                     openWebRtcLink({
