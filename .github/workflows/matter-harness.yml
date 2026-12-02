@@ -103,7 +103,20 @@ jobs:
           context: .
           file: platform/matter-adapter/Dockerfile
           push: false
+          load: true
           tags: nemu-matter:ci
+
+      # noble writes HCI commands on a raw socket, which needs CAP_NET_RAW. The
+      # adapter runs as nemu, so compose's cap_add never reaches it; the image
+      # grants the capability on the node binary instead.
+      - name: Check the adapter runs with CAP_NET_RAW
+        run: |
+          docker run --rm --entrypoint node nemu-matter:ci -e '
+            const eff = /CapEff:\s*([0-9a-f]+)/.exec(require("fs").readFileSync("/proc/self/status", "utf8"))[1]
+            const netRaw = (BigInt("0x" + eff) >> 13n) & 1n
+            console.log(`uid ${process.getuid()} CapEff ${eff}`)
+            if (process.getuid() === 0 || netRaw !== 1n) process.exit(1)
+          '
 
   harness:
     needs: checks
