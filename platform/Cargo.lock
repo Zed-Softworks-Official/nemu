@@ -3775,16 +3775,18 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 name = "updater"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "base64 0.23.0",
+ "bytes",
  "ed25519-dalek",
  "libc",
- "rcgen",
- "rustls",
- "rustls-pemfile",
+ "nemu-local-link",
  "serde",
  "serde_json",
  "sha2",
  "thiserror 2.0.18",
+ "tokio",
+ "webrtc",
 ]
 
 [[package]]

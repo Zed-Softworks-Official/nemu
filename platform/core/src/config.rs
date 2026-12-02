@@ -8,8 +8,6 @@ use nemu_home::config::{HEALTH_TREND_JOURNAL_FILE, HISTORY_JOURNAL_FILE, HomeCon
 use nemu_home::devices::Protocol;
 use nemu_mqtt::{BridgeConfig, MqttConfig};
 
-const DEFAULT_UPDATER_LAN_TLS_FILE: &str = "/run/nemu-updater/lan-tls/lan-tls.pem";
-
 fn env_truthy(name: &str, default: bool) -> bool {
     match env::var(name) {
         Ok(value) => matches!(
@@ -41,10 +39,6 @@ pub struct Config {
     pub lan_zone: String,
     /// The host Updater's control socket (ADR-0033).
     pub updater_socket: PathBuf,
-    /// `NEMU_UPDATER_LAN_TLS_FILE`: where Core copies its LAN certificate
-    /// and key for the Updater's Update status endpoint (ADR-0043). Empty
-    /// turns the copy off.
-    pub updater_lan_tls_file: Option<PathBuf>,
     /// The host Log reader's socket (ADR-0042).
     pub log_reader_socket: PathBuf,
     /// `NEMU_HOST_FIRMWARE`: the host's `/sys/firmware`, mounted where
@@ -108,11 +102,6 @@ impl Config {
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from(crate::updater_control::DEFAULT_UPDATER_SOCKET)),
-            updater_lan_tls_file: match env::var("NEMU_UPDATER_LAN_TLS_FILE") {
-                Ok(value) if value.is_empty() => None,
-                Ok(value) => Some(PathBuf::from(value)),
-                Err(_) => Some(PathBuf::from(DEFAULT_UPDATER_LAN_TLS_FILE)),
-            },
             log_reader_socket: env::var("NEMU_LOG_READER_SOCKET")
                 .ok()
                 .filter(|value| !value.is_empty())

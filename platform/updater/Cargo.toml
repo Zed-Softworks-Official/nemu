@@ -7,13 +7,16 @@ edition.workspace = true
 base64 = "0.23.0"
 ed25519-dalek = "3.0.0"
 libc = "0.2"
-# The ring provider, so the published binary needs no aws-lc build.
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
-rustls-pemfile.workspace = true
+nemu-local-link.workspace = true
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
 sha2 = "0.11.0"
 thiserror = "2.0.12"
+# Only the Updater link's runtime thread; the rest of the daemon stays synchronous.
+tokio = { version = "1.52.3", features = ["rt"] }
 
 [dev-dependencies]
-rcgen.workspace = true
+async-trait = "0.1"
+bytes = "1"
+tokio = { version = "1.52.3", features = ["rt-multi-thread", "macros", "time", "sync"] }
+webrtc = { version = "0.21.2", default-features = false, features = ["runtime-tokio", "crypto-ring"] }

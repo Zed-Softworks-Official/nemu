@@ -9,6 +9,9 @@
 //! line. Install and rollback are started in the background and answered
 //! immediately, because they recreate `nemu-core`, which holds the other end
 //! of the socket. One operation runs at a time.
+//!
+//! An `openLink` request carries a browser's offer for the Updater link
+//! (ADR-0044). The socket is the only way an offer reaches the link endpoint.
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
@@ -20,6 +23,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::link::{LinkAnswer, UpdaterLinks};
 use crate::{ReleaseChannel, ReleaseStatus};
 
 /// Socket path relative to the Controller directory.
@@ -50,6 +54,12 @@ pub enum Request {
     SwitchChannel {
         channel: ReleaseChannel,
     },
+    /// A browser's Updater link offer, which Core passes on for the Access
+    /// Client `client`.
+    OpenLink {
+        client: String,
+        offer: String,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -67,6 +77,7 @@ pub enum Response {
     Maintenance { ok: bool, maintenance: bool },
     Started { ok: bool, started: bool },
     Switched { ok: bool, switch: SwitchOutcome },
+    Linked { ok: bool, link: LinkAnswer },
     Error { ok: bool, error: String },
 }
 
@@ -88,6 +99,7 @@ pub trait UpdaterOps: Send + Sync {
     fn start_install(&self, platform_version: Option<&str>) -> Result<(), String>;
     fn start_rollback(&self) -> Result<(), String>;
     fn switch_channel(&self, channel: ReleaseChannel) -> Result<SwitchOutcome, String>;
+    fn open_link(&self, client: &str, offer: &str) -> Result<LinkAnswer, String>;
 }
 
 /// Answers one request line.
@@ -120,6 +132,9 @@ pub fn handle_line(line: &str, ops: &dyn UpdaterOps) -> Response {
         Request::SwitchChannel { channel } => ops
             .switch_channel(channel)
             .map(|switch| Response::Switched { ok: true, switch }),
+        Request::OpenLink { client, offer } => ops
+            .open_link(&client, &offer)
+            .map(|link| Response::Linked { ok: true, link }),
     };
     result.unwrap_or_else(Response::error)
 }
@@ -192,6 +207,7 @@ fn answer(stream: UnixStream, ops: &dyn UpdaterOps) {
 pub struct HostOps {
     controller_dir: PathBuf,
     busy: Arc<AtomicBool>,
+    links: Option<UpdaterLinks>,
 }
 
 impl HostOps {
@@ -199,6 +215,15 @@ impl HostOps {
         Self {
             controller_dir: controller_dir.into(),
             busy: Arc::new(AtomicBool::new(false)),
+            links: None,
+        }
+    }
+
+    /// The same operations, answering Updater link offers on `links`.
+    pub fn with_links(self, links: UpdaterLinks) -> Self {
+        Self {
+            links: Some(links),
+            ..self
         }
     }
 
@@ -318,6 +343,13 @@ impl UpdaterOps for HostOps {
             installed: saved.installed,
         })
     }
+
+    fn open_link(&self, client: &str, offer: &str) -> Result<LinkAnswer, String> {
+        self.links
+            .as_ref()
+            .ok_or_else(|| "the Updater link endpoint is not running".to_string())?
+            .answer(client, offer)
+    }
 }
 
 #[cfg(test)]
@@ -327,6 +359,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::{Response, SwitchOutcome, UpdaterOps, bind, handle_line, serve};
+    use crate::link::LinkAnswer;
     use crate::{AvailableRelease, ReleaseChannel, ReleaseStatus};
 
     #[derive(Default)]
@@ -399,6 +432,17 @@ mod tests {
                 installed: false,
             })
         }
+
+        fn open_link(&self, client: &str, _offer: &str) -> Result<LinkAnswer, String> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("openLink:{client}"));
+            Ok(LinkAnswer {
+                answer: "v=0".into(),
+                fingerprint: "sha-256 AB".into(),
+            })
+        }
     }
 
     #[test]
@@ -458,6 +502,19 @@ mod tests {
             }
         );
         assert_eq!(
+            handle_line(
+                r#"{"op":"openLink","client":"access-client-1","offer":"v=0"}"#,
+                &fake
+            ),
+            Response::Linked {
+                ok: true,
+                link: LinkAnswer {
+                    answer: "v=0".into(),
+                    fingerprint: "sha-256 AB".into()
+                }
+            }
+        );
+        assert_eq!(
             *fake.calls.lock().unwrap(),
             [
                 "status",
@@ -466,7 +523,8 @@ mod tests {
                 "install",
                 "install:0.1.2",
                 "rollback",
-                "switch:canary"
+                "switch:canary",
+                "openLink:access-client-1"
             ]
         );
     }
@@ -1048,6 +1106,96 @@ mod tests {
             let response = handle_line(r#"{"op":"status"}"#, &daemon);
             let full = serde_json::to_value(response).unwrap()["status"].clone();
             assert_eq!(full["lastUpdateResult"]["outcome"], "installed");
+        }
+    }
+
+    mod links {
+        use std::time::Duration;
+
+        use nemu_local_link::EndpointConfig;
+        use serde_json::{Value, json};
+
+        use super::super::{HostOps, handle_line};
+        use crate::link::UpdaterLinks;
+        use crate::test_browser::Browser;
+        use crate::test_support::*;
+
+        fn loopback_links(home: &std::path::Path) -> UpdaterLinks {
+            UpdaterLinks::start(
+                home,
+                EndpointConfig {
+                    bind: vec!["127.0.0.1:0".parse().unwrap()],
+                    ..EndpointConfig::default()
+                },
+            )
+            .unwrap()
+        }
+
+        async fn open_link(ops: HostOps, client: &str, offer: &str) -> (HostOps, Value) {
+            let line = json!({ "op": "openLink", "client": client, "offer": offer }).to_string();
+            tokio::task::spawn_blocking(move || {
+                let response = handle_line(&line, &ops);
+                (ops, serde_json::to_value(response).unwrap())
+            })
+            .await
+            .unwrap()
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn an_offer_through_the_socket_gets_a_host_only_link_serving_the_status_body() {
+            let home = TempHome::new();
+            seed_home(home.path());
+            let ops = HostOps::new(home.path()).with_links(loopback_links(home.path()));
+            let mut browser = Browser::offer().await;
+
+            let (_ops, response) = open_link(ops, "access-client-1", &browser.offer).await;
+
+            assert_eq!(response["ok"], true, "{response}");
+            let answer = response["link"]["answer"].as_str().unwrap();
+            let fingerprint = response["link"]["fingerprint"].as_str().unwrap();
+            assert!(answer.contains(&format!("a=fingerprint:{fingerprint}")));
+            let candidates: Vec<&str> = answer
+                .lines()
+                .filter(|line| line.starts_with("a=candidate:"))
+                .collect();
+            assert!(!candidates.is_empty(), "{answer}");
+            for candidate in candidates {
+                assert!(candidate.contains(" typ host"), "{candidate}");
+            }
+
+            assert!(browser.opens_with(answer, Duration::from_secs(15)).await);
+            browser.send(br#"{"type":"status"}"#).await;
+            let body: Value = serde_json::from_slice(&browser.recv().await).unwrap();
+            assert_eq!(
+                body,
+                json!({ "updating": false, "kind": null, "step": null, "stepProgress": null })
+            );
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_browser_whose_offer_did_not_come_through_the_socket_gets_no_link() {
+            let home = TempHome::new();
+            seed_home(home.path());
+            let ops = HostOps::new(home.path()).with_links(loopback_links(home.path()));
+            let through_core = Browser::offer().await;
+            let (_ops, response) = open_link(ops, "access-client-1", &through_core.offer).await;
+            let answer = response["link"]["answer"].as_str().unwrap().to_string();
+
+            let mut outsider = Browser::offer().await;
+
+            assert!(!outsider.opens_with(&answer, Duration::from_secs(5)).await);
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn without_its_link_endpoint_the_updater_refuses_an_offer() {
+            let home = TempHome::new();
+            seed_home(home.path());
+            let browser = Browser::offer().await;
+
+            let (_ops, response) =
+                open_link(HostOps::new(home.path()), "access-client-1", &browser.offer).await;
+
+            assert_eq!(response["ok"], false, "{response}");
         }
     }
 }

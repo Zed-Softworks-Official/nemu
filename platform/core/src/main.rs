@@ -226,7 +226,7 @@ async fn main() {
     spawn_relay_loop(relay.clone(), Some(local_links));
     pairing::approvals::spawn_expiry_loop(home.clone());
 
-    let lan_tls = tls::LanTls::new(config.updater_lan_tls_file.clone());
+    let lan_tls = tls::LanTls::new();
     if config.tls_enabled {
         if let Err(error) = tls::load_server_config(
             &home.db,
