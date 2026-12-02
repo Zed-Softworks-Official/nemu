@@ -131,15 +131,15 @@ async fn handle(
     let Some(caller) = caller else {
         return Ok(None);
     };
+    if !relay_requests::accept_counter(&state.home.db, caller.id, opened.header.counter).await? {
+        // Another delivery of this request took its counter first.
+        return Ok(None);
+    }
     if let RequestPath::LocalLink(link) = path {
         if !state.open_links.claim(link, caller.id) {
             return Ok(None);
         }
         state.open_links.heard(link);
-    }
-    if !relay_requests::accept_counter(&state.home.db, caller.id, opened.header.counter).await? {
-        // Another delivery of this request took its counter first.
-        return Ok(None);
     }
     let now = Utc::now();
     if caller

@@ -280,6 +280,29 @@ async fn requests_sent_together_on_one_local_link_are_each_answered_once() {
     assert_eq!(error_code(&replayed), "replayed", "{replayed}");
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_replayed_request_claims_no_local_link() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let sent = client.seal("r1", json!({ "type": "getSession" }));
+    let links: Vec<_> = (0..8).map(|_| home.state().open_links.open()).collect();
+
+    // One recorded request, sent down every link at once.
+    futures_util::future::join_all(links.iter().map(|(link, _)| {
+        home.mailbox
+            .deliver(RequestPath::LocalLink(*link), &sent.sealed)
+    }))
+    .await;
+
+    let claimed = links
+        .iter()
+        .filter(|(link, _)| home.state().open_links.is_claimed(*link))
+        .count();
+    assert_eq!(claimed, 1);
+}
+
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn an_owner_and_a_member_read_the_same_system_status() {
