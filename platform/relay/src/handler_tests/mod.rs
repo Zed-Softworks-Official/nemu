@@ -1483,3 +1483,90 @@ async fn no_pairing_code_passcode_or_wifi_credential_reaches_a_watch() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Local link pushes without Convex (ADR-0003: the Home works with no internet)
+
+use crate::registration::{
+    ControllerSession, ControllerSessions, ConvexAuthTransport, RegisterBody, SessionBody,
+};
+
+/// A Convex that never answers, as during an internet outage.
+struct Unreachable;
+
+type Never<'a, T> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, String>> + Send + 'a>>;
+
+impl ConvexAuthTransport for Unreachable {
+    fn challenge<'a>(&'a self, _controller_id: &'a str) -> Never<'a, String> {
+        Box::pin(std::future::pending())
+    }
+
+    fn register<'a>(&'a self, _body: &'a RegisterBody) -> Never<'a, ControllerSession> {
+        Box::pin(std::future::pending())
+    }
+
+    fn session<'a>(&'a self, _body: &'a SessionBody) -> Never<'a, ControllerSession> {
+        Box::pin(std::future::pending())
+    }
+}
+
+impl Home {
+    /// This Home with Convex configured but unreachable.
+    fn offline(self) -> Self {
+        let mut state = self.mailbox.state;
+        let sessions = ControllerSessions::new(
+            Box::new(Unreachable),
+            state.home.identity.clone(),
+            state.home.system.clone(),
+        );
+        state.convex = Some(crate::ConvexLink {
+            site_url: "https://127.0.0.1:9".to_string(),
+            sessions: Arc::new(sessions),
+            cloud_url_override: None,
+        });
+        Self {
+            mailbox: Mailbox { state },
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn local_link_pushes_flow_with_no_convex_configured() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut phone = home.client("user_owner", "owner", 1).await;
+    crate::spawn_relay_loop(home.state().clone(), None);
+    let (link, mut link_pushes) = home.state().open_links.open();
+    let mut phone_on_link = phone
+        .watch_on(&home, RequestPath::LocalLink(link), "phone-link", None)
+        .await;
+
+    adapter_step(&home, step(0));
+    let push = next_link_push(&mut link_pushes).await;
+    assert_eq!(phone.open_push(&mut phone_on_link, &push)["step"], STEPS[0]);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn local_link_pushes_keep_flowing_while_convex_is_unreachable() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await.offline();
+    let mut phone = home.client("user_owner", "owner", 1).await;
+    let mut laptop = home.client("user_member", "member", 2).await;
+    crate::spawn_relay_loop(home.state().clone(), None);
+    // The laptop is away: its pushes wait on the Relay, which never takes them.
+    let _laptop_on_relay = laptop.watch(&home, "laptop-relay", None).await;
+    let (link, mut link_pushes) = home.state().open_links.open();
+    let mut phone_on_link = phone
+        .watch_on(&home, RequestPath::LocalLink(link), "phone-link", None)
+        .await;
+
+    for n in 0..crate::client::PUSH_QUEUE * 2 {
+        let name = STEPS[n % STEPS.len()];
+        adapter_step(&home, step(n % STEPS.len()));
+        let push = next_link_push(&mut link_pushes).await;
+        assert_eq!(phone.open_push(&mut phone_on_link, &push)["step"], name);
+    }
+}

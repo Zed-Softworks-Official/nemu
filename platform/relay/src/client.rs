@@ -34,24 +34,32 @@ const FALLBACK_ROUNDS_BEFORE_RETRY: u32 = 4;
 /// Requests recently handled, so a stale subscription result that still
 /// lists one does not hand it to the handler twice.
 const RECENTLY_HANDLED: usize = 1024;
-/// Sealed pushes waiting to be posted. Past this the push loop waits, its
-/// capability subscription lags, and the next push is a snapshot.
-const PUSH_QUEUE: usize = 256;
+/// Sealed pushes waiting to be posted. Past this a Relay push is dropped,
+/// and its watch's next push skips a counter.
+pub(crate) const PUSH_QUEUE: usize = 256;
 
 enum RespondVia<'a> {
     Convex(&'a mut ConvexClient),
     Http { site_url: &'a str },
 }
 
-/// Runs the Relay loop. `offers` answers browsers' Local link offers; with
-/// `None` they are left to expire.
+/// Starts push delivery, then runs the Relay loop. Pushes reach open Local
+/// links whether or not Convex is configured or reachable (ADR-0003); the
+/// Relay is only one of their paths. `offers` answers browsers' Local link
+/// offers; with `None` they are left to expire.
 pub fn spawn_relay_loop(state: RelayState, offers: Option<Arc<dyn LinkOffers>>) {
+    let (relay_pushes, sealed) = mpsc::channel::<SealedPush>(PUSH_QUEUE);
+    tokio::spawn(CapabilityPushes::new(state.clone()).run(relay_pushes));
     tokio::spawn(async move {
-        run_relay_loop(state, offers).await;
+        run_relay_loop(state, offers, sealed).await;
     });
 }
 
-async fn run_relay_loop(state: RelayState, offers: Option<Arc<dyn LinkOffers>>) {
+async fn run_relay_loop(
+    state: RelayState,
+    offers: Option<Arc<dyn LinkOffers>>,
+    relay_pushes: mpsc::Receiver<SealedPush>,
+) {
     let Some(link) = state.convex.clone() else {
         info!("NEMU_CONVEX_SITE_URL unset; relay client disabled");
         return;
@@ -68,7 +76,7 @@ async fn run_relay_loop(state: RelayState, offers: Option<Arc<dyn LinkOffers>>) 
         &site_url,
         convex.clone(),
     );
-    spawn_capability_pushes(state.clone(), site_url.clone());
+    spawn_relay_pushes(state.clone(), site_url.clone(), relay_pushes);
     {
         use crate::outbox_sink::HttpSink;
         use nemu_home::pairing::outbox::spawn_publisher;
@@ -112,12 +120,9 @@ fn spawn_registration_recorder(state: RelayState, convex: Arc<ControllerSessions
     });
 }
 
-/// Seals every capability change, commissioning step and approval request
-/// for the live watches and posts the pushes to the mailbox one at a time,
-/// so they arrive in counter order.
-fn spawn_capability_pushes(state: RelayState, site_url: String) {
-    let (pushes, mut sealed) = mpsc::channel::<SealedPush>(PUSH_QUEUE);
-    tokio::spawn(CapabilityPushes::new(state.clone()).run(pushes));
+/// Posts the Relay watches' sealed pushes to the mailbox one at a time, so
+/// they arrive in counter order.
+fn spawn_relay_pushes(state: RelayState, site_url: String, mut sealed: mpsc::Receiver<SealedPush>) {
     tokio::spawn(async move {
         while let Some(push) = sealed.recv().await {
             let via = &mut RespondVia::Http {

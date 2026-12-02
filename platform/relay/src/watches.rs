@@ -37,6 +37,7 @@ use std::time::{Duration, Instant};
 
 use ed25519_dalek::SigningKey;
 use tokio::sync::broadcast::error::{RecvError, TryRecvError};
+use tokio::sync::mpsc::error::TrySendError;
 use tokio::sync::{broadcast, mpsc};
 use tracing::{debug, warn};
 use uuid::Uuid;
@@ -191,13 +192,20 @@ pub(crate) struct Push {
 
 impl Push {
     /// Sends the push down its path: over the Relay to `relay`, or to its
-    /// Local link. Returns `false` once `relay` is closed.
-    pub(crate) async fn deliver(self, links: &OpenLinks, relay: &mpsc::Sender<SealedPush>) -> bool {
+    /// Local link. The Relay never holds up a Local link: a Relay push is
+    /// dropped when Convex is not configured or has fallen a full queue
+    /// behind, and its watch's next push skips a counter, so its client
+    /// re-reads the capability snapshot.
+    pub(crate) fn deliver(self, links: &OpenLinks, relay: &mpsc::Sender<SealedPush>) {
         match self.path {
-            RequestPath::Relay => relay.send(self.sealed).await.is_ok(),
+            RequestPath::Relay => match relay.try_send(self.sealed) {
+                Ok(()) | Err(TrySendError::Closed(_)) => {}
+                Err(TrySendError::Full(_)) => {
+                    warn!("the Relay fell a full queue behind; dropping a push")
+                }
+            },
             RequestPath::LocalLink(link) => {
                 links.send(link, self.sealed);
-                true
             }
         }
     }
@@ -329,9 +337,9 @@ impl CapabilityPushes {
     }
 
     /// Seals every capability change, commissioning step and approval
-    /// request until the service stops, handing each Relay push to `out` and each Local link
-    /// push to its link, in order. A revocation ends its watches as it
-    /// arrives.
+    /// request until the service stops, handing each Relay push to `out`
+    /// and each Local link push to its link, in order. A revocation ends
+    /// its watches as it arrives.
     pub(crate) async fn run(mut self, out: mpsc::Sender<SealedPush>) {
         let mut revocations_open = true;
         let mut events_open = true;
@@ -385,9 +393,7 @@ impl CapabilityPushes {
                 },
             };
             for push in pushes {
-                if !push.deliver(&self.state.open_links, &out).await {
-                    return;
-                }
+                push.deliver(&self.state.open_links, &out);
             }
         }
     }
