@@ -2,11 +2,13 @@
 //! answers with the log's snapshot; each later line is a sealed push down
 //! the link the request arrived on, under that request's push key, as a
 //! capability watch's are. A tail ends when its Access Client ends it, when
-//! the log stops, when its link closes, or when its Access Client is
-//! revoked. It never moves to the Relay.
+//! the log stops, when its link closes, when its Access Client is revoked,
+//! or after [`TAIL_IDLE`] without a request from its client on the link. It
+//! never moves to the Relay.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::{Value as JsonValue, json};
 use tokio::sync::broadcast::error::RecvError;
@@ -18,6 +20,9 @@ use crate::state::RelayState;
 use nemu_home::caller::AuthenticatedClient;
 use nemu_home::relay_crypto::envelope::{RequestHeader, RequestKeys, seal_push};
 use nemu_home::service_log::{LiveTail, ServiceLogRequest, start_service_log_tail};
+
+/// A tail ends once its client sends nothing on its link for this long.
+pub(crate) const TAIL_IDLE: Duration = Duration::from_secs(30 * 60);
 
 /// A tail is named by its Access Client and its request's requestId.
 type TailKey = (Uuid, String);
@@ -101,9 +106,15 @@ async fn stream(
         )
         .is_ok_and(|sealed| state.open_links.send(link, sealed))
     };
-    loop {
+    while let Some(heard_at) = state.open_links.heard_at(link) {
         tokio::select! {
             () = &mut link_closed => break,
+            () = tokio::time::sleep_until(heard_at + TAIL_IDLE) => {
+                if state.open_links.heard_at(link) == Some(heard_at) {
+                    push(ended(&key.1, "idle"));
+                    break;
+                }
+            }
             revoked = revocations.recv() => match revoked {
                 Ok(id) if id == key.0 => break,
                 Ok(_) | Err(RecvError::Lagged(_)) => {}
