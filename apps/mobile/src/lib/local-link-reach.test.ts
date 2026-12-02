@@ -2,6 +2,7 @@ import {
     type LinkAttempt,
     parseTypedAddress,
     reachController,
+    readUpdaterStatusNear,
 } from '~/lib/local-link-reach'
 import { FakeHomeNetwork } from '~/test/fake-home-network'
 
@@ -82,5 +83,60 @@ describe('reachController', () => {
                 signal: new AbortController().signal,
             })
         ).rejects.toMatchObject({ code: 'not_on_home_network' })
+    })
+})
+
+describe('readUpdaterStatusNear', () => {
+    const STATUS = { updating: true, kind: 'install', step: 'restarting' }
+
+    it('reads at the host this Home last linked at before browsing', async () => {
+        const read = jest.fn(async (host: string) => {
+            if (host !== '192.168.1.20') throw new Error('nothing here')
+            return STATUS
+        })
+        const browseLan = jest.fn(async () => [])
+
+        await expect(
+            readUpdaterStatusNear({
+                controllerId: 'nemu_lake',
+                hosts: ['192.168.1.20', null],
+                browseLan,
+                read,
+            })
+        ).resolves.toBe(STATUS)
+        expect(read.mock.calls).toEqual([['192.168.1.20']])
+        expect(browseLan).not.toHaveBeenCalled()
+    })
+
+    it('falls back to the addresses mDNS advertises for this Home, and only those', async () => {
+        const read = jest.fn(async (host: string) => {
+            if (host !== '192.168.1.30') throw new Error('nothing here')
+            return STATUS
+        })
+
+        await expect(
+            readUpdaterStatusNear({
+                controllerId: 'nemu_lake',
+                hosts: ['192.168.1.20'],
+                browseLan: async () => [
+                    { host: '192.168.1.21', controllerId: 'nemu_studio' },
+                    { host: '192.168.1.22' },
+                    { host: '192.168.1.30', controllerId: 'nemu_lake' },
+                ],
+                read,
+            })
+        ).resolves.toBe(STATUS)
+        expect(read.mock.calls).toEqual([['192.168.1.20'], ['192.168.1.30']])
+    })
+
+    it('fails when no address answers', async () => {
+        await expect(
+            readUpdaterStatusNear({
+                controllerId: 'nemu_lake',
+                hosts: [],
+                browseLan: async () => [],
+                read: async () => STATUS,
+            })
+        ).rejects.toThrow()
     })
 })

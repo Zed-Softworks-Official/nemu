@@ -186,3 +186,45 @@ export async function reachController(
         'No address on this network opened a Local link to this Controller'
     )
 }
+
+export type ReadUpdaterStatusNearOptions<T> = {
+    controllerId: string
+    /** Hosts this Home is known at, most likely first: where it last linked, then a typed address. */
+    hosts: Array<string | null | undefined>
+    /** mDNS, when no known host answers. */
+    browseLan: () => Promise<LocalAddress[]>
+    /** Reads the Updater's plain-HTTP status at one host. */
+    read: (host: string) => Promise<T>
+}
+
+/**
+ * Reads the Updater's status while Core is down (ADR-0043, ADR-0044): at
+ * each host this Home is known at, then at each address mDNS advertises
+ * for this Home's Controller ID. The Updater has no `identify`, so an
+ * address mDNS ties to no Controller, or to another, is never read.
+ */
+export async function readUpdaterStatusNear<T>(
+    options: ReadUpdaterStatusNearOptions<T>
+): Promise<T> {
+    const known = [
+        ...new Set(options.hosts.filter((host): host is string => !!host)),
+    ]
+    for (const host of known) {
+        try {
+            return await options.read(host)
+        } catch {}
+    }
+    const advertised = (await options.browseLan())
+        .filter((address) => address.controllerId === options.controllerId)
+        .map((address) => address.host)
+        .filter((host) => !known.includes(host))
+    for (const host of advertised) {
+        try {
+            return await options.read(host)
+        } catch {}
+    }
+    throw new ApiError(
+        'not_on_home_network',
+        'No address on this network answered for this Home’s Updater'
+    )
+}

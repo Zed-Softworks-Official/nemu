@@ -85,6 +85,7 @@ function setup(options?: {
         },
         homeSubnetStore: createMemoryHomeSubnetStore(),
         typedAddressStore: createMemoryTypedAddressStore(),
+        lastHostStore: createMemoryTypedAddressStore(),
         network: fakePhoneNetwork(controller),
         // mDNS finds the Home's address; its Local link carries the
         // handshakes `pairOnLink` stands in for.

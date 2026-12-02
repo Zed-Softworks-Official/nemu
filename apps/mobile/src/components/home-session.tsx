@@ -26,7 +26,6 @@ import {
     useContext,
     useEffect,
     useMemo,
-    useRef,
     useState,
     useSyncExternalStore,
 } from 'react'
@@ -44,6 +43,7 @@ import {
     type OpenLink,
     openAppLink,
     reachController,
+    readUpdaterStatusNear,
     type TypedAddressStore,
 } from '~/lib/local-link-reach'
 import type { LanBrowser } from '~/lib/mdns-browser'
@@ -101,6 +101,11 @@ export type HomeSessionServices = {
     homeSubnetStore: HomeSubnetStore
     /** The IP address typed for each Home, kept only on this phone. */
     typedAddressStore: TypedAddressStore
+    /**
+     * Where each Home's Local link last opened, kept on this phone so the
+     * Updater can be read there after a restart while Core is down.
+     */
+    lastHostStore: TypedAddressStore
     updateMemoryStore?: UpdateMemoryStore
     /** Override Controller network access (tests only). */
     connectors?: Partial<ControllerConnectors>
@@ -278,6 +283,7 @@ export function HomeSessionProvider({
         activeHomeStore,
         homeSubnetStore,
         typedAddressStore,
+        lastHostStore,
         updateMemoryStore,
         connectors,
         network,
@@ -457,10 +463,6 @@ export function HomeSessionProvider({
             ? attempts.attempts
             : NO_ATTEMPTS
 
-    // Where each Home's Local link last opened in this session, tried
-    // first next time.
-    const lastHosts = useRef(new Map<string, string>())
-
     /**
      * Opens a Local link to `home`: at its typed address and the address it
      * last linked at first, then at every address mDNS finds.
@@ -472,7 +474,7 @@ export function HomeSessionProvider({
             onAttempt?: (attempt: LinkAttempt) => void
         ): Promise<LocalLink> => {
             const { controllerId } = home
-            const last = lastHosts.current.get(controllerId)
+            const last = lastHostStore.get(controllerId)
             const known: LocalAddress[] = [
                 ...(home.address ? [{ host: home.address, typed: true }] : []),
                 ...(last ? [{ host: last }] : []),
@@ -486,7 +488,7 @@ export function HomeSessionProvider({
                     signal,
                     onAttempt,
                 })
-                lastHosts.current.set(controllerId, host)
+                if (last !== host) lastHostStore.set(controllerId, host)
                 return link
             }
             if (known.length > 0) {
@@ -502,7 +504,7 @@ export function HomeSessionProvider({
             )
             return reach(found)
         },
-        [browseLan, identify, openLink]
+        [browseLan, identify, openLink, lastHostStore]
     )
 
     const createPairing = useCallback(
@@ -568,16 +570,28 @@ export function HomeSessionProvider({
                     signal
                 ),
             // While Core restarts, the Updater answers its status in plain
-            // HTTP at the host the Local link last opened at.
-            readUpdaterStatus: async ({ controllerId }) => {
-                const host = lastHosts.current.get(controllerId) ?? homeAddress
-                if (!host) throw new Error('No address for this Home')
-                return readUpdaterStatusAt(host)
-            },
+            // HTTP: at the host the Local link last opened at, even before
+            // a restart of this app, or at an address mDNS advertises for
+            // this Home.
+            readUpdaterStatus: ({ controllerId }) =>
+                readUpdaterStatusNear({
+                    controllerId,
+                    hosts: [lastHostStore.get(controllerId), homeAddress],
+                    browseLan: () => browse(browseLan),
+                    read: readUpdaterStatusAt,
+                }),
             ...connectors,
             onHomeNetwork: homeNetwork.check,
         }),
-        [connectors, homeNetwork, reachHome, homeName, homeAddress]
+        [
+            connectors,
+            homeNetwork,
+            reachHome,
+            homeName,
+            homeAddress,
+            lastHostStore,
+            browseLan,
+        ]
     )
 
     const value = useMemo(

@@ -113,6 +113,7 @@ export async function pairedServices(
         },
         homeSubnetStore: createMemoryHomeSubnetStore(),
         typedAddressStore: createMemoryTypedAddressStore(),
+        lastHostStore: createMemoryTypedAddressStore(),
         connectors: {
             ...fakeControllerConnectors(controller),
             openLocalLink: noLocalLink,
