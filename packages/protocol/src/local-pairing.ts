@@ -155,10 +155,9 @@ export type DecideAccessClientApprovalResponse = z.infer<
 >
 
 /**
- * A request created, decided or expired, as the retired LAN WebSocket sent
- * it to eligible approvers: Owners, and the Access Clients of the requesting
- * Membership. No transport sends it now; approvers poll
- * `listAccessClientApprovals`.
+ * A request created, decided or expired, pushed on the capability watch of
+ * each eligible approver: Owners, and the Access Clients of the requesting
+ * Membership. One missed is still in `listAccessClientApprovals`.
  */
 export const accessClientApprovalEventSchema = z.object({
     type: z.literal('accessClientApproval'),

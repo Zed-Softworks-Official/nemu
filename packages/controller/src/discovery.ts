@@ -48,8 +48,8 @@ export async function identifyController(
  */
 export async function readUpdaterStatusAt(
     host: string,
-    timeoutMs = 2_000
+    { port = UPDATER_STATUS_PORT, timeoutMs = 2_000 } = {}
 ): Promise<LanUpdateStatus> {
-    const url = `http://${host}:${UPDATER_STATUS_PORT}/`
+    const url = `http://${host}:${port}/`
     return lanUpdateStatusSchema.parse(await getJson(url, timeoutMs))
 }

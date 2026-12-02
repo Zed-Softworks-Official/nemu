@@ -22,7 +22,7 @@
 //! never answers the one its Access Client sent. A malformed envelope, one
 //! for another Controller, or one with a bad signature is dropped.
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde_json::{Value as JsonValue, json};
 use tracing::warn;
 use uuid::Uuid;
@@ -35,7 +35,7 @@ use nemu_home::caller::AuthenticatedClient;
 pub use nemu_home::identity::{
     IDENTITY_EPOCH_SETTING, INITIAL_IDENTITY_EPOCH, current_identity_epoch,
 };
-use nemu_home::pairing::access_clients::find_access_client;
+use nemu_home::pairing::access_clients::{find_access_client, touch_access_client};
 use nemu_home::pairing::tombstones::access_client_status;
 use nemu_home::relay_crypto::envelope::{
     AccessClientStatus, RelayRejection, RequestHeader, RequestKeys, RequestPolicy, SealedRequest,
@@ -105,9 +105,14 @@ pub async fn handle_handshake(state: &RelayState, path: RequestPath, message: &[
     crate::handshake::handle(state, path, message).await
 }
 
+/// How stale an Access Client's last-seen time may get before a request
+/// moves it, so a busy client doesn't write it on every request.
+const LAST_SEEN_RESOLUTION: chrono::Duration = chrono::Duration::minutes(5);
+
 struct Caller {
     auth: AuthenticatedClient,
     id: Uuid,
+    last_seen_at: Option<DateTime<Utc>>,
 }
 
 async fn handle(
@@ -150,14 +155,22 @@ async fn handle(
     let Some(caller) = caller else {
         return Ok(None);
     };
-    if let Some(link) = link
-        && !state.open_links.claim(link, caller.id)
-    {
-        return Ok(None);
+    if let Some(link) = link {
+        if !state.open_links.claim(link, caller.id) {
+            return Ok(None);
+        }
+        state.open_links.heard(link);
     }
     if !relay_requests::advance_window(&state.home.db, caller.id, window, opened.window).await? {
         // Another delivery of a request moved the window first.
         return Ok(None);
+    }
+    let now = Utc::now();
+    if caller
+        .last_seen_at
+        .is_none_or(|seen| now - seen >= LAST_SEEN_RESOLUTION)
+    {
+        touch_access_client(&state.home.db, caller.id, now).await?;
     }
 
     let reply = match dispatch::parse_action(&opened.plaintext, path) {
@@ -195,12 +208,20 @@ async fn lookup(
     };
     // Same caller as over LAN, so every handler authorizes it the same way.
     // The role is read from the Membership on every request.
+    let last_seen_at = access_client.last_seen_at;
     let auth = AuthenticatedClient {
         access_client_id: access_client.id,
         label: access_client.label,
         user_id: member.user_id,
     };
-    Ok((status, Some(Caller { auth, id })))
+    Ok((
+        status,
+        Some(Caller {
+            auth,
+            id,
+            last_seen_at,
+        }),
+    ))
 }
 
 /// Runs the action, answering a write's retry from its stored outcome.

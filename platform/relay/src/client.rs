@@ -112,9 +112,9 @@ fn spawn_registration_recorder(state: RelayState, convex: Arc<ControllerSessions
     });
 }
 
-/// Seals every capability change and commissioning step for each live watch
-/// and posts the pushes to the mailbox one at a time, so they arrive in
-/// counter order.
+/// Seals every capability change, commissioning step and approval request
+/// for the live watches and posts the pushes to the mailbox one at a time,
+/// so they arrive in counter order.
 fn spawn_capability_pushes(state: RelayState, site_url: String) {
     let (pushes, mut sealed) = mpsc::channel::<SealedPush>(PUSH_QUEUE);
     tokio::spawn(CapabilityPushes::new(state.clone()).run(pushes));

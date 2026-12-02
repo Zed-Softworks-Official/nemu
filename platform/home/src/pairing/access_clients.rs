@@ -2,6 +2,7 @@
 //! Client's public keys to one Membership; deleting the Membership deletes
 //! its rows. Every deleted row leaves a tombstone (`pairing::tombstones`).
 
+use chrono::{DateTime, Utc};
 use diesel::prelude::*;
 use uuid::Uuid;
 
@@ -122,6 +123,23 @@ pub async fn find_access_client(
             .first(conn)
             .optional()
             .map_err(|e| format!("access client lookup failed: {e}"))
+    })
+    .await
+    .map_err(|e| format!("db interact error: {e}"))?
+}
+
+/// Records that the Access Client was seen at `at`.
+pub async fn touch_access_client(pool: &DbPool, id: Uuid, at: DateTime<Utc>) -> Result<(), String> {
+    let conn = pool
+        .get()
+        .await
+        .map_err(|e| format!("db pool error: {e}"))?;
+    conn.interact(move |conn| {
+        diesel::update(access_clients::table.find(id))
+            .set(access_clients::last_seen_at.eq(Some(at)))
+            .execute(conn)
+            .map(|_| ())
+            .map_err(|e| format!("access client touch failed: {e}"))
     })
     .await
     .map_err(|e| format!("db interact error: {e}"))?
