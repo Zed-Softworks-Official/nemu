@@ -245,7 +245,6 @@ async function connectionOver(
         controllerId: FAKE_HOME_ID,
         accessClientKeyStore: mailbox.keyStore,
         connectors: {
-            discover: async () => null,
             createRelayTransport: () => relay,
         },
     })
@@ -655,7 +654,6 @@ describe('Matter pairing codes and Wi-Fi credentials', () => {
             controllerId: FAKE_HOME_ID,
             accessClientKeyStore: mailbox.keyStore,
             connectors: {
-                discover: async () => null,
                 createRelayTransport: () => relay,
             },
         })
@@ -695,7 +693,7 @@ describe('ControllerConnection over Relay', () => {
             convex: mailbox.convex,
             relayApi: FAKE_RELAY_API,
             accessClientKeyStore: mailbox.keyStore,
-            connectors: { discover: async () => null },
+            connectors: {},
         })
         await connection.start()
         try {
@@ -714,7 +712,6 @@ describe('ControllerConnection over Relay', () => {
             controllerId: FAKE_HOME_ID,
             accessClientKeyStore: mailbox.keyStore,
             connectors: {
-                discover: async () => null,
                 createRelayTransport: ({ controllerId }) =>
                     new RelayTransport({
                         convex: mailbox.convex,
@@ -748,7 +745,6 @@ describe('ControllerConnection over Relay', () => {
             controllerId: FAKE_HOME_ID,
             accessClientKeyStore: mailbox.keyStore,
             connectors: {
-                discover: async () => null,
                 createRelayTransport: ({ controllerId }) =>
                     new RelayTransport({
                         convex: mailbox.convex,
@@ -837,7 +833,7 @@ describe('ControllerConnection over Relay', () => {
             convex: mailbox.convex,
             relayApi: FAKE_RELAY_API,
             accessClientKeyStore: mailbox.keyStore,
-            connectors: { discover: async () => null },
+            connectors: {},
         })
         await connection.start()
         try {
@@ -923,7 +919,6 @@ describe('Relay without a network', () => {
                 controllerId: FAKE_HOME_ID,
                 accessClientKeyStore: mailbox.keyStore,
                 connectors: {
-                    discover: async () => null,
                     createRelayTransport: ({ controllerId }) =>
                         new RelayTransport({
                             convex: mailbox.convex,

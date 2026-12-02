@@ -1,5 +1,6 @@
 import { z } from 'zod'
 
+/** `lan` is a Local link (ADR-0044); `relay` the Convex Relay. */
 export const connectionModeSchema = z.enum([
     'lan',
     'relay',
@@ -8,17 +9,10 @@ export const connectionModeSchema = z.enum([
 ])
 export type ConnectionMode = z.infer<typeof connectionModeSchema>
 
-/** The LAN WebSocket, which carries events and live tails, or its loss. */
-export const lanSocketSchema = z.enum(['open', 'dropped'])
-export type LanSocket = z.infer<typeof lanSocketSchema>
-
 export const connectionStatusSchema = z.object({
     mode: connectionModeSchema,
     label: z.enum(['Home', 'Remote', 'Offline', 'Connecting']),
-    baseUrl: z.string().nullable().optional(),
     controllerId: z.string().nullable().optional(),
-    /** On LAN, whether its WebSocket is open or dropped and reconnecting. */
-    lanSocket: lanSocketSchema.optional(),
 })
 export type ConnectionStatus = z.infer<typeof connectionStatusSchema>
 

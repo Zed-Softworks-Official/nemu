@@ -27,10 +27,10 @@ import { isConnected } from '~/lib/connection'
 const FOLLOW_SLACK_PX = 48
 
 /**
- * How the sheet reads, fixed when it starts: a tail, or a snapshot read over
- * Relay or over LAN while the LAN socket reconnects.
+ * How the sheet reads, fixed when it starts: a tail over a Local link, or a
+ * snapshot read over Relay.
  */
-type Start = 'tailing' | 'relaySnapshot' | 'lanSnapshot'
+type Start = 'tailing' | 'relaySnapshot'
 
 /** `tailing` keeps adding lines; an end reason freezes them. */
 type Feed = Start | ServiceLogTailEndReason
@@ -72,10 +72,8 @@ export function ServiceLogSheet({
     useEffect(() => {
         if (start !== null) return
         if (status.mode === 'relay') setStart('relaySnapshot')
-        if (status.mode === 'lan') {
-            setStart(status.lanSocket === 'open' ? 'tailing' : 'lanSnapshot')
-        }
-    }, [start, status.mode, status.lanSocket])
+        if (status.mode === 'lan') setStart('tailing')
+    }, [start, status.mode])
 
     useEffect(() => {
         if (start === null) return
@@ -258,12 +256,6 @@ const FEED_COPY: Record<
         description: 'This is a snapshot of the most recent lines.',
         action: 'Refresh',
     },
-    lanSnapshot: {
-        title: 'Live tail is reconnecting',
-        description:
-            'This phone is on the Home network, but its live link to the Controller dropped. This is a snapshot of the most recent lines.',
-        action: 'Try again',
-    },
     lanLost: {
         title: 'Live tail needs the Home network',
         description:
@@ -301,11 +293,7 @@ function FeedNotice({
     const copy = FEED_COPY[feed]
     return (
         <View
-            accessibilityRole={
-                feed === 'relaySnapshot' || feed === 'lanSnapshot'
-                    ? undefined
-                    : 'alert'
-            }
+            accessibilityRole={feed === 'relaySnapshot' ? undefined : 'alert'}
             className="gap-3 rounded-sm border border-warning/40 bg-warning/10 p-4"
         >
             <View className="gap-1">

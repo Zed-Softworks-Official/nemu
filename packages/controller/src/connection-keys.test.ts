@@ -53,7 +53,6 @@ describe('ControllerConnection with Access Client keys', () => {
         const connection = connect({
             controllerId: 'lake',
             accessClientKeyStore: keyStore,
-            lanCandidates: [controller.baseUrl],
             connectors: fakeControllerConnectors(controller),
         })
 
@@ -77,7 +76,6 @@ describe('ControllerConnection with Access Client keys', () => {
             controllerId: 'lake',
             accessClientKeyStore: keyStore,
             convex: {} as never,
-            lanCandidates: [controller.baseUrl],
             connectors: fakeControllerConnectors(controller),
         })
 
@@ -102,12 +100,12 @@ describe('ControllerConnection with Access Client keys', () => {
         const connection = connect({
             controllerId: 'lake',
             accessClientKeyStore: keyStore,
-            lanCandidates: [controller.baseUrl],
             connectors: {
                 ...fake,
-                createLanTransport(options) {
-                    const transport = fake.createLanTransport(options)
-                    transport.getDevices = async () => {
+                createLocalLinkTransport(options) {
+                    const transport = fake.createLocalLinkTransport(options)
+                    if (!transport) return null
+                    transport.connect = async () => {
                         throw new ApiError(
                             BEARER_TOKEN_RETIRED_ERROR_CODE,
                             'Bearer tokens no longer work. Pair this device again at home.',
@@ -139,7 +137,6 @@ describe('ControllerConnection with Access Client keys', () => {
                 controllerId: 'lake',
                 accessClientKeyStore: keyStore,
                 convex: {} as never,
-                lanCandidates: [controller.baseUrl],
                 connectors: fakeControllerConnectors(controller),
             })
             await connection.start()
@@ -177,7 +174,6 @@ describe('ControllerConnection with Access Client keys', () => {
         const connection = connect({
             controllerId: 'lake',
             accessClientKeyStore: keyStore,
-            lanCandidates: [controller.baseUrl],
             connectors: fakeControllerConnectors(controller),
         })
         await connection.start()
@@ -202,7 +198,6 @@ describe('ControllerConnection with Access Client keys', () => {
             controllerId: 'lake',
             accessClientKeyStore: keyStore,
             convex: {} as never,
-            lanCandidates: [controller.baseUrl],
             connectors: fakeControllerConnectors(controller),
         })
 

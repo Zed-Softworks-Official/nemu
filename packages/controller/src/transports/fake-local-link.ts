@@ -9,7 +9,7 @@ import {
     type LocalLinkAnswer,
     signLocalLinkAnswer,
 } from '@nemu/protocol/relay-crypto'
-import type { FakeLanController } from '../fake-lan-controller.ts'
+import type { FakePairingController } from '../fake-pairing-controller.ts'
 import type { FakeRelayMailbox } from './fake-relay-mailbox.ts'
 import { MAX_FRAME_BYTES } from './link-frames.ts'
 import { dataChannelPipe } from './link-pipes.ts'
@@ -155,7 +155,7 @@ export type FakeLinkControllerOptions = {
     /** The sealing Controller that answers requests and sends pushes. */
     envelopes?: FakeRelayMailbox
     /** The Controller that answers pairing handshakes. */
-    pairing?: FakeLanController
+    pairing?: FakePairingController
     /** The largest data-channel message either end sends. Default 64 KB. */
     maxMessageBytes?: number
 }
@@ -233,7 +233,7 @@ class FakeLinkEnd {
  */
 export class FakeLinkController {
     readonly envelopes: FakeRelayMailbox | undefined
-    readonly pairing: FakeLanController | undefined
+    readonly pairing: FakePairingController | undefined
     readonly maxMessageBytes: number
     /** Every message a client sent on any link, in order. */
     readonly received: LinkClientMessage[] = []

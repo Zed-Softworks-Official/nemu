@@ -21,8 +21,6 @@ import {
     type HomeMeterDesignation,
     type HomeMeterDesignationSelection,
     type HouseholdMember,
-    type IdentifyResponse,
-    type LanSocket,
     type LanUpdateStatus,
     MAINTENANCE_ERROR_CODE,
     type MatterWifiResponse,
@@ -56,27 +54,8 @@ import {
     pairAgainReason,
     SignedRefusal,
 } from './access-client-keys.ts'
-import {
-    discoverController,
-    identifyController,
-    isLocalDevDashboard,
-    isLoopbackControllerUrl,
-    lanDiscoveryCandidates,
-    lanUpdateStatusUrl,
-    type ProbeResult,
-    probeLanUpdateStatus,
-} from './discovery.ts'
-import type { LocalSessionAuth } from './http.ts'
-import { LocalSession } from './local-session.ts'
-import {
-    getRememberedBaseUrl,
-    getRememberedControllerId,
-    setRememberedBaseUrl,
-    setRememberedControllerId,
-    webUpdateMemoryStore,
-} from './storage.ts'
+import { getRememberedControllerId, webUpdateMemoryStore } from './storage.ts'
 import { EnvelopeClient } from './transports/envelope-client.ts'
-import { LanTransport } from './transports/lan.ts'
 import { type LocalLink, LocalLinkCarrier } from './transports/local-link.ts'
 import {
     convexLocalLinkSetup,
@@ -97,11 +76,6 @@ import {
     type UpdateMemoryStore,
 } from './update-follower.ts'
 
-/**
- * How the connection reaches Controllers. Defaults use real HTTP,
- * WebSocket, and Convex Relay; tests pass a fake Controller here
- * (see `@nemu/controller/testing`).
- */
 function unsupported(operation: string): ApiError {
     return new ApiError(
         'unsupported_action',
@@ -109,19 +83,22 @@ function unsupported(operation: string): ApiError {
     )
 }
 
+/**
+ * How the connection reaches Controllers: a Local link, or the Convex
+ * Relay. Tests pass a fake Controller here (see `@nemu/controller/testing`).
+ */
 export type ControllerConnectors = {
-    discover: (
-        candidates: string[] | undefined,
-        rememberedBaseUrl: string | null
-    ) => Promise<ProbeResult | null>
-    identify: (baseUrl: string) => Promise<IdentifyResponse>
-    createLanTransport: (options: {
-        baseUrl: string
-        /** The Local session for this Home's keys; absent without keys. */
-        localSession?: LocalSessionAuth
-        /** This client's Access Client ID, or null without keys. */
-        accessClientId: string | null
-    }) => ControllerTransport
+    /**
+     * The Local link transport for this Home, or null when this client
+     * cannot open one. Defaults to the envelope client over `openLocalLink`.
+     */
+    createLocalLinkTransport: (options: {
+        controllerId: string
+        /** This client's Access Client ID. */
+        accessClientId: string
+        /** Aborts opening the link, or closes the link once open. */
+        signal: AbortSignal
+    }) => ControllerTransport | null
     /**
      * Returns null when Relay is not configured. The default Relay
      * transport seals with `accessClientKeyStore`.
@@ -137,8 +114,13 @@ export type ControllerConnectors = {
      * `unknown`.
      */
     onHomeNetwork?: () => Promise<HomeNetworkReach>
-    /** The Updater's unauthenticated LAN Update status at `url` (6369). */
-    probeLanUpdateStatus: (url: string) => Promise<LanUpdateStatus>
+    /**
+     * The Updater's plain-HTTP Update status on 6369, where there is no
+     * Updater link, as in the app, which knows where its Local link opened.
+     */
+    readUpdaterStatus?: (options: {
+        controllerId: string
+    }) => Promise<LanUpdateStatus>
     /**
      * Opens a Local link to the Controller (ADR-0044), or rejects once
      * `signal` aborts. Without it the connection never tries one. The
@@ -177,28 +159,28 @@ export type ControllerConnectionOptions = {
     relayApi?: RelayApi
     /**
      * This client's Access Client keys and pinned Controller keys. The
-     * connection authorizes with them only: Local sessions on LAN, sealed
-     * envelopes over Relay (ADR-0001). There are no bearer tokens.
+     * connection authorizes with them only: every request is a sealed
+     * envelope, on a Local link or the Relay (ADR-0001, ADR-0044).
      */
     accessClientKeyStore: AccessClientKeyStore
-    /** Override discovery candidates (useful in tests / local core). */
-    lanCandidates?: string[]
-    /** How often to reprobe LAN while on relay. */
+    /** How often to try again while on the Relay or offline. */
     reprobeIntervalMs?: number
     /**
      * The Convex setup mailbox (`setup:postOffer`, `setup:answer`). With
      * `convex`, the browser opens WebRTC Local links through it.
      */
     localLinkSetupApi?: LocalLinkSetupApi
-    /** How long a Local link may take to open before the Relay. Default 3 s. */
+    /**
+     * How long a Local link may take to open and first answer, together,
+     * before the Relay. Default 3 s; the app, which finds its Controller by
+     * mDNS first, passes longer.
+     */
     localLinkTimeoutMs?: number
     /** How often to retry a Local link while on the Relay. Default 60 s. */
     localLinkRetryMs?: number
     /**
-     * The selected Home. When set, the connection only attaches to a LAN
-     * Controller that identifies as this Home and only uses this Home's
-     * keys. Without it the connection adopts whichever Controller answers
-     * (dashboard single-Home behavior).
+     * The selected Home, whose keys the connection uses. Without it the
+     * connection uses the Home this browser last paired with.
      */
     controllerId?: string | null
     /**
@@ -215,7 +197,7 @@ export type ControllerConnectionOptions = {
 }
 
 /**
- * Neither LAN nor Relay reached the Controller. Says what this device itself
+ * Neither a Local link nor the Relay reached the Controller. Says what this device itself
  * reaches, so a user can tell their own network problem from the Controller's.
  */
 export type ControllerUnreachable = {
@@ -242,8 +224,8 @@ type RelayAttempt =
     | 'unpaired'
 
 /**
- * Owns transport selection: probe LAN first, fall back to Convex relay,
- * and upgrade back to LAN when the controller becomes reachable again.
+ * Owns path selection (ADR-0044): a Local link first, the Convex Relay
+ * when none opens in time, and back to a Local link once one opens.
  */
 export class ControllerConnection {
     private status: ConnectionStatus = statusFromMode('probing')
@@ -251,8 +233,6 @@ export class ControllerConnection {
     private readonly statusListeners = new Set<StatusListener>()
     private readonly eventListeners = new Set<(event: DeviceEvent) => void>()
     private eventUnsub: (() => void) | null = null
-    private socketUnsub: (() => void) | null = null
-    private lanSocket: LanSocket | null = null
     private backgroundErrorUnsub: (() => void) | null = null
     private reprobeTimer: ReturnType<typeof setInterval> | null = null
     private readonly options: ControllerConnectionOptions
@@ -263,11 +243,7 @@ export class ControllerConnection {
      */
     private attempt: AbortController | null = null
     private readonly capabilitySession = new CapabilitySession()
-    /** Last LAN address that answered for each selected Home. */
-    private readonly lanAddresses = new Map<string, string>()
     private readonly connectors: ControllerConnectors
-    /** Controller adopted from LAN identify when no Home is selected. */
-    private identifiedControllerId: string | null = null
     private readonly updates: UpdateFollower
     private pairingLoss: PairingLoss | null = null
     private readonly pairingLossListeners = new Set<PairingLossListener>()
@@ -275,7 +251,6 @@ export class ControllerConnection {
     private readonly unreachableListeners = new Set<UnreachableListener>()
     /** Clearing refused keys, which `connect` waits for. */
     private clearingKeys: Promise<void> | null = null
-    private readonly lanBackoff = new LanBackoff()
     /** When a Local link was last tried, in ms; never at first. */
     private localLinkTriedAt = Number.NEGATIVE_INFINITY
     /** The browser's Updater link, kept open while Core is reachable. */
@@ -286,11 +261,7 @@ export class ControllerConnection {
     constructor(options: ControllerConnectionOptions) {
         this.options = options
         this.connectors = {
-            discover: (candidates, rememberedBaseUrl) =>
-                discoverController(candidates, rememberedBaseUrl),
-            identify: (baseUrl) => identifyController(baseUrl),
-            createLanTransport: ({ baseUrl, localSession }) =>
-                new LanTransport({ baseUrl, localSession }),
+            createLocalLinkTransport: (link) => this.localLinkTransport(link),
             createRelayTransport: ({ controllerId }) => {
                 const { convex, relayApi, accessClientKeyStore } = this.options
                 if (!convex || !relayApi) return null
@@ -301,7 +272,6 @@ export class ControllerConnection {
                     keyStore: accessClientKeyStore,
                 })
             },
-            probeLanUpdateStatus: (url) => probeLanUpdateStatus(url),
             openLocalLink: browserLocalLink(options),
             openUpdaterLink: browserUpdaterLink(),
             ...options.connectors,
@@ -322,21 +292,11 @@ export class ControllerConnection {
     }
 
     private activeControllerId(): string | null {
-        return (
-            this.selectedControllerId ??
-            this.identifiedControllerId ??
-            getRememberedControllerId()
-        )
+        return this.selectedControllerId ?? getRememberedControllerId()
     }
 
     private get keyStore(): AccessClientKeyStore {
         return this.options.accessClientKeyStore
-    }
-
-    private rememberedBaseUrl(): string | null {
-        const selected = this.selectedControllerId
-        if (!selected) return getRememberedBaseUrl()
-        return this.lanAddresses.get(selected) ?? null
     }
 
     getStatus(): ConnectionStatus {
@@ -364,7 +324,7 @@ export class ControllerConnection {
         }
     }
 
-    /** Set while neither LAN nor Relay reaches the Controller, else null. */
+    /** Set while no path reaches the Controller, else null. */
     getUnreachable(): ControllerUnreachable | null {
         return this.unreachable
     }
@@ -385,9 +345,9 @@ export class ControllerConnection {
     }
 
     /**
-     * Access Client approval requests as they are created, decided or expire,
-     * from the LAN live events. Core sends them only to eligible approvers.
-     * Over Relay nothing is pushed: poll `listAccessClientApprovals`.
+     * Access Client approval requests as they are created, decided or
+     * expire, from the live events. Core sends them only to eligible
+     * approvers; where nothing is pushed, poll `listAccessClientApprovals`.
      */
     subscribeAccessClientApprovals(
         cb: (approval: AccessClientApproval) => void
@@ -463,25 +423,11 @@ export class ControllerConnection {
         }
         if (await this.attachLocalLink(signal)) return
         if (signal.aborted) return
-        const probe = await this.discover()
-        if (probe) {
-            if (await this.attachLan(probe, signal)) return
-        }
         void this.updates.suspect()
-        if (probe) {
-            // A reachable local core beats relay to a paired prod controller.
-            if (
-                isLocalDevDashboard() &&
-                isLoopbackControllerUrl(probe.baseUrl)
-            ) {
-                this.goOffline(signal)
-                return
-            }
-        }
-        await this.settleWithoutLan(signal, {
-            lanAnswered: probe !== null,
-            relay: await this.attachRelay(signal),
-        })
+        await this.settleWithoutLocalLink(
+            signal,
+            await this.attachRelay(signal)
+        )
     }
 
     private goOffline(signal: AbortSignal): void {
@@ -492,25 +438,23 @@ export class ControllerConnection {
     }
 
     /**
-     * After LAN did not attach: done if Relay did, otherwise offline, and
-     * unreachable when this client could have reached the Controller.
+     * After no Local link attached: done if Relay did, otherwise offline,
+     * and unreachable when this client could have reached the Controller.
      */
-    private async settleWithoutLan(
+    private async settleWithoutLocalLink(
         signal: AbortSignal,
-        seen: { lanAnswered: boolean; relay: RelayAttempt }
+        relay: RelayAttempt
     ): Promise<void> {
-        if (seen.relay === 'attached') return
-        if (seen.relay === 'unpaired') {
+        if (relay === 'attached') return
+        if (relay === 'unpaired') {
             if (!signal.aborted) this.setUnreachable(null)
             return this.goOffline(signal)
         }
-        const homeNetwork = seen.lanAnswered
-            ? 'reached'
-            : await this.homeNetworkReach()
+        const homeNetwork = await this.homeNetworkReach()
         if (signal.aborted) return
         this.setUnreachable({
             homeNetwork,
-            relay: seen.relay === 'controllerSilent',
+            relay: relay === 'controllerSilent',
         })
         this.goOffline(signal)
     }
@@ -561,11 +505,11 @@ export class ControllerConnection {
     }
 
     /*
-     * Zigbee commissioning works over LAN and Relay for every Membership
-     * (ADR-0034). Starting Matter commissioning, and Matter Wi-Fi, need the
-     * Home network: pairing codes and Wi-Fi credentials must not cross Relay
-     * until its envelopes are encrypted end to end (NEM-63). Like setup,
-     * commissioning never queues: it needs a live connection.
+     * Zigbee commissioning works on a Local link and over Relay for every
+     * Membership (ADR-0034). Starting Matter commissioning, and Matter
+     * Wi-Fi, need a Local link: pairing codes and Wi-Fi credentials do not
+     * cross the Relay (ADR-0044, until NEM-98). Like setup, commissioning
+     * never queues: it needs a live connection.
      */
     async permitJoin(seconds: number): Promise<PermitJoinResponse> {
         const transport = this.requireConnectedTransport('Device pairing')
@@ -629,7 +573,7 @@ export class ControllerConnection {
         return await transport.getRooms()
     }
 
-    /** Device and Room setup works the same over LAN and Relay. */
+    /** Device and Room setup works the same on a Local link and over Relay. */
     async renameDevice(request: RenameDeviceRequest): Promise<Device> {
         const transport = this.requireSetupTransport()
         if (!transport.renameDevice) throw unsupported('Renaming Devices')
@@ -728,7 +672,7 @@ export class ControllerConnection {
     }
 
     /**
-     * The caller's Membership role for this session, over LAN or Relay.
+     * The caller's Membership role for this session, on a Local link or over Relay.
      * Use it only to decide what to show; the Controller still enforces
      * every permission.
      */
@@ -775,7 +719,10 @@ export class ControllerConnection {
      */
     private async readUpdaterStatus(): Promise<LanUpdateStatus | null> {
         if (!this.connectors.openUpdaterLink) {
-            return await this.probeLanUpdateStatus()
+            const read = this.connectors.readUpdaterStatus
+            const controllerId = this.activeControllerId()
+            if (!read || !controllerId) return null
+            return await read({ controllerId }).catch(() => null)
         }
         this.keepUpdaterLink()
         return (await this.updaterLink?.readStatus()) ?? null
@@ -830,22 +777,7 @@ export class ControllerConnection {
         link?.close()
     }
 
-    private async probeLanUpdateStatus(): Promise<LanUpdateStatus | null> {
-        const remembered = this.rememberedBaseUrl()
-        const baseUrls = remembered
-            ? [remembered]
-            : (this.options.lanCandidates ?? lanDiscoveryCandidates())
-        const urls = new Set(baseUrls.map(lanUpdateStatusUrl))
-        for (const url of urls) {
-            if (!url) continue
-            try {
-                return await this.connectors.probeLanUpdateStatus(url)
-            } catch {}
-        }
-        return null
-    }
-
-    /** The Controller's own health, the same for every Membership, over LAN and Relay. */
+    /** The Controller's own health, the same for every Membership, on a Local link and over Relay. */
     async getSystemStatus(): Promise<SystemStatus> {
         const transport = this.requireConnectedTransport('System status')
         const read = transport.getSystemStatus?.bind(transport)
@@ -877,7 +809,7 @@ export class ControllerConnection {
         }
     }
 
-    /** A Service log snapshot, for Owners only, over LAN or Relay. */
+    /** A Service log snapshot, for Owners only, on a Local link or over Relay. */
     async getServiceLog(
         request: ServiceLogRequest
     ): Promise<ServiceLogSnapshot> {
@@ -890,9 +822,9 @@ export class ControllerConnection {
     }
 
     /**
-     * A live Service log tail, for Owners on the Home network only
-     * (ADR-0042). When LAN is lost the tail ends with `lanLost`; it never
-     * moves to Relay, where only a snapshot is offered.
+     * A live Service log tail, for Owners on a Local link only (ADR-0042,
+     * ADR-0044). When the link is lost the tail ends with `lanLost`; it
+     * never moves to Relay, where only a snapshot is offered.
      */
     async tailServiceLog(
         request: ServiceLogRequest,
@@ -911,7 +843,7 @@ export class ControllerConnection {
 
     /**
      * A health read the Controller did not answer leaves the path it took:
-     * LAN falls back to Relay, and either ends unreachable when the
+     * a Local link falls back to Relay, and either ends unreachable when the
      * Controller answers on neither. A refusal, or a reply this client
      * cannot read, came from a Controller on a working path.
      */
@@ -1032,7 +964,7 @@ export class ControllerConnection {
 
     /**
      * Pending Access Client approval requests this Access Client may decide,
-     * over LAN or Relay: its own Membership's, or every Membership's for an
+     * on a Local link or over Relay: its own Membership's, or every Membership's for an
      * Owner (ADR-0039).
      */
     async listAccessClientApprovals(): Promise<AccessClientApproval[]> {
@@ -1046,7 +978,7 @@ export class ControllerConnection {
     }
 
     /**
-     * Approves or denies a new Access Client, over LAN or Relay. Returns the
+     * Approves or denies a new Access Client, on a Local link or over Relay. Returns the
      * request as decided; refusals keep Core's code (`approval_not_found`,
      * `approval_not_pending`).
      */
@@ -1090,7 +1022,7 @@ export class ControllerConnection {
         await transport.leaveHome()
     }
 
-    /** Setup never queues: it needs a live LAN or Relay connection now. */
+    /** Setup never queues: it needs a live Local link or Relay connection now. */
     private requireSetupTransport(): ControllerTransport {
         return this.requireConnectedTransport('Device and Room setup')
     }
@@ -1119,113 +1051,39 @@ export class ControllerConnection {
         return this.transport
     }
 
-    private discover(): Promise<ProbeResult | null> {
-        return this.connectors.discover(
-            this.options.lanCandidates,
-            this.rememberedBaseUrl()
-        )
-    }
-
-    private async attachLan(
-        probe: ProbeResult,
-        signal: AbortSignal
-    ): Promise<boolean> {
-        try {
-            const selected = this.selectedControllerId
-            // Keys go only to a Controller that said which Home it is.
-            const identity = await this.connectors
-                .identify(probe.baseUrl)
-                .catch(() => null)
-            if (!identity?.registered || signal.aborted) return false
-            const { controllerId } = identity
-            // Never send the selected Home's credential to another Home.
-            if (selected && controllerId !== selected) return false
-            if (!selected) {
-                this.identifiedControllerId = controllerId
-                setRememberedControllerId(controllerId)
-            }
-            // Without keys, LAN still answers health and setup; the
-            // authenticated APIs fail on the first real call.
-            const keyStore = this.keyStore
-            const record = await keyStore.load(controllerId)
-            const lan = this.watchAccess(
-                this.connectors.createLanTransport({
-                    baseUrl: probe.baseUrl,
-                    accessClientId: record?.enrollment.accessClientId ?? null,
-                    localSession: record
-                        ? new LocalSession({
-                              baseUrl: probe.baseUrl,
-                              controllerId,
-                              keyStore,
-                          })
-                        : undefined,
-                })
-            )
-
-            // WS may fail if /ws isn't implemented yet — still allow REST-only LAN.
-            await lan.connect().catch(() => {})
-
-            // With keys, check Devices before LAN replaces the current
-            // transport. On localhost those keys are often the prod house's —
-            // keep LAN so setup can re-pair instead of jumping to nemu.local
-            // over relay.
-            if (record !== null && !isLoopbackControllerUrl(probe.baseUrl)) {
-                try {
-                    await lan.getDevices()
-                } catch {
-                    lan.disconnect()
-                    return false
-                }
-            }
-
-            if (!this.attachIfCurrent(lan, signal)) return false
-            this.rememberLanAddress(controllerId, probe.baseUrl)
-            this.setStatus({
-                ...statusFromMode('lan'),
-                baseUrl: probe.baseUrl,
-                controllerId,
-                ...(this.lanSocket && { lanSocket: this.lanSocket }),
-            })
-            return true
-        } catch {
-            return false
-        }
-    }
-
     /**
      * Tries a Local link to the active Controller with this client's keys,
      * and attaches it once the Controller answers on it within
      * `localLinkTimeoutMs`.
      */
     private async attachLocalLink(signal: AbortSignal): Promise<boolean> {
-        const open = this.connectors.openLocalLink
         const controllerId = this.activeControllerId()
-        if (!open || !controllerId || this.pairingLoss) return false
+        if (!controllerId || this.pairingLoss) return false
         const keyStore = this.keyStore
-        if (!(await keyStore.load(controllerId))) return false
+        const record = await keyStore.load(controllerId)
+        if (!record) return false
         this.localLinkTriedAt = Date.now()
-        const timeoutMs = this.options.localLinkTimeoutMs ?? 3_000
         const opening = AbortSignal.any([
             signal,
-            AbortSignal.timeout(timeoutMs),
+            AbortSignal.timeout(this.localLinkTimeoutMs()),
         ])
-        const link = this.watchAccess(
-            new EnvelopeClient({
-                carrier: new LocalLinkCarrier((closed) =>
-                    open({
-                        controllerId,
-                        signal: AbortSignal.any([closed, opening]),
-                    })
-                ),
-                controllerId,
-                keyStore,
-                controllerProbeTimeoutMs: timeoutMs,
-            })
-        )
+        const created = this.connectors.createLocalLinkTransport({
+            controllerId,
+            accessClientId: record.enrollment.accessClientId,
+            signal: opening,
+        })
+        if (!created) return false
+        const link = this.watchAccess(created)
+        const connecting = link.connect()
         try {
-            await abortable(link.connect(), opening)
+            await abortable(connecting, opening)
         } catch {
             link.disconnect()
+            // A link that connects after all, too late, is closed again.
+            connecting.then(
+                () => link.disconnect(),
+                () => {}
+            )
             return false
         }
         if (!this.attachIfCurrent(link, signal)) return false
@@ -1234,17 +1092,38 @@ export class ControllerConnection {
         return true
     }
 
+    /**
+     * The default Local link transport: the envelope client over
+     * `openLocalLink`. Opening the link and the Controller's first answer
+     * share the one timeout in `signal`.
+     */
+    private localLinkTransport(options: {
+        controllerId: string
+        signal: AbortSignal
+    }): ControllerTransport | null {
+        const open = this.connectors.openLocalLink
+        if (!open) return null
+        const { controllerId, signal } = options
+        return new EnvelopeClient({
+            carrier: new LocalLinkCarrier((closed) =>
+                open({
+                    controllerId,
+                    signal: AbortSignal.any([closed, signal]),
+                })
+            ),
+            controllerId,
+            keyStore: this.keyStore,
+            controllerProbeTimeoutMs: this.localLinkTimeoutMs(),
+        })
+    }
+
+    private localLinkTimeoutMs(): number {
+        return this.options.localLinkTimeoutMs ?? 3_000
+    }
+
     private localLinkDue(): boolean {
         const retryMs = this.options.localLinkRetryMs ?? 60_000
         return Date.now() - this.localLinkTriedAt >= retryMs
-    }
-
-    private rememberLanAddress(controllerId: string, baseUrl: string): void {
-        if (!this.selectedControllerId) {
-            setRememberedBaseUrl(baseUrl)
-            return
-        }
-        this.lanAddresses.set(controllerId, baseUrl)
     }
 
     private async attachRelay(signal: AbortSignal): Promise<RelayAttempt> {
@@ -1285,10 +1164,10 @@ export class ControllerConnection {
         await this.runAttempt(async (signal) => {
             this.teardownTransport()
             this.setStatus(statusFromMode('probing'))
-            await this.settleWithoutLan(signal, {
-                lanAnswered: false,
-                relay: await this.attachRelay(signal),
-            })
+            await this.settleWithoutLocalLink(
+                signal,
+                await this.attachRelay(signal)
+            )
         })
     }
 
@@ -1362,7 +1241,6 @@ export class ControllerConnection {
     private attachTransport(transport: ControllerTransport): void {
         this.teardownTransport()
         this.setUnreachable(null)
-        this.lanBackoff.reset()
         this.transport = transport
         this.eventUnsub = transport.subscribeEvents((event) => {
             this.capabilitySession.deliver(event, () =>
@@ -1382,19 +1260,6 @@ export class ControllerConnection {
                     void this.fallbackToRelayOrOffline()
                 }
             }) ?? null
-        this.socketUnsub =
-            transport.subscribeSocket?.((socket) => {
-                const reopened = this.lanSocket === 'dropped'
-                this.lanSocket = socket
-                if (this.status.mode === 'lan') {
-                    this.setStatus({ ...this.status, lanSocket: socket })
-                }
-                if (reopened && socket === 'open') {
-                    this.capabilitySession.connect(() =>
-                        this.requestCapabilitySnapshot()
-                    )
-                }
-            }) ?? null
         this.capabilitySession.connect(() => this.requestCapabilitySnapshot())
     }
 
@@ -1405,9 +1270,6 @@ export class ControllerConnection {
     private teardownTransport(): void {
         this.eventUnsub?.()
         this.eventUnsub = null
-        this.socketUnsub?.()
-        this.socketUnsub = null
-        this.lanSocket = null
         this.backgroundErrorUnsub?.()
         this.backgroundErrorUnsub = null
         this.closedUnsub?.()
@@ -1449,25 +1311,19 @@ export class ControllerConnection {
     }
 
     private async upgrade(signal: AbortSignal): Promise<void> {
-        // A client that must pair again stays offline, even on the LAN.
+        // A client that must pair again stays offline, even at home.
         if (!(await this.recoveredFromPairingLoss())) return
-        if (this.localLinkDue() && (await this.attachLocalLink(signal))) return
-        if (signal.aborted) return
-        // Holding Relay, back off a LAN that keeps refusing this client.
-        const onRelay = this.status.mode === 'relay'
-        if (onRelay && this.lanBackoff.skipTick()) return
-        const probe = await this.discover()
-        const ok = probe !== null && (await this.attachLan(probe, signal))
-        if (signal.aborted) return
-        if (onRelay && probe !== null && !ok) this.lanBackoff.refused()
-        // LAN is the only path this loop upgrades to, but an offline client
-        // must also notice when Relay comes back.
-        if (!ok && this.status.mode === 'offline') {
-            await this.settleWithoutLan(signal, {
-                lanAnswered: probe !== null,
-                relay: await this.attachRelay(signal),
-            })
+        // Offline, every tick tries a link; on the Relay, every retry period.
+        const offline = this.status.mode === 'offline'
+        if (offline || this.localLinkDue()) {
+            if (await this.attachLocalLink(signal)) return
         }
+        if (signal.aborted || this.status.mode !== 'offline') return
+        // An offline client must also notice when Relay comes back.
+        await this.settleWithoutLocalLink(
+            signal,
+            await this.attachRelay(signal)
+        )
     }
 }
 
@@ -1510,31 +1366,6 @@ function relayUnreached(error: unknown): boolean {
 
 function notConnected(message: string): ApiError {
     return new ApiError(NOT_CONNECTED_ERROR_CODE, message)
-}
-
-const MAX_SKIPPED_TICKS = 31
-
-/** Skips twice as many re-probe ticks after each LAN refusal in a row. */
-class LanBackoff {
-    private refusals = 0
-    private skip = 0
-
-    /** True, spending one skipped tick, while backing off. */
-    skipTick(): boolean {
-        if (this.skip === 0) return false
-        this.skip--
-        return true
-    }
-
-    refused(): void {
-        this.refusals++
-        this.skip = Math.min(2 ** this.refusals - 1, MAX_SKIPPED_TICKS)
-    }
-
-    reset(): void {
-        this.refusals = 0
-        this.skip = 0
-    }
 }
 
 function controllerAnswered(err: unknown): boolean {

@@ -66,7 +66,6 @@ async function home() {
             localLinkRetryMs: 40,
             localLinkTimeoutMs: 100,
             connectors: {
-                discover: async () => null,
                 openLocalLink: async () => {
                     opened += 1
                     return new LocalLink(dataChannelPipe(core.connect()))
@@ -116,7 +115,6 @@ describe('Choosing a path to the Controller', () => {
         }
         const connection = connect({
             connectors: {
-                discover: async () => null,
                 openLocalLink: ({ controllerId, signal }) =>
                     openWebRtcLink({
                         controllerId,
@@ -154,7 +152,6 @@ describe('Choosing a path to the Controller', () => {
         const connection = connect({
             localLinkTimeoutMs: 200,
             connectors: {
-                discover: async () => null,
                 openLocalLink: async () => {
                     await new Promise((resolve) => setTimeout(resolve, 150))
                     return new LocalLink(dataChannelPipe(silent.connect()))

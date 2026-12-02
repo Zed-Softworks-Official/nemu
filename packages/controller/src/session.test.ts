@@ -22,7 +22,6 @@ async function connected(via: 'lan' | 'relay', home: FakeController) {
         accessClientKeyStore: fakeAccessClientKeyStore({
             [home.controllerId]: 'client-a',
         }),
-        lanCandidates: [home.baseUrl],
         connectors: fakeControllerConnectors(home),
     })
     connections.push(connection)
@@ -92,7 +91,6 @@ describe('Role in the session while offline', () => {
             accessClientKeyStore: fakeAccessClientKeyStore({
                 'home-a': 'client-a',
             }),
-            lanCandidates: [controller.baseUrl],
             connectors: fakeControllerConnectors(controller),
         })
         connections.push(connection)

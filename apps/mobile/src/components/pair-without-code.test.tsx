@@ -11,7 +11,7 @@ import {
 import {
     createMemoryAccessClientKeyStore,
     FakeController,
-    type FakeLanController,
+    type FakePairingController,
     fakeControllerConnectors,
 } from '@nemu/controller/testing'
 import { verifyGrant } from '@nemu/protocol/relay-crypto'
@@ -90,9 +90,9 @@ function setup(network: FakeHomeNetwork, browsed?: string[]) {
             ...fakeControllerConnectors(
                 new FakeController({ controllerId: 'paired-home' })
             ),
-            identify: network.identify,
             openLocalLink: noLocalLink,
         },
+        identify: network.identify,
         pairOnLink: (home, link, staging, progress) =>
             pairOverLocalLink(link, {
                 ...progress,
@@ -116,7 +116,7 @@ function setup(network: FakeHomeNetwork, browsed?: string[]) {
 
 async function expectPairedWith(
     keyStore: AccessClientKeyStore,
-    controller: FakeLanController
+    controller: FakePairingController
 ) {
     const record = await keyStore.load(controller.controllerId)
     expect(record).not.toBeNull()
@@ -385,7 +385,7 @@ describe('Joining by Invitation', () => {
 describe('A Member pairing a new phone', () => {
     async function startPairing(
         tree: ReturnType<typeof setup>['tree'],
-        lake: FakeLanController
+        lake: FakePairingController
     ) {
         await render(
             tree([{ controllerId: lake.controllerId, name: 'Lake House' }])

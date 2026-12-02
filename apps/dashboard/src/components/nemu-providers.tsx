@@ -7,11 +7,7 @@ import {
     ConvexReactClient,
     useConvexAuth,
 } from '@nemu/cloud'
-import {
-    type ControllerConnectors,
-    ControllerProvider,
-    type RelayApi,
-} from '@nemu/controller'
+import { ControllerProvider, type RelayApi } from '@nemu/controller'
 
 import { env } from '~/env'
 import { dashboardKeyStore } from '~/lib/access-client-keys'
@@ -30,12 +26,6 @@ const relayApi: RelayApi = {
     membership: api.relay.membership,
 }
 
-// The dashboard reaches the Controller over a WebRTC Local link or the Relay
-// (ADR-0044), never by probing LAN addresses over HTTP.
-const connectors: Partial<ControllerConnectors> = {
-    discover: async () => null,
-}
-
 export function NemuProvider(props: { children: React.ReactNode }) {
     return (
         <ConvexProviderWithClerk client={convex} useAuth={useAuth}>
@@ -52,7 +42,6 @@ function PairedControllerProvider(props: { children: React.ReactNode }) {
     return (
         <ControllerProvider
             accessClientKeyStore={dashboardKeyStore}
-            connectors={connectors}
             convex={convex}
             localLinkSetupApi={localLinkSetupApi}
             relayAllowed={isAuthenticated}

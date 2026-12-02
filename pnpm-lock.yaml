@@ -191,9 +191,6 @@ catalogs:
     '@types/react-dom':
       specifier: ~19.3.0
       version: 19.3.0
-    axios:
-      specifier: ^1.18.1
-      version: 1.18.1
     next:
       specifier: ^16.4.6
       version: 16.4.6
@@ -662,9 +659,6 @@ importers:
       '@nemu/protocol':
         specifier: workspace:*
         version: link:../protocol
-      axios:
-        specifier: 'catalog:'
-        version: 1.18.1(debug@4.4.3(supports-color@8.1.1))(supports-color@8.1.1)
       convex:
         specifier: ^1.51.0
         version: 1.51.0(@clerk/react@6.12.5(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(bufferutil@4.1.0)(react@19.3.0)(utf-8-validate@5.0.10)

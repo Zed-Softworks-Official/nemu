@@ -87,9 +87,9 @@ import {
     type AccessClientKeyStore,
     type AccessClientRecord,
     keysRefused,
+    NOT_PAIRED_ERROR_CODE,
     SignedRefusal,
 } from '../access-client-keys.ts'
-import { NOT_PAIRED_ERROR_CODE } from '../local-session.ts'
 import { createWebRelayCounter, type RelayCounter } from '../relay-counter.ts'
 import type {
     CarriedEnvelope,
