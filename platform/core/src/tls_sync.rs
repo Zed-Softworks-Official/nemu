@@ -97,7 +97,6 @@ pub fn spawn_tls_sync(state: RelayState, tls: LanTls, operator_files: bool, lan_
         info!("LAN TLS sync started");
         let mut clock = CsrClock::default();
         loop {
-            tls.share_with_updater().await;
             if let Some(transport) = &cloud
                 && let Err(error) =
                     sync_once(&state.home.db, transport, &own_hostname, &tls, &mut clock).await
@@ -310,7 +309,7 @@ pub async fn sync_once(
         let config = tls::server_config_from_pem(cert, key)?;
         tls::persist_issued_tls(pool, cert, key, &status.hostname).await?;
         clear_pending_key(pool).await?;
-        tls.install(config, cert, key).await;
+        tls.install(config);
         clock.last_sent = None;
         info!(hostname = %status.hostname, "installed LAN certificate for this Controller's own key");
         return Ok(SyncOutcome::Installed);
@@ -457,7 +456,7 @@ mod tests {
     }
 
     fn shared() -> LanTls {
-        LanTls::new(None)
+        LanTls::new()
     }
 
     #[test]
@@ -637,11 +636,7 @@ mod tests {
         let _home = nemu_db::HOME_TABLES.lock().await;
         let pool = fresh_pool().await;
         let convex = FakeConvex::new();
-        let updater_dir =
-            std::env::temp_dir().join(format!("nemu-tls-sync-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&updater_dir).unwrap();
-        let copy = updater_dir.join("lan-tls.pem");
-        let tls = LanTls::new(Some(copy.clone()));
+        let tls = shared();
         let mut clock = CsrClock::default();
         sync_once(&pool, &convex, HOSTNAME, &tls, &mut clock)
             .await
@@ -669,11 +664,6 @@ mod tests {
                 .map(|(_, key)| key),
             Some(first_key.clone())
         );
-        let first_cert = tls::load_issued_pems(&pool).await.unwrap().unwrap().0;
-        assert_eq!(
-            std::fs::read_to_string(&copy).unwrap(),
-            format!("{first_cert}{first_key}")
-        );
 
         let renewed = issue_for(&renewal_key);
         convex.serve(renewed.clone(), 90);
@@ -684,10 +674,9 @@ mod tests {
             SyncOutcome::Installed
         );
         assert_eq!(
-            std::fs::read_to_string(&copy).unwrap(),
-            format!("{renewed}{renewal_key}")
+            tls::load_issued_pems(&pool).await.unwrap(),
+            Some((renewed, renewal_key))
         );
-        let _ = std::fs::remove_dir_all(updater_dir);
     }
 
     #[tokio::test]

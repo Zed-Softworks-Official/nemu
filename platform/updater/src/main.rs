@@ -9,8 +9,9 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use updater::{
-    BootstrapOutcome, HostOps, ReleaseChannel, RemoteManifestHost, UpdaterArch, UpdaterOps,
-    VERSION_BANNER, bind_control_socket, bootstrap, load_release_key, serve_control_socket,
+    BootstrapOutcome, HostOps, ReleaseChannel, RemoteManifestHost, UpdaterArch, UpdaterLinks,
+    UpdaterOps, VERSION_BANNER, bind_control_socket, bootstrap, load_release_key,
+    serve_control_socket,
 };
 
 const USAGE: &str =
@@ -71,8 +72,15 @@ fn daemon(dir: PathBuf) -> ExitCode {
         }
     };
     eprintln!("updater: listening on {}", socket.display());
-    updater::spawn_lan_status(&dir, client_uid);
-    let ops = Arc::new(HostOps::new(&dir));
+    updater::spawn_lan_status(&dir);
+    let ops = match UpdaterLinks::start(&dir, updater::link_endpoint_config()) {
+        Ok(links) => HostOps::new(&dir).with_links(links),
+        Err(error) => {
+            eprintln!("updater: could not start the Updater link endpoint: {error}");
+            HostOps::new(&dir)
+        }
+    };
+    let ops = Arc::new(ops);
     ops.spawn_hourly();
     serve_control_socket(listener, ops);
     ExitCode::SUCCESS

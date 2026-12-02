@@ -2,7 +2,7 @@
 
 Status: proposed.
 
-This amends ADR-0033 (Unix socket only) and the install order in ADR-0028.
+This amends ADR-0033 (Unix socket only) and the install order in ADR-0028. ADR-0044 amends it: the 6369 endpoint is plain HTTP for the app, the browser reads the same body over a WebRTC link to the Updater that Core sets up and vouches for, and the shared certificate file, CORS and private-network-access headers are gone.
 
 Every Membership should be able to see that an Update is running, on the dashboard and on mobile, including during the part of the Update when Core is paused or being recreated and can't answer. The Updater is the only process that stays up for the whole Update, so it owns the Update record: kind, current step, step progress, target Platform version, start time, and the Update result. Core reads that record over the existing Unix socket and serves it, with Owner-only details, through its authenticated API over LAN and Relay.
 
