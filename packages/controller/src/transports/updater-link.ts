@@ -1,4 +1,5 @@
 import { type LanUpdateStatus, lanUpdateStatusSchema } from '@nemu/protocol'
+import { z } from 'zod'
 import type { AttachLinkPipe, LinkPipe } from './local-link.ts'
 import { linkClosed } from './local-link.ts'
 
@@ -17,15 +18,23 @@ type Waiting = {
     reject(error: unknown): void
 }
 
+/** The status body, naming the read it answers. */
+const statusReplySchema = z.intersection(
+    z.object({ read: z.number().int() }),
+    lanUpdateStatusSchema
+)
+
 /**
  * The browser's link to the Updater (ADR-0044), which Core set up and
- * vouched for. It carries only the ADR-0043 status body: each
- * `{"type":"status"}` is answered with it, in order.
+ * vouched for. It carries only the ADR-0043 status body: each numbered
+ * `{"type":"status","read":n}` is answered with it and the same `read`, so
+ * the late reply to a read that timed out answers nothing.
  */
 export class UpdaterLink {
     private readonly pipe: LinkPipe
     private readonly ended = new AbortController()
-    private readonly waiting: Waiting[] = []
+    private readonly waiting = new Map<number, Waiting>()
+    private reads = 0
     private readonly keepalive: ReturnType<typeof setInterval>
     private readonly readTimeoutMs: number
 
@@ -60,9 +69,10 @@ export class UpdaterLink {
     readStatus(): Promise<LanUpdateStatus> {
         return new Promise((resolve, reject) => {
             if (!this.isOpen()) return reject(linkClosed())
+            this.reads += 1
+            const read = this.reads
             const timer = setTimeout(() => {
-                const index = this.waiting.indexOf(waiting)
-                if (index >= 0) this.waiting.splice(index, 1)
+                this.waiting.delete(read)
                 reject(linkClosed())
             }, this.readTimeoutMs)
             const waiting: Waiting = {
@@ -75,22 +85,24 @@ export class UpdaterLink {
                     reject(error)
                 },
             }
-            this.waiting.push(waiting)
-            this.write({ type: 'status' })
+            this.waiting.set(read, waiting)
+            this.write({ type: 'status', read })
         })
     }
 
     private receive(text: string): void {
-        let status: LanUpdateStatus
+        let reply: z.infer<typeof statusReplySchema>
         try {
-            status = lanUpdateStatusSchema.parse(JSON.parse(text))
+            reply = statusReplySchema.parse(JSON.parse(text))
         } catch {
             return
         }
-        this.waiting.shift()?.resolve(status)
+        const waiting = this.waiting.get(reply.read)
+        this.waiting.delete(reply.read)
+        waiting?.resolve(lanUpdateStatusSchema.parse(reply))
     }
 
-    private write(message: { type: string }): void {
+    private write(message: { type: string; read?: number }): void {
         try {
             this.pipe.send(JSON.stringify(message))
         } catch {
@@ -102,8 +114,8 @@ export class UpdaterLink {
         if (!this.isOpen()) return
         clearInterval(this.keepalive)
         this.ended.abort()
-        for (const waiting of this.waiting.splice(0)) {
-            waiting.reject(linkClosed())
-        }
+        const waiting = [...this.waiting.values()]
+        this.waiting.clear()
+        for (const read of waiting) read.reject(linkClosed())
     }
 }

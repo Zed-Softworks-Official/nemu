@@ -31,8 +31,6 @@
 #   CONVEX_URL            Alias; .convex.cloud is rewritten to .convex.site
 #   NEMU_CONTROLLER_NAME  Display name (default Home)
 #   NEMU_ZIGBEE_DEVICE    Host serial path
-#   NEMU_LAN_ZONE         LAN DNS zone (default nemu.sh). Must match Convex's
-#                         NEMU_LAN_ZONE, or Core refuses its LAN hostname.
 #   NEMU_CHANNEL          Release channel for a new Home: stable (default) or canary.
 #                         An existing Home keeps its channel; switch it in Settings.
 #   NEMU_FORCE=1          Re-run on an existing /opt/nemu
@@ -381,20 +379,11 @@ ensure_z2m_availability() {
   printf '\navailability:\n  enabled: true\n' >> "${file}"
 }
 
-resolve_tls_san() {
-  if [ -n "${NEMU_TLS_SAN:-}" ]; then
-    printf '%s\n' "${NEMU_TLS_SAN}"
-    return
-  fi
-  primary_ip
-}
-
 write_env_overrides() {
   convex_site_url="$1"
   controller_name="$2"
   zigbee_dev="$3"
-  tls_san="$4"
-  clerk_issuer="$5"
+  clerk_issuer="$4"
 
   if [ -n "${convex_site_url}" ]; then
     upsert_env "NEMU_CONVEX_SITE_URL" "${convex_site_url}" "${ENV_FILE}"
@@ -403,18 +392,11 @@ write_env_overrides() {
   if [ -n "${ARG_CONTROLLER_NAME:-${NEMU_CONTROLLER_NAME:-}}" ]; then
     upsert_env "NEMU_CONTROLLER_NAME" "${controller_name}" "${ENV_FILE}"
   fi
-  # The shared registration secret is gone (NEM-134); drop a stale line.
-  if grep -q '^CONTROLLER_REGISTRATION_SECRET=' "${ENV_FILE}"; then
-    sed -i '/^CONTROLLER_REGISTRATION_SECRET=/d' "${ENV_FILE}"
-  fi
+  # The shared registration secret is gone (NEM-134), and so is Core's LAN
+  # TLS (NEM-337); drop their stale lines.
+  sed -i '/^CONTROLLER_REGISTRATION_SECRET=/d; /^NEMU_TLS=/d; /^NEMU_TLS_SAN=/d; /^NEMU_LAN_ZONE=/d' "${ENV_FILE}"
   if [ -n "${zigbee_dev}" ]; then
     upsert_env "NEMU_ZIGBEE_DEVICE" "${zigbee_dev}" "${ENV_FILE}"
-  fi
-  if [ -n "${tls_san}" ]; then
-    upsert_env "NEMU_TLS_SAN" "${tls_san}" "${ENV_FILE}"
-  fi
-  if [ -n "${NEMU_LAN_ZONE:-}" ]; then
-    upsert_env "NEMU_LAN_ZONE" "${NEMU_LAN_ZONE}" "${ENV_FILE}"
   fi
   if [ -n "${TZ:-}" ]; then
     upsert_env "TZ" "${TZ}" "${ENV_FILE}"
@@ -463,7 +445,6 @@ EOF
   convex_site_url="$(resolve_convex_site_url)"
   clerk_issuer="$(resolve_clerk_issuer)"
   controller_name="$(resolve_controller_name)"
-  tls_san="$(resolve_tls_san)"
 
   if [ ! -f "${ENV_FILE}" ]; then
     password="$(random_hex)"
@@ -475,7 +456,6 @@ NEMU_CONVEX_SITE_URL=${convex_site_url}
 NEMU_CLERK_ISSUER=${clerk_issuer}
 NEMU_CONTROLLER_NAME=${controller_name}
 NEMU_ZIGBEE_DEVICE=${zigbee_dev:-/dev/ttyACM0}
-NEMU_TLS_SAN=${tls_san}
 TZ=${TZ:-UTC}
 PRIMARY_INTERFACE=$(detect_primary_interface)
 EOF
@@ -483,7 +463,7 @@ EOF
     log "Wrote ${ENV_FILE}"
   else
     log "Keeping existing ${ENV_FILE}"
-    write_env_overrides "${convex_site_url}" "${controller_name}" "${zigbee_dev}" "${tls_san}" "${clerk_issuer}"
+    write_env_overrides "${convex_site_url}" "${controller_name}" "${zigbee_dev}" "${clerk_issuer}"
   fi
 
   if [ -n "${convex_site_url}" ]; then
@@ -939,8 +919,7 @@ Nemu is installed.
 
   Install dir:  ${INSTALL_DIR}
   LAN API:      http://${host_ip:-<host-ip>}:6368
-  LAN HTTPS:    https://${host_ip:-<host-ip>}:6368
-  mDNS:         _nemu._tcp on port 6368 (https://nemu.local:6368 if the host is named nemu)
+  mDNS:         _nemu._tcp on port 6368 (http://nemu.local:6368 if the host is named nemu)
   Dashboard:    https://app.nemu.sh
 
 Release channel: ${CHANNEL} (Platform ${INSTALLED_VERSION:-unknown})
@@ -958,19 +937,15 @@ claim_status() {
   docker compose -f "${COMPOSE_FILE}" exec -T nemu-core nemu-core claim status 2>/dev/null || true
 }
 
-# The Controller's own address: its issued LAN hostname once it has one,
-# else its LAN IP.
-controller_url() {
-  host="$(curl -fsS "http://127.0.0.1:6368/api/identify" 2>/dev/null | jq -r '.lanHostname // empty' 2>/dev/null || true)"
-  if [ -z "${host}" ]; then
-    host="$(primary_ip)"
-  fi
-  printf 'https://%s:6368\n' "${host:-nemu.local}"
+# The Controller ID Core shows once it has registered, which the dashboard's
+# claim link names.
+controller_id() {
+  curl -fsS "http://127.0.0.1:6368/api/identify" 2>/dev/null | jq -r '.controllerId // empty' 2>/dev/null || true
 }
 
 claim_link() {
-  url="$(jq -rn --arg url "$1" '$url | @uri')"
-  printf '%s/setup?controller=%s\n' "${DASHBOARD_URL}" "${url}"
+  id="$(jq -rn --arg id "$1" '$id | @uri')"
+  printf '%s/setup?controller=%s\n' "${DASHBOARD_URL}" "${id}"
 }
 
 # Prints the claim link and the window's expiry, then waits for the claim
@@ -994,7 +969,7 @@ print_claim() {
 Claim this Controller as its Owner. Sign in from a phone or computer on this
 network and open:
 
-  $(claim_link "$(controller_url)")
+  $(claim_link "$(controller_id)")
 
 The Claim window closes at ${status#open until } (or at the first claim).
 Reopen it later with:

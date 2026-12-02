@@ -143,6 +143,8 @@ export class FakeRelayMailbox {
     answer: FakeAnswer
     /** Live capability watches, oldest first. */
     readonly watches: FakeWatch[] = []
+    /** Live Service log tails, by their request's requestId. */
+    readonly tails = new Map<string, FakeWatch>()
     private nextId = 0
     private pending: Pending[] = []
     private readonly storedListeners = new Set<() => void>()
@@ -282,7 +284,8 @@ export class FakeRelayMailbox {
     ): Promise<SealedPush> {
         const target =
             typeof watch === 'string'
-                ? this.watches.find((w) => w.header.requestId === watch)
+                ? (this.watches.find((w) => w.header.requestId === watch) ??
+                  this.tails.get(watch))
                 : watch
         if (!target) throw new Error('no live watch')
         if (counter === undefined) {
@@ -299,6 +302,14 @@ export class FakeRelayMailbox {
                     : this.controllerSigningSecret
             ),
         })
+    }
+
+    /**
+     * Seals `event` on the tail `requestId` names, under its key and next
+     * counter, and stores the push, as Core's tail stream does.
+     */
+    async pushTail(requestId: string, event: unknown): Promise<string> {
+        return this.deliver(await this.sealPush(event, requestId))
     }
 
     /** Stores a sealed push, as Core's `respondAsController` would. */
@@ -341,6 +352,15 @@ export class FakeRelayMailbox {
         keys: RequestKeys,
         reply: unknown
     ): void {
+        const replied = (reply as { type?: string } | null)?.type
+        if (message.type === 'endServiceLogTail') {
+            this.tails.delete(String(message.requestId))
+            return
+        }
+        if (replied === 'serviceLogTailStarted') {
+            this.tails.set(header.requestId, { header, keys, counter: 0 })
+            return
+        }
         if (message.type !== 'watchCapabilityChanges') return
         if (
             (reply as { type?: string } | null)?.type !== 'capabilityWatchAck'

@@ -64,9 +64,10 @@ async function home() {
             accessClientKeyStore: controller.keyStore,
             reprobeIntervalMs: 10,
             localLinkRetryMs: 40,
-            localLinkTimeoutMs: 100,
+            // Generous, so a link that opens never races it on a busy test
+            // machine. A test that waits it out sets its own.
+            localLinkTimeoutMs: 2_000,
             connectors: {
-                discover: async () => null,
                 openLocalLink: async () => {
                     opened += 1
                     return new LocalLink(dataChannelPipe(core.connect()))
@@ -115,8 +116,8 @@ describe('Choosing a path to the Controller', () => {
             answer: async () => null,
         }
         const connection = connect({
+            localLinkTimeoutMs: 100,
             connectors: {
-                discover: async () => null,
                 openLocalLink: ({ controllerId, signal }) =>
                     openWebRtcLink({
                         controllerId,
@@ -145,6 +146,29 @@ describe('Choosing a path to the Controller', () => {
         assert.ok(offers.length >= 1)
         assert.deepEqual(await connection.getDevices(), [])
         assert.ok(controller.wire.length > 0)
+    })
+
+    it('bounds opening the link and its first answer by one timeout', async () => {
+        const { connect } = await home()
+        // A link that opens late, to a Controller that never answers on it.
+        const silent = new FakeLinkController({})
+        const connection = connect({
+            localLinkTimeoutMs: 200,
+            connectors: {
+                openLocalLink: async () => {
+                    await new Promise((resolve) => setTimeout(resolve, 150))
+                    return new LocalLink(dataChannelPipe(silent.connect()))
+                },
+                createRelayTransport: () => null,
+            },
+        })
+        const started = Date.now()
+
+        await connection.start()
+
+        const took = Date.now() - started
+        assert.ok(took >= 200, `gave up after ${took} ms`)
+        assert.ok(took < 330, `took ${took} ms, past one timeout`)
     })
 
     it('retries the link in the background while on the Relay, and switches to it', async () => {

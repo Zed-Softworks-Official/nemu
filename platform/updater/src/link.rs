@@ -3,7 +3,8 @@
 //! step while Core is down. Offers reach it only through the control socket,
 //! which only Core can open; Core vouches for the answer in its own signed
 //! response. The link serves only the 6369 status body: each
-//! `{"type":"status"}` message is answered with it.
+//! `{"type":"status","read":n}` message is answered with it and the same
+//! `read`, so a browser never takes a late answer for a later read.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -13,7 +14,7 @@ use std::time::Duration;
 use nemu_local_link::{ClientKey, Endpoint, EndpointConfig, Link};
 use serde::{Deserialize, Serialize};
 
-use crate::lan_status::{LAN_STATUS_PORT, lan_status};
+use crate::lan_status::{LAN_STATUS_PORT, LanStatus, lan_status};
 
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -87,15 +88,26 @@ impl UpdaterLinks {
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 enum Inbound {
-    Status,
+    Status { read: u64 },
+}
+
+#[derive(Serialize)]
+struct StatusReply {
+    read: u64,
+    #[serde(flatten)]
+    status: LanStatus,
 }
 
 async fn serve(mut link: Link, controller_dir: PathBuf) {
     while let Some(message) = link.recv().await {
-        let Ok(Inbound::Status) = serde_json::from_slice(&message) else {
+        let Ok(Inbound::Status { read }) = serde_json::from_slice(&message) else {
             continue;
         };
-        let Ok(body) = serde_json::to_vec(&lan_status(&controller_dir)) else {
+        let reply = StatusReply {
+            read,
+            status: lan_status(&controller_dir),
+        };
+        let Ok(body) = serde_json::to_vec(&reply) else {
             continue;
         };
         if link.send(&body).await.is_err() {

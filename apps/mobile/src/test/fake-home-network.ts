@@ -3,8 +3,8 @@ import {
     openWebSocketLink,
 } from '@nemu/controller'
 import {
-    FakeLanController,
-    type FakeLanControllerOptions,
+    FakePairingController,
+    type FakePairingControllerOptions,
 } from '@nemu/controller/testing'
 import type { IdentifyResponse, PairingHandshake } from '@nemu/protocol'
 
@@ -17,7 +17,7 @@ type OpeningWebSocket = ReturnType<
 /** What answers at one address on the fake Home network. */
 type Host =
     /** A Controller that pairs over its Local link like Core. */
-    | { kind: 'controller'; name: string; controller: FakeLanController }
+    | { kind: 'controller'; name: string; controller: FakePairingController }
     /** A Controller still installing: it identifies, but has no ID yet. */
     | { kind: 'unregistered'; name: string }
     /** Answers `identify` as `identity` but refuses every Local link. */
@@ -34,9 +34,9 @@ class FakeSocket implements OpeningWebSocket {
         string,
         Array<(event: { data: unknown }) => void>
     >()
-    private readonly controller: FakeLanController | null
+    private readonly controller: FakePairingController | null
 
-    constructor(controller: FakeLanController | null) {
+    constructor(controller: FakePairingController | null) {
         this.controller = controller
         queueMicrotask(() => {
             if (!controller) {
@@ -107,9 +107,9 @@ export class FakeHomeNetwork {
     controller(
         name: string,
         hosts: string[],
-        options: FakeLanControllerOptions = {}
-    ): FakeLanController {
-        const controller = new FakeLanController(options)
+        options: FakePairingControllerOptions = {}
+    ): FakePairingController {
+        const controller = new FakePairingController(options)
         for (const host of hosts) {
             this.answering.set(host, { kind: 'controller', name, controller })
         }

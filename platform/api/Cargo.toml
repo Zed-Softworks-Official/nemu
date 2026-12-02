@@ -10,13 +10,11 @@ nemu-protocol.workspace = true
 
 axum.workspace = true
 chrono.workspace = true
-futures-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
 tokio.workspace = true
-tower-http.workspace = true
-tracing.workspace = true
-uuid.workspace = true
 
 [lints.rust]
 # Crate internals are crate-private; a `pub` must be reachable from the root.

@@ -131,11 +131,11 @@ async function renderDevicesTab(
     controller: FakeController,
     {
         camera = true,
-        discoverGate,
+        linkGate,
         initialUrl = '/devices',
     }: {
         camera?: boolean
-        discoverGate?: () => Promise<void>
+        linkGate?: () => Promise<void>
         initialUrl?: string
     } = {}
 ) {
@@ -143,7 +143,6 @@ async function renderDevicesTab(
         [controller.controllerId]: 'phone-access-client',
     })
     const connectors = fakeControllerConnectors(controller)
-    const discover = connectors.discover
     return renderRouter(
         {
             _layout: () => (
@@ -151,13 +150,19 @@ async function renderDevicesTab(
                     accessClientKeyStore={accessClientKeyStore}
                     connectors={{
                         ...connectors,
-                        discover: async (...args) => {
-                            await discoverGate?.()
-                            return discover ? discover(...args) : null
+                        createLocalLinkTransport: (options) => {
+                            const link =
+                                connectors.createLocalLinkTransport(options)
+                            if (!link) return null
+                            const connect = link.connect.bind(link)
+                            link.connect = async () => {
+                                await linkGate?.()
+                                await connect()
+                            }
+                            return link
                         },
                     }}
                     controllerId={controller.controllerId}
-                    lanCandidates={[controller.baseUrl]}
                 >
                     <Connection />
                     <Slot />
@@ -368,7 +373,7 @@ describe('Adding a Device while the connection changes', () => {
         let release: () => void = () => {}
         let gated = false
         await renderDevicesTab(controller, {
-            discoverGate: () =>
+            linkGate: () =>
                 gated
                     ? new Promise<void>((resolve) => {
                           release = resolve

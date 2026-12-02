@@ -3,7 +3,6 @@
 import { useUser } from '@clerk/nextjs'
 import { api, useConvexAuth, useQuery } from '@nemu/cloud'
 import {
-    clearRememberedBaseUrl,
     clearRememberedControllerId,
     discardLegacyClientTokens,
     formatRequestedAt,
@@ -318,7 +317,6 @@ export default function SettingsPage() {
             await dashboardKeyStore.clear(controllerId).catch(() => {})
         }
         discardLegacyClientTokens()
-        clearRememberedBaseUrl()
         clearRememberedControllerId()
     }
 

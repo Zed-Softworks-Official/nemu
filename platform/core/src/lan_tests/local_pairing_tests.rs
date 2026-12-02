@@ -1,5 +1,5 @@
-//! Local pairing without a Pairing code (ADR-0039, NEM-163), through Core's
-//! HTTP router: the signed start, the sealed pair request, Account proof with
+//! Local pairing without a Pairing code (ADR-0039, NEM-163), as handshakes
+//! on a Local link: the signed start, the sealed pair request, Account proof with
 //! a `nemu-pairing` token, and Invitation acceptance by pairing. The Access
 //! Client side runs on Core's own envelope code, which the shared wire
 //! vectors tie to the TypeScript client. Clerk's JWKS is a fixed test double.
@@ -9,16 +9,13 @@
 
 use std::sync::Arc;
 
-use axum::http::StatusCode;
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use rand::Rng;
 use ring::rand::SystemRandom;
 use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair};
 use serde_json::{Value, json};
 
-use super::local_access_tests::{
-    CONTROLLER_ID, Client, Home, identity_body, new_keys, open_session, pair,
-};
+use super::fixture::{CONTROLLER_ID, Client, Home, code, done, identity_body, new_keys, pair};
 use nemu_home::account_proof::{AccountProofConfig, AccountVerifier, StaticJwks, parse_jwks};
 use nemu_home::relay_crypto::cpace::PartyKeys;
 use nemu_home::relay_crypto::grant::verify_grant;
@@ -117,8 +114,8 @@ impl Started {
 }
 
 pub(super) async fn start(home: &Home) -> Started {
-    let (status, body) = home.call("POST", "/api/pairing/runs", None, None).await;
-    assert_eq!(status, StatusCode::CREATED);
+    let body = home.handshake(json!({ "type": "startPairing" })).await;
+    assert_eq!(body["type"], "signedPairingStart", "{body}");
     started_from(home, &body)
 }
 
@@ -185,42 +182,21 @@ pub(super) fn seal(
     local_pairing::seal_with_ikm(&started.start(), &request(keys, token), signing, &ikm()).unwrap()
 }
 
-/// Posts a sealed request; on refusal, the status and error code.
-pub(super) async fn send(
-    home: &Home,
-    run_id: &str,
-    sealed: &SealedPairRequest,
-) -> Result<Value, (StatusCode, String)> {
-    let (status, body) = home
-        .call(
-            "POST",
-            &format!("/api/pairing/runs/{run_id}/pair"),
-            None,
-            Some(serde_json::to_value(sealed).unwrap()),
-        )
+/// Sends a sealed request; on refusal, Core's error code.
+pub(super) async fn send(home: &Home, sealed: &SealedPairRequest) -> Result<Value, String> {
+    let reply = home
+        .handshake(json!({ "type": "pair", "request": sealed }))
         .await;
-    if status != StatusCode::OK {
-        return Err((
-            status,
-            body["error"]["code"].as_str().unwrap_or("").to_string(),
-        ));
+    if reply["type"] != "pairOutcome" {
+        return Err(code(&reply).to_string());
     }
-    Ok(body)
+    Ok(reply)
 }
 
-pub(super) async fn try_pair_signed(
-    home: &Home,
-    seed: u8,
-    token: &str,
-) -> Result<Client, (StatusCode, String)> {
+pub(super) async fn try_pair_signed(home: &Home, seed: u8, token: &str) -> Result<Client, String> {
     let (signing, keys) = new_keys(seed);
     let started = start(home).await;
-    let paired = send(
-        home,
-        &started.run_id,
-        &seal(&started, &signing, &keys, token),
-    )
-    .await?;
+    let paired = send(home, &seal(&started, &signing, &keys, token)).await?;
     assert_eq!(paired["outcome"], "paired");
     assert_eq!(paired["controllerId"], CONTROLLER_ID);
     Ok(Client {
@@ -236,8 +212,8 @@ pub(super) async fn try_pair_signed(
     })
 }
 
-pub(super) fn refused(status: StatusCode, code: &str) -> Option<(StatusCode, String)> {
-    Some((status, code.to_string()))
+pub(super) fn refused(code: &str) -> Option<String> {
+    Some(code.to_string())
 }
 
 /// A Home with an active Owner and a pending Invitation for
@@ -252,16 +228,9 @@ async fn home_with_invitation() -> (Home, uuid::Uuid) {
     (home, invited)
 }
 
-/// A Local session for the Owner.
-async fn owner_session(home: &Home, seed: u8) -> String {
-    let owner = pair(home, seed, identity_body("owner-1", "owner@example.com")).await;
-    open_session(home, &owner).await.unwrap()
-}
-
-pub(super) async fn audit_records(home: &Home, session: &str) -> Vec<Value> {
-    let (status, body) = home.call("GET", "/api/audit", Some(session), None).await;
-    assert_eq!(status, StatusCode::OK);
-    body["records"].as_array().unwrap().clone()
+/// An Access Client of the Owner.
+async fn owner(home: &Home, seed: u8) -> Client {
+    pair(home, seed, identity_body("owner-1", "owner@example.com")).await
 }
 
 #[tokio::test]
@@ -293,14 +262,12 @@ async fn an_invited_account_pairs_by_its_verified_token_and_the_acceptance_is_au
     );
 
     // The Membership is active for the token's Account.
-    let session = open_session(&home, &guest).await.unwrap();
-    let (status, body) = home.call("GET", "/api/session", Some(&session), None).await;
     assert_eq!(
-        (status, body),
-        (StatusCode::OK, json!({ "role": "member" }))
+        home.ask(&guest, json!({ "type": "getSession" })).await,
+        json!({ "type": "session", "role": "member" })
     );
-    let owner = owner_session(&home, 61).await;
-    let (_, members) = home.call("GET", "/api/members", Some(&owner), None).await;
+    let owner = owner(&home, 61).await;
+    let members = home.ask(&owner, json!({ "type": "listMembers" })).await;
     let member = members["members"]
         .as_array()
         .unwrap()
@@ -312,7 +279,7 @@ async fn an_invited_account_pairs_by_its_verified_token_and_the_acceptance_is_au
     assert_eq!(member["displayName"], "Grace Hopper");
 
     // The acceptance and the pairing are both in the Audit log.
-    let records = audit_records(&home, &owner).await;
+    let records = home.audit_records().await;
     let accepted = records
         .iter()
         .find(|record| {
@@ -345,7 +312,7 @@ async fn a_token_for_another_account_cannot_accept_the_invitation() {
         try_pair_signed(&home, 62, &token("stranger-1", "stranger@example.com"))
             .await
             .err(),
-        refused(StatusCode::FORBIDDEN, "not_a_member")
+        refused("not_a_member")
     );
     // The invited user ID with someone else's email is still someone else:
     // only the token's email matches an Invitation.
@@ -353,7 +320,7 @@ async fn a_token_for_another_account_cannot_accept_the_invitation() {
         try_pair_signed(&home, 63, &token("guest-1", "stranger@example.com"))
             .await
             .err(),
-        refused(StatusCode::FORBIDDEN, "not_a_member")
+        refused("not_a_member")
     );
 
     // The client can't name an Account: identity fields are not accepted.
@@ -368,15 +335,10 @@ async fn a_token_for_another_account_cannot_accept_the_invitation() {
     .unwrap();
     body["userId"] = json!("guest-1");
     body["email"] = json!("guest@example.com");
-    let (status, _) = home
-        .call(
-            "POST",
-            &format!("/api/pairing/runs/{}/pair", started.run_id),
-            None,
-            Some(body),
-        )
+    let refused = home
+        .handshake(json!({ "type": "pair", "request": body }))
         .await;
-    assert!(status.is_client_error());
+    assert_eq!(code(&refused), "protocol_mismatch", "{refused}");
 
     // Nothing was spent: the invited Account still accepts.
     let guest = try_pair_signed(&home, 65, &token("guest-1", "guest@example.com"))
@@ -398,7 +360,7 @@ async fn a_nemu_pairing_token_pairs_and_a_convex_token_is_refused() {
         try_pair_signed(&home, 71, &sign_token(KEY_A, &convex))
             .await
             .err(),
-        refused(StatusCode::UNAUTHORIZED, "invalid_account_proof")
+        refused("invalid_account_proof")
     );
 
     let mut pairing = claims("guest-1", "guest@example.com");
@@ -414,7 +376,7 @@ async fn a_nemu_pairing_token_pairs_and_a_convex_token_is_refused() {
 async fn expired_forged_and_unverified_tokens_are_refused() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let (home, _) = home_with_invitation().await;
-    let invalid = refused(StatusCode::UNAUTHORIZED, "invalid_account_proof");
+    let invalid = refused("invalid_account_proof");
 
     let mut expired = claims("guest-1", "guest@example.com");
     expired["exp"] = json!(now() - 120);
@@ -459,16 +421,14 @@ async fn tombstoned_keys_are_refused_before_authority() {
     let guest = try_pair_signed(&home, 72, &token("guest-1", "guest@example.com"))
         .await
         .unwrap();
-    let owner = owner_session(&home, 73).await;
-    let (status, _) = home
-        .call(
-            "DELETE",
-            &format!("/api/access-clients/{}", guest.access_client_id),
-            Some(&owner),
-            None,
+    let owner = owner(&home, 73).await;
+    let revoked = home
+        .ask(
+            &owner,
+            json!({ "type": "revokeAccessClient", "accessClientId": guest.access_client_id }),
         )
         .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(done(&revoked), "{revoked}");
 
     // A second Invitation would authorize this Account, but not these keys.
     home.member(None, "guest2@example.com", "member", "pending")
@@ -477,12 +437,12 @@ async fn tombstoned_keys_are_refused_before_authority() {
         try_pair_signed(&home, 72, &token("guest-2", "guest2@example.com"))
             .await
             .err(),
-        refused(StatusCode::FORBIDDEN, "tombstoned_access_client")
+        refused("tombstoned_access_client")
     );
     // Even with no valid token, tombstoned keys are refused as such.
     assert_eq!(
         try_pair_signed(&home, 72, "not.a.jwt").await.err(),
-        refused(StatusCode::FORBIDDEN, "tombstoned_access_client")
+        refused("tombstoned_access_client")
     );
     // Fresh keys pair, so the Invitation was never spent.
     try_pair_signed(&home, 74, &token("guest-2", "guest2@example.com"))
@@ -502,14 +462,10 @@ async fn forged_proofs_reused_nonces_and_replays_are_refused() {
     let started = start(&home).await;
     let impostor = SigningKey::from_bytes(&[99u8; 32]);
     assert_eq!(
-        send(
-            &home,
-            &started.run_id,
-            &seal(&started, &impostor, &keys, &guest_token)
-        )
-        .await
-        .err(),
-        refused(StatusCode::UNAUTHORIZED, "invalid_pair_proof")
+        send(&home, &seal(&started, &impostor, &keys, &guest_token))
+            .await
+            .err(),
+        refused("invalid_pair_proof")
     );
 
     // A request carrying an earlier run's nonce, sealed and signed for this
@@ -532,8 +488,8 @@ async fn forged_proofs_reused_nonces_and_replays_are_refused() {
         ciphertext: b64url_encode(&ciphertext),
     };
     assert_eq!(
-        send(&home, &current.run_id, &reused).await.err(),
-        refused(StatusCode::BAD_REQUEST, "invalid_pair_request")
+        send(&home, &reused).await.err(),
+        refused("invalid_pair_request")
     );
     // A request sealed for the earlier run doesn't open for another one.
     let for_earlier = seal(&earlier, &signing, &keys, &guest_token);
@@ -541,38 +497,32 @@ async fn forged_proofs_reused_nonces_and_replays_are_refused() {
     let mut moved = for_earlier.clone();
     moved.run_id = other.run_id.clone();
     assert_eq!(
-        send(&home, &other.run_id, &moved).await.err(),
-        refused(StatusCode::BAD_REQUEST, "invalid_pair_request")
+        send(&home, &moved).await.err(),
+        refused("invalid_pair_request")
     );
 
     // A valid request pairs once; its replay finds no run.
-    assert!(send(&home, &earlier.run_id, &for_earlier).await.is_ok());
+    assert!(send(&home, &for_earlier).await.is_ok());
     assert_eq!(
-        send(&home, &earlier.run_id, &for_earlier).await.err(),
-        refused(StatusCode::NOT_FOUND, "pairing_run_not_found")
+        send(&home, &for_earlier).await.err(),
+        refused("pairing_run_not_found")
     );
     // A CPace run, or an unknown one, takes no sealed request.
-    let (_, cpace) = home
-        .call(
-            "POST",
-            "/api/pairing/runs",
-            None,
-            Some(json!({ "secret": "recoveryKey" })),
-        )
+    let cpace = home
+        .handshake(json!({ "type": "startPairing", "secret": "recoveryKey" }))
         .await;
     let cpace_run = cpace["runId"].as_str().unwrap();
     let (signing, keys) = new_keys(76);
     let mut sealed = seal(&start(&home).await, &signing, &keys, &guest_token);
     sealed.run_id = cpace_run.to_string();
     assert_eq!(
-        send(&home, cpace_run, &sealed).await.err(),
-        refused(StatusCode::NOT_FOUND, "pairing_run_not_found")
+        send(&home, &sealed).await.err(),
+        refused("pairing_run_not_found")
     );
+    sealed.run_id = uuid::Uuid::new_v4().to_string();
     assert_eq!(
-        send(&home, &uuid::Uuid::new_v4().to_string(), &sealed)
-            .await
-            .err(),
-        refused(StatusCode::NOT_FOUND, "pairing_run_not_found")
+        send(&home, &sealed).await.err(),
+        refused("pairing_run_not_found")
     );
 }
 
@@ -588,7 +538,7 @@ async fn claims_and_existing_members_wait_for_their_own_authority() {
         try_pair_signed(&home, 77, &token("owner-1", "owner@example.com"))
             .await
             .err(),
-        refused(StatusCode::FORBIDDEN, "claim_window_closed")
+        refused("claim_window_closed")
     );
 
     // An existing Member's new Access Client waits for an Access Client
@@ -600,7 +550,6 @@ async fn claims_and_existing_members_wait_for_their_own_authority() {
     let started = start(&home).await;
     let waiting = send(
         &home,
-        &started.run_id,
         &seal(
             &started,
             &signing,
@@ -635,11 +584,12 @@ async fn an_owner_pairs_on_account_authority_without_an_approval() {
         let grant =
             verify_grant(&browser.grant, CONTROLLER_ID, &browser.pinned.signing_key).unwrap();
         assert_eq!(grant.access_client_id, browser.access_client_id);
-        let session = open_session(&home, &browser).await.unwrap();
-        let (status, body) = home.call("GET", "/api/session", Some(&session), None).await;
-        assert_eq!((status, body), (StatusCode::OK, json!({ "role": "owner" })));
+        assert_eq!(
+            home.ask(&browser, json!({ "type": "getSession" })).await,
+            json!({ "type": "session", "role": "owner" })
+        );
 
-        let records = audit_records(&home, &session).await;
+        let records = home.audit_records().await;
         let paired = records
             .iter()
             .find(|record| {
@@ -663,7 +613,7 @@ async fn a_controller_without_an_account_verifier_refuses_to_pair() {
         try_pair_signed(&home, 79, &token("guest-1", "guest@example.com"))
             .await
             .err(),
-        refused(StatusCode::SERVICE_UNAVAILABLE, "account_proof_unavailable")
+        refused("account_proof_unavailable")
     );
 }
 
@@ -673,13 +623,13 @@ async fn a_refused_bind_leaves_the_invitation_pending() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let (home, invited) = home_with_invitation().await;
     // The Owner's Access Client already holds the keys of seed 80.
-    owner_session(&home, 80).await;
+    owner(&home, 80).await;
 
     assert_eq!(
         try_pair_signed(&home, 80, &token("guest-1", "guest@example.com"))
             .await
             .err(),
-        refused(StatusCode::CONFLICT, "access_client_keys_in_use")
+        refused("access_client_keys_in_use")
     );
     let invitation = nemu_home::pairing::members::get_member(&home.state.db, invited)
         .await
@@ -687,8 +637,8 @@ async fn a_refused_bind_leaves_the_invitation_pending() {
         .unwrap();
     assert_eq!(invitation.status, "pending");
     assert_eq!(invitation.user_id, None);
-    let owner = owner_session(&home, 81).await;
-    assert!(!audit_records(&home, &owner).await.iter().any(|record| {
+    owner(&home, 81).await;
+    assert!(!home.audit_records().await.iter().any(|record| {
         record["detail"]["action"] == "accept_invitation"
             && record["detail"]["memberId"] == invited.to_string()
     }));

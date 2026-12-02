@@ -17,7 +17,6 @@ import type {
     HomeMeterDesignation,
     HomeMeterDesignationSelection,
     HouseholdMember,
-    LanSocket,
     MatterWifiResponse,
     PatchDeviceRequest,
     PatchOutletRequest,
@@ -38,6 +37,7 @@ import type {
 } from '@nemu/protocol'
 
 export interface ControllerTransport {
+    /** `lan` on a Local link, `relay` over the Convex Relay. */
     readonly mode: 'lan' | 'relay'
     connect(): Promise<void>
     disconnect(): void
@@ -58,11 +58,6 @@ export interface ControllerTransport {
     ): Promise<HomeMeterDesignation>
     subscribeEvents(cb: (event: DeviceEvent) => void): () => void
     requestCapabilitySnapshot?(): void | Promise<void>
-    /**
-     * LAN only. Calls `cb` with the socket's state now, if it has one, and on
-     * every change. A transport without a socket never calls it.
-     */
-    subscribeSocket?(cb: (socket: LanSocket) => void): () => void
     /** Fires when work the transport runs on its own, like a watch renewal, fails. */
     onBackgroundError?(cb: (error: unknown) => void): () => void
     /**
@@ -71,8 +66,7 @@ export interface ControllerTransport {
      */
     onClosed?(cb: () => void): () => void
     permitJoin?(seconds: number): Promise<PermitJoinResponse>
-    /** Matter commissioning, over LAN or Relay (ADR-0034). */
-    /** LAN only, like Matter Wi-Fi: the Relay transport has neither. */
+    /** Local link only, like Matter Wi-Fi (ADR-0034, ADR-0044). */
     commissionMatter?(request: CommissionRequest): Promise<CommissionResponse>
     /** Abort in-flight Matter commissioning. */
     cancelMatterCommission?(): Promise<CommissionResponse>
@@ -89,7 +83,7 @@ export interface ControllerTransport {
         patch: PatchOutletRequest
     ): Promise<void>
     forgetDevice?(deviceId: string): Promise<void>
-    /** Device and Room setup. Same requests and outcomes over LAN and Relay. */
+    /** Device and Room setup. Same requests and outcomes on every path. */
     renameDevice?(request: RenameDeviceRequest): Promise<Device>
     assignRoom?(request: AssignRoomRequest): Promise<Device>
     removeDevice?(deviceId: string): Promise<void>
@@ -131,9 +125,9 @@ export interface ControllerTransport {
     getSystemStatus?(): Promise<SystemStatus>
     /** The same for every Membership; `since` returns only newer points. */
     getHealthTrend?(since?: string): Promise<HealthTrendPage>
-    /** Owners only; the same snapshot over LAN and Relay. */
+    /** Owners only; the same snapshot on every path. */
     getServiceLog?(request: ServiceLogRequest): Promise<ServiceLogSnapshot>
-    /** Owners only, and LAN only: Relay has no tail. */
+    /** Owners only, and Local link only: Relay has no tail. */
     tailServiceLog?(
         request: ServiceLogRequest,
         listener: ServiceLogTailListener

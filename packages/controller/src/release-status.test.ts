@@ -31,7 +31,6 @@ async function connected(via: 'lan' | 'relay', home: FakeController) {
         accessClientKeyStore: fakeAccessClientKeyStore({
             [home.controllerId]: 'client-a',
         }),
-        lanCandidates: [home.baseUrl],
         connectors: fakeControllerConnectors(home),
     })
     connections.push(connection)

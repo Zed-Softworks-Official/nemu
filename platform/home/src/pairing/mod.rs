@@ -3,7 +3,6 @@ pub mod approvals;
 pub mod claim;
 pub mod exchange;
 pub mod invitations;
-pub mod local_sessions;
 pub mod members;
 pub mod outbox;
 pub mod revocations;

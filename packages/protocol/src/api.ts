@@ -50,7 +50,6 @@ export const registeredIdentitySchema = z.object({
     controllerId: z.string(),
     name: z.string(),
     version: z.string().optional(),
-    lanHostname: z.string().optional(),
     /** Whether the Controller accepts a First-Owner claim now. Never who claimed it. */
     claimable: z.boolean().optional(),
 })
@@ -172,8 +171,7 @@ export type AssignRoomRequest = z.infer<typeof assignRoomRequestSchema>
 /**
  * Delete a Room and move its Devices, and the Components explicitly assigned
  * to it, to a destination in one step. `destinationRoomId` is required:
- * another Room's ID, or `null` for No Room. LAN sends this as the body of
- * `DELETE /api/rooms/:id`.
+ * another Room's ID, or `null` for No Room.
  */
 export const deleteRoomRequestSchema = z.object({
     destinationRoomId: z.string().min(1).nullable(),
@@ -245,35 +243,6 @@ export type PairingConfirmResponse = z.infer<
     typeof pairingConfirmResponseSchema
 >
 
-export const localSessionChallengeResponseSchema = z.object({
-    nonce: z.string(),
-})
-export type LocalSessionChallengeResponse = z.infer<
-    typeof localSessionChallengeResponseSchema
->
-
-export const openLocalSessionRequestSchema = z.object({
-    accessClientId: z.string(),
-    nonce: z.string(),
-    signature: z.string(),
-    /**
-     * The Access Client's fresh 32-byte nonce (base64url). A refusal that
-     * means "pair again" is signed over it (`relay-crypto` `LanRefusal`).
-     */
-    clientNonce: z.string(),
-})
-export type OpenLocalSessionRequest = z.infer<
-    typeof openLocalSessionRequestSchema
->
-
-export const openLocalSessionResponseSchema = z.object({
-    session: z.string(),
-    expiresInSeconds: z.number().int().positive(),
-})
-export type OpenLocalSessionResponse = z.infer<
-    typeof openLocalSessionResponseSchema
->
-
 /** One Access Client of the Home. `id` is its Access Client ID. */
 export const accessClientSchema = z.object({
     id: z.string(),
@@ -284,7 +253,7 @@ export const accessClientSchema = z.object({
 })
 export type AccessClient = z.infer<typeof accessClientSchema>
 
-/** `GET /api/access-clients`. */
+/** The `listAccessClients` reply, besides its `type`. */
 export const accessClientsResponseSchema = z.object({
     accessClients: z.array(accessClientSchema),
 })
@@ -315,7 +284,7 @@ export type InviteMemberRequest = z.infer<typeof inviteMemberRequestSchema>
 export const sessionRoleSchema = z.enum(['owner', 'member'])
 export type SessionRole = z.infer<typeof sessionRoleSchema>
 
-/** `GET /api/session`, and the body of the Relay `session` reply. */
+/** The body of the `session` reply to a `getSession` request. */
 export const sessionResponseSchema = z.object({ role: sessionRoleSchema })
 export type SessionResponse = z.infer<typeof sessionResponseSchema>
 

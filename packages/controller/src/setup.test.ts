@@ -44,7 +44,6 @@ async function connected(
         accessClientKeyStore: fakeAccessClientKeyStore({
             'home-a': 'client-a',
         }),
-        lanCandidates: [home.baseUrl],
         connectors: fakeControllerConnectors(home),
     })
     connections.push(connection)

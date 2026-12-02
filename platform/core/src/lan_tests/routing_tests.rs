@@ -12,10 +12,11 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use axum::http::StatusCode;
 use diesel::prelude::*;
 
-use super::local_access_tests::{CONTROLLER_ID, Home, identity_body, open_session, pair};
+use serde_json::json;
+
+use super::fixture::{CONTROLLER_ID, Home, done, identity_body, pair};
 use nemu_db::schema::settings;
 use nemu_home::pairing::routing::{
     ProjectionSink, PublishOutcome, ROUTING_EPOCH_SETTING, publish_pending,
@@ -205,21 +206,15 @@ async fn removing_a_member_and_leaving_a_home_publish_ended_projections() {
     let before = convex.latest(&removed.to_string()).unwrap();
     assert_eq!(before.state, MembershipRoutingState::Active);
 
-    let owner_session = open_session(&home, &owner).await.unwrap();
-    let (status, _) = home
-        .call(
-            "DELETE",
-            &format!("/api/members/{removed}"),
-            Some(&owner_session),
-            None,
+    let reply = home
+        .ask(
+            &owner,
+            json!({ "type": "removeMember", "memberId": removed.to_string() }),
         )
         .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    let leaver_session = open_session(&home, &leaver).await.unwrap();
-    let (status, _) = home
-        .call("POST", "/api/members/leave", Some(&leaver_session), None)
-        .await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(done(&reply), "{reply}");
+    let reply = home.ask(&leaver, json!({ "type": "leaveHome" })).await;
+    assert!(done(&reply), "{reply}");
     // Leaving revokes the leaver's Access Client first (a republish), then
     // ends the Membership.
     assert_eq!(drain(&home, &convex).await, 3);
@@ -341,16 +336,16 @@ async fn pairing_and_revoking_access_clients_republish_who_may_use_relay() {
     assert_eq!(latest.state, MembershipRoutingState::Active);
     assert_eq!(latest.access_client_ids, both);
 
-    let session = open_session(&home, &phone).await.unwrap();
-    let (status, _) = home
-        .call(
-            "DELETE",
-            &format!("/api/access-clients/{}", tablet.access_client_id),
-            Some(&session),
-            None,
+    let reply = home
+        .ask(
+            &phone,
+            json!({
+                "type": "revokeAccessClient",
+                "accessClientId": tablet.access_client_id,
+            }),
         )
         .await;
-    assert!(status.is_success(), "{status}");
+    assert!(done(&reply), "{reply}");
     assert_eq!(drain(&home, &convex).await, 1);
     assert_eq!(
         convex

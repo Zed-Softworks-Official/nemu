@@ -4,17 +4,6 @@ use ed25519_dalek::{SigningKey, VerifyingKey};
 use rand::Rng;
 use sha2::{Digest, Sha256};
 
-pub(crate) fn sha256_hex(input: &str) -> String {
-    let digest = Sha256::digest(input.as_bytes());
-    hex::encode(digest)
-}
-
-pub(crate) fn random_token() -> String {
-    let mut bytes = [0u8; 32];
-    rand::rng().fill_bytes(&mut bytes);
-    hex::encode(bytes)
-}
-
 const CONTROLLER_ID_LABEL: &[u8] = b"nemu-controller-id-v1";
 
 /// The Controller ID derived from the Controller's first Ed25519 identity

@@ -116,20 +116,13 @@ export async function pairedServices(
         connectors: {
             ...fakeControllerConnectors(controller),
             openLocalLink: noLocalLink,
-            discover: async () =>
-                controller.lanReachable
-                    ? {
-                          baseUrl: controller.baseUrl,
-                          health: { status: 'ok' },
-                      }
-                    : null,
-            // Whichever LAN address pairing asks, this Home answers.
-            identify: async () => {
-                if (!controller.lanReachable) {
-                    throw new Error('Network Error')
-                }
-                return controller.identity()
-            },
+        },
+        // Whichever address pairing asks, this Home answers.
+        identify: async () => {
+            if (!controller.lanReachable) {
+                throw new Error('Network Error')
+            }
+            return controller.identity()
         },
         network: fakePhoneNetwork(controller),
         pairOnLink: async (_home, _link, staging, progress) => {

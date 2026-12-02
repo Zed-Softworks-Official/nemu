@@ -1164,11 +1164,11 @@ mod tests {
             }
 
             assert!(browser.opens_with(answer, Duration::from_secs(15)).await);
-            browser.send(br#"{"type":"status"}"#).await;
+            browser.send(br#"{"type":"status","read":7}"#).await;
             let body: Value = serde_json::from_slice(&browser.recv().await).unwrap();
             assert_eq!(
                 body,
-                json!({ "updating": false, "kind": null, "step": null, "stepProgress": null })
+                json!({ "read": 7, "updating": false, "kind": null, "step": null, "stepProgress": null })
             );
         }
 

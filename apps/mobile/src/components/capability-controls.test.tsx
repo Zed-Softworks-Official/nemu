@@ -85,7 +85,6 @@ async function setup(options?: {
             accessClientKeyStore={accessClientKeyStore}
             connectors={fakeControllerConnectors(controller)}
             controllerId="lake"
-            lanCandidates={[controller.baseUrl]}
         >
             <CaptureReprobe />
             <HomeControlProvider

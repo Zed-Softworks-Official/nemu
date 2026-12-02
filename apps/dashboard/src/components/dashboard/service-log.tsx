@@ -46,12 +46,12 @@ const SINCE_RANGES = [
 type SinceRange = (typeof SINCE_RANGES)[number]
 
 /**
- * Where the shown lines come from: a snapshot read over Relay, or over LAN
- * while the LAN socket reconnects; a running LAN tail (shown as it arrives,
- * or held while paused); or a tail that ended and froze the view.
+ * Where the shown lines come from: a snapshot read over Relay; a running
+ * tail over a Local link (shown as it arrives, or held while paused); or a
+ * tail that ended and froze the view.
  */
 type Feed =
-    | { kind: 'snapshot'; via: 'lan' | 'relay' }
+    | { kind: 'snapshot' }
     | { kind: 'live' }
     | { kind: 'paused'; held: string[]; arrived: number }
     | { kind: 'ended'; reason: ServiceLogTailEndReason }
@@ -176,13 +176,9 @@ export function ServiceLog({ service }: { service: LoggedService }) {
             since: new Date(Date.now() - range.ms).toISOString(),
         }
         const status = reached.getStatus()
+        // Only a Local link carries a live tail; the Relay reads a snapshot.
         const start: Start =
-            status.lanSocket === 'open'
-                ? { kind: 'live' }
-                : {
-                      kind: 'snapshot',
-                      via: status.mode === 'lan' ? 'lan' : 'relay',
-                  }
+            status.mode === 'lan' ? { kind: 'live' } : { kind: 'snapshot' }
         dispatch({ type: 'loading' })
         const snapshot =
             start.kind === 'live'
@@ -397,20 +393,10 @@ function FeedControls({
 }) {
     switch (feed.kind) {
         case 'snapshot':
-            return feed.via === 'relay' ? (
+            return (
                 <p className="text-muted-foreground text-xs">
                     Snapshot. Live tail works on your Home network.
                 </p>
-            ) : (
-                <div className="flex items-center gap-2">
-                    <span className="text-muted-foreground text-xs">
-                        Snapshot. Live tail is reconnecting.
-                    </span>
-                    <Button onClick={onReadAgain} size="sm" variant="outline">
-                        <RefreshCwIcon data-icon="inline-start" />
-                        Try again
-                    </Button>
-                </div>
             )
         case 'ended':
             return null

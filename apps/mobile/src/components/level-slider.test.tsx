@@ -73,7 +73,6 @@ describe.each([
                 accessClientKeyStore={accessClientKeyStore}
                 connectors={fakeControllerConnectors(controller)}
                 controllerId="lake"
-                lanCandidates={[controller.baseUrl]}
             >
                 <CaptureReprobe />
                 <HomeControlProvider

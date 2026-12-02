@@ -21,7 +21,7 @@ use webrtc::peer_connection::{
     RTCSessionDescription,
 };
 
-use super::local_access_tests::{CONTROLLER_ID, Client, Home, identity_body, pair};
+use super::fixture::{CONTROLLER_ID, Client, Home, identity_body, pair};
 use super::service_log_tests::FakeLogReader;
 use crate::local_link::LocalLinks;
 use nemu_home::relay_crypto::envelope::{
@@ -93,7 +93,7 @@ async fn serve_core(home: &Home) -> std::net::SocketAddr {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let app = crate::local_link::routes(home.relay());
-    tokio::spawn(crate::listen::serve(listener, app, Arc::default()));
+    tokio::spawn(crate::listen::serve(listener, app));
     address
 }
 

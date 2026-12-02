@@ -65,7 +65,6 @@ import {
     type MembershipProjection,
     signMembershipProjection,
 } from './projection.ts'
-import { signLanRefusal, signLocalSessionChallenge } from './session.ts'
 import { ed25519PublicKey, ed25519Signer } from './signing.ts'
 
 /** Deterministic 32 bytes for a vector input. */
@@ -938,36 +937,6 @@ export async function buildRelayCryptoVectors() {
     const [grantHeader, grantPayload, grantSignature] = grantJws.split('.')
     const noneHeader = b64urlEncode(utf8Encode('{"alg":"none","typ":"JWT"}'))
 
-    const sessionChallenge = {
-        controllerId: CONTROLLER_ID,
-        accessClientId: grant.accessClientId,
-        nonce: seed('local-session/nonce'),
-    }
-    const sessionSignature = await signLocalSessionChallenge(
-        signer(accessClient),
-        sessionChallenge
-    )
-    const lanRefusal = {
-        controllerId: CONTROLLER_ID,
-        accessClientId: grant.accessClientId,
-        code: 'tombstoned_access_client',
-        clientNonce: seed('lan-refusal/client-nonce'),
-    }
-    const lanRefusalSignature = await signLanRefusal(
-        signer(controller),
-        lanRefusal
-    )
-    const lanRefusalJson = (
-        overrides: Partial<Record<keyof typeof lanRefusal, string>> = {}
-    ) => ({
-        controllerId: lanRefusal.controllerId,
-        accessClientId: lanRefusal.accessClientId,
-        code: lanRefusal.code,
-        clientNonce: hexEncode(lanRefusal.clientNonce),
-        signature: hexEncode(lanRefusalSignature),
-        ...overrides,
-    })
-
     const activeProjection: MembershipProjection = {
         controllerId: CONTROLLER_ID,
         identityEpoch: IDENTITY_EPOCH,
@@ -1138,20 +1107,6 @@ export async function buildRelayCryptoVectors() {
             { name: 'accepted Invitation', signed: signedAcceptedInvitation },
             { name: 'revoked Invitation', signed: signedRevokedInvitation },
         ],
-        /** Signed by `keys.accessClient` (NEM-126). */
-        localSessions: [
-            {
-                name: 'Local session challenge',
-                controllerId: sessionChallenge.controllerId,
-                accessClientId: sessionChallenge.accessClientId,
-                nonce: hexEncode(sessionChallenge.nonce),
-                signature: hexEncode(sessionSignature),
-            },
-        ],
-        /** Signed by `keys.controller` over the Access Client's nonce. */
-        lanRefusals: [
-            { name: 'Local session refused: tombstoned', ...lanRefusalJson() },
-        ],
         /** Signed by the key each registers (NEM-134). */
         controllerRegistrations: [
             {
@@ -1218,53 +1173,6 @@ export async function buildRelayCryptoVectors() {
                     ...controllerSessionJson({
                         signature: hexEncode(registrationSignature),
                     }),
-                },
-            ],
-            /** Each must fail verification against `keys.controller`. */
-            lanRefusals: [
-                {
-                    name: 'over another client nonce',
-                    ...lanRefusalJson({
-                        clientNonce: hexEncode(seed('lan-refusal/other')),
-                    }),
-                },
-                {
-                    name: 'for another Access Client',
-                    ...lanRefusalJson({ accessClientId: 'ac_other' }),
-                },
-                {
-                    name: 'with another code',
-                    ...lanRefusalJson({ code: 'unknown_access_client' }),
-                },
-                {
-                    name: 'for another Controller',
-                    ...lanRefusalJson({
-                        controllerId: 'nemu_fedcba9876543210',
-                    }),
-                },
-            ],
-            /** Each must fail verification against `keys.accessClient`. */
-            localSessions: [
-                {
-                    name: 'for another Access Client',
-                    controllerId: sessionChallenge.controllerId,
-                    accessClientId: 'ac_other',
-                    nonce: hexEncode(sessionChallenge.nonce),
-                    signature: hexEncode(sessionSignature),
-                },
-                {
-                    name: 'for another Controller',
-                    controllerId: 'nemu_fedcba9876543210',
-                    accessClientId: sessionChallenge.accessClientId,
-                    nonce: hexEncode(sessionChallenge.nonce),
-                    signature: hexEncode(sessionSignature),
-                },
-                {
-                    name: 'over another nonce',
-                    controllerId: sessionChallenge.controllerId,
-                    accessClientId: sessionChallenge.accessClientId,
-                    nonce: hexEncode(seed('local-session/other-nonce')),
-                    signature: hexEncode(sessionSignature),
                 },
             ],
             /**

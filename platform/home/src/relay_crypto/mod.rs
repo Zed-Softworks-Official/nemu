@@ -21,8 +21,8 @@
 //! - [`projection`]: signed Membership routing projections.
 //! - [`controller_auth`]: the Controller's signed challenges to Convex.
 //! - [`replay`]: the 64-entry sliding counter window.
-//! - [`session`]: the Local session challenge, and checks on Access Client
-//!   public keys before Core binds them into an Access grant.
+//! - [`public_keys`]: checks on Access Client public keys before Core binds
+//!   them into an Access grant.
 //!
 //! Pairing (NEM-126) and sealed Relay requests (NEM-129) use them. Pushes
 //! are NEM-132's, so their sealing is still unused outside tests.
@@ -37,8 +37,8 @@ pub mod invitation;
 pub mod local_link_answer;
 pub mod local_pairing;
 pub mod projection;
+pub mod public_keys;
 pub mod replay;
-pub mod session;
 pub mod wire;
 
 #[cfg(test)]

@@ -39,7 +39,6 @@ async function renderSurface(
             accessClientKeyStore={accessClientKeyStore}
             connectors={fakeControllerConnectors(controller)}
             controllerId={controller.controllerId}
-            lanCandidates={[controller.baseUrl]}
         >
             <HomeControlProvider>{view}</HomeControlProvider>
         </ControllerProvider>

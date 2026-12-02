@@ -75,9 +75,6 @@ fn load_or_create_identity_sync(
         stored => {
             set_string(conn, KEY_CONTROLLER_ID, &controller_id)?;
             if let Some(previous) = stored {
-                diesel::delete(settings::table.find(KEY_LAN_HOSTNAME))
-                    .execute(conn)
-                    .map_err(|e| format!("settings write failed: {e}"))?;
                 info!(
                     previous = %previous,
                     controller_id = %controller_id,
@@ -231,25 +228,6 @@ pub async fn stored_controller_id(pool: &DbPool) -> Result<Option<String>, Strin
     read_setting(pool, KEY_CONTROLLER_ID).await
 }
 
-/// The LAN hostname Convex names for a Controller ID: `_` becomes `-`
-/// under the LAN zone, as `lanHostnameFor` in Convex does.
-pub fn lan_hostname_for(controller_id: &str, zone: &str) -> String {
-    format!("{}.lan.{zone}", controller_id.replace('_', "-"))
-}
-
-/// The settings key the LAN hostname is stored under once a LAN certificate
-/// is issued for it (NEM-122).
-pub const KEY_LAN_HOSTNAME: &str = "tls_lan_hostname";
-
-/// The trusted LAN hostname, once Core holds a certificate for it.
-pub async fn current_lan_hostname(pool: &crate::state::DbPool) -> Option<String> {
-    let conn = pool.get().await.ok()?;
-    conn.interact(|conn| get_string(conn, KEY_LAN_HOSTNAME))
-        .await
-        .ok()?
-        .ok()?
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -282,6 +260,54 @@ mod tests {
         );
     }
 
+    /// What Core kept for its LAN TLS until NEM-337 retired it.
+    const LAN_TLS_SETTINGS: [&str; 8] = [
+        "tls_cert_pem",
+        "tls_key_pem",
+        "tls_san",
+        "tls_le_cert_pem",
+        "tls_le_key_pem",
+        "tls_le_pending_key_pem",
+        "tls_le_pending_hostname",
+        "tls_lan_hostname",
+    ];
+
+    #[tokio::test]
+    #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+    async fn the_lan_tls_migration_deletes_every_lan_tls_setting_and_nothing_else() {
+        use diesel::connection::SimpleConnection;
+        let _home = crate::db::HOME_TABLES.lock().await;
+        let pool = crate::db::test_pool();
+        let identity = load_or_create_identity(&pool, "Home").await.unwrap();
+        for key in LAN_TLS_SETTINGS {
+            write_setting(&pool, key, "kept until NEM-337")
+                .await
+                .unwrap();
+        }
+
+        let conn = pool.get().await.unwrap();
+        conn.interact(|conn| {
+            conn.batch_execute(include_str!(
+                "../../db/migrations/2026-12-01-000001-0000_drop_lan_tls_settings/up.sql"
+            ))
+        })
+        .await
+        .unwrap()
+        .unwrap();
+
+        for key in LAN_TLS_SETTINGS {
+            assert_eq!(read_setting(&pool, key).await.unwrap(), None, "{key}");
+        }
+        assert_eq!(
+            read_setting(&pool, KEY_CONTROLLER_ID).await.unwrap(),
+            Some(identity.controller_id)
+        );
+        assert_eq!(
+            read_setting(&pool, KEY_PRIVATE_KEY).await.unwrap(),
+            Some(identity.keypair.private_key_b64)
+        );
+    }
+
     #[tokio::test]
     #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
     async fn an_old_random_controller_id_is_replaced_by_the_one_derived_from_the_kept_key() {
@@ -301,10 +327,6 @@ mod tests {
         write_setting(&pool, KEY_CONTROLLER_ID, old_random_id)
             .await
             .unwrap();
-        let old_hostname = lan_hostname_for(old_random_id, "nemu.sh");
-        write_setting(&pool, KEY_LAN_HOSTNAME, &old_hostname)
-            .await
-            .unwrap();
 
         let after = load_or_create_identity(&pool, "Home").await.unwrap();
 
@@ -317,7 +339,6 @@ mod tests {
             read_setting(&pool, KEY_CONTROLLER_ID).await.unwrap(),
             Some(after.controller_id)
         );
-        assert_eq!(current_lan_hostname(&pool).await, None);
 
         write_setting(&pool, KEY_PRIVATE_KEY, &kept.keypair.private_key_b64)
             .await

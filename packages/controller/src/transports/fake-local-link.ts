@@ -9,7 +9,7 @@ import {
     type LocalLinkAnswer,
     signLocalLinkAnswer,
 } from '@nemu/protocol/relay-crypto'
-import type { FakeLanController } from '../fake-lan-controller.ts'
+import type { FakePairingController } from '../fake-pairing-controller.ts'
 import type { FakeRelayMailbox } from './fake-relay-mailbox.ts'
 import { MAX_FRAME_BYTES } from './link-frames.ts'
 import { dataChannelPipe } from './link-pipes.ts'
@@ -155,7 +155,7 @@ export type FakeLinkControllerOptions = {
     /** The sealing Controller that answers requests and sends pushes. */
     envelopes?: FakeRelayMailbox
     /** The Controller that answers pairing handshakes. */
-    pairing?: FakeLanController
+    pairing?: FakePairingController
     /** The largest data-channel message either end sends. Default 64 KB. */
     maxMessageBytes?: number
 }
@@ -233,7 +233,7 @@ class FakeLinkEnd {
  */
 export class FakeLinkController {
     readonly envelopes: FakeRelayMailbox | undefined
-    readonly pairing: FakeLanController | undefined
+    readonly pairing: FakePairingController | undefined
     readonly maxMessageBytes: number
     /** Every message a client sent on any link, in order. */
     readonly received: LinkClientMessage[] = []
@@ -290,7 +290,8 @@ export class FakeLinkController {
 
 /**
  * The Updater's link endpoint for tests: each link answers
- * `{"type":"status"}` with `status`, as the Updater does.
+ * `{"type":"status","read":n}` with `status` and the same `read`, as the
+ * Updater does.
  */
 export class FakeUpdater implements FakeLinkEndpoint {
     status: LanUpdateStatus = {
@@ -303,6 +304,8 @@ export class FakeUpdater implements FakeLinkEndpoint {
     reachable = true
     /** Links opened so far. */
     opened = 0
+    /** How long to hold the answer to each next status read, in order. */
+    readonly replyDelaysMs: number[] = []
     readonly maxMessageBytes = MAX_FRAME_BYTES
     private readonly ends = new Set<LinkPipe>()
 
@@ -318,8 +321,19 @@ export class FakeUpdater implements FakeLinkEndpoint {
         this.opened += 1
         const pipe = dataChannelPipe(end)({
             message: (text) => {
-                if (JSON.parse(text).type !== 'status') return
-                pipe.send(JSON.stringify(this.status))
+                const read = JSON.parse(text)
+                if (read.type !== 'status') return
+                const reply = JSON.stringify({
+                    read: read.read,
+                    ...this.status,
+                })
+                const delay = this.replyDelaysMs.shift() ?? 0
+                if (delay === 0) return pipe.send(reply)
+                setTimeout(() => {
+                    try {
+                        pipe.send(reply)
+                    } catch {}
+                }, delay)
             },
             close: () => this.ends.delete(pipe),
         })
