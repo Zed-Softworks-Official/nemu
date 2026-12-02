@@ -1,15 +1,15 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native'
 
 import { ClaimControllerScreen } from '~/components/claim-controller-screen'
-import type { LanController } from '~/components/home-session'
+import type { FoundControllers, LanController } from '~/components/home-session'
 
-type Answer = (controllers: LanController[]) => void
+type Answer = (found: FoundControllers) => void
 
 // Each browse waits until the test answers it.
 const browses: Answer[] = []
 const mockFindControllers = jest.fn(
     () =>
-        new Promise<LanController[]>((resolve) => {
+        new Promise<FoundControllers>((resolve) => {
             browses.push(resolve)
         })
 )
@@ -26,20 +26,21 @@ const LOOKING = 'Looking for Controllers on this network…'
 const CONNECTING: LanController = {
     kind: 'connecting',
     name: 'Lake House',
-    baseUrl: 'https://192.168.1.20',
+    host: '192.168.1.20',
 }
 const REGISTERED: LanController = {
     kind: 'registered',
     controllerId: `nemu_${'a'.repeat(32)}`,
     name: 'Lake House',
-    baseUrl: 'https://192.168.1.20',
+    host: '192.168.1.20',
+    typed: false,
     claimable: true,
 }
 
 async function answer(controllers: LanController[]) {
     const resolve = browses.shift()
     if (!resolve) throw new Error('no browse is waiting')
-    await act(async () => resolve(controllers))
+    await act(async () => resolve({ controllers, unanswered: [] }))
 }
 
 beforeEach(() => {

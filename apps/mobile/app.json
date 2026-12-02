@@ -11,8 +11,11 @@
             "icon": "./assets/expo.icon",
             "bundleIdentifier": "dev.zedsoftworks.nemu",
             "infoPlist": {
-                "NSLocalNetworkUsageDescription": "Nemu finds and connects directly to your Home's Controller on this network.",
-                "NSBonjourServices": ["_nemu._tcp"]
+                "NSLocalNetworkUsageDescription": "Nemu connects directly to your Home's Controller on this Wi-Fi network, so you can control your Home even when the internet is down.",
+                "NSBonjourServices": ["_nemu._tcp"],
+                "NSAppTransportSecurity": {
+                    "NSAllowsLocalNetworking": true
+                }
             }
         },
         "android": {
@@ -46,6 +49,7 @@
             "expo-image",
             "expo-web-browser",
             "@clerk/expo-native-components",
+            "./plugins/with-local-network-cleartext",
             "expo-status-bar",
             [
                 "expo-camera",

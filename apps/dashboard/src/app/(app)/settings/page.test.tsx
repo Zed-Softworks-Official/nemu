@@ -36,7 +36,6 @@ vi.mock('@nemu/cloud', () => {
             {
                 controllerId: 'lake',
                 name: 'Lake House',
-                lanHostname: 'nemu.local',
             },
         ],
         useMutation: () => vi.fn(async () => null),

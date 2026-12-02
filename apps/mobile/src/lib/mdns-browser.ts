@@ -3,12 +3,14 @@
  *
  * The native module ships only in development and store builds. Expo Go,
  * the web build and tests have no module, and browsing then finds nothing,
- * so discovery falls back to the fixed LAN candidates.
+ * so the person can type the Controller's IP address instead.
  */
 
+import type { LocalAddress } from '~/lib/local-link-reach'
+
 /**
- * The DNS-SD service type a Controller advertises: `_nemu._tcp`, on its API
- * port. Keep it in step with `NSBonjourServices` in `app.json`.
+ * The DNS-SD service type a Controller advertises: `_nemu._tcp`, on the
+ * port of its Local link. Keep it in step with `NSBonjourServices` in `app.json`.
  */
 export const NEMU_MDNS_SERVICE = 'nemu'
 
@@ -21,10 +23,10 @@ export type MdnsService = {
     txt: Record<string, string>
 }
 
-/** Lists the LAN base URLs that answer mDNS within a short window. */
+/** Lists the addresses that answer mDNS within a short window. */
 export type LanBrowser = (options?: {
     signal?: AbortSignal
-}) => Promise<string[]>
+}) => Promise<LocalAddress[]>
 
 const BROWSE_WINDOW_MS = 2_000
 
@@ -47,19 +49,21 @@ function loadServiceDiscovery(): ServiceDiscovery | null {
 }
 
 /**
- * The base URLs one service can be reached at: each IPv4 address first,
- * then its host name. The phone speaks plain HTTP on the LAN, as it does to
- * `nemu.local`, and pins the Controller's keys during pairing.
+ * The addresses one service can be reached at: each IPv4 address first,
+ * then its host name, each with the Controller ID its TXT record names.
+ * The address proves nothing; the phone trusts only the Controller key.
  */
-export function serviceUrls(service: MdnsService): string[] {
-    if (!Number.isInteger(service.port) || service.port <= 0) return []
+export function serviceAddresses(service: MdnsService): LocalAddress[] {
     const hosts = [
         ...service.addresses.filter((address) =>
             /^\d{1,3}(\.\d{1,3}){3}$/.test(address)
         ),
         service.hostName.replace(/\.$/, ''),
     ].filter(Boolean)
-    return hosts.map((host) => `http://${host}:${service.port}`)
+    const controllerId = service.txt?.controllerId
+    return hosts.map((host) =>
+        controllerId ? { host, controllerId } : { host }
+    )
 }
 
 /** Browses `_nemu._tcp` with the native module, or finds nothing without it. */
@@ -67,10 +71,12 @@ export const browseMdns: LanBrowser = async (options) => {
     const discovery = loadServiceDiscovery()
     if (!discovery || options?.signal?.aborted) return []
 
-    const urls: string[] = []
-    const found = discovery.addEventListener('serviceFound', (service) => {
-        for (const url of serviceUrls(service)) {
-            if (!urls.includes(url)) urls.push(url)
+    const found: LocalAddress[] = []
+    const listener = discovery.addEventListener('serviceFound', (service) => {
+        for (const address of serviceAddresses(service)) {
+            if (!found.some((known) => known.host === address.host)) {
+                found.push(address)
+            }
         }
     })
     try {
@@ -85,8 +91,8 @@ export const browseMdns: LanBrowser = async (options) => {
     } catch {
         // No local network permission, or the browser failed to start.
     } finally {
-        found.remove()
+        listener.remove()
         await discovery.stopSearch(NEMU_MDNS_SERVICE).catch(() => {})
     }
-    return urls
+    return found
 }

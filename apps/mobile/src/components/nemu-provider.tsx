@@ -6,7 +6,7 @@ import {
     useConvexAuth,
     useQuery,
 } from '@nemu/cloud'
-import { pairLocally, type RelayApi } from '@nemu/controller'
+import { pairOverLocalLink, type RelayApi } from '@nemu/controller'
 import { useEffect, useMemo, useRef } from 'react'
 
 import {
@@ -22,6 +22,7 @@ import {
     createSecureActiveHomeStore,
     createSecureHomeListStore,
     createSecureHomeSubnetStore,
+    createSecureTypedAddressStore,
     createSecureUpdateMemoryStore,
     forgetOldControllerIds,
 } from '~/lib/secure-credential-store'
@@ -79,7 +80,6 @@ function AccountHomes(props: { accountId: string; children: React.ReactNode }) {
             mine?.map((row) => ({
                 controllerId: row.controllerId,
                 name: row.name,
-                lanHostname: row.lanHostname,
             })),
         [mine]
     )
@@ -96,15 +96,17 @@ function AccountHomes(props: { accountId: string; children: React.ReactNode }) {
             accessClientKeyStore: createSecureAccessClientKeyStore(accountId),
             activeHomeStore: createSecureActiveHomeStore(accountId),
             homeSubnetStore: createSecureHomeSubnetStore(accountId),
+            typedAddressStore: createSecureTypedAddressStore(accountId),
             updateMemoryStore: createSecureUpdateMemoryStore(accountId),
             browseLan: browseMdns,
-            // Local pairing (ADR-0039): the Controller proves itself with the
-            // key its Controller ID derives from, this phone proves its
-            // Account with a `nemu-pairing` Clerk token. The Controller decides whether this pairs
-            // a Member's new phone, accepts an Invitation or makes the first
-            // Owner.
-            pairOnLan: async (home, baseUrl, staging, progress) => {
-                await pairLocally(baseUrl, {
+            // Local pairing (ADR-0039) on the WebSocket Local link
+            // (ADR-0044): the Controller proves itself with the key its
+            // Controller ID derives from, this phone proves its Account with
+            // a `nemu-pairing` Clerk token. The Controller decides whether
+            // this pairs a Member's new phone, accepts an Invitation or makes
+            // the first Owner.
+            pairOnLink: async (home, link, staging, progress) => {
+                await pairOverLocalLink(link, {
                     ...progress,
                     controllerId: home.controllerId,
                     clientLabel: clientLabel(),

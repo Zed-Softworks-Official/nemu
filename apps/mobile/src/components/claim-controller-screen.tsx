@@ -4,16 +4,19 @@ import { useCallback, useEffect, useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 
-import { type LanController, useHomeSession } from '~/components/home-session'
+import {
+    type FoundControllers,
+    type LanController,
+    useHomeSession,
+} from '~/components/home-session'
+import { LinkAttemptList, TypedAddressField } from '~/components/local-address'
 import { Button } from '~/components/ui/button'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 
 const StyledSafeAreaView = styled(SafeAreaView)
 
-type Search =
-    | { phase: 'searching' }
-    | { phase: 'found'; controllers: LanController[] }
+type Search = { phase: 'searching' } | ({ phase: 'found' } & FoundControllers)
 
 type RegisteredController = Extract<LanController, { kind: 'registered' }>
 
@@ -29,6 +32,9 @@ export function ClaimControllerScreen(props: { onBack: () => void }) {
     const { findControllers, joinHome } = useHomeSession()
     const [search, setSearch] = useState<Search>({ phase: 'searching' })
     const [round, setRound] = useState(0)
+    // Typed for a network that blocks mDNS; it goes with the Controller
+    // claimed there.
+    const [typed, setTyped] = useState<string | null>(null)
 
     useEffect(() => {
         // A late answer from an earlier round is dropped. A round keeps the
@@ -36,11 +42,11 @@ export function ClaimControllerScreen(props: { onBack: () => void }) {
         void round
         const abort = new AbortController()
         let poll: ReturnType<typeof setTimeout> | undefined
-        findControllers(abort.signal).then(
-            (controllers) => {
+        findControllers(abort.signal, typed).then(
+            (found) => {
                 if (abort.signal.aborted) return
-                setSearch({ phase: 'found', controllers })
-                if (controllers.some((c) => c.kind === 'connecting')) {
+                setSearch({ phase: 'found', ...found })
+                if (found.controllers.some((c) => c.kind === 'connecting')) {
                     poll = setTimeout(
                         () => setRound((n) => n + 1),
                         CONNECTING_POLL_MS
@@ -49,7 +55,11 @@ export function ClaimControllerScreen(props: { onBack: () => void }) {
             },
             () => {
                 if (!abort.signal.aborted) {
-                    setSearch({ phase: 'found', controllers: [] })
+                    setSearch({
+                        phase: 'found',
+                        controllers: [],
+                        unanswered: [],
+                    })
                 }
             }
         )
@@ -57,11 +67,16 @@ export function ClaimControllerScreen(props: { onBack: () => void }) {
             abort.abort()
             clearTimeout(poll)
         }
-    }, [findControllers, round])
+    }, [findControllers, round, typed])
 
     const searchAgain = useCallback(() => {
         setSearch({ phase: 'searching' })
         setRound((n) => n + 1)
+    }, [])
+
+    const changeTyped = useCallback((address: string | null) => {
+        setSearch({ phase: 'searching' })
+        setTyped(address)
     }, [])
 
     const claim = (controller: RegisteredController) =>
@@ -69,7 +84,7 @@ export function ClaimControllerScreen(props: { onBack: () => void }) {
             {
                 controllerId: controller.controllerId,
                 name: controller.name,
-                baseUrl: controller.baseUrl,
+                ...(controller.typed ? { address: controller.host } : {}),
             },
             'claim'
         )
@@ -92,6 +107,7 @@ export function ClaimControllerScreen(props: { onBack: () => void }) {
                         </Text>
                     </View>
                     <Results claim={claim} search={search} />
+                    <TypedAddressField address={typed} onChange={changeTyped} />
                 </View>
                 <View className="gap-3">
                     {search.phase === 'found' ? (
@@ -144,6 +160,7 @@ function Results({
                     Check that the Controller has finished installing and that
                     this phone is on the same Wi-Fi network, then search again.
                 </Text>
+                <LinkAttemptList attempts={search.unanswered} />
             </View>
         )
     }
@@ -158,7 +175,7 @@ function Results({
                 controller.kind === 'connecting' ? (
                     <View
                         className="flex-row items-center justify-between gap-4 rounded-sm border border-border p-4"
-                        key={controller.baseUrl}
+                        key={controller.host}
                     >
                         <View className="min-w-0 flex-1 gap-0.5">
                             <Text
