@@ -43,7 +43,9 @@ impl std::fmt::Display for OfferRefused {
     }
 }
 
-/// Core's endpoint: every link shares UDP 6368, on every interface.
+/// Core's endpoint: every link shares UDP 6368, on every interface. Until a
+/// link carries an Access Client's requests, it counts against the limit of
+/// the Account that offered it.
 pub fn endpoint_config() -> EndpointConfig {
     EndpointConfig {
         bind: vec![
