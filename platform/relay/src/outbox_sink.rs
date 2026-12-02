@@ -14,7 +14,6 @@ use crate::registration::ControllerSessions;
 /// `{ signed }`. Convex checks the signature against the Controller public
 /// key it registered.
 pub(crate) struct HttpSink {
-    client: reqwest::Client,
     url: String,
     convex: Arc<ControllerSessions>,
 }
@@ -22,7 +21,6 @@ pub(crate) struct HttpSink {
 impl HttpSink {
     pub(crate) fn new(site_url: &str, path: &str, convex: Arc<ControllerSessions>) -> Self {
         Self {
-            client: reqwest::Client::new(),
             url: format!("{}{path}", site_url.trim_end_matches('/')),
             convex,
         }
@@ -38,7 +36,7 @@ impl<Signed: Serialize + Sync> Sink<Signed> for HttpSink {
     async fn publish(&self, signed: &Signed) -> Result<PublishOutcome, String> {
         let response = self
             .convex
-            .post(&self.client, &self.url, &json!({ "signed": signed }))
+            .post(&self.url, &json!({ "signed": signed }))
             .await
             .map_err(|e| format!("publish {e}"))?;
         let status = response.status();
