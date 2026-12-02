@@ -382,7 +382,7 @@ async fn poll_and_process_http(state: &RelayState, site_url: &str) -> Result<usi
         .map(|link| &link.sessions)
         .ok_or("Convex is not configured")?;
     let response = convex
-        .post(&reqwest::Client::new(), &url, &json!({}))
+        .post(&url, &json!({}))
         .await
         .map_err(|e| format!("pending {e}"))?;
 
@@ -489,7 +489,7 @@ async fn respond(
                 .map(|link| &link.sessions)
                 .ok_or("Convex is not configured")?;
             let response = convex
-                .post(&reqwest::Client::new(), &url, &json!({ "sealed": sealed }))
+                .post(&url, &json!({ "sealed": sealed }))
                 .await
                 .map_err(|e| format!("respond {e}"))?;
             if !response.status().is_success() {

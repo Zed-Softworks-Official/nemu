@@ -60,16 +60,12 @@ pub(crate) trait ClaimWindowSink: Send + Sync {
 struct HttpSink {
     url: String,
     sessions: Arc<ControllerSessions>,
-    client: reqwest::Client,
 }
 
 impl ClaimWindowSink for HttpSink {
     fn report(&self, report: ClaimWindowReport) -> BoxFuture<'_> {
         Box::pin(async move {
-            let response = self
-                .sessions
-                .post(&self.client, &self.url, &report.body())
-                .await?;
+            let response = self.sessions.post(&self.url, &report.body()).await?;
             if response.status().is_success() {
                 Ok(())
             } else {
@@ -114,7 +110,6 @@ pub(crate) fn spawn_claim_window_reports(
             site_url.trim_end_matches('/')
         ),
         sessions,
-        client: reqwest::Client::new(),
     };
     tokio::spawn(async move {
         let mut reporter = ClaimWindowReporter::default();
