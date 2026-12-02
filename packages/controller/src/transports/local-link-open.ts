@@ -18,7 +18,13 @@ import {
     type LinkWebSocket,
     webSocketPipe,
 } from './link-pipes.ts'
-import { LocalLink, type LocalLinkOptions, linkClosed } from './local-link.ts'
+import {
+    type AttachLinkPipe,
+    LocalLink,
+    type LocalLinkOptions,
+    linkClosed,
+} from './local-link.ts'
+import { UpdaterLink, type UpdaterLinkOptions } from './updater-link.ts'
 
 /** The port Core serves Local links on: TCP for the app, UDP for WebRTC. */
 export const LOCAL_LINK_PORT = 6368
@@ -170,16 +176,25 @@ function impostor(): ApiError {
     )
 }
 
+type OpenVerifiedChannelOptions = {
+    controllerId: string
+    /** Hands the offer to the Controller and returns its signed answer. */
+    exchange: (offer: string) => Promise<unknown>
+    signal: AbortSignal
+    createPeerConnection?: () => LinkPeerConnection
+}
+
 /**
- * Opens the browser's Local link to `controllerId`. Refuses the link with
- * `controller_id_mismatch`, before anything is sent on it, when the answer
- * is not signed by the key that Controller ID derives from, or does not
- * answer this offer.
+ * Opens a host-only data channel whose answer the Controller signed. Refuses
+ * it with `controller_id_mismatch`, before anything is sent on it, when the
+ * answer is not signed by the key `controllerId` derives from, or does not
+ * answer this offer. Returns the open channel, and a close that also closes
+ * the peer connection.
  */
-export async function openWebRtcLink(
-    options: OpenWebRtcLinkOptions
-): Promise<LocalLink> {
-    const { controllerId, setup, signal } = options
+async function openVerifiedChannel(
+    options: OpenVerifiedChannelOptions
+): Promise<{ attach: AttachLinkPipe; close: () => void }> {
+    const { controllerId, signal } = options
     const peer = (options.createPeerConnection ?? browserPeerConnection)()
     const close = () => peer.close()
     signal.addEventListener('abort', close, { once: true })
@@ -194,16 +209,10 @@ export async function openWebRtcLink(
         )
         const offer = peer.localDescription?.sdp
         if (!offer) throw new ApiError('webrtc_failed', 'No offer was made')
-        const setupId = await setup.postOffer({ controllerId, offer })
-        const signed = await awaitAnswer(
-            setup,
-            setupId,
-            signal,
-            options.answerPollMs ?? 250
-        )
+        const signed = await options.exchange(offer)
         let answer: string
         try {
-            ;({ answer } = verifyLocalLinkAnswer(JSON.parse(signed), {
+            ;({ answer } = verifyLocalLinkAnswer(signed, {
                 controllerId,
                 offer,
             }))
@@ -221,15 +230,74 @@ export async function openWebRtcLink(
             },
             () => channel.readyState === 'open'
         )
-        const link = new LocalLink(dataChannelPipe(channel), options.link)
-        link.closed.addEventListener('abort', close, { once: true })
-        return link
+        return { attach: dataChannelPipe(channel), close }
     } catch (error) {
         close()
         throw signal.aborted ? linkClosed() : error
     } finally {
         signal.removeEventListener('abort', close)
     }
+}
+
+/**
+ * Opens the browser's Local link to `controllerId`, through the Convex
+ * setup mailbox. Refuses the link with `controller_id_mismatch` when the
+ * answer does not verify (see `openVerifiedChannel`).
+ */
+export async function openWebRtcLink(
+    options: OpenWebRtcLinkOptions
+): Promise<LocalLink> {
+    const { controllerId, setup, signal } = options
+    const { attach, close } = await openVerifiedChannel({
+        controllerId,
+        signal,
+        ...(options.createPeerConnection && {
+            createPeerConnection: options.createPeerConnection,
+        }),
+        exchange: async (offer) => {
+            const setupId = await setup.postOffer({ controllerId, offer })
+            const signed = await awaitAnswer(
+                setup,
+                setupId,
+                signal,
+                options.answerPollMs ?? 250
+            )
+            try {
+                return JSON.parse(signed)
+            } catch {
+                throw impostor()
+            }
+        },
+    })
+    const link = new LocalLink(attach, options.link)
+    link.closed.addEventListener('abort', close, { once: true })
+    return link
+}
+
+export type OpenUpdaterLinkOptions = {
+    controllerId: string
+    /**
+     * Sends the offer to Core as an `openUpdaterLink` request on the Local
+     * link, and returns Core's signed answer for the Updater.
+     */
+    exchange: (offer: string) => Promise<unknown>
+    signal: AbortSignal
+    createPeerConnection?: () => LinkPeerConnection
+    link?: UpdaterLinkOptions
+}
+
+/**
+ * Opens the browser's link to the Updater (ADR-0044). Core passes the offer
+ * to the Updater and signs its answer with the Controller identity key, so
+ * the link is refused unless that signature verifies, as for Core's own.
+ */
+export async function openUpdaterLink(
+    options: OpenUpdaterLinkOptions
+): Promise<UpdaterLink> {
+    const { attach, close } = await openVerifiedChannel(options)
+    const link = new UpdaterLink(attach, options.link)
+    link.closed.addEventListener('abort', close, { once: true })
+    return link
 }
 
 /** A WebSocket before it opens. */

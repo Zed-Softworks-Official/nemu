@@ -80,6 +80,7 @@ import { type LocalLink, LocalLinkCarrier } from './transports/local-link.ts'
 import {
     convexLocalLinkSetup,
     type LocalLinkSetupApi,
+    openUpdaterLink,
     openWebRtcLink,
 } from './transports/local-link-open.ts'
 import { type RelayApi, RelayTransport } from './transports/relay.ts'
@@ -88,6 +89,7 @@ import type {
     ServiceLogTail,
     ServiceLogTailListener,
 } from './transports/types.ts'
+import type { UpdaterLink } from './transports/updater-link.ts'
 import {
     type FollowedUpdate,
     UpdateFollower,
@@ -146,6 +148,18 @@ export type ControllerConnectors = {
         controllerId: string
         signal: AbortSignal
     }) => Promise<LocalLink>
+    /**
+     * Opens the browser's link to the Updater (ADR-0044), with `exchange`
+     * carrying the offer to Core over the Local link. With it, the Update
+     * follower reads the Updater link; without it, as in the app, it reads
+     * the Updater's plain-HTTP status. The default opens a WebRTC link where
+     * the platform has one.
+     */
+    openUpdaterLink?: (options: {
+        controllerId: string
+        exchange: (offer: string) => Promise<unknown>
+        signal: AbortSignal
+    }) => Promise<UpdaterLink>
 }
 
 /**
@@ -263,6 +277,9 @@ export class ControllerConnection {
     private readonly lanBackoff = new LanBackoff()
     /** When a Local link was last tried, in ms; never at first. */
     private localLinkTriedAt = Number.NEGATIVE_INFINITY
+    /** The browser's Updater link, kept open while Core is reachable. */
+    private updaterLink: UpdaterLink | null = null
+    private updaterLinkOpening: AbortController | null = null
     private closedUnsub: (() => void) | null = null
 
     constructor(options: ControllerConnectionOptions) {
@@ -285,6 +302,7 @@ export class ControllerConnection {
             },
             probeLanUpdateStatus: (url) => probeLanUpdateStatus(url),
             openLocalLink: browserLocalLink(options),
+            openUpdaterLink: browserUpdaterLink(),
             ...options.connectors,
         }
         this.updates = new UpdateFollower({
@@ -292,7 +310,7 @@ export class ControllerConnection {
             source: {
                 controllerId: () => this.activeControllerId(),
                 readReleaseStatus: () => this.readReleaseStatus(),
-                probeLan: () => this.probeLanUpdateStatus(),
+                probeLan: () => this.readUpdaterStatus(),
                 readRole: async () => (await this.getSession()).role,
             },
         })
@@ -405,6 +423,7 @@ export class ControllerConnection {
             this.reprobeTimer = null
         }
         this.updates.stop()
+        this.closeUpdaterLink()
         this.teardownTransport()
         this.setUnreachable(null)
         this.setStatus(statusFromMode('offline'))
@@ -747,6 +766,67 @@ export class ControllerConnection {
             }
             throw error
         }
+    }
+
+    /**
+     * The Updater's status while Core may be down: over the Updater link in
+     * the browser, over plain HTTP on 6369 in the app.
+     */
+    private async readUpdaterStatus(): Promise<LanUpdateStatus | null> {
+        if (!this.connectors.openUpdaterLink) {
+            return await this.probeLanUpdateStatus()
+        }
+        this.keepUpdaterLink()
+        return (await this.updaterLink?.readStatus()) ?? null
+    }
+
+    /**
+     * Opens the Updater link through Core unless one is open or opening.
+     * Only a Local link to Core can set one up; once Core answers on one
+     * again, the next call reopens a link the Updater closed.
+     */
+    private keepUpdaterLink(): void {
+        const open = this.connectors.openUpdaterLink
+        const core = this.transport
+        const controllerId = this.activeControllerId()
+        if (!this.started || !open || !controllerId) return
+        if (this.status.mode !== 'lan' || !core?.openUpdaterLink) return
+        if (this.updaterLink?.isOpen() || this.updaterLinkOpening) return
+        const opening = new AbortController()
+        this.updaterLinkOpening = opening
+        open({
+            controllerId,
+            exchange: (offer) =>
+                core.openUpdaterLink?.(offer) ??
+                Promise.reject(notConnected('Core cannot open the link')),
+            signal: opening.signal,
+        })
+            .then((link) => {
+                if (opening.signal.aborted) return link.close()
+                this.updaterLink = link
+                link.closed.addEventListener(
+                    'abort',
+                    () => {
+                        if (this.updaterLink === link) this.updaterLink = null
+                        this.keepUpdaterLink()
+                    },
+                    { once: true }
+                )
+            })
+            .catch(() => {})
+            .finally(() => {
+                if (this.updaterLinkOpening === opening) {
+                    this.updaterLinkOpening = null
+                }
+            })
+    }
+
+    private closeUpdaterLink(): void {
+        this.updaterLinkOpening?.abort()
+        this.updaterLinkOpening = null
+        const link = this.updaterLink
+        this.updaterLink = null
+        link?.close()
     }
 
     private async probeLanUpdateStatus(): Promise<LanUpdateStatus | null> {
@@ -1149,6 +1229,7 @@ export class ControllerConnection {
         }
         if (!this.attachIfCurrent(link, signal)) return false
         this.setStatus({ ...statusFromMode('lan'), controllerId })
+        this.keepUpdaterLink()
         return true
     }
 
@@ -1398,6 +1479,12 @@ function browserLocalLink(
     const setup = convexLocalLinkSetup(convex, localLinkSetupApi)
     return ({ controllerId, signal }) =>
         openWebRtcLink({ controllerId, setup, signal })
+}
+
+/** The browser's default: a WebRTC link to the Updater, set up through Core. */
+function browserUpdaterLink(): ControllerConnectors['openUpdaterLink'] {
+    if (typeof RTCPeerConnection !== 'function') return undefined
+    return (options) => openUpdaterLink(options)
 }
 
 /** Settles as `work` does, or rejects once `signal` aborts first. */

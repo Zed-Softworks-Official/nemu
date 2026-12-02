@@ -45,6 +45,7 @@ import {
     accessClientApprovalRelayReplySchemas,
     accessClientApprovalRelayRequestSchemas,
 } from './local-pairing.ts'
+import { signedLocalLinkAnswerSchema } from './relay-crypto/local-link-answer.ts'
 import {
     serviceLogRequestSchema,
     serviceLogSnapshotSchema,
@@ -180,6 +181,8 @@ export const controllerRequestSchema = z.union([
         type: z.literal('switchReleaseChannel'),
         channel: releaseChannelSchema,
     }),
+    /** A browser's offer for its Updater link (ADR-0044); Local link only. */
+    z.object({ type: z.literal('openUpdaterLink'), offer: z.string() }),
     z.object({ type: z.literal('getSession') }),
     z.object({ type: z.literal('getSystemStatus') }),
     z.object({
@@ -195,8 +198,9 @@ export type ControllerRequest = z.infer<typeof controllerRequestSchema>
 /**
  * Controller requests the Controller runs only on a Local link (ADR-0044),
  * as `LocalLinkOnly` in Core: Matter pairing codes and Wi-Fi credentials
- * (ADR-0034, until NEM-98), and a Service log tail, which streams. A client
- * never seals one for the Relay.
+ * (ADR-0034, until NEM-98), a Service log tail, which streams, and the
+ * Updater link, which needs a Local link to Core. A client never seals one
+ * for the Relay.
  */
 export const LOCAL_LINK_ONLY_REQUESTS: ReadonlySet<ControllerRequest['type']> =
     new Set<ControllerRequest['type']>([
@@ -204,6 +208,7 @@ export const LOCAL_LINK_ONLY_REQUESTS: ReadonlySet<ControllerRequest['type']> =
         'getMatterWifi',
         'saveMatterWifi',
         'tailServiceLog',
+        'openUpdaterLink',
     ])
 
 /** One reply, as a sealed response's plaintext. */
@@ -253,6 +258,8 @@ export const controllerReplySchema = z.union([
     switchReleaseChannelResponseSchema.extend({
         type: z.literal('switchReleaseChannel'),
     }),
+    /** The Updater's answer, signed by the Controller, which vouches for it. */
+    signedLocalLinkAnswerSchema.extend({ type: z.literal('updaterLink') }),
     ...commissioningReplySchemas,
     sessionResponseSchema.extend({ type: z.literal('session') }),
     systemStatusSchema.extend({ type: z.literal('systemStatus') }),
