@@ -224,6 +224,18 @@ function errorMessage(err: unknown): string {
     return err instanceof Error && err.message ? err.message : MESSAGES.unknown
 }
 
+/** Why no Local link opened: an impostor, a Controller still installing, or no route. */
+function linkRefusal(err: unknown): PairingFailureReason {
+    if (!(err instanceof ApiError)) return 'not_on_home_network'
+    if (err.code === CONTROLLER_ID_MISMATCH_ERROR_CODE) {
+        return 'controller_id_mismatch'
+    }
+    if (err.code === CONTROLLER_UNREGISTERED_ERROR_CODE) {
+        return 'controller_unregistered'
+    }
+    return 'not_on_home_network'
+}
+
 type Found =
     | { kind: 'found'; baseUrl: string; identity: RegisteredIdentity }
     | { kind: 'wrongHome' }
@@ -396,12 +408,7 @@ export function createAccessClientPairing(
             link = await linkOptions.openLocalLink(opening)
         } catch (err) {
             if (!current(id)) return
-            set(
-                err instanceof ApiError &&
-                    err.code === CONTROLLER_ID_MISMATCH_ERROR_CODE
-                    ? failure('controller_id_mismatch')
-                    : failure('not_on_home_network')
-            )
+            set(failure(linkRefusal(err)))
             return
         }
         try {
