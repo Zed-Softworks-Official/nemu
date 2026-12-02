@@ -32,15 +32,14 @@ import { SelectHomeScreen } from '~/components/select-home-screen'
 import { Button } from '~/components/ui/button'
 import {
     createMemoryHomeSubnetStore,
+    createMemoryTypedAddressStore,
     fakePhoneNetwork,
+    idleLocalLink,
+    noLocalLink,
     pairedServices,
 } from '~/test/home-session-services'
 
-const LAKE: MobileHome = {
-    controllerId: 'lake',
-    name: 'Lake House',
-    lanHostname: 'lake.local',
-}
+const LAKE: MobileHome = { controllerId: 'lake', name: 'Lake House' }
 const CITY: MobileHome = { controllerId: 'city', name: 'City Flat' }
 
 function Session() {
@@ -85,9 +84,15 @@ function setup(options?: {
             },
         },
         homeSubnetStore: createMemoryHomeSubnetStore(),
+        typedAddressStore: createMemoryTypedAddressStore(),
         network: fakePhoneNetwork(controller),
+        // mDNS finds the Home's address; its Local link carries the
+        // handshakes `pairOnLink` stands in for.
+        browseLan: async () => [{ host: '192.168.1.20' }],
+        openLink: async () => idleLocalLink(),
         connectors: {
             ...fakeControllerConnectors(controller),
+            openLocalLink: noLocalLink,
             discover: async () =>
                 controller.lanReachable
                     ? {
@@ -103,7 +108,7 @@ function setup(options?: {
                 return controller.identity()
             },
         },
-        pairOnLan: async (_home, _baseUrl, staging, progress) => {
+        pairOnLink: async (_home, _link, staging, progress) => {
             progress.onStep?.({ step: 'pairing' })
             await options?.pairStep?.(progress)
             await pairFakeAccessClient(controller, staging)
@@ -324,6 +329,39 @@ describe('Returning to a paired Home', () => {
         )
     })
 
+    it('opens its Local link at the typed address and the addresses mDNS finds, never the LAN HTTP routes', async () => {
+        const { tree, controller, services } = await pairedSetup()
+        const fake = fakeControllerConnectors(controller)
+        const linkUrls: string[] = []
+        services.typedAddressStore.set('lake', '192.168.1.50')
+        services.browseLan = async () => [
+            { host: '192.168.1.20' },
+            // mDNS ties this one to another Controller: it is not tried.
+            { host: '192.168.1.21', controllerId: 'studio' },
+        ]
+        services.openLink = async (url) => {
+            linkUrls.push(url)
+            throw new Error('refused')
+        }
+        // The Controller answers on the LAN, but only Local links and the
+        // Relay are the app's paths to it.
+        services.connectors = {
+            // Every address the phone asks answers as this Home.
+            identify: async () => controller.identity(),
+            createRelayTransport: fake.createRelayTransport,
+        }
+        await render(tree([LAKE]))
+
+        await screen.findByText('Controlling Lake House via relay')
+        expect(linkUrls).toEqual([
+            'ws://192.168.1.50:6368/link',
+            'ws://192.168.1.20:6368/link',
+        ])
+        expect(controller.connectedTransports()).toEqual([
+            expect.objectContaining({ mode: 'relay' }),
+        ])
+    })
+
     it('asks to pair again at home once the Controller revokes this phone', async () => {
         const { tree, controller, keyStore, record } = await pairedSetup()
         controller.revokeAccessClient(record.enrollment.accessClientId)
@@ -414,7 +452,7 @@ describe('Home-network reach while the Controller is unreachable', () => {
     async function phoneAt(network: PhoneNetwork) {
         const controller = new FakeController({
             controllerId: 'lake',
-            baseUrl: 'https://lake.lan.nemu.sh:6368',
+            baseUrl: 'http://192.168.1.20:6368',
         })
         controller.lanReachable = network.lanReachable ?? true
         const { services, keyStore } = await pairedServices(controller)
