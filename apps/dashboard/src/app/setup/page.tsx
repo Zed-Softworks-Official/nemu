@@ -4,58 +4,50 @@ import { useAuth } from '@clerk/nextjs'
 import { api, useConvex, useQuery } from '@nemu/cloud'
 import {
     type AccessClientPairingState,
-    buildTlsTrustUrl,
-    claimLinkController,
+    type ControllerOnYourNetwork,
+    claimLinkControllerId,
+    controllersOnYourNetwork,
+    convexLocalLinkSetup,
     createAccessClientPairing,
     discardLegacyClientTokens,
-    discoverController,
     getRememberedControllerId,
-    identifyController,
-    isLanControllerOrigin,
-    lanDiscoveryCandidates,
-    lanUrlsFromHostnames,
+    openWebRtcLink,
     type PairAgainReason,
-    pairLocally,
-    setRememberedBaseUrl,
+    pairOverLocalLink,
     setRememberedControllerId,
-    TLS_TRUSTED_MESSAGE,
     useController,
 } from '@nemu/controller'
-import { isPairAgainReason, type RegisteredIdentity } from '@nemu/protocol'
+import { isPairAgainReason } from '@nemu/protocol'
 import { Button } from '@nemu/ui/components/button'
 import { Input } from '@nemu/ui/components/input'
 import { useRouter } from 'next/navigation'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { dashboardKeyStore } from '~/lib/access-client-keys'
+import { CONVEX_SITE_URL, localLinkSetupApi } from '~/lib/local-link'
 
-/** The Controller this browser pairs with, and where to look for it. */
+/** The Controller this browser pairs with over a Local link. */
 type Target = {
     controllerId: string
     name: string
-    lanCandidates: string[]
 }
 
 type Phase = 'discover' | 'pairing' | 'finish' | 'saving'
 
-/** What the claim link's Controller said about itself. */
+/** The Controller a claim link names (`/setup?controller=<Controller ID>`). */
 type Claim =
     | { kind: 'none' }
     | { kind: 'invalid' }
-    | { kind: 'checking'; baseUrl: string }
-    | { kind: 'unreachable'; baseUrl: string }
-    /** Not registered with Nemu cloud yet (ADR-0041); checked again soon. */
-    | { kind: 'connecting'; baseUrl: string; name: string }
-    | { kind: 'ready'; baseUrl: string; identity: RegisteredIdentity }
+    | { kind: 'link'; controllerId: string }
 
-/** How soon to ask again while the Controller is still connecting. */
-const CONNECTING_POLL_MS = 3_000
+/** The Controllers on this network waiting to be claimed. */
+type OnYourNetwork =
+    | { kind: 'looking' }
+    | { kind: 'listed'; controllers: ControllerOnYourNetwork[] }
+    | { kind: 'failed' }
 
 const CONVEX_PAIR_TIMEOUT_MS = 15_000
 const CONVEX_PAIR_POLL_MS = 1_000
-
-/** Keeps the claim link across the TLS trust page, which drops its query. */
-const CLAIM_LINK_KEY = 'nemu.setup.claimLink'
 
 const UNSUPPORTED_BROWSER_MESSAGE =
     'This browser can’t keep the keys Nemu needs to pair. On iPhone or iPad, use the Nemu app instead. On a computer, use Chrome, Edge or Firefox.'
@@ -104,28 +96,11 @@ function pairAgainMessage(reason: string | null): string | null {
         : 'Pair this browser again at home.'
 }
 
-/** The claim link from `?controller=`, or the one kept across the trust page. */
-function readClaimLink(params: URLSearchParams): string | null {
-    const fromQuery = params.get('controller')
-    try {
-        if (fromQuery !== null) {
-            sessionStorage.setItem(CLAIM_LINK_KEY, fromQuery)
-            return fromQuery
-        }
-        return params.get('trusted') === '1'
-            ? sessionStorage.getItem(CLAIM_LINK_KEY)
-            : null
-    } catch {
-        return fromQuery
-    }
-}
-
-function isIssuedHostname(url: string): boolean {
-    try {
-        return new URL(url).hostname.endsWith('.lan.nemu.sh')
-    } catch {
-        return false
-    }
+/** What `?controller=` names, if anything. */
+function readClaim(params: URLSearchParams): Claim {
+    if (!params.has('controller')) return { kind: 'none' }
+    const controllerId = claimLinkControllerId(params.toString())
+    return controllerId ? { kind: 'link', controllerId } : { kind: 'invalid' }
 }
 
 function defaultLabel(): string {
@@ -191,34 +166,103 @@ function PairingProgress(props: {
     }
 }
 
+/** A claim link names a Controller by ID only; it has no name until it pairs. */
+const NEW_CONTROLLER_NAME = 'your new controller'
+
+function OnYourNetworkList(props: {
+    listing: OnYourNetwork
+    disabled: boolean
+    onClaim: (target: Target) => void
+    onLookAgain: () => void
+}) {
+    const { listing } = props
+    if (listing.kind === 'looking') {
+        return (
+            <output className="block text-muted-foreground text-sm">
+                Looking for controllers on this network…
+            </output>
+        )
+    }
+    const lookAgain = (
+        <Button onClick={props.onLookAgain} type="button" variant="outline">
+            Look again
+        </Button>
+    )
+    if (listing.kind === 'failed') {
+        return (
+            <div className="space-y-2 rounded-xl border border-border/80 bg-muted/30 p-4 text-sm">
+                <p role="alert">
+                    Couldn’t check for controllers on this network. Check your
+                    connection and look again.
+                </p>
+                {lookAgain}
+            </div>
+        )
+    }
+    if (listing.controllers.length === 0) {
+        return (
+            <div className="space-y-2 rounded-xl border border-border/80 bg-muted/30 p-4 text-sm">
+                <p className="font-medium">
+                    No controller on this network is waiting to be claimed.
+                </p>
+                <p className="text-muted-foreground text-xs leading-relaxed">
+                    Open the claim link the installer printed, on a device on
+                    the same network as the controller. If its Claim window has
+                    closed, run <code>nemu-core claim open</code> on the
+                    controller’s host.
+                </p>
+                {lookAgain}
+            </div>
+        )
+    }
+    return (
+        <div className="space-y-2">
+            <p className="font-medium text-sm">On your network</p>
+            {listing.controllers.map((controller) => (
+                <div
+                    className="flex items-center justify-between gap-2 rounded-xl border border-border/80 bg-muted/30 p-4 text-sm"
+                    key={controller.controllerId}
+                >
+                    <div className="min-w-0">
+                        <p className="font-medium">{controller.name}</p>
+                        <p className="text-muted-foreground text-xs">
+                            Waiting to be claimed
+                        </p>
+                    </div>
+                    <Button
+                        aria-label={`Claim ${controller.name}`}
+                        disabled={props.disabled}
+                        onClick={() => props.onClaim(controller)}
+                        type="button"
+                    >
+                        Claim
+                    </Button>
+                </div>
+            ))}
+        </div>
+    )
+}
+
 export default function SetupPage() {
     const router = useRouter()
     const { reprobe } = useController()
     const { isSignedIn, getToken } = useAuth()
     const convex = useConvex()
-    const mine = useQuery(api.controllers.listMine, isSignedIn ? {} : 'skip')
     const invitations = useQuery(
         api.invitations.listMine,
         isSignedIn ? {} : 'skip'
     )
-    const issuedUrls = useMemo(
-        () => lanUrlsFromHostnames((mine ?? []).map((row) => row.lanHostname)),
-        [mine]
-    )
-    const hasIssuedHostname = issuedUrls.length > 0
 
     const [phase, setPhase] = useState<Phase>('discover')
-    const [manualUrl, setManualUrl] = useState('')
     const [label, setLabel] = useState(defaultLabel)
-    const [claim, setClaim] = useState<Claim>({ kind: 'none' })
+    const [claim, setClaim] = useState<Claim | null>(null)
+    const [listing, setListing] = useState<OnYourNetwork>({ kind: 'looking' })
     const [target, setTarget] = useState<Target | null>(null)
     const [pairing, setPairing] = useState<AccessClientPairingState>({
         phase: 'idle',
     })
     const [finishId, setFinishId] = useState<string | null>(null)
     const [error, setError] = useState<string | null>(null)
-    const [busy, setBusy] = useState(false)
-    const [trustOpened, setTrustOpened] = useState(false)
     const [pairAgain, setPairAgain] = useState<string | null>(null)
     // Pairing needs non-extractable Web Crypto Ed25519 and X25519 keys
     // (ADR-0001); null while the check runs.
@@ -248,41 +292,25 @@ export default function SetupPage() {
 
     useEffect(() => () => machine.current?.cancel(), [])
 
-    const checkClaim = useCallback(
-        async (baseUrl: string, { again = false } = {}) => {
-            if (!again) setClaim({ kind: 'checking', baseUrl })
-            try {
-                const identity = await identifyController(baseUrl)
-                setClaim(
-                    identity.registered
-                        ? { kind: 'ready', baseUrl, identity }
-                        : { kind: 'connecting', baseUrl, name: identity.name }
-                )
-            } catch {
-                setClaim({ kind: 'unreachable', baseUrl })
-            }
-        },
-        []
-    )
-
-    useEffect(() => {
-        if (claim.kind !== 'connecting') return
-        const timer = window.setTimeout(
-            () => void checkClaim(claim.baseUrl, { again: true }),
-            CONNECTING_POLL_MS
-        )
-        return () => window.clearTimeout(timer)
-    }, [claim, checkClaim])
+    const lookOnYourNetwork = useCallback(async () => {
+        setListing({ kind: 'looking' })
+        try {
+            const token = await getTokenRef.current({ template: 'convex' })
+            if (!token) throw new Error('Signed out')
+            const controllers = await controllersOnYourNetwork({
+                siteUrl: CONVEX_SITE_URL,
+                token,
+            })
+            setListing({ kind: 'listed', controllers })
+        } catch {
+            setListing({ kind: 'failed' })
+        }
+    }, [])
 
     useEffect(() => {
         const params = new URLSearchParams(window.location.search)
         setPairAgain(pairAgainMessage(params.get('pairAgain')))
-        const link = readClaimLink(params)
-        if (link !== null) {
-            const baseUrl = claimLinkController(link)
-            if (baseUrl) void checkClaim(baseUrl)
-            else setClaim({ kind: 'invalid' })
-        }
+        setClaim(readClaim(params))
         // Only keys count: a bearer token from before them is not paired.
         const rememberedId = getRememberedControllerId()
         if (!rememberedId) return
@@ -298,7 +326,15 @@ export default function SetupPage() {
         return () => {
             live = false
         }
-    }, [checkClaim])
+    }, [])
+
+    const looksOnYourNetwork =
+        browserSupported === true &&
+        isSignedIn === true &&
+        claim?.kind === 'none'
+    useEffect(() => {
+        if (looksOnYourNetwork) void lookOnYourNetwork()
+    }, [looksOnYourNetwork, lookOnYourNetwork])
 
     const finish = useCallback(
         async (controllerId: string) => {
@@ -325,20 +361,26 @@ export default function SetupPage() {
             setTarget(next)
             setPhase('pairing')
             const clientLabel = label.trim() || defaultLabel()
-            let baseUrl: string | null = null
+            const setup = convexLocalLinkSetup(convex, localLinkSetupApi)
             const run = createAccessClientPairing({
-                home: { controllerId: next.controllerId, name: next.name },
-                lanCandidates: next.lanCandidates,
+                home: next,
                 keyStore: dashboardKeyStore,
-                identify: (url) => identifyController(url),
+                // A Local link (ADR-0044): opened only once the Controller's
+                // answer verifies against `next.controllerId`, and only over a
+                // direct route on the Home network.
+                openLocalLink: (signal) =>
+                    openWebRtcLink({
+                        controllerId: next.controllerId,
+                        setup,
+                        signal,
+                    }),
                 // Local pairing (ADR-0039): the Controller proves itself with
                 // the key its Controller ID derives from, this browser proves
                 // its Account with a `nemu-pairing` Clerk token. The Controller
                 // decides whether this claims a new Controller, accepts an
                 // Invitation or waits for a Member's approval.
-                pairOnLan: async (url, staging, progress) => {
-                    baseUrl = url
-                    await pairLocally(url, {
+                pairOnLocalLink: async (link, staging, progress) => {
+                    await pairOverLocalLink(link, {
                         ...progress,
                         controllerId: next.controllerId,
                         clientLabel,
@@ -353,101 +395,14 @@ export default function SetupPage() {
                 setPairing(state)
                 if (state.phase !== 'paired') return
                 setRememberedControllerId(state.controllerId)
-                if (baseUrl) setRememberedBaseUrl(baseUrl)
                 // A bearer token from before Access Client keys is dead.
                 discardLegacyClientTokens()
                 void finish(state.controllerId)
             })
             void run.start()
         },
-        [finish, label]
+        [convex, finish, label]
     )
-
-    const handleDiscover = useCallback(async () => {
-        setBusy(true)
-        setError(null)
-        try {
-            const candidates = lanDiscoveryCandidates([
-                ...issuedUrls,
-                ...(manualUrl.trim() ? [manualUrl.trim()] : []),
-            ])
-            const probe = await discoverController(candidates)
-            if (!probe) {
-                throw new Error(
-                    'No controller found on the LAN. Use Trust controller, continue past the browser warning, and you will come back here.'
-                )
-            }
-            const identity = await identifyController(probe.baseUrl)
-            if (!identity.registered) {
-                setClaim({
-                    kind: 'connecting',
-                    baseUrl: probe.baseUrl,
-                    name: identity.name,
-                })
-                return
-            }
-            startPairing({
-                controllerId: identity.controllerId,
-                name: identity.name,
-                lanCandidates: [probe.baseUrl],
-            })
-        } catch (err) {
-            setError(err instanceof Error ? err.message : 'Discovery failed')
-        } finally {
-            setBusy(false)
-        }
-    }, [issuedUrls, manualUrl, startPairing])
-
-    function handleTrustController(controllerBase: string) {
-        const returnTo = `${window.location.origin}/setup`
-        const url = buildTlsTrustUrl(controllerBase, returnTo)
-        setTrustOpened(true)
-        setError(null)
-        const popup = window.open(url, 'nemu-tls-trust', 'width=520,height=640')
-        if (!popup) {
-            window.location.assign(url)
-        }
-    }
-
-    const claimUrl =
-        claim.kind === 'checking' ||
-        claim.kind === 'unreachable' ||
-        claim.kind === 'connecting' ||
-        claim.kind === 'ready'
-            ? claim.baseUrl
-            : null
-
-    // Back from the trust page: try again where this browser left off.
-    const resume = useRef<() => void>(() => {})
-    resume.current = () => {
-        if (phase === 'pairing' && target) startPairing(target)
-        else if (claimUrl) void checkClaim(claimUrl)
-        else void handleDiscover()
-    }
-
-    useEffect(() => {
-        const params = new URLSearchParams(window.location.search)
-        if (params.get('trusted') === '1') {
-            router.replace('/setup')
-            // A kept claim link is checked again on mount instead.
-            if (readClaimLink(params) === null) resume.current()
-        }
-
-        function onMessage(event: MessageEvent) {
-            if (
-                typeof event.data !== 'object' ||
-                event.data === null ||
-                event.data.type !== TLS_TRUSTED_MESSAGE ||
-                !isLanControllerOrigin(event.origin)
-            ) {
-                return
-            }
-            resume.current()
-        }
-
-        window.addEventListener('message', onMessage)
-        return () => window.removeEventListener('message', onMessage)
-    }, [router])
 
     function handleBack() {
         machine.current?.cancel()
@@ -464,8 +419,6 @@ export default function SetupPage() {
         pairing.phase !== 'failed' &&
         pairing.phase !== 'paired' &&
         pairing.phase !== 'cancelled'
-    const trustTarget =
-        target?.lanCandidates.find((url) => !isIssuedHostname(url)) ?? null
 
     return (
         <div className="space-y-6">
@@ -502,101 +455,50 @@ export default function SetupPage() {
 
             {browserSupported && phase === 'discover' ? (
                 <div className="space-y-4">
-                    {claim.kind === 'invalid' ? (
+                    {claim?.kind === 'invalid' ? (
                         <p
                             className="rounded-xl border border-border/80 bg-muted/30 p-4 text-sm"
                             role="alert"
                         >
-                            This claim link doesn’t point at a Nemu controller
-                            on your network, so it was ignored. Copy the link
-                            the installer printed and try again.
+                            This claim link doesn’t name a Nemu controller, so
+                            it was ignored. Copy the link the installer printed
+                            and try again.
                         </p>
                     ) : null}
-                    {claim.kind === 'checking' ? (
-                        <output className="block break-words rounded-xl border border-border/80 bg-muted/30 p-4 text-sm">
-                            Checking the controller at {claim.baseUrl}…
-                        </output>
-                    ) : null}
-                    {claim.kind === 'unreachable' ? (
-                        <div className="space-y-2 rounded-xl border border-border/80 bg-muted/30 p-4 text-sm">
-                            <p className="break-words font-medium">
-                                Can’t reach the controller at {claim.baseUrl}
-                            </p>
-                            <p className="text-muted-foreground text-xs leading-relaxed">
-                                Join the same network as the controller.
-                                {isIssuedHostname(claim.baseUrl)
-                                    ? ''
-                                    : ' If this is the first time, trust its certificate and you will come back here.'}
-                            </p>
-                            {isIssuedHostname(claim.baseUrl) ? (
-                                <Button
-                                    onClick={() =>
-                                        void checkClaim(claim.baseUrl)
-                                    }
-                                    type="button"
-                                    variant="outline"
-                                >
-                                    Try again
-                                </Button>
-                            ) : (
-                                <Button
-                                    onClick={() =>
-                                        handleTrustController(claim.baseUrl)
-                                    }
-                                    type="button"
-                                    variant="outline"
-                                >
-                                    {trustOpened
-                                        ? 'Waiting for browser trust…'
-                                        : 'Trust controller'}
-                                </Button>
-                            )}
-                        </div>
-                    ) : null}
-                    {claim.kind === 'connecting' ? (
-                        <div
-                            aria-live="polite"
-                            className="space-y-2 rounded-xl border border-border/80 bg-muted/30 p-4 text-sm"
-                        >
-                            <p className="font-medium">{claim.name}</p>
-                            <p className="text-muted-foreground text-xs leading-relaxed">
-                                This controller is still connecting to Nemu
-                                cloud. It can be claimed once it has finished.
-                            </p>
-                        </div>
-                    ) : null}
-                    {claim.kind === 'ready' ? (
+                    {claim?.kind === 'link' ? (
                         <div className="space-y-2 rounded-xl border border-border/80 bg-muted/30 p-4 text-sm">
                             <p className="font-medium">
-                                {claim.identity.claimable
-                                    ? `Claim ${claim.identity.name}`
-                                    : claim.identity.name}
+                                Claim your new controller
                             </p>
                             <p className="text-muted-foreground text-xs leading-relaxed">
-                                {claim.identity.claimable
-                                    ? 'This controller has no Owner yet. Claim it to make it your Home and become its Owner.'
-                                    : 'This controller already has an Owner. Pair to join it if you are invited or already a Member.'}
+                                Claim the controller the installer named to make
+                                it your Home and become its Owner. Stay on the
+                                same network as the controller.
                             </p>
                             <p className="break-all font-mono text-muted-foreground text-xs">
-                                {claim.baseUrl}
+                                {claim.controllerId}
                             </p>
                             <Button
                                 className="w-full"
                                 disabled={!label.trim()}
                                 onClick={() =>
                                     startPairing({
-                                        controllerId:
-                                            claim.identity.controllerId,
-                                        name: claim.identity.name,
-                                        lanCandidates: [claim.baseUrl],
+                                        controllerId: claim.controllerId,
+                                        name: NEW_CONTROLLER_NAME,
                                     })
                                 }
                             >
-                                {claim.identity.claimable
-                                    ? 'Claim controller'
-                                    : 'Pair controller'}
+                                Claim controller
                             </Button>
                         </div>
+                    ) : null}
+                    {claim?.kind === 'none' ? (
+                        <OnYourNetworkList
+                            disabled={!label.trim()}
+                            listing={listing}
+                            onClaim={startPairing}
+                            onLookAgain={() => void lookOnYourNetwork()}
+                        />
                     ) : null}
                     {invitations?.map((invitation) => (
                         <div
@@ -616,11 +518,6 @@ export default function SetupPage() {
                                     startPairing({
                                         controllerId: invitation.controllerId,
                                         name: invitation.homeName,
-                                        lanCandidates: lanDiscoveryCandidates(
-                                            lanUrlsFromHostnames([
-                                                invitation.lanHostname,
-                                            ])
-                                        ),
                                     })
                                 }
                                 type="button"
@@ -642,50 +539,6 @@ export default function SetupPage() {
                             value={label}
                         />
                     </div>
-                    <div className="space-y-2">
-                        <label
-                            className="font-medium text-sm"
-                            htmlFor="manual-url"
-                        >
-                            Controller address (optional)
-                        </label>
-                        <Input
-                            id="manual-url"
-                            onChange={(e) => setManualUrl(e.target.value)}
-                            placeholder="https://192.168.1.50:6368"
-                            value={manualUrl}
-                        />
-                    </div>
-                    <div className="flex flex-col gap-2">
-                        <Button
-                            className="w-full"
-                            disabled={busy || !label.trim()}
-                            onClick={() => void handleDiscover()}
-                            variant={
-                                claim.kind === 'ready' ? 'outline' : 'default'
-                            }
-                        >
-                            {busy ? 'Searching…' : 'Find controller'}
-                        </Button>
-                        {hasIssuedHostname ? null : (
-                            <Button
-                                className="w-full"
-                                disabled={busy}
-                                onClick={() => handleTrustController(manualUrl)}
-                                type="button"
-                                variant="outline"
-                            >
-                                {trustOpened
-                                    ? 'Waiting for browser trust…'
-                                    : 'Trust controller'}
-                            </Button>
-                        )}
-                    </div>
-                    <p className="text-muted-foreground text-xs leading-relaxed">
-                        {hasIssuedHostname
-                            ? 'Your controller has a trusted Nemu hostname. Find controller will try that address first.'
-                            : 'The browser warning has to appear on the controller itself. Continue past it and this page will resume automatically.'}
-                    </p>
                 </div>
             ) : null}
 
@@ -720,19 +573,6 @@ export default function SetupPage() {
                                 Back
                             </Button>
                         )}
-                        {pairingFailed &&
-                        pairing.reason === 'not_on_home_network' &&
-                        trustTarget ? (
-                            <Button
-                                onClick={() =>
-                                    handleTrustController(trustTarget)
-                                }
-                                type="button"
-                                variant="outline"
-                            >
-                                Trust controller
-                            </Button>
-                        ) : null}
                         {pairingFailed || pairing.phase === 'cancelled' ? (
                             <Button
                                 className="flex-1"
