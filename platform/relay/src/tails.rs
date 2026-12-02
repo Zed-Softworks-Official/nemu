@@ -83,7 +83,9 @@ pub(crate) async fn start(
         tail,
         key.clone(),
     ));
-    running.insert(key, task);
+    if let Some(replaced) = running.insert(key, task) {
+        replaced.abort();
+    }
     Ok(reply)
 }
 
