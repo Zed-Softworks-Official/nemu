@@ -747,6 +747,13 @@ async fn local_link_only_actions_are_refused_over_the_relay_and_pass_on_a_local_
                     .to_string(),
             ),
         ),
+        (
+            json!({ "type": "openUpdaterLink", "offer": "v=0" }),
+            (
+                "unsupported_action",
+                "The Updater link needs a Local link to the Controller.".to_string(),
+            ),
+        ),
     ];
     for (action, (code, message)) in cases {
         let sent = client.seal("relay", action);

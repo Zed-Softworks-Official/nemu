@@ -5,6 +5,7 @@ use crate::caller::AuthenticatedClient;
 use crate::error::{Error, Result};
 use crate::members::{require_active_member, require_owner};
 use crate::pairing::members::MembershipRefusal;
+use crate::relay_crypto::local_link_answer::{SignedAnswer, sign_answer};
 use crate::state::Home;
 use crate::updater_control::{self, ForwardError, ReleaseStatus};
 
@@ -106,6 +107,30 @@ pub async fn switch_release_channel(
         state.updater.as_ref(),
     )
     .map_err(forward_error)
+}
+
+/// Opens a browser's Updater link (ADR-0044) for any active Owner or Member.
+/// The Updater answers the offer, and Core signs that answer with the
+/// Controller identity key, which vouches for it: the browser trusts the
+/// Updater's link only because Core signed it.
+pub async fn open_updater_link(
+    state: &Home,
+    auth: &AuthenticatedClient,
+    offer: &str,
+) -> Result<SignedAnswer> {
+    require_active_member(state, auth).await?;
+    let link = state
+        .updater
+        .open_link(&auth.access_client_id.to_string(), offer)
+        .map_err(|message| Error::service_unavailable("updater_unavailable", message))?;
+    let identity = &state.identity;
+    Ok(sign_answer(
+        &identity.keypair.signing_key,
+        &identity.controller_id,
+        offer,
+        &link.answer,
+        &link.fingerprint,
+    ))
 }
 
 fn forward_error(error: ForwardError) -> Error {
