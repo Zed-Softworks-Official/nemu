@@ -163,7 +163,7 @@ impl Home {
 
     /// A path on a Local link nobody reads pushes from.
     fn local_link(&self) -> RequestPath {
-        RequestPath::LocalLink(self.state().local_links.open().0)
+        RequestPath::LocalLink(self.state().open_links.open().0)
     }
 
     /// Restarts Core on the same database and keys.
@@ -1313,7 +1313,7 @@ async fn a_push_goes_down_an_open_local_link_and_never_also_over_the_relay() {
     let mut relay = push_loop(&home);
     let mut phone_on_relay = phone.watch(&home, "phone-relay", None).await;
     let mut laptop_on_relay = laptop.watch(&home, "laptop-relay", None).await;
-    let (link, mut link_pushes) = home.state().local_links.open();
+    let (link, mut link_pushes) = home.state().open_links.open();
     let mut phone_on_link = phone
         .watch_on(&home, RequestPath::LocalLink(link), "phone-link", None)
         .await;

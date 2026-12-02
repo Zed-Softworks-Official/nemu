@@ -29,7 +29,7 @@ pub const MAX_LINKS_PER_CLIENT: usize = 4;
 pub struct LocalLinkId(u64);
 
 #[derive(Default)]
-pub struct LocalLinks {
+pub struct OpenLinks {
     open: Mutex<LinkTable>,
 }
 
@@ -67,7 +67,7 @@ impl Pushes {
     }
 }
 
-impl LocalLinks {
+impl OpenLinks {
     fn lock(&self) -> std::sync::MutexGuard<'_, LinkTable> {
         self.open.lock().unwrap_or_else(|e| e.into_inner())
     }

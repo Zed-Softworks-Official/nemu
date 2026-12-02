@@ -18,6 +18,7 @@ import {
     type DeviceEvent,
     type DeviceProtocol,
     deviceEventRefreshesInventory,
+    type HealthTrend,
     type HistoryQuery,
     type HistoryQueryRead,
     type HomeMeterDesignation,

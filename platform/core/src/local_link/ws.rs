@@ -14,7 +14,6 @@ use axum::routing::get;
 use super::{Carrier, serve};
 use crate::listen::Peers;
 use nemu_relay::RelayState;
-use nemu_relay::handler::RequestPath;
 
 /// The largest message the app may send, as for a browser's data channel.
 const MAX_MESSAGE_BYTES: usize = 32 * 1024 * 1024;

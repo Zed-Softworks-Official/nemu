@@ -16,7 +16,7 @@ use tokio::task::JoinHandle;
 use tracing::warn;
 use uuid::Uuid;
 
-use crate::local_links::LocalLinkId;
+use crate::open_links::LocalLinkId;
 use crate::state::RelayState;
 use nemu_home::caller::AuthenticatedClient;
 use nemu_home::pairing::tombstones::access_client_status;
@@ -98,7 +98,7 @@ async fn stream(
     key: TailKey,
 ) {
     let mut revocations = state.home.revocations.subscribe();
-    let link_closed = state.local_links.closed(link);
+    let link_closed = state.open_links.closed(link);
     tokio::pin!(link_closed);
     let mut counter = 0;
     let mut push = |message: JsonValue| {
@@ -110,7 +110,7 @@ async fn stream(
             message.to_string().as_bytes(),
             &state.home.identity.keypair.signing_key,
         )
-        .is_ok_and(|sealed| state.local_links.send(link, sealed))
+        .is_ok_and(|sealed| state.open_links.send(link, sealed))
     };
     while let Some(heard_at) = state.open_links.heard_at(link) {
         tokio::select! {

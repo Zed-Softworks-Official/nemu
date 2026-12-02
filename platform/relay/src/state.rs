@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use nemu_home::Home;
 
-use crate::local_links::LocalLinks;
+use crate::open_links::OpenLinks;
 use crate::registration::ControllerSessions;
 use crate::tails::ServiceLogTails;
 use crate::watches::CapabilityWatches;
@@ -31,7 +31,7 @@ pub struct RelayState {
     /// Live capability watches on either path (NEM-132). Memory only.
     pub capability_watches: Arc<CapabilityWatches>,
     /// The open Local links, where their Access Clients' pushes go.
-    pub local_links: Arc<LocalLinks>,
+    pub open_links: Arc<OpenLinks>,
     /// Service log tails, each on the Local link it started on.
     pub service_log_tails: Arc<ServiceLogTails>,
 }
@@ -42,7 +42,7 @@ impl RelayState {
             home,
             convex,
             capability_watches: Arc::default(),
-            local_links: Arc::default(),
+            open_links: Arc::default(),
             service_log_tails: Arc::default(),
         }
     }

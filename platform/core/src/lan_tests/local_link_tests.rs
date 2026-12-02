@@ -26,7 +26,8 @@ use super::service_log_tests::FakeLogReader;
 use crate::local_link::LocalLinks;
 use crate::local_link::OfferRefused;
 use nemu_home::relay_crypto::envelope::{
-    RequestHeader, RequestKeys, SealedRequest, SealedResponse, open_response, seal_request,
+    RequestHeader, RequestKeys, SealedPush, SealedRequest, SealedResponse, open_push,
+    open_response, seal_request,
 };
 use nemu_home::relay_crypto::local_link_answer::{AnswerPeer, sign_answer};
 use nemu_home::relay_crypto::replay::ReplayWindow;

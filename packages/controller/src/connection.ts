@@ -15,6 +15,7 @@ import {
     type Device,
     type DeviceCommand,
     type DeviceEvent,
+    type HealthTrend,
     type HistoryQuery,
     type HistoryQueryRead,
     type HomeMeterDesignation,

@@ -4,8 +4,12 @@
 //!
 //! - `{"type":"request","sealed":SealedRequest}`, answered with
 //!   `{"type":"response","sealed":SealedResponse}` when the handler answers.
-//! - `{"type":"handshake",...}`: a pairing handshake for a client with no
-//!   Access grant yet. Not answered yet; NEM-331 routes these.
+//! - `{"type":"handshake","message":{...}}`: a pairing handshake for a
+//!   client with no Access grant yet, answered with
+//!   `{"type":"handshake","message":{...}}`.
+//! - `{"type":"push","sealed":SealedPush}`, sent by the Controller: a
+//!   capability watch event or Service log line for an Access Client whose
+//!   pushes go down this link.
 //!
 //! Every message here is a Local link request: the carrier closes a link
 //! that is not inside the Home network before it reaches this module.
@@ -19,7 +23,7 @@ use serde_json::Value as JsonValue;
 
 use crate::handler::{LocalLinkId, RequestPath, handle_handshake, handle_sealed_request};
 use crate::state::RelayState;
-use nemu_home::relay_crypto::envelope::{SealedRequest, SealedResponse};
+use nemu_home::relay_crypto::envelope::{SealedPush, SealedRequest, SealedResponse};
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
@@ -38,6 +42,8 @@ enum Inbound {
 #[serde(tag = "type", rename_all = "camelCase")]
 enum Outbound {
     Response { sealed: SealedResponse },
+    Handshake { message: JsonValue },
+    Push { sealed: SealedPush },
 }
 
 /// Handles one message that arrived on Local link `link`, inside the Home
@@ -60,10 +66,9 @@ pub async fn handle_link_message(
     serde_json::to_vec(&reply).ok()
 }
 
-/// Where pairing handshakes on a Local link are answered. NEM-331 answers
-/// them; until then they are dropped.
-fn handshake(_path: RequestPath, _body: JsonValue) -> Option<Outbound> {
-    None
+/// The message that carries `push` down a Local link.
+pub fn push_message(push: SealedPush) -> Option<Vec<u8>> {
+    serde_json::to_vec(&Outbound::Push { sealed: push }).ok()
 }
 
 /// A browser's Local link offer from the Convex setup mailbox.

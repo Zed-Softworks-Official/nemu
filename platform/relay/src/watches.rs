@@ -43,7 +43,7 @@ use tracing::{debug, warn};
 use uuid::Uuid;
 
 use crate::handler::RequestPath;
-use crate::local_links::LocalLinks;
+use crate::open_links::OpenLinks;
 use crate::state::RelayState;
 use nemu_home::capabilities::CapabilityChange;
 use nemu_home::events::DeviceEvent;
@@ -146,7 +146,7 @@ impl CapabilityWatches {
         &self,
         plaintext: &[u8],
         signing_key: &SigningKey,
-        links: &LocalLinks,
+        links: &OpenLinks,
         now: Instant,
         to: Option<&[Uuid]>,
     ) -> Vec<Push> {
@@ -276,7 +276,7 @@ impl CapabilityPushes {
         self.state.capability_watches.seal(
             &plaintext,
             &self.state.home.identity.keypair.signing_key,
-            &self.state.local_links,
+            &self.state.open_links,
             now,
             None,
         )

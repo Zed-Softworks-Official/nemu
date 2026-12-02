@@ -19,11 +19,6 @@ import {
 } from './controller-auth.ts'
 import { deriveControllerId, isControllerId } from './controller-id.ts'
 import {
-    deriveControllerId,
-    isControllerId,
-    lanHostnameFor,
-} from './controller-id.ts'
-import {
     CpaceError,
     CpaceInitiator,
     CpaceResponder,

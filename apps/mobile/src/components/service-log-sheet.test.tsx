@@ -268,7 +268,7 @@ describe('Service log sheet on the Home network', () => {
         await openCoreLog(controller)
         await live()
 
-        await happen(() => controller.endEveryServiceLogTail(reason))
+        await happen(() => controller.endServiceLogTailsFromCore(reason))
         await happen(() => controller.appendServiceLog('after the end'))
 
         expect(await screen.findByText(title)).toBeTruthy()

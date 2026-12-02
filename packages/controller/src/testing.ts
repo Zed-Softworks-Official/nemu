@@ -239,6 +239,14 @@ export class FakeController {
     readonly serviceLogRequests: ({
         via: TransportMode
     } & ServiceLogRequest)[] = []
+    /** Service log tails Core started. */
+    readonly serviceLogTailRequests: ({
+        via: TransportMode
+    } & ServiceLogRequest)[] = []
+    private readonly serviceLogTails = new Set<{
+        transport: FakeTransport
+        listener: ServiceLogTailListener
+    }>()
     /** Transports that carried a session read. */
     readonly sessionRequests: TransportMode[] = []
     /** Transports that carried a Release status read. */
@@ -792,10 +800,12 @@ export class FakeController {
     }
 
     /**
-     * Core ends every tail: `idle` after 30 minutes without a client
-     * message, or `closed` when the service's log itself ends.
+     * Core ends every running tail: after 30 minutes without a message from
+     * its client (`idle`), or because the service's log ended (`closed`).
      */
-    endEveryServiceLogTail(reason: 'idle' | 'closed'): void {
+    endServiceLogTailsFromCore(
+        reason: Exclude<ServiceLogTailEndReason, 'lanLost'>
+    ): void {
         for (const tail of this.serviceLogTails) {
             this.serviceLogTails.delete(tail)
             tail.listener.onEnd(reason)

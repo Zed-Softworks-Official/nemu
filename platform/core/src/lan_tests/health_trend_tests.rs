@@ -143,8 +143,9 @@ async fn core_keeps_one_sample_a_minute_and_a_timeline_of_service_changes() {
     assert_eq!(events(&body), expected);
     let timeline = body["events"].as_array().unwrap();
     assert_close(at(&timeline[0]), first);
-    assert_close(at(&timeline[6]), second);
-    assert_close(at(&timeline[7]), zigbee_up);
+    let first_seen = FIRST_SEEN.len();
+    assert_close(at(&timeline[first_seen]), second);
+    assert_close(at(&timeline[first_seen + 1]), zigbee_up);
 }
 
 #[tokio::test]

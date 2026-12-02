@@ -47,8 +47,10 @@ trait Carrier: Send {
 }
 
 /// Serves one link until it closes. Requests run concurrently, and each
-/// reply goes back on the link it came from.
+/// reply goes back on the link it came from. Pushes for Access Clients
+/// whose pushes go down this link are sent as they arrive.
 async fn serve(relay: RelayState, mut carrier: impl Carrier) {
+    let (link, mut pushes) = relay.open_links.open();
     let in_flight = Arc::new(Semaphore::new(IN_FLIGHT_PER_LINK));
     let mut claimed = false;
     let (replies_tx, mut replies) = mpsc::unbounded_channel::<Vec<u8>>();

@@ -14,7 +14,6 @@ use nemu_home::pairing::claim;
 use nemu_home::relay_crypto::local_link_answer::{AnswerPeer, SignedAnswer, sign_answer};
 use nemu_local_link::{ClientKey, Endpoint, EndpointConfig, Link};
 use nemu_relay::RelayState;
-use nemu_relay::handler::RequestPath;
 use nemu_relay::link::{LinkOffer, LinkOffers};
 
 /// Why Core left an offer unanswered.
