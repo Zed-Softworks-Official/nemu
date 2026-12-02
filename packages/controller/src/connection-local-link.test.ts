@@ -147,6 +147,30 @@ describe('Choosing a path to the Controller', () => {
         assert.ok(controller.wire.length > 0)
     })
 
+    it('bounds opening the link and its first answer by one timeout', async () => {
+        const { connect } = await home()
+        // A link that opens late, to a Controller that never answers on it.
+        const silent = new FakeLinkController({})
+        const connection = connect({
+            localLinkTimeoutMs: 200,
+            connectors: {
+                discover: async () => null,
+                openLocalLink: async () => {
+                    await new Promise((resolve) => setTimeout(resolve, 150))
+                    return new LocalLink(dataChannelPipe(silent.connect()))
+                },
+                createRelayTransport: () => null,
+            },
+        })
+        const started = Date.now()
+
+        await connection.start()
+
+        const took = Date.now() - started
+        assert.ok(took >= 200, `gave up after ${took} ms`)
+        assert.ok(took < 330, `took ${took} ms, past one timeout`)
+    })
+
     it('retries the link in the background while on the Relay, and switches to it', async () => {
         const { core, connect, attempts } = await home()
         core.reachable = false
