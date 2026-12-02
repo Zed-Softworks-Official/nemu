@@ -26,6 +26,11 @@ use crate::local_link::LocalLinks;
 use nemu_home::relay_crypto::envelope::{
     RequestHeader, RequestKeys, SealedRequest, SealedResponse, open_response, seal_request,
 };
+use nemu_home::relay_crypto::local_link_answer::sign_answer;
+use nemu_home::relay_crypto::replay::ReplayWindow;
+use nemu_home::updater_control::{
+    ReleaseStatus, SwitchChannelOutcome, UpdaterControl, UpdaterLinkAnswer,
+};
 use nemu_local_link::{EndpointConfig, Error as LinkError};
 use nemu_relay::handler::INITIAL_IDENTITY_EPOCH;
 use nemu_relay::link::LinkOffer;
@@ -388,6 +393,118 @@ async fn an_idle_link_is_closed() {
     browser.accept_answer(&signed.answer).await;
 
     assert!(browser.closed().await, "Core closes an idle link");
+}
+
+/// An Updater whose link endpoint is a real one on loopback. Each link
+/// answers every message with `UPDATING`, and each answer is recorded.
+struct LinkingUpdater {
+    endpoint: nemu_local_link::Endpoint,
+    answered: std::sync::Mutex<Vec<(String, UpdaterLinkAnswer)>>,
+}
+
+const UPDATING: &str =
+    r#"{"updating":true,"kind":"install","step":"installing","stepProgress":{"done":2,"total":5}}"#;
+
+impl UpdaterControl for LinkingUpdater {
+    fn status(&self) -> Result<ReleaseStatus, String> {
+        Err("not under test".into())
+    }
+
+    fn install(&self, _platform_version: Option<&str>) -> Result<(), String> {
+        Err("not under test".into())
+    }
+
+    fn rollback(&self) -> Result<(), String> {
+        Err("not under test".into())
+    }
+
+    fn switch_channel(&self, _channel: &str) -> Result<SwitchChannelOutcome, String> {
+        Err("not under test".into())
+    }
+
+    fn maintenance_mode(&self) -> bool {
+        false
+    }
+
+    fn open_link(&self, client: &str, offer: &str) -> Result<UpdaterLinkAnswer, String> {
+        let runtime = tokio::runtime::Handle::current();
+        let (answer, mut link) = tokio::task::block_in_place(|| {
+            runtime.block_on(
+                self.endpoint
+                    .accept(nemu_local_link::ClientKey::new(client), offer),
+            )
+        })
+        .map_err(|error| error.to_string())?;
+        runtime.spawn(async move {
+            while link.recv().await.is_some() {
+                if link.send(UPDATING.as_bytes()).await.is_err() {
+                    return;
+                }
+            }
+        });
+        let answer = UpdaterLinkAnswer {
+            answer: answer.sdp,
+            fingerprint: answer.fingerprint,
+        };
+        self.answered
+            .lock()
+            .unwrap()
+            .push((client.to_string(), answer.clone()));
+        Ok(answer)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn the_updater_link_is_set_up_through_core_which_signs_the_updaters_answer() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let updater = Arc::new(LinkingUpdater {
+        endpoint: nemu_local_link::Endpoint::new(EndpointConfig {
+            bind: vec!["127.0.0.1:0".parse().unwrap()],
+            ..EndpointConfig::default()
+        }),
+        answered: std::sync::Mutex::default(),
+    });
+    let mut home = Home::new().await;
+    home.state.updater = updater.clone();
+    let home = home.rebuilt();
+    let client = pair(&home, 44, identity_body("user-1", "owner@example.com")).await;
+    let links = loopback_links(&home, EndpointConfig::default());
+    let mut browser = Browser::offer().await;
+    let signed = links
+        .answer_offer(&offer_from("account-1", &browser))
+        .await
+        .unwrap();
+    browser.accept_answer(&signed.answer).await;
+    let mut to_updater = Browser::offer().await;
+
+    let open_updater_link = seal(
+        &client,
+        1,
+        &json!({ "type": "openUpdaterLink", "offer": to_updater.offer }),
+    );
+    browser.send(&request_message(&open_updater_link)).await;
+    let reply = open(&client, &open_updater_link, &browser.recv().await);
+
+    let answered = updater.answered.lock().unwrap().clone();
+    let [(answered_for, updaters)] = answered.as_slice() else {
+        panic!("the Updater answered {} offers", answered.len());
+    };
+    assert_eq!(answered_for, &client.access_client_id);
+    let vouched = sign_answer(
+        &home.state.identity.keypair.signing_key,
+        CONTROLLER_ID,
+        &to_updater.offer,
+        &updaters.answer,
+        &updaters.fingerprint,
+    );
+    let mut expected = serde_json::to_value(&vouched).unwrap();
+    expected["type"] = json!("updaterLink");
+    assert_eq!(reply, expected);
+
+    to_updater.accept_answer(&updaters.answer).await;
+    to_updater.send(br#"{"type":"status"}"#).await;
+    assert_eq!(to_updater.recv().await, UPDATING.as_bytes());
 }
 
 // ---------------------------------------------------------------------------
