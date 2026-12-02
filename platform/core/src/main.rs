@@ -1,6 +1,6 @@
 //! Core: the one process that runs a Home. It reads configuration, owns
-//! the listener, LAN TLS and the Updater socket client, and wires the
-//! domain (`nemu-home`) to its transports (ADR-0038).
+//! the listener, the Local link listeners and the Updater socket client, and
+//! wires the domain (`nemu-home`) to its transports (ADR-0038, ADR-0044).
 
 use std::sync::Arc;
 
