@@ -74,9 +74,16 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
     ],
     /**
      * Connection-setup offers and answers (ADR-0044): short-lived traffic
-     * metadata, deleted within minutes.
+     * metadata and the poster's identity reference, deleted within minutes.
      */
-    setupOffers: ['controllerId', 'accountId', 'offer', 'answer', 'deleteAt'],
+    setupOffers: [
+        'controllerId',
+        'accountId',
+        'accountEmail',
+        'offer',
+        'answer',
+        'deleteAt',
+    ],
     /** A public network, kept only while the Claim window is open. */
     openClaimWindows: ['controllerId', 'publicNetwork', 'expiresAt'],
 }
