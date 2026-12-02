@@ -86,9 +86,10 @@ services:
       # snapshot Home data before an install (ADR-0028).
       - ./volumes/postgres:/var/lib/postgresql/data
     # nemu-core runs on the host network, so it reaches PostgreSQL on the
-    # host loopback. Nothing off the host can.
+    # host loopback, on 6370 so a PostgreSQL already on the host keeps 5432.
+    # Nothing off the host can.
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:6370:5432"
     networks:
       - nemu
     healthcheck:
@@ -115,7 +116,7 @@ services:
       mosquitto:
         condition: service_started
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:-nemu}:${POSTGRES_PASSWORD}@127.0.0.1:5432/${POSTGRES_DB:-nemu}
+      DATABASE_URL: postgres://${POSTGRES_USER:-nemu}:${POSTGRES_PASSWORD}@127.0.0.1:6370/${POSTGRES_DB:-nemu}
       MQTT_HOST: 127.0.0.1
       MQTT_PORT: "1883"
       MQTT_BASE_TOPIC: zigbee2mqtt

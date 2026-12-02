@@ -119,9 +119,12 @@ pub async fn open_updater_link(
     offer: &str,
 ) -> Result<SignedAnswer> {
     require_active_member(state, auth).await?;
-    let link = state
-        .updater
-        .open_link(&auth.access_client_id.to_string(), offer)
+    let updater = std::sync::Arc::clone(&state.updater);
+    let (client, owned_offer) = (auth.access_client_id.to_string(), offer.to_owned());
+    // A blocking socket call to the Updater, kept off the async workers.
+    let link = tokio::task::spawn_blocking(move || updater.open_link(&client, &owned_offer))
+        .await
+        .map_err(|error| Error::internal(error.to_string()))?
         .map_err(|message| Error::service_unavailable("updater_unavailable", message))?;
     let identity = &state.identity;
     Ok(sign_answer(
