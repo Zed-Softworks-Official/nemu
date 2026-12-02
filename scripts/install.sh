@@ -922,6 +922,9 @@ Nemu is installed.
   mDNS:         _nemu._tcp on port 6368 (http://nemu.local:6368 if the host is named nemu)
   Dashboard:    https://app.nemu.sh
 
+Phones and browsers on the LAN reach this Controller over Local links: keep
+TCP and UDP 6368 (Core) and TCP and UDP 6369 (the Updater) open on the LAN.
+
 Release channel: ${CHANNEL} (Platform ${INSTALLED_VERSION:-unknown})
 The Updater (systemctl status nemu-updater) checks hourly and installs newer
 Releases on that channel. Owners can install, roll back, and switch channel in
@@ -1060,4 +1063,8 @@ main() {
   print_claim || true
 }
 
-main "$@"
+# scripts/install.test.sh sources this file for its functions without
+# installing anything.
+if [ "${NEMU_INSTALL_SOURCED:-}" != 1 ]; then
+  main "$@"
+fi

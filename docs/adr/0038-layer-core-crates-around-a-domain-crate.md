@@ -2,7 +2,7 @@
 
 Status: accepted; implemented in NEM-136.
 
-Core moves from one crate to a Cargo workspace rooted at `platform/` (it also contains the Updater; the Matter adapter stays outside it until ADR-0036 replaces it). The split follows dependency direction, not folders. A domain crate, `home`, owns the Home's operations, the caller identity, and the domain errors. The transports (`api` for HTTP and WebSocket, `relay`, `mqtt`) depend on `home` and never on each other. `protocol` holds the wire types WebSocket and Relay share. `db` owns the schema and migrations. `core` is the binary: it reads configuration, owns LAN TLS and the Updater socket client, and wires everything together. This makes the compiler enforce the boundaries that ADR-0002 and ADR-0023 describe. It also means editing a transport doesn't rebuild the domain.
+Core moves from one crate to a Cargo workspace rooted at `platform/` (it also contains the Updater; the Matter adapter stays outside it until ADR-0036 replaces it). The split follows dependency direction, not folders. A domain crate, `home`, owns the Home's operations, the caller identity, and the domain errors. The transports (`api` for HTTP and WebSocket, `relay`, `mqtt`) depend on `home` and never on each other. `protocol` holds the wire types WebSocket and Relay share. `db` owns the schema and migrations. `core` is the binary: it reads configuration, owns the Local link listeners (ADR-0044; LAN TLS until then) and the Updater socket client, and wires everything together. This makes the compiler enforce the boundaries that ADR-0002 and ADR-0023 describe. It also means editing a transport doesn't rebuild the domain.
 
 ## Considered options
 

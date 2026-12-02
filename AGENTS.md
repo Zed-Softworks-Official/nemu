@@ -23,10 +23,10 @@ Work that spans more than one ticket (`/implement-spec`, or several tickets in o
 These are hard rules. A design or fix that needs to break one is the wrong design.
 
 1. The Controller is authoritative for Memberships, Access Clients, Device inventory, Rooms, state, Automations, History, Audit records, and operations. PostgreSQL holds the canonical durable model; adapters retain protocol stores. Readable Home inventory, state, telemetry, Automations, History, and voice data stay on the Controller.
-2. Convex may persist only identity references, signed Membership routing projections, Controller public identity, invitations, ACME records, and an Owner-enabled opaque encrypted Home backup. It has no durable readable Home model or History.
+2. Convex may persist only identity references, signed Membership routing projections, Controller public identity, invitations, and an Owner-enabled opaque encrypted Home backup. It may also hold short-lived Local link setup offers, and an unclaimed Controller's public IP only while its Claim window is open. It has no durable readable Home model or History.
 3. Relay holds only short-lived end-to-end encrypted envelopes and short-lived traffic metadata.
 4. Controller, Access Client, TLS, and backup private keys stay outside Convex. Cloud logs exclude Relay contents, Device identifiers, Commands, and Device state.
-5. Close a gap on the Controller, never by moving a private key into Convex. The Controller signs challenges with its own identity key (NEM-134), generates its own LAN TLS key and sends only a CSR (NEM-122), and is the only Membership and Invitation authority (NEM-135).
+5. Close a gap on the Controller, never by moving a private key into Convex. The Controller signs challenges and its Local link answers with its own identity key (NEM-134, ADR-0044), and is the only Membership and Invitation authority (NEM-135).
 
 ## Agent skills
 
