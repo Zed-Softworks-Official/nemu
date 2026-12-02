@@ -116,9 +116,6 @@ services:
       NEMU_CONVEX_SITE_URL: ${NEMU_CONVEX_SITE_URL:-}
       NEMU_CLERK_ISSUER: ${NEMU_CLERK_ISSUER:-}
       NEMU_CONTROLLER_NAME: ${NEMU_CONTROLLER_NAME:-Home}
-      NEMU_TLS: ${NEMU_TLS:-1}
-      NEMU_TLS_SAN: ${NEMU_TLS_SAN:-}
-      NEMU_LAN_ZONE: ${NEMU_LAN_ZONE:-}
       # Host Updater control socket (ADR-0033). Only nemu-core mounts it.
       NEMU_UPDATER_SOCKET: /run/nemu-updater/updater.sock
       # Host Log reader socket (ADR-0042), in the same mount. Only nemu-core

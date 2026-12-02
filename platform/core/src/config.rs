@@ -8,16 +8,6 @@ use nemu_home::config::{HEALTH_TREND_JOURNAL_FILE, HISTORY_JOURNAL_FILE, HomeCon
 use nemu_home::devices::Protocol;
 use nemu_mqtt::{BridgeConfig, MqttConfig};
 
-fn env_truthy(name: &str, default: bool) -> bool {
-    match env::var(name) {
-        Ok(value) => matches!(
-            value.trim(),
-            "1" | "true" | "TRUE" | "yes" | "YES" | "on" | "ON"
-        ),
-        Err(_) => default,
-    }
-}
-
 #[derive(Debug, Clone)]
 pub struct Config {
     pub database_url: String,
@@ -31,12 +21,6 @@ pub struct Config {
     /// pairing (NEM-161). The same value as Convex's `CLERK_JWT_ISSUER_DOMAIN`.
     pub clerk_issuer: Option<String>,
     pub controller_name: String,
-    pub tls_enabled: bool,
-    pub tls_cert_path: Option<String>,
-    pub tls_key_path: Option<String>,
-    pub tls_extra_sans: Vec<String>,
-    /// `NEMU_LAN_ZONE`: the zone LAN hostnames live under, as in Convex.
-    pub lan_zone: String,
     /// The host Updater's control socket (ADR-0033).
     pub updater_socket: PathBuf,
     /// The host Log reader's socket (ADR-0042).
@@ -56,21 +40,6 @@ pub struct Config {
 
 impl Config {
     pub fn from_env() -> Self {
-        let tls_cert_path = env::var("NEMU_TLS_CERT_PATH")
-            .ok()
-            .filter(|s| !s.is_empty());
-        let tls_key_path = env::var("NEMU_TLS_KEY_PATH").ok().filter(|s| !s.is_empty());
-        let tls_extra_sans = env::var("NEMU_TLS_SAN")
-            .ok()
-            .map(|value| {
-                value
-                    .split(',')
-                    .map(|part| part.trim().to_string())
-                    .filter(|part| !part.is_empty())
-                    .collect()
-            })
-            .unwrap_or_default();
-
         Self {
             database_url: env::var("DATABASE_URL")
                 .unwrap_or_else(|_| "postgres://nemu:nemu@localhost:5432/nemu".to_string()),
@@ -93,10 +62,6 @@ impl Config {
                 .filter(|s| !s.is_empty()),
             controller_name: env::var("NEMU_CONTROLLER_NAME")
                 .unwrap_or_else(|_| "Home".to_string()),
-            tls_enabled: env_truthy("NEMU_TLS", true),
-            tls_cert_path,
-            tls_key_path,
-            tls_extra_sans,
             updater_socket: env::var("NEMU_UPDATER_SOCKET")
                 .ok()
                 .filter(|value| !value.is_empty())
@@ -111,10 +76,6 @@ impl Config {
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from),
             convex_url_override: env::var("NEMU_CONVEX_URL").ok(),
-            lan_zone: env::var("NEMU_LAN_ZONE")
-                .ok()
-                .filter(|zone| !zone.is_empty())
-                .unwrap_or_else(|| "nemu.sh".to_string()),
             health_trend_journal_path: data_file(
                 "NEMU_HEALTH_TREND_JOURNAL_PATH",
                 HEALTH_TREND_JOURNAL_FILE,
