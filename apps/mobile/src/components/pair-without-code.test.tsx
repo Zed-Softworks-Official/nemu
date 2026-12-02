@@ -82,6 +82,7 @@ function setup(network: FakeHomeNetwork, browsed?: string[]) {
         },
         homeSubnetStore: createMemoryHomeSubnetStore(),
         typedAddressStore,
+        lastHostStore: createMemoryTypedAddressStore(),
         browseLan: async (): Promise<LocalAddress[]> =>
             (browsed ?? network.hosts()).map((host) => ({ host })),
         openLink: network.openLink,
