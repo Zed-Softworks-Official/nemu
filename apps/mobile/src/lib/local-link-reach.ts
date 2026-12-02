@@ -8,14 +8,13 @@
  */
 
 import {
+    hostWithPort,
+    LOCAL_LINK_PORT,
     type LocalLink,
     localLinkUrl,
     openWebSocketLink,
 } from '@nemu/controller'
 import { ApiError, type IdentifyResponse } from '@nemu/protocol'
-
-/** The port Core answers `identify` and the Local link on. */
-const CONTROLLER_PORT = 6368
 
 /** Where a Controller might be on this network. */
 export type LocalAddress = {
@@ -93,10 +92,9 @@ export function parseTypedAddress(text: string): string | null {
     return null
 }
 
-/** Where `identify` answers for a Controller at `host`. */
+/** Where `identify` answers for a Controller at `host`: Core's Local link port. */
 export function identifyUrl(host: string): string {
-    const bracketed = host.includes(':') ? `[${host}]` : host
-    return `http://${bracketed}:${CONTROLLER_PORT}`
+    return `http://${hostWithPort(host, LOCAL_LINK_PORT)}`
 }
 
 /** Each host once, the typed one first. */

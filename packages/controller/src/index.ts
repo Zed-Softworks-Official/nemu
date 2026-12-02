@@ -46,7 +46,11 @@ export type {
     PairingLoss,
 } from './connection.ts'
 export { ControllerConnection } from './connection.ts'
-export { identifyController, readUpdaterStatusAt } from './discovery.ts'
+export {
+    hostWithPort,
+    identifyController,
+    readUpdaterStatusAt,
+} from './discovery.ts'
 export {
     pairOverLocalLink,
     recoverOverLocalLink,
@@ -108,6 +112,7 @@ export {
     claimLinkControllerId,
     controllersOnYourNetwork,
     convexLocalLinkSetup,
+    LOCAL_LINK_PORT,
     localLinkUrl,
     openWebRtcLink,
     openWebSocketLink,
