@@ -17,15 +17,21 @@ use std::pin::Pin;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
-use crate::handler::{LocalLinkId, RequestPath, handle_handshake, handle_link_request};
+use crate::handler::{LocalLinkId, RequestPath, handle_handshake, handle_sealed_request};
 use crate::state::RelayState;
 use nemu_home::relay_crypto::envelope::{SealedRequest, SealedResponse};
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 enum Inbound {
-    Request { sealed: SealedRequest },
-    Handshake(JsonValue),
+    Request {
+        sealed: SealedRequest,
+    },
+    Handshake {
+        message: JsonValue,
+    },
+    /// Says an idle link is still there; it needs no reply.
+    Keepalive,
 }
 
 #[derive(Serialize)]
@@ -44,9 +50,12 @@ pub async fn handle_link_message(
     let path = RequestPath::LocalLink(link);
     let reply = match serde_json::from_slice::<Inbound>(message).ok()? {
         Inbound::Request { sealed } => Outbound::Response {
-            sealed: handle_link_request(state, link, path, &sealed).await?,
+            sealed: handle_sealed_request(state, path, &sealed).await?,
         },
-        Inbound::Handshake(body) => handshake(path, body)?,
+        Inbound::Handshake { message } => Outbound::Handshake {
+            message: handle_handshake(state, path, message.to_string().as_bytes()).await,
+        },
+        Inbound::Keepalive => return None,
     };
     serde_json::to_vec(&reply).ok()
 }
@@ -80,4 +89,15 @@ pub trait LinkOffers: Send + Sync {
         &'a self,
         offer: &'a LinkOffer,
     ) -> Pin<Box<dyn Future<Output = Option<String>> + Send + 'a>>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_keepalive_is_a_link_message_of_its_own() {
+        let keepalive = serde_json::from_slice::<Inbound>(br#"{"type":"keepalive"}"#);
+        assert!(matches!(keepalive, Ok(Inbound::Keepalive)));
+    }
 }
