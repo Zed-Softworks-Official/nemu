@@ -36,7 +36,7 @@ We drop LAN certificates entirely and reach the Controller over a **Local link**
 ## Implementation notes
 
 - **One crate, one port per endpoint.** The WebRTC endpoint is the `local-link` crate (`nemu-local-link`, ADR-0038). Every link of an endpoint shares one UDP port: Core's 6368 and the Updater's 6369. With host networking, the LAN must reach TCP and UDP 6368 and TCP and UDP 6369.
-- **Link limits.** Core's WebRTC endpoint holds at most 4 links per Account, counted before the Account has an Access Client. Once a link carries requests, an Access Client holds at most 4 open Local links, whatever carries them.
+- **Link limits.** Core's WebRTC endpoint holds at most 4 unclaimed links per Account, for offers from a browser that hasn't paired yet. Once an Access Client's request claims a link, the link no longer counts against its Account; that Access Client holds at most 4 open Local links, whatever carries them, so two browsers on one Account each get their own.
 - **Pushes take one path.** Capability changes and Access Client approval events go to an Access Client's watches on an open Local link if it has one, otherwise to its Relay watches, never both.
 - **Update status is polled.** The browser reads the status body over its Updater link, and the app over plain HTTP on 6369, on the Update follower's poll. The Updater pushes nothing.
 - **Android cleartext is allowed for every address.** Android can't scope a cleartext rule to private address ranges, so the app permits it everywhere. Its cloud URLs are all `https://`, and Local links carry only sealed envelopes. iOS uses `NSAllowsLocalNetworking`.

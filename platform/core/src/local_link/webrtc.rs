@@ -93,10 +93,16 @@ impl Carrier for LinkCarrier {
         self.0.send(&message).await.map_err(|_| ())
     }
 
-    async fn path(&self) -> RequestPath {
-        match self.0.route().await {
-            Some(route) if route.is_lan_host_route() => RequestPath::LocalLink,
-            _ => RequestPath::Relay,
-        }
+    fn claimed(&mut self) {
+        // Before pairing, a browser's links count against its Account. Once
+        // a link carries an Access Client's requests, `OpenLinks` counts it.
+        self.0.release_slot();
+    }
+
+    async fn on_home_network(&self) -> bool {
+        self.0
+            .route()
+            .await
+            .is_some_and(|route| route.is_lan_host_route())
     }
 }

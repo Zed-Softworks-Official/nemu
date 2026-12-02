@@ -36,7 +36,8 @@ const INBOUND_QUEUE: usize = 32;
 const PACKET_QUEUE: usize = 256;
 const COMMAND_QUEUE: usize = 8;
 
-/// Identifies the Access Client a link belongs to, for the per-client limit.
+/// Identifies who opened a link before it carries an Access Client's
+/// requests (an Account, for a browser), for the per-client limit.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ClientKey(String);
 
@@ -268,6 +269,13 @@ impl Link {
     /// The next whole message, or `None` once the link has closed.
     pub async fn recv(&mut self) -> Option<Vec<u8>> {
         self.inbound.recv().await
+    }
+
+    /// Gives back the link's place in its client's limit, once the link is
+    /// counted elsewhere (against its Access Client's own limit). The link
+    /// stays open.
+    pub fn release_slot(&self) {
+        self.slot.release();
     }
 
     /// The route ICE selected, once the browser has connected.
