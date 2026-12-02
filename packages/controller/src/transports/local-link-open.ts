@@ -11,6 +11,7 @@ import {
 } from '@nemu/protocol'
 import {
     isControllerId,
+    type LocalLinkPeer,
     verifyLocalLinkAnswer,
 } from '@nemu/protocol/relay-crypto'
 import type { ConvexReactClient } from 'convex/react'
@@ -201,6 +202,8 @@ function impostor(): ApiError {
 
 type OpenVerifiedChannelOptions = {
     controllerId: string
+    /** Who must have answered: Core, or the Updater that Core vouches for. */
+    peer: LocalLinkPeer
     /** Hands the offer to the Controller and returns its signed answer. */
     exchange: (offer: string) => Promise<unknown>
     signal: AbortSignal
@@ -236,6 +239,7 @@ async function openVerifiedChannel(
         let answer: string
         try {
             ;({ answer } = verifyLocalLinkAnswer(signed, {
+                peer: options.peer,
                 controllerId,
                 offer,
             }))
@@ -272,6 +276,7 @@ export async function openWebRtcLink(
 ): Promise<LocalLink> {
     const { controllerId, setup, signal } = options
     const { attach, close } = await openVerifiedChannel({
+        peer: 'core',
         controllerId,
         signal,
         ...(options.createPeerConnection && {
@@ -317,7 +322,10 @@ export type OpenUpdaterLinkOptions = {
 export async function openUpdaterLink(
     options: OpenUpdaterLinkOptions
 ): Promise<UpdaterLink> {
-    const { attach, close } = await openVerifiedChannel(options)
+    const { attach, close } = await openVerifiedChannel({
+        ...options,
+        peer: 'updater',
+    })
     const link = new UpdaterLink(attach, options.link)
     link.closed.addEventListener('abort', close, { once: true })
     return link
