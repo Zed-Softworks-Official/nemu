@@ -9,7 +9,7 @@ use crate::watches::CapabilityWatches;
 
 /// The cloud link to Convex. It exists only whole: a site URL whose
 /// Controller sessions were built, so no half-configured link reaches the
-/// Relay loop or LAN TLS sync.
+/// Relay loop.
 #[derive(Clone)]
 pub struct ConvexLink {
     /// `NEMU_CONVEX_SITE_URL`: the Convex HTTP site.

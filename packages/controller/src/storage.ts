@@ -43,8 +43,7 @@ export function clearRememberedControllerId(): void {
 
 /**
  * Deletes every bearer token an alpha build left in this browser. They no
- * longer work (the Controller answers `bearer_token_retired`), and nothing
- * reads them.
+ * longer work, and nothing reads them.
  */
 export function discardLegacyClientTokens(): void {
     if (!canUseStorage()) return
