@@ -9,8 +9,10 @@ mod webrtc;
 mod ws;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use tokio::sync::{Semaphore, mpsc};
+use tokio::time::{Instant, sleep_until, timeout};
 
 use nemu_relay::RelayState;
 use nemu_relay::link::{handle_link_message, push_message};
@@ -24,6 +26,12 @@ pub use ws::routes;
 /// further until one finishes. Replies queue unbounded, so a finished
 /// request never waits on the link it is answering.
 const IN_FLIGHT_PER_LINK: usize = 8;
+/// A link its client sends nothing on for this long is closed. Only the
+/// client's messages move it: Core's replies and pushes do not.
+const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
+/// A message the link has not taken in this long closes it, as to a peer
+/// that stopped reading.
+const SEND_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// One Local link, whatever carries it.
 trait Carrier: Send {
@@ -44,10 +52,13 @@ async fn serve(relay: RelayState, mut carrier: impl Carrier) {
     let in_flight = Arc::new(Semaphore::new(IN_FLIGHT_PER_LINK));
     let mut claimed = false;
     let (replies_tx, mut replies) = mpsc::unbounded_channel::<Vec<u8>>();
+    let mut idle = Instant::now() + IDLE_TIMEOUT;
     loop {
         tokio::select! {
+            () = sleep_until(idle) => return,
             message = carrier.recv() => {
                 let Some(message) = message else { return };
+                idle = Instant::now() + IDLE_TIMEOUT;
                 if !carrier.on_home_network().await {
                     return;
                 }
@@ -67,19 +78,27 @@ async fn serve(relay: RelayState, mut carrier: impl Carrier) {
                     claimed = true;
                     carrier.claimed();
                 }
-                if carrier.send(reply).await.is_err() {
+                if !sent(&mut carrier, reply).await {
                     return;
                 }
             }
             push = pushes.recv() => {
                 let Some(push) = push else { return };
                 let Some(message) = push_message(push) else { continue };
-                if carrier.send(message).await.is_err() {
+                if !sent(&mut carrier, message).await {
                     return;
                 }
             }
         }
     }
+}
+
+/// Whether the link took `message` within [`SEND_TIMEOUT`].
+async fn sent(carrier: &mut impl Carrier, message: Vec<u8>) -> bool {
+    matches!(
+        timeout(SEND_TIMEOUT, carrier.send(message)).await,
+        Ok(Ok(()))
+    )
 }
 
 #[cfg(test)]
@@ -93,6 +112,8 @@ mod tests {
         inbox: mpsc::UnboundedReceiver<Vec<u8>>,
         sent: mpsc::UnboundedSender<Vec<u8>>,
         home_network: bool,
+        /// Sends never finish, as to a peer that stopped reading.
+        stalled: bool,
     }
 
     impl Carrier for FakeCarrier {
@@ -101,6 +122,9 @@ mod tests {
         }
 
         async fn send(&mut self, message: Vec<u8>) -> Result<(), ()> {
+            if self.stalled {
+                std::future::pending::<()>().await;
+            }
             self.sent.send(message).map_err(|_| ())
         }
 
@@ -124,11 +148,65 @@ mod tests {
             inbox,
             sent,
             home_network: false,
+            stalled: false,
         };
 
         tokio::time::timeout(Duration::from_secs(5), serve(relay, carrier))
             .await
             .expect("Core closes the link");
         assert!(from_core.try_recv().is_err(), "nothing was answered");
+    }
+
+    fn relay() -> RelayState {
+        RelayState::new(
+            nemu_home::test_support::home(nemu_db::unreachable_pool(), "nemu_test"),
+            None,
+        )
+    }
+
+    /// A message Core answers without a database: an unknown handshake.
+    const ANSWERED: &[u8] = br#"{"type":"handshake","message":{"type":"nope"}}"#;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_link_that_sends_nothing_is_closed_at_its_idle_deadline_whatever_core_sends() {
+        let (to_core, inbox) = mpsc::unbounded_channel();
+        let (sent, mut from_core) = mpsc::unbounded_channel();
+        let carrier = FakeCarrier {
+            inbox,
+            sent,
+            home_network: true,
+            stalled: false,
+        };
+        let served = tokio::spawn(serve(relay(), carrier));
+        to_core.send(ANSWERED.to_vec()).unwrap();
+        from_core.recv().await.expect("Core answers");
+
+        tokio::time::sleep(IDLE_TIMEOUT - Duration::from_secs(1)).await;
+        assert!(!served.is_finished(), "open until its idle deadline");
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        tokio::task::yield_now().await;
+        assert!(served.is_finished(), "closed at its idle deadline");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_link_whose_peer_stops_reading_is_closed() {
+        let (to_core, inbox) = mpsc::unbounded_channel();
+        let (sent, _from_core) = mpsc::unbounded_channel();
+        let carrier = FakeCarrier {
+            inbox,
+            sent,
+            home_network: true,
+            stalled: true,
+        };
+        let served = tokio::spawn(serve(relay(), carrier));
+        to_core.send(ANSWERED.to_vec()).unwrap();
+
+        tokio::time::sleep(SEND_TIMEOUT + Duration::from_secs(1)).await;
+        tokio::task::yield_now().await;
+        assert!(
+            served.is_finished(),
+            "a send that never finishes closes the link"
+        );
+        drop(to_core);
     }
 }

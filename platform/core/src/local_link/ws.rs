@@ -3,8 +3,6 @@
 //! from outside the Home network is refused before the upgrade, so the app
 //! falls back to the Relay.
 
-use std::time::Duration;
-
 use axum::Extension;
 use axum::Router;
 use axum::extract::State;
@@ -20,9 +18,6 @@ use nemu_relay::handler::RequestPath;
 
 /// The largest message the app may send, as for a browser's data channel.
 const MAX_MESSAGE_BYTES: usize = 32 * 1024 * 1024;
-/// A WebSocket that sends nothing for this long is closed, as a browser's
-/// data channel is.
-const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The WebSocket route, merged into Core's HTTP server.
 pub fn routes(relay: RelayState) -> Router {
@@ -49,8 +44,7 @@ struct WsCarrier {
 impl Carrier for WsCarrier {
     async fn recv(&mut self) -> Option<Vec<u8>> {
         loop {
-            let next = tokio::time::timeout(IDLE_TIMEOUT, self.socket.recv());
-            match next.await.ok()?? {
+            match self.socket.recv().await? {
                 Ok(Message::Text(text)) => return Some(text.as_bytes().to_vec()),
                 Ok(Message::Binary(bytes)) => return Some(bytes.to_vec()),
                 Ok(Message::Ping(_) | Message::Pong(_)) => {}
