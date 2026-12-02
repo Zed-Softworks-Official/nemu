@@ -18,6 +18,7 @@ mod listen;
 mod local_link;
 mod log_reader;
 mod retention;
+mod tls_provider;
 mod updater_control;
 
 use config::Config;
@@ -32,6 +33,7 @@ use updater_control::SocketUpdater;
 
 #[tokio::main]
 async fn main() {
+    tls_provider::install();
     dotenv().ok();
 
     // Host subcommands (`claim status`, `claim open`) print only their result.
