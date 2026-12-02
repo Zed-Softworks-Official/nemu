@@ -13,6 +13,7 @@ mod lan_status;
 mod link;
 mod manifest;
 mod publish;
+mod retired_lan_tls;
 mod rollback;
 mod supervise;
 #[cfg(test)]
@@ -37,6 +38,7 @@ pub use host::{
 pub use install::{UpdaterArch, hourly_check, maintenance_mode};
 pub use lan_status::{LAN_STATUS_PORT, LanStatus, lan_status, spawn as spawn_lan_status};
 pub use link::{LinkAnswer, UpdaterLinks, endpoint_config as link_endpoint_config};
+pub use retired_lan_tls::delete as delete_retired_lan_tls;
 pub use supervise::{VERSION_BANNER, run as run_wrapper};
 pub use update::{RollbackReason, StepProgress, Update, UpdateKind, UpdateResult, UpdateStep};
 

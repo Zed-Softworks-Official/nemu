@@ -72,6 +72,7 @@ fn daemon(dir: PathBuf) -> ExitCode {
         }
     };
     eprintln!("updater: listening on {}", socket.display());
+    updater::delete_retired_lan_tls(&dir);
     updater::spawn_lan_status(&dir);
     let ops = match UpdaterLinks::start(&dir, updater::link_endpoint_config()) {
         Ok(links) => HostOps::new(&dir).with_links(links),
