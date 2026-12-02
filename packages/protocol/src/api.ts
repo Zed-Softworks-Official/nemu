@@ -171,8 +171,7 @@ export type AssignRoomRequest = z.infer<typeof assignRoomRequestSchema>
 /**
  * Delete a Room and move its Devices, and the Components explicitly assigned
  * to it, to a destination in one step. `destinationRoomId` is required:
- * another Room's ID, or `null` for No Room. LAN sends this as the body of
- * `DELETE /api/rooms/:id`.
+ * another Room's ID, or `null` for No Room.
  */
 export const deleteRoomRequestSchema = z.object({
     destinationRoomId: z.string().min(1).nullable(),
@@ -254,7 +253,7 @@ export const accessClientSchema = z.object({
 })
 export type AccessClient = z.infer<typeof accessClientSchema>
 
-/** `GET /api/access-clients`. */
+/** The `listAccessClients` reply, besides its `type`. */
 export const accessClientsResponseSchema = z.object({
     accessClients: z.array(accessClientSchema),
 })

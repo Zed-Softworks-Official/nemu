@@ -3,9 +3,9 @@ import { z } from 'zod'
 import { instantSchema } from './system-status.ts'
 
 // A Service log, read through the Controller's Log reader (ADR-0042). Only
-// Owners can read one. LAN `GET /api/system/logs/{service}?since=` and Relay
-// `getServiceLog` return the same snapshot. Every line is already redacted.
-// A tail runs only on the LAN WebSocket: Relay refuses it.
+// Owners can read one. `getServiceLog`, on a Local link or over the Relay,
+// returns a snapshot. Every line is already redacted. A tail runs only on a
+// Local link: Relay refuses it.
 
 /** The Controller services that run as processes, so have a Service log. */
 export const loggedServiceSchema = z.enum([

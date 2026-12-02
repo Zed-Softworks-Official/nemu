@@ -88,7 +88,7 @@ pub struct PairingStart<'a> {
     pub encryption_key: &'a [u8; 32],
 }
 
-/// `POST /api/pairing/runs`: the Controller's signed start, base64url bytes.
+/// The `startPairing` answer: the Controller's signed start, base64url bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SignedPairingStart {
@@ -100,7 +100,7 @@ pub struct SignedPairingStart {
     pub(crate) signature: String,
 }
 
-/// `POST /api/pairing/runs/{runId}/pair`, base64url bytes.
+/// The `pair` handshake's request, base64url bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SealedPairRequest {

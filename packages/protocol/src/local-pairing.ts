@@ -1,13 +1,14 @@
-// Local pairing without a Pairing code (ADR-0039, NEM-159): the HTTP and
-// Relay shapes around the signed start and the sealed pair request. The
-// bytes those carry, and the transcripts both sides sign, are defined and
-// documented in `relay-crypto/local-pairing.ts`.
+// Local pairing without a Pairing code (ADR-0039, NEM-159): the shapes
+// around the signed start and the sealed pair request. The bytes those
+// carry, and the transcripts both sides sign, are defined and documented in
+// `relay-crypto/local-pairing.ts`.
 //
-// Flow on the LAN:
-//   POST /api/pairing/runs                 -> SignedPairingStart
-//   POST /api/pairing/runs/{runId}/pair    SealedPairRequest -> PairResponse
-//   GET  /api/pairing/approvals/{id}       -> AccessClientApprovalStatus
-// Approvers list and decide over LAN or Relay.
+// Flow, as handshake messages on a Local link:
+//   startPairing                           -> SignedPairingStart
+//   pair { request: SealedPairRequest }    -> PairResponse
+//   getApprovalStatus { approvalId }       -> AccessClientApprovalStatus
+// Approvers list and decide with sealed requests, on a Local link or over
+// the Relay.
 
 import { z } from 'zod'
 
@@ -108,7 +109,7 @@ export const accessClientApprovalSchema = z.object({
 export type AccessClientApproval = z.infer<typeof accessClientApprovalSchema>
 
 /**
- * `GET /api/pairing/approvals/{approvalId}`: what the waiting Access Client
+ * The `getApprovalStatus` handshake's answer: what the waiting Access Client
  * sees. Approved carries its Access grant.
  */
 export const accessClientApprovalStatusSchema = z.discriminatedUnion('state', [
@@ -122,8 +123,8 @@ export type AccessClientApprovalStatus = z.infer<
 >
 
 /**
- * `GET /api/access-client-approvals`: pending requests the caller may
- * decide. An Owner's list covers every Membership.
+ * `listAccessClientApprovals`: pending requests the caller may decide. An
+ * Owner's list covers every Membership.
  */
 export const accessClientApprovalsResponseSchema = z.object({
     approvals: z.array(accessClientApprovalSchema),
@@ -137,7 +138,7 @@ export type AccessClientApprovalDecision = z.infer<
     typeof accessClientApprovalDecisionSchema
 >
 
-/** `POST /api/access-client-approvals/{approvalId}`. */
+/** `decideAccessClientApproval`, besides its `approvalId`. */
 export const decideAccessClientApprovalRequestSchema = z.object({
     decision: accessClientApprovalDecisionSchema,
 })
@@ -154,10 +155,10 @@ export type DecideAccessClientApprovalResponse = z.infer<
 >
 
 /**
- * Live event on the LAN WebSocket (`/ws`) when a request is created,
- * decided or expires. Core sends it only to eligible approvers: Owners, and
- * the Access Clients of the requesting Membership. Over Relay, approvers
- * poll `listAccessClientApprovals`.
+ * A request created, decided or expired, as the retired LAN WebSocket sent
+ * it to eligible approvers: Owners, and the Access Clients of the requesting
+ * Membership. No transport sends it now; approvers poll
+ * `listAccessClientApprovals`.
  */
 export const accessClientApprovalEventSchema = z.object({
     type: z.literal('accessClientApproval'),
