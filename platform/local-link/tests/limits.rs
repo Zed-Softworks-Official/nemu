@@ -2,7 +2,7 @@ mod common;
 
 use std::time::Duration;
 
-use common::{Browser, loopback_endpoint_with};
+use common::{Browser, loopback_endpoint, loopback_endpoint_with};
 use nemu_local_link::{ClientKey, EndpointConfig, Error};
 
 #[tokio::test(flavor = "multi_thread")]
@@ -127,4 +127,32 @@ async fn a_short_idle_timeout_does_not_close_a_link_before_it_connects() {
     browser.accept_answer(&answer.sdp).await;
     browser.send(b"late but here").await;
     assert_eq!(link.recv().await.unwrap(), b"late but here");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_whose_reader_falls_behind_still_answers_and_closes_on_time() {
+    let endpoint = loopback_endpoint();
+    let mut browser = Browser::offer().await;
+    let (answer, link) = endpoint
+        .accept(ClientKey::new("a"), &browser.offer)
+        .await
+        .unwrap();
+    browser.accept_answer(&answer.sdp).await;
+
+    // More than the link queues, none of them read.
+    for i in 0..100 {
+        browser.send(format!("message {i}").as_bytes()).await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    let sent = tokio::time::timeout(common::WAIT, link.send(b"still driven")).await;
+    assert!(
+        matches!(sent, Ok(Ok(()))),
+        "the link still sends while its reader is behind: {sent:?}"
+    );
+    assert_eq!(browser.recv().await, b"still driven");
+
+    drop(endpoint);
+    assert!(browser.closed().await, "the link closed with its endpoint");
+    drop(link);
 }
