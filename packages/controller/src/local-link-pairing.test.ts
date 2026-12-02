@@ -14,6 +14,10 @@ import {
     createAccessClientPairing,
 } from './access-client-pairing.ts'
 import {
+    claimLinkControllerId,
+    controllersOnYourNetwork,
+} from './claim-discovery.ts'
+import {
     FakePairingController,
     type FakePairingControllerOptions,
 } from './fake-pairing-controller.ts'
@@ -28,8 +32,6 @@ import {
 } from './transports/fake-local-link.ts'
 import type { LocalLink } from './transports/local-link.ts'
 import {
-    claimLinkControllerId,
-    controllersOnYourNetwork,
     convexLocalLinkSetup,
     type LocalLinkSetupApi,
     openWebRtcLink,
