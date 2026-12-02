@@ -99,6 +99,14 @@ impl UpdaterControl for MissingUpdater {
     fn maintenance_mode(&self) -> bool {
         false
     }
+
+    fn open_link(
+        &self,
+        _client: &str,
+        _offer: &str,
+    ) -> Result<crate::updater_control::UpdaterLinkAnswer, String> {
+        Err(UPDATER_UNAVAILABLE.to_string())
+    }
 }
 
 /// A [`ServiceLogReader`] whose socket is missing: unavailable, as on a

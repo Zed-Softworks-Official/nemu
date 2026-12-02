@@ -236,6 +236,9 @@ pub(crate) enum ControllerRequest {
         #[serde(rename = "requestId")]
         request_id: String,
     },
+    /// [`LocalLinkOnly`]: a browser's offer for a link to the Updater.
+    #[serde(rename = "openUpdaterLink")]
+    OpenUpdaterLink { offer: String },
 }
 
 impl ControllerRequest {
@@ -263,6 +266,7 @@ impl ControllerRequest {
                 | ControllerRequest::GetDevice { .. }
                 | ControllerRequest::TailServiceLog { .. }
                 | ControllerRequest::EndServiceLogTail { .. }
+                | ControllerRequest::OpenUpdaterLink { .. }
         )
     }
 
@@ -292,13 +296,16 @@ pub(crate) enum ActionRejection {
 /// Matter commissioning and Matter Wi-Fi carry pairing codes and Wi-Fi
 /// credentials: ADR-0034's interim limit stands until NEM-98 lifts it, and
 /// clients refuse to send them over the Relay. A Service log tail streams
-/// (ADR-0042). A Presence check that gains a request belongs here too.
+/// (ADR-0042). An Updater link is set up only while the browser has a Local
+/// link to Core (ADR-0044). A Presence check that gains a request belongs
+/// here too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LocalLinkOnly {
     CommissionMatter,
     GetMatterWifi,
     SaveMatterWifi,
     TailServiceLog,
+    OpenUpdaterLink,
 }
 
 impl LocalLinkOnly {
@@ -308,6 +315,7 @@ impl LocalLinkOnly {
             "getMatterWifi" => Some(Self::GetMatterWifi),
             "saveMatterWifi" => Some(Self::SaveMatterWifi),
             "tailServiceLog" => Some(Self::TailServiceLog),
+            "openUpdaterLink" => Some(Self::OpenUpdaterLink),
             _ => None,
         }
     }
@@ -318,6 +326,7 @@ impl LocalLinkOnly {
             Self::GetMatterWifi => "getMatterWifi",
             Self::SaveMatterWifi => "saveMatterWifi",
             Self::TailServiceLog => "tailServiceLog",
+            Self::OpenUpdaterLink => "openUpdaterLink",
         }
     }
 
@@ -328,6 +337,10 @@ impl LocalLinkOnly {
             Self::TailServiceLog => error_message(
                 relay_error::TAIL_NEEDS_LAN,
                 "Live tail needs the Home network. Over Relay, read a Service log snapshot.",
+            ),
+            Self::OpenUpdaterLink => error_message(
+                relay_error::UNSUPPORTED_ACTION,
+                "The Updater link needs a Local link to the Controller.",
             ),
             Self::CommissionMatter | Self::GetMatterWifi | Self::SaveMatterWifi => error_message(
                 relay_error::UNSUPPORTED_ACTION,
@@ -695,6 +708,13 @@ pub(crate) async fn dispatch(
                 .end(auth.access_client_id, &request_id)
                 .await
         }
+        ControllerRequest::OpenUpdaterLink { offer } => match path {
+            RequestPath::LocalLink(_) => body_outcome(
+                "updaterLink",
+                nemu_home::updates::open_updater_link(&state.home, auth, &offer).await,
+            ),
+            RequestPath::Relay => LocalLinkOnly::OpenUpdaterLink.refusal(),
+        },
         ControllerRequest::ReleaseStatus => body_outcome(
             "releaseStatus",
             nemu_home::updates::read_release_status(&state.home, auth).await,

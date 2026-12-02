@@ -33,6 +33,14 @@ impl UpdaterControl for ReportingUpdater {
     fn maintenance_mode(&self) -> bool {
         self.status.maintenance_mode
     }
+
+    fn open_link(
+        &self,
+        _client: &str,
+        _offer: &str,
+    ) -> Result<nemu_home::updater_control::UpdaterLinkAnswer, String> {
+        Err("not under test".to_string())
+    }
 }
 
 fn idle() -> ReleaseStatus {

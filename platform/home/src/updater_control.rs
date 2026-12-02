@@ -162,6 +162,16 @@ pub struct SwitchChannelOutcome {
     pub installed: bool,
 }
 
+/// The Updater's answer to a browser's Updater link offer (ADR-0044),
+/// which Core signs before the browser sees it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdaterLinkAnswer {
+    /// The answer SDP.
+    pub answer: String,
+    /// The answer's `a=fingerprint` value.
+    pub fingerprint: String,
+}
+
 pub trait UpdaterControl: Send + Sync {
     fn status(&self) -> Result<ReleaseStatus, String>;
     /// [`Self::status`] for the System status, which waits only briefly.
@@ -174,6 +184,9 @@ pub trait UpdaterControl: Send + Sync {
     fn rollback(&self) -> Result<(), String>;
     fn switch_channel(&self, channel: &str) -> Result<SwitchChannelOutcome, String>;
     fn maintenance_mode(&self) -> bool;
+    /// Passes a browser's Updater link offer for Access Client `client` to the
+    /// Updater, which answers it.
+    fn open_link(&self, client: &str, offer: &str) -> Result<UpdaterLinkAnswer, String>;
 }
 
 /// What every operation answers when the Updater's socket is missing.
@@ -357,6 +370,14 @@ mod tests {
 
         fn maintenance_mode(&self) -> bool {
             self.status.maintenance_mode
+        }
+
+        fn open_link(
+            &self,
+            _client: &str,
+            _offer: &str,
+        ) -> Result<super::UpdaterLinkAnswer, String> {
+            Err("not under test".to_string())
         }
     }
 

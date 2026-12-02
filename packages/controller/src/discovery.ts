@@ -276,7 +276,7 @@ export async function discoverController(
 
 export function lanUpdateStatusUrl(baseUrl: string): string | null {
     try {
-        return `https://${new URL(baseUrl).hostname}:6369`
+        return `http://${new URL(baseUrl).hostname}:6369`
     } catch {
         return null
     }

@@ -168,6 +168,7 @@ const RELAY_READS: ReadonlySet<ControllerRequest['type']> = new Set<
     'getSystemStatus',
     'getHealthTrend',
     'getServiceLog',
+    'openUpdaterLink',
 ])
 
 /**
@@ -417,6 +418,20 @@ export class EnvelopeClient implements ControllerTransport {
         }
         this.throwIfCommandError(parsed, 'read the installed Release')
         throw new Error('Unexpected relay response for releaseStatus')
+    }
+
+    /**
+     * Asks Core to pass `offer` to the Updater (Local link only). Returns
+     * Core's signed answer for the Updater, untrusted until verified.
+     */
+    async openUpdaterLink(offer: string): Promise<unknown> {
+        const parsed = await this.request({ type: 'openUpdaterLink', offer })
+        if (parsed.message.type === 'updaterLink') {
+            const { type: _, ...signed } = parsed.message
+            return signed
+        }
+        this.throwIfCommandError(parsed, 'open the Updater link')
+        throw new Error('Unexpected response for openUpdaterLink')
     }
 
     async getSystemStatus(): Promise<SystemStatus> {

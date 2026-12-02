@@ -73,7 +73,7 @@ type FakeWatch = { header: RequestHeader; keys: RequestKeys; counter: number }
 export type FakeAnswer = (
     message: { type: string } & Record<string, unknown>,
     header: RequestHeader
-) => unknown | undefined
+) => unknown | undefined | Promise<unknown>
 
 export type FakeRelayMailboxOptions = {
     /**
@@ -85,9 +85,12 @@ export type FakeRelayMailboxOptions = {
     /** The Controller's current identity epoch. */
     identityEpoch?: number
     connected?: boolean
+    /** The Home's Controller ID. Default `FAKE_HOME_ID`. */
+    controllerId?: string
 }
 
 export class FakeRelayMailbox {
+    readonly controllerId: string
     readonly controllerSigningSecret = new Uint8Array(32).fill(7)
     readonly controllerEncryptionSecret = new Uint8Array(32).fill(8)
     readonly keyStore: AccessClientKeyStore = createMemoryAccessClientKeyStore()
@@ -152,6 +155,7 @@ export class FakeRelayMailbox {
                     ? { type: 'capabilityWatchAck' }
                     : undefined)
         this.identityEpoch = options.identityEpoch ?? 1
+        this.controllerId = options.controllerId ?? FAKE_HOME_ID
         this.online = options.connected ?? true
     }
 
@@ -180,7 +184,7 @@ export class FakeRelayMailbox {
         await this.keyStore.save({
             keys,
             enrollment: {
-                controllerId: FAKE_HOME_ID,
+                controllerId: this.controllerId,
                 accessClientId: FAKE_ACCESS_CLIENT_ID,
                 membershipId: 'membership-1',
                 grant: 'grant',
@@ -204,7 +208,7 @@ export class FakeRelayMailbox {
     ): Promise<SignedMembershipProjection> {
         const signed = await signMembershipProjection(
             {
-                controllerId: FAKE_HOME_ID,
+                controllerId: this.controllerId,
                 identityEpoch: this.identityEpoch,
                 membershipId: 'membership-1',
                 accountId: 'user-1',
@@ -464,14 +468,14 @@ export class FakeRelayMailbox {
      * answers and seals the reply, or refuses it as Core does.
      */
     async receive(sealed: SealedRequest): Promise<void> {
-        const record = await this.keyStore.load(FAKE_HOME_ID)
+        const record = await this.keyStore.load(this.controllerId)
         let opened: ReturnType<typeof openRequest>
         try {
             opened = openRequest({
                 sealed,
                 controllerEncryptionSecret: this.controllerEncryptionSecret,
                 policy: {
-                    controllerId: FAKE_HOME_ID,
+                    controllerId: this.controllerId,
                     identityEpoch: this.identityEpoch,
                     nowMs: Date.now(),
                 },
@@ -502,7 +506,7 @@ export class FakeRelayMailbox {
         this.window = opened.window
         const message = JSON.parse(utf8Decode(opened.plaintext) ?? 'null')
         this.opened.push(message)
-        const reply = this.answer(message, opened.header)
+        const reply = await this.answer(message, opened.header)
         this.registerWatch(message, opened.header, opened.keys, reply)
         if (reply === undefined) {
             this.pending.push({

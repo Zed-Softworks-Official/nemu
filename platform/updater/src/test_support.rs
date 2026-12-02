@@ -681,4 +681,8 @@ impl crate::UpdaterOps for FakeDaemon {
             installed: switched.installed,
         })
     }
+
+    fn open_link(&self, _client: &str, _offer: &str) -> Result<crate::LinkAnswer, String> {
+        Err("the fake host has no Updater link endpoint".to_string())
+    }
 }

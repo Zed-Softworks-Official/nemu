@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use nemu_home::updater_control::{
     AvailableRelease, ReleaseStatus, SwitchChannelOutcome, UPDATER_UNAVAILABLE, UpdaterControl,
+    UpdaterLinkAnswer,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -21,6 +22,7 @@ const STATUS_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 /// What an Updater answers to an operation it does not know.
 const UNKNOWN_REQUEST: &str = "unknown request";
 const MAINTENANCE_TIMEOUT: Duration = Duration::from_secs(2);
+const OPEN_LINK_TIMEOUT: Duration = Duration::from_secs(15);
 const MAINTENANCE_CACHE: Duration = Duration::from_secs(2);
 
 /// The host Updater, reached over its Unix socket. Core checks the Owner
@@ -178,6 +180,14 @@ impl UpdaterControl for SocketUpdater {
         *cached = Some((Instant::now(), held));
         held
     }
+
+    fn open_link(&self, client: &str, offer: &str) -> Result<UpdaterLinkAnswer, String> {
+        let value = self.request(
+            json!({ "op": "openLink", "client": client, "offer": offer }),
+            OPEN_LINK_TIMEOUT,
+        )?;
+        readable(&value, "link").ok_or_else(|| "the Updater sent no link answer".to_string())
+    }
 }
 
 fn available_release(status: &Value) -> Option<AvailableRelease> {
@@ -263,6 +273,31 @@ mod tests {
                 r#"{"op":"rollback"}"#,
                 r#"{"op":"switchChannel","channel":"stable"}"#,
                 r#"{"op":"maintenance"}"#,
+            ]
+        );
+    }
+
+    #[test]
+    fn an_updater_link_offer_is_passed_on_and_the_updaters_answer_read() {
+        let (socket, server) = fake_updater_socket(vec![
+            r#"{"ok":true,"link":{"answer":"v=0 answer","fingerprint":"sha-256 AB:CD"}}"#,
+            r#"{"ok":false,"error":"unknown request"}"#,
+        ]);
+        let updater = super::SocketUpdater::new(&socket);
+
+        let link = updater
+            .open_link("access-client-1", "v=0 offer")
+            .expect("answered");
+        let older = updater.open_link("access-client-1", "v=0 offer");
+
+        assert_eq!(link.answer, "v=0 answer");
+        assert_eq!(link.fingerprint, "sha-256 AB:CD");
+        assert_eq!(older, Err("unknown request".to_string()));
+        assert_eq!(
+            server.join().unwrap(),
+            [
+                r#"{"op":"openLink","client":"access-client-1","offer":"v=0 offer"}"#,
+                r#"{"op":"openLink","client":"access-client-1","offer":"v=0 offer"}"#,
             ]
         );
     }
