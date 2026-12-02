@@ -52,46 +52,48 @@ pub async fn load_window(pool: &DbPool, access_client_id: Uuid) -> Result<Replay
     )
 }
 
-/// Replaces `previous` with `next`. Returns `false`, changing nothing, when
-/// another request moved the window since `previous` was read; the caller
-/// then treats its request as a duplicate.
-pub async fn advance_window(
+/// Accepts `counter` into the Access Client's replay window, or returns
+/// `false`, changing nothing, when the window already holds it or has moved
+/// past it. The window row is locked for the check, so requests that arrive
+/// together each take their own counter and only a true replay is refused.
+pub async fn accept_counter(
     pool: &DbPool,
     access_client_id: Uuid,
-    previous: ReplayWindow,
-    next: ReplayWindow,
+    counter: u64,
 ) -> Result<bool, String> {
     interact(pool, move |conn| {
-        let now = Utc::now();
-        if previous == ReplayWindow::default() {
-            let inserted = diesel::insert_into(relay_replay_windows::table)
+        conn.transaction(|conn| {
+            let now = Utc::now();
+            diesel::insert_into(relay_replay_windows::table)
                 .values((
                     relay_replay_windows::access_client_id.eq(access_client_id),
-                    relay_replay_windows::highest.eq(next.highest as i64),
-                    relay_replay_windows::seen.eq(next.seen as i64),
+                    relay_replay_windows::highest.eq(0_i64),
+                    relay_replay_windows::seen.eq(0_i64),
                     relay_replay_windows::updated_at.eq(now),
                 ))
                 .on_conflict_do_nothing()
                 .execute(conn)?;
-            if inserted == 1 {
-                return Ok(true);
-            }
-        }
-        let updated = diesel::update(
-            relay_replay_windows::table.filter(
-                relay_replay_windows::access_client_id
-                    .eq(access_client_id)
-                    .and(relay_replay_windows::highest.eq(previous.highest as i64))
-                    .and(relay_replay_windows::seen.eq(previous.seen as i64)),
-            ),
-        )
-        .set((
-            relay_replay_windows::highest.eq(next.highest as i64),
-            relay_replay_windows::seen.eq(next.seen as i64),
-            relay_replay_windows::updated_at.eq(now),
-        ))
-        .execute(conn)?;
-        Ok(updated == 1)
+            let (highest, seen) = relay_replay_windows::table
+                .find(access_client_id)
+                .select((relay_replay_windows::highest, relay_replay_windows::seen))
+                .for_update()
+                .first::<(i64, i64)>(conn)?;
+            let window = ReplayWindow {
+                highest: highest as u64,
+                seen: seen as u64,
+            };
+            let Ok(next) = window.accept(counter) else {
+                return Ok(false);
+            };
+            diesel::update(relay_replay_windows::table.find(access_client_id))
+                .set((
+                    relay_replay_windows::highest.eq(next.highest as i64),
+                    relay_replay_windows::seen.eq(next.seen as i64),
+                    relay_replay_windows::updated_at.eq(now),
+                ))
+                .execute(conn)?;
+            Ok(true)
+        })
     })
     .await
 }

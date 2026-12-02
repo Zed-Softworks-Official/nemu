@@ -161,8 +161,8 @@ async fn handle(
         }
         state.open_links.heard(link);
     }
-    if !relay_requests::advance_window(&state.home.db, caller.id, window, opened.window).await? {
-        // Another delivery of a request moved the window first.
+    if !relay_requests::accept_counter(&state.home.db, caller.id, opened.header.counter).await? {
+        // Another delivery of this request took its counter first.
         return Ok(None);
     }
     let now = Utc::now();
