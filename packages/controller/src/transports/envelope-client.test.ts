@@ -21,7 +21,7 @@ import { RelayTransport } from './relay.ts'
 
 const rooms = [{ id: 'living', name: 'Living Room', sortOrder: 1 }]
 
-const answer: FakeAnswer = (message) => {
+const answer: FakeAnswer = (message, header) => {
     switch (message.type) {
         case 'watchCapabilityChanges':
             return { type: 'capabilityWatchAck' }
@@ -33,6 +33,19 @@ const answer: FakeAnswer = (message) => {
             return { type: 'commissionMatter', ok: true }
         case 'createRoom':
             return { type: 'room', room: { id: 'den', name: message.name } }
+        case 'tailServiceLog':
+            return {
+                type: 'serviceLogTailStarted',
+                requestId: header.requestId,
+                lines: ['core started'],
+                truncated: false,
+            }
+        case 'endServiceLogTail':
+            return {
+                type: 'serviceLogTailEnded',
+                requestId: message.requestId,
+                reason: 'closed',
+            }
         default:
             return undefined
     }
@@ -217,6 +230,88 @@ describe('EnvelopeClient over a Local link', () => {
         } finally {
             client.disconnect()
         }
+    })
+})
+
+describe('A Service log tail over a Local link', () => {
+    function watching() {
+        const seen = { lines: [] as string[], ended: [] as string[] }
+        return {
+            seen,
+            listener: {
+                onLine: (line: string) => seen.lines.push(line),
+                onEnd: (reason: string) => seen.ended.push(reason),
+            },
+        }
+    }
+
+    it('starts with the snapshot, then hears each line Core pushes until closed', async () => {
+        const { controller, client } = await overLocalLink()
+        await client.connect()
+        try {
+            const { seen, listener } = watching()
+            const tail = await client.tailServiceLog(
+                { service: 'core' },
+                listener
+            )
+            const [requestId] = [...controller.tails.keys()]
+            assert.ok(requestId)
+
+            await controller.pushTail(requestId, {
+                type: 'serviceLogLine',
+                requestId,
+                line: 'coordinator ready',
+            })
+            await until(() => seen.lines.length > 0)
+            tail.close()
+            await until(() => controller.tails.size === 0)
+
+            assert.deepEqual(tail.snapshot, {
+                lines: ['core started'],
+                truncated: false,
+            })
+            assert.deepEqual(seen, {
+                lines: ['coordinator ready'],
+                ended: ['closed'],
+            })
+        } finally {
+            client.disconnect()
+        }
+    })
+
+    it('ends with the reason Core pushes when the log ends', async () => {
+        const { controller, client } = await overLocalLink()
+        await client.connect()
+        try {
+            const { seen, listener } = watching()
+            await client.tailServiceLog({ service: 'zigbee' }, listener)
+            const [requestId] = [...controller.tails.keys()]
+            assert.ok(requestId)
+
+            await controller.pushTail(requestId, {
+                type: 'serviceLogTailEnded',
+                requestId,
+                reason: 'idle',
+            })
+            await until(() => seen.ended.length > 0)
+
+            assert.deepEqual(seen, { lines: [], ended: ['idle'] })
+        } finally {
+            client.disconnect()
+        }
+    })
+
+    it('ends with "LAN lost" when Core closes the link', async () => {
+        const { core, client } = await overLocalLink()
+        await client.connect()
+        const { seen, listener } = watching()
+        await client.tailServiceLog({ service: 'core' }, listener)
+
+        core.closeLinks()
+        await until(() => seen.ended.length > 0)
+
+        assert.deepEqual(seen, { lines: [], ended: ['lanLost'] })
+        client.disconnect()
     })
 })
 

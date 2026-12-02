@@ -9,7 +9,6 @@ import {
     accessClientSchema,
     applyUpdateResponseSchema,
     assignRoomRequestSchema,
-    type CapabilityWatchPush,
     type CommandResult,
     type CommissionRequest,
     type CommissionResponse,
@@ -53,11 +52,13 @@ import {
     type SaveMatterWifiRequest,
     type ServiceLogRequest,
     type ServiceLogSnapshot,
+    type ServiceLogTailEndReason,
     type SessionResponse,
     type SwitchReleaseChannelResponse,
     type SystemStatus,
     saveMatterWifiRequestSchema,
     serviceLogSnapshotSchema,
+    serviceLogTailPushSchemas,
     sessionResponseSchema,
     switchReleaseChannelResponseSchema,
     systemStatusSchema,
@@ -95,7 +96,11 @@ import type {
     CarrierEvent,
     EnvelopeCarrier,
 } from './carrier.ts'
-import type { ControllerTransport } from './types.ts'
+import type {
+    ControllerTransport,
+    ServiceLogTail,
+    ServiceLogTailListener,
+} from './types.ts'
 
 /** A reply, opened and checked against the pinned Controller key. */
 type RelayReply = { requestId: string; message: ControllerReply }
@@ -118,6 +123,11 @@ type LiveWatch = {
     controllerSigningKey: Uint8Array
     window: ReplayWindow
 }
+
+/** A Service log tail Core streams down this carrier, as a watch's pushes. */
+type LiveTail = LiveWatch & { listener: ServiceLogTailListener }
+
+const serviceLogTailPushSchema = z.union(serviceLogTailPushSchemas)
 
 /**
  * Watches polled at once: the current one, and the one it renewed, whose
@@ -210,6 +220,8 @@ export class EnvelopeClient implements ControllerTransport {
     private carrierUnsub: (() => void) | null = null
     /** Live watches, oldest first; at most `POLLED_WATCHES`. */
     private watches: LiveWatch[] = []
+    /** Live Service log tails, by their request's requestId. */
+    private readonly tails = new Map<string, LiveTail>()
 
     constructor(options: EnvelopeClientOptions) {
         this.carrier = options.carrier
@@ -269,6 +281,7 @@ export class EnvelopeClient implements ControllerTransport {
         this.carrierUnsub = null
         this.wake()
         this.watches = []
+        this.endTails()
     }
 
     onClosed(cb: () => void): () => void {
@@ -282,6 +295,7 @@ export class EnvelopeClient implements ControllerTransport {
         this.arrivals += 1
         if (event === 'closed' && !this.carrierClosed) {
             this.carrierClosed = true
+            this.endTails()
             for (const listener of this.closedListeners) listener()
         }
         this.wake()
@@ -468,6 +482,50 @@ export class EnvelopeClient implements ControllerTransport {
         }
         this.throwIfCommandError(parsed, 'read the Service log')
         throw new Error('Unexpected relay response for getServiceLog')
+    }
+
+    /**
+     * A live Service log tail (ADR-0042), on a Local link only. Core
+     * answers with the snapshot and pushes each later line under this
+     * request's keys. The tail ends with `lanLost` when this carrier does.
+     */
+    async tailServiceLog(
+        request: ServiceLogRequest,
+        listener: ServiceLogTailListener
+    ): Promise<ServiceLogTail> {
+        const sent = await this.exchange({ type: 'tailServiceLog', ...request })
+        const { message } = sent.reply
+        if (message.type !== 'serviceLogTailStarted') {
+            this.throwIfCommandError(sent.reply, 'tail the Service log')
+            throw new Error('Unexpected response for tailServiceLog')
+        }
+        const { requestId } = sent.header
+        this.tails.set(requestId, {
+            header: sent.header,
+            keys: sent.keys,
+            controllerSigningKey: sent.controllerSigningKey,
+            window: EMPTY_REPLAY_WINDOW,
+            listener,
+        })
+        this.wake()
+        return {
+            snapshot: { lines: message.lines, truncated: message.truncated },
+            close: () => {
+                if (!this.tails.delete(requestId)) return
+                void this.request({
+                    type: 'endServiceLogTail',
+                    requestId,
+                }).catch(() => {})
+                listener.onEnd('closed')
+            },
+        }
+    }
+
+    /** Every tail ends with the carrier it runs on. */
+    private endTails(reason: ServiceLogTailEndReason = 'lanLost'): void {
+        const ended = [...this.tails.values()]
+        this.tails.clear()
+        for (const tail of ended) tail.listener.onEnd(reason)
     }
 
     async installRelease(
@@ -1000,44 +1058,66 @@ export class EnvelopeClient implements ControllerTransport {
      */
     private async pollPushes(): Promise<void> {
         const watches = this.watches
-        const [first] = watches
+        const tails = [...this.tails.values()]
+        const first = watches[0] ?? tails[0]
         if (!first) return
         let docs: CarriedEnvelope[]
         try {
-            docs = await this.carrier.read(
-                first.header.accessClientId,
-                watches.map((watch) => watch.header.requestId)
-            )
+            docs = await this.carrier.read(first.header.accessClientId, [
+                ...watches.map((watch) => watch.header.requestId),
+                ...tails.map((tail) => tail.header.requestId),
+            ])
         } catch {
             return // the next poll retries
         }
         const read: string[] = []
-        let gap = false
-        for (const watch of watches) {
-            const pushes = docs
+        const pushesOf = (requestId: string) =>
+            docs
                 .flatMap((doc) => {
                     if (doc.kind !== 'push') return []
                     const sealed = sealedPushSchema.safeParse(doc.sealed)
                     if (!sealed.success) {
                         // Not a push at all: read, so it does not linger.
-                        read.push(doc.id)
+                        if (!read.includes(doc.id)) read.push(doc.id)
                         return []
                     }
-                    return sealed.data.header.requestId ===
-                        watch.header.requestId
+                    return sealed.data.header.requestId === requestId
                         ? [{ id: doc.id, sealed: sealed.data }]
                         : []
                 })
                 .sort(
                     (a, b) => a.sealed.header.counter - b.sealed.header.counter
                 )
-            for (const doc of pushes) {
+        let gap = false
+        for (const watch of watches) {
+            for (const doc of pushesOf(watch.header.requestId)) {
                 read.push(doc.id)
                 const highest = watch.window.highest
-                const event = openWatchPush(watch, doc.sealed)
+                const event = openGenuinePush(
+                    watch,
+                    doc.sealed,
+                    capabilityWatchPushSchema
+                )
                 if (!event) continue
                 if (watch.window.highest > highest + 1) gap = true
                 this.emit(event)
+            }
+        }
+        for (const tail of tails) {
+            for (const doc of pushesOf(tail.header.requestId)) {
+                read.push(doc.id)
+                const push = openGenuinePush(
+                    tail,
+                    doc.sealed,
+                    serviceLogTailPushSchema
+                )
+                if (!push || !this.tails.has(tail.header.requestId)) continue
+                if (push.type === 'serviceLogLine') {
+                    tail.listener.onLine(push.line)
+                    continue
+                }
+                this.tails.delete(tail.header.requestId)
+                tail.listener.onEnd(push.reason)
             }
         }
         this.acknowledge(read)
@@ -1118,14 +1198,15 @@ export class EnvelopeClient implements ControllerTransport {
 }
 
 /**
- * A push's event (a capability change or snapshot, or a commissioning step),
- * or `null` unless it is genuine and newer than every push the watch has
- * applied. Moves the watch's window on success.
+ * A push's message as `schema` reads it, or `null` unless it is genuine and
+ * newer than every push the watch has applied. Moves the watch's window on
+ * success.
  */
-function openWatchPush(
+function openGenuinePush<T>(
     watch: LiveWatch,
-    sealed: SealedPush
-): CapabilityWatchPush | null {
+    sealed: SealedPush,
+    schema: z.ZodType<T>
+): T | null {
     const counter = sealed.header?.counter
     // A counter at or below the highest applied is a replay or arrived out
     // of order; applying it would roll the state back.
@@ -1144,7 +1225,7 @@ function openWatchPush(
         if (text === null) return null
         // Strict: a commissioning step with anything but its enums (a
         // pairing code, passcode or Wi-Fi credential) is refused.
-        const parsed = capabilityWatchPushSchema.safeParse(JSON.parse(text))
+        const parsed = schema.safeParse(JSON.parse(text))
         if (!parsed.success) return null
         watch.window = opened.window
         return parsed.data
