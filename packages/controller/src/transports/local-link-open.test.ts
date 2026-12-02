@@ -2,7 +2,10 @@
 
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
+import type { ConvexReactClient } from 'convex/react'
 import {
+    convexLocalLinkSetup,
+    type LocalLinkSetupApi,
     localLinkUrl,
     type OpeningWebSocket,
     openWebSocketLink,
@@ -96,5 +99,50 @@ describe("The app's Local link", () => {
             message:
                 'Could not reach the Controller at ws://192.168.1.20:6368/link',
         })
+    })
+})
+
+describe("The browser's Local link setup", () => {
+    it('posts its offer only once Convex auth is ready, rather than fail', async () => {
+        let authenticated = false
+        const posted: unknown[] = []
+        const convex = {
+            mutation: async (_ref: unknown, args: unknown) => {
+                if (!authenticated) throw new Error('Unauthenticated')
+                posted.push(args)
+                return 'setup-1'
+            },
+            query: async () => null,
+        } as unknown as ConvexReactClient
+        const setup = convexLocalLinkSetup(convex, {} as LocalLinkSetupApi, {
+            ready: () => authenticated,
+            pollMs: 1,
+        })
+
+        const offer = setup.postOffer({ controllerId: 'nemu_home', offer: 'o' })
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        assert.deepEqual(posted, [], 'nothing posted before auth')
+        authenticated = true
+
+        assert.equal(await offer, 'setup-1')
+        assert.deepEqual(posted, [{ controllerId: 'nemu_home', offer: 'o' }])
+    })
+    it('stops waiting for Convex auth once the link is abandoned', async () => {
+        const convex = {
+            mutation: async () => 'setup-1',
+        } as unknown as ConvexReactClient
+        const setup = convexLocalLinkSetup(convex, {} as LocalLinkSetupApi, {
+            ready: () => false,
+            pollMs: 1,
+        })
+        const abandon = new AbortController()
+
+        const offer = setup.postOffer(
+            { controllerId: 'nemu_home', offer: 'o' },
+            abandon.signal
+        )
+        abandon.abort()
+
+        await assert.rejects(offer)
     })
 })

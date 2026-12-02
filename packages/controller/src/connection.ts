@@ -1331,9 +1331,14 @@ export class ControllerConnection {
 function browserLocalLink(
     options: ControllerConnectionOptions
 ): ControllerConnectors['openLocalLink'] {
-    const { convex, localLinkSetupApi } = options
+    const { convex, localLinkSetupApi, relayAllowed } = options
     if (!convex || !localLinkSetupApi) return undefined
-    const setup = convexLocalLinkSetup(convex, localLinkSetupApi)
+    // `relayAllowed` is the caller's word that Convex auth is ready.
+    const setup = convexLocalLinkSetup(
+        convex,
+        localLinkSetupApi,
+        relayAllowed && { ready: relayAllowed }
+    )
     return ({ controllerId, signal }) =>
         openWebRtcLink({ controllerId, setup, signal })
 }

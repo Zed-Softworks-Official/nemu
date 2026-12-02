@@ -37,8 +37,14 @@ export const LOCAL_LINK_PORT = 6368
 
 /** The Convex setup mailbox, as the browser uses it. */
 export type LocalLinkSetup = {
-    /** Posts an offer for a Controller and returns its setup ID. */
-    postOffer(args: { controllerId: string; offer: string }): Promise<string>
+    /**
+     * Posts an offer for a Controller and returns its setup ID, or rejects
+     * once `signal` aborts first.
+     */
+    postOffer(
+        args: { controllerId: string; offer: string },
+        signal?: AbortSignal
+    ): Promise<string>
     /** The Controller's signed answer, or `null` until it has answered. */
     answer(args: { setupId: string }): Promise<string | null>
 }
@@ -74,15 +80,39 @@ function unregistered(error: unknown): unknown {
         : error
 }
 
+/**
+ * When Convex auth is ready. After a reload the Convex client signs in a
+ * moment after the page starts, and an offer posted before then fails.
+ */
+export type ConvexAuthReady = {
+    ready: () => boolean
+    pollMs?: number
+}
+
+/**
+ * The setup mailbox through `convex`. With `auth`, an offer waits until
+ * Convex auth is ready instead of failing; the link's own timeout bounds
+ * the wait.
+ */
 export function convexLocalLinkSetup(
     convex: ConvexReactClient,
-    api: LocalLinkSetupApi
+    api: LocalLinkSetupApi,
+    auth?: ConvexAuthReady
 ): LocalLinkSetup {
     return {
-        postOffer: (args) =>
-            convex.mutation(api.postOffer, args).catch((error: unknown) => {
-                throw unregistered(error)
-            }),
+        postOffer: async (args, signal) => {
+            while (auth && !auth.ready()) {
+                if (signal?.aborted) throw linkClosed()
+                await new Promise((resolve) =>
+                    setTimeout(resolve, auth.pollMs ?? 100)
+                )
+            }
+            return convex
+                .mutation(api.postOffer, args)
+                .catch((error: unknown) => {
+                    throw unregistered(error)
+                })
+        },
         answer: (args) => convex.query(api.answer, args),
     }
 }
@@ -283,7 +313,10 @@ export async function openWebRtcLink(
             createPeerConnection: options.createPeerConnection,
         }),
         exchange: async (offer) => {
-            const setupId = await setup.postOffer({ controllerId, offer })
+            const setupId = await setup.postOffer(
+                { controllerId, offer },
+                signal
+            )
             const signed = await awaitAnswer(
                 setup,
                 setupId,
