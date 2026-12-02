@@ -18,6 +18,7 @@ import type { ConvexReactClient } from 'convex/react'
 import type { FunctionReference } from 'convex/server'
 import { ConvexError } from 'convex/values'
 import { z } from 'zod'
+import { hostWithPort } from '../discovery.ts'
 import {
     dataChannelPipe,
     type LinkDataChannel,
@@ -374,8 +375,7 @@ const WEB_SOCKET_OPEN = 1
 
 /** The app's Local link address for a Controller at `host`. */
 export function localLinkUrl(host: string): string {
-    const bracketed = host.includes(':') ? `[${host}]` : host
-    return `ws://${bracketed}:${LOCAL_LINK_PORT}/link`
+    return `ws://${hostWithPort(host, LOCAL_LINK_PORT)}/link`
 }
 
 export type OpenWebSocketLinkOptions = {
