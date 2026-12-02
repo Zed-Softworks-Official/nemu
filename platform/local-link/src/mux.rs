@@ -3,7 +3,8 @@
 //! A packet from a remote address a link has already heard from goes to that
 //! link. A packet from a new remote address must be an ICE check whose
 //! USERNAME starts with a link's username fragment, and that address then
-//! belongs to the link. Every other packet is dropped.
+//! belongs to the link, up to a few addresses per link. Every other packet
+//! is dropped.
 
 use std::collections::HashMap;
 use std::io;
@@ -19,6 +20,9 @@ use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 
 const RECV_BUFFER: usize = 2048;
+/// Remote addresses one link may learn. A browser has a handful of
+/// candidates; past this, checks from new addresses are dropped.
+const MAX_PEERS_PER_LINK: usize = 16;
 
 pub(crate) struct Packet {
     pub local: SocketAddr,
@@ -184,6 +188,10 @@ impl Routes {
                 else {
                     return;
                 };
+                let learned = self.peers.values().filter(|known| known.link == inbox.link);
+                if learned.count() >= MAX_PEERS_PER_LINK {
+                    return;
+                }
                 self.peers.insert(key, inbox.clone());
                 inbox
             }
@@ -307,5 +315,46 @@ mod tests {
         mux.listen_on(&[kept]).unwrap();
         assert!(bindable(gone).await, "the socket stayed bound");
         assert!(std::net::UdpSocket::bind(kept).is_err());
+    }
+
+    fn check(ufrag: &str) -> BytesMut {
+        use rtc::stun::message::{BINDING_REQUEST, Setter, TransactionId};
+        use rtc::stun::textattrs::Username;
+        let mut message = Message::new();
+        let setters: Vec<Box<dyn Setter>> = vec![
+            Box::new(BINDING_REQUEST),
+            Box::new(TransactionId::new()),
+            Box::new(Username::new(ATTR_USERNAME, format!("{ufrag}:browser"))),
+        ];
+        message.build(&setters).unwrap();
+        BytesMut::from(&message.raw[..])
+    }
+
+    #[test]
+    fn a_link_learns_only_so_many_remote_addresses() {
+        let mux = Mux::default();
+        let local = free_address();
+        let (packets, mut inbox) = mpsc::channel(4 * MAX_PEERS_PER_LINK);
+        let _registration = mux.register("ufrag".to_owned(), &[local], packets);
+        let mut routes = mux.routes.lock().unwrap();
+        for port in 0..2 * MAX_PEERS_PER_LINK {
+            let peer = SocketAddr::from(([192, 168, 1, 9], 40_000 + port as u16));
+            routes.deliver(Packet {
+                local,
+                peer,
+                data: check("ufrag"),
+            });
+        }
+        let learned = routes.peers.len();
+        drop(routes);
+        assert_eq!(learned, MAX_PEERS_PER_LINK);
+        let mut delivered = 0;
+        while inbox.try_recv().is_ok() {
+            delivered += 1;
+        }
+        assert_eq!(
+            delivered, MAX_PEERS_PER_LINK,
+            "checks past the limit are dropped"
+        );
     }
 }
