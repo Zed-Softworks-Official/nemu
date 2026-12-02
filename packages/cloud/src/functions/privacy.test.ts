@@ -1,8 +1,7 @@
 // Privacy check (NEM-131): nothing Convex stores can authenticate as an
 // Access Client. Access Clients authenticate with private keys that never
-// leave the device, through Local sessions the Controller keeps in memory,
-// or by signing a sealed Relay request. Bearer tokens are gone, and Convex
-// holds no table for them.
+// leave the device, by signing each sealed request, on a Local link or over
+// the Relay. Bearer tokens are gone, and Convex holds no table for them.
 
 import rateLimiter from '@convex-dev/rate-limiter/test'
 import {

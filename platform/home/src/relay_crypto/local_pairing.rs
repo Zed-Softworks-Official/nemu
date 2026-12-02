@@ -42,7 +42,7 @@ use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
 use super::hpke;
-use super::session::{acceptable_encryption_key, acceptable_signing_key};
+use super::public_keys::{acceptable_encryption_key, acceptable_signing_key};
 use super::wire::{b64url_decode, b64url_decode_32, b64url_encode, lv_cat, lv_split};
 
 pub(crate) const START_LABEL: &[u8] = b"nemu-pairing-start-v1";

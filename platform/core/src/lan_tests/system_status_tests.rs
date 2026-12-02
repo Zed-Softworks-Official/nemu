@@ -13,7 +13,7 @@ use nemu_home::test_support::{FakeHost, HostScript};
 use nemu_system::{Celsius, CpuTimes, FilesystemUsage, HostModel, Memory};
 use serde_json::{Value, json};
 
-use super::local_access_tests::{CONTROLLER_ID, Client, Home, identity_body, open_session, pair};
+use super::fixture::{CONTROLLER_ID, Client, Home, body_of, identity_body, pair};
 use nemu_home::relay_crypto::envelope::{RequestHeader, open_response, seal_request};
 use nemu_relay::handler::{INITIAL_IDENTITY_EPOCH, RequestPath, handle_sealed_request};
 
@@ -45,8 +45,7 @@ pub(super) struct Household {
     pub(super) home: Home,
     pub(super) host: Arc<FakeHost>,
     pub(super) owner: Client,
-    pub(super) owner_session: String,
-    pub(super) member_session: String,
+    pub(super) member: Client,
 }
 
 pub(super) async fn household() -> Household {
@@ -58,20 +57,17 @@ pub(super) async fn household() -> Household {
         .await;
     let owner = pair(&home, 81, identity_body("owner-1", "owner@example.com")).await;
     let member = pair(&home, 82, identity_body("member-1", "member@example.com")).await;
-    let owner_session = open_session(&home, &owner).await.unwrap();
-    let member_session = open_session(&home, &member).await.unwrap();
     Household {
         home,
         host,
         owner,
-        owner_session,
-        member_session,
+        member,
     }
 }
 
 impl Household {
     pub(super) async fn status(&self) -> Value {
-        status_with(&self.home, &self.owner_session).await
+        status_with(&self.home, &self.owner).await
     }
 
     pub(super) fn script(&self, change: impl FnOnce(&mut HostScript)) {
@@ -100,12 +96,11 @@ impl Household {
     }
 }
 
-async fn status_with(home: &Home, session: &str) -> Value {
-    let (status, body) = home
-        .call("GET", "/api/system/status", Some(session), None)
-        .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    body
+async fn status_with(home: &Home, client: &Client) -> Value {
+    body_of(
+        home.ask(client, json!({ "type": "getSystemStatus" })).await,
+        "systemStatus",
+    )
 }
 
 fn reading(value: Value, unit: &str, level: &str) -> Value {
@@ -149,7 +144,7 @@ async fn an_owner_and_a_member_get_the_same_system_status() {
     household.run_cpu(25, Duration::seconds(15)).await;
 
     let owner = household.status().await;
-    let member = status_with(&household.home, &household.member_session).await;
+    let member = status_with(&household.home, &household.member).await;
 
     assert_eq!(
         without_database_sizes(owner.clone()),
@@ -432,20 +427,20 @@ async fn a_service_status_change_moves_its_since() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn the_relay_returns_the_same_system_status_as_the_lan() {
+async fn the_relay_returns_the_same_system_status_as_a_local_link() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let household = household().await;
     household.sample().await;
     household.run_cpu(30, Duration::seconds(15)).await;
 
-    let over_lan = household.status().await;
+    let over_link = household.status().await;
     let mut over_relay = over_relay(&household.home, &household.owner).await;
 
     assert_eq!(over_relay["type"], "systemStatus");
     over_relay.as_object_mut().unwrap().remove("type");
     assert_eq!(
         without_database_sizes(over_relay),
-        without_database_sizes(over_lan)
+        without_database_sizes(over_link)
     );
 }
 
@@ -456,7 +451,7 @@ async fn the_public_health_probe_keeps_its_fields_and_adds_cloud_reachability() 
     let household = household().await;
     household.home.state.health.set_mqtt(true);
 
-    let (status, body) = household.home.call("GET", "/api/health", None, None).await;
+    let (status, body) = household.home.call("GET", "/api/health").await;
 
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
@@ -474,17 +469,8 @@ async fn the_public_health_probe_keeps_its_fields_and_adds_cloud_reachability() 
 }
 
 async fn over_relay(home: &Home, client: &Client) -> Value {
-    relay_action(home, client, 1, json!({ "type": "getSystemStatus" })).await
-}
-
-/// `action` sealed by `client` with `counter`, and the opened reply.
-pub(super) async fn relay_action(
-    home: &Home,
-    client: &Client,
-    counter: u64,
-    action: Value,
-) -> Value {
-    request_on(home, RequestPath::Relay, client, counter, action).await
+    home.ask_over_relay(client, json!({ "type": "getSystemStatus" }))
+        .await
 }
 
 /// `action` sealed by `client` with `counter` and sent on `path`, and the

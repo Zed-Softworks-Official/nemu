@@ -1,4 +1,4 @@
-//! Seam 1 (NEM-231 spec): the Health trend through Core's HTTP router and its
+//! Seam 1 (NEM-231 spec): the Health trend through Core's Local link and its
 //! Relay handler, on a fake host and the System status clock. Core's sampler
 //! is driven by calling its tick directly.
 //!
@@ -7,35 +7,29 @@
 
 use std::sync::Arc;
 
-use axum::http::StatusCode;
 use chrono::{DateTime, Duration, Utc};
 use nemu_home::devices::Protocol;
 use nemu_system::{Celsius, FilesystemUsage, Memory};
 use serde_json::{Value, json};
 
-use super::local_access_tests::{Home, open_session};
-use super::system_status_tests::{GIB, Household, household, relay_action, since};
+use super::fixture::{Client, Home, body_of};
+use super::system_status_tests::{GIB, Household, household, since};
 
 async fn tick(home: &Home) {
     nemu_home::system::tick(&home.state).await;
 }
 
-async fn trend(home: &Home, session: &str, since: Option<DateTime<Utc>>) -> Value {
-    let path = match since {
-        Some(since) => format!(
-            "/api/system/trend?since={}",
-            since.to_rfc3339().replace('+', "%2B")
-        ),
-        None => "/api/system/trend".to_string(),
+async fn trend(home: &Home, client: &Client, since: Option<DateTime<Utc>>) -> Value {
+    let action = match since {
+        Some(since) => json!({ "type": "getHealthTrend", "since": since }),
+        None => json!({ "type": "getHealthTrend" }),
     };
-    let (status, body) = home.call("GET", &path, Some(session), None).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    body
+    body_of(home.ask(client, action).await, "healthTrend")
 }
 
 impl Household {
     async fn trend(&self) -> Value {
-        trend(&self.home, &self.owner_session, None).await
+        trend(&self.home, &self.owner, None).await
     }
 
     fn now(&self) -> DateTime<Utc> {
@@ -242,8 +236,7 @@ async fn a_rollback_restores_only_the_last_24_hours_from_the_journal() {
     restarted.state.health.set_mqtt(true);
     nemu_home::system::tick(&restarted.state).await;
 
-    let session = open_session(&restarted, &household.owner).await.unwrap();
-    let after = trend(&restarted, &session, None).await;
+    let after = trend(&restarted, &household.owner, None).await;
     let samples = after["samples"].as_array().unwrap();
     assert_eq!(samples.len(), 3, "{after}");
     assert_eq!(samples[..2], before["samples"].as_array().unwrap()[..]);
@@ -278,8 +271,7 @@ async fn the_health_trend_survives_restarting_the_home_and_marks_each_core_start
     let started = restarted.state.system.now();
     nemu_home::system::tick(&restarted.state).await;
 
-    let session = open_session(&restarted, &household.owner).await.unwrap();
-    let after = trend(&restarted, &session, None).await;
+    let after = trend(&restarted, &household.owner, None).await;
     assert_eq!(after["samples"].as_array().unwrap().len(), 3, "{after}");
     assert_eq!(after["samples"][0], before["samples"][0]);
     assert_eq!(after["samples"][1], before["samples"][1]);
@@ -309,10 +301,12 @@ async fn each_service_keeps_when_it_last_changed_across_a_core_restart() {
     let started = restarted.state.system.now();
     nemu_home::system::tick(&restarted.state).await;
 
-    let session = open_session(&restarted, &household.owner).await.unwrap();
-    let (_, status) = restarted
-        .call("GET", "/api/system/status", Some(&session), None)
-        .await;
+    let status = body_of(
+        restarted
+            .ask(&household.owner, json!({ "type": "getSystemStatus" }))
+            .await,
+        "systemStatus",
+    );
     assert_close(since(&status, "zigbee"), first_seen);
     assert_close(since(&status, "postgresql"), first_seen);
     assert_close(since(&status, "core"), started);
@@ -356,8 +350,7 @@ async fn after_a_rollback_core_restores_the_newer_trend_from_its_journal() {
     restarted.state.system.advance(Duration::minutes(3));
     nemu_home::system::tick(&restarted.state).await;
 
-    let session = open_session(&restarted, &household.owner).await.unwrap();
-    let after = trend(&restarted, &session, None).await;
+    let after = trend(&restarted, &household.owner, None).await;
     let samples = after["samples"].as_array().unwrap();
     assert_eq!(samples.len(), 4, "{after}");
     assert_eq!(samples[..3], before["samples"].as_array().unwrap()[..]);
@@ -389,7 +382,7 @@ async fn since_returns_only_newer_samples_and_events() {
     household.home.state.health.set_mqtt(true);
     tick(&household.home).await;
 
-    let newer = trend(&household.home, &household.owner_session, Some(newest)).await;
+    let newer = trend(&household.home, &household.owner, Some(newest)).await;
     let times = sample_times(&newer);
     assert_eq!(times.len(), 1, "{newer}");
     assert!(times[0] > newest);
@@ -398,7 +391,7 @@ async fn since_returns_only_newer_samples_and_events() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn an_owner_and_a_member_read_the_same_health_trend_over_lan_and_relay() {
+async fn an_owner_and_a_member_read_the_same_health_trend_over_a_local_link_and_relay() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let household = household().await;
     tick(&household.home).await;
@@ -407,22 +400,19 @@ async fn an_owner_and_a_member_read_the_same_health_trend_over_lan_and_relay() {
     tick(&household.home).await;
 
     let for_owner = household.trend().await;
-    let for_member = trend(&household.home, &household.member_session, None).await;
-    let mut over_relay = relay_action(
-        &household.home,
-        &household.owner,
-        1,
-        json!({ "type": "getHealthTrend" }),
-    )
-    .await;
+    let for_member = trend(&household.home, &household.member, None).await;
+    let mut over_relay = household
+        .home
+        .ask_over_relay(&household.owner, json!({ "type": "getHealthTrend" }))
+        .await;
     let since = at(&for_owner["samples"][0]);
-    let mut newer_over_relay = relay_action(
-        &household.home,
-        &household.owner,
-        2,
-        json!({ "type": "getHealthTrend", "since": since }),
-    )
-    .await;
+    let mut newer_over_relay = household
+        .home
+        .ask_over_relay(
+            &household.owner,
+            json!({ "type": "getHealthTrend", "since": since }),
+        )
+        .await;
 
     assert_eq!(for_owner, for_member);
     assert_eq!(over_relay["type"], "healthTrend", "{over_relay}");
@@ -431,7 +421,7 @@ async fn an_owner_and_a_member_read_the_same_health_trend_over_lan_and_relay() {
     newer_over_relay.as_object_mut().unwrap().remove("type");
     assert_eq!(
         newer_over_relay,
-        trend(&household.home, &household.owner_session, Some(since)).await
+        trend(&household.home, &household.owner, Some(since)).await
     );
     assert_eq!(newer_over_relay["samples"].as_array().unwrap().len(), 1);
 }
@@ -442,13 +432,10 @@ async fn a_home_restored_from_a_backup_starts_with_an_empty_health_trend() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let household = household().await;
     tick(&household.home).await;
-    let backup = relay_action(
-        &household.home,
-        &household.owner,
-        1,
-        json!({ "type": "exportHistoryBackup" }),
-    )
-    .await;
+    let backup = household
+        .home
+        .ask_over_relay(&household.owner, json!({ "type": "exportHistoryBackup" }))
+        .await;
     assert_eq!(backup["type"], "historyBackup", "{backup}");
 
     let new_hardware = Arc::new(nemu_home::test_support::FakeHost::new(
@@ -456,23 +443,21 @@ async fn a_home_restored_from_a_backup_starts_with_an_empty_health_trend() {
     ));
     let restored_on = household.home.moved_to_new_hardware(new_hardware);
     nemu_home::test_support::clear_health_trend(&restored_on.state.db).await;
-    let restored = relay_action(
-        &restored_on,
-        &household.owner,
-        2,
-        json!({ "type": "importHistoryBackup", "archive": backup["archive"] }),
-    )
-    .await;
+    let restored = restored_on
+        .ask_over_relay(
+            &household.owner,
+            json!({ "type": "importHistoryBackup", "archive": backup["archive"] }),
+        )
+        .await;
     assert_eq!(restored["type"], "historyBackupRestored", "{restored}");
 
-    let session = open_session(&restored_on, &household.owner).await.unwrap();
-    let body = trend(&restored_on, &session, None).await;
+    let body = trend(&restored_on, &household.owner, None).await;
     assert_eq!(body, json!({ "samples": [], "events": [], "more": false }));
 
     restored_on.state.system.advance(Duration::minutes(1));
     let first_tick = restored_on.state.system.now();
     nemu_home::system::tick(&restored_on.state).await;
-    let body = trend(&restored_on, &session, None).await;
+    let body = trend(&restored_on, &household.owner, None).await;
     let times = sample_times(&body);
     assert_eq!(
         times.len(),

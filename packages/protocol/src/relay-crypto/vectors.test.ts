@@ -89,12 +89,6 @@ import {
     type ReplayWindow,
 } from './replay.ts'
 import {
-    signLanRefusal,
-    signLocalSessionChallenge,
-    verifyLanRefusal,
-    verifyLocalSessionChallenge,
-} from './session.ts'
-import {
     acceptableSigningKey,
     ed25519Signer,
     ed25519Verify,
@@ -747,50 +741,6 @@ describe('local pairing (ADR-0039)', () => {
     }
 })
 
-describe('LAN pair-again refusals', () => {
-    const refusal = (v: {
-        controllerId: string
-        accessClientId: string
-        code: string
-        clientNonce: string
-    }) => ({
-        controllerId: v.controllerId,
-        accessClientId: v.accessClientId,
-        code: v.code,
-        clientNonce: h(v.clientNonce),
-    })
-
-    for (const v of fixture.lanRefusals) {
-        it(`signs and verifies: ${v.name}`, async () => {
-            const signature = await signLanRefusal(
-                ed25519Signer(h(controller.signingSecret)),
-                refusal(v)
-            )
-            assert.equal(hexEncode(signature), v.signature)
-            assert.ok(
-                verifyLanRefusal(
-                    h(controller.signingPublic),
-                    refusal(v),
-                    h(v.signature)
-                )
-            )
-        })
-    }
-
-    for (const r of fixture.rejections.lanRefusals) {
-        it(`rejects a refusal ${r.name}`, () => {
-            assert.equal(
-                verifyLanRefusal(
-                    h(controller.signingPublic),
-                    refusal(r),
-                    h(r.signature)
-                ),
-                false
-            )
-        })
-    }
-})
-
 describe('Invitation projections', () => {
     const CONTROLLER_ID =
         fixture.membershipProjections[0]?.signed.projection.controllerId ?? ''
@@ -894,48 +844,6 @@ describe('Controller authentication', () => {
                 verifyControllerSession(
                     h(controller.signingPublic),
                     session(r),
-                    h(r.signature)
-                ),
-                false
-            )
-        })
-    }
-})
-
-describe('Local session challenges', () => {
-    const challenge = (v: {
-        controllerId: string
-        accessClientId: string
-        nonce: string
-    }) => ({
-        controllerId: v.controllerId,
-        accessClientId: v.accessClientId,
-        nonce: h(v.nonce),
-    })
-
-    for (const v of fixture.localSessions) {
-        it(`signs and verifies: ${v.name}`, async () => {
-            const signature = await signLocalSessionChallenge(
-                ed25519Signer(h(accessClient.signingSecret)),
-                challenge(v)
-            )
-            assert.equal(hexEncode(signature), v.signature)
-            assert.ok(
-                verifyLocalSessionChallenge(
-                    h(accessClient.signingPublic),
-                    challenge(v),
-                    h(v.signature)
-                )
-            )
-        })
-    }
-
-    for (const r of fixture.rejections.localSessions) {
-        it(`rejects a challenge signed ${r.name}`, () => {
-            assert.equal(
-                verifyLocalSessionChallenge(
-                    h(accessClient.signingPublic),
-                    challenge(r),
                     h(r.signature)
                 ),
                 false

@@ -9,7 +9,7 @@ use nemu_home::{Error, ErrorKind};
 /// A domain [`Error`] on its way out as an HTTP response: the status comes
 /// from its [`ErrorKind`], the JSON body from its code, message and details.
 #[derive(Debug)]
-pub struct ApiError(Error);
+pub(crate) struct ApiError(Error);
 
 #[derive(Serialize)]
 struct ErrorEnvelope {
@@ -36,7 +36,7 @@ impl IntoResponse for ApiError {
 }
 
 /// The HTTP status for each kind of domain error.
-pub fn status_of(kind: ErrorKind) -> StatusCode {
+pub(crate) fn status_of(kind: ErrorKind) -> StatusCode {
     match kind {
         ErrorKind::BadRequest => StatusCode::BAD_REQUEST,
         ErrorKind::Unauthorized => StatusCode::UNAUTHORIZED,
@@ -54,23 +54,6 @@ impl From<Error> for ApiError {
         Self(error)
     }
 }
-
-/// Domain errors with their own type answer HTTP through [`Error`], so
-/// handlers can `?` them.
-macro_rules! through_domain_error {
-    ($($error:ty),* $(,)?) => {
-        $(impl From<$error> for ApiError {
-            fn from(error: $error) -> Self {
-                Error::from(error).into()
-            }
-        })*
-    };
-}
-
-through_domain_error!(
-    nemu_home::setup::SetupError,
-    nemu_home::pairing::approvals::ApprovalError,
-);
 
 pub(crate) type ApiResult<T> = Result<T, ApiError>;
 

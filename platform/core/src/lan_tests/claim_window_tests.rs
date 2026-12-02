@@ -1,20 +1,21 @@
 //! The Claim window and the First-Owner claim (ADR-0039, NEM-165), through
-//! Core's HTTP router and the host's `claim` commands.
+//! Core's `identify`, pairing on a Local link, and the host's `claim`
+//! commands.
 //!
 //! These tests need the isolated test PostgreSQL
 //! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
 use axum::http::StatusCode;
 use chrono::{Duration, Utc};
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use super::local_access_tests::{CONTROLLER_ID, Home, open_session};
-use super::local_pairing_tests::{audit_records, refused, token, try_pair_signed};
+use super::fixture::{CONTROLLER_ID, Home};
+use super::local_pairing_tests::{refused, token, try_pair_signed};
 use crate::cli::open_line;
 use nemu_home::pairing::claim::{self, ClaimStatus, OpenOutcome};
 
 async fn identify(home: &Home) -> Value {
-    let (status, body) = home.call("GET", "/api/identify", None, None).await;
+    let (status, body) = home.call("GET", "/api/identify").await;
     assert_eq!(status, StatusCode::OK);
     body
 }
@@ -79,7 +80,7 @@ async fn the_first_account_on_the_lan_claims_the_home_while_its_window_is_open()
         try_pair_signed(&home, 91, &token("guest-1", "guest@example.com"))
             .await
             .err(),
-        refused(StatusCode::FORBIDDEN, "not_a_member")
+        refused("not_a_member")
     );
     let reopened = claim::open_from_host(&home.state.db, CONTROLLER_ID, Utc::now())
         .await
@@ -101,15 +102,14 @@ async fn the_first_account_on_the_lan_claims_the_home_while_its_window_is_open()
     assert!(status_line(&home).await.starts_with("claimed by "));
 
     // The claim and its pairing are in the Audit log, under the Owner.
-    let session = open_session(&home, &owner).await.unwrap();
-    let (_, members) = home.call("GET", "/api/members", Some(&session), None).await;
+    let members = home.ask(&owner, json!({ "type": "listMembers" })).await;
     let members = members["members"].as_array().unwrap();
     assert_eq!(members.len(), 1);
     assert_eq!(members[0]["role"], "owner");
     assert_eq!(members[0]["status"], "active");
     assert_eq!(members[0]["userId"], "owner-1");
     assert_eq!(members[0]["id"], owner.membership_id);
-    let records = audit_records(&home, &session).await;
+    let records = home.audit_records().await;
     let claimed = records
         .iter()
         .find(|record| {
@@ -139,13 +139,11 @@ async fn the_window_closes_after_30_minutes_and_the_host_reopens_it() {
     open_from_host(&home, Utc::now() - Duration::minutes(31)).await;
     assert!(status_line(&home).await.starts_with("closed: "));
     assert_eq!(identify(&home).await["claimable"], false);
-    let (status, code) = try_pair_signed(&home, 92, &token("owner-1", "owner@example.com"))
-        .await
-        .err()
-        .unwrap();
     assert_eq!(
-        (status, code.as_str()),
-        (StatusCode::FORBIDDEN, "claim_window_closed")
+        try_pair_signed(&home, 92, &token("owner-1", "owner@example.com"))
+            .await
+            .err(),
+        refused("claim_window_closed")
     );
     // A reboot doesn't reopen an expired window; only the host does.
     assert_eq!(
@@ -167,13 +165,12 @@ async fn the_window_closes_after_30_minutes_and_the_host_reopens_it() {
         open_line(&OpenOutcome::Opened { expires_at }),
         (status_line(&home).await, 0)
     );
-    let owner = try_pair_signed(&home, 93, &token("owner-1", "owner@example.com"))
+    try_pair_signed(&home, 93, &token("owner-1", "owner@example.com"))
         .await
         .expect("a claim in the reopened window pairs");
 
     // Each host reopen is audited.
-    let session = open_session(&home, &owner).await.unwrap();
-    let records = audit_records(&home, &session).await;
+    let records = home.audit_records().await;
     let opened = records
         .iter()
         .find(|record| {
@@ -236,7 +233,7 @@ async fn a_refused_bind_leaves_the_home_unclaimed_with_its_window_open() {
 
     // A revocation of these keys commits after `pair` checked them, so the
     // bind inside the claim's transaction finds their tombstone.
-    let (_, keys) = super::local_access_tests::new_keys(95);
+    let (_, keys) = super::fixture::new_keys(95);
     let conn = home.state.db.get().await.unwrap();
     conn.interact(move |conn| {
         diesel::insert_into(nemu_db::schema::access_client_tombstones::table)
@@ -309,20 +306,33 @@ async fn an_unregistered_controller_hides_its_id_until_it_first_registers() {
     assert_eq!(after["claimable"], true);
 }
 
+/// Clients reach Core by its Controller ID over a Local link (ADR-0044), so
+/// `identify` names no LAN hostname, even on a Home that kept one from when
+/// Core served LAN TLS.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn pairing_with_an_unregistered_controller_says_to_finish_install_first() {
+async fn identify_names_no_lan_hostname() {
     let _home = nemu_db::HOME_TABLES.lock().await;
-    let home = Home::unregistered().await;
+    let home = Home::new().await;
+    nemu_home::identity::write_setting(
+        &home.state.db,
+        "tls_lan_hostname",
+        "nemu-00000000feedbeef.lan.nemu.sh",
+    )
+    .await
+    .unwrap();
 
-    let (status, body) = home.call("POST", "/api/pairing/runs", None, None).await;
+    let identified = identify(&home).await;
 
+    let mut fields: Vec<_> = identified.as_object().unwrap().keys().cloned().collect();
+    fields.sort();
     assert_eq!(
-        (status, body["error"]["code"].as_str()),
-        (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Some("controller_unregistered")
-        )
+        fields,
+        ["claimable", "controllerId", "name", "registered", "version"]
+    );
+    assert!(
+        !identified.to_string().contains("lan.nemu.sh"),
+        "{identified}"
     );
 }
 
