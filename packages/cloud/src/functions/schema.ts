@@ -7,28 +7,20 @@ export default defineSchema({
         publicKey: v.string(),
         name: v.string(),
         registeredAt: v.number(),
+        /**
+         * Retired (ADR-0044): a LAN address, hostname and LAN certificate
+         * state, kept optional only so rows written before NEM-338 still
+         * match. `migrations:clearLanTlsFields` clears them and nothing
+         * writes them. They leave the schema once it has run in every
+         * deployment.
+         */
         lanIp: v.optional(v.string()),
         lanHostname: v.optional(v.string()),
-        /** The LAN certificate chain, ordered for the Controller's CSR. */
         tlsCertPem: v.optional(v.string()),
         tlsExpiresAt: v.optional(v.number()),
-        /**
-         * The CSR waiting for a certificate (NEM-122). The Controller made
-         * its key pair; Convex never sees the private key.
-         */
         tlsCsrPem: v.optional(v.string()),
-        /** When an order for `tlsCsrPem` started, so only one runs at once. */
         tlsOrderStartedAt: v.optional(v.number()),
-        /**
-         * A certificate whose key Convex made, before NEM-122, waiting to be
-         * revoked once the Controller has fetched one for its own key.
-         */
         legacyTlsCertPem: v.optional(v.string()),
-        /**
-         * Before NEM-122 only: a LAN TLS private key Convex made. Nothing
-         * writes it; `retireLegacyTlsKeys` deletes every one. Leaves the
-         * schema once that has run in every deployment.
-         */
         tlsKeyPem: v.optional(v.string()),
     }).index('by_controller_id', ['controllerId']),
 
@@ -46,11 +38,6 @@ export default defineSchema({
     })
         .index('by_nonce', ['nonce'])
         .index('by_expires_at', ['expiresAt']),
-
-    acmeAccounts: defineTable({
-        directoryUrl: v.string(),
-        accountKeyPem: v.string(),
-    }).index('by_directory', ['directoryUrl']),
 
     /**
      * Signed Membership routing projections (ADR-0005, NEM-133): the latest

@@ -38,9 +38,7 @@
     "dependencies": {
         "@convex-dev/rate-limiter": "^0.4.3",
         "@nemu/protocol": "workspace:*",
-        "@peculiar/x509": "1.14.3",
         "@t3-oss/env-core": "^0.13.11",
-        "acme-client": "^5.4.0",
         "convex": "catalog:",
         "convex-helpers": "^0.1.104",
         "jose": "^6.2.3",

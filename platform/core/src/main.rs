@@ -12,7 +12,6 @@ use tracing_subscriber::EnvFilter;
 
 mod cli;
 mod config;
-mod lan_address;
 #[cfg(test)]
 mod lan_tests;
 mod listen;
@@ -82,11 +81,6 @@ async fn main() {
         "controller identity ready"
     );
 
-    let lan_ip = lan_address::detect_lan_ipv4();
-    if let Some(ip) = &lan_ip {
-        info!(lan_ip = %ip, "detected LAN IPv4");
-    }
-
     let identity = Arc::new(identity);
     let reader = nemu_system::HostReader::rooted_at("/");
     let host: Arc<dyn nemu_system::Host> = Arc::new(match &config.host_firmware {
@@ -99,12 +93,8 @@ async fn main() {
     ));
     let convex = match &config.convex_site_url {
         Some(site_url) => {
-            match registration::ControllerSessions::http(
-                site_url,
-                identity.clone(),
-                lan_ip.clone(),
-                system.clone(),
-            ) {
+            match registration::ControllerSessions::http(site_url, identity.clone(), system.clone())
+            {
                 Ok(sessions) => {
                     if let Err(error) = sessions.register(&pool).await {
                         warn!(%error, "initial Convex registration failed; will retry from relay loop");

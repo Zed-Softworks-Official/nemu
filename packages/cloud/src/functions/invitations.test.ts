@@ -157,9 +157,9 @@ describe('Signed Invitation projections', () => {
         expect(await stranger.query(api.invitations.listMine, {})).toEqual([])
     })
 
-    test("an Invitation names its Controller's LAN hostname when it has one", async () => {
-        // NEM-162: an invited browser finds the Controller from its
-        // Invitation. The hostname is Controller public identity.
+    test('an Invitation names its Controller and Home, and never a LAN hostname', async () => {
+        // An invited browser reaches the Controller by its ID over a Local
+        // link (ADR-0044). A hostname left from before NEM-338 is not shown.
         const t = setup()
         const hostname = 'nemu-0123456789abcdef.lan.nemu.sh'
         await seedController(t, CONTROLLER_ID, 'Lake House', hostname)
@@ -191,17 +191,14 @@ describe('Signed Invitation projections', () => {
             controllerId: CONTROLLER_ID,
             invitationId: 'invitation-1',
             homeName: 'Lake House',
-            lanHostname: hostname,
         })
-        const withoutHostname = listed.find(
-            (row) => row.controllerId === OTHER_CONTROLLER_ID
-        )
-        expect(withoutHostname).toEqual({
+        expect(
+            listed.find((row) => row.controllerId === OTHER_CONTROLLER_ID)
+        ).toEqual({
             controllerId: OTHER_CONTROLLER_ID,
             invitationId: 'invitation-2',
             homeName: 'Cabin',
         })
-        expect(withoutHostname).not.toHaveProperty('lanHostname')
     })
 
     test('a revoked or accepted Invitation is no longer listed', async () => {

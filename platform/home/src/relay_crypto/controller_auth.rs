@@ -7,15 +7,16 @@
 //! Convex checks it against the registered key. The TypeScript twin is
 //! `@nemu/protocol/relay-crypto`'s `controller-auth.ts`.
 //!
-//! The signed bytes are `lv_cat("nemu-controller-register-v1", controllerId,
-//! publicKey, name, lanIp, nonce)` and `lv_cat("nemu-controller-session-v1",
-//! controllerId, nonce)`, with `lanIp` empty when the Controller has none.
+//! The signed bytes are `lv_cat("nemu-controller-register-v2", controllerId,
+//! publicKey, name, nonce)` and `lv_cat("nemu-controller-session-v1",
+//! controllerId, nonce)`. Version 1 also signed a LAN address; Convex
+//! refuses it (ADR-0044).
 
 use ed25519_dalek::{Signer, SigningKey};
 
 use super::wire::lv_cat;
 
-pub(crate) const REGISTER_LABEL: &[u8] = b"nemu-controller-register-v1";
+pub(crate) const REGISTER_LABEL: &[u8] = b"nemu-controller-register-v2";
 pub(crate) const SESSION_LABEL: &[u8] = b"nemu-controller-session-v1";
 /// Convex's challenge nonces are this many bytes.
 pub const NONCE_LEN: usize = 32;
@@ -26,8 +27,6 @@ pub struct Registration<'a> {
     /// The Ed25519 Controller identity key being registered.
     pub public_key: &'a [u8; 32],
     pub name: &'a str,
-    /// The Controller's LAN address, or `""` when it has none.
-    pub lan_ip: &'a str,
     pub nonce: &'a [u8],
 }
 
@@ -43,7 +42,6 @@ pub fn registration_message(registration: &Registration<'_>) -> Vec<u8> {
         registration.controller_id.as_bytes(),
         registration.public_key,
         registration.name.as_bytes(),
-        registration.lan_ip.as_bytes(),
         registration.nonce,
     ])
 }

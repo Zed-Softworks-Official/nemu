@@ -592,17 +592,15 @@ fn controller_registrations_and_sessions_sign_verify_and_reject() {
             s(&v["controllerId"]).to_string(),
             h32(&v["publicKey"]),
             s(&v["controllerName"]).to_string(),
-            s(&v["lanIp"]).to_string(),
             h(&v["nonce"]),
         )
     };
     for v in array(&vectors["controllerRegistrations"]) {
-        let (controller_id, public_key, name, lan_ip, nonce) = registration(v);
+        let (controller_id, public_key, name, nonce) = registration(v);
         let r = Registration {
             controller_id: &controller_id,
             public_key: &public_key,
             name: &name,
-            lan_ip: &lan_ip,
             nonce: &nonce,
         };
         assert_eq!(
@@ -619,12 +617,11 @@ fn controller_registrations_and_sessions_sign_verify_and_reject() {
         ));
     }
     for r in array(&vectors["rejections"]["controllerRegistrations"]) {
-        let (controller_id, public_key, name, lan_ip, nonce) = registration(r);
+        let (controller_id, public_key, name, nonce) = registration(r);
         let message = controller_auth::registration_message(&Registration {
             controller_id: &controller_id,
             public_key: &public_key,
             name: &name,
-            lan_ip: &lan_ip,
             nonce: &nonce,
         });
         assert!(

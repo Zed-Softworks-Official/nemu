@@ -5,7 +5,7 @@
 //! Ed25519 Controller identity key ([`nemu_home::relay_crypto::controller_auth`]).
 //! The Controller ID is derived from that key (ADR-0041), and Convex refuses
 //! any other key for it. Every other Convex endpoint Core
-//! calls (Relay, projections, TLS) takes the Controller session, a
+//! calls (Relay, projections, connection setup) takes the Controller session, a
 //! short-lived JWT, as a bearer token. [`ControllerSessions`] keeps one and
 //! renews it before it expires.
 
@@ -42,8 +42,6 @@ pub struct RegisterBody {
     pub controller_id: String,
     pub public_key: String,
     pub name: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub lan_ip: Option<String>,
     pub nonce: String,
     pub signature: String,
 }
@@ -180,7 +178,6 @@ impl ConvexAuthTransport for HttpTransport {
 pub struct ControllerSessions {
     transport: Box<dyn ConvexAuthTransport>,
     identity: Arc<ControllerIdentity>,
-    lan_ip: Option<String>,
     current: Mutex<Option<ControllerSession>>,
     /// Convex has accepted a registration from this process.
     accepted: AtomicBool,
@@ -202,13 +199,11 @@ impl ControllerSessions {
     pub fn new(
         transport: Box<dyn ConvexAuthTransport>,
         identity: Arc<ControllerIdentity>,
-        lan_ip: Option<String>,
         system: Arc<SystemMonitor>,
     ) -> Self {
         Self {
             transport,
             identity,
-            lan_ip,
             current: Mutex::new(None),
             accepted: AtomicBool::new(false),
             system,
@@ -218,13 +213,11 @@ impl ControllerSessions {
     pub fn http(
         site_url: &str,
         identity: Arc<ControllerIdentity>,
-        lan_ip: Option<String>,
         system: Arc<SystemMonitor>,
     ) -> Result<Self, String> {
         Ok(Self::new(
             Box::new(HttpTransport::new(site_url)?),
             identity,
-            lan_ip,
             system,
         ))
     }
@@ -266,14 +259,12 @@ impl ControllerSessions {
         let nonce_text = self.transport.challenge(&identity.controller_id).await?;
         let nonce = decode_nonce(&nonce_text)?;
         let public_key = identity.keypair.signing_key.verifying_key().to_bytes();
-        let lan_ip = self.lan_ip.as_deref().unwrap_or("");
         let signature = controller_auth::sign_registration(
             &identity.keypair.signing_key,
             &Registration {
                 controller_id: &identity.controller_id,
                 public_key: &public_key,
                 name: &identity.name,
-                lan_ip,
                 nonce: &nonce,
             },
         );
@@ -283,7 +274,6 @@ impl ControllerSessions {
                 controller_id: identity.controller_id.clone(),
                 public_key: identity.keypair.public_key_b64.clone(),
                 name: identity.name.clone(),
-                lan_ip: self.lan_ip.clone(),
                 nonce: nonce_text,
                 signature: b64url_encode(&signature),
             })
@@ -392,7 +382,7 @@ mod tests {
         issued: u32,
         sessions: u32,
         session_ttl_ms: i64,
-        last_lan_ip: Option<String>,
+        last_body: Option<serde_json::Value>,
     }
 
     impl FakeConvex {
@@ -449,7 +439,6 @@ mod tests {
                     controller_id: &body.controller_id,
                     public_key: &key,
                     name: &body.name,
-                    lan_ip: body.lan_ip.as_deref().unwrap_or(""),
                     nonce: &nonce,
                 });
                 let signature = b64url_decode(&body.signature).unwrap_or_default();
@@ -462,7 +451,7 @@ mod tests {
                 {
                     let mut state = self.0.state.lock().unwrap();
                     state.keys.insert(body.controller_id.clone(), key);
-                    state.last_lan_ip = body.lan_ip.clone();
+                    state.last_body = serde_json::to_value(body).ok();
                 }
                 Ok(self.0.mint(&body.controller_id))
             })
@@ -517,7 +506,6 @@ mod tests {
         ControllerSessions::new(
             Box::new(Shared(fake.clone())),
             identity(controller_id, keypair),
-            Some("192.168.1.20".to_string()),
             Arc::new(SystemMonitor::new(
                 Arc::new(FakeHost::default()),
                 nemu_home::test_support::test_file("health-trend.journal"),
@@ -539,7 +527,14 @@ mod tests {
         );
         let state = fake.state.lock().unwrap();
         assert_eq!(state.issued, 1, "the registration session is reused");
-        assert_eq!(state.last_lan_ip.as_deref(), Some("192.168.1.20"));
+        let sent = state.last_body.as_ref().expect("a registration body");
+        let mut fields: Vec<_> = sent.as_object().unwrap().keys().cloned().collect();
+        fields.sort();
+        assert_eq!(
+            fields,
+            ["controllerId", "name", "nonce", "publicKey", "signature"],
+            "version 2 sends no LAN address"
+        );
     }
 
     #[tokio::test]

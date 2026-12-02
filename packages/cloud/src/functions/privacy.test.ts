@@ -23,6 +23,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import { CONTROLLER_JWT_ISSUER } from '../lib/controllerAuth'
 import { SETUP_TTL_MS } from '../lib/setup'
 import { api, internal } from './_generated/api'
+import { RETIRED_CONTROLLER_FIELDS } from './migrations'
 import schema from './schema'
 
 const modules = import.meta.glob('./**/*.*s')
@@ -34,29 +35,11 @@ const USER_ID = 'user_2abc'
 /**
  * Every field each Convex table may hold. Adding a field means adding it
  * here, which is the point: a credential cannot slip into a table unseen.
- * `controllers.tlsKeyPem` is a LAN certificate key Convex made before
- * NEM-122; nothing writes it any more and `retireLegacyTlsKeys` deletes
- * every one. `acmeAccounts.accountKeyPem` is the ACME account key. Neither
- * authenticates as an Access Client.
  */
 const ALLOWED_FIELDS: Record<string, string[]> = {
-    controllers: [
-        'controllerId',
-        'publicKey',
-        'name',
-        'registeredAt',
-        'lanIp',
-        'lanHostname',
-        'tlsCertPem',
-        'tlsKeyPem',
-        'tlsExpiresAt',
-        'tlsCsrPem',
-        'tlsOrderStartedAt',
-        'legacyTlsCertPem',
-    ],
+    controllers: ['controllerId', 'publicKey', 'name', 'registeredAt'],
     /** Used challenge nonces (NEM-134); not credentials. */
     spentControllerChallenges: ['controllerId', 'nonce', 'expiresAt'],
-    acmeAccounts: ['directoryUrl', 'accountKeyPem'],
     membershipRoutes: [
         'controllerId',
         'identityEpoch',
@@ -108,13 +91,65 @@ function tableFields(name: string): string[] {
     return Object.keys(validator.fields ?? {})
 }
 
+/**
+ * Fields the schema keeps only so rows written before NEM-338 still match
+ * it (ADR-0044): a LAN address, a LAN hostname, and LAN certificates, CSRs
+ * and keys. `migrations:clearLanTlsFields` clears them; nothing else may
+ * write them.
+ */
+const RETIRED_FIELDS: Record<string, readonly string[]> = {
+    controllers: RETIRED_CONTROLLER_FIELDS,
+}
+
+/** Names that would put a LAN address, hostname, certificate or ACME record in Convex. */
+const LAN_TLS_NAME =
+    /\b(lanIp|lanHostname|tlsCertPem|tlsExpiresAt|tlsCsrPem|tlsOrderStartedAt|legacyTlsCertPem|tlsKeyPem|acmeAccounts?|accountKeyPem)\b/
+
+/** Every Convex function and library source, apart from tests. */
+const SOURCES = import.meta.glob(['./**/*.ts', '../lib/**/*.ts'], {
+    query: '?raw',
+    import: 'default',
+    eager: true,
+})
+
 describe('Convex tables', () => {
     test('hold only the fields the privacy rule allows', () => {
         expect(Object.keys(schema.tables).sort()).toEqual(
             Object.keys(ALLOWED_FIELDS).sort()
         )
         for (const [name, allowed] of Object.entries(ALLOWED_FIELDS)) {
-            expect(tableFields(name).sort(), name).toEqual([...allowed].sort())
+            expect(tableFields(name).sort(), name).toEqual(
+                [...allowed, ...(RETIRED_FIELDS[name] ?? [])].sort()
+            )
+        }
+    })
+
+    test('no function writes a LAN address, hostname, certificate or ACME record', () => {
+        const writers = Object.entries(SOURCES)
+            .filter(
+                ([path, source]) =>
+                    !/\.test\.ts$|\/_generated\/|\/schema\.ts$|\/migrations\.ts$/.test(
+                        path
+                    ) && LAN_TLS_NAME.test(source)
+            )
+            .map(([path]) => path)
+
+        expect(writers).toEqual([])
+    })
+
+    test('the certificate routes for Controllers are gone', async () => {
+        const t = convexTest(schema, modules)
+        const controller = t.withIdentity({
+            subject: CONTROLLER_ID,
+            issuer: CONTROLLER_JWT_ISSUER,
+        })
+
+        for (const path of ['/controllers/tls', '/controllers/tls/csr']) {
+            const response = await controller.fetch(path, {
+                method: 'POST',
+                body: JSON.stringify({ csrPem: 'csr' }),
+            })
+            expect(response.status, path).toBe(404)
         }
     })
 
