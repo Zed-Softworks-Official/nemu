@@ -1,6 +1,6 @@
 # External crypto review packet
 
-This packet is for the outside reviewer of NEM-124. It covers what to review, the threat model, where each piece lives, the evidence that already passes, and the decisions we want challenged. Everything here describes the code at commit [`85e9801`](https://github.com/Zed-Softworks-Official/nemu/tree/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c). Line numbers and file contents may differ on later commits. The [addendum](#addendum-controller-registration-v2-nem-338) at the end describes a later change to the Controller registration format.
+This packet is for the outside reviewer of NEM-124. It covers what to review, the threat model, where each piece lives, the evidence that already passes, and the decisions we want challenged. Everything here describes the code at commit [`85e9801`](https://github.com/Zed-Softworks-Official/nemu/tree/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c). Line numbers and file contents may differ on later commits. The addenda at the end describe later changes: the [Controller registration format](#addendum-controller-registration-v2-nem-338) and [Local links](#addendum-local-links-and-the-signed-answer-nem-332-nem-337).
 
 Nemu is a self-hosted smart-home **Controller** (Rust, "Core") on the home network, plus **Access Clients** (a Next.js dashboard and an Expo mobile app) that pair with it. When an Access Client is away from home it reaches the Controller through **Relay**, a mailbox in Convex, a hosted backend. The Controller is the authority for the Home. Convex only routes. The terms used here are defined in [`CONTEXT.md`](../../CONTEXT.md).
 
@@ -207,3 +207,23 @@ Version 1 also signed the Controller's LAN address, between `name` and `nonce`. 
 - The shared vectors in `packages/protocol/testdata/relay-crypto/vectors.json` carry the version 2 registration. They also carry two rejections that Rust and TypeScript must both refuse: a version 1 signature over a LAN address, and a registration whose name was rewritten. The version 1 signature in the vectors is byte-identical to the signature the version 1 vectors carried, so the builder reproduces the old format exactly.
 - `packages/cloud/src/functions/controllerAuth.test.ts` (`convex-test`) shows Convex refusing a version 1 registration and storing and answering no LAN address.
 - `packages/cloud/src/functions/privacy.test.ts` fails if any Convex function other than the clearing migration names a LAN address, LAN hostname, certificate or ACME field, or if a certificate route answers.
+
+## Addendum: Local links and the signed answer (NEM-332, NEM-337)
+
+ADR-0044 also changes how an Access Client reaches the Controller at home, which affects items 6 and 3 of the scope.
+
+**Item 6 is retired.** Local sessions, their challenge and the signed LAN refusal are gone from both languages, along with the Access Client HTTP API. On every path an Access Client now sends the same sealed, signed request (item 3). A pairing handshake from a client that has no Access grant yet isn't sealed, and is still signed by the Controller as before.
+
+**New: the signed Local link answer.** A browser reaches Core over a WebRTC data channel. It posts its offer through a short-lived Convex mailbox, and Core signs its answer with its Ed25519 identity key:
+
+```
+lv_cat("nemu-local-link-answer-v1", controllerId, publicKey, offer, answer, fingerprint)
+```
+
+`offer` is the browser's offer exactly as posted, `answer` the whole answer SDP, and `fingerprint` the answer's DTLS fingerprint. Before it trusts the channel, the browser checks that the Controller ID is the one it expected, that the key derives that ID (ADR-0041), that the signature verifies, and that the SDP carries only the signed fingerprint. The DTLS handshake then binds the channel to that fingerprint, so a host that relays or rewrites the answer can't sit in the middle. Core signs the Updater's answer for the browser's second link (ADR-0043) the same way: each signature binds a different offer, so one answer can't stand in for the other.
+
+**Presence.** A request counts as arriving on a Local link only while the link's selected ICE route is between LAN host addresses, and no STUN or TURN server can be configured. The app's WebSocket counts as a Local link only from a private, link-local, ULA or loopback address.
+
+**Code.** Rust: `platform/home/src/relay_crypto/local_link_answer.rs`. TypeScript: `packages/protocol/src/relay-crypto/local-link-answer.ts` (`signLocalLinkAnswer`, `verifyLocalLinkAnswer`). The route rule is in `platform/local-link/src/route.rs`.
+
+**Evidence.** Shared vectors in `packages/protocol/testdata/relay-crypto/local-link-answers.json`, checked by both languages, including a tampered answer and a wrong Controller ID.
