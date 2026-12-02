@@ -6,6 +6,8 @@
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 import { verifyGrant } from '@nemu/protocol/relay-crypto'
+import type { ConvexReactClient } from 'convex/react'
+import { ConvexError } from 'convex/values'
 import { createMemoryAccessClientKeyStore } from './access-client-keys.ts'
 import {
     type AccessClientPairingState,
@@ -28,6 +30,8 @@ import type { LocalLink } from './transports/local-link.ts'
 import {
     claimLinkControllerId,
     controllersOnYourNetwork,
+    convexLocalLinkSetup,
+    type LocalLinkSetupApi,
     openWebRtcLink,
 } from './transports/local-link-open.ts'
 
@@ -209,6 +213,37 @@ describe('A First-Owner claim over a Local link', () => {
         assert.equal(
             state.phase === 'failed' ? state.reason : null,
             'not_on_home_network'
+        )
+    })
+
+    it('says to finish install first when Nemu cloud does not know the Controller yet', async () => {
+        const { pairing: controller } = home()
+        const convex = {
+            mutation: async () => {
+                throw new ConvexError({ code: 'unknown_controller' })
+            },
+            query: async () => null,
+        } as unknown as ConvexReactClient
+        const setup = convexLocalLinkSetup(convex, {
+            postOffer: 'setup:postOffer',
+            answer: 'setup:answer',
+        } as unknown as LocalLinkSetupApi)
+        const core = new FakeLinkController({ pairing: controller })
+
+        const run = claim(controller.controllerId, (controllerId, signal) =>
+            openWebRtcLink({
+                controllerId,
+                setup,
+                signal,
+                createPeerConnection: () => new FakePeerConnection(core),
+            })
+        )
+        await run.pairing.start()
+
+        const state = run.pairing.getState()
+        assert.equal(
+            state.phase === 'failed' ? state.reason : null,
+            'controller_unregistered'
         )
     })
 })

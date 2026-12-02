@@ -4,13 +4,18 @@
 // answer verifies against the Controller ID it expected (ADR-0041). The
 // app opens a WebSocket to `ws://<address>:6368/link`.
 
-import { ApiError, CONTROLLER_ID_MISMATCH_ERROR_CODE } from '@nemu/protocol'
+import {
+    ApiError,
+    CONTROLLER_ID_MISMATCH_ERROR_CODE,
+    CONTROLLER_UNREGISTERED_ERROR_CODE,
+} from '@nemu/protocol'
 import {
     isControllerId,
     verifyLocalLinkAnswer,
 } from '@nemu/protocol/relay-crypto'
 import type { ConvexReactClient } from 'convex/react'
 import type { FunctionReference } from 'convex/server'
+import { ConvexError } from 'convex/values'
 import { z } from 'zod'
 import {
     dataChannelPipe,
@@ -47,12 +52,30 @@ export type LocalLinkSetupApi = {
     >
 }
 
+/** Convex has never heard of this Controller: it has not registered yet. */
+function unregistered(error: unknown): unknown {
+    const unknownController =
+        error instanceof ConvexError &&
+        typeof error.data === 'object' &&
+        error.data !== null &&
+        error.data.code === 'unknown_controller'
+    return unknownController
+        ? new ApiError(
+              CONTROLLER_UNREGISTERED_ERROR_CODE,
+              'This Controller has not registered with Nemu cloud yet'
+          )
+        : error
+}
+
 export function convexLocalLinkSetup(
     convex: ConvexReactClient,
     api: LocalLinkSetupApi
 ): LocalLinkSetup {
     return {
-        postOffer: (args) => convex.mutation(api.postOffer, args),
+        postOffer: (args) =>
+            convex.mutation(api.postOffer, args).catch((error: unknown) => {
+                throw unregistered(error)
+            }),
         answer: (args) => convex.query(api.answer, args),
     }
 }
