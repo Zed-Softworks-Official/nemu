@@ -16,7 +16,10 @@ import {
     CpaceInitiator,
     equalBytes,
     GrantError,
+    LocalPairingError,
+    sealRecoveryToken,
     verifyGrant,
+    verifyPairingStart,
 } from '@nemu/protocol/relay-crypto'
 import type {
     AccessClientEnrollment,
@@ -128,6 +131,24 @@ export function verifiedEnrollment(
     }
 }
 
+function verifiedRecoveryStart(
+    signed: unknown,
+    runId: string,
+    controllerId: string
+) {
+    try {
+        const start = verifyPairingStart(signed, { controllerId })
+        if (start.runId !== runId) throw new LocalPairingError('wrong_run')
+        return start
+    } catch (error) {
+        if (!(error instanceof LocalPairingError)) throw error
+        throw new ApiError(
+            error.code === 'wrong_home' ? WRONG_HOME_ERROR_CODE : error.code,
+            'The Controller did not prove it is this Home'
+        )
+    }
+}
+
 function invalidRecoveryKey(): ApiError {
     return new ApiError(
         INVALID_RECOVERY_KEY_ERROR_CODE,
@@ -175,7 +196,13 @@ export async function recoverOver(
             'This Controller belongs to a different Home'
         )
     }
-    const pairingToken = await requestPairingToken(input.getToken)
+    // The token is sealed to the Controller key that derives `controllerId`
+    // (ADR-0041), so a listener on the link can't replay it.
+    const start = verifiedRecoveryStart(run.start, run.runId, controllerId)
+    const sealedToken = sealRecoveryToken(
+        start,
+        await requestPairingToken(input.getToken)
+    )
     const initiator = new CpaceInitiator(
         { code: input.recoveryKey, controllerId, sid: decode(run.sid) },
         { signingKey: keys.signingKey, encryptionKey: keys.encryptionKey }
@@ -188,7 +215,7 @@ export async function recoverOver(
                 ya: b64urlEncode(initiator.message.ya),
                 adA: b64urlEncode(initiator.message.adA),
                 clientLabel: input.clientLabel,
-                pairingToken,
+                sealedToken,
             })
         )
     )
@@ -208,7 +235,9 @@ export async function recoverOver(
     // ours must agree on every key we pin: anything else is an impostor.
     if (
         !acceptableSigningKey(outcome.controllerKeys.signingKey) ||
-        !acceptableEncryptionKey(outcome.controllerKeys.encryptionKey)
+        !acceptableEncryptionKey(outcome.controllerKeys.encryptionKey) ||
+        !equalBytes(outcome.controllerKeys.signingKey, start.signingKey) ||
+        !equalBytes(outcome.controllerKeys.encryptionKey, start.encryptionKey)
     ) {
         throw invalidRecoveryKey()
     }

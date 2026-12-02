@@ -102,7 +102,7 @@ pub(super) struct Started {
 }
 
 impl Started {
-    fn start(&self) -> PairingStart<'_> {
+    pub(super) fn start(&self) -> PairingStart<'_> {
         PairingStart {
             run_id: &self.run_id,
             controller_id: &self.controller_id,

@@ -819,6 +819,28 @@ fn local_pairing_starts_and_requests_seal_open_and_reject() {
         );
     }
 
+    let t = &v["recoveryToken"];
+    let sealed: local_pairing::SealedRecoveryToken =
+        serde_json::from_value(t["sealed"].clone()).unwrap();
+    assert_eq!(
+        local_pairing::seal_recovery_token_with_ikm(&start, s(&t["pairingToken"]), &h(&t["ikmE"]))
+            .unwrap(),
+        sealed
+    );
+    assert_eq!(
+        local_pairing::open_recovery_token(&sealed, &start, &keys.controller.encryption_secret)
+            .unwrap(),
+        s(&t["pairingToken"])
+    );
+    let other: local_pairing::SealedRecoveryToken =
+        serde_json::from_value(t["otherRun"].clone()).unwrap();
+    assert_eq!(
+        local_pairing::open_recovery_token(&other, &start, &keys.controller.encryption_secret)
+            .unwrap_err()
+            .to_string(),
+        "decrypt_failed"
+    );
+
     for r in array(&v["rejections"]["requests"]) {
         let sealed: SealedPairRequest = serde_json::from_value(r["sealed"].clone()).unwrap();
         let error = local_pairing::open(&sealed, &start, &keys.controller.encryption_secret)

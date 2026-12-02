@@ -7,7 +7,9 @@
 //! What protects them is unchanged. A signed run starts with a nonce the
 //! Controller's identity key signs, and its pair request is sealed to the
 //! Controller and carries the Account's `nemu-pairing` token. A Recovery
-//! Key run is CPace. The waiting Access Client reads its approval by ID,
+//! Key run is CPace; it starts with a signed start too, and its key exchange
+//! carries the token sealed to that start, so no handshake field a passive
+//! listener reads can be replayed into another run. The waiting Access Client reads its approval by ID,
 //! which is its credential. Bytes are base64url without padding.
 
 use serde::Deserialize;
@@ -22,7 +24,7 @@ use nemu_home::pairing::approvals::{self, ApprovalStatus};
 use nemu_home::pairing::exchange::{self, PairedAccessClient, PairingClaims, PairingSecret};
 use nemu_home::pairing::signed::{self, PairOutcome};
 use nemu_home::relay_crypto::cpace::InitiatorMessage;
-use nemu_home::relay_crypto::local_pairing::SealedPairRequest;
+use nemu_home::relay_crypto::local_pairing::{SealedPairRequest, SealedRecoveryToken};
 use nemu_home::relay_crypto::wire::{b64url_decode, b64url_decode_32, b64url_encode};
 use nemu_protocol::relay_error;
 
@@ -38,14 +40,15 @@ enum Handshake {
     /// A signed run's sealed pair request.
     Pair { request: SealedPairRequest },
     /// A CPace run's first message, with the Account's `nemu-pairing`
-    /// token. The Account is taken from the token, never from the client.
+    /// token sealed to the run's signed start. The Account is taken from the
+    /// token, never from the client.
     #[serde(rename_all = "camelCase")]
     ExchangePairingKeys {
         run_id: String,
         ya: String,
         ad_a: String,
         client_label: String,
-        pairing_token: String,
+        sealed_token: SealedRecoveryToken,
     },
     #[serde(rename_all = "camelCase")]
     ConfirmPairing { run_id: String, tag_a: String },
@@ -92,6 +95,7 @@ async fn run(state: &RelayState, handshake: Handshake) -> Result<JsonValue, Erro
                         "runId": run.run_id.to_string(),
                         "sid": b64url_encode(&run.sid),
                         "controllerId": home.identity.controller_id,
+                        "start": run.start,
                     })
                 }
             })
@@ -118,7 +122,7 @@ async fn run(state: &RelayState, handshake: Handshake) -> Result<JsonValue, Erro
             ya,
             ad_a,
             client_label,
-            pairing_token,
+            sealed_token,
         } => {
             let message = InitiatorMessage {
                 ya: b64url_decode_32(&ya).ok_or_else(|| malformed("ya"))?,
@@ -126,7 +130,7 @@ async fn run(state: &RelayState, handshake: Handshake) -> Result<JsonValue, Erro
             };
             let claims = PairingClaims {
                 client_label,
-                pairing_token,
+                sealed_token,
             };
             let reply = exchange::exchange(home, run_id(&raw_run_id)?, &message, claims).await?;
             Ok(json!({

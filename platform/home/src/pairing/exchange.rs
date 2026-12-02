@@ -2,9 +2,11 @@
 //!
 //! A pairing run is three requests on the home network:
 //!
-//! 1. [`start_run`]: the Controller picks a fresh `sid`.
+//! 1. [`start_run`]: the Controller picks a fresh `sid` and signs a start
+//!    for the run, as a signed run does, so the Access Client can seal to it.
 //! 2. [`exchange`]: the Access Client sends `Ya`, its public keys and the
-//!    Account's `nemu-pairing` token; the Controller verifies the token, then
+//!    Account's `nemu-pairing` token sealed to the signed start (a passive
+//!    listener never sees it); the Controller verifies the token, then
 //!    answers with `Yb`, its public keys and its confirmation tag. This step
 //!    takes one guess from the Recovery Key.
 //! 3. [`confirm`]: the Access Client sends its confirmation tag. Only then
@@ -40,7 +42,10 @@ use crate::relay_crypto::cpace::{
 };
 use crate::relay_crypto::envelope::TOMBSTONED_ACCESS_CLIENT;
 use crate::relay_crypto::grant::{AccessGrant, issue_grant};
-use crate::relay_crypto::local_pairing::NONCE_LEN as START_NONCE_LEN;
+use crate::relay_crypto::local_pairing::{
+    self, NONCE_LEN as START_NONCE_LEN, PairRequestRejection, PairingStart, SealedRecoveryToken,
+    SignedPairingStart,
+};
 use crate::relay_crypto::public_keys::{acceptable_encryption_key, acceptable_signing_key};
 use crate::state::Home;
 
@@ -65,18 +70,20 @@ pub enum PairingSecret {
 }
 
 /// What the Access Client sends with its CPace message. The Account is never
-/// taken from the client: only the pairing token, which the Controller
-/// verifies.
+/// taken from the client: only the pairing token, sealed to the run, which
+/// the Controller opens and verifies.
 #[derive(Debug, Clone)]
 pub struct PairingClaims {
     pub client_label: String,
-    pub pairing_token: String,
+    pub sealed_token: SealedRecoveryToken,
 }
 
 #[derive(Debug, Clone)]
 pub struct StartedRun {
     pub run_id: Uuid,
     pub sid: [u8; SID_LEN],
+    /// The run's start, signed by the Controller's identity key.
+    pub start: SignedPairingStart,
 }
 
 #[derive(Debug, Clone)]
@@ -103,6 +110,8 @@ enum Flow {
 
 struct CpaceRun {
     sid: [u8; SID_LEN],
+    /// The nonce of the run's signed start, which its sealed token names.
+    nonce: [u8; START_NONCE_LEN],
     secret: PairingSecret,
     stage: Stage,
 }
@@ -138,15 +147,18 @@ impl PairingRuns {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn insert(&self, secret: PairingSecret) -> StartedRun {
+    fn insert(&self, secret: PairingSecret) -> (Uuid, [u8; SID_LEN], [u8; START_NONCE_LEN]) {
         let mut sid = [0u8; SID_LEN];
         rand::rng().fill_bytes(&mut sid);
+        let mut nonce = [0u8; START_NONCE_LEN];
+        rand::rng().fill_bytes(&mut nonce);
         let run_id = self.insert_flow(Flow::Cpace(CpaceRun {
             sid,
+            nonce,
             secret,
             stage: Stage::Started,
         }));
-        StartedRun { run_id, sid }
+        (run_id, sid, nonce)
     }
 
     /// Starts a signed run with a fresh nonce.
@@ -263,19 +275,67 @@ fn controller_keys(state: &Home) -> PartyKeys {
     }
 }
 
-/// Step 1: a fresh run and its `sid`.
+/// Step 1: a fresh run, its `sid`, and its signed start.
 pub fn start_run(state: &Home, secret: PairingSecret) -> StartedRun {
-    state.pairing_runs.insert(secret)
+    let (run_id, sid, nonce) = state.pairing_runs.insert(secret);
+    let signing_key = controller_keys(state).signing_key;
+    let run = run_id.to_string();
+    let start = local_pairing::sign_start(
+        &state.identity.keypair.signing_key,
+        &run_start(state, &run, &nonce, &signing_key),
+    );
+    StartedRun { run_id, sid, start }
 }
 
-fn validate_claims(claims: &PairingClaims) -> Result<()> {
-    if claims.client_label.trim().is_empty() {
+fn run_start<'a>(
+    state: &'a Home,
+    run_id: &'a str,
+    nonce: &'a [u8; START_NONCE_LEN],
+    signing_key: &'a [u8; 32],
+) -> PairingStart<'a> {
+    PairingStart {
+        run_id,
+        controller_id: &state.identity.controller_id,
+        nonce,
+        signing_key,
+        encryption_key: &state.identity.encryption_key.public_key,
+    }
+}
+
+/// Opens the run's sealed `nemu-pairing` token.
+fn open_token(
+    state: &Home,
+    run_id: Uuid,
+    nonce: &[u8; START_NONCE_LEN],
+    sealed: &SealedRecoveryToken,
+) -> Result<String> {
+    let run = run_id.to_string();
+    let signing_key = controller_keys(state).signing_key;
+    local_pairing::open_recovery_token(
+        sealed,
+        &run_start(state, &run, nonce, &signing_key),
+        &state.identity.encryption_key.secret_key,
+    )
+    .map_err(|rejection: PairRequestRejection| {
+        Error::bad_request(
+            "invalid_pairing_message",
+            format!("The sealed pairing token was refused ({rejection})"),
+        )
+    })
+}
+
+fn validate_label(label: &str) -> Result<()> {
+    if label.trim().is_empty() {
         return Err(Error::bad_request(
             "invalid_label",
             "clientLabel is required",
         ));
     }
-    if claims.pairing_token.trim().is_empty() {
+    Ok(())
+}
+
+fn validate_token(pairing_token: &str) -> Result<()> {
+    if pairing_token.trim().is_empty() {
         return Err(Error::new(
             ErrorKind::Unauthorized,
             "invalid_account_proof",
@@ -294,7 +354,7 @@ pub async fn exchange(
     message: &InitiatorMessage,
     claims: PairingClaims,
 ) -> Result<ResponderMessage> {
-    validate_claims(&claims)?;
+    validate_label(&claims.client_label)?;
     let run = state.pairing_runs.take(run_id).ok_or_else(run_not_found)?;
     let started_at = run.started_at;
     let Flow::Cpace(mut run) = run.flow else {
@@ -303,10 +363,12 @@ pub async fn exchange(
     if !matches!(run.stage, Stage::Started) {
         return Err(run_not_found());
     }
+    let pairing_token = open_token(state, run_id, &run.nonce, &claims.sealed_token)?;
+    validate_token(&pairing_token)?;
 
     // Verified before a guess is spent, so a caller without a valid token
     // can't use up the Recovery Key's attempts.
-    let account = verify_account(state, &claims.pairing_token).await?;
+    let account = verify_account(state, &pairing_token).await?;
     let secret = match run.secret {
         PairingSecret::RecoveryKey => {
             let recovery_key = crate::identity::read_setting(&state.db, RECOVERY_KEY_SETTING)

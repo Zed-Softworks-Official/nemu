@@ -205,7 +205,7 @@ describe('Pairing handshakes on a Local link', () => {
                 ya: 'ya',
                 adA: 'ad',
                 clientLabel: 'phone',
-                pairingToken: 'token',
+                sealedToken: { enc: 'e', ciphertext: 'c' },
             },
             { type: 'confirmPairing', runId: 'run-1', tagA: 'tag' },
             { type: 'getApprovalStatus', approvalId: 'approval-1' },
@@ -240,6 +240,14 @@ describe('Pairing handshakes on a Local link', () => {
                 runId: 'run-1',
                 sid: 'sid',
                 controllerId: 'nemu_00000000feedbeef',
+                start: {
+                    runId: 'run-1',
+                    controllerId: 'nemu_00000000feedbeef',
+                    nonce: 'n',
+                    signingKey: 's',
+                    encryptionKey: 'e',
+                    signature: 'sig',
+                },
             },
             { type: 'pairOutcome', outcome: 'paired', ...grant },
             {
