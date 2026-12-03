@@ -132,6 +132,15 @@ impl HttpTransport {
         })
     }
 
+    /// Over plain HTTP, to a fake Convex on this machine.
+    #[cfg(feature = "test-support")]
+    pub(crate) fn loopback(site_url: &str) -> Self {
+        Self {
+            client: http_client(),
+            site_url: site_url.trim_end_matches('/').to_string(),
+        }
+    }
+
     async fn post<T: serde::de::DeserializeOwned>(
         &self,
         path: &str,
@@ -201,7 +210,8 @@ pub struct ControllerSessions {
     /// Convex has accepted a registration from this process.
     accepted: AtomicBool,
     /// Hears of every successful Convex call, the passive Convex link signal.
-    system: Arc<SystemMonitor>,
+    /// Only the production link has one.
+    system: Option<Arc<SystemMonitor>>,
     client: reqwest::Client,
 }
 
@@ -219,7 +229,7 @@ impl ControllerSessions {
     pub fn new(
         transport: Box<dyn ConvexAuthTransport>,
         identity: Arc<ControllerIdentity>,
-        system: Arc<SystemMonitor>,
+        system: Option<Arc<SystemMonitor>>,
     ) -> Self {
         Self {
             transport,
@@ -229,18 +239,6 @@ impl ControllerSessions {
             system,
             client: http_client(),
         }
-    }
-
-    pub fn http(
-        site_url: &str,
-        identity: Arc<ControllerIdentity>,
-        system: Arc<SystemMonitor>,
-    ) -> Result<Self, String> {
-        Ok(Self::new(
-            Box::new(HttpTransport::new(site_url)?),
-            identity,
-            system,
-        ))
     }
 
     /// Registers (or re-registers) this Controller and records it in the
@@ -275,7 +273,7 @@ impl ControllerSessions {
 
     /// Signs a fresh nonce with the identity key, registers with Convex,
     /// and keeps the Controller session Convex returns.
-    async fn register_with_convex(&self) -> Result<(), String> {
+    pub(crate) async fn register_with_convex(&self) -> Result<(), String> {
         let identity = &self.identity;
         let nonce_text = self.transport.challenge(&identity.controller_id).await?;
         let nonce = decode_nonce(&nonce_text)?;
@@ -300,10 +298,16 @@ impl ControllerSessions {
             })
             .await?;
         info!(controller_id = %identity.controller_id, "registered controller with Convex");
-        self.system.record_convex_success();
+        self.record_convex_success();
         *self.current.lock().await = Some(session);
         self.accepted.store(true, Ordering::Release);
         Ok(())
+    }
+
+    fn record_convex_success(&self) {
+        if let Some(system) = &self.system {
+            system.record_convex_success();
+        }
     }
 
     /// A Controller session that is good for a while yet, renewing it by a
@@ -316,7 +320,7 @@ impl ControllerSessions {
             return Ok(session.token.clone());
         }
         let session = self.new_session().await?;
-        self.system.record_convex_success();
+        self.record_convex_success();
         let token = session.token.clone();
         *current = Some(session);
         Ok(token)
@@ -366,7 +370,7 @@ impl ControllerSessions {
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             self.invalidate().await;
         } else if response.status().is_success() {
-            self.system.record_convex_success();
+            self.record_convex_success();
         }
         Ok(response)
     }
@@ -553,10 +557,10 @@ mod tests {
         ControllerSessions::new(
             Box::new(Shared(fake.clone())),
             identity(controller_id, keypair),
-            Arc::new(SystemMonitor::new(
+            Some(Arc::new(SystemMonitor::new(
                 Arc::new(FakeHost::default()),
                 nemu_home::test_support::test_file("health-trend.journal"),
-            )),
+            ))),
         )
     }
 

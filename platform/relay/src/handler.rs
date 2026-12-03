@@ -36,6 +36,7 @@ pub use nemu_home::identity::{
     IDENTITY_EPOCH_SETTING, INITIAL_IDENTITY_EPOCH, current_identity_epoch,
 };
 use nemu_home::pairing::access_clients::{find_access_client, touch_access_client};
+use nemu_home::pairing::outbox::ConvexDeployment;
 use nemu_home::pairing::tombstones::access_client_status;
 use nemu_home::relay_crypto::envelope::{
     AccessClientStatus, RelayRejection, RequestHeader, RequestKeys, RequestPolicy, SealedRequest,
@@ -51,8 +52,18 @@ use nemu_protocol::relay_error;
 pub enum RequestPath {
     /// A direct connection over the Home network.
     LocalLink(LocalLinkId),
-    /// The Relay mailbox in Convex.
-    Relay,
+    /// The Relay mailbox in a Convex deployment, which its reply and pushes
+    /// go back through (ADR-0045).
+    Relay(ConvexDeployment),
+}
+
+impl RequestPath {
+    /// The Relay mailbox in production Convex.
+    pub const RELAY: Self = Self::Relay(ConvexDeployment::Production);
+
+    pub fn is_relay(self) -> bool {
+        matches!(self, Self::Relay(_))
+    }
 }
 
 /// Handles one sealed request that arrived on `path`. Returns the sealed

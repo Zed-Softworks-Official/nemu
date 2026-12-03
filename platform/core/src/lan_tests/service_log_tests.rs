@@ -283,7 +283,7 @@ async fn sealed_relay_reply(
         &client.signing,
     )
     .unwrap();
-    let reply = handle_sealed_request(&household.home.relay(), RequestPath::Relay, &sealed)
+    let reply = handle_sealed_request(&household.home.relay(), RequestPath::RELAY, &sealed)
         .await
         .expect("Core answers over Relay");
     let ciphertext = serde_json::to_value(&reply).unwrap()["ciphertext"]
