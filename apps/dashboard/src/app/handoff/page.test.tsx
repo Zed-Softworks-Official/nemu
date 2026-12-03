@@ -21,6 +21,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { HandoffSignIn } from '~/components/handoff-sign-in'
 import { PairingGate } from '~/components/pairing-gate'
+import { handOffToOtherDashboard } from '~/lib/channel-handoff'
 import ApproveHandoffPage from './approve/page'
 import HandoffPage from './page'
 
@@ -217,12 +218,28 @@ async function followHandoff(
             arriveAt(url, keyStores)
         }
         const view = renderPage(handoffPage(url), controller)
+        await pairWhenAsked()
         const next = await wentTo()
         view.unmount()
         if (next === null) return
         url = next
     }
     throw new Error('the handoff never settled')
+}
+
+/**
+ * Presses Pair when an approve page asks, as a person who started the
+ * handoff on the other dashboard does.
+ */
+async function pairWhenAsked(): Promise<void> {
+    const pair = await waitFor(() => {
+        const asked = screen.queryByRole('button', { name: 'Pair' })
+        if (asked) return asked
+        if (nav.leave.mock.calls.length > 0) return null
+        if (nav.replace.mock.calls.length > 0) return null
+        throw new Error('still on the page')
+    }, HOP_TIMEOUT)
+    pair?.click()
 }
 
 /** Whether `keyStore` reaches the Controller with a working Access Client. */
@@ -520,6 +537,116 @@ describe('Switching Homes from the sidebar', () => {
             }
         )
         expect(localStorage.getItem('nemu.controller.id')).toBe(LAKE)
+    })
+})
+
+describe('Approving an offer', () => {
+    /** An approve link for an offer from the Canary dashboard, as anyone could send one. */
+    async function canaryOffer(controller: FakeController, stable: KeyStore) {
+        const keyStores = { stable, canary: memoryStore() }
+        arriveAt(`${CANARY_URL}/handoff?controller=${LAKE}&path=%2F`, keyStores)
+        const start = renderPage(handoffPage(window.location.href), controller)
+        const approve = await wentTo()
+        start.unmount()
+        if (!approve) throw new Error('never sent to approve')
+        sessionStorage.clear()
+        arriveAt(approve, keyStores)
+        return approve
+    }
+
+    it('asks before pairing the other dashboard when this one didn’t start the handoff', async () => {
+        const controller = lake()
+        const stable = memoryStore()
+        await pairFakeAccessClient(controller, stable)
+        const approve = await canaryOffer(controller, stable)
+
+        renderPage(handoffPage(approve), controller)
+
+        const pair = await screen.findByRole('button', { name: 'Pair' })
+        expect(
+            screen.getByRole('heading', {
+                name: 'Pair canary.nemu.test with Lake House?',
+            })
+        ).toBeInTheDocument()
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        expect(controller.channelHandoffs).toEqual([])
+        expect(nav.leave).not.toHaveBeenCalled()
+
+        pair.click()
+
+        expect(await wentTo()).toMatch(`${CANARY_URL}/handoff?`)
+        expect(controller.channelHandoffs).toHaveLength(1)
+    })
+
+    it('sends a cancelled handoff back refused, without pairing', async () => {
+        const controller = lake()
+        const stable = memoryStore()
+        await pairFakeAccessClient(controller, stable)
+        const approve = await canaryOffer(controller, stable)
+
+        renderPage(handoffPage(approve), controller)
+        ;(await screen.findByRole('button', { name: 'Cancel' })).click()
+
+        expect(await wentTo()).toBe(
+            `${CANARY_URL}/handoff?controller=${LAKE}&path=%2F&failed=refused`
+        )
+        expect(controller.channelHandoffs).toEqual([])
+    })
+
+    it('approves at once, only once, when this dashboard sent the Home to the other one', async () => {
+        const controller = lake()
+        const stable = memoryStore()
+        await pairFakeAccessClient(controller, stable)
+        const approve = await canaryOffer(controller, stable)
+        arriveAt(`${STABLE_URL}/settings`, { stable, canary: memoryStore() })
+        handOffToOtherDashboard(LAKE, '/settings')
+        nav.leave.mockClear()
+        arriveAt(approve, { stable, canary: memoryStore() })
+
+        const first = renderPage(handoffPage(approve), controller)
+
+        expect(await wentTo()).toMatch(`${CANARY_URL}/handoff?`)
+        expect(controller.channelHandoffs).toHaveLength(1)
+        first.unmount()
+        arriveAt(approve, { stable, canary: memoryStore() })
+        renderPage(handoffPage(approve), controller)
+        expect(
+            await screen.findByRole('button', { name: 'Pair' })
+        ).toBeInTheDocument()
+        expect(controller.channelHandoffs).toHaveLength(1)
+    })
+
+    it('asks when this dashboard sent a different Home to the other one', async () => {
+        const controller = lake()
+        const stable = memoryStore()
+        await pairFakeAccessClient(controller, stable)
+        const approve = await canaryOffer(controller, stable)
+        handOffToOtherDashboard(CABIN, '/')
+        nav.leave.mockClear()
+
+        renderPage(handoffPage(approve), controller)
+
+        expect(
+            await screen.findByRole('button', { name: 'Pair' })
+        ).toBeInTheDocument()
+        expect(controller.channelHandoffs).toEqual([])
+    })
+
+    it('sends a Home it can’t reach back unreachable, not refused', async () => {
+        const controller = lake()
+        const stable = memoryStore()
+        await pairFakeAccessClient(controller, stable)
+        const approve = await canaryOffer(controller, stable)
+        vi.spyOn(controller, 'approveChannelHandoff').mockImplementation(() => {
+            throw new Error('the Local link dropped')
+        })
+
+        renderPage(handoffPage(approve), controller)
+        ;(await screen.findByRole('button', { name: 'Pair' })).click()
+
+        expect(await wentTo()).toBe(
+            `${CANARY_URL}/handoff?controller=${LAKE}&path=%2F&failed=unreachable`
+        )
     })
 })
 

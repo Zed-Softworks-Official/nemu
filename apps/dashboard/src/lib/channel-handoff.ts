@@ -8,6 +8,7 @@ import { isControllerId } from '@nemu/protocol/relay-crypto'
 import { z } from 'zod'
 
 import { OTHER_DASHBOARD_URL } from '~/lib/dashboard-channel'
+import { navigateAway } from '~/lib/navigate-away'
 
 // Channel handoff (ADR-0046) by top-level navigation between the two
 // dashboards. The Home and the path to open travel in the query; the offer
@@ -23,6 +24,12 @@ export const PENDING_HANDOFF_MS = 10 * 60_000
 
 const STAY_KEY = 'nemu.dashboard.stay'
 const KEPT_HANDOFF_KEY = 'nemu.dashboard.handoff'
+const STARTED_HANDOFF_KEY = 'nemu.dashboard.handoffStarted'
+
+const startedHandoffSchema = z.object({
+    controllerId: z.string(),
+    expiresAt: z.number(),
+})
 
 const keptHandoffSchema = z.object({
     pathname: z.string(),
@@ -186,12 +193,45 @@ export function switchHomePath(controllerId: string, path: string): string {
     return `${HANDOFF_PAGE}?${query}`
 }
 
-/** The other dashboard's handoff page: it opens `path` there once it has access. */
-export function otherDashboardHandoffUrl(
+/**
+ * Opens `path` for the Home on the other dashboard, by a Channel handoff.
+ * This tab remembers that it started the handoff, so the offer the other
+ * dashboard sends back is approved without asking, once.
+ */
+export function handOffToOtherDashboard(
     controllerId: string,
     path: string
-): string {
-    return `${OTHER_DASHBOARD_URL}${ownHandoffPath(controllerId, path)}`
+): void {
+    try {
+        sessionStorage.setItem(
+            STARTED_HANDOFF_KEY,
+            JSON.stringify({
+                controllerId,
+                expiresAt: Date.now() + PENDING_HANDOFF_MS,
+            } satisfies z.infer<typeof startedHandoffSchema>)
+        )
+    } catch {}
+    navigateAway(`${OTHER_DASHBOARD_URL}${ownHandoffPath(controllerId, path)}`)
+}
+
+/**
+ * Whether this tab sent the Home to the other dashboard by
+ * {@link handOffToOtherDashboard}. True at most once per handoff.
+ */
+export function takeStartedHandoff(controllerId: string): boolean {
+    try {
+        const raw = sessionStorage.getItem(STARTED_HANDOFF_KEY)
+        sessionStorage.removeItem(STARTED_HANDOFF_KEY)
+        if (!raw) return false
+        const started = startedHandoffSchema.safeParse(JSON.parse(raw))
+        return (
+            started.success &&
+            started.data.controllerId === controllerId &&
+            started.data.expiresAt > Date.now()
+        )
+    } catch {
+        return false
+    }
 }
 
 /** The other dashboard's page that approves `offer`. */
