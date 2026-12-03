@@ -490,10 +490,9 @@ export class FakeController {
         via: TransportMode
     ): ApprovedChannelHandoff {
         if (this.channelHandoffRefusal) {
-            throw new ApiError(
+            throw new SignedRefusal(
                 this.channelHandoffRefusal,
-                'The Controller refused this Channel handoff',
-                403
+                'The Controller refused this Channel handoff'
             )
         }
         const { accessClientId, membershipId } = this.pairAccessClient()

@@ -632,6 +632,21 @@ describe('Approving an offer', () => {
         expect(controller.channelHandoffs).toEqual([])
     })
 
+    it('sends a Controller refusal back refused', async () => {
+        const controller = lake()
+        controller.channelHandoffRefusal = 'channel_handoff_other_account'
+        const stable = memoryStore()
+        await pairFakeAccessClient(controller, stable)
+        const approve = await canaryOffer(controller, stable)
+
+        renderPage(handoffPage(approve), controller)
+        ;(await screen.findByRole('button', { name: 'Pair' })).click()
+
+        expect(await wentTo()).toBe(
+            `${CANARY_URL}/handoff?controller=${LAKE}&path=%2F&failed=refused`
+        )
+    })
+
     it('sends a Home it can’t reach back unreachable, not refused', async () => {
         const controller = lake()
         const stable = memoryStore()
