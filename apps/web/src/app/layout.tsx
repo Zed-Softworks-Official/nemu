@@ -32,7 +32,16 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
     return (
         <ClerkProvider
-            appearance={{ theme: shadcn }}
+            appearance={{
+                theme: shadcn,
+                variables: { borderRadius: 'var(--radius-sm)' },
+                elements: {
+                    cardBox: { borderRadius: 'var(--radius-sm)' },
+                    card: { borderRadius: 'var(--radius-sm)' },
+                    popoverBox: { borderRadius: 'var(--radius-sm)' },
+                    modalContent: { borderRadius: 'var(--radius-sm)' },
+                },
+            }}
             publishableKey={env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY}
             ui={ui}
         >
