@@ -1013,8 +1013,8 @@ export class ControllerConnection {
     /**
      * Channel handoff (ADR-0046), on a Local link or over Relay: pairs the
      * other dashboard's new Access Client for this Membership, and returns
-     * its grant with the Controller keys this Access Client pinned, for the
-     * new dashboard to collect. Refusals keep Core's code
+     * the Controller's reply with the signing key this Access Client pinned,
+     * for the new dashboard to collect. Refusals keep Core's code
      * (`channel_handoff_other_account`, `invalid_account_proof`).
      */
     async approveChannelHandoff(

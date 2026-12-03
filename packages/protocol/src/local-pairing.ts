@@ -207,8 +207,22 @@ export const channelHandoffRequestSchema = z.object({
 })
 export type ChannelHandoffRequest = z.infer<typeof channelHandoffRequestSchema>
 
-/** The new Access Client's grant, bound to keys only it holds. */
-export const channelHandoffReplySchema = pairingGrantSchema.extend({
+/**
+ * The new Access Client's grant, bound to keys only it holds, and the
+ * Controller's encryption key signed by its identity key (NEM-379), so the
+ * new Access Client doesn't take that key on the approver's word.
+ */
+export const approvedChannelHandoffSchema = pairingGrantSchema.extend({
+    /** base64url. */
+    controllerEncryptionKey: z.string().min(1),
+    /** base64url. */
+    controllerEncryptionKeySignature: z.string().min(1),
+})
+export type ApprovedChannelHandoff = z.infer<
+    typeof approvedChannelHandoffSchema
+>
+
+export const channelHandoffReplySchema = approvedChannelHandoffSchema.extend({
     type: z.literal('channelHandoff'),
 })
 
