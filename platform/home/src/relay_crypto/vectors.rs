@@ -7,6 +7,7 @@ use ed25519_dalek::SigningKey;
 use serde_json::Value;
 
 use super::controller_auth::{self, Registration, SessionChallenge};
+use super::controller_encryption_key::{self, SignedEncryptionKey};
 use super::cpace::{
     self, CpaceError, Initiator, InitiatorMessage, PairingContext, PartyKeys, Responder,
     ResponderMessage,
@@ -504,6 +505,45 @@ fn grants_issue_verify_and_reject() {
         let err = grant::verify_grant(s(&r["jws"]), controller_id, &keys.controller.signing_public)
             .unwrap_err();
         assert_eq!(err.to_string(), s(&r["expectedError"]), "{}", s(&r["name"]));
+    }
+}
+
+#[test]
+fn controller_encryption_keys_sign_verify_and_reject() {
+    let vectors = vectors();
+    let keys = keys(&vectors);
+    let controller_id = s(&vectors["controllerId"]["controllerId"]);
+    let verify = |signed: &Value| {
+        controller_encryption_key::verify_encryption_key(
+            controller_id,
+            &keys.controller.signing_public,
+            s(&signed["controllerEncryptionKey"]),
+            s(&signed["controllerEncryptionKeySignature"]),
+        )
+    };
+    let vectors_signed = array(&vectors["controllerEncryptionKeys"]);
+    assert!(!vectors_signed.is_empty());
+    for v in vectors_signed {
+        let signed: SignedEncryptionKey = controller_encryption_key::sign_encryption_key(
+            &keys.controller.signing,
+            s(&v["controllerId"]),
+            &keys.controller.encryption_public,
+        );
+        assert_eq!(
+            serde_json::to_value(&signed).unwrap(),
+            v["signed"],
+            "{}",
+            s(&v["name"])
+        );
+        assert_eq!(verify(&v["signed"]), Ok(keys.controller.encryption_public));
+    }
+    for r in array(&vectors["rejections"]["controllerEncryptionKeys"]) {
+        assert_eq!(
+            verify(&r["signed"]).unwrap_err().to_string(),
+            s(&r["expectedError"]),
+            "{}",
+            s(&r["name"])
+        );
     }
 }
 
