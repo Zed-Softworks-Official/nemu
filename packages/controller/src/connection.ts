@@ -22,6 +22,7 @@ import {
     type HomeMeterDesignationSelection,
     type HouseholdMember,
     type LanUpdateStatus,
+    type LocalReleaseStatus,
     MAINTENANCE_ERROR_CODE,
     type MatterWifiResponse,
     NOT_CONNECTED_ERROR_CODE,
@@ -701,16 +702,38 @@ export class ControllerConnection {
         return await transport.getSession()
     }
 
-    async getReleaseStatus(): Promise<UpdateStatusResponse> {
+    /**
+     * The full Release status, which waits for the channel manifest. With
+     * `onLocalStatus`, the local Release status is also read, and reported
+     * if it arrives first. A Controller that predates it reports nothing
+     * early.
+     */
+    async getReleaseStatus(options?: {
+        onLocalStatus?: (local: LocalReleaseStatus) => void
+    }): Promise<UpdateStatusResponse> {
         const transport = this.requireConnectedTransport('Installed Release')
         if (!transport.getReleaseStatus) {
             throw new Error(
                 'Installed Release is not supported by this controller'
             )
         }
-        const status = await transport.getReleaseStatus()
-        if (this.transport === transport) void this.updates.observe(status)
-        return status
+        let fullStatusArrived = false
+        const onLocalStatus = options?.onLocalStatus
+        if (onLocalStatus && transport.getLocalReleaseStatus) {
+            transport.getLocalReleaseStatus().then(
+                (local) => {
+                    if (!fullStatusArrived) onLocalStatus(local)
+                },
+                () => {}
+            )
+        }
+        try {
+            const status = await transport.getReleaseStatus()
+            if (this.transport === transport) void this.updates.observe(status)
+            return status
+        } finally {
+            fullStatusArrived = true
+        }
     }
 
     private async readReleaseStatus(): Promise<UpdateStatusResponse> {

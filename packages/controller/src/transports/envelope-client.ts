@@ -37,6 +37,8 @@ import {
     homeMeterDesignationResultSchema,
     householdMemberSchema,
     LOCAL_LINK_ONLY_REQUESTS,
+    type LocalReleaseStatus,
+    localReleaseStatusSchema,
     type MatterWifiResponse,
     type PatchDeviceRequest,
     type PatchRoomRequest,
@@ -177,6 +179,7 @@ const RELAY_READS: ReadonlySet<ControllerRequest['type']> = new Set<
     'getHomeMeterDesignation',
     'exportHistoryBackup',
     'releaseStatus',
+    'localReleaseStatus',
     'getSession',
     'getSystemStatus',
     'getHealthTrend',
@@ -440,6 +443,15 @@ export class EnvelopeClient implements ControllerTransport {
         }
         this.throwIfCommandError(parsed, 'read the installed Release')
         throw new Error('Unexpected relay response for releaseStatus')
+    }
+
+    async getLocalReleaseStatus(): Promise<LocalReleaseStatus> {
+        const parsed = await this.request({ type: 'localReleaseStatus' })
+        if (parsed.message.type === 'localReleaseStatus') {
+            return localReleaseStatusSchema.parse(parsed.message)
+        }
+        this.throwIfCommandError(parsed, 'read the installed Release')
+        throw new Error('Unexpected relay response for localReleaseStatus')
     }
 
     /**

@@ -385,6 +385,17 @@ export const releaseStatusSchema = z.object({
 })
 
 /**
+ * Release status the Controller knows without its channel manifest, so it
+ * answers at once. Only the full Release status says whether a newer
+ * Release is available.
+ */
+export const localReleaseStatusSchema = releaseStatusSchema.omit({
+    newerReleaseAvailable: true,
+    availableRelease: true,
+})
+export type LocalReleaseStatus = z.infer<typeof localReleaseStatusSchema>
+
+/**
  * The body of the Updater's unauthenticated LAN Update status (ADR-0043):
  * plain HTTP on 6369 for the app, and the browser's Updater link (ADR-0044).
  * It carries no Platform version, reason or Home data: the copying steps'
