@@ -3,10 +3,10 @@
 import { api, useConvexAuth, useQuery } from '@nemu/cloud'
 import {
     type ChannelHandoffOffer,
+    SignedRefusal,
     setRememberedControllerId,
     useController,
 } from '@nemu/controller'
-import { ApiError } from '@nemu/protocol'
 import { Button } from '@nemu/ui/components/button'
 import { useEffect, useRef, useState } from 'react'
 
@@ -34,9 +34,7 @@ type Approval = {
 
 /** Why approving failed: Core refused, or the request never got an answer. */
 function approvalFailure(error: unknown): HandoffFailure {
-    return error instanceof ApiError && error.status !== undefined
-        ? 'refused'
-        : 'unreachable'
+    return error instanceof SignedRefusal ? 'refused' : 'unreachable'
 }
 
 /**
