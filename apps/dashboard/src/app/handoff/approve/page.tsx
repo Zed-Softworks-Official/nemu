@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { HandoffFallback, HandoffProgress } from '~/components/handoff-status'
 import { dashboardKeyStore } from '~/lib/access-client-keys'
-import { readHandoffLocation, returnUrl } from '~/lib/channel-handoff'
+import { returnUrl, takeHandoffLocation } from '~/lib/channel-handoff'
 import { DASHBOARD_CHANNEL } from '~/lib/dashboard-channel'
 import { navigateAway } from '~/lib/navigate-away'
 
@@ -37,7 +37,7 @@ export default function ApproveHandoffPage() {
     useEffect(() => {
         if (ran.current) return
         ran.current = true
-        const location = readHandoffLocation(window.location.href)
+        const location = takeHandoffLocation()
         window.history.replaceState(
             null,
             '',

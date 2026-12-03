@@ -22,6 +22,14 @@ const APPROVE_PAGE = '/handoff/approve'
 export const PENDING_HANDOFF_MS = 10 * 60_000
 
 const STAY_KEY = 'nemu.dashboard.stay'
+const KEPT_HANDOFF_KEY = 'nemu.dashboard.handoff'
+
+const keptHandoffSchema = z.object({
+    pathname: z.string(),
+    controller: z.string().nullable(),
+    fragment: z.string(),
+    expiresAt: z.number(),
+})
 
 export const handoffFailureSchema = z.enum([
     'broken',
@@ -74,7 +82,7 @@ function fromFragment<T>(
  * What a handoff page was opened with, or null when its link is broken: it
  * names no valid Home, or carries an offer or grant that doesn't parse.
  */
-export function readHandoffLocation(href: string): HandoffLocation | null {
+function readHandoffLocation(href: string): HandoffLocation | null {
     const url = new URL(href)
     const controllerId = url.searchParams.get('controller')
     if (!controllerId || !isControllerId(controllerId)) return null
@@ -92,6 +100,57 @@ export function readHandoffLocation(href: string): HandoffLocation | null {
         offer,
         grant,
     }
+}
+
+/**
+ * Keeps this handoff page's offer or grant through sign-in, whose redirect
+ * back drops the fragment.
+ */
+export function keepHandoffThroughSignIn(): void {
+    const { pathname, search, hash } = window.location
+    if (!hash) return
+    try {
+        sessionStorage.setItem(
+            KEPT_HANDOFF_KEY,
+            JSON.stringify({
+                pathname,
+                controller: new URLSearchParams(search).get('controller'),
+                fragment: hash,
+                expiresAt: Date.now() + PENDING_HANDOFF_MS,
+            } satisfies z.infer<typeof keptHandoffSchema>)
+        )
+    } catch {}
+}
+
+function takeKeptFragment(): z.infer<typeof keptHandoffSchema> | null {
+    try {
+        const raw = sessionStorage.getItem(KEPT_HANDOFF_KEY)
+        sessionStorage.removeItem(KEPT_HANDOFF_KEY)
+        if (!raw) return null
+        const kept = keptHandoffSchema.safeParse(JSON.parse(raw))
+        return kept.success && kept.data.expiresAt > Date.now()
+            ? kept.data
+            : null
+    } catch {
+        return null
+    }
+}
+
+/**
+ * What this handoff page was opened with. When sign-in dropped its
+ * fragment, the offer or grant kept for this page comes back, once.
+ */
+export function takeHandoffLocation(): HandoffLocation | null {
+    const kept = takeKeptFragment()
+    const url = new URL(window.location.href)
+    if (
+        !url.hash &&
+        kept?.pathname === url.pathname &&
+        kept.controller === url.searchParams.get('controller')
+    ) {
+        url.hash = kept.fragment
+    }
+    return readHandoffLocation(url.toString())
 }
 
 function handoffQuery(controllerId: string, path: string): URLSearchParams {
