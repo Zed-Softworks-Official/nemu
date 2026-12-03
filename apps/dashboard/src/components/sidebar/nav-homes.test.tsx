@@ -70,7 +70,7 @@ describe('Home list in the sidebar', () => {
         expect(lake).toHaveAttribute('data-active', 'true')
         expect(screen.getByRole('link', { name: 'Cabin' })).toHaveAttribute(
             'href',
-            `/handoff?controller=${CABIN}&path=%2F`
+            `/handoff?controller=${CABIN}&path=%2F&switch=1`
         )
         expect(
             screen.getByRole('link', { name: 'app.nemu.test' })
@@ -88,7 +88,7 @@ describe('Home list in the sidebar', () => {
         expect(cabin).toHaveAttribute('data-active', 'false')
         expect(cabin).toHaveAttribute(
             'href',
-            `/handoff?controller=${CABIN}&path=%2F`
+            `/handoff?controller=${CABIN}&path=%2F&switch=1`
         )
         expect(screen.queryByText(/Your other Homes/)).not.toBeInTheDocument()
     })
@@ -100,7 +100,7 @@ describe('Home list in the sidebar', () => {
 
         expect(screen.getByRole('link', { name: 'Cabin' })).toHaveAttribute(
             'href',
-            `/handoff?controller=${CABIN}&path=%2Fenergy`
+            `/handoff?controller=${CABIN}&path=%2Fenergy&switch=1`
         )
     })
 
@@ -111,7 +111,7 @@ describe('Home list in the sidebar', () => {
 
         expect(screen.getByRole('link', { name: 'Cabin' })).toHaveAttribute(
             'href',
-            `/handoff?controller=${CABIN}&path=%2Fdevices`
+            `/handoff?controller=${CABIN}&path=%2Fdevices&switch=1`
         )
     })
 })

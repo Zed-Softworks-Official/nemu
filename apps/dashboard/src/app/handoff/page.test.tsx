@@ -1,7 +1,9 @@
 import {
     type AccessClientKeyStore,
     type ChannelHandoffGrant,
+    type ControllerConnectors,
     ControllerProvider,
+    type ControllerTransport,
     type createMemoryAccessClientKeyStore,
     useController,
 } from '@nemu/controller'
@@ -441,6 +443,83 @@ describe('Channel handoff', () => {
         expect(nav.leave).not.toHaveBeenCalled()
         expect(nav.replace).not.toHaveBeenCalled()
         expect(controller.channelHandoffs).toEqual([])
+    })
+})
+
+describe('Switching Homes from the sidebar', () => {
+    it('on the Stable dashboard, sends a Home this browser isn’t paired with straight to pairing', async () => {
+        const controller = lake()
+        const keyStores = { stable: memoryStore(), canary: memoryStore() }
+        arriveAt(
+            `${STABLE_URL}/handoff?controller=${LAKE}&path=%2Fdevices&switch=1`,
+            keyStores
+        )
+
+        renderPage(<HandoffPage />, controller)
+
+        await waitFor(() => expect(nav.replace).toHaveBeenCalledWith('/setup'))
+        expect(nav.leave).not.toHaveBeenCalled()
+        expect(await keyStores.stable.loadPending(LAKE)).toBeNull()
+        expect(controller.channelHandoffs).toEqual([])
+    })
+
+    it('on the Canary dashboard, still pairs a Home through the Stable one', async () => {
+        const controller = lake()
+        const stable = memoryStore()
+        const canary = memoryStore()
+        await pairFakeAccessClient(controller, stable)
+
+        await followHandoff(
+            `${CANARY_URL}/handoff?controller=${LAKE}&path=%2Fenergy&switch=1`,
+            controller,
+            { stable, canary }
+        )
+
+        expect(nav.replace).toHaveBeenCalledWith('/energy')
+        expect(controller.channelHandoffs).toHaveLength(1)
+    })
+
+    it('opens a paired Home whose Controller is offline at once, without waiting to reach it', async () => {
+        const controller = lake()
+        const stable = memoryStore()
+        await pairFakeAccessClient(controller, stable)
+        arriveAt(
+            `${STABLE_URL}/handoff?controller=${LAKE}&path=%2Frooms&switch=1`,
+            { stable, canary: memoryStore() }
+        )
+        const reaching = fakeControllerConnectors(controller)
+        const neverAnswers = (transport: ControllerTransport | null) =>
+            transport &&
+            Object.assign(transport, {
+                connect: () => new Promise<void>(() => {}),
+            })
+        const offline: ControllerConnectors = {
+            ...reaching,
+            createLocalLinkTransport: (input) =>
+                neverAnswers(reaching.createLocalLinkTransport(input)),
+            createRelayTransport: (input) =>
+                neverAnswers(reaching.createRelayTransport(input)),
+        }
+        const dashboard = (page: React.ReactNode) => (
+            <ControllerProvider
+                accessClientKeyStore={stable}
+                connectors={offline}
+            >
+                {page}
+            </ControllerProvider>
+        )
+        const view = render(dashboard(null))
+        await new Promise((resolve) => setTimeout(resolve, 50))
+
+        view.rerender(dashboard(<HandoffPage />))
+
+        await waitFor(
+            () => expect(nav.replace).toHaveBeenCalledWith('/rooms'),
+            {
+                timeout: 500,
+            }
+        )
+        expect(localStorage.getItem('nemu.controller.id')).toBe(LAKE)
     })
 })
 

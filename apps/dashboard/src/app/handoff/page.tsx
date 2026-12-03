@@ -35,7 +35,8 @@ type Phase =
  * otherwise makes keys and sends their offer to the other dashboard. Opened
  * again with that dashboard's grant, it keeps the grant with the keys and
  * opens the path. The Canary dashboard starts one only for a Home the
- * Canary Convex lists.
+ * Canary Convex lists; a switch from the Stable dashboard's own list of
+ * Homes pairs on the Home network instead.
  */
 export default function HandoffPage() {
     const router = useRouter()
@@ -78,9 +79,10 @@ export default function HandoffPage() {
             return
         }
 
-        const open = async () => {
+        // The Home's page shows whether it is still connecting.
+        const open = () => {
             setRememberedControllerId(location.controllerId)
-            await reprobe()
+            void reprobe()
             router.replace(location.path)
         }
 
@@ -107,7 +109,7 @@ export default function HandoffPage() {
                 setPhase({ kind: 'failed', failed: 'refused' })
                 return
             }
-            await open()
+            open()
         }
 
         const start = async () => {
@@ -121,7 +123,14 @@ export default function HandoffPage() {
                 return
             }
             if (await dashboardKeyStore.load(location.controllerId)) {
-                await open()
+                open()
+                return
+            }
+            // Only a Canary Home could be paired through the Canary
+            // dashboard, and the Stable dashboard can't tell one apart
+            // before it is paired.
+            if (location.switching && DASHBOARD_CHANNEL === 'stable') {
+                router.replace('/setup')
                 return
             }
             setPhase({

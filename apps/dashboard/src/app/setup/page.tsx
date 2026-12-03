@@ -312,21 +312,27 @@ export default function SetupPage() {
         setPairAgain(pairAgainMessage(params.get('pairAgain')))
         setClaim(readClaim(params))
         // Only keys count: a bearer token from before them is not paired.
+        // A paired Home Nemu cloud lists needs no finishing, so this browser
+        // came to pair another one.
         const rememberedId = getRememberedControllerId()
         if (!rememberedId) return
         let live = true
-        void dashboardKeyStore
-            .load(rememberedId)
-            .then((record) => {
-                if (!live || !record) return
-                setFinishId(rememberedId)
-                setPhase('finish')
-            })
-            .catch(() => {})
+        void (async () => {
+            if (!(await dashboardKeyStore.load(rememberedId))) return
+            const homes = await convex.query(api.controllers.listMine, {})
+            if (
+                !live ||
+                homes.some((home) => home.controllerId === rememberedId)
+            ) {
+                return
+            }
+            setFinishId(rememberedId)
+            setPhase('finish')
+        })().catch(() => {})
         return () => {
             live = false
         }
-    }, [])
+    }, [convex])
 
     const looksOnYourNetwork =
         browserSupported === true &&
