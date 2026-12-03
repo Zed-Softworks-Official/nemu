@@ -326,3 +326,39 @@ async fn a_local_link_offer_through_production_is_answered_through_production() 
     .await;
     assert!(clouds.canary.answered_offers().is_empty());
 }
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_relay_request_on_the_canary_subscription_is_answered_through_it() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (home, owner) = owned_home().await;
+    let clouds = clouds(&home).await;
+    let _canary = start_core_answering_offers(&home, &clouds).await;
+    let (sealed, keys) = home
+        .seal(&owner, json!({ "type": "getSystemStatus" }))
+        .await;
+
+    clouds.canary.mail_live(&sealed);
+
+    let reply = answered_through(&clouds.canary, &owner, &sealed, &keys).await;
+    assert_eq!(reply["type"], "systemStatus", "{reply}");
+    assert!(clouds.production.replies().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_relay_request_on_the_production_subscription_is_answered_through_production() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (home, owner) = owned_home().await;
+    let clouds = clouds(&home).await;
+    let _canary = start_core_answering_offers(&home, &clouds).await;
+    let (sealed, keys) = home
+        .seal(&owner, json!({ "type": "getSystemStatus" }))
+        .await;
+
+    clouds.production.mail_live(&sealed);
+
+    let reply = answered_through(&clouds.production, &owner, &sealed, &keys).await;
+    assert_eq!(reply["type"], "systemStatus", "{reply}");
+    assert!(clouds.canary.replies().is_empty());
+}
