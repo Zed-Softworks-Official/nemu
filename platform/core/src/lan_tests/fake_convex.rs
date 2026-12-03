@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
-use futures_util::{StreamExt, stream};
+use futures_util::stream;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
@@ -51,6 +51,8 @@ pub(super) struct FakeConvex {
     deployment: Arc<Mutex<Deployment>>,
     /// The Local link offers `setup:offersForMe` lists.
     offers: Arc<watch::Sender<Vec<Value>>>,
+    /// The sealed requests `relay:pendingForMe` lists.
+    pending: Arc<watch::Sender<Vec<Value>>>,
 }
 
 fn session() -> Response {
@@ -134,6 +136,7 @@ impl FakeConvex {
                 ..Deployment::default()
             })),
             offers: Arc::new(watch::channel(Vec::new()).0),
+            pending: Arc::new(watch::channel(Vec::new()).0),
         };
         let app = Router::new()
             .fallback(post(handle))
@@ -181,6 +184,13 @@ impl FakeConvex {
         self.deployment.lock().unwrap().mailbox.push(sealed);
     }
 
+    /// Lists a sealed request on `relay:pendingForMe` only, so only a live
+    /// subscription reads it.
+    pub(super) fn mail_live(&self, sealed: &SealedRequest) {
+        let sealed = serde_json::to_value(sealed).unwrap();
+        self.pending.send_modify(|pending| pending.push(sealed));
+    }
+
     pub(super) fn replies(&self) -> Vec<SealedResponse> {
         self.read(|deployment| {
             deployment
@@ -221,8 +231,8 @@ impl FakeConvex {
     }
 }
 
-/// The live functions: Local link offers, and a Relay mailbox that lists
-/// nothing, so mail reaches only a link without live functions.
+/// The live functions: Local link offers, and the Relay requests of
+/// [`FakeConvex::mail_live`]. [`FakeConvex::mail`] stays HTTP-only.
 impl Live for FakeConvex {
     fn connect<'a>(
         &'a self,
@@ -236,19 +246,9 @@ impl Live for FakeConvex {
 
 impl LiveConnection for FakeConvex {
     fn subscribe<'a>(&'a self, query: &'static str) -> LiveFuture<'a, Listing> {
-        let listing: Listing = match query {
-            "relay:pendingForMe" => {
-                Box::pin(stream::once(async { Ok(json!([])) }).chain(stream::pending()))
-            }
-            "setup:offersForMe" => {
-                let mut offers = self.offers.subscribe();
-                offers.mark_changed();
-                Box::pin(stream::unfold(offers, |mut offers| async move {
-                    offers.changed().await.ok()?;
-                    let listed = Value::Array(offers.borrow_and_update().clone());
-                    Some((Ok(listed), offers))
-                }))
-            }
+        let listing = match query {
+            "relay:pendingForMe" => listing(&self.pending),
+            "setup:offersForMe" => listing(&self.offers),
             _ => return Box::pin(async move { Err(format!("no query {query}")) }),
         };
         Box::pin(async { Ok(listing) })
@@ -256,6 +256,14 @@ impl LiveConnection for FakeConvex {
 
     fn mutation<'a>(&'a self, name: &'static str, args: Value) -> LiveFuture<'a, ()> {
         let done = match name {
+            "relay:respondAsController" => {
+                self.deployment
+                    .lock()
+                    .unwrap()
+                    .replies
+                    .push(args["sealed"].clone());
+                Ok(())
+            }
             "setup:answerAsController" => {
                 let setup_id = args["setupId"].as_str().unwrap().to_string();
                 self.deployment
@@ -269,6 +277,17 @@ impl LiveConnection for FakeConvex {
         };
         Box::pin(async { done })
     }
+}
+
+/// The rows `rows` holds, listed now and again on every change.
+fn listing(rows: &watch::Sender<Vec<Value>>) -> Listing {
+    let mut rows = rows.subscribe();
+    rows.mark_changed();
+    Box::pin(stream::unfold(rows, |mut rows| async move {
+        rows.changed().await.ok()?;
+        let listed = Value::Array(rows.borrow_and_update().clone());
+        Some((Ok(listed), rows))
+    }))
 }
 
 /// A Convex that takes connections and never answers.
