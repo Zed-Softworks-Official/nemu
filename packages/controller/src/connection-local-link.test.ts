@@ -171,6 +171,36 @@ describe('Choosing a path to the Controller', () => {
         assert.ok(took < 330, `took ${took} ms, past one timeout`)
     })
 
+    it('gives a link waiting on Convex auth its full time once auth is ready', async () => {
+        const { core, connect } = await home()
+        // After a reload, the browser's offer waits for Convex auth, and the
+        // link then takes most of its timeout to open.
+        let authReady = false
+        const connection = connect({
+            localLinkTimeoutMs: 300,
+            reprobeIntervalMs: 60_000,
+            relayAllowed: () => authReady,
+            connectors: {
+                openLocalLink: async ({ signal }) => {
+                    while (!authReady) {
+                        if (signal.aborted) throw new Error('aborted')
+                        await new Promise((resolve) => setTimeout(resolve, 5))
+                    }
+                    await new Promise((resolve) => setTimeout(resolve, 200))
+                    return new LocalLink(dataChannelPipe(core.connect()))
+                },
+                createRelayTransport: () => null,
+            },
+        })
+        const starting = connection.start()
+        await new Promise((resolve) => setTimeout(resolve, 200))
+
+        authReady = true
+        await Promise.all([starting, connection.authReady()])
+
+        assert.equal(connection.getStatus().mode, 'lan')
+    })
+
     it('retries the link in the background while on the Relay, and switches to it', async () => {
         const { core, connect, attempts } = await home()
         core.reachable = false
