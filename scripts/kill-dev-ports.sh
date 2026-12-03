@@ -3,7 +3,7 @@
 set -euo pipefail
 
 for port in 3000 3001 3002; do
-    pids=$(lsof -ti :"$port" 2>/dev/null || true)
+    pids=$(lsof -ti tcp:"$port" -sTCP:LISTEN 2>/dev/null || true)
     if [ -n "$pids" ]; then
         echo "Stopping process(es) on port $port: $pids"
         # shellcheck disable=SC2086

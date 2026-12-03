@@ -11,8 +11,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { PairingGate } from './pairing-gate'
 
 const LAKE = `nemu_${'a'.repeat(32)}`
+const CABIN = `nemu_${'b'.repeat(32)}`
 
 const nav = vi.hoisted(() => ({ replace: vi.fn() }))
+const site = vi.hoisted(() => ({
+    channel: 'stable' as 'stable' | 'canary',
+    homes: [] as { controllerId: string; name: string }[],
+}))
 const keys = vi.hoisted(() => ({
     store: null as ReturnType<typeof createMemoryAccessClientKeyStore> | null,
 }))
@@ -24,7 +29,14 @@ vi.mock('next/navigation', () => ({
 vi.mock('@nemu/cloud', () => ({
     api: { controllers: { listMine: 'controllers.listMine' } },
     useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }),
-    useQuery: () => [{ controllerId: LAKE }],
+    useQuery: () => site.homes,
+}))
+
+vi.mock('~/lib/dashboard-channel', () => ({
+    get DASHBOARD_CHANNEL() {
+        return site.channel
+    },
+    OTHER_DASHBOARD_URL: 'https://app.nemu.test',
 }))
 
 vi.mock('~/lib/access-client-keys', () => ({
@@ -53,6 +65,9 @@ function renderGate(controller: FakeController) {
 }
 
 beforeEach(() => {
+    site.channel = 'stable'
+    site.homes = [{ controllerId: LAKE, name: 'Lake House' }]
+    sessionStorage.clear()
     nav.replace.mockReset()
     keys.store = createMemoryAccessClientKeyStore()
     localStorage.clear()
@@ -97,5 +112,87 @@ describe('PairingGate', () => {
             )
         )
         expect(await keyStore.load(LAKE)).toBeNull()
+    })
+
+    it('on the Stable dashboard, opens the remembered Home whatever else is listed', async () => {
+        const controller = lake()
+        const keyStore = keys.store
+        if (!keyStore) throw new Error('no key store')
+        await pairFakeAccessClient(controller, keyStore)
+        site.homes = [
+            { controllerId: CABIN, name: 'Cabin' },
+            { controllerId: `nemu_${'c'.repeat(32)}`, name: 'Barn' },
+        ]
+
+        renderGate(controller)
+
+        expect(await screen.findByText('Home')).toBeInTheDocument()
+        expect(nav.replace).not.toHaveBeenCalled()
+    })
+})
+
+describe('PairingGate on the Canary dashboard', () => {
+    beforeEach(() => {
+        site.channel = 'canary'
+        site.homes = [
+            { controllerId: LAKE, name: 'Lake House' },
+            { controllerId: CABIN, name: 'Cabin' },
+        ]
+        localStorage.clear()
+    })
+
+    it('lets the Account choose among several Canary Homes', async () => {
+        renderGate(lake())
+
+        expect(
+            await screen.findByRole('link', { name: 'Lake House' })
+        ).toHaveAttribute('href', `/handoff?controller=${LAKE}&path=%2F`)
+        expect(screen.getByRole('link', { name: 'Cabin' })).toHaveAttribute(
+            'href',
+            `/handoff?controller=${CABIN}&path=%2F`
+        )
+        expect(
+            screen.getByRole('link', { name: 'app.nemu.test' })
+        ).toHaveAttribute('href', 'https://app.nemu.test/?stay=1')
+        expect(screen.getByText(/Your other Homes are on/)).toBeInTheDocument()
+        expect(nav.replace).not.toHaveBeenCalled()
+    })
+
+    it('says a remembered Home isn’t on Canary, with a link and no redirect', async () => {
+        const controller = lake()
+        const keyStore = keys.store
+        if (!keyStore) throw new Error('no key store')
+        await pairFakeAccessClient(controller, keyStore)
+        localStorage.setItem('nemu.controller.id', LAKE)
+        site.homes = [{ controllerId: CABIN, name: 'Cabin' }]
+        window.history.replaceState(null, '', '/devices?room=kitchen')
+
+        renderGate(controller)
+
+        expect(
+            await screen.findByRole('heading', {
+                name: 'This Home isn’t on Canary',
+            })
+        ).toBeInTheDocument()
+        expect(
+            screen.getByRole('link', { name: 'Open on app.nemu.test' })
+        ).toHaveAttribute(
+            'href',
+            'https://app.nemu.test/devices?room=kitchen&stay=1'
+        )
+        expect(screen.getByRole('link', { name: 'Cabin' })).toBeInTheDocument()
+        expect(screen.queryByText('Home')).not.toBeInTheDocument()
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        expect(nav.replace).not.toHaveBeenCalled()
+    })
+
+    it('sends an Account with no Canary Homes to the no-Homes screen', async () => {
+        site.homes = []
+
+        renderGate(lake())
+
+        await waitFor(() =>
+            expect(nav.replace).toHaveBeenCalledWith('/no-homes')
+        )
     })
 })
