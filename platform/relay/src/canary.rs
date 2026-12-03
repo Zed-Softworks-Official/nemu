@@ -19,6 +19,7 @@ use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
+use nemu_home::canary_convex::CanaryConvexRegistration;
 use nemu_home::identity::{clear_setting_if, read_setting, write_setting};
 use nemu_home::pairing::invitations::InvitationOutbox;
 use nemu_home::pairing::outbox::{
@@ -106,7 +107,7 @@ impl CanaryRegistration {
     /// reports at startup: registers with it, or deregisters a remembered
     /// one when it reports none. When the Updater can't be read, a
     /// remembered registration is kept. Never waits on the Canary Convex.
-    pub async fn reconcile(self: &Arc<Self>, reported: Result<Option<String>, String>) {
+    pub async fn reconcile(&self, reported: Result<Option<String>, String>) {
         let remembered = match self.remembered().await {
             Ok(remembered) => remembered,
             Err(error) => {
@@ -138,7 +139,7 @@ impl CanaryRegistration {
     /// projection there, returning once both are done, then keeps the
     /// registration running. On failure it leaves again, so nothing stays
     /// behind in the Canary Convex.
-    pub async fn join(self: &Arc<Self>, site_url: &str) -> Result<(), String> {
+    pub async fn join(&self, site_url: &str) -> Result<(), String> {
         let joined = self.start(site_url, Confirm::BeforeReturning).await;
         if joined.is_err() {
             self.leave().await;
@@ -150,7 +151,7 @@ impl CanaryRegistration {
     /// which deletes every row it holds for this Controller. Returns at
     /// once; a failed deregister retries in the background until it
     /// succeeds, and again after a restart.
-    pub async fn leave(self: &Arc<Self>) {
+    pub async fn leave(&self) {
         let mut tasks = self.tasks.lock().await;
         tasks.stop(&self.state);
         match self.remembered().await {
@@ -238,6 +239,19 @@ impl CanaryRegistration {
             }
         });
         tasks.leaving = Some((leaving, task));
+    }
+}
+
+impl CanaryConvexRegistration for CanaryRegistration {
+    fn join<'a>(
+        &'a self,
+        site_url: &'a str,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>> {
+        Box::pin(CanaryRegistration::join(self, site_url))
+    }
+
+    fn leave(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(CanaryRegistration::leave(self))
     }
 }
 
