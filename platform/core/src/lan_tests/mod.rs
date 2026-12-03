@@ -6,6 +6,7 @@
 mod access_client_tests;
 mod approval_tests;
 mod canary_registration_tests;
+mod channel_handoff_tests;
 mod claim_window_tests;
 mod fake_convex;
 mod fixture;

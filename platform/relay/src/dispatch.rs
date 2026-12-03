@@ -19,6 +19,7 @@ use nemu_home::members::{invite_member, list_household_members, remove_member};
 use nemu_home::pairing::approvals::{
     Decision, decide_access_client_approval, list_access_client_approvals,
 };
+use nemu_home::pairing::channel_handoff::{ChannelHandoff, approve_channel_handoff};
 use nemu_home::relay_crypto::envelope::{RequestHeader, RequestKeys};
 use nemu_home::service_log::ServiceLogSnapshot;
 use nemu_home::setup::{self, load_rooms};
@@ -73,6 +74,13 @@ pub(crate) enum ControllerRequest {
         #[serde(rename = "approvalId")]
         approval_id: String,
         decision: DecisionBody,
+    },
+    /// Channel handoff (ADR-0046): pairs the other channel's dashboard for
+    /// the caller's own Membership, on a Local link or over the Relay.
+    #[serde(rename = "approveChannelHandoff")]
+    ApproveChannelHandoff {
+        #[serde(flatten)]
+        handoff: ChannelHandoff,
     },
     #[serde(rename = "revokeCurrent")]
     RevokeCurrent,
@@ -366,7 +374,10 @@ pub(crate) fn parse_action(
         return Err(ActionRejection::NeedsLocalLink(local_only));
     }
     serde_json::from_value::<ControllerRequest>(raw).map_err(|error| {
-        if error.to_string().starts_with("unknown variant") {
+        if error
+            .to_string()
+            .starts_with(&format!("unknown variant `{action}`"))
+        {
             ActionRejection::UnsupportedAction { action }
         } else {
             ActionRejection::ProtocolMismatch {
@@ -462,6 +473,10 @@ pub(crate) async fn dispatch(
             decide_access_client_approval(&state.home, auth, &approval_id, into_decision(decision))
                 .await,
             |approval| json!({ "type": "accessClientApproval", "approval": approval }),
+        ),
+        ControllerRequest::ApproveChannelHandoff { handoff } => body_outcome(
+            "channelHandoff",
+            approve_channel_handoff(&state.home, auth, handoff).await,
         ),
         ControllerRequest::RevokeCurrent => done_outcome(revoke_current(&state.home, auth).await),
         ControllerRequest::LeaveHome => done_outcome(leave_home(&state.home, auth).await),

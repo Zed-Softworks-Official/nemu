@@ -59,6 +59,10 @@ import {
     pendingAccessClientApprovals,
 } from './access-client-approvals.ts'
 import type { AccessClientKeyStore } from './access-client-keys.ts'
+import type {
+    ChannelHandoffGrant,
+    ChannelHandoffOffer,
+} from './channel-handoff.ts'
 import {
     commissioningFailedStepLabel,
     commissioningFailureGuidance,
@@ -155,6 +159,10 @@ type ControllerContextValue = {
     switchReleaseChannel: (
         channel: ReleaseChannel
     ) => Promise<SwitchReleaseChannelResponse>
+    /** Pairs the other channel's dashboard for this Membership (ADR-0046). */
+    approveChannelHandoff: (
+        offer: ChannelHandoffOffer
+    ) => Promise<ChannelHandoffGrant>
 }
 
 const ControllerContext = createContext<ControllerContextValue | null>(null)
@@ -415,6 +423,10 @@ export function ControllerProvider({
         (channel: ReleaseChannel) => connection.switchReleaseChannel(channel),
         [connection]
     )
+    const approveChannelHandoff = useCallback(
+        (offer: ChannelHandoffOffer) => connection.approveChannelHandoff(offer),
+        [connection]
+    )
 
     const value = useMemo(
         () => ({
@@ -460,6 +472,7 @@ export function ControllerProvider({
             rollbackRelease,
             followedUpdate,
             switchReleaseChannel,
+            approveChannelHandoff,
         }),
         [
             connection,
@@ -504,6 +517,7 @@ export function ControllerProvider({
             rollbackRelease,
             followedUpdate,
             switchReleaseChannel,
+            approveChannelHandoff,
         ]
     )
 

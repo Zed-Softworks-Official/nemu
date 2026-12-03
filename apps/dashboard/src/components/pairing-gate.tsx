@@ -6,6 +6,12 @@ import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 
 import { dashboardKeyStore } from '~/lib/access-client-keys'
+import {
+    currentPath,
+    ownHandoffPath,
+    stayRequested,
+} from '~/lib/channel-handoff'
+import { DASHBOARD_CHANNEL } from '~/lib/dashboard-channel'
 
 const PAIRING_CHECK_TIMEOUT_MS = 15_000
 
@@ -15,6 +21,9 @@ const PAIRING_CHECK_TIMEOUT_MS = 15_000
  * wizard: a new browser, an invitee, and one that only holds a bearer token
  * from before Access Client keys. A browser the Controller revoked, or whose
  * keys are gone, goes back to setup with the reason.
+ *
+ * The Canary dashboard first tries a Channel handoff through the Stable
+ * dashboard (ADR-0046) for a Home it has no keys for, unless `?stay=1`.
  */
 export function PairingGate(props: { children: React.ReactNode }) {
     const router = useRouter()
@@ -62,6 +71,14 @@ export function PairingGate(props: { children: React.ReactNode }) {
         if (authLoading || !isAuthenticated || pairingLoss) return
         if (hasKeys === null || homes === undefined) return
         if (hasKeys && homes.length > 0) return
+        const remembered = getRememberedControllerId()
+        const home =
+            homes.find((listed) => listed.controllerId === remembered) ??
+            homes[0]
+        if (DASHBOARD_CHANNEL === 'canary' && home && !stayRequested()) {
+            router.replace(ownHandoffPath(home.controllerId, currentPath()))
+            return
+        }
         router.replace('/setup')
     }, [authLoading, hasKeys, isAuthenticated, pairingLoss, homes, router])
 

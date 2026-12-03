@@ -19,6 +19,8 @@ export default defineConfig({
             NEXT_PUBLIC_CONVEX_SITE_URL: 'https://convex.site.test',
             NEXT_PUBLIC_SITE_URL: 'https://nemu.test',
             NEXT_PUBLIC_DASHBOARD_URL: 'https://dashboard.nemu.test',
+            NEXT_PUBLIC_RELEASE_CHANNEL: 'stable',
+            NEXT_PUBLIC_OTHER_DASHBOARD_URL: 'https://canary.nemu.test',
         },
     },
 })
