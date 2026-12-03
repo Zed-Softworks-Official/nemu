@@ -9,6 +9,7 @@ mod dispatch;
 pub mod handler;
 mod handshake;
 pub mod link;
+pub mod live;
 mod open_links;
 mod outbox_sink;
 pub mod registration;

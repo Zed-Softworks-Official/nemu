@@ -5,6 +5,7 @@ use nemu_home::identity::ControllerIdentity;
 use nemu_home::pairing::outbox::ConvexDeployment;
 use nemu_home::system::SystemMonitor;
 
+use crate::live::{ConvexLive, Live};
 use crate::open_links::OpenLinks;
 use crate::registration::{ControllerSessions, HttpTransport, convex_cloud_url};
 use crate::tails::ServiceLogTails;
@@ -19,8 +20,8 @@ pub struct ConvexLink {
     pub site_url: String,
     /// Registration and the Controller session with Convex (NEM-134).
     pub sessions: Arc<ControllerSessions>,
-    /// The Convex cloud URL the Relay subscription connects to.
-    pub cloud_url: String,
+    /// The live functions the Relay loop subscribes to and answers with.
+    pub live: Arc<dyn Live>,
 }
 
 impl ConvexLink {
@@ -51,7 +52,7 @@ impl ConvexLink {
     }
 
     /// A link to a fake Convex over plain HTTP on this machine, which has no
-    /// Relay subscription, so the Relay loop reads its mailbox over HTTP.
+    /// live functions, so the Relay loop reads its mailbox over HTTP.
     #[cfg(feature = "test-support")]
     pub fn loopback(
         site_url: &str,
@@ -66,8 +67,14 @@ impl ConvexLink {
         Self {
             site_url: site_url.trim_end_matches('/').to_string(),
             sessions: Arc::new(sessions),
-            cloud_url: "loopback://no-subscription".to_string(),
+            live: Arc::new(crate::live::NoLive),
         }
+    }
+
+    /// This link, with its live functions served by `live`.
+    #[cfg(feature = "test-support")]
+    pub fn with_live(self, live: Arc<dyn Live>) -> Self {
+        Self { live, ..self }
     }
 
     fn over(
@@ -77,7 +84,10 @@ impl ConvexLink {
     ) -> Self {
         Self {
             site_url: site_url.trim_end_matches('/').to_string(),
-            cloud_url: convex_cloud_url(site_url, cloud_url_override),
+            live: Arc::new(ConvexLive::new(&convex_cloud_url(
+                site_url,
+                cloud_url_override,
+            ))),
             sessions: Arc::new(sessions),
         }
     }

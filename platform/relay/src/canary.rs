@@ -4,6 +4,8 @@
 //! at the site URL the Canary Release manifest names. Its Relay loop answers
 //! on the Canary Convex, and the projection outboxes publish to it on their
 //! own schedule, so a Canary Convex that is down never holds up production.
+//! It reports the Claim window there too, so the Canary dashboard can list
+//! an unclaimed Canary Controller on the user's network.
 //!
 //! The Home remembers the Canary Convex it registered with in the setting
 //! [`CANARY_CONVEX_SITE_URL_SETTING`], written before Core first contacts
@@ -27,6 +29,7 @@ use nemu_home::pairing::outbox::{
 };
 use nemu_home::pairing::routing::RoutingOutbox;
 
+use crate::claim_window::spawn_claim_window_reports;
 use crate::client::{run_link, spawn_publishers};
 use crate::link::LinkOffers;
 use crate::outbox_sink::HttpSink;
@@ -195,6 +198,11 @@ impl CanaryRegistration {
             .write()
             .unwrap_or_else(|poison| poison.into_inner()) = Some(link.clone());
         tasks.running = spawn_publishers(&self.state, &link, ConvexDeployment::Canary).into();
+        tasks.running.push(spawn_claim_window_reports(
+            self.state.home.db.clone(),
+            &link.site_url,
+            link.sessions.clone(),
+        ));
         let (state, offers) = (self.state.clone(), self.offers.clone());
         tasks.running.push(tokio::spawn(async move {
             if confirm == Confirm::InBackground

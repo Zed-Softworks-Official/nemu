@@ -19,7 +19,7 @@ import {
     type HandoffFailure,
     type HandoffLocation,
     PENDING_HANDOFF_MS,
-    readHandoffLocation,
+    takeHandoffLocation,
 } from '~/lib/channel-handoff'
 import { DASHBOARD_CHANNEL } from '~/lib/dashboard-channel'
 import { navigateAway } from '~/lib/navigate-away'
@@ -35,7 +35,8 @@ type Phase =
  * otherwise makes keys and sends their offer to the other dashboard. Opened
  * again with that dashboard's grant, it keeps the grant with the keys and
  * opens the path. The Canary dashboard starts one only for a Home the
- * Canary Convex lists.
+ * Canary Convex lists; a switch from the Stable dashboard's own list of
+ * Homes pairs on the Home network instead.
  */
 export default function HandoffPage() {
     const router = useRouter()
@@ -61,7 +62,7 @@ export default function HandoffPage() {
     useEffect(() => {
         if (ran.current || !homesKnown) return
         ran.current = true
-        const location = readHandoffLocation(window.location.href)
+        const location = takeHandoffLocation()
         // The offer or grant was for this page only.
         window.history.replaceState(
             null,
@@ -69,7 +70,7 @@ export default function HandoffPage() {
             `${window.location.pathname}${window.location.search}`
         )
         if (!location) {
-            setPhase({ kind: 'failed', failed: 'refused' })
+            setPhase({ kind: 'failed', failed: 'broken' })
             return
         }
         if (location.failed) {
@@ -78,9 +79,10 @@ export default function HandoffPage() {
             return
         }
 
-        const open = async () => {
+        // The Home's page shows whether it is still connecting.
+        const open = () => {
             setRememberedControllerId(location.controllerId)
-            await reprobe()
+            void reprobe()
             router.replace(location.path)
         }
 
@@ -107,7 +109,7 @@ export default function HandoffPage() {
                 setPhase({ kind: 'failed', failed: 'refused' })
                 return
             }
-            await open()
+            open()
         }
 
         const start = async () => {
@@ -121,7 +123,14 @@ export default function HandoffPage() {
                 return
             }
             if (await dashboardKeyStore.load(location.controllerId)) {
-                await open()
+                open()
+                return
+            }
+            // Only a Canary Home could be paired through the Canary
+            // dashboard, and the Stable dashboard can't tell one apart
+            // before it is paired.
+            if (location.switching && DASHBOARD_CHANNEL === 'stable') {
+                router.replace('/setup')
                 return
             }
             setPhase({
