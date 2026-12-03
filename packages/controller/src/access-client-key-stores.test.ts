@@ -374,6 +374,54 @@ describe('Web Access Client key store (dashboard)', () => {
         assert.equal(await store.load(OLD_FORMAT_ID), null)
     })
 
+    it('keeps Channel handoff keys across a navigation until their grant is saved', async () => {
+        const database = memoryDatabase()
+        const pendingDatabase = memoryDatabase()
+        const before = createWebAccessClientKeyStore({
+            database,
+            pendingDatabase,
+            storage: null,
+        })
+        const keys = await before.generate()
+        await before.keepPending(LAKE, keys, Date.now() + 60_000)
+
+        const after = createWebAccessClientKeyStore({
+            database,
+            pendingDatabase,
+            storage: null,
+        })
+        const pending = await after.loadPending(LAKE)
+        assert.ok(pending, 'pending keys load after the navigation')
+        assert.deepEqual(pending.signingKey, keys.signingKey)
+        assert.deepEqual(pending.encryptionKey, keys.encryptionKey)
+        for (const field of ['signingPrivateKey', 'encryptionPrivateKey']) {
+            const key = (
+                pendingDatabase.values.get(LAKE) as Record<string, unknown>
+            )[field]
+            assert.ok(key instanceof CryptoKey, `${field} is a CryptoKey`)
+            assert.equal(key.extractable, false)
+        }
+
+        await after.save({ keys: pending, enrollment: enrollment(LAKE) })
+
+        await signs(after, LAKE)
+        assert.equal(await after.loadPending(LAKE), null)
+        assert.equal(pendingDatabase.values.size, 0)
+    })
+
+    it('forgets Channel handoff keys once they expire', async () => {
+        const pendingDatabase = memoryDatabase()
+        const store = createWebAccessClientKeyStore({
+            database: memoryDatabase(),
+            pendingDatabase,
+            storage: null,
+        })
+        await store.keepPending(LAKE, await store.generate(), Date.now() - 1)
+
+        assert.equal(await store.loadPending(LAKE), null)
+        assert.equal(pendingDatabase.values.size, 0)
+    })
+
     it('clears a Home, and loads a cleared or foreign record as not paired', async () => {
         const database = memoryDatabase()
         const store = createWebAccessClientKeyStore({ database, storage: null })

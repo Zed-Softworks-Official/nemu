@@ -12,6 +12,7 @@ export type {
     AccessClientRecord,
     AccessClientSecretStorage,
     PairAgainReason,
+    PendingAccessClientKeys,
     StagedAccessClientKeyStore,
 } from './access-client-keys.ts'
 export {
