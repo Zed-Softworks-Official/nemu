@@ -1,11 +1,11 @@
 import type { Id, TableNames } from '../functions/_generated/dataModel'
 import type { MutationCtx } from '../functions/_generated/server'
+import { CONTROLLER_TABLES, type ControllerTable } from './controllerTables'
 
 // Deregistering a Controller (ADR-0045, NEM-370): when a Home leaves the
 // Canary channel, its Controller deletes every row it has in the Canary
 // Convex. Each reader takes up to `limit` of one table's rows for that
-// Controller. The registry row goes last, so a Controller stays listed
-// until everything else is gone.
+// Controller.
 
 type Reader = (
     ctx: MutationCtx,
@@ -13,57 +13,57 @@ type Reader = (
     limit: number
 ) => Promise<Array<{ _id: Id<TableNames> }>>
 
-const CONTROLLER_ROWS: Reader[] = [
-    (ctx, controllerId, limit) =>
+const CONTROLLER_ROWS: Record<ControllerTable, Reader> = {
+    spentControllerChallenges: (ctx, controllerId, limit) =>
         ctx.db
             .query('spentControllerChallenges')
             .withIndex('by_controller', (q) =>
                 q.eq('controllerId', controllerId)
             )
             .take(limit),
-    (ctx, controllerId, limit) =>
+    membershipRoutes: (ctx, controllerId, limit) =>
         ctx.db
             .query('membershipRoutes')
             .withIndex('by_membership', (q) =>
                 q.eq('controllerId', controllerId)
             )
             .take(limit),
-    (ctx, controllerId, limit) =>
+    invitations: (ctx, controllerId, limit) =>
         ctx.db
             .query('invitations')
             .withIndex('by_invitation', (q) =>
                 q.eq('controllerId', controllerId)
             )
             .take(limit),
-    (ctx, controllerId, limit) =>
+    relayMessages: (ctx, controllerId, limit) =>
         ctx.db
             .query('relayMessages')
             .withIndex('by_controller_and_kind', (q) =>
                 q.eq('controllerId', controllerId)
             )
             .take(limit),
-    (ctx, controllerId, limit) =>
+    setupOffers: (ctx, controllerId, limit) =>
         ctx.db
             .query('setupOffers')
             .withIndex('by_controller', (q) =>
                 q.eq('controllerId', controllerId)
             )
             .take(limit),
-    (ctx, controllerId, limit) =>
+    openClaimWindows: (ctx, controllerId, limit) =>
         ctx.db
             .query('openClaimWindows')
             .withIndex('by_controller', (q) =>
                 q.eq('controllerId', controllerId)
             )
             .take(limit),
-    (ctx, controllerId, limit) =>
+    controllers: (ctx, controllerId, limit) =>
         ctx.db
             .query('controllers')
             .withIndex('by_controller_id', (q) =>
                 q.eq('controllerId', controllerId)
             )
             .take(limit),
-]
+}
 
 /**
  * Deletes up to `limit` of the Controller's rows, in table order. Returns
@@ -75,9 +75,13 @@ export async function deleteControllerRows(
     limit: number
 ): Promise<number> {
     let deleted = 0
-    for (const read of CONTROLLER_ROWS) {
+    for (const table of CONTROLLER_TABLES) {
         if (deleted === limit) break
-        const rows = await read(ctx, controllerId, limit - deleted)
+        const rows = await CONTROLLER_ROWS[table](
+            ctx,
+            controllerId,
+            limit - deleted
+        )
         for (const row of rows) {
             await ctx.db.delete(row._id)
         }
