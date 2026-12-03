@@ -4,6 +4,7 @@
 //! stdout. The release-signing key is `NEMU_RELEASE_SIGNING_KEY` (base64 of
 //! the 32-byte ed25519 seed). It is not written to either.
 
+use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::process::ExitCode;
 
@@ -44,6 +45,11 @@ fn plan() -> Result<(), String> {
     write(&PlanOutput {
         decision: &plan.decision,
         signed_manifest: BASE64.encode(&plan.signed_manifest),
+        channel_manifests: plan
+            .channel_manifests
+            .iter()
+            .map(|(channel, bytes)| (channel.as_str(), BASE64.encode(bytes)))
+            .collect(),
         version_tags: &plan.version_tags,
         pointer_tags: &plan.pointer_tags,
     })
@@ -71,6 +77,8 @@ struct PlanOutput<'a> {
     #[serde(flatten)]
     decision: &'a PublishDecision,
     signed_manifest: String,
+    /// Base64 of the manifest each moved channel serves, keyed by channel.
+    channel_manifests: BTreeMap<&'static str, String>,
     version_tags: &'a [ImageTag],
     pointer_tags: &'a [ImageTag],
 }
