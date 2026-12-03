@@ -20,3 +20,4 @@ The Canary dashboard's Access Client stays paired when the Home returns to Stabl
 ## Consequences
 
 - The new dashboard collects its grant from the approver's navigation, not from Core, so Core signs its encryption key into the handoff reply (`nemu-controller-encryption-key-v1`) and the new dashboard verifies it against the Controller ID before saving. See the crypto review packet's Channel handoff addendum.
+- Core cannot verify which dashboard origin a request comes from, so the dashboards enforce the "other channel's dashboard" rule. Core enforces only an active approver, the approver's own Account and Membership, and the `dashboard` value as a label for the Access Client list.
