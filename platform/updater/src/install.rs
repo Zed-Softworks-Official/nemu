@@ -9,7 +9,8 @@ use crate::manifest::{
 };
 use crate::update::{self, Meter, RollbackReason, UpdateStep};
 use crate::{
-    ReleaseChannel, StatusError, read_stored_release, release_is_eligible, write_stored_release,
+    ReleaseChannel, StatusError, StoredRelease, read_stored_release, release_is_eligible,
+    write_stored_release,
 };
 
 pub(crate) const MAINTENANCE_FILE: &str = "updater/maintenance";
@@ -414,10 +415,31 @@ fn verified_newer_manifest(
     };
     let manifest = crate::manifest::verify_manifest(&bytes, &release_key)
         .map_err(|_| InstallError::Rejected)?;
+    remember_canary_convex(controller_dir, &stored, channel, &manifest)?;
     if !release_is_eligible(controller_dir, &stored, &manifest, env.arch) {
         return Err(InstallError::NotEligible);
     }
     Ok(manifest)
+}
+
+/// Keeps the stored Canary Convex site URL in step with the channel's
+/// verified manifest, whether or not that manifest is installed.
+fn remember_canary_convex(
+    controller_dir: &Path,
+    stored: &StoredRelease,
+    channel: ReleaseChannel,
+    manifest: &ReleaseManifest,
+) -> Result<(), InstallError> {
+    let url = crate::canary_convex_on(channel, manifest);
+    if stored.canary_convex_site_url == url {
+        return Ok(());
+    }
+    let stored = StoredRelease {
+        canary_convex_site_url: url,
+        ..stored.clone()
+    };
+    write_stored_release(controller_dir, &stored)
+        .map_err(|error| InstallError::Unavailable(error.to_string()))
 }
 
 fn decode_next_pin(manifest: &ReleaseManifest) -> Result<Option<VerifyingKey>, InstallError> {
