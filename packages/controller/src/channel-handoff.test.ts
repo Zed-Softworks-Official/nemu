@@ -6,6 +6,7 @@ import {
     ed25519PublicKey,
     ed25519Signer,
     issueGrant,
+    signControllerEncryptionKey,
     x25519PublicKey,
 } from '@nemu/protocol/relay-crypto'
 import {
@@ -91,7 +92,7 @@ describe('Approving a Channel handoff', () => {
     }
 
     for (const mode of ['lan', 'relay'] as const) {
-        it(`pairs the other dashboard over ${mode} and returns its grant with the pinned Controller keys`, async () => {
+        it(`pairs the other dashboard over ${mode} and returns the Controller's reply with the pinned signing key`, async () => {
             const { home, connection } = approver(mode)
             await connection.start()
             assert.equal(connection.getStatus().mode, mode)
@@ -105,14 +106,19 @@ describe('Approving a Channel handoff', () => {
 
             assert.equal(grant.controllerId, HOME_A)
             assert.equal(home.accepts(grant.accessClientId), true)
-            // The approver's pinned keys, from `fakeAccessClientKeyStore`.
+            // The approver's pinned key, from `fakeAccessClientKeyStore`.
             assert.equal(
                 grant.controllerSigningKey,
                 b64urlEncode(new Uint8Array(32).fill(1))
             )
+            // The fake Controller's placeholder signed encryption key.
             assert.equal(
                 grant.controllerEncryptionKey,
                 b64urlEncode(new Uint8Array(32).fill(2))
+            )
+            assert.equal(
+                grant.controllerEncryptionKeySignature,
+                'fake-signature'
             )
             assert.deepEqual(home.channelHandoffs, [
                 { offer, accessClientId: grant.accessClientId, via: mode },
@@ -167,7 +173,14 @@ describe('Collecting a Channel handoff', () => {
             membershipId: 'membership',
             grant,
             controllerSigningKey: b64urlEncode(controllerSigningKey),
-            controllerEncryptionKey: b64urlEncode(controllerEncryptionKey),
+            ...(await signControllerEncryptionKey(
+                ed25519Signer(controllerSecret),
+                {
+                    controllerId,
+                    identityKey: controllerSigningKey,
+                    encryptionKey: controllerEncryptionKey,
+                }
+            )),
             ...overrides,
         }
     }
@@ -189,6 +202,39 @@ describe('Collecting a Channel handoff', () => {
         const kept = await keyStore.load(controllerId)
         assert.deepEqual(kept?.enrollment, enrollment)
         assert.equal(kept?.keys, canaryKeys)
+    })
+
+    it('refuses an encryption key the Controller did not sign', async () => {
+        const approverKey = x25519PublicKey(new Uint8Array(32).fill(61))
+        const signedByImpostor = await signControllerEncryptionKey(
+            ed25519Signer(new Uint8Array(32).fill(9)),
+            {
+                controllerId,
+                identityKey: controllerSigningKey,
+                encryptionKey: controllerEncryptionKey,
+            }
+        )
+        const tampered = [
+            { controllerEncryptionKey: b64urlEncode(approverKey) },
+            {
+                controllerEncryptionKeySignature:
+                    signedByImpostor.controllerEncryptionKeySignature,
+            },
+            { controllerEncryptionKeySignature: 'not-a-signature' },
+        ]
+        for (const overrides of tampered) {
+            const keyStore = createMemoryAccessClientKeyStore()
+            await assert.rejects(
+                collectChannelHandoff({
+                    controllerId,
+                    keys: canaryKeys,
+                    keyStore,
+                    grant: await handedOff(canaryKeys, overrides),
+                }),
+                { code: 'invalid_grant' }
+            )
+            assert.equal(await keyStore.load(controllerId), null)
+        }
     })
 
     it('refuses a grant for other keys, another Home, or Controller keys that are not its own', async () => {

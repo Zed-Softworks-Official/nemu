@@ -20,6 +20,8 @@
 //!   Local link offer (ADR-0044).
 //! - [`projection`]: signed Membership routing projections.
 //! - [`controller_auth`]: the Controller's signed challenges to Convex.
+//! - [`controller_encryption_key`]: the Controller's encryption key, signed
+//!   by its identity key, for a Channel handoff reply (ADR-0046).
 //! - [`replay`]: the 64-entry sliding counter window.
 //! - [`public_keys`]: checks on Access Client public keys before Core binds
 //!   them into an Access grant.
@@ -29,6 +31,7 @@
 #![cfg_attr(not(test), allow(dead_code))]
 
 pub mod controller_auth;
+pub mod controller_encryption_key;
 pub mod cpace;
 pub mod envelope;
 pub mod grant;

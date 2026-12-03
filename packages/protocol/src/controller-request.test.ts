@@ -44,13 +44,15 @@ describe('Channel handoff on a Local link or over Relay (ADR-0046)', () => {
         }
     })
 
-    it('answers with the new Access Client’s grant', () => {
+    it('answers with the new Access Client’s grant and the signed Controller encryption key', () => {
         const reply = {
             type: 'channelHandoff',
             controllerId: 'nemu_0123456789abcdef',
             accessClientId: 'ac-2',
             membershipId: 'mem-1',
             grant: 'eyJ.eyJ.sig',
+            controllerEncryptionKey: 'controller-encryption-key',
+            controllerEncryptionKeySignature: 'controller-signature',
         }
         assert.deepEqual(controllerReplySchema.parse(reply), reply)
     })
