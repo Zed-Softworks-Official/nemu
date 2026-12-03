@@ -364,11 +364,25 @@ async fn a_revoked_or_inactive_approver_cannot_hand_off() {
 /// Canary manifest names `canary_convex_site_url`.
 struct SwitchingUpdater {
     canary_convex_site_url: String,
+    channel: std::sync::Mutex<String>,
 }
 
 impl UpdaterControl for SwitchingUpdater {
     fn status(&self) -> Result<ReleaseStatus, String> {
-        Err("not under test".to_string())
+        let channel = self.channel.lock().unwrap().clone();
+        Ok(ReleaseStatus {
+            platform_version: "0.4.10".to_string(),
+            canary_convex_site_url: (channel == "canary")
+                .then(|| self.canary_convex_site_url.clone()),
+            channel,
+            newer_release_available: false,
+            available_release: None,
+            maintenance_mode: false,
+            rollback_snapshot_available: false,
+            rollback_stuck: false,
+            update: None,
+            last_update_result: None,
+        })
     }
 
     fn install(&self, _platform_version: Option<&str>) -> Result<(), String> {
@@ -380,6 +394,7 @@ impl UpdaterControl for SwitchingUpdater {
     }
 
     fn switch_channel(&self, channel: &str) -> Result<SwitchChannelOutcome, String> {
+        *self.channel.lock().unwrap() = channel.to_string();
         Ok(SwitchChannelOutcome {
             channel: channel.to_string(),
             installed: false,
@@ -416,6 +431,7 @@ async fn a_handed_off_access_client_outlives_channel_switches_until_revoked() {
     let canary_convex = FakeConvex::start(&household.home).await;
     household.home.state.updater = Arc::new(SwitchingUpdater {
         canary_convex_site_url: canary_convex.site_url(),
+        channel: std::sync::Mutex::new("stable".to_string()),
     });
     household.home = household.home.rebuilt();
     let registration = canary_registration(&household.home, household.home.relay());
