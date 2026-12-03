@@ -9,12 +9,13 @@
 //! have no HTTP fallback: a browser waits only seconds for an answer before
 //! it uses the Relay, so a 15-second poll would never answer in time.
 
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{HashSet, VecDeque};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use convex::{AuthenticationToken, ConvexClient, FunctionResult, Value};
 use futures_util::StreamExt;
+use futures_util::stream::Peekable;
 use serde::Serialize;
 use serde_json::{Value as JsonValue, json};
 use tokio::sync::mpsc;
@@ -23,6 +24,7 @@ use tracing::{info, warn};
 
 use crate::handler::{RequestPath, handle_sealed_request};
 use crate::link::{LinkOffer, LinkOffers};
+use crate::live::{Listing, LiveConnection};
 use crate::outbox_sink::HttpSink;
 use crate::registration::ControllerSessions;
 use crate::state::{ConvexLink, RelayState};
@@ -36,6 +38,9 @@ use nemu_home::relay_crypto::envelope::SealedRequest;
 const FALLBACK_POLL_INTERVAL_MS: u64 = 15_000;
 const IDLE_BACKOFF_MS: u64 = 5_000;
 const FALLBACK_ROUNDS_BEFORE_RETRY: u32 = 4;
+/// How long the subscription may take to connect and deliver its first
+/// mailbox listing before the loop falls back to HTTP polling.
+const SUBSCRIPTION_HANDSHAKE: Duration = Duration::from_secs(10);
 /// Requests recently handled, so a stale subscription result that still
 /// lists one does not hand it to the handler twice.
 const RECENTLY_HANDLED: usize = 1024;
@@ -44,7 +49,7 @@ const RECENTLY_HANDLED: usize = 1024;
 pub(crate) const PUSH_QUEUE: usize = 256;
 
 enum RespondVia<'a> {
-    Convex(&'a mut ConvexClient),
+    Live(&'a dyn LiveConnection),
     Http(&'a ConvexLink),
 }
 
@@ -104,7 +109,7 @@ pub(crate) async fn run_link(
     deployment: ConvexDeployment,
     offers: Option<Arc<dyn LinkOffers>>,
 ) {
-    info!(cloud_url = %link.cloud_url, ?deployment, "relay client started");
+    info!(?deployment, "relay client started");
     let relay = Relay {
         state: &state,
         link: &link,
@@ -183,7 +188,7 @@ fn spawn_relay_pushes(state: RelayState, mut sealed: mpsc::Receiver<RelayPush>) 
             let Some(link) = state.link(deployment) else {
                 continue;
             };
-            if let Err(error) = respond(&mut RespondVia::Http(&link), &push).await {
+            if let Err(error) = respond(RespondVia::Http(&link), &push).await {
                 // The watch's next push skips a counter, so its client
                 // sees the gap and re-reads the capability snapshot.
                 warn!(%error, ?deployment, "failed to post a capability push");
@@ -196,39 +201,33 @@ async fn run_subscription_relay(
     relay: &Relay<'_>,
     offers: Option<Arc<dyn LinkOffers>>,
 ) -> Result<(), String> {
-    let mut client = ConvexClient::new(&relay.link.cloud_url)
-        .await
-        .map_err(|e| format!("convex client connect failed: {e}"))?;
+    let (connection, mut sub, offers) =
+        tokio::time::timeout(SUBSCRIPTION_HANDSHAKE, subscribe(relay, offers))
+            .await
+            .map_err(|_| "convex subscription handshake timed out".to_string())??;
+    info!(deployment = ?relay.deployment, "relay subscription active");
+    relay.set_health(true);
+    let outcome = relay_pending_messages(relay, &connection, &mut sub, offers).await;
+    relay.set_health(false);
+    outcome
+}
 
-    let fetcher = {
-        let convex = relay.link.sessions.clone();
-        Box::new(move |force_refresh: bool| {
-            let convex = convex.clone();
-            Box::pin(async move {
-                if force_refresh {
-                    convex.invalidate().await;
-                }
-                let token = convex.token().await.map_err(anyhow::Error::msg)?;
-                Ok(AuthenticationToken::User(token))
-            })
-                as std::pin::Pin<
-                    Box<
-                        dyn std::future::Future<Output = anyhow::Result<AuthenticationToken>>
-                            + Send,
-                    >,
-                >
-        }) as convex::AuthTokenFetcher
-    };
+type Subscribed = (
+    Arc<dyn LiveConnection>,
+    Peekable<Listing>,
+    Option<(Arc<dyn LinkOffers>, Listing)>,
+);
 
-    client.set_auth_callback(Some(fetcher)).await;
-
-    let mut sub = client
-        .subscribe("relay:pendingForMe", BTreeMap::new())
-        .await
-        .map_err(|e| format!("subscribe pendingForMe failed: {e}"))?;
-
+/// Connects and subscribes, returning once Convex has listed the mailbox:
+/// its first result is what shows the connection works.
+async fn subscribe(
+    relay: &Relay<'_>,
+    offers: Option<Arc<dyn LinkOffers>>,
+) -> Result<Subscribed, String> {
+    let connection = relay.link.live.connect(&relay.link.sessions).await?;
+    let mut sub = connection.subscribe("relay:pendingForMe").await?.peekable();
     let offers = match offers {
-        Some(answerer) => match client.subscribe("setup:offersForMe", BTreeMap::new()).await {
+        Some(answerer) => match connection.subscribe("setup:offersForMe").await {
             Ok(sub) => Some((answerer, sub)),
             Err(error) => {
                 warn!(%error, "subscribing to Local link offers failed; browsers will use the Relay");
@@ -237,12 +236,8 @@ async fn run_subscription_relay(
         },
         None => None,
     };
-
-    info!(deployment = ?relay.deployment, "relay subscription active");
-    relay.set_health(true);
-    let outcome = relay_pending_messages(relay, &mut client, &mut sub, offers).await;
-    relay.set_health(false);
-    outcome
+    Pin::new(&mut sub).peek().await;
+    Ok((connection, sub, offers))
 }
 
 /// Requests handled lately, oldest first.
@@ -276,13 +271,12 @@ impl Handled {
 
 async fn relay_pending_messages(
     relay: &Relay<'_>,
-    client: &mut ConvexClient,
-    sub: &mut convex::QuerySubscription,
-    mut offers: Option<(Arc<dyn LinkOffers>, convex::QuerySubscription)>,
+    connection: &Arc<dyn LiveConnection>,
+    sub: &mut Peekable<Listing>,
+    mut offers: Option<(Arc<dyn LinkOffers>, Listing)>,
 ) -> Result<(), String> {
     let mut handled = Handled::default();
     let mut answered = Answered::default();
-    let mut mut_client = client.clone();
 
     loop {
         let next_offers = async {
@@ -298,11 +292,11 @@ async fn relay_pending_messages(
             },
             listed = next_offers => {
                 let Some((answerer, _)) = &offers else { continue };
-                match listed.map(parse_offers) {
+                match listed.map(|listed| listed.and_then(parse_offers)) {
                     Some(Ok(listed)) => {
                         for offer in listed {
                             if answered.first_time(&offer.setup_id) {
-                                spawn_answer(answerer.clone(), client.clone(), offer);
+                                spawn_answer(answerer.clone(), connection.clone(), offer);
                             }
                         }
                     }
@@ -315,7 +309,7 @@ async fn relay_pending_messages(
                 continue;
             }
         };
-        let requests = match parse_pending_result(result) {
+        let requests = match result.and_then(sealed_requests) {
             Ok(requests) => requests,
             Err(e) => {
                 warn!(error = %e, "pendingForMe result error");
@@ -331,7 +325,7 @@ async fn relay_pending_messages(
             else {
                 continue;
             };
-            respond(&mut RespondVia::Convex(&mut mut_client), &reply).await?;
+            respond(RespondVia::Live(connection.as_ref()), &reply).await?;
         }
     }
 }
@@ -357,13 +351,8 @@ impl Answered {
     }
 }
 
-fn parse_offers(result: FunctionResult) -> Result<Vec<LinkOffer>, String> {
-    let value = match result {
-        FunctionResult::Value(value) => value,
-        FunctionResult::ErrorMessage(message) => return Err(message),
-        FunctionResult::ConvexError(err) => return Err(err.message),
-    };
-    let JsonValue::Array(rows) = value.export() else {
+fn parse_offers(value: JsonValue) -> Result<Vec<LinkOffer>, String> {
+    let JsonValue::Array(rows) = value else {
         return Err("offers are not a list".to_string());
     };
     Ok(rows
@@ -374,23 +363,18 @@ fn parse_offers(result: FunctionResult) -> Result<Vec<LinkOffer>, String> {
 
 /// Answers one offer off the subscription loop, since gathering takes a
 /// moment, and posts the signed answer.
-fn spawn_answer(answerer: Arc<dyn LinkOffers>, mut client: ConvexClient, offer: LinkOffer) {
+fn spawn_answer(
+    answerer: Arc<dyn LinkOffers>,
+    connection: Arc<dyn LiveConnection>,
+    offer: LinkOffer,
+) {
     tokio::spawn(async move {
         let Some(answer) = answerer.answer(&offer).await else {
             return;
         };
-        let mut args = BTreeMap::new();
-        args.insert("setupId".into(), Value::String(offer.setup_id.clone()));
-        args.insert("answer".into(), Value::String(answer));
-        match client.mutation("setup:answerAsController", args).await {
-            Ok(FunctionResult::Value(_)) => {}
-            Ok(FunctionResult::ErrorMessage(error)) => {
-                warn!(%error, "posting a Local link answer failed")
-            }
-            Ok(FunctionResult::ConvexError(error)) => {
-                warn!(error = %error.message, "posting a Local link answer failed")
-            }
-            Err(error) => warn!(%error, "posting a Local link answer failed"),
+        let args = json!({ "setupId": offer.setup_id, "answer": answer });
+        if let Err(error) = connection.mutation("setup:answerAsController", args).await {
+            warn!(%error, "posting a Local link answer failed");
         }
     });
 }
@@ -442,21 +426,12 @@ async fn poll_and_process_http(relay: &Relay<'_>) -> Result<usize, String> {
         let Some(reply) = handle_sealed_request(relay.state, relay.path(), sealed).await else {
             continue;
         };
-        if let Err(e) = respond(&mut RespondVia::Http(relay.link), &reply).await {
+        if let Err(e) = respond(RespondVia::Http(relay.link), &reply).await {
             warn!(error = %e, "failed to post relay reply");
         }
     }
 
     Ok(requests.len())
-}
-
-fn parse_pending_result(result: FunctionResult) -> Result<Vec<SealedRequest>, String> {
-    let value = match result {
-        FunctionResult::Value(value) => value,
-        FunctionResult::ErrorMessage(message) => return Err(message),
-        FunctionResult::ConvexError(err) => return Err(err.message),
-    };
-    sealed_requests(value.export())
 }
 
 /// The mailbox's sealed requests. One this Controller cannot read is
@@ -499,24 +474,13 @@ fn integral_numbers(value: JsonValue) -> JsonValue {
 }
 
 /// Posts a sealed response or push to the mailbox.
-async fn respond(respond_via: &mut RespondVia<'_>, reply: &impl Serialize) -> Result<(), String> {
+async fn respond(respond_via: RespondVia<'_>, reply: &impl Serialize) -> Result<(), String> {
     let sealed = serde_json::to_value(reply).map_err(|e| format!("reply encode failed: {e}"))?;
     match respond_via {
-        RespondVia::Convex(client) => {
-            let mut args = BTreeMap::new();
-            args.insert(
-                "sealed".into(),
-                Value::try_from(sealed).map_err(|e| format!("reply encode failed: {e}"))?,
-            );
-            match client
-                .mutation("relay:respondAsController", args)
+        RespondVia::Live(connection) => {
+            connection
+                .mutation("relay:respondAsController", json!({ "sealed": sealed }))
                 .await
-                .map_err(|e| format!("respond mutation failed: {e}"))?
-            {
-                FunctionResult::Value(_) => Ok(()),
-                FunctionResult::ErrorMessage(message) => Err(message),
-                FunctionResult::ConvexError(err) => Err(err.message),
-            }
         }
         RespondVia::Http(link) => {
             let response = link
