@@ -15,6 +15,7 @@
         "ui-add": "shadcn add"
     },
     "dependencies": {
+        "@clerk/ui": "catalog:",
         "@nemu/assets": "workspace:*",
         "class-variance-authority": "^0.7.1",
         "clsx": "^2.1.1",
