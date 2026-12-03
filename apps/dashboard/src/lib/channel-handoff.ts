@@ -129,9 +129,11 @@ export function returnUrl(
     return `${OTHER_DASHBOARD_URL}${HANDOFF_PAGE}?${query}#${fragment}`
 }
 
-/** The other dashboard, told not to send this visit back. */
-export function otherDashboardStayUrl(): string {
-    return `${OTHER_DASHBOARD_URL}/?stay=1`
+/** `path` on the other dashboard, told not to send this visit back. */
+export function otherDashboardStayUrl(path = '/'): string {
+    const url = new URL(ownPath(path), OTHER_DASHBOARD_URL)
+    url.searchParams.set('stay', '1')
+    return url.toString()
 }
 
 /**
