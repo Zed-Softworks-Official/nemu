@@ -2,9 +2,9 @@ import '~/styles/globals.css'
 
 import { ClerkProvider } from '@clerk/nextjs'
 import { ui } from '@clerk/ui'
-import { shadcn } from '@clerk/ui/themes'
 import favicon from '@nemu/assets/icons/favicon.ico'
 import { ThemeProvider } from '@nemu/ui/components/theme-provider'
+import { clerkAppearance } from '@nemu/ui/lib/clerk-appearance'
 import { cn } from '@nemu/ui/lib/utils'
 import type { Metadata } from 'next'
 import { Manrope } from 'next/font/google'
@@ -29,7 +29,7 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
     return (
         <ClerkProvider
-            appearance={{ theme: shadcn }}
+            appearance={clerkAppearance}
             publishableKey={env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY}
             signInFallbackRedirectUrl="/"
             signInUrl="/sign-in"

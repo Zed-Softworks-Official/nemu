@@ -14,7 +14,8 @@
         "check-types": "tsc --noEmit",
         "typecheck": "tsc --noEmit",
         "test": "vitest run",
-        "with-env": "dotenv -e ../../.env --"
+        "with-env": "dotenv -e ../../.env --",
+        "lint": "biome check ."
     },
     "dependencies": {
         "@clerk/nextjs": "catalog:",

@@ -21,7 +21,7 @@ export function StatCard({ label, value, detail, icon: Icon }: StatCardProps) {
                         {detail}
                     </p>
                 </div>
-                <div className="flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                <div className="flex size-8 items-center justify-center rounded-sm bg-primary/10 text-primary">
                     <Icon className="size-4" />
                 </div>
             </CardContent>

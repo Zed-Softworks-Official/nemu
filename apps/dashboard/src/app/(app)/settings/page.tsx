@@ -499,7 +499,7 @@ export default function SettingsPage() {
                             </CardHeader>
                             <CardContent className="space-y-4">
                                 <div className="flex items-start gap-3">
-                                    <div className="mt-0.5 flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                                    <div className="mt-0.5 flex size-8 items-center justify-center rounded-sm bg-primary/10 text-primary">
                                         <UsersIcon className="size-4" />
                                     </div>
                                     <p className="text-muted-foreground text-sm">
@@ -525,7 +525,7 @@ export default function SettingsPage() {
                                     />
                                 </div>
                                 {inviteHint ? (
-                                    <div className="space-y-3 rounded-xl border border-border/80 bg-muted/30 p-4">
+                                    <div className="space-y-3 rounded-sm border border-border/80 bg-muted/30 p-4">
                                         <p className="font-medium text-sm">
                                             Invited {inviteHint}
                                         </p>
@@ -576,7 +576,7 @@ export default function SettingsPage() {
                         </CardHeader>
                         <CardContent className="space-y-4">
                             <div className="flex items-start gap-3">
-                                <div className="mt-0.5 flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                                <div className="mt-0.5 flex size-8 items-center justify-center rounded-sm bg-primary/10 text-primary">
                                     <RadioTowerIcon className="size-4" />
                                 </div>
                                 <div>
@@ -885,7 +885,7 @@ function PersonRow({
 }) {
     return (
         <div className="flex items-center gap-3">
-            <div className="flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+            <div className="flex size-8 items-center justify-center rounded-sm bg-muted text-muted-foreground">
                 <UsersIcon className="size-4" />
             </div>
             <div className="min-w-0 flex-1">
@@ -917,7 +917,7 @@ function ClientRow({
 }) {
     return (
         <div className="flex items-center gap-3">
-            <div className="flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+            <div className="flex size-8 items-center justify-center rounded-sm bg-muted text-muted-foreground">
                 <LaptopIcon className="size-4" />
             </div>
             <div className="min-w-0 flex-1">
@@ -976,7 +976,7 @@ function ApprovalsCard({
                         <div key={approval.approvalId}>
                             {index > 0 ? <Separator className="mb-4" /> : null}
                             <div className="flex items-center gap-3">
-                                <div className="flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                                <div className="flex size-8 items-center justify-center rounded-sm bg-muted text-muted-foreground">
                                     <LaptopIcon className="size-4" />
                                 </div>
                                 <div className="min-w-0 flex-1">

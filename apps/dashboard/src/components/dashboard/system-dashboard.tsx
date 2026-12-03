@@ -538,7 +538,7 @@ function Notice({
 }) {
     return (
         <div
-            className="flex flex-col gap-3 rounded-xl border border-destructive/20 bg-destructive/5 p-4 sm:flex-row sm:items-center"
+            className="flex flex-col gap-3 rounded-sm border border-destructive/20 bg-destructive/5 p-4 sm:flex-row sm:items-center"
             role="alert"
         >
             <Icon className="size-5 shrink-0 text-destructive" />

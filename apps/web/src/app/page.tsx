@@ -226,7 +226,7 @@ function HowItWorks() {
                         <CardContent className="flex flex-col gap-8">
                             {steps.map((step) => (
                                 <div className="flex gap-4" key={step.id}>
-                                    <div className="flex size-9 shrink-0 items-center justify-center rounded-md border border-border text-primary">
+                                    <div className="flex size-9 shrink-0 items-center justify-center rounded-sm border border-border text-primary">
                                         <step.icon className="size-4" />
                                     </div>
                                     <div>
@@ -305,7 +305,7 @@ function Features() {
             <div className="grid gap-x-12 gap-y-10 pt-16 sm:grid-cols-2 lg:grid-cols-3">
                 {features.map((feature, index) => (
                     <Reveal delay={index * 0.06} key={feature.id}>
-                        <div className="mb-3 flex size-9 items-center justify-center rounded-md border border-border text-primary">
+                        <div className="mb-3 flex size-9 items-center justify-center rounded-sm border border-border text-primary">
                             <feature.icon className="size-4" />
                         </div>
                         <h3 className="mt-0 font-medium text-foreground text-sm">

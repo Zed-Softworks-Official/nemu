@@ -410,7 +410,7 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                 <div className="space-y-5">
                     <Card>
                         <CardHeader>
-                            <div className="mb-4 flex size-11 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                            <div className="mb-4 flex size-11 items-center justify-center rounded-sm bg-primary/10 text-primary">
                                 <DeviceIcon
                                     category={presented.category}
                                     className="size-6"
@@ -657,7 +657,7 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                                     </div>
                                     <input
                                         aria-label={`${presented.name} color`}
-                                        className="h-10 w-full cursor-pointer rounded-lg border bg-transparent p-1 disabled:cursor-not-allowed disabled:opacity-50"
+                                        className="h-10 w-full cursor-pointer rounded-sm border bg-transparent p-1 disabled:cursor-not-allowed disabled:opacity-50"
                                         disabled={controlsDisabled}
                                         onBlur={() => {
                                             if (!commitOnRelease) return
@@ -691,7 +691,7 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                             !presented.supportsColorTemp &&
                             !presented.supportsColor &&
                             !(stripOutlets && stripOutlets.length > 0) ? (
-                                <div className="rounded-lg bg-muted/50 p-4">
+                                <div className="rounded-sm bg-muted/50 p-4">
                                     <p className="font-medium text-sm">
                                         Current reading
                                     </p>
@@ -703,7 +703,7 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
 
                             {commandError ? (
                                 <div
-                                    className="rounded-lg border border-destructive/20 bg-destructive/5 p-3 text-destructive text-sm"
+                                    className="rounded-sm border border-destructive/20 bg-destructive/5 p-3 text-destructive text-sm"
                                     role="alert"
                                 >
                                     {commandError.message}
@@ -1027,7 +1027,7 @@ export function DeviceDetail({ deviceId }: { deviceId: string }) {
                                     </AlertDialogHeader>
                                     {forgetError ? (
                                         <div
-                                            className="rounded-lg border border-destructive/20 bg-destructive/5 p-3 text-destructive text-sm"
+                                            className="rounded-sm border border-destructive/20 bg-destructive/5 p-3 text-destructive text-sm"
                                             role="alert"
                                         >
                                             {forgetError.message}
@@ -1148,7 +1148,7 @@ function DetailNotice({
 }) {
     return (
         <div
-            className={`flex items-center gap-3 rounded-lg border px-4 py-3 text-sm ${
+            className={`flex items-center gap-3 rounded-sm border px-4 py-3 text-sm ${
                 variant === 'error'
                     ? 'border-destructive/20 bg-destructive/5'
                     : 'bg-muted/30'

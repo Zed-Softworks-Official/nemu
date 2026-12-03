@@ -29,7 +29,7 @@ const sheetOptions: ComponentProps<typeof Stack.Screen>['options'] = {
     presentation: 'formSheet',
     sheetAllowedDetents: [0.6, 1],
     sheetGrabberVisible: true,
-    sheetCornerRadius: 16,
+    sheetCornerRadius: 4,
     contentStyle: { backgroundColor: colors.background },
 }
 

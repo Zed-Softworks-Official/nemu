@@ -305,7 +305,7 @@ export function ServiceLog({ service }: { service: LoggedService }) {
                                     />
                                 ) : null}
                                 {loaded.truncated ? (
-                                    <div className="flex gap-3 rounded-lg border border-warning/30 bg-warning/5 p-3">
+                                    <div className="flex gap-3 rounded-sm border border-warning/30 bg-warning/5 p-3">
                                         <ScissorsIcon className="mt-0.5 size-4 shrink-0 text-warning" />
                                         <div className="text-sm">
                                             <p className="font-medium">
@@ -342,7 +342,7 @@ export function ServiceLog({ service }: { service: LoggedService }) {
                                 ) : (
                                     <ol
                                         aria-label="Log lines"
-                                        className="max-h-[65vh] overflow-auto rounded-md bg-muted/40 p-3 font-mono text-xs leading-relaxed"
+                                        className="max-h-[65vh] overflow-auto rounded-sm bg-muted/40 p-3 font-mono text-xs leading-relaxed"
                                         ref={linesRef}
                                     >
                                         {shown.map((line, index) => (
@@ -465,7 +465,7 @@ function EndedNotice({
     }[reason]
     const Icon = copy.icon
     return (
-        <output className="flex flex-col gap-3 rounded-lg border border-warning/30 bg-warning/5 p-3 sm:flex-row sm:items-center">
+        <output className="flex flex-col gap-3 rounded-sm border border-warning/30 bg-warning/5 p-3 sm:flex-row sm:items-center">
             <Icon className="size-4 shrink-0 text-warning" />
             <div className="min-w-0 flex-1 text-sm">
                 <p className="font-medium">{copy.title}</p>
@@ -528,7 +528,7 @@ function FailureNotice({
     const Icon = copy.icon
     return (
         <div
-            className="flex flex-col gap-3 rounded-xl border border-destructive/20 bg-destructive/5 p-4 sm:flex-row sm:items-center"
+            className="flex flex-col gap-3 rounded-sm border border-destructive/20 bg-destructive/5 p-4 sm:flex-row sm:items-center"
             role="alert"
         >
             <Icon className="size-5 shrink-0 text-destructive" />
