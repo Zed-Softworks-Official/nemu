@@ -589,6 +589,13 @@ describe('RelayTransport writes while disconnected', () => {
             revokeAccessClient: (relay) => relay.revokeAccessClient('ac'),
             decideAccessClientApproval: (relay) =>
                 relay.decideAccessClientApproval('apr_1', 'approve'),
+            approveChannelHandoff: (relay) =>
+                relay.approveChannelHandoff({
+                    dashboard: 'canary',
+                    pairingToken: 'pairing-token',
+                    signingKey: 'new-signing-key',
+                    encryptionKey: 'new-encryption-key',
+                }),
             revokeCurrentAccessClient: (relay) =>
                 relay.revokeCurrentAccessClient(),
             leaveHome: (relay) => relay.leaveHome(),
@@ -618,6 +625,62 @@ describe('RelayTransport writes while disconnected', () => {
         } finally {
             relay.disconnect()
         }
+    })
+})
+
+describe('Channel handoff over Relay (ADR-0046)', () => {
+    const offer = {
+        dashboard: 'canary' as const,
+        pairingToken: 'pairing-token',
+        signingKey: 'new-signing-key',
+        encryptionKey: 'new-encryption-key',
+    }
+    const grant = {
+        controllerId: 'nemu_0123456789abcdef',
+        accessClientId: 'ac-2',
+        membershipId: 'mem-1',
+        grant: 'eyJ.eyJ.sig',
+    }
+
+    it('seals the offer like any request and reads the grant', async () => {
+        await withRelay(
+            {
+                answer: (message) =>
+                    message.type === 'watchCapabilityChanges'
+                        ? { type: 'capabilityWatchAck' }
+                        : { type: 'channelHandoff', ...grant },
+            },
+            async ({ mailbox, relay }) => {
+                assert.deepEqual(
+                    await relay.approveChannelHandoff(offer),
+                    grant
+                )
+                assert.deepEqual(actions(mailbox), [
+                    { type: 'approveChannelHandoff', ...offer },
+                ])
+            }
+        )
+    })
+
+    it('surfaces the Controller’s refusal code', async () => {
+        await withRelay(
+            {
+                answer: answering({
+                    type: 'commandResult',
+                    ok: false,
+                    error: {
+                        code: 'channel_handoff_other_account',
+                        message:
+                            'A Channel handoff pairs only the approver’s own Account',
+                    },
+                }),
+            },
+            async ({ relay }) => {
+                await assert.rejects(relay.approveChannelHandoff(offer), {
+                    code: 'channel_handoff_other_account',
+                })
+            }
+        )
     })
 })
 

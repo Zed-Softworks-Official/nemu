@@ -5,6 +5,7 @@
 
 mod access_client_tests;
 mod approval_tests;
+mod channel_handoff_tests;
 mod claim_window_tests;
 mod fixture;
 mod health_trend_tests;

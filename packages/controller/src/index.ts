@@ -33,6 +33,16 @@ export type {
     PairingMethod,
 } from './access-client-pairing.ts'
 export { createAccessClientPairing } from './access-client-pairing.ts'
+export type {
+    ChannelHandoffGrant,
+    ChannelHandoffOffer,
+} from './channel-handoff.ts'
+export {
+    channelHandoffGrantSchema,
+    channelHandoffOfferSchema,
+    collectChannelHandoff,
+    createChannelHandoffOffer,
+} from './channel-handoff.ts'
 export type { ControllerOnYourNetwork } from './claim-discovery.ts'
 export {
     claimLinkControllerId,

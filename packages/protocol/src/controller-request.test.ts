@@ -16,6 +16,46 @@ describe('Leaving a Home and Access Client revocation over Relay', () => {
     })
 })
 
+describe('Channel handoff on a Local link or over Relay (ADR-0046)', () => {
+    const handoff = {
+        type: 'approveChannelHandoff',
+        dashboard: 'canary',
+        pairingToken: 'pairing-token',
+        signingKey: 'new-signing-key',
+        encryptionKey: 'new-encryption-key',
+    }
+
+    it('names the other dashboard and the new Access Client’s keys and Account proof', () => {
+        assert.deepEqual(controllerRequestSchema.parse(handoff), handoff)
+        for (const field of [
+            'dashboard',
+            'pairingToken',
+            'signingKey',
+            'encryptionKey',
+        ]) {
+            assert.equal(
+                controllerRequestSchema.safeParse({
+                    ...handoff,
+                    [field]: field === 'dashboard' ? 'beta' : '',
+                }).success,
+                false,
+                field
+            )
+        }
+    })
+
+    it('answers with the new Access Client’s grant', () => {
+        const reply = {
+            type: 'channelHandoff',
+            controllerId: 'nemu_0123456789abcdef',
+            accessClientId: 'ac-2',
+            membershipId: 'mem-1',
+            grant: 'eyJ.eyJ.sig',
+        }
+        assert.deepEqual(controllerReplySchema.parse(reply), reply)
+    })
+})
+
 describe('Access Clients over Relay (NEM-131)', () => {
     it('lists and revokes Access Clients by Access Client ID', () => {
         assert.deepEqual(
