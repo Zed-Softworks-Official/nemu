@@ -2,20 +2,23 @@
 //! Convex alongside production Convex (ADR-0045). Core runs its cloud link
 //! against two fake Convex deployments, as `main` wires it: the production
 //! Relay loop, and the Canary registration reconciled with the Canary Convex
-//! the Updater reports.
+//! the Updater reports. Local link offers arrive over each Convex's live
+//! subscription (NEM-383), which the fakes serve when a test asks.
 //!
 //! These tests need the isolated test PostgreSQL
 //! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use diesel::prelude::*;
 use serde_json::json;
 
 use super::fake_convex::{FakeConvex, eventually, hanging, loopback};
-use super::fixture::CONTROLLER_ID;
-use super::fixture::{Client, Home, identity_body, open, pair};
+use super::fixture::{CONTROLLER_ID, Client, Home, identity_body, open, pair};
 use nemu_db::schema::settings;
+use nemu_relay::link::{LinkOffer, LinkOffers};
 use nemu_relay::{
     CANARY_CONVEX_SITE_URL_SETTING, CanaryRegistration, RelayState, spawn_relay_loop,
 };
@@ -310,6 +313,109 @@ async fn an_unreachable_canary_convex_leaves_production_working() {
     // Nothing listens on port 1.
     let refusing = loopback("http://127.0.0.1:1", &home).site_url;
     assert!(canary.join(&refusing).await.is_err());
+}
+
+/// Answers every Local link offer, as Core's WebRTC endpoint would.
+struct AnswerEveryOffer;
+
+impl LinkOffers for AnswerEveryOffer {
+    fn answer<'a>(
+        &'a self,
+        _offer: &'a LinkOffer,
+    ) -> Pin<Box<dyn Future<Output = Option<String>> + Send + 'a>> {
+        Box::pin(async { Some("controller-answer".to_string()) })
+    }
+}
+
+/// Core as it starts, answering Local link offers on both deployments' live
+/// subscriptions, with both subscriptions connected.
+async fn start_core_answering_offers(home: &Home, clouds: &Clouds) -> Arc<CanaryRegistration> {
+    let offers: Arc<dyn LinkOffers> = Arc::new(AnswerEveryOffer);
+    let relay = RelayState::new(home.state.clone(), Some(clouds.production.live_link(home)));
+    spawn_relay_loop(relay.clone(), Some(offers.clone()));
+    let (identity, canary_convex) = (home.state.identity.clone(), clouds.canary.clone());
+    let canary = CanaryRegistration::new(relay, Some(offers), move |site_url| {
+        Ok(
+            nemu_relay::ConvexLink::loopback(site_url, identity.clone(), None)
+                .with_live(Arc::new(canary_convex.clone())),
+        )
+    });
+    canary.reconcile(Ok(Some(clouds.canary.site_url()))).await;
+    eventually("both subscriptions", || {
+        clouds.production.live_connections() > 0 && clouds.canary.live_connections() > 0
+    })
+    .await;
+    canary
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_local_link_offer_through_the_canary_convex_is_answered_through_it() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (home, _owner) = owned_home().await;
+    let clouds = clouds(&home).await;
+    let _canary = start_core_answering_offers(&home, &clouds).await;
+
+    clouds.canary.offer("setup-canary");
+
+    eventually("the answer in the Canary Convex", || {
+        clouds.canary.answered_offers() == ["setup-canary"]
+    })
+    .await;
+    assert!(clouds.production.answered_offers().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_local_link_offer_through_production_is_answered_through_production() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (home, _owner) = owned_home().await;
+    let clouds = clouds(&home).await;
+    let _canary = start_core_answering_offers(&home, &clouds).await;
+
+    clouds.production.offer("setup-production");
+
+    eventually("the answer in production", || {
+        clouds.production.answered_offers() == ["setup-production"]
+    })
+    .await;
+    assert!(clouds.canary.answered_offers().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_relay_request_on_the_canary_subscription_is_answered_through_it() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (home, owner) = owned_home().await;
+    let clouds = clouds(&home).await;
+    let _canary = start_core_answering_offers(&home, &clouds).await;
+    let (sealed, keys) = home
+        .seal(&owner, json!({ "type": "getSystemStatus" }))
+        .await;
+
+    clouds.canary.mail_live(&sealed);
+
+    let reply = answered_through(&clouds.canary, &owner, &sealed, &keys).await;
+    assert_eq!(reply["type"], "systemStatus", "{reply}");
+    assert!(clouds.production.replies().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_relay_request_on_the_production_subscription_is_answered_through_production() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (home, owner) = owned_home().await;
+    let clouds = clouds(&home).await;
+    let _canary = start_core_answering_offers(&home, &clouds).await;
+    let (sealed, keys) = home
+        .seal(&owner, json!({ "type": "getSystemStatus" }))
+        .await;
+
+    clouds.production.mail_live(&sealed);
+
+    let reply = answered_through(&clouds.production, &owner, &sealed, &keys).await;
+    assert_eq!(reply["type"], "systemStatus", "{reply}");
+    assert!(clouds.canary.replies().is_empty());
 }
 
 /// Opens `home`'s Claim window, as its first boot does, and returns the
