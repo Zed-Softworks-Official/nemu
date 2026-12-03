@@ -22,8 +22,17 @@ const APPROVE_PAGE = '/handoff/approve'
 export const PENDING_HANDOFF_MS = 10 * 60_000
 
 const STAY_KEY = 'nemu.dashboard.stay'
+const KEPT_HANDOFF_KEY = 'nemu.dashboard.handoff'
+
+const keptHandoffSchema = z.object({
+    pathname: z.string(),
+    controller: z.string().nullable(),
+    fragment: z.string(),
+    expiresAt: z.number(),
+})
 
 export const handoffFailureSchema = z.enum([
+    'broken',
     'unpaired',
     'refused',
     'unreachable',
@@ -52,37 +61,96 @@ function ownPath(path: string | null): string {
     return path
 }
 
+const BROKEN = Symbol('broken')
+
 function fromFragment<T>(
     fragment: URLSearchParams,
     name: string,
     schema: z.ZodType<T>
-): T | null {
+): T | null | typeof BROKEN {
     const raw = fragment.get(name)
-    if (!raw) return null
+    if (raw === null) return null
     try {
         const parsed = schema.safeParse(JSON.parse(raw))
-        return parsed.success ? parsed.data : null
+        return parsed.success ? parsed.data : BROKEN
     } catch {
-        return null
+        return BROKEN
     }
 }
 
-/** What a handoff page was opened with, or null when it names no Home. */
-export function readHandoffLocation(href: string): HandoffLocation | null {
+/**
+ * What a handoff page was opened with, or null when its link is broken: it
+ * names no valid Home, or carries an offer or grant that doesn't parse.
+ */
+function readHandoffLocation(href: string): HandoffLocation | null {
     const url = new URL(href)
     const controllerId = url.searchParams.get('controller')
     if (!controllerId || !isControllerId(controllerId)) return null
     const fragment = new URLSearchParams(url.hash.slice(1))
+    const offer = fromFragment(fragment, 'offer', channelHandoffOfferSchema)
+    const grant = fromFragment(fragment, 'grant', channelHandoffGrantSchema)
+    if (offer === BROKEN || grant === BROKEN) return null
     const failed = url.searchParams.get('failed')
     return {
         controllerId,
         path: ownPath(url.searchParams.get('path')),
         failed: failed
-            ? (handoffFailureSchema.safeParse(failed).data ?? 'refused')
+            ? (handoffFailureSchema.safeParse(failed).data ?? 'broken')
             : null,
-        offer: fromFragment(fragment, 'offer', channelHandoffOfferSchema),
-        grant: fromFragment(fragment, 'grant', channelHandoffGrantSchema),
+        offer,
+        grant,
     }
+}
+
+/**
+ * Keeps this handoff page's offer or grant through sign-in, whose redirect
+ * back drops the fragment.
+ */
+export function keepHandoffThroughSignIn(): void {
+    const { pathname, search, hash } = window.location
+    if (!hash) return
+    try {
+        sessionStorage.setItem(
+            KEPT_HANDOFF_KEY,
+            JSON.stringify({
+                pathname,
+                controller: new URLSearchParams(search).get('controller'),
+                fragment: hash,
+                expiresAt: Date.now() + PENDING_HANDOFF_MS,
+            } satisfies z.infer<typeof keptHandoffSchema>)
+        )
+    } catch {}
+}
+
+function takeKeptFragment(): z.infer<typeof keptHandoffSchema> | null {
+    try {
+        const raw = sessionStorage.getItem(KEPT_HANDOFF_KEY)
+        sessionStorage.removeItem(KEPT_HANDOFF_KEY)
+        if (!raw) return null
+        const kept = keptHandoffSchema.safeParse(JSON.parse(raw))
+        return kept.success && kept.data.expiresAt > Date.now()
+            ? kept.data
+            : null
+    } catch {
+        return null
+    }
+}
+
+/**
+ * What this handoff page was opened with. When sign-in dropped its
+ * fragment, the offer or grant kept for this page comes back, once.
+ */
+export function takeHandoffLocation(): HandoffLocation | null {
+    const kept = takeKeptFragment()
+    const url = new URL(window.location.href)
+    if (
+        !url.hash &&
+        kept?.pathname === url.pathname &&
+        kept.controller === url.searchParams.get('controller')
+    ) {
+        url.hash = kept.fragment
+    }
+    return readHandoffLocation(url.toString())
 }
 
 function handoffQuery(controllerId: string, path: string): URLSearchParams {
@@ -149,6 +217,14 @@ export function stayRequested(): boolean {
     } catch {
         return new URLSearchParams(window.location.search).get('stay') === '1'
     }
+}
+
+/**
+ * The page every Home has for `path`: its section, without the parts that
+ * name one Home's own Devices, services or filters.
+ */
+export function sectionPath(path: string): string {
+    return `/${new URL(path, 'https://nemu.invalid').pathname.split('/')[1]}`
 }
 
 /** The page this dashboard shows now, to open the same one elsewhere. */

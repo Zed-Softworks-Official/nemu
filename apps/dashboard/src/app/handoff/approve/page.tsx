@@ -7,9 +7,9 @@ import {
 } from '@nemu/controller'
 import { useEffect, useRef, useState } from 'react'
 
-import { HandoffProgress } from '~/components/handoff-status'
+import { HandoffFallback, HandoffProgress } from '~/components/handoff-status'
 import { dashboardKeyStore } from '~/lib/access-client-keys'
-import { readHandoffLocation, returnUrl } from '~/lib/channel-handoff'
+import { returnUrl, takeHandoffLocation } from '~/lib/channel-handoff'
 import { DASHBOARD_CHANNEL } from '~/lib/dashboard-channel'
 import { navigateAway } from '~/lib/navigate-away'
 
@@ -30,25 +30,25 @@ type Approval = {
 export default function ApproveHandoffPage() {
     const { status, reprobe, approveChannelHandoff } = useController()
     const [approval, setApproval] = useState<Approval | null>(null)
-    const [invalid, setInvalid] = useState(false)
+    const [broken, setBroken] = useState(false)
     const ran = useRef(false)
     const approved = useRef(false)
 
     useEffect(() => {
         if (ran.current) return
         ran.current = true
-        const location = readHandoffLocation(window.location.href)
+        const location = takeHandoffLocation()
         window.history.replaceState(
             null,
             '',
             `${window.location.pathname}${window.location.search}`
         )
-        if (!location) {
-            setInvalid(true)
+        if (!location?.offer) {
+            setBroken(true)
             return
         }
         const { controllerId, path, offer } = location
-        if (!offer || offer.dashboard === DASHBOARD_CHANNEL) {
+        if (offer.dashboard === DASHBOARD_CHANNEL) {
             navigateAway(returnUrl(controllerId, path, { failed: 'refused' }))
             return
         }
@@ -94,11 +94,10 @@ export default function ApproveHandoffPage() {
         return () => window.clearTimeout(timedOut)
     }, [approval, connected])
 
+    if (broken) return <HandoffFallback failed="broken" />
     return (
         <HandoffProgress>
-            {invalid
-                ? 'There is nothing to pair here.'
-                : 'Pairing your other dashboard with your Home…'}
+            Pairing your other dashboard with your Home…
         </HandoffProgress>
     )
 }

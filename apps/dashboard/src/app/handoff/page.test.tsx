@@ -17,6 +17,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import { useEffect } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { HandoffSignIn } from '~/components/handoff-sign-in'
 import { PairingGate } from '~/components/pairing-gate'
 import ApproveHandoffPage from './approve/page'
 import HandoffPage from './page'
@@ -66,13 +67,33 @@ vi.mock('next/navigation', () => ({
     useRouter: () => ({ replace: nav.replace, push: vi.fn() }),
 }))
 
-vi.mock('@clerk/nextjs', () => ({
-    useAuth: () => ({
-        isSignedIn: true,
-        getToken: async (options?: { template?: string }) =>
-            `clerk-token/${options?.template}`,
-    }),
+/** The Clerk session, and where its sign-in redirect went. */
+const account = vi.hoisted(() => ({
+    signedIn: true,
+    signInFrom: vi.fn<(href: string) => void>(),
 }))
+
+vi.mock('@clerk/nextjs', async () => {
+    const { useEffect } = await import('react')
+    return {
+        Show: (props: {
+            when: 'signed-in' | 'signed-out'
+            children: React.ReactNode
+        }) =>
+            (props.when === 'signed-in') === account.signedIn
+                ? props.children
+                : null,
+        RedirectToSignIn: () => {
+            useEffect(() => account.signInFrom(window.location.href), [])
+            return null
+        },
+        useAuth: () => ({
+            isSignedIn: account.signedIn,
+            getToken: async (options?: { template?: string }) =>
+                `clerk-token/${options?.template}`,
+        }),
+    }
+})
 
 vi.mock('@nemu/cloud', () => ({
     api: { controllers: { listMine: 'controllers.listMine' } },
@@ -136,24 +157,64 @@ async function wentTo(): Promise<string | null> {
 }
 
 /**
+ * Signs in from the handoff page the browser is on, signed out. Like the
+ * real sign-in, it comes back to the page without its fragment.
+ */
+async function signInFrom(
+    url: string,
+    view: { unmount: () => void }
+): Promise<string> {
+    await waitFor(
+        () => expect(account.signInFrom).toHaveBeenCalled(),
+        HOP_TIMEOUT
+    )
+    view.unmount()
+    account.signInFrom.mockClear()
+    account.signedIn = true
+    const back = new URL(url)
+    back.hash = ''
+    return back.toString()
+}
+
+/** The handoff page `url` opens, behind the handoff pages' sign-in. */
+function handoffPage(url: string): React.ReactNode {
+    return (
+        <HandoffSignIn>
+            {new URL(url).pathname.endsWith('/approve') ? (
+                <ApproveHandoffPage />
+            ) : (
+                <HandoffPage />
+            )}
+        </HandoffSignIn>
+    )
+}
+
+/**
  * Runs the dashboard page each top-level navigation lands on, until one
  * opens a page in its own dashboard or the handoff comes back failed.
+ * With `signedOutAt`, the browser is signed out when it reaches that
+ * handoff page with its offer or grant, and signs in there.
  */
 async function followHandoff(
     start: string,
     controller: FakeController,
-    keyStores: Record<ReleaseChannel, KeyStore>
+    keyStores: Record<ReleaseChannel, KeyStore>,
+    signedOutAt?: 'offer' | 'grant'
 ): Promise<void> {
     let url = start
-    for (let hop = 0; hop < 4; hop += 1) {
+    for (let hop = 0; hop < 5; hop += 1) {
         arriveAt(url, keyStores)
         if (new URL(url).searchParams.has('failed')) return
-        const page = new URL(url).pathname.endsWith('/approve') ? (
-            <ApproveHandoffPage />
-        ) : (
-            <HandoffPage />
-        )
-        const view = renderPage(page, controller)
+        if (signedOutAt && new URL(url).hash.startsWith(`#${signedOutAt}=`)) {
+            account.signedIn = false
+            signedOutAt = undefined
+            url = await signInFrom(
+                url,
+                renderPage(handoffPage(url), controller)
+            )
+            arriveAt(url, keyStores)
+        }
+        const view = renderPage(handoffPage(url), controller)
         const next = await wentTo()
         view.unmount()
         if (next === null) return
@@ -191,6 +252,9 @@ async function connectsWith(
 }
 
 beforeEach(() => {
+    account.signedIn = true
+    account.signInFrom.mockReset()
+    vi.restoreAllMocks()
     cloud.homes = [{ controllerId: LAKE, name: 'Lake House' }]
     nav.leave.mockReset()
     nav.replace.mockReset()
@@ -376,6 +440,162 @@ describe('Channel handoff', () => {
         await new Promise((resolve) => setTimeout(resolve, 50))
         expect(nav.leave).not.toHaveBeenCalled()
         expect(nav.replace).not.toHaveBeenCalled()
+        expect(controller.channelHandoffs).toEqual([])
+    })
+})
+
+describe('A broken handoff link', () => {
+    async function expectBrokenLink(url: string, page: React.ReactNode) {
+        arriveAt(url, { stable: memoryStore(), canary: memoryStore() })
+
+        renderPage(page, lake())
+
+        expect(
+            await screen.findByRole('heading', {
+                name: 'This handoff link is broken',
+            })
+        ).toBeInTheDocument()
+        expect(screen.queryByText(/refused/)).not.toBeInTheDocument()
+        expect(
+            screen.getByRole('link', { name: 'Pair this browser' })
+        ).toHaveAttribute('href', '/setup')
+        expect(
+            screen.getByRole('link', { name: /^Open .*nemu\.test$/ })
+        ).toBeInTheDocument()
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        expect(nav.leave).not.toHaveBeenCalled()
+        expect(nav.replace).not.toHaveBeenCalled()
+    }
+
+    it('says so on /handoff without a valid Home', async () => {
+        await expectBrokenLink(
+            `${CANARY_URL}/handoff?controller=nemu_short&path=%2F`,
+            <HandoffPage />
+        )
+    })
+
+    it('says so on /handoff with a grant that doesn’t parse', async () => {
+        await expectBrokenLink(
+            `${CANARY_URL}/handoff?controller=${LAKE}&path=%2F#grant=%7Bnope`,
+            <HandoffPage />
+        )
+    })
+
+    it('says so on /handoff/approve without a Home', async () => {
+        await expectBrokenLink(
+            `${STABLE_URL}/handoff/approve?path=%2F`,
+            <ApproveHandoffPage />
+        )
+    })
+
+    it('says so on /handoff/approve with an offer that doesn’t parse', async () => {
+        await expectBrokenLink(
+            `${STABLE_URL}/handoff/approve?controller=${LAKE}&path=%2F#offer=%7B%22dashboard%22%3A1%7D`,
+            <ApproveHandoffPage />
+        )
+    })
+
+    it('says so on /handoff/approve without an offer', async () => {
+        await expectBrokenLink(
+            `${STABLE_URL}/handoff/approve?controller=${LAKE}&path=%2F`,
+            <ApproveHandoffPage />
+        )
+    })
+})
+
+describe('A Channel handoff through sign-in', () => {
+    it('approves an offer the Stable dashboard got while signed out, once signed in', async () => {
+        const controller = lake()
+        const stable = memoryStore()
+        const canary = memoryStore()
+        await pairFakeAccessClient(controller, stable)
+
+        await followHandoff(
+            `${CANARY_URL}/handoff?controller=${LAKE}&path=%2Fdevices`,
+            controller,
+            { stable, canary },
+            'offer'
+        )
+
+        expect(nav.replace).toHaveBeenCalledWith('/devices')
+        await connectsWith(canary, controller)
+    })
+
+    it('collects a grant the Canary dashboard got while signed out, once signed in', async () => {
+        const controller = lake()
+        const stable = memoryStore()
+        const canary = memoryStore()
+        await pairFakeAccessClient(controller, stable)
+
+        await followHandoff(
+            `${CANARY_URL}/handoff?controller=${LAKE}&path=%2Frooms`,
+            controller,
+            { stable, canary },
+            'grant'
+        )
+
+        expect(nav.replace).toHaveBeenCalledWith('/rooms')
+        expect(controller.channelHandoffs).toHaveLength(1)
+        await connectsWith(canary, controller)
+    })
+
+    it('uses a kept offer only once', async () => {
+        const controller = lake()
+        const stable = memoryStore()
+        await pairFakeAccessClient(controller, stable)
+        await followHandoff(
+            `${CANARY_URL}/handoff?controller=${LAKE}&path=%2F`,
+            controller,
+            { stable, canary: memoryStore() },
+            'offer'
+        )
+        expect(controller.channelHandoffs).toHaveLength(1)
+
+        arriveAt(`${STABLE_URL}/handoff/approve?controller=${LAKE}&path=%2F`, {
+            stable,
+            canary: memoryStore(),
+        })
+        renderPage(handoffPage(window.location.href), controller)
+
+        expect(
+            await screen.findByRole('heading', {
+                name: 'This handoff link is broken',
+            })
+        ).toBeInTheDocument()
+        expect(controller.channelHandoffs).toHaveLength(1)
+    })
+
+    it('drops a kept offer that waited too long for sign-in', async () => {
+        const controller = lake()
+        const stable = memoryStore()
+        await pairFakeAccessClient(controller, stable)
+        const keyStores = { stable, canary: memoryStore() }
+        arriveAt(`${CANARY_URL}/handoff?controller=${LAKE}&path=%2F`, keyStores)
+        const start = renderPage(handoffPage(window.location.href), controller)
+        const approve = await wentTo()
+        start.unmount()
+        if (!approve) throw new Error('never sent to approve')
+        arriveAt(approve, keyStores)
+        account.signedIn = false
+        const back = await signInFrom(
+            approve,
+            renderPage(handoffPage(approve), controller)
+        )
+        const later = Date.now() + 11 * 60_000
+        vi.spyOn(Date, 'now').mockReturnValue(later)
+        arriveAt(back, keyStores)
+
+        renderPage(handoffPage(back), controller)
+
+        expect(
+            await screen.findByRole('heading', {
+                name: 'This handoff link is broken',
+            })
+        ).toBeInTheDocument()
+        expect(controller.channelHandoffs).toEqual([])
+        vi.restoreAllMocks()
+        renderPage(handoffPage(back), controller)
+        await new Promise((resolve) => setTimeout(resolve, 50))
         expect(controller.channelHandoffs).toEqual([])
     })
 })

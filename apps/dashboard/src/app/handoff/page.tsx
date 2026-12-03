@@ -19,7 +19,7 @@ import {
     type HandoffFailure,
     type HandoffLocation,
     PENDING_HANDOFF_MS,
-    readHandoffLocation,
+    takeHandoffLocation,
 } from '~/lib/channel-handoff'
 import { DASHBOARD_CHANNEL } from '~/lib/dashboard-channel'
 import { navigateAway } from '~/lib/navigate-away'
@@ -61,7 +61,7 @@ export default function HandoffPage() {
     useEffect(() => {
         if (ran.current || !homesKnown) return
         ran.current = true
-        const location = readHandoffLocation(window.location.href)
+        const location = takeHandoffLocation()
         // The offer or grant was for this page only.
         window.history.replaceState(
             null,
@@ -69,7 +69,7 @@ export default function HandoffPage() {
             `${window.location.pathname}${window.location.search}`
         )
         if (!location) {
-            setPhase({ kind: 'failed', failed: 'refused' })
+            setPhase({ kind: 'failed', failed: 'broken' })
             return
         }
         if (location.failed) {
