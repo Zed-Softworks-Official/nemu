@@ -15,7 +15,12 @@ chmod +x "$PUBLIC_DIR/install.sh"
 # Production publishes the production Convex deployment. Canary publishes the
 # long-lived Canary Convex (ADR-0045). Other previews keep the shared URL.
 if [ -n "${CONVEX_DEPLOY_KEY:-}" ] && { [ "${VERCEL_ENV:-}" = "production" ] || [ "${VERCEL_TARGET_ENV:-}" = "canary" ]; }; then
+    CHECK_BUILD_ENVIRONMENT=enable
+    if [ "${VERCEL_TARGET_ENV:-}" = "canary" ]; then
+        CHECK_BUILD_ENVIRONMENT=disable
+    fi
     pnpm --filter @nemu/cloud exec convex deploy \
+        --check-build-environment "$CHECK_BUILD_ENVIRONMENT" \
         --cmd-url-env-var-name NEXT_PUBLIC_CONVEX_URL \
         --cmd "cd \"$ROOT\" && turbo run build --filter=@nemu/web"
 else
