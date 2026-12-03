@@ -335,6 +335,9 @@ jobs:
           CORE_DIGEST: ${{ needs.merge-images.outputs.core_digest }}
           MATTER_DIGEST: ${{ needs.merge-images.outputs.matter_digest }}
           PUBLISH_RELEASE_NOTES: ${{ vars.NEMU_PUBLISH_RELEASE_NOTES }}
+          # The Canary Convex site URL the Canary channel manifest names
+          # (ADR-0045). Unset leaves it out; Stable never carries it.
+          CANARY_CONVEX_SITE_URL: ${{ vars.NEMU_CANARY_CONVEX_SITE_URL }}
         run: |
           set -euo pipefail
           signing_key=${RELEASE_SIGNING_KEY:-}
@@ -437,13 +440,15 @@ jobs:
             --slurpfile build "$work/build.json" \
             --slurpfile source "$work/source.json" \
             --rawfile notes "$work/manifest-notes.txt" \
+            --arg canaryConvex "${CANARY_CONVEX_SITE_URL:-}" \
             '{
               release: $release[0],
               expectedVersion: $version,
               expectedCommit: $commit,
               build: $build[0],
               sourceManifest: $source[0],
-              releaseNotes: $notes
+              releaseNotes: $notes,
+              canaryConvexSiteUrl: $canaryConvex
             }' > "$work/request.json"
           NEMU_RELEASE_SIGNING_KEY="$signing_key" \
             "$planner" plan < "$work/request.json" > "$work/plan.json"
@@ -542,9 +547,14 @@ jobs:
           # The request's query differs on every run, because a promotion has
           # its candidate's commit and the host caches by URL.
           channels=$(jq -r '.channels[]' "$work/plan.json")
+          # The Canary channel's manifest may name the Canary Convex, so each
+          # channel publishes its own bytes from the plan.
           for channel in $channels; do
+            channel_manifest="$RUNNER_TEMP/channel-${channel}.json"
+            jq -er --arg channel "$channel" '.channelManifests[$channel]' "$work/plan.json" |
+              base64 -d > "$channel_manifest"
             url=$(node "$RUNNER_TEMP/channel-publisher/publish-channel-manifest.mjs" \
-              "$channel" "$RUNNER_TEMP/release-manifest.json")
+              "$channel" "$channel_manifest")
             echo "Published ${channel}.json to ${url}"
             # An overwrite may stay unreadable for the 60-second cache age, so the
             # last read is at or after 60 seconds. Each read uses a
@@ -553,7 +563,7 @@ jobs:
               if curl -fsSL -H 'Cache-Control: no-cache' \
                 "${url}?v=${version}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${attempt}" \
                 -o "$RUNNER_TEMP/published.json" &&
-                cmp "$RUNNER_TEMP/release-manifest.json" "$RUNNER_TEMP/published.json"; then
+                cmp "$channel_manifest" "$RUNNER_TEMP/published.json"; then
                 break
               fi
               if [ "$attempt" = "13" ]; then
