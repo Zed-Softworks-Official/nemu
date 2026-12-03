@@ -10,11 +10,13 @@
 //! it uses the Relay, so a 15-second poll would never answer in time.
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
 use convex::{AuthenticationToken, ConvexClient, FunctionResult, Value};
 use futures_util::StreamExt;
+use futures_util::stream::Peekable;
 use serde::Serialize;
 use serde_json::{Value as JsonValue, json};
 use tokio::sync::mpsc;
@@ -36,6 +38,9 @@ use nemu_home::relay_crypto::envelope::SealedRequest;
 const FALLBACK_POLL_INTERVAL_MS: u64 = 15_000;
 const IDLE_BACKOFF_MS: u64 = 5_000;
 const FALLBACK_ROUNDS_BEFORE_RETRY: u32 = 4;
+/// How long the subscription may take to connect and deliver its first
+/// mailbox listing before the loop falls back to HTTP polling.
+const SUBSCRIPTION_HANDSHAKE: Duration = Duration::from_secs(10);
 /// Requests recently handled, so a stale subscription result that still
 /// lists one does not hand it to the handler twice.
 const RECENTLY_HANDLED: usize = 1024;
@@ -196,6 +201,29 @@ async fn run_subscription_relay(
     relay: &Relay<'_>,
     offers: Option<Arc<dyn LinkOffers>>,
 ) -> Result<(), String> {
+    let (mut client, mut sub, offers) =
+        tokio::time::timeout(SUBSCRIPTION_HANDSHAKE, subscribe(relay, offers))
+            .await
+            .map_err(|_| "convex subscription handshake timed out".to_string())??;
+    info!(deployment = ?relay.deployment, "relay subscription active");
+    relay.set_health(true);
+    let outcome = relay_pending_messages(relay, &mut client, &mut sub, offers).await;
+    relay.set_health(false);
+    outcome
+}
+
+type Subscribed = (
+    ConvexClient,
+    Peekable<convex::QuerySubscription>,
+    Option<(Arc<dyn LinkOffers>, convex::QuerySubscription)>,
+);
+
+/// Connects and subscribes, returning once Convex has listed the mailbox:
+/// its first result is what shows the connection works.
+async fn subscribe(
+    relay: &Relay<'_>,
+    offers: Option<Arc<dyn LinkOffers>>,
+) -> Result<Subscribed, String> {
     let mut client = ConvexClient::new(&relay.link.cloud_url)
         .await
         .map_err(|e| format!("convex client connect failed: {e}"))?;
@@ -225,7 +253,8 @@ async fn run_subscription_relay(
     let mut sub = client
         .subscribe("relay:pendingForMe", BTreeMap::new())
         .await
-        .map_err(|e| format!("subscribe pendingForMe failed: {e}"))?;
+        .map_err(|e| format!("subscribe pendingForMe failed: {e}"))?
+        .peekable();
 
     let offers = match offers {
         Some(answerer) => match client.subscribe("setup:offersForMe", BTreeMap::new()).await {
@@ -237,12 +266,8 @@ async fn run_subscription_relay(
         },
         None => None,
     };
-
-    info!(deployment = ?relay.deployment, "relay subscription active");
-    relay.set_health(true);
-    let outcome = relay_pending_messages(relay, &mut client, &mut sub, offers).await;
-    relay.set_health(false);
-    outcome
+    Pin::new(&mut sub).peek().await;
+    Ok((client, sub, offers))
 }
 
 /// Requests handled lately, oldest first.
@@ -277,7 +302,7 @@ impl Handled {
 async fn relay_pending_messages(
     relay: &Relay<'_>,
     client: &mut ConvexClient,
-    sub: &mut convex::QuerySubscription,
+    sub: &mut Peekable<convex::QuerySubscription>,
     mut offers: Option<(Arc<dyn LinkOffers>, convex::QuerySubscription)>,
 ) -> Result<(), String> {
     let mut handled = Handled::default();
