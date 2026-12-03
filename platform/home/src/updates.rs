@@ -27,11 +27,10 @@ pub async fn read_release_status(
     auth: &AuthenticatedClient,
 ) -> Result<ReleaseStatus> {
     let member = require_active_member(state, auth).await?;
-    let status = updater_control::forward_release_status(
-        &member.role,
-        &member.status,
-        state.updater.as_ref(),
-    )
+    let status = ask_updater(state, move |updater| {
+        updater_control::forward_release_status(&member.role, &member.status, updater)
+    })
+    .await?
     .map_err(read_error)?;
     Ok(followed(state, status).await)
 }
@@ -44,11 +43,10 @@ pub async fn read_local_release_status(
     auth: &AuthenticatedClient,
 ) -> Result<LocalReleaseStatus> {
     let member = require_active_member(state, auth).await?;
-    let status = updater_control::forward_local_release_status(
-        &member.role,
-        &member.status,
-        state.updater.as_ref(),
-    )
+    let status = ask_updater(state, move |updater| {
+        updater_control::forward_local_release_status(&member.role, &member.status, updater)
+    })
+    .await?
     .map_err(read_error)?;
     Ok(followed(state, status).await.into())
 }
