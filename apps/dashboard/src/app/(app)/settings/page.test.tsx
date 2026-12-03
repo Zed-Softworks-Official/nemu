@@ -284,6 +284,56 @@ describe('Settings page', () => {
         )
     })
 
+    it('warns the Owner before switching the Home to Canary', async () => {
+        const controller = home()
+        controller.role = 'owner'
+        renderWithController(<SettingsPage />, controller)
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Canary' }))
+        const warning = await screen.findByRole('alertdialog')
+        expect(
+            within(warning).getByText('Switch to the Canary channel?')
+        ).toBeInTheDocument()
+        expect(controller.releaseChannelSwitches).toEqual([])
+
+        fireEvent.click(within(warning).getByRole('button', { name: 'Cancel' }))
+        await waitFor(() =>
+            expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+        )
+        expect(controller.releaseChannelSwitches).toEqual([])
+
+        fireEvent.click(screen.getByRole('button', { name: 'Canary' }))
+        fireEvent.click(
+            within(await screen.findByRole('alertdialog')).getByRole('button', {
+                name: 'Switch to Canary',
+            })
+        )
+        await waitFor(() =>
+            expect(controller.releaseChannelSwitches).toEqual([
+                { channel: 'canary', via: 'lan' },
+            ])
+        )
+        expect(
+            await screen.findByRole('button', { name: 'Stable' })
+        ).toBeEnabled()
+    })
+
+    it('switches the Home back to Stable without a warning', async () => {
+        const controller = home()
+        controller.role = 'owner'
+        if (controller.releaseStatus)
+            controller.releaseStatus.channel = 'canary'
+        renderWithController(<SettingsPage />, controller)
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Stable' }))
+        await waitFor(() =>
+            expect(controller.releaseChannelSwitches).toEqual([
+                { channel: 'stable', via: 'lan' },
+            ])
+        )
+        expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    })
+
     it('tells the Owner when the Controller does not start the Update', async () => {
         const controller = home()
         controller.role = 'owner'
