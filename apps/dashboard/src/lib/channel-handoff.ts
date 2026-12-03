@@ -24,6 +24,7 @@ export const PENDING_HANDOFF_MS = 10 * 60_000
 const STAY_KEY = 'nemu.dashboard.stay'
 
 export const handoffFailureSchema = z.enum([
+    'broken',
     'unpaired',
     'refused',
     'unreachable',
@@ -52,36 +53,44 @@ function ownPath(path: string | null): string {
     return path
 }
 
+const BROKEN = Symbol('broken')
+
 function fromFragment<T>(
     fragment: URLSearchParams,
     name: string,
     schema: z.ZodType<T>
-): T | null {
+): T | null | typeof BROKEN {
     const raw = fragment.get(name)
-    if (!raw) return null
+    if (raw === null) return null
     try {
         const parsed = schema.safeParse(JSON.parse(raw))
-        return parsed.success ? parsed.data : null
+        return parsed.success ? parsed.data : BROKEN
     } catch {
-        return null
+        return BROKEN
     }
 }
 
-/** What a handoff page was opened with, or null when it names no Home. */
+/**
+ * What a handoff page was opened with, or null when its link is broken: it
+ * names no valid Home, or carries an offer or grant that doesn't parse.
+ */
 export function readHandoffLocation(href: string): HandoffLocation | null {
     const url = new URL(href)
     const controllerId = url.searchParams.get('controller')
     if (!controllerId || !isControllerId(controllerId)) return null
     const fragment = new URLSearchParams(url.hash.slice(1))
+    const offer = fromFragment(fragment, 'offer', channelHandoffOfferSchema)
+    const grant = fromFragment(fragment, 'grant', channelHandoffGrantSchema)
+    if (offer === BROKEN || grant === BROKEN) return null
     const failed = url.searchParams.get('failed')
     return {
         controllerId,
         path: ownPath(url.searchParams.get('path')),
         failed: failed
-            ? (handoffFailureSchema.safeParse(failed).data ?? 'refused')
+            ? (handoffFailureSchema.safeParse(failed).data ?? 'broken')
             : null,
-        offer: fromFragment(fragment, 'offer', channelHandoffOfferSchema),
-        grant: fromFragment(fragment, 'grant', channelHandoffGrantSchema),
+        offer,
+        grant,
     }
 }
 
