@@ -69,7 +69,7 @@ fn sessions_with(household: &Household, reachable: &Arc<AtomicBool>) -> Controll
             reachable: reachable.clone(),
         }),
         state.identity.clone(),
-        state.system.clone(),
+        Some(state.system.clone()),
     )
 }
 

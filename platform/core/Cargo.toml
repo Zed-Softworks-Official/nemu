@@ -38,6 +38,7 @@ bytes.workspace = true
 webrtc.workspace = true
 nemu-db = { workspace = true, features = ["test-support"] }
 nemu-home = { workspace = true, features = ["test-support"] }
+nemu-relay = { workspace = true, features = ["test-support"] }
 ed25519-dalek.workspace = true
 futures-util.workspace = true
 rand.workspace = true

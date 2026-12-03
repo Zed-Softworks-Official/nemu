@@ -360,7 +360,7 @@ pub(crate) fn parse_action(
     else {
         return Err(ActionRejection::Unreadable);
     };
-    if path == RequestPath::Relay
+    if path.is_relay()
         && let Some(local_only) = LocalLinkOnly::of(&action)
     {
         return Err(ActionRejection::NeedsLocalLink(local_only));
@@ -694,7 +694,7 @@ pub(crate) async fn dispatch(
                 crate::tails::start(state, auth, link, (header, keys), request).await,
                 |started| started,
             ),
-            RequestPath::Relay => LocalLinkOnly::TailServiceLog.refusal(),
+            RequestPath::Relay(_) => LocalLinkOnly::TailServiceLog.refusal(),
         },
         ControllerRequest::EndServiceLogTail { request_id } => {
             state
@@ -707,7 +707,7 @@ pub(crate) async fn dispatch(
                 "updaterLink",
                 nemu_home::updates::open_updater_link(&state.home, auth, &offer).await,
             ),
-            RequestPath::Relay => LocalLinkOnly::OpenUpdaterLink.refusal(),
+            RequestPath::Relay(_) => LocalLinkOnly::OpenUpdaterLink.refusal(),
         },
         ControllerRequest::ReleaseStatus => body_outcome(
             "releaseStatus",
@@ -844,7 +844,7 @@ mod tests {
             assert_eq!(only.action(), name);
             let plaintext = serde_json::to_vec(&json!({ "type": name })).unwrap();
             assert!(matches!(
-                parse_action(&plaintext, RequestPath::Relay),
+                parse_action(&plaintext, RequestPath::RELAY),
                 Err(ActionRejection::NeedsLocalLink(refused)) if refused == only
             ));
         }

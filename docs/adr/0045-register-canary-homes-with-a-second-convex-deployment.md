@@ -10,6 +10,7 @@ The Canary Convex site URL is carried in the signed Canary Release manifest as t
 
 - **Switch to Canary.** Core registers with the Canary Convex and publishes its projections, then asks the Updater to switch. If registration fails, the switch is refused and the Home stays on Stable. If the Updater refuses, Core deregisters.
 - **Switch to Stable.** Core deregisters and deletes its rows from the Canary Convex. The Canary Convex holds nothing about Stable Homes.
+- **Startup.** Core registers with the Canary Convex the Updater reports, and deregisters when it reports none but the Home still remembers a Canary registration. Core remembers the Canary Convex site URL in Home data before it first contacts it and forgets it only after deregistering, so a failed deregister retries in the background and again after a restart.
 - **Fresh Canary install.** The Home registers with both on first start, taking the URL from the Canary manifest it fetches during bootstrap.
 
 Both deployments trust the production Clerk instance, so an Account is the same person on both dashboards.

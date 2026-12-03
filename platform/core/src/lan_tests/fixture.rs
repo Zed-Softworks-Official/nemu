@@ -30,7 +30,9 @@ use nemu_home::pairing::members::{
     activate_member, count_members, find_member_by_email, find_member_by_user_id, insert_member,
 };
 use nemu_home::relay_crypto::cpace::PartyKeys;
-use nemu_home::relay_crypto::envelope::{RequestHeader, open_response, seal_request};
+use nemu_home::relay_crypto::envelope::{
+    RequestHeader, RequestKeys, SealedRequest, SealedResponse, open_response, seal_request,
+};
 use nemu_home::relay_crypto::hpke;
 use nemu_home::{DbPool, Home as HomeState};
 use nemu_relay::RelayState;
@@ -200,11 +202,24 @@ impl Home {
 
     /// `action` sealed by `client` and sent over the Relay.
     pub(super) async fn ask_over_relay(&self, client: &Client, action: Value) -> Value {
-        self.ask_on(RequestPath::Relay, client, action).await
+        self.ask_on(RequestPath::RELAY, client, action).await
     }
 
     /// `action` sealed by `client` with its next counter and sent on `path`.
     pub(super) async fn ask_on(&self, path: RequestPath, client: &Client, action: Value) -> Value {
+        let (sealed, keys) = self.seal(client, action).await;
+        let reply = handle_sealed_request(&self.relay(), path, &sealed)
+            .await
+            .expect("Core answers");
+        open(client, &sealed, &keys, &reply)
+    }
+
+    /// `action` sealed by `client` with its next counter, not yet sent.
+    pub(super) async fn seal(
+        &self,
+        client: &Client,
+        action: Value,
+    ) -> (SealedRequest, RequestKeys) {
         let counter = self.next_counter(client).await;
         let header = RequestHeader {
             controller_id: CONTROLLER_ID.into(),
@@ -215,18 +230,13 @@ impl Home {
             expires_at: u64::try_from(Utc::now().timestamp_millis()).unwrap() + 20_000,
         };
         let action = action.to_string();
-        let (sealed, keys) = seal_request(
+        seal_request(
             header,
             action.as_bytes(),
             &client.pinned.encryption_key,
             &client.signing,
         )
-        .unwrap();
-        let reply = handle_sealed_request(&self.relay(), path, &sealed)
-            .await
-            .expect("Core answers");
-        let plaintext = open_response(&reply, &sealed, &keys, &client.pinned.signing_key).unwrap();
-        serde_json::from_slice(&plaintext).unwrap()
+        .unwrap()
     }
 
     /// One past the highest counter Core accepted from `client`.
@@ -296,6 +306,17 @@ impl Home {
             encryption_key: self.state.identity.encryption_key.public_key,
         }
     }
+}
+
+/// Core's reply to `sealed`, opened by `client`.
+pub(super) fn open(
+    client: &Client,
+    sealed: &SealedRequest,
+    keys: &RequestKeys,
+    reply: &SealedResponse,
+) -> Value {
+    let plaintext = open_response(reply, sealed, keys, &client.pinned.signing_key).unwrap();
+    serde_json::from_slice(&plaintext).unwrap()
 }
 
 /// The error code of a refusal Core answered, or `""`.
