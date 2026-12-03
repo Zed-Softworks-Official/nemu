@@ -280,6 +280,11 @@ export class FakeController {
      * status carries no Update or result, and no LAN status endpoint answers.
      */
     reportsUpdates = true
+    /**
+     * Set false to act as a Home that can't register with the Canary Convex:
+     * a switch to Canary is refused and the Home stays on its channel.
+     */
+    canaryConvexReachable = true
     /** Installs and rollbacks that reached this Controller. */
     readonly releaseUpdates: Array<{
         type: UpdateKind
@@ -666,7 +671,15 @@ export class FakeController {
         via: TransportMode
     }): SwitchReleaseChannelResponse {
         this.requireOwner()
-        this.requireReleaseStatus().channel = channel
+        const release = this.requireReleaseStatus()
+        if (channel === 'canary' && !this.canaryConvexReachable) {
+            throw new ApiError(
+                'canary_registration_failed',
+                CANARY_REGISTRATION_FAILED,
+                503
+            )
+        }
+        release.channel = channel
         this.releaseChannelSwitches.push({ channel, via })
         return { channel, installed: false }
     }
@@ -1553,6 +1566,10 @@ export function healthySystemStatus(): SystemStatus {
         ),
     }
 }
+
+/** Core's refusal when it can't register with the Canary Convex. */
+const CANARY_REGISTRATION_FAILED =
+    'The Home couldn’t register with the Canary cloud service, so it stays on Stable. Try again later.'
 
 const FAKE_UPDATE_STEPS: Record<UpdateKind, [UpdateStep, ...UpdateStep[]]> = {
     install: ['preparing', 'installing', 'checkingHealth'],
