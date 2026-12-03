@@ -39,6 +39,8 @@ struct Deployment {
     invitations: Vec<String>,
     mailbox: Vec<Value>,
     replies: Vec<Value>,
+    /// Every Claim window report, in order.
+    claim_windows: Vec<Value>,
     deregister_failures_left: usize,
     live_connections: usize,
     /// Setup IDs of the Local link offers Core answered here.
@@ -120,7 +122,10 @@ async fn handle(
             deployment.replies.push(body["sealed"].clone());
             Json(json!({ "ok": true })).into_response()
         }
-        "/controllers/claim-window" => Json(json!({ "ok": true })).into_response(),
+        "/controllers/claim-window" => {
+            deployment.claim_windows.push(body);
+            Json(json!({ "ok": true })).into_response()
+        }
         _ => refuse(StatusCode::NOT_FOUND, "not_found"),
     }
 }
@@ -199,6 +204,10 @@ impl FakeConvex {
                 .map(|reply| serde_json::from_value(reply.clone()).unwrap())
                 .collect()
         })
+    }
+
+    pub(super) fn claim_windows(&self) -> Vec<Value> {
+        self.read(|deployment| deployment.claim_windows.clone())
     }
 
     /// Core's link to this deployment, with its live functions served too.
