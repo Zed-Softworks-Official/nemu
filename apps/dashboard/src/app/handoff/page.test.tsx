@@ -1,0 +1,351 @@
+import {
+    type AccessClientKeyStore,
+    type ChannelHandoffGrant,
+    ControllerProvider,
+    type createMemoryAccessClientKeyStore,
+    useController,
+} from '@nemu/controller'
+import {
+    collectFakeChannelHandoff,
+    FakeController,
+    fakeControllerConnectors,
+    createMemoryAccessClientKeyStore as memoryStore,
+    pairFakeAccessClient,
+} from '@nemu/controller/testing'
+import type { ReleaseChannel } from '@nemu/protocol'
+import { render, screen, waitFor } from '@testing-library/react'
+import { useEffect } from 'react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { PairingGate } from '~/components/pairing-gate'
+import ApproveHandoffPage from './approve/page'
+import HandoffPage from './page'
+
+const LAKE = `nemu_${'a'.repeat(32)}`
+const STABLE_URL = 'https://app.nemu.test'
+const CANARY_URL = 'https://canary.nemu.test'
+
+type KeyStore = ReturnType<typeof createMemoryAccessClientKeyStore>
+
+/** The dashboard being rendered: its channel, and this browser's keys on its origin. */
+const site = vi.hoisted(() => ({
+    channel: 'stable' as ReleaseChannel,
+    keyStore: null as unknown,
+}))
+const nav = vi.hoisted(() => ({
+    leave: vi.fn<(url: string) => void>(),
+    replace: vi.fn<(path: string) => void>(),
+}))
+
+vi.mock('~/lib/dashboard-channel', () => ({
+    get DASHBOARD_CHANNEL() {
+        return site.channel
+    },
+    get OTHER_DASHBOARD_URL() {
+        return site.channel === 'stable'
+            ? 'https://canary.nemu.test'
+            : 'https://app.nemu.test'
+    },
+}))
+
+vi.mock('~/lib/access-client-keys', () => ({
+    get dashboardKeyStore() {
+        return site.keyStore
+    },
+}))
+
+vi.mock('~/lib/navigate-away', () => ({
+    navigateAway: (url: string) => nav.leave(url),
+}))
+
+vi.mock('next/navigation', () => ({
+    useRouter: () => ({ replace: nav.replace, push: vi.fn() }),
+}))
+
+vi.mock('@clerk/nextjs', () => ({
+    useAuth: () => ({
+        isSignedIn: true,
+        getToken: async (options?: { template?: string }) =>
+            `clerk-token/${options?.template}`,
+    }),
+}))
+
+vi.mock('@nemu/cloud', () => ({
+    api: { controllers: { listMine: 'controllers.listMine' } },
+    useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }),
+    useQuery: () => [{ controllerId: LAKE }],
+}))
+
+// The fake Controller's grant is a placeholder that only its own helper
+// keeps; a real grant goes through `collectChannelHandoff` unchanged.
+vi.mock('@nemu/controller', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@nemu/controller')>()),
+    collectChannelHandoff: (input: {
+        keys: Parameters<typeof collectFakeChannelHandoff>[1]
+        keyStore: AccessClientKeyStore
+        grant: ChannelHandoffGrant
+    }) =>
+        collectFakeChannelHandoff(input.keyStore, input.keys, input.grant).then(
+            (record) => record.enrollment
+        ),
+}))
+
+function lake(): FakeController {
+    return new FakeController({ controllerId: LAKE })
+}
+
+/** Opens `url` on the dashboard for its origin, as a top-level navigation does. */
+function arriveAt(url: string, keyStores: Record<ReleaseChannel, KeyStore>) {
+    const target = new URL(url)
+    site.channel = target.origin === CANARY_URL ? 'canary' : 'stable'
+    site.keyStore = keyStores[site.channel]
+    window.history.replaceState(
+        null,
+        '',
+        `${target.pathname}${target.search}${target.hash}`
+    )
+}
+
+function renderPage(page: React.ReactNode, controller: FakeController) {
+    return render(
+        <ControllerProvider
+            accessClientKeyStore={site.keyStore as KeyStore}
+            connectors={fakeControllerConnectors(controller)}
+        >
+            {page}
+        </ControllerProvider>
+    )
+}
+
+const HOP_TIMEOUT = { timeout: 3_000 }
+
+/** Where the page went: another origin's URL, or null for a page of its own. */
+async function wentTo(): Promise<string | null> {
+    const next = await waitFor(() => {
+        const left = nav.leave.mock.lastCall?.[0]
+        if (left) return left
+        if (nav.replace.mock.calls.length > 0) return null
+        throw new Error('still on the page')
+    }, HOP_TIMEOUT)
+    nav.leave.mockClear()
+    return next
+}
+
+/**
+ * Runs the dashboard page each top-level navigation lands on, until one
+ * opens a page in its own dashboard or the handoff comes back failed.
+ */
+async function followHandoff(
+    start: string,
+    controller: FakeController,
+    keyStores: Record<ReleaseChannel, KeyStore>
+): Promise<void> {
+    let url = start
+    for (let hop = 0; hop < 4; hop += 1) {
+        arriveAt(url, keyStores)
+        if (new URL(url).searchParams.has('failed')) return
+        const page = new URL(url).pathname.endsWith('/approve') ? (
+            <ApproveHandoffPage />
+        ) : (
+            <HandoffPage />
+        )
+        const view = renderPage(page, controller)
+        const next = await wentTo()
+        view.unmount()
+        if (next === null) return
+        url = next
+    }
+    throw new Error('the handoff never settled')
+}
+
+/** Whether `keyStore` reaches the Controller with a working Access Client. */
+async function connectsWith(
+    keyStore: KeyStore,
+    controller: FakeController
+): Promise<void> {
+    function SystemStatus() {
+        const { status, getSystemStatus } = useController()
+        useEffect(() => {
+            if (status.mode === 'lan' || status.mode === 'relay') {
+                void getSystemStatus()
+            }
+        }, [status.mode, getSystemStatus])
+        return null
+    }
+    localStorage.setItem('nemu.controller.id', LAKE)
+    render(
+        <ControllerProvider
+            accessClientKeyStore={keyStore}
+            connectors={fakeControllerConnectors(controller)}
+        >
+            <SystemStatus />
+        </ControllerProvider>
+    )
+    await waitFor(() =>
+        expect(controller.systemStatusRequests.length).toBeGreaterThan(0)
+    )
+}
+
+beforeEach(() => {
+    nav.leave.mockReset()
+    nav.replace.mockReset()
+    localStorage.clear()
+    sessionStorage.clear()
+})
+
+describe('Channel handoff', () => {
+    it('pairs the Canary dashboard through the Stable one and opens the same path', async () => {
+        const controller = lake()
+        const stable = memoryStore()
+        const canary = memoryStore()
+        await pairFakeAccessClient(controller, stable)
+
+        await followHandoff(
+            `${CANARY_URL}/handoff?controller=${LAKE}&path=%2Fdevices%3Froom%3Dkitchen`,
+            controller,
+            { stable, canary }
+        )
+
+        expect(nav.replace).toHaveBeenCalledWith('/devices?room=kitchen')
+        expect(controller.channelHandoffs).toEqual([
+            expect.objectContaining({
+                offer: expect.objectContaining({
+                    dashboard: 'canary',
+                    pairingToken: 'clerk-token/nemu-pairing',
+                }),
+            }),
+        ])
+        expect(await canary.loadPending(LAKE)).toBeNull()
+        await connectsWith(canary, controller)
+    })
+
+    it('pairs the Stable dashboard through the Canary one', async () => {
+        const controller = lake()
+        const stable = memoryStore()
+        const canary = memoryStore()
+        await pairFakeAccessClient(controller, canary)
+
+        await followHandoff(
+            `${STABLE_URL}/handoff?controller=${LAKE}&path=%2Fsettings`,
+            controller,
+            { stable, canary }
+        )
+
+        expect(nav.replace).toHaveBeenCalledWith('/settings')
+        expect(controller.channelHandoffs).toEqual([
+            expect.objectContaining({
+                offer: expect.objectContaining({ dashboard: 'stable' }),
+            }),
+        ])
+        await connectsWith(stable, controller)
+    })
+
+    it('skips approval when this dashboard already has access to the Home', async () => {
+        const controller = lake()
+        const canary = memoryStore()
+        await pairFakeAccessClient(controller, canary)
+
+        await followHandoff(
+            `${CANARY_URL}/handoff?controller=${LAKE}&path=%2Frooms`,
+            controller,
+            { stable: memoryStore(), canary }
+        )
+
+        expect(nav.replace).toHaveBeenCalledWith('/rooms')
+        expect(controller.channelHandoffs).toEqual([])
+    })
+
+    it('asks to pair on the Home network when neither dashboard has access', async () => {
+        const controller = lake()
+
+        await followHandoff(
+            `${CANARY_URL}/handoff?controller=${LAKE}&path=%2F`,
+            controller,
+            { stable: memoryStore(), canary: memoryStore() }
+        )
+        expect(nav.replace).not.toHaveBeenCalled()
+        expect(window.location.pathname).toBe('/handoff')
+        renderPage(<HandoffPage />, controller)
+
+        expect(
+            await screen.findByRole('heading', {
+                name: 'Pair on your Home network',
+            })
+        ).toBeInTheDocument()
+        expect(
+            screen.getByRole('link', { name: 'Pair this browser' })
+        ).toHaveAttribute('href', '/setup')
+        expect(
+            screen.getByRole('link', { name: /app\.nemu\.test/ })
+        ).toHaveAttribute('href', `${STABLE_URL}/?stay=1`)
+        expect(controller.channelHandoffs).toEqual([])
+    })
+
+    it('says so, with a way back, when the Controller refuses the handoff', async () => {
+        const controller = lake()
+        controller.channelHandoffRefusal = 'channel_handoff_other_account'
+        const stable = memoryStore()
+        await pairFakeAccessClient(controller, stable)
+
+        await followHandoff(
+            `${CANARY_URL}/handoff?controller=${LAKE}&path=%2F`,
+            controller,
+            { stable, canary: memoryStore() }
+        )
+        renderPage(<HandoffPage />, controller)
+
+        expect(
+            await screen.findByRole('heading', {
+                name: 'This dashboard couldn’t be paired',
+            })
+        ).toBeInTheDocument()
+        expect(
+            screen.getByRole('link', { name: /app\.nemu\.test/ })
+        ).toHaveAttribute('href', `${STABLE_URL}/?stay=1`)
+    })
+
+    it('sends a direct visit to the Canary dashboard without access through the Stable one', async () => {
+        const controller = lake()
+        const stable = memoryStore()
+        const canary = memoryStore()
+        await pairFakeAccessClient(controller, stable)
+        arriveAt(`${CANARY_URL}/energy`, { stable, canary })
+
+        const gate = renderPage(
+            <PairingGate>
+                <p>Home</p>
+            </PairingGate>,
+            controller
+        )
+        await waitFor(() => expect(nav.replace).toHaveBeenCalled())
+        gate.unmount()
+        const handoff = nav.replace.mock.lastCall?.[0]
+        expect(handoff).toBe(`/handoff?controller=${LAKE}&path=%2Fenergy`)
+        nav.replace.mockClear()
+
+        await followHandoff(`${CANARY_URL}${handoff}`, controller, {
+            stable,
+            canary,
+        })
+
+        expect(nav.replace).toHaveBeenCalledWith('/energy')
+        await connectsWith(canary, controller)
+    })
+
+    it('keeps a direct visit with ?stay=1 on the Canary dashboard', async () => {
+        const controller = lake()
+        arriveAt(`${CANARY_URL}/?stay=1`, {
+            stable: memoryStore(),
+            canary: memoryStore(),
+        })
+
+        renderPage(
+            <PairingGate>
+                <p>Home</p>
+            </PairingGate>,
+            controller
+        )
+
+        await waitFor(() => expect(nav.replace).toHaveBeenCalledWith('/setup'))
+    })
+})
