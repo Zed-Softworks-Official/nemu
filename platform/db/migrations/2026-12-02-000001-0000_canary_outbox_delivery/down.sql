@@ -1,0 +1,4 @@
+DROP INDEX invitation_outbox_canary_unpublished;
+DROP INDEX membership_routing_outbox_canary_unpublished;
+ALTER TABLE invitation_outbox DROP COLUMN canary_published_at;
+ALTER TABLE membership_routing_outbox DROP COLUMN canary_published_at;

@@ -1,0 +1,16 @@
+/**
+ * Every Convex table keyed by a Controller ID. Deregister deletes a
+ * Controller's rows in this order, so the registry row goes last and a
+ * Controller stays listed until everything else is gone.
+ */
+export const CONTROLLER_TABLES = [
+    'spentControllerChallenges',
+    'membershipRoutes',
+    'invitations',
+    'relayMessages',
+    'setupOffers',
+    'openClaimWindows',
+    'controllers',
+] as const
+
+export type ControllerTable = (typeof CONTROLLER_TABLES)[number]

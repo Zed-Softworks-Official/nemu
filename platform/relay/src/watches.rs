@@ -49,6 +49,7 @@ use nemu_home::capabilities::CapabilityChange;
 use nemu_home::events::DeviceEvent;
 use nemu_home::pairing::access_clients::find_access_client;
 use nemu_home::pairing::approvals::AccessClientApproval;
+use nemu_home::pairing::outbox::ConvexDeployment;
 use nemu_home::pairing::tombstones::access_client_status;
 use nemu_home::relay_crypto::envelope::{
     AccessClientStatus, RequestHeader, RequestKeys, SealedPush, seal_push,
@@ -155,7 +156,7 @@ impl CapabilityWatches {
             watch.expires_at > now
                 && match watch.path {
                     RequestPath::LocalLink(link) => links.is_open(link),
-                    RequestPath::Relay => true,
+                    RequestPath::Relay(_) => true,
                 }
         });
         let linked: Vec<Uuid> = watches
@@ -184,6 +185,9 @@ impl CapabilityWatches {
     }
 }
 
+/// A sealed push for the Relay mailbox of a Convex deployment.
+pub(crate) type RelayPush = (ConvexDeployment, SealedPush);
+
 /// One sealed push, and the path it goes down.
 pub(crate) struct Push {
     pub(crate) path: RequestPath,
@@ -196,9 +200,9 @@ impl Push {
     /// dropped when Convex is not configured or has fallen a full queue
     /// behind, and its watch's next push skips a counter, so its client
     /// re-reads the capability snapshot.
-    pub(crate) fn deliver(self, links: &OpenLinks, relay: &mpsc::Sender<SealedPush>) {
+    pub(crate) fn deliver(self, links: &OpenLinks, relay: &mpsc::Sender<RelayPush>) {
         match self.path {
-            RequestPath::Relay => match relay.try_send(self.sealed) {
+            RequestPath::Relay(deployment) => match relay.try_send((deployment, self.sealed)) {
                 Ok(()) | Err(TrySendError::Closed(_)) => {}
                 Err(TrySendError::Full(_)) => {
                     warn!("the Relay fell a full queue behind; dropping a push")
@@ -340,7 +344,7 @@ impl CapabilityPushes {
     /// request until the service stops, handing each Relay push to `out`
     /// and each Local link push to its link, in order. A revocation ends
     /// its watches as it arrives.
-    pub(crate) async fn run(mut self, out: mpsc::Sender<SealedPush>) {
+    pub(crate) async fn run(mut self, out: mpsc::Sender<RelayPush>) {
         let mut revocations_open = true;
         let mut events_open = true;
         let mut approvals_open = true;

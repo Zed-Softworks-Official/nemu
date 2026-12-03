@@ -1,6 +1,7 @@
 'use client'
 
 import { useAuth } from '@clerk/nextjs'
+import { api, useConvexAuth, useQuery } from '@nemu/cloud'
 import {
     collectChannelHandoff,
     createChannelHandoffOffer,
@@ -10,6 +11,7 @@ import {
 import { useRouter } from 'next/navigation'
 import { useEffect, useRef, useState } from 'react'
 
+import { HomeNotOnCanary } from '~/components/canary-homes'
 import { HandoffFallback, HandoffProgress } from '~/components/handoff-status'
 import { dashboardKeyStore } from '~/lib/access-client-keys'
 import {
@@ -25,13 +27,15 @@ import { navigateAway } from '~/lib/navigate-away'
 type Phase =
     | { kind: 'working'; message: string }
     | { kind: 'failed'; failed: HandoffFailure }
+    | { kind: 'notOnCanary'; path: string }
 
 /**
  * The new dashboard's side of a Channel handoff (ADR-0046). Opened with a
  * Home and a path: it opens the path if this browser already has access,
  * otherwise makes keys and sends their offer to the other dashboard. Opened
  * again with that dashboard's grant, it keeps the grant with the keys and
- * opens the path.
+ * opens the path. The Canary dashboard starts one only for a Home the
+ * Canary Convex lists.
  */
 export default function HandoffPage() {
     const router = useRouter()
@@ -43,10 +47,19 @@ export default function HandoffPage() {
     })
     const getTokenRef = useRef(getToken)
     getTokenRef.current = getToken
+    const { isAuthenticated } = useConvexAuth()
+    const canaryHomes = useQuery(
+        api.controllers.listMine,
+        DASHBOARD_CHANNEL === 'canary' && isAuthenticated ? {} : 'skip'
+    )
+    const canaryHomesRef = useRef(canaryHomes)
+    canaryHomesRef.current = canaryHomes
+    const homesKnown =
+        DASHBOARD_CHANNEL === 'stable' || canaryHomes !== undefined
     const ran = useRef(false)
 
     useEffect(() => {
-        if (ran.current) return
+        if (ran.current || !homesKnown) return
         ran.current = true
         const location = readHandoffLocation(window.location.href)
         // The offer or grant was for this page only.
@@ -98,6 +111,15 @@ export default function HandoffPage() {
         }
 
         const start = async () => {
+            if (
+                DASHBOARD_CHANNEL === 'canary' &&
+                !canaryHomesRef.current?.some(
+                    (home) => home.controllerId === location.controllerId
+                )
+            ) {
+                setPhase({ kind: 'notOnCanary', path: location.path })
+                return
+            }
             if (await dashboardKeyStore.load(location.controllerId)) {
                 await open()
                 return
@@ -130,11 +152,14 @@ export default function HandoffPage() {
 
         const run = location.grant ? collect(location.grant) : start()
         run.catch(() => setPhase({ kind: 'failed', failed: 'refused' }))
-    }, [reprobe, router])
+    }, [homesKnown, reprobe, router])
 
-    return phase.kind === 'working' ? (
-        <HandoffProgress>{phase.message}</HandoffProgress>
-    ) : (
-        <HandoffFallback failed={phase.failed} />
-    )
+    switch (phase.kind) {
+        case 'working':
+            return <HandoffProgress>{phase.message}</HandoffProgress>
+        case 'failed':
+            return <HandoffFallback failed={phase.failed} />
+        case 'notOnCanary':
+            return <HomeNotOnCanary path={phase.path} />
+    }
 }

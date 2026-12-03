@@ -4,6 +4,10 @@ version = "0.0.0"
 edition.workspace = true
 publish = false
 
+[features]
+# Links to a fake Convex over plain HTTP on this machine.
+test-support = []
+
 [dependencies]
 nemu-home.workspace = true
 nemu-protocol.workspace = true
