@@ -20,6 +20,8 @@ import {
 import { isPairAgainReason } from '@nemu/protocol'
 import { Button } from '@nemu/ui/components/button'
 import { Input } from '@nemu/ui/components/input'
+import { ArrowLeftIcon } from 'lucide-react'
+import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
@@ -262,6 +264,7 @@ export default function SetupPage() {
         phase: 'idle',
     })
     const [finishId, setFinishId] = useState<string | null>(null)
+    const [openHomeName, setOpenHomeName] = useState<string | null>(null)
     const [error, setError] = useState<string | null>(null)
     const [pairAgain, setPairAgain] = useState<string | null>(null)
     // Pairing needs non-extractable Web Crypto Ed25519 and X25519 keys
@@ -320,12 +323,12 @@ export default function SetupPage() {
         void (async () => {
             if (!(await dashboardKeyStore.load(rememberedId))) return
             const homes = await convex.query(api.controllers.listMine, {})
-            if (
-                !live ||
-                homes.some((home) => home.controllerId === rememberedId)
-            ) {
-                return
-            }
+            if (!live) return
+            const listed = homes.find(
+                (home) => home.controllerId === rememberedId
+            )
+            setOpenHomeName(listed?.name ?? 'your Home')
+            if (listed) return
             setFinishId(rememberedId)
             setPhase('finish')
         })().catch(() => {})
@@ -428,6 +431,15 @@ export default function SetupPage() {
 
     return (
         <div className="space-y-6">
+            {openHomeName ? (
+                <Link
+                    className="inline-flex items-center gap-1 text-muted-foreground text-sm hover:text-foreground"
+                    href="/"
+                >
+                    <ArrowLeftIcon aria-hidden className="size-4" />
+                    Back to {openHomeName}
+                </Link>
+            ) : null}
             <div className="space-y-2">
                 <p className="font-semibold text-primary text-sm tracking-wide">
                     Nemu
