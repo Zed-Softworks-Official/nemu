@@ -19,6 +19,7 @@ import type {
     HomeMeterDesignation,
     HomeMeterDesignationSelection,
     HouseholdMember,
+    LocalReleaseStatus,
     MatterWifiResponse,
     PatchDeviceRequest,
     PatchOutletRequest,
@@ -119,6 +120,7 @@ export interface ControllerTransport {
     /** Leaving a Home: ends the caller's Membership and all its Access Clients. */
     leaveHome?(): Promise<void>
     getReleaseStatus?(): Promise<UpdateStatusResponse>
+    getLocalReleaseStatus?(): Promise<LocalReleaseStatus>
     /**
      * Passes a browser's Updater link offer to Core, on a Local link only
      * (ADR-0044), and returns Core's signed answer, still unverified.
