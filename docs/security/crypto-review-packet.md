@@ -236,6 +236,8 @@ ADR-0046 adds a pairing authority: a paired Access Client approves a new Access 
 
 **Origin.** Core cannot tell which dashboard origin sent the request. The rule that a handoff targets only the other channel's dashboard is enforced by the dashboards; Core enforces the active approver and the same Account and Membership, and stores the request's `dashboard` value only as the Access Client's label.
 
+**Consent.** The `nemu-pairing` token is a plain Clerk token bound to neither the Controller nor the offered keys, so a stolen session could build an offer for its own keys. The approving dashboard approves without asking only when its own tab started the handoff (a one-time, per-Home `sessionStorage` marker on its origin); otherwise the user must press Pair.
+
 **New: the signed Controller encryption key.** The new dashboard never talks to Core before it holds a grant; the grant comes back through the approver's top-level navigation. So the reply carries Core's encryption key signed with its Ed25519 identity key:
 
 ```

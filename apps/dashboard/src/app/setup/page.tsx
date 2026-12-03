@@ -25,6 +25,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { opensRememberedHome } from '~/components/pairing-gate'
 import { dashboardKeyStore } from '~/lib/access-client-keys'
 import { CONVEX_SITE_URL, localLinkSetupApi } from '~/lib/local-link'
 
@@ -327,7 +328,9 @@ export default function SetupPage() {
             const listed = homes.find(
                 (home) => home.controllerId === rememberedId
             )
-            setOpenHomeName(listed?.name ?? 'your Home')
+            if (opensRememberedHome(homes)) {
+                setOpenHomeName(listed?.name ?? 'your Home')
+            }
             if (listed) return
             setFinishId(rememberedId)
             setPhase('finish')

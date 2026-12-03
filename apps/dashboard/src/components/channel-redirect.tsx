@@ -5,12 +5,11 @@ import { useEffect, useRef } from 'react'
 
 import {
     currentPath,
-    otherDashboardHandoffUrl,
+    handOffToOtherDashboard,
     rememberStayRequest,
     stayRequested,
 } from '~/lib/channel-handoff'
 import { DASHBOARD_CHANNEL } from '~/lib/dashboard-channel'
-import { navigateAway } from '~/lib/navigate-away'
 
 /**
  * Sends a Home on the other Release channel to that channel's dashboard,
@@ -32,12 +31,7 @@ export function ChannelRedirect(props: { children: React.ReactNode }) {
             ({ identity }) => {
                 const channel = identity.releaseChannel
                 if (!channel || channel === DASHBOARD_CHANNEL) return
-                navigateAway(
-                    otherDashboardHandoffUrl(
-                        identity.controllerId,
-                        currentPath()
-                    )
-                )
+                handOffToOtherDashboard(identity.controllerId, currentPath())
             },
             () => {
                 checked.current = false

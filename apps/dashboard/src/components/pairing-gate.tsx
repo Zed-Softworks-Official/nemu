@@ -72,6 +72,14 @@ function nextStep(homes: ListedHome[], hasKeys: boolean): GateStep {
 }
 
 /**
+ * Whether the gate opens the dashboard for the remembered Home once this
+ * browser holds its keys, given the Homes Nemu cloud lists.
+ */
+export function opensRememberedHome(homes: ListedHome[]): boolean {
+    return nextStep(homes, true).kind === 'open'
+}
+
+/**
  * Lets the dashboard open only for a browser that holds Access Client keys
  * for its Home. Every other browser pairs on the home network in the setup
  * wizard: a new browser, an invitee, and one that only holds a bearer token

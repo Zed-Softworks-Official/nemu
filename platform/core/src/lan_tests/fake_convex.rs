@@ -42,6 +42,8 @@ struct Deployment {
     /// Every Claim window report, in order.
     claim_windows: Vec<Value>,
     deregister_failures_left: usize,
+    /// Deregistrations that delete everything but whose answer is lost.
+    deregister_answers_to_lose: usize,
     live_connections: usize,
     /// Setup IDs of the Local link offers Core answered here.
     answered_offers: Vec<String>,
@@ -96,6 +98,10 @@ async fn handle(
             deployment.memberships.clear();
             deployment.invitations.clear();
             deployment.mailbox.clear();
+            if deployment.deregister_answers_to_lose > 0 {
+                deployment.deregister_answers_to_lose -= 1;
+                return refuse(StatusCode::GATEWAY_TIMEOUT, "answer lost");
+            }
             Json(json!({ "ok": true })).into_response()
         }
         "/membership/publish" => {
@@ -237,6 +243,12 @@ impl FakeConvex {
     /// Answers the next `times` deregistrations with a 500.
     pub(super) fn fail_deregistering(&self, times: usize) {
         self.deployment.lock().unwrap().deregister_failures_left = times;
+    }
+
+    /// Deletes everything on the next `times` deregistrations, but answers
+    /// each with an error, as when the answer is lost on the way back.
+    pub(super) fn lose_deregister_answers(&self, times: usize) {
+        self.deployment.lock().unwrap().deregister_answers_to_lose = times;
     }
 }
 
