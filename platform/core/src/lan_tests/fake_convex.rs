@@ -1,9 +1,10 @@
 //! A Convex deployment, faked over plain HTTP on this machine: the
 //! Controller endpoints Core's cloud link calls, with each projection's
 //! signature checked against the Controller's key, as `controllers.ts`,
-//! `membership.ts` and `invitations.ts` do. It has no Relay subscription, so
-//! Core's Relay loop reads its mailbox over HTTP. Production Convex and the
-//! Canary Convex are two instances (ADR-0045).
+//! `membership.ts` and `invitations.ts` do. Core's link to it has no live
+//! functions unless a test asks for them ([`FakeConvex::live`]), so Core's
+//! Relay loop reads its mailbox over HTTP. Production Convex and the Canary
+//! Convex are two instances (ADR-0045).
 
 use std::sync::{Arc, Mutex};
 
@@ -12,13 +13,17 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
+use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
+use tokio::sync::watch;
 
 use nemu_home::relay_crypto::envelope::{SealedRequest, SealedResponse};
 use nemu_home::relay_crypto::invitation::{SignedInvitationProjection, verify_invitation};
 use nemu_home::relay_crypto::projection::{SignedMembershipProjection, verify_projection};
 use nemu_home::relay_crypto::wire::b64url_encode;
 use nemu_relay::ConvexLink;
+use nemu_relay::live::{Listing, Live, LiveConnection, LiveFuture};
+use nemu_relay::registration::ControllerSessions;
 
 use super::fixture::{CONTROLLER_ID, Home};
 
@@ -35,12 +40,17 @@ struct Deployment {
     mailbox: Vec<Value>,
     replies: Vec<Value>,
     deregister_failures_left: usize,
+    live_connections: usize,
+    /// Setup IDs of the Local link offers Core answered here.
+    answered_offers: Vec<String>,
 }
 
 #[derive(Clone)]
 pub(super) struct FakeConvex {
     site_url: String,
     deployment: Arc<Mutex<Deployment>>,
+    /// The Local link offers `setup:offersForMe` lists.
+    offers: Arc<watch::Sender<Vec<Value>>>,
 }
 
 fn session() -> Response {
@@ -123,6 +133,7 @@ impl FakeConvex {
                 controller_key: home.controller_keys().signing_key,
                 ..Deployment::default()
             })),
+            offers: Arc::new(watch::channel(Vec::new()).0),
         };
         let app = Router::new()
             .fallback(post(handle))
@@ -180,9 +191,83 @@ impl FakeConvex {
         })
     }
 
+    /// Core's link to this deployment, with its live functions served too.
+    pub(super) fn live_link(&self, home: &Home) -> ConvexLink {
+        self.link(home).with_live(Arc::new(self.clone()))
+    }
+
+    pub(super) fn live_connections(&self) -> usize {
+        self.read(|deployment| deployment.live_connections)
+    }
+
+    /// Lists a browser's Local link offer on `setup:offersForMe`.
+    pub(super) fn offer(&self, setup_id: &str) {
+        self.offers.send_modify(|offers| {
+            offers.push(json!({
+                "setupId": setup_id,
+                "offer": "browser-offer",
+                "accountId": "owner-1",
+            }))
+        });
+    }
+
+    pub(super) fn answered_offers(&self) -> Vec<String> {
+        self.read(|deployment| deployment.answered_offers.clone())
+    }
+
     /// Answers the next `times` deregistrations with a 500.
     pub(super) fn fail_deregistering(&self, times: usize) {
         self.deployment.lock().unwrap().deregister_failures_left = times;
+    }
+}
+
+/// The live functions: Local link offers, and a Relay mailbox that lists
+/// nothing, so mail reaches only a link without live functions.
+impl Live for FakeConvex {
+    fn connect<'a>(
+        &'a self,
+        _sessions: &'a Arc<ControllerSessions>,
+    ) -> LiveFuture<'a, Arc<dyn LiveConnection>> {
+        self.deployment.lock().unwrap().live_connections += 1;
+        let connection: Arc<dyn LiveConnection> = Arc::new(self.clone());
+        Box::pin(async move { Ok(connection) })
+    }
+}
+
+impl LiveConnection for FakeConvex {
+    fn subscribe<'a>(&'a self, query: &'static str) -> LiveFuture<'a, Listing> {
+        let listing: Listing = match query {
+            "relay:pendingForMe" => {
+                Box::pin(stream::once(async { Ok(json!([])) }).chain(stream::pending()))
+            }
+            "setup:offersForMe" => {
+                let mut offers = self.offers.subscribe();
+                offers.mark_changed();
+                Box::pin(stream::unfold(offers, |mut offers| async move {
+                    offers.changed().await.ok()?;
+                    let listed = Value::Array(offers.borrow_and_update().clone());
+                    Some((Ok(listed), offers))
+                }))
+            }
+            _ => return Box::pin(async move { Err(format!("no query {query}")) }),
+        };
+        Box::pin(async { Ok(listing) })
+    }
+
+    fn mutation<'a>(&'a self, name: &'static str, args: Value) -> LiveFuture<'a, ()> {
+        let done = match name {
+            "setup:answerAsController" => {
+                let setup_id = args["setupId"].as_str().unwrap().to_string();
+                self.deployment
+                    .lock()
+                    .unwrap()
+                    .answered_offers
+                    .push(setup_id);
+                Ok(())
+            }
+            _ => Err(format!("no mutation {name}")),
+        };
+        Box::pin(async { done })
     }
 }
 

@@ -18,13 +18,19 @@ import {
     ownHandoffPath,
     stayRequested,
 } from '~/lib/channel-handoff'
-import { DASHBOARD_CHANNEL } from '~/lib/dashboard-channel'
+import { DASHBOARD_CHANNEL, OTHER_DASHBOARD_URL } from '~/lib/dashboard-channel'
 
 const PAIRING_CHECK_TIMEOUT_MS = 15_000
 
+const TO_SETUP = {
+    kind: 'go',
+    path: '/setup',
+    message: 'Redirecting to setup…',
+} as const satisfies GateStep
+
 type GateStep =
     | { kind: 'open' }
-    | { kind: 'go'; path: string }
+    | { kind: 'go'; path: string; message: string }
     | { kind: 'choose' }
     | { kind: 'notOnCanary' }
 
@@ -35,11 +41,15 @@ type GateStep =
  */
 function nextStep(homes: ListedHome[], hasKeys: boolean): GateStep {
     if (DASHBOARD_CHANNEL === 'stable') {
-        return hasKeys && homes.length > 0
-            ? { kind: 'open' }
-            : { kind: 'go', path: '/setup' }
+        return hasKeys && homes.length > 0 ? { kind: 'open' } : TO_SETUP
     }
-    if (homes.length === 0) return { kind: 'go', path: '/no-homes' }
+    if (homes.length === 0) {
+        return {
+            kind: 'go',
+            path: '/no-homes',
+            message: 'None of your Homes are on Canary…',
+        }
+    }
     const remembered = getRememberedControllerId()
     const home = remembered
         ? homes.find((listed) => listed.controllerId === remembered)
@@ -49,10 +59,11 @@ function nextStep(homes: ListedHome[], hasKeys: boolean): GateStep {
     if (remembered && !home) return { kind: 'notOnCanary' }
     if (!home) return { kind: 'choose' }
     if (remembered && hasKeys) return { kind: 'open' }
-    if (stayRequested()) return { kind: 'go', path: '/setup' }
+    if (stayRequested()) return TO_SETUP
     return {
         kind: 'go',
         path: ownHandoffPath(home.controllerId, currentPath()),
+        message: `Pairing this dashboard through ${new URL(OTHER_DASHBOARD_URL).host}…`,
     }
 }
 
@@ -146,7 +157,7 @@ export function PairingGate(props: { children: React.ReactNode }) {
     }
 
     if (homes && step?.kind === 'choose') {
-        return <ChooseCanaryHome homes={homes} />
+        return <ChooseCanaryHome homes={homes} path={currentPath()} />
     }
 
     if (homes && step?.kind === 'notOnCanary') {
@@ -154,7 +165,7 @@ export function PairingGate(props: { children: React.ReactNode }) {
             <main className="flex min-h-svh items-center justify-center bg-background p-6">
                 <div className="w-full max-w-md space-y-6">
                     <HomeNotOnCanary path={currentPath()} />
-                    <CanaryHomeList homes={homes} />
+                    <CanaryHomeList homes={homes} path={currentPath()} />
                     <OtherHomesLink className="text-center text-muted-foreground text-sm" />
                 </div>
             </main>
@@ -164,7 +175,9 @@ export function PairingGate(props: { children: React.ReactNode }) {
     if (pairingLoss || step?.kind !== 'open') {
         return (
             <div className="flex min-h-svh items-center justify-center text-muted-foreground text-sm">
-                Redirecting to setup…
+                {step?.kind === 'go' && !pairingLoss
+                    ? step.message
+                    : TO_SETUP.message}
             </div>
         )
     }

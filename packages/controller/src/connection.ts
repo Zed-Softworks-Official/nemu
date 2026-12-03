@@ -181,6 +181,11 @@ export type ControllerConnectionOptions = {
      * mDNS first, passes longer.
      */
     localLinkTimeoutMs?: number
+    /**
+     * Starts the Local link timeout as a signal that aborts when it runs
+     * out. Default `AbortSignal.timeout`.
+     */
+    localLinkDeadline?: (timeoutMs: number) => AbortSignal
     /** How often to retry a Local link while on the Relay. Default 60 s. */
     localLinkRetryMs?: number
     /**
@@ -1109,7 +1114,9 @@ export class ControllerConnection {
         this.localLinkTriedAt = Date.now()
         const opening = AbortSignal.any([
             signal,
-            AbortSignal.timeout(this.localLinkTimeoutMs()),
+            (this.options.localLinkDeadline ?? AbortSignal.timeout)(
+                this.localLinkTimeoutMs()
+            ),
         ])
         const created = this.connectors.createLocalLinkTransport({
             controllerId,
