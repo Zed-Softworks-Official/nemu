@@ -7,17 +7,18 @@
 
 import {
     ApiError,
-    type PairingGrant,
-    pairingGrantSchema,
+    type ApprovedChannelHandoff,
+    approvedChannelHandoffSchema,
     type ReleaseChannel,
     releaseChannelSchema,
 } from '@nemu/protocol'
 import {
-    acceptableEncryptionKey,
     acceptableSigningKey,
     b64urlDecode,
     b64urlEncode,
+    ControllerEncryptionKeyError,
     deriveControllerId,
+    verifyControllerEncryptionKey,
 } from '@nemu/protocol/relay-crypto'
 import { z } from 'zod'
 import type {
@@ -46,12 +47,13 @@ export const channelHandoffOfferSchema = z.object({
 export type ChannelHandoffOffer = z.infer<typeof channelHandoffOfferSchema>
 
 /**
- * What the approving dashboard hands back: the new Access Client's grant,
- * and the Controller keys the approver pinned at its own pairing, base64url.
+ * What the approving dashboard hands back: the Controller's reply, with the
+ * new Access Client's grant and the Controller's signed encryption key, and
+ * the Controller signing key the approver pinned at its own pairing,
+ * base64url.
  */
-export const channelHandoffGrantSchema = pairingGrantSchema.extend({
+export const channelHandoffGrantSchema = approvedChannelHandoffSchema.extend({
     controllerSigningKey: z.string().min(1),
-    controllerEncryptionKey: z.string().min(1),
 })
 export type ChannelHandoffGrant = z.infer<typeof channelHandoffGrantSchema>
 
@@ -69,18 +71,14 @@ export async function createChannelHandoffOffer(input: {
     }
 }
 
-/** The grant for an approved offer, with the approver's pinned keys. */
+/** The grant for an approved offer, with the approver's pinned signing key. */
 export function channelHandoffGrant(
-    paired: PairingGrant,
-    pinned: Pick<
-        AccessClientEnrollment,
-        'controllerSigningKey' | 'controllerEncryptionKey'
-    >
+    approved: ApprovedChannelHandoff,
+    pinned: Pick<AccessClientEnrollment, 'controllerSigningKey'>
 ): ChannelHandoffGrant {
     return {
-        ...paired,
+        ...approved,
         controllerSigningKey: b64urlEncode(pinned.controllerSigningKey),
-        controllerEncryptionKey: b64urlEncode(pinned.controllerEncryptionKey),
     }
 }
 
@@ -91,11 +89,24 @@ function invalidGrant(): ApiError {
     )
 }
 
+function signedEncryptionKey(
+    grant: ChannelHandoffGrant,
+    controllerId: string,
+    signingKey: Uint8Array
+): Uint8Array {
+    try {
+        return verifyControllerEncryptionKey(grant, controllerId, signingKey)
+    } catch (error) {
+        if (error instanceof ControllerEncryptionKeyError) throw invalidGrant()
+        throw error
+    }
+}
+
 /**
  * Keeps `keys` with the grant a Channel handoff returned, on the new
  * dashboard. The Controller signing key must derive `controllerId`
- * (ADR-0041), and the grant must be signed by it for exactly `keys`; the
- * encryption key comes from the approver, who pinned it when it paired.
+ * (ADR-0041), and must have signed both the grant, for exactly `keys`, and
+ * the Controller encryption key.
  */
 export async function collectChannelHandoff(input: {
     controllerId: string
@@ -105,16 +116,14 @@ export async function collectChannelHandoff(input: {
 }): Promise<AccessClientEnrollment> {
     const { grant, controllerId, keys } = input
     const signingKey = b64urlDecode(grant.controllerSigningKey)
-    const encryptionKey = b64urlDecode(grant.controllerEncryptionKey)
     if (
         signingKey?.length !== 32 ||
-        encryptionKey?.length !== 32 ||
         !acceptableSigningKey(signingKey) ||
-        !acceptableEncryptionKey(encryptionKey) ||
         deriveControllerId(signingKey) !== controllerId
     ) {
         throw invalidGrant()
     }
+    const encryptionKey = signedEncryptionKey(grant, controllerId, signingKey)
     const enrollment = verifiedEnrollment(
         grant,
         controllerId,

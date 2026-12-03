@@ -640,9 +640,11 @@ describe('Channel handoff over Relay (ADR-0046)', () => {
         accessClientId: 'ac-2',
         membershipId: 'mem-1',
         grant: 'eyJ.eyJ.sig',
+        controllerEncryptionKey: 'controller-encryption-key',
+        controllerEncryptionKeySignature: 'controller-signature',
     }
 
-    it('seals the offer like any request and reads the grant', async () => {
+    it('seals the offer like any request and reads the grant and the signed encryption key', async () => {
         await withRelay(
             {
                 answer: (message) =>

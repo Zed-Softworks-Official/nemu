@@ -15,6 +15,7 @@ import {
     type AccessClientApprovalDecision,
     ApiError,
     type ApplyUpdateResponse,
+    type ApprovedChannelHandoff,
     type AssignRoomRequest,
     type ChannelHandoffRequest,
     type CommandResult,
@@ -37,7 +38,6 @@ import {
     LOCAL_LINK_ONLY_REQUESTS,
     MAINTENANCE_ERROR_CODE,
     type MatterWifiResponse,
-    type PairingGrant,
     type PatchDeviceRequest,
     type PatchRoomRequest,
     type PermitJoinResponse,
@@ -62,6 +62,7 @@ import {
     type UpdateStatusResponse,
     type UpdateStep,
 } from '@nemu/protocol'
+import { b64urlEncode } from '@nemu/protocol/relay-crypto'
 import {
     type AccessClientKeyStore,
     type AccessClientKeys,
@@ -476,7 +477,7 @@ export class FakeController {
     approveChannelHandoff(
         offer: Omit<ChannelHandoffRequest, 'type'>,
         via: TransportMode
-    ): PairingGrant {
+    ): ApprovedChannelHandoff {
         if (this.channelHandoffRefusal) {
             throw new ApiError(
                 this.channelHandoffRefusal,
@@ -504,6 +505,8 @@ export class FakeController {
             accessClientId,
             membershipId,
             grant: 'fake.grant.signature',
+            controllerEncryptionKey: b64urlEncode(new Uint8Array(32).fill(2)),
+            controllerEncryptionKeySignature: 'fake-signature',
         }
     }
 
@@ -1423,7 +1426,7 @@ export class FakeTransport implements ControllerTransport {
 
     async approveChannelHandoff(
         offer: Omit<ChannelHandoffRequest, 'type'>
-    ): Promise<PairingGrant> {
+    ): Promise<ApprovedChannelHandoff> {
         this.authorize()
         return this.controller.approveChannelHandoff(offer, this.mode)
     }
@@ -1652,8 +1655,8 @@ export async function pairFakeAccessClient(
 
 /**
  * Keeps `keys` with a fake Controller's Channel handoff grant, as
- * `collectChannelHandoff` does with a real one. The fake's grant and pinned
- * keys are placeholders, which `collectChannelHandoff` would refuse.
+ * `collectChannelHandoff` does with a real one. The fake's grant, keys and
+ * signatures are placeholders, which `collectChannelHandoff` would refuse.
  */
 export async function collectFakeChannelHandoff(
     keyStore: AccessClientKeyStore,
