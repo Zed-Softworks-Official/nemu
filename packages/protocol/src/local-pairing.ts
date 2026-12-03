@@ -17,6 +17,7 @@ import {
     pairingExchangeRequestSchema,
     pairingExchangeResponseSchema,
     pairingSecretSchema,
+    releaseChannelSchema,
     startPairingResponseSchema,
 } from './api.ts'
 import {
@@ -185,6 +186,45 @@ export const accessClientApprovalRelayReplySchemas = [
         type: z.literal('accessClientApproval'),
     }),
 ] as const
+
+/**
+ * Channel handoff (ADR-0046): a paired Access Client approves a new Access
+ * Client for its own Membership on the other channel's dashboard, on a
+ * Local link or over the Relay. The new Access Client's public keys and
+ * `nemu-pairing` token reach the approver by a top-level navigation; the
+ * Controller pairs them only for the approver's own Account.
+ */
+export const channelHandoffRequestSchema = z.object({
+    type: z.literal('approveChannelHandoff'),
+    /** The dashboard the new Access Client belongs to. */
+    dashboard: releaseChannelSchema,
+    /** The new Access Client's `nemu-pairing` token. */
+    pairingToken: z.string().min(1),
+    /** The new Access Client's Ed25519 public key, base64url. */
+    signingKey: z.string().min(1),
+    /** The new Access Client's X25519 public key, base64url. */
+    encryptionKey: z.string().min(1),
+})
+export type ChannelHandoffRequest = z.infer<typeof channelHandoffRequestSchema>
+
+/**
+ * The new Access Client's grant, bound to keys only it holds, and the
+ * Controller's encryption key signed by its identity key (NEM-379), so the
+ * new Access Client doesn't take that key on the approver's word.
+ */
+export const approvedChannelHandoffSchema = pairingGrantSchema.extend({
+    /** base64url. */
+    controllerEncryptionKey: z.string().min(1),
+    /** base64url. */
+    controllerEncryptionKeySignature: z.string().min(1),
+})
+export type ApprovedChannelHandoff = z.infer<
+    typeof approvedChannelHandoffSchema
+>
+
+export const channelHandoffReplySchema = approvedChannelHandoffSchema.extend({
+    type: z.literal('channelHandoff'),
+})
 
 /**
  * Pairing on a Local link (ADR-0039, ADR-0044): what a client with no

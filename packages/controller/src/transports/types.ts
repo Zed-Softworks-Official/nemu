@@ -3,7 +3,9 @@ import type {
     AccessClientApproval,
     AccessClientApprovalDecision,
     ApplyUpdateResponse,
+    ApprovedChannelHandoff,
     AssignRoomRequest,
+    ChannelHandoffRequest,
     CommandResult,
     CommissionRequest,
     CommissionResponse,
@@ -17,6 +19,7 @@ import type {
     HomeMeterDesignation,
     HomeMeterDesignationSelection,
     HouseholdMember,
+    LocalReleaseStatus,
     MatterWifiResponse,
     PatchDeviceRequest,
     PatchOutletRequest,
@@ -104,11 +107,20 @@ export interface ControllerTransport {
         approvalId: string,
         decision: AccessClientApprovalDecision
     ): Promise<AccessClientApproval>
+    /**
+     * Channel handoff (ADR-0046): pairs the other dashboard's new Access
+     * Client for this Membership. Returns its grant and the Controller's
+     * signed encryption key, unverified.
+     */
+    approveChannelHandoff?(
+        handoff: Omit<ChannelHandoffRequest, 'type'>
+    ): Promise<ApprovedChannelHandoff>
     /** Access Client revocation for the calling Access Client only. */
     revokeCurrentAccessClient?(): Promise<void>
     /** Leaving a Home: ends the caller's Membership and all its Access Clients. */
     leaveHome?(): Promise<void>
     getReleaseStatus?(): Promise<UpdateStatusResponse>
+    getLocalReleaseStatus?(): Promise<LocalReleaseStatus>
     /**
      * Passes a browser's Updater link offer to Core, on a Local link only
      * (ADR-0044), and returns Core's signed answer, still unverified.

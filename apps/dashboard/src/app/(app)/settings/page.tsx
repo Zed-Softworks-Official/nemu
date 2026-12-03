@@ -18,6 +18,7 @@ import type {
     AccessClient,
     AccessClientApproval,
     HouseholdMember,
+    LocalReleaseStatus,
     ReleaseChannel,
     UpdateResult,
 } from '@nemu/protocol'
@@ -59,9 +60,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PageHeader } from '~/components/dashboard/page-header'
 import { env } from '~/env'
 import { dashboardKeyStore } from '~/lib/access-client-keys'
+import { currentPath, handOffToOtherDashboard } from '~/lib/channel-handoff'
+import { DASHBOARD_CHANNEL } from '~/lib/dashboard-channel'
 
 type ReleaseReadState =
     | { kind: 'idle' }
+    | { kind: 'reading' }
     | { kind: 'checking' }
     | { kind: 'current' }
     | { kind: 'newer'; platformVersion?: string }
@@ -93,9 +97,11 @@ export default function SettingsPage() {
         isAuthenticated ? {} : 'skip'
     )
 
-    const controller = controllers?.[0]
     const controllerId =
-        controller?.controllerId ?? getRememberedControllerId() ?? '—'
+        getRememberedControllerId() ?? controllers?.[0]?.controllerId ?? null
+    const controller = controllers?.find(
+        (listed) => listed.controllerId === controllerId
+    )
     const connected = status.mode === 'lan' || status.mode === 'relay'
 
     const [members, setMembers] = useState<HouseholdMember[]>([])
@@ -123,8 +129,7 @@ export default function SettingsPage() {
     const [rollbackError, setRollbackError] = useState<string | null>(null)
     const [busyChannel, setBusyChannel] = useState(false)
     const [channelError, setChannelError] = useState<string | null>(null)
-    const updateStateRef = useRef(updateState)
-    updateStateRef.current = updateState
+    const latestReleaseRead = useRef(0)
 
     const myEmail = user?.primaryEmailAddress?.emailAddress?.toLowerCase()
     const me = members.find(
@@ -161,18 +166,30 @@ export default function SettingsPage() {
     }, [loadHousehold])
 
     // Every active Membership can read the installed Release; only Owners
-    // see the update actions (NEM-95).
+    // see the update actions (NEM-95). The local part shows first; the
+    // newer Release waits for the channel manifest. The latest read wins.
     const readRelease = useCallback(async () => {
         if (!connected) return
-        if (updateStateRef.current.kind === 'checking') return
-        setUpdateState({ kind: 'checking' })
+        const read = ++latestReleaseRead.current
+        const latest = () => read === latestReleaseRead.current
+        const showLocal = (local: LocalReleaseStatus) => {
+            setPlatformVersion(local.platformVersion)
+            setReleaseChannel(local.channel)
+            setLastUpdateResult(local.lastUpdateResult ?? null)
+            setRollbackSnapshotAvailable(local.rollbackSnapshotAvailable)
+            setRollbackStuck(local.rollbackStuck)
+        }
+        setUpdateState({ kind: 'reading' })
         try {
-            const report = await getReleaseStatus()
-            setPlatformVersion(report.platformVersion)
-            setReleaseChannel(report.channel)
-            setLastUpdateResult(report.lastUpdateResult ?? null)
-            setRollbackSnapshotAvailable(report.rollbackSnapshotAvailable)
-            setRollbackStuck(report.rollbackStuck)
+            const report = await getReleaseStatus({
+                onLocalStatus: (local) => {
+                    if (!latest()) return
+                    showLocal(local)
+                    setUpdateState({ kind: 'checking' })
+                },
+            })
+            if (!latest()) return
+            showLocal(report)
             setUpdateState(
                 report.newerReleaseAvailable
                     ? {
@@ -183,6 +200,7 @@ export default function SettingsPage() {
                     : { kind: 'current' }
             )
         } catch (err) {
+            if (!latest()) return
             setPlatformVersion(null)
             setReleaseChannel(null)
             setLastUpdateResult(null)
@@ -245,6 +263,11 @@ export default function SettingsPage() {
         setChannelError(null)
         try {
             await switchReleaseChannel(channel)
+            if (channel !== DASHBOARD_CHANNEL && controllerId) {
+                handOffToOtherDashboard(controllerId, currentPath())
+                void readRelease()
+                return
+            }
             await readRelease()
         } catch (err) {
             setChannelError(
@@ -272,7 +295,7 @@ export default function SettingsPage() {
             setInviteError('Enter the Google account email to invite.')
             return
         }
-        if (controllerId === '—') {
+        if (!controllerId) {
             setInviteError('Controller is not linked yet.')
             return
         }
@@ -300,7 +323,7 @@ export default function SettingsPage() {
     }
 
     async function handleRemoveMember(member: HouseholdMember) {
-        if (controllerId === '—') return
+        if (!controllerId) return
         try {
             // Removing a Member ends its Membership, and revoking a pending
             // one revokes the Invitation; the Controller publishes both.
@@ -326,7 +349,7 @@ export default function SettingsPage() {
 
     /** Drops this browser's keys and Home on this browser only. */
     async function clearThisBrowser() {
-        if (controllerId && controllerId !== '—') {
+        if (controllerId) {
             await dashboardKeyStore.clear(controllerId).catch(() => {})
         }
         discardLegacyClientTokens()
@@ -414,7 +437,7 @@ export default function SettingsPage() {
                                         Controller ID
                                     </p>
                                     <p className="mt-1 break-all font-mono text-sm">
-                                        {controllerId}
+                                        {controllerId ?? '—'}
                                     </p>
                                 </div>
                                 <div>
@@ -469,6 +492,7 @@ export default function SettingsPage() {
                                             !rollbackStuck
                                         }
                                         canRefresh={
+                                            updateState.kind !== 'reading' &&
                                             updateState.kind !== 'checking' &&
                                             !busyInstall &&
                                             !busyRollback &&
@@ -742,8 +766,10 @@ function releaseChannelLabel(channel: string | null): string {
 function updateStatusCopy(state: ReleaseReadState): string {
     switch (state.kind) {
         case 'idle':
-        case 'checking':
+        case 'reading':
             return 'Reading the installed Release…'
+        case 'checking':
+            return 'Checking for a newer Release…'
         case 'current':
             return 'No newer Release is available.'
         case 'newer':

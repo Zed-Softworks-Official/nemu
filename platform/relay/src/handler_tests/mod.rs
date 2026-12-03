@@ -215,7 +215,7 @@ impl Home {
     }
 
     async fn exchange(&self, client: &Client, sent: &Sent) -> Value {
-        self.exchange_on(RequestPath::Relay, client, sent).await
+        self.exchange_on(RequestPath::RELAY, client, sent).await
     }
 
     async fn exchange_on(&self, path: RequestPath, client: &Client, sent: &Sent) -> Value {
@@ -377,7 +377,7 @@ async fn a_full_day_of_health_trend_arrives_in_replies_convex_accepts() {
             &format!("r{page}"),
             json!({ "type": "getHealthTrend", "since": since }),
         );
-        let sealed = home.mailbox.deliver(RequestPath::Relay, &sent.sealed).await;
+        let sealed = home.mailbox.deliver(RequestPath::RELAY, &sent.sealed).await;
         let ciphertext = serde_json::to_value(&sealed).unwrap()["ciphertext"]
             .as_str()
             .unwrap()
@@ -495,7 +495,7 @@ async fn envelopes_for_another_home_or_garbled_ones_are_dropped() {
     let sent = client.seal_with(header, &json!({ "type": "getSession" }), &client.signing);
     assert!(
         home.mailbox
-            .deliver(RequestPath::Relay, &sent.sealed)
+            .deliver(RequestPath::RELAY, &sent.sealed)
             .await
             .is_none()
     );
@@ -504,7 +504,7 @@ async fn envelopes_for_another_home_or_garbled_ones_are_dropped() {
     sent.sealed.enc = "!!".into();
     assert!(
         home.mailbox
-            .deliver(RequestPath::Relay, &sent.sealed)
+            .deliver(RequestPath::RELAY, &sent.sealed)
             .await
             .is_none()
     );
@@ -605,7 +605,7 @@ async fn a_request_signed_by_another_key_gets_no_reply() {
     // `bad_signature` would let Convex make a client drop its keys.
     assert!(
         home.mailbox
-            .deliver(RequestPath::Relay, &sent.sealed)
+            .deliver(RequestPath::RELAY, &sent.sealed)
             .await
             .is_none()
     );
@@ -634,7 +634,7 @@ async fn a_tampered_request_earns_no_reply_its_sender_accepts() {
     for tampered in [flipped, recounted, extended] {
         assert!(
             home.mailbox
-                .deliver(RequestPath::Relay, &tampered)
+                .deliver(RequestPath::RELAY, &tampered)
                 .await
                 .is_none()
         );
@@ -647,7 +647,7 @@ async fn a_tampered_request_earns_no_reply_its_sender_accepts() {
     expired.header.expires_at = now_ms() - CLOCK_SKEW - 1_000;
     let reply = home
         .mailbox
-        .deliver(RequestPath::Relay, &expired)
+        .deliver(RequestPath::RELAY, &expired)
         .await
         .expect("an expired request is answered");
     assert_eq!(
@@ -863,7 +863,7 @@ async fn local_link_only_actions_are_refused_over_the_relay_and_pass_on_a_local_
     ];
     for (action, (code, message)) in cases {
         let sent = client.seal("relay", action);
-        let refused = home.exchange_on(RequestPath::Relay, &client, &sent).await;
+        let refused = home.exchange_on(RequestPath::RELAY, &client, &sent).await;
         assert_eq!(error_code(&refused), code, "{refused}");
         assert_eq!(refused["error"]["message"], message, "{refused}");
         for secret in ["34970112332", "hunter2"] {
@@ -979,7 +979,7 @@ async fn a_device_is_read_patched_and_its_outlet_renamed_on_either_path() {
     let room_id = room["room"]["id"].as_str().unwrap().to_string();
 
     for (path, name) in [
-        (RequestPath::Relay, "Desk strip"),
+        (RequestPath::RELAY, "Desk strip"),
         (home.local_link(), "Shelf strip"),
     ] {
         let sent = client.seal("get", json!({ "type": "getDevice", "deviceId": device_id }));
@@ -1060,7 +1060,7 @@ struct Watching {
 
 impl Client {
     async fn watch(&mut self, home: &Home, request_id: &str, renews: Option<&str>) -> Watching {
-        self.watch_on(home, RequestPath::Relay, request_id, renews)
+        self.watch_on(home, RequestPath::RELAY, request_id, renews)
             .await
     }
 
@@ -1267,19 +1267,30 @@ use nemu_home::commissioning_progress::{
     parse_commissioning_progress,
 };
 use nemu_home::events::{DeviceEvent, InterviewStatus};
+use nemu_home::pairing::outbox::ConvexDeployment;
+
+use crate::watches::RelayPush;
 
 /// Runs the push loop as the Relay client does, returning its sealed pushes.
-fn push_loop(home: &Home) -> tokio::sync::mpsc::Receiver<SealedPush> {
+fn push_loop(home: &Home) -> tokio::sync::mpsc::Receiver<RelayPush> {
     let (out, sealed) = tokio::sync::mpsc::channel(16);
     tokio::spawn(CapabilityPushes::new(home.state().clone()).run(out));
     sealed
 }
 
-async fn next_push(sealed: &mut tokio::sync::mpsc::Receiver<SealedPush>) -> SealedPush {
+/// The next Relay push, and the Convex deployment it goes through.
+async fn next_relay_push(sealed: &mut tokio::sync::mpsc::Receiver<RelayPush>) -> RelayPush {
     tokio::time::timeout(std::time::Duration::from_secs(5), sealed.recv())
         .await
         .expect("a push within 5 s")
         .expect("the push loop is running")
+}
+
+/// The next Relay push, which goes through production Convex.
+async fn next_push(sealed: &mut tokio::sync::mpsc::Receiver<RelayPush>) -> SealedPush {
+    let (deployment, push) = next_relay_push(sealed).await;
+    assert_eq!(deployment, ConvexDeployment::Production);
+    push
 }
 
 async fn next_link_push(pushes: &mut crate::Pushes) -> SealedPush {
@@ -1350,6 +1361,32 @@ async fn a_push_goes_down_an_open_local_link_and_never_also_over_the_relay() {
     assert_eq!(
         laptop.open_push(&mut laptop_on_relay, &by_watch["laptop-relay"])["step"],
         STEPS[2]
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_watch_started_through_the_canary_convex_pushes_through_it() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut phone = home.client("user_owner", "owner", 1).await;
+    let mut relay = push_loop(&home);
+    let mut phone_on_canary = phone
+        .watch_on(
+            &home,
+            RequestPath::Relay(ConvexDeployment::Canary),
+            "phone-canary",
+            None,
+        )
+        .await;
+
+    adapter_step(&home, step(0));
+
+    let (deployment, push) = next_relay_push(&mut relay).await;
+    assert_eq!(deployment, ConvexDeployment::Canary);
+    assert_eq!(
+        phone.open_push(&mut phone_on_canary, &push)["step"],
+        STEPS[0]
     );
 }
 
@@ -1569,12 +1606,12 @@ impl Home {
         let sessions = ControllerSessions::new(
             Box::new(Unreachable),
             state.home.identity.clone(),
-            state.home.system.clone(),
+            Some(state.home.system.clone()),
         );
         state.convex = Some(crate::ConvexLink {
             site_url: "https://127.0.0.1:9".to_string(),
             sessions: Arc::new(sessions),
-            cloud_url_override: None,
+            live: Arc::new(crate::live::ConvexLive::new("https://127.0.0.1:9")),
         });
         Self {
             mailbox: Mailbox { state },

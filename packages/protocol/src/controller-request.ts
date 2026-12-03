@@ -9,6 +9,7 @@ import {
     createRoomRequestSchema,
     deleteRoomRequestSchema,
     householdMemberSchema,
+    localReleaseStatusSchema,
     matterWifiResponseSchema,
     patchDeviceMessageSchema,
     patchOutletRequestSchema,
@@ -45,6 +46,8 @@ import {
     accessClientApprovalEventSchema,
     accessClientApprovalRelayReplySchemas,
     accessClientApprovalRelayRequestSchemas,
+    channelHandoffReplySchema,
+    channelHandoffRequestSchema,
 } from './local-pairing.ts'
 import { signedLocalLinkAnswerSchema } from './relay-crypto/local-link-answer.ts'
 import {
@@ -157,6 +160,8 @@ export const controllerRequestSchema = z.union([
     z.object({ type: z.literal('revokeCurrent') }),
     /** Access Client approval (ADR-0039): list and decide over Relay. */
     ...accessClientApprovalRelayRequestSchemas,
+    /** Channel handoff (ADR-0046): on a Local link or over Relay. */
+    channelHandoffRequestSchema,
     /** Leaving a Home: ends the caller's own Membership. */
     z.object({ type: z.literal('leaveHome') }),
     z.object({ type: z.literal('getCapabilitySnapshot') }),
@@ -176,6 +181,8 @@ export const controllerRequestSchema = z.union([
     exportHistoryBackupMessageSchema,
     importHistoryBackupMessageSchema,
     z.object({ type: z.literal('releaseStatus') }),
+    /** Older Controllers answer `unsupported_action`. */
+    z.object({ type: z.literal('localReleaseStatus') }),
     applyUpdateRequestSchema.extend({ type: z.literal('installRelease') }),
     z.object({ type: z.literal('rollbackRelease') }),
     z.object({
@@ -239,6 +246,7 @@ export const controllerReplySchema = z.union([
         accessClients: z.array(accessClientSchema),
     }),
     ...accessClientApprovalRelayReplySchemas,
+    channelHandoffReplySchema,
     capabilitySnapshotEventSchema,
     capabilityChangeEventSchema,
     z.object({ type: z.literal('capabilityWatchAck') }),
@@ -249,6 +257,9 @@ export const controllerReplySchema = z.union([
     historyBackupRestoredSchema,
     releaseStatusSchema.extend({
         type: z.literal('releaseStatus'),
+    }),
+    localReleaseStatusSchema.extend({
+        type: z.literal('localReleaseStatus'),
     }),
     applyUpdateResponseSchema.extend({
         type: z.literal('installRelease'),

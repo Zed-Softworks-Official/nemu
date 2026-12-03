@@ -227,3 +227,25 @@ lv_cat("nemu-local-link-answer-v1", controllerId, publicKey, offer, answer, fing
 **Code.** Rust: `platform/home/src/relay_crypto/local_link_answer.rs`. TypeScript: `packages/protocol/src/relay-crypto/local-link-answer.ts` (`signLocalLinkAnswer`, `verifyLocalLinkAnswer`). The route rule is in `platform/local-link/src/route.rs`.
 
 **Evidence.** Shared vectors in `packages/protocol/testdata/relay-crypto/local-link-answers.json`, checked by both languages, including a tampered answer and a wrong Controller ID.
+
+## Addendum: Channel handoff (NEM-371, NEM-379)
+
+ADR-0046 adds a pairing authority: a paired Access Client approves a new Access Client for its own Membership on the other channel's dashboard (`app.nemu.sh` ↔ `canary.nemu.sh`), over a Local link or Relay.
+
+**Request.** The approver sends the sealed, signed request `approveChannelHandoff` (item 3) carrying the new client's public keys and its `nemu-pairing` token. Core refuses it unless the approver is an active Access Client of an active Membership and the token verifies and names the approver's own Account. The Access grant binds only the new client's keys.
+
+**Origin.** Core cannot tell which dashboard origin sent the request. The rule that a handoff targets only the other channel's dashboard is enforced by the dashboards; Core enforces the active approver and the same Account and Membership, and stores the request's `dashboard` value only as the Access Client's label.
+
+**Consent.** The `nemu-pairing` token is a plain Clerk token bound to neither the Controller nor the offered keys, so a stolen session could build an offer for its own keys. The approving dashboard approves without asking only when its own tab started the handoff (a one-time, per-Home `sessionStorage` marker on its origin); otherwise the user must press Pair.
+
+**New: the signed Controller encryption key.** The new dashboard never talks to Core before it holds a grant; the grant comes back through the approver's top-level navigation. So the reply carries Core's encryption key signed with its Ed25519 identity key:
+
+```
+lv_cat("nemu-controller-encryption-key-v1", controllerId, identityKey, encryptionKey)
+```
+
+Before saving anything, the new dashboard checks that the identity key derives the Controller ID it expected (ADR-0041), that the signature verifies, and that the grant names its own keys. An approver can't substitute an encryption key Core did not sign.
+
+**Code.** Rust: `platform/home/src/relay_crypto/controller_encryption_key.rs`, used by `platform/home/src/pairing/channel_handoff.rs`. TypeScript: `packages/protocol/src/relay-crypto/controller-encryption-key.ts`, checked in `collectChannelHandoff` (`packages/controller`).
+
+**Evidence.** Shared vectors in `packages/protocol/testdata/relay-crypto/vectors.json`: one signed key and four rejections, checked by both languages. The Core LAN tests (`channel_handoff_tests`) cover a swapped key and a wrong identity key.

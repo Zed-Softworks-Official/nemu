@@ -60,6 +60,11 @@ pub enum Request {
         client: String,
         offer: String,
     },
+    /// The Canary Convex site URL `channel`'s verified manifest names. It
+    /// saves no channel and installs nothing; Core asks before it switches.
+    CanaryConvexSiteUrl {
+        channel: ReleaseChannel,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -73,12 +78,35 @@ pub struct SwitchOutcome {
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", untagged)]
 pub enum Response {
-    Status { ok: bool, status: ReleaseStatus },
-    Maintenance { ok: bool, maintenance: bool },
-    Started { ok: bool, started: bool },
-    Switched { ok: bool, switch: SwitchOutcome },
-    Linked { ok: bool, link: LinkAnswer },
-    Error { ok: bool, error: String },
+    Status {
+        ok: bool,
+        status: ReleaseStatus,
+    },
+    Maintenance {
+        ok: bool,
+        maintenance: bool,
+    },
+    Started {
+        ok: bool,
+        started: bool,
+    },
+    Switched {
+        ok: bool,
+        switch: SwitchOutcome,
+    },
+    Linked {
+        ok: bool,
+        link: LinkAnswer,
+    },
+    Error {
+        ok: bool,
+        error: String,
+    },
+    CanaryConvex {
+        ok: bool,
+        #[serde(rename = "canaryConvexSiteUrl")]
+        canary_convex_site_url: Option<String>,
+    },
 }
 
 impl Response {
@@ -100,6 +128,7 @@ pub trait UpdaterOps: Send + Sync {
     fn start_rollback(&self) -> Result<(), String>;
     fn switch_channel(&self, channel: ReleaseChannel) -> Result<SwitchOutcome, String>;
     fn open_link(&self, client: &str, offer: &str) -> Result<LinkAnswer, String>;
+    fn canary_convex_site_url(&self, channel: ReleaseChannel) -> Result<Option<String>, String>;
 }
 
 /// Answers one request line.
@@ -135,6 +164,13 @@ pub fn handle_line(line: &str, ops: &dyn UpdaterOps) -> Response {
         Request::OpenLink { client, offer } => ops
             .open_link(&client, &offer)
             .map(|link| Response::Linked { ok: true, link }),
+        Request::CanaryConvexSiteUrl { channel } => {
+            ops.canary_convex_site_url(channel)
+                .map(|canary_convex_site_url| Response::CanaryConvex {
+                    ok: true,
+                    canary_convex_site_url,
+                })
+        }
     };
     result.unwrap_or_else(Response::error)
 }
@@ -350,6 +386,13 @@ impl UpdaterOps for HostOps {
             .ok_or_else(|| "the Updater link endpoint is not running".to_string())?
             .answer(client, offer)
     }
+
+    fn canary_convex_site_url(&self, channel: ReleaseChannel) -> Result<Option<String>, String> {
+        crate::host::with_host_env(&self.controller_dir, |env| {
+            crate::channel::canary_convex_site_url_of(channel, env)
+        })
+        .map_err(|error| error.to_string())
+    }
 }
 
 #[cfg(test)]
@@ -381,6 +424,7 @@ mod tests {
             rollback_stuck: false,
             update: None,
             last_update_result: None,
+            canary_convex_site_url: None,
         }
     }
 
@@ -442,6 +486,86 @@ mod tests {
                 answer: "v=0".into(),
                 fingerprint: "sha-256 AB".into(),
             })
+        }
+
+        fn canary_convex_site_url(
+            &self,
+            channel: ReleaseChannel,
+        ) -> Result<Option<String>, String> {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("canaryConvex:{}", channel.as_str()));
+            Ok((channel == ReleaseChannel::Canary)
+                .then(|| "https://canary-convex.example.site".to_string()))
+        }
+    }
+
+    #[test]
+    fn a_channels_canary_convex_is_answered_on_the_wire() {
+        let fake = Fake::default();
+        let answer = |line| serde_json::to_value(handle_line(line, &fake)).unwrap();
+
+        assert_eq!(
+            answer(r#"{"op":"canaryConvexSiteUrl","channel":"canary"}"#),
+            serde_json::json!({"ok": true, "canaryConvexSiteUrl": "https://canary-convex.example.site"})
+        );
+        assert_eq!(
+            answer(r#"{"op":"canaryConvexSiteUrl","channel":"stable"}"#),
+            serde_json::json!({"ok": true, "canaryConvexSiteUrl": null})
+        );
+        assert_eq!(
+            *fake.calls.lock().unwrap(),
+            ["canaryConvex:canary", "canaryConvex:stable"]
+        );
+    }
+
+    #[test]
+    fn each_answer_reads_back_as_itself() {
+        let answers = [
+            Response::Status {
+                ok: true,
+                status: status(),
+            },
+            Response::Maintenance {
+                ok: true,
+                maintenance: true,
+            },
+            Response::Started {
+                ok: true,
+                started: true,
+            },
+            Response::Switched {
+                ok: true,
+                switch: SwitchOutcome {
+                    channel: ReleaseChannel::Canary,
+                    installed: false,
+                },
+            },
+            Response::Linked {
+                ok: true,
+                link: LinkAnswer {
+                    answer: "v=0".into(),
+                    fingerprint: "sha-256 AB".into(),
+                },
+            },
+            Response::error("no Rollback snapshot"),
+            Response::CanaryConvex {
+                ok: true,
+                canary_convex_site_url: None,
+            },
+            Response::CanaryConvex {
+                ok: true,
+                canary_convex_site_url: Some("https://canary-convex.example.site".into()),
+            },
+        ];
+        for answer in answers {
+            let line = serde_json::to_string(&answer).unwrap();
+            assert_eq!(
+                serde_json::from_str::<Response>(&line).unwrap(),
+                answer,
+                "{line}"
+            );
         }
     }
 

@@ -37,6 +37,11 @@ pub struct ReleaseStatus {
     /// Update has ended, or when the Updater predates Update results.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_update_result: Option<UpdateResult>,
+    /// The Canary Convex site URL the Home's verified Canary manifest names
+    /// (ADR-0045). For Core's cloud registrations only; never sent to a
+    /// dashboard. `None` on Stable, or when the Updater predates it.
+    #[serde(skip)]
+    pub canary_convex_site_url: Option<String>,
 }
 
 impl ReleaseStatus {
@@ -58,6 +63,36 @@ impl ReleaseStatus {
 
     fn update_running(&self) -> bool {
         self.maintenance_mode || self.update.is_some()
+    }
+}
+
+/// Release status the Updater knows without the channel manifest: no
+/// newer Release, which only the manifest can tell.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalReleaseStatus {
+    pub platform_version: String,
+    pub channel: String,
+    pub maintenance_mode: bool,
+    pub rollback_snapshot_available: bool,
+    pub rollback_stuck: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update: Option<Update>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_update_result: Option<UpdateResult>,
+}
+
+impl From<ReleaseStatus> for LocalReleaseStatus {
+    fn from(status: ReleaseStatus) -> Self {
+        Self {
+            platform_version: status.platform_version,
+            channel: status.channel,
+            maintenance_mode: status.maintenance_mode,
+            rollback_snapshot_available: status.rollback_snapshot_available,
+            rollback_stuck: status.rollback_stuck,
+            update: status.update,
+            last_update_result: status.last_update_result,
+        }
     }
 }
 
@@ -147,6 +182,30 @@ where
     Ok(serde_json::from_value(value).ok())
 }
 
+/// A Release channel the Updater can follow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReleaseChannel {
+    Stable,
+    Canary,
+}
+
+impl ReleaseChannel {
+    pub fn parse(channel: &str) -> Option<Self> {
+        match channel {
+            "stable" => Some(Self::Stable),
+            "canary" => Some(Self::Canary),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Canary => "canary",
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ForwardError {
     Refused,
@@ -187,6 +246,13 @@ pub trait UpdaterControl: Send + Sync {
     /// Passes a browser's Updater link offer for Access Client `client` to the
     /// Updater, which answers it.
     fn open_link(&self, client: &str, offer: &str) -> Result<UpdaterLinkAnswer, String>;
+    /// The Canary Convex site URL `channel`'s verified manifest names, read
+    /// without switching. `Ok(None)` when it names none, or the Updater
+    /// predates the request.
+    fn canary_convex_site_url(&self, channel: ReleaseChannel) -> Result<Option<String>, String> {
+        let _ = channel;
+        Ok(None)
+    }
 }
 
 /// What every operation answers when the Updater's socket is missing.
@@ -211,6 +277,21 @@ pub(crate) fn forward_release_status(
     Ok(match role {
         MembershipRole::Owner => status,
         MembershipRole::Member => status.without_owner_details(),
+    })
+}
+
+/// Forwards a local status read, which skips the channel manifest, for any
+/// active Owner or Member. The caller answers it as a [`LocalReleaseStatus`].
+pub(crate) fn forward_local_release_status(
+    role: &str,
+    member_status: &str,
+    updater: &dyn UpdaterControl,
+) -> Result<ReleaseStatus, ForwardError> {
+    let role = active_role(role, member_status).map_err(|_| ForwardError::Refused)?;
+    let local = updater.status_check().map_err(ForwardError::Unavailable)?;
+    Ok(match role {
+        MembershipRole::Owner => local,
+        MembershipRole::Member => local.without_owner_details(),
     })
 }
 
@@ -406,6 +487,7 @@ mod tests {
             rollback_stuck: false,
             update: None,
             last_update_result: None,
+            canary_convex_site_url: None,
         });
 
         let forwarded = forward_release_status("owner", "active", &updater).expect("owner");
@@ -440,6 +522,7 @@ mod tests {
             rollback_stuck: false,
             update: None,
             last_update_result: None,
+            canary_convex_site_url: None,
         });
 
         for role in ["owner", "member"] {
@@ -468,6 +551,7 @@ mod tests {
             rollback_stuck: update.stuck,
             update: Some(update),
             last_update_result,
+            canary_convex_site_url: None,
         })
     }
 
@@ -606,6 +690,7 @@ mod tests {
             rollback_stuck: false,
             update: None,
             last_update_result: None,
+            canary_convex_site_url: None,
         });
 
         let member = forward_install("member", "active", None, &updater);
@@ -641,6 +726,7 @@ mod tests {
             rollback_stuck: false,
             update: None,
             last_update_result: None,
+            canary_convex_site_url: None,
         });
         let check = |confirmed, updater: &FakeUpdater| {
             check_confirmed_release("owner", "active", confirmed, updater)
@@ -680,6 +766,7 @@ mod tests {
             rollback_stuck: false,
             update: None,
             last_update_result: None,
+            canary_convex_site_url: None,
         });
 
         let member = forward_rollback("member", "active", &updater);
@@ -712,6 +799,7 @@ mod tests {
             rollback_stuck: false,
             update: None,
             last_update_result: None,
+            canary_convex_site_url: None,
         });
 
         let member = forward_switch_channel("member", "active", "canary", &updater);

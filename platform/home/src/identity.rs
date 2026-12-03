@@ -160,6 +160,29 @@ pub async fn write_setting(pool: &DbPool, key: &str, value: &str) -> Result<(), 
         .map_err(|error| format!("db interact error: {error}"))?
 }
 
+/// Deletes `key` while it still holds `value`, so a newer value written
+/// meanwhile stays.
+pub async fn clear_setting_if(pool: &DbPool, key: &str, value: &str) -> Result<(), String> {
+    let key = key.to_string();
+    let value = value.to_string();
+    let conn = pool
+        .get()
+        .await
+        .map_err(|error| format!("db pool error: {error}"))?;
+    conn.interact(move |conn| {
+        diesel::delete(
+            settings::table
+                .find(&key)
+                .filter(settings::value.eq(json!({ "value": value }))),
+        )
+        .execute(conn)
+        .map(|_| ())
+        .map_err(|e| format!("settings delete failed: {e}"))
+    })
+    .await
+    .map_err(|error| format!("db interact error: {error}"))?
+}
+
 pub fn set_string(conn: &mut PgConnection, key: &str, value: &str) -> Result<(), String> {
     let payload = json!({ "value": value });
     diesel::insert_into(settings::table)

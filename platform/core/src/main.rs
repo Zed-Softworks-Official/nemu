@@ -28,7 +28,7 @@ use nemu_home::devices::{DeviceRegistry, StateCache};
 use nemu_home::identity::load_or_create_identity;
 use nemu_home::{HealthFlags, Home, account_proof, pairing};
 use nemu_mqtt::{create_client, spawn_mqtt_loop};
-use nemu_relay::{ConvexLink, RelayState, registration, spawn_relay_loop};
+use nemu_relay::{CanaryRegistration, ConvexLink, RelayState, spawn_relay_loop};
 use updater_control::SocketUpdater;
 
 #[tokio::main]
@@ -94,25 +94,23 @@ async fn main() {
         config.health_trend_journal_path.clone(),
     ));
     let convex = match &config.convex_site_url {
-        Some(site_url) => {
-            match registration::ControllerSessions::http(site_url, identity.clone(), system.clone())
-            {
-                Ok(sessions) => {
-                    if let Err(error) = sessions.register(&pool).await {
-                        warn!(%error, "initial Convex registration failed; will retry from relay loop");
-                    }
-                    Some(ConvexLink {
-                        site_url: site_url.clone(),
-                        sessions: Arc::new(sessions),
-                        cloud_url_override: config.convex_url_override.clone(),
-                    })
+        Some(site_url) => match ConvexLink::production(
+            site_url,
+            config.convex_url_override.as_deref(),
+            identity.clone(),
+            system.clone(),
+        ) {
+            Ok(link) => {
+                if let Err(error) = link.sessions.register(&pool).await {
+                    warn!(%error, "initial Convex registration failed; will retry from relay loop");
                 }
-                Err(error) => {
-                    warn!(%error, "NEMU_CONVEX_SITE_URL is unusable; skipping Convex");
-                    None
-                }
+                Some(link)
             }
-        }
+            Err(error) => {
+                warn!(%error, "NEMU_CONVEX_SITE_URL is unusable; skipping Convex");
+                None
+            }
+        },
         None => {
             warn!("NEMU_CONVEX_SITE_URL unset; skipping Convex registration");
             None
@@ -191,6 +189,7 @@ async fn main() {
         approvals: Arc::default(),
         account_verifier,
         updater: Arc::new(SocketUpdater::new(config.updater_socket.clone())),
+        canary_convex: Arc::default(),
         service_log: Arc::new(log_reader::SocketLogReader::new(
             config.log_reader_socket.clone(),
         )),
@@ -212,7 +211,14 @@ async fn main() {
         relay.clone(),
         local_link::endpoint_config(),
     ));
-    spawn_relay_loop(relay.clone(), Some(local_links));
+    spawn_relay_loop(relay.clone(), Some(local_links.clone()));
+    let canary = CanaryRegistration::new(relay.clone(), Some(local_links), {
+        let identity = Arc::clone(&home.identity);
+        move |site_url| ConvexLink::canary(site_url, Arc::clone(&identity))
+    });
+    home.canary_convex.keep(canary.clone());
+    home.canary_convex
+        .spawn_startup_follow(Arc::clone(&home.updater));
     pairing::approvals::spawn_expiry_loop(home.clone());
 
     let link_routes = local_link::routes(relay);

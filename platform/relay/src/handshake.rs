@@ -59,7 +59,7 @@ enum Handshake {
 /// Handles one handshake message that arrived on `path`, and returns the
 /// reply. A handshake over the Relay is refused before it is read.
 pub(crate) async fn handle(state: &RelayState, path: RequestPath, message: &[u8]) -> JsonValue {
-    if path == RequestPath::Relay {
+    if path.is_relay() {
         return error_message(
             relay_error::NEEDS_LOCAL_LINK,
             "Pairing needs this device on the Home network.",

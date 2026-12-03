@@ -26,7 +26,7 @@ use diesel::prelude::*;
 use uuid::Uuid;
 
 pub use super::outbox::PublishOutcome;
-use super::outbox::{self, Outbox, Sink};
+use super::outbox::{self, ConvexDeployment, Outbox, Sink, with_published_at};
 use crate::db::schema::{access_clients, members, membership_routing_outbox as table};
 use crate::relay_crypto::projection::{
     MAX_ROUTED_ACCESS_CLIENTS, MembershipProjection, MembershipRoutingState,
@@ -128,9 +128,16 @@ impl Outbox for RoutingOutbox {
             .execute(conn)
     }
 
-    fn pending(conn: &mut PgConnection, limit: i64) -> Result<Vec<PendingChange>, String> {
-        let rows = table::table
-            .filter(table::published_at.is_null())
+    fn pending(
+        conn: &mut PgConnection,
+        deployment: ConvexDeployment,
+        limit: i64,
+    ) -> Result<Vec<PendingChange>, String> {
+        let unpublished = table::table.into_boxed();
+        let unpublished = with_published_at!(deployment, table, |published_at| {
+            unpublished.filter(published_at.is_null())
+        });
+        let rows = unpublished
             .order(table::sequence.asc())
             .limit(limit)
             .select((
@@ -160,9 +167,20 @@ impl Outbox for RoutingOutbox {
         pending.row.sequence
     }
 
-    fn mark_published(conn: &mut PgConnection, sequence: i64) -> QueryResult<usize> {
-        diesel::update(table::table.find(sequence))
-            .set(table::published_at.eq(diesel::dsl::now))
+    fn mark_published(
+        conn: &mut PgConnection,
+        deployment: ConvexDeployment,
+        sequence: i64,
+    ) -> QueryResult<usize> {
+        let row = diesel::update(table::table.find(sequence));
+        with_published_at!(deployment, table, |published_at| {
+            row.set(published_at.eq(diesel::dsl::now)).execute(conn)
+        })
+    }
+
+    fn settle_canary(conn: &mut PgConnection) -> QueryResult<usize> {
+        diesel::update(table::table.filter(table::canary_published_at.is_null()))
+            .set(table::canary_published_at.eq(diesel::dsl::now))
             .execute(conn)
     }
 
@@ -195,5 +213,5 @@ impl Outbox for RoutingOutbox {
 /// The tests' entry point; Core publishes through [`outbox::spawn_publisher`].
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn publish_pending(state: &Home, sink: &impl ProjectionSink) -> Result<usize, String> {
-    outbox::publish_pending::<RoutingOutbox>(state, sink).await
+    outbox::publish_pending::<RoutingOutbox>(state, ConvexDeployment::Production, sink).await
 }

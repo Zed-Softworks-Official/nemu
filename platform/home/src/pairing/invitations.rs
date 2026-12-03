@@ -18,7 +18,7 @@ use std::future::Future;
 use diesel::prelude::*;
 use uuid::Uuid;
 
-use super::outbox::{self, Outbox, PublishOutcome, Sink};
+use super::outbox::{self, ConvexDeployment, Outbox, PublishOutcome, Sink, with_published_at};
 use crate::db::schema::{invitation_outbox as table, members};
 use crate::relay_crypto::invitation::{
     InvitationProjection, InvitationState, SignedInvitationProjection, sign_invitation,
@@ -83,9 +83,16 @@ impl Outbox for InvitationOutbox {
             .execute(conn)
     }
 
-    fn pending(conn: &mut PgConnection, limit: i64) -> Result<Vec<PendingRow>, String> {
-        table::table
-            .filter(table::published_at.is_null())
+    fn pending(
+        conn: &mut PgConnection,
+        deployment: ConvexDeployment,
+        limit: i64,
+    ) -> Result<Vec<PendingRow>, String> {
+        let unpublished = table::table.into_boxed();
+        let unpublished = with_published_at!(deployment, table, |published_at| {
+            unpublished.filter(published_at.is_null())
+        });
+        unpublished
             .order(table::sequence.asc())
             .limit(limit)
             .select((
@@ -102,9 +109,20 @@ impl Outbox for InvitationOutbox {
         pending.sequence
     }
 
-    fn mark_published(conn: &mut PgConnection, sequence: i64) -> QueryResult<usize> {
-        diesel::update(table::table.find(sequence))
-            .set(table::published_at.eq(diesel::dsl::now))
+    fn mark_published(
+        conn: &mut PgConnection,
+        deployment: ConvexDeployment,
+        sequence: i64,
+    ) -> QueryResult<usize> {
+        let row = diesel::update(table::table.find(sequence));
+        with_published_at!(deployment, table, |published_at| {
+            row.set(published_at.eq(diesel::dsl::now)).execute(conn)
+        })
+    }
+
+    fn settle_canary(conn: &mut PgConnection) -> QueryResult<usize> {
+        diesel::update(table::table.filter(table::canary_published_at.is_null()))
+            .set(table::canary_published_at.eq(diesel::dsl::now))
             .execute(conn)
     }
 
@@ -132,5 +150,5 @@ impl Outbox for InvitationOutbox {
 /// The tests' entry point; Core publishes through [`outbox::spawn_publisher`].
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn publish_pending(state: &Home, sink: &impl InvitationSink) -> Result<usize, String> {
-    outbox::publish_pending::<InvitationOutbox>(state, sink).await
+    outbox::publish_pending::<InvitationOutbox>(state, ConvexDeployment::Production, sink).await
 }

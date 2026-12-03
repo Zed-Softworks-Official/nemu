@@ -22,6 +22,7 @@ import {
     type HomeMeterDesignationSelection,
     type HouseholdMember,
     type LanUpdateStatus,
+    type LocalReleaseStatus,
     MAINTENANCE_ERROR_CODE,
     type MatterWifiResponse,
     NOT_CONNECTED_ERROR_CODE,
@@ -54,6 +55,11 @@ import {
     pairAgainReason,
     SignedRefusal,
 } from './access-client-keys.ts'
+import {
+    type ChannelHandoffGrant,
+    type ChannelHandoffOffer,
+    channelHandoffGrant,
+} from './channel-handoff.ts'
 import { getRememberedControllerId, webUpdateMemoryStore } from './storage.ts'
 import { EnvelopeClient } from './transports/envelope-client.ts'
 import { type LocalLink, LocalLinkCarrier } from './transports/local-link.ts'
@@ -176,6 +182,11 @@ export type ControllerConnectionOptions = {
      * mDNS first, passes longer.
      */
     localLinkTimeoutMs?: number
+    /**
+     * Starts the Local link timeout as a signal that aborts when it runs
+     * out. Default `AbortSignal.timeout`.
+     */
+    localLinkDeadline?: (timeoutMs: number) => AbortSignal
     /** How often to retry a Local link while on the Relay. Default 60 s. */
     localLinkRetryMs?: number
     /**
@@ -696,16 +707,38 @@ export class ControllerConnection {
         return await transport.getSession()
     }
 
-    async getReleaseStatus(): Promise<UpdateStatusResponse> {
+    /**
+     * The full Release status, which waits for the channel manifest. With
+     * `onLocalStatus`, the local Release status is also read, and reported
+     * if it arrives first. A Controller that predates it reports nothing
+     * early.
+     */
+    async getReleaseStatus(options?: {
+        onLocalStatus?: (local: LocalReleaseStatus) => void
+    }): Promise<UpdateStatusResponse> {
         const transport = this.requireConnectedTransport('Installed Release')
         if (!transport.getReleaseStatus) {
             throw new Error(
                 'Installed Release is not supported by this controller'
             )
         }
-        const status = await transport.getReleaseStatus()
-        if (this.transport === transport) void this.updates.observe(status)
-        return status
+        let fullStatusArrived = false
+        const onLocalStatus = options?.onLocalStatus
+        if (onLocalStatus && transport.getLocalReleaseStatus) {
+            transport.getLocalReleaseStatus().then(
+                (local) => {
+                    if (!fullStatusArrived) onLocalStatus(local)
+                },
+                () => {}
+            )
+        }
+        try {
+            const status = await transport.getReleaseStatus()
+            if (this.transport === transport) void this.updates.observe(status)
+            return status
+        } finally {
+            fullStatusArrived = true
+        }
     }
 
     private async readReleaseStatus(): Promise<UpdateStatusResponse> {
@@ -1005,6 +1038,35 @@ export class ControllerConnection {
         return await transport.decideAccessClientApproval(approvalId, decision)
     }
 
+    /**
+     * Channel handoff (ADR-0046), on a Local link or over Relay: pairs the
+     * other dashboard's new Access Client for this Membership, and returns
+     * the Controller's reply with the signing key this Access Client pinned,
+     * for the new dashboard to collect. Refusals keep Core's code
+     * (`channel_handoff_other_account`, `invalid_account_proof`).
+     */
+    async approveChannelHandoff(
+        offer: ChannelHandoffOffer
+    ): Promise<ChannelHandoffGrant> {
+        const transport = this.requireConnectedTransport('Channel handoff')
+        if (!transport.approveChannelHandoff) {
+            throw new Error(
+                'Channel handoff is not supported by this controller'
+            )
+        }
+        const controllerId = this.activeControllerId()
+        const record = controllerId
+            ? await this.keyStore.load(controllerId)
+            : null
+        if (!record) {
+            throw notConnected(
+                'Channel handoff requires a paired Access Client'
+            )
+        }
+        const paired = await transport.approveChannelHandoff(offer)
+        return channelHandoffGrant(paired, record.enrollment)
+    }
+
     /** Access Client revocation: only this Access Client loses access. */
     async revokeCurrentAccessClient(): Promise<void> {
         const transport = this.requireConnectedTransport(
@@ -1075,7 +1137,9 @@ export class ControllerConnection {
         this.localLinkTriedAt = Date.now()
         const opening = AbortSignal.any([
             signal,
-            AbortSignal.timeout(this.localLinkTimeoutMs()),
+            (this.options.localLinkDeadline ?? AbortSignal.timeout)(
+                this.localLinkTimeoutMs()
+            ),
         ])
         const created = this.connectors.createLocalLinkTransport({
             controllerId,

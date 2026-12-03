@@ -84,6 +84,21 @@ export interface AccessClientKeyStore {
     clear(controllerId: string): Promise<void>
 }
 
+/**
+ * Keys a Channel handoff made before it navigated away to the paired
+ * dashboard (ADR-0046), kept per Home until `save` or `expiresAt` (epoch
+ * milliseconds). Loading them lets `save` keep them with their grant.
+ */
+export interface PendingAccessClientKeys {
+    keepPending(
+        controllerId: string,
+        keys: AccessClientKeys,
+        expiresAt: number
+    ): Promise<void>
+    loadPending(controllerId: string): Promise<AccessClientKeys | null>
+    discardPending(controllerId: string): Promise<void>
+}
+
 // The pair-again reasons (`PAIR_AGAIN_ERROR_CODES`) live in @nemu/protocol.
 // Each one that drops keys reaches the client only signed by the pinned
 // Controller key and bound to a request or nonce of this client's, so
@@ -140,13 +155,34 @@ export function accessClientKeysFromSecrets(
 }
 
 /** Keeps keys in memory only; they are gone when the process ends. */
-export function createMemoryAccessClientKeyStore(): AccessClientKeyStore {
+export function createMemoryAccessClientKeyStore(): AccessClientKeyStore &
+    PendingAccessClientKeys {
     const records = new Map<string, AccessClientRecord>()
+    const pending = new Map<
+        string,
+        { keys: AccessClientKeys; expiresAt: number }
+    >()
     return {
         generate: async () =>
             accessClientKeysFromSecrets(randomSecret(), randomSecret()),
         save: async (record) => {
             records.set(record.enrollment.controllerId, record)
+            pending.delete(record.enrollment.controllerId)
+        },
+        keepPending: async (controllerId, keys, expiresAt) => {
+            pending.set(controllerId, { keys, expiresAt })
+        },
+        loadPending: async (controllerId) => {
+            const kept = pending.get(controllerId)
+            if (!kept) return null
+            if (kept.expiresAt <= Date.now()) {
+                pending.delete(controllerId)
+                return null
+            }
+            return kept.keys
+        },
+        discardPending: async (controllerId) => {
+            pending.delete(controllerId)
         },
         load: async (controllerId) => records.get(controllerId) ?? null,
         clear: async (controllerId) => {

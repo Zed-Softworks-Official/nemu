@@ -15,7 +15,9 @@ import {
     type AccessClientApprovalDecision,
     ApiError,
     type ApplyUpdateResponse,
+    type ApprovedChannelHandoff,
     type AssignRoomRequest,
+    type ChannelHandoffRequest,
     type CommandResult,
     type CommissioningProgress,
     type CommissionRequest,
@@ -34,6 +36,7 @@ import {
     type IdentifyResponse,
     type LanUpdateStatus,
     LOCAL_LINK_ONLY_REQUESTS,
+    type LocalReleaseStatus,
     MAINTENANCE_ERROR_CODE,
     type MatterWifiResponse,
     type PatchDeviceRequest,
@@ -60,13 +63,16 @@ import {
     type UpdateStatusResponse,
     type UpdateStep,
 } from '@nemu/protocol'
+import { b64urlEncode } from '@nemu/protocol/relay-crypto'
 import {
     type AccessClientKeyStore,
+    type AccessClientKeys,
     type AccessClientRecord,
     accessClientKeysFromSecrets,
     createMemoryAccessClientKeyStore,
     SignedRefusal,
 } from './access-client-keys.ts'
+import type { ChannelHandoffGrant } from './channel-handoff.ts'
 import type { ControllerConnectors } from './connection.ts'
 import type {
     ControllerTransport,
@@ -205,6 +211,17 @@ export class FakeController {
         decision: AccessClientApprovalDecision
         via: TransportMode
     }> = []
+    /** Channel handoffs this Controller paired, in order. */
+    readonly channelHandoffs: Array<{
+        offer: Omit<ChannelHandoffRequest, 'type'>
+        accessClientId: string
+        via: TransportMode
+    }> = []
+    /**
+     * Set to a Core refusal code, such as `channel_handoff_other_account`,
+     * to refuse every Channel handoff with it.
+     */
+    channelHandoffRefusal: string | null = null
     /** Installed Release status, or null when the Controller cannot read it. */
     releaseStatus: UpdateStatusResponse | null = null
 
@@ -265,6 +282,21 @@ export class FakeController {
      * status carries no Update or result, and no LAN status endpoint answers.
      */
     reportsUpdates = true
+    /**
+     * Set false to act as a Controller that predates the local Release
+     * status: it answers `unsupported_action`.
+     */
+    reportsLocalReleaseStatus = true
+    /**
+     * While set, a full Release status read waits for it, as Core waits for
+     * the channel manifest. The local Release status does not wait.
+     */
+    releaseCheck: Promise<void> | null = null
+    /**
+     * Set false to act as a Home that can't register with the Canary Convex:
+     * a switch to Canary is refused and the Home stays on its channel.
+     */
+    canaryConvexReachable = true
     /** Installs and rollbacks that reached this Controller. */
     readonly releaseUpdates: Array<{
         type: UpdateKind
@@ -448,6 +480,46 @@ export class FakeController {
         return decided
     }
 
+    /**
+     * A Channel handoff, as Core pairs it: a new Access Client of this
+     * Membership, labeled for its dashboard. The fake has no Accounts, so
+     * only `channelHandoffRefusal` refuses one. @internal
+     */
+    approveChannelHandoff(
+        offer: Omit<ChannelHandoffRequest, 'type'>,
+        via: TransportMode
+    ): ApprovedChannelHandoff {
+        if (this.channelHandoffRefusal) {
+            throw new SignedRefusal(
+                this.channelHandoffRefusal,
+                'The Controller refused this Channel handoff'
+            )
+        }
+        const { accessClientId, membershipId } = this.pairAccessClient()
+        this.accessClients = [
+            ...this.accessClients,
+            {
+                id: accessClientId,
+                label:
+                    offer.dashboard === 'canary'
+                        ? 'Canary dashboard'
+                        : 'Stable dashboard',
+                createdAt: new Date().toISOString(),
+                lastSeenAt: null,
+                userId: null,
+            },
+        ]
+        this.channelHandoffs.push({ offer, accessClientId, via })
+        return {
+            controllerId: this.controllerId,
+            accessClientId,
+            membershipId,
+            grant: 'fake.grant.signature',
+            controllerEncryptionKey: b64urlEncode(new Uint8Array(32).fill(2)),
+            controllerEncryptionKeySignature: 'fake-signature',
+        }
+    }
+
     /** Report Matter commissioning progress, as the Controller does. */
     commissionProgress(stage: string, message?: string): void {
         this.emit({ type: 'commissionProgress', stage, message })
@@ -540,13 +612,13 @@ export class FakeController {
      * @internal
      */
     readRelease(via: TransportMode): UpdateStatusResponse {
-        if (!this.membershipActive) {
-            throw new ApiError(
-                'inactive_membership',
-                'This Membership is not active',
-                403
-            )
-        }
+        this.requireActiveMembership()
+        const release = this.releaseAsRead()
+        this.releaseStatusRequests.push(via)
+        return release
+    }
+
+    private releaseAsRead(): UpdateStatusResponse {
         if (!this.releaseStatus) {
             throw new ApiError(
                 'updater_unavailable',
@@ -554,11 +626,31 @@ export class FakeController {
                 503
             )
         }
-        this.releaseStatusRequests.push(via)
         const release = structuredClone(this.releaseStatus)
         if (this.reportsUpdates) return release
         const { update: _update, lastUpdateResult: _result, ...older } = release
         return older
+    }
+
+    /**
+     * The local Release status as Core returns it, without the newer
+     * Release that only the channel manifest tells.
+     * @internal
+     */
+    readLocalRelease(): LocalReleaseStatus {
+        if (!this.reportsLocalReleaseStatus) {
+            throw new ApiError(
+                'unsupported_action',
+                'This Controller does not support "localReleaseStatus". Update the Controller.'
+            )
+        }
+        this.requireActiveMembership()
+        const {
+            newerReleaseAvailable: _newer,
+            availableRelease: _available,
+            ...local
+        } = this.releaseAsRead()
+        return local
     }
 
     /**
@@ -612,7 +704,15 @@ export class FakeController {
         via: TransportMode
     }): SwitchReleaseChannelResponse {
         this.requireOwner()
-        this.requireReleaseStatus().channel = channel
+        const release = this.requireReleaseStatus()
+        if (channel === 'canary' && !this.canaryConvexReachable) {
+            throw new ApiError(
+                'canary_registration_failed',
+                CANARY_REGISTRATION_FAILED,
+                503
+            )
+        }
+        release.channel = channel
         this.releaseChannelSwitches.push({ channel, via })
         return { channel, installed: false }
     }
@@ -1354,10 +1454,23 @@ export class FakeTransport implements ControllerTransport {
         return this.controller.decideApproval(approvalId, decision, this.mode)
     }
 
+    async approveChannelHandoff(
+        offer: Omit<ChannelHandoffRequest, 'type'>
+    ): Promise<ApprovedChannelHandoff> {
+        this.authorize()
+        return this.controller.approveChannelHandoff(offer, this.mode)
+    }
+
     async getReleaseStatus(): Promise<UpdateStatusResponse> {
         this.authorize()
+        await this.controller.releaseCheck
         // The rule lives on the controller so LAN and Relay agree.
         return this.controller.readRelease(this.mode)
+    }
+
+    async getLocalReleaseStatus(): Promise<LocalReleaseStatus> {
+        this.authorize()
+        return this.controller.readLocalRelease()
     }
 
     async installRelease(
@@ -1493,6 +1606,10 @@ export function healthySystemStatus(): SystemStatus {
     }
 }
 
+/** Core's refusal when it can't register with the Canary Convex. */
+const CANARY_REGISTRATION_FAILED =
+    'The Home couldn’t register with the Canary cloud service, so it stays on Stable. Try again later.'
+
 const FAKE_UPDATE_STEPS: Record<UpdateKind, [UpdateStep, ...UpdateStep[]]> = {
     install: ['preparing', 'installing', 'checkingHealth'],
     rollback: ['rollingBack', 'checkingHealth'],
@@ -1564,6 +1681,31 @@ export async function pairFakeAccessClient(
             accessClientId,
             membershipId,
             grant: 'fake.grant.signature',
+            controllerSigningKey: new Uint8Array(32).fill(1),
+            controllerEncryptionKey: new Uint8Array(32).fill(2),
+        },
+    }
+    await keyStore.save(record)
+    return record
+}
+
+/**
+ * Keeps `keys` with a fake Controller's Channel handoff grant, as
+ * `collectChannelHandoff` does with a real one. The fake's grant, keys and
+ * signatures are placeholders, which `collectChannelHandoff` would refuse.
+ */
+export async function collectFakeChannelHandoff(
+    keyStore: AccessClientKeyStore,
+    keys: AccessClientKeys,
+    grant: ChannelHandoffGrant
+): Promise<AccessClientRecord> {
+    const record: AccessClientRecord = {
+        keys,
+        enrollment: {
+            controllerId: grant.controllerId,
+            accessClientId: grant.accessClientId,
+            membershipId: grant.membershipId,
+            grant: grant.grant,
             controllerSigningKey: new Uint8Array(32).fill(1),
             controllerEncryptionKey: new Uint8Array(32).fill(2),
         },

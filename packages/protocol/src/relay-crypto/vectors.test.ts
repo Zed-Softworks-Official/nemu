@@ -17,6 +17,11 @@ import {
     verifyControllerRegistration,
     verifyControllerSession,
 } from './controller-auth.ts'
+import {
+    ControllerEncryptionKeyError,
+    signControllerEncryptionKey,
+    verifyControllerEncryptionKey,
+} from './controller-encryption-key.ts'
 import { deriveControllerId, isControllerId } from './controller-id.ts'
 import {
     CpaceError,
@@ -781,6 +786,44 @@ describe('Invitation projections', () => {
                     ),
                 (error) =>
                     error instanceof ProjectionError &&
+                    error.code === r.expectedError
+            )
+        })
+    }
+})
+
+describe('Controller encryption keys (NEM-379)', () => {
+    for (const v of fixture.controllerEncryptionKeys) {
+        it(`signs and verifies: ${v.name}`, async () => {
+            const signed = await signControllerEncryptionKey(
+                ed25519Signer(h(controller.signingSecret)),
+                {
+                    controllerId: v.controllerId,
+                    identityKey: h(controller.signingPublic),
+                    encryptionKey: h(controller.encryptionPublic),
+                }
+            )
+            assert.deepEqual(signed, v.signed)
+            assert.deepEqual(
+                verifyControllerEncryptionKey(v.signed, {
+                    controllerId: v.controllerId,
+                    identityKey: h(controller.signingPublic),
+                }),
+                h(controller.encryptionPublic)
+            )
+        })
+    }
+
+    for (const r of fixture.rejections.controllerEncryptionKeys) {
+        it(`rejects a Controller encryption key ${r.name}`, () => {
+            assert.throws(
+                () =>
+                    verifyControllerEncryptionKey(r.signed, {
+                        controllerId: fixture.controllerId.controllerId,
+                        identityKey: h(controller.signingPublic),
+                    }),
+                (error) =>
+                    error instanceof ControllerEncryptionKeyError &&
                     error.code === r.expectedError
             )
         })

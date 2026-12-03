@@ -686,4 +686,9 @@ impl crate::UpdaterOps for FakeDaemon {
     fn open_link(&self, _client: &str, _offer: &str) -> Result<crate::LinkAnswer, String> {
         Err("the fake host has no Updater link endpoint".to_string())
     }
+
+    fn canary_convex_site_url(&self, channel: ReleaseChannel) -> Result<Option<String>, String> {
+        self.with_env(|env| crate::canary_convex_site_url_of(channel, env))
+            .map_err(|error| error.to_string())
+    }
 }

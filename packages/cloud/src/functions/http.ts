@@ -7,7 +7,12 @@ import { parseSealedToClient } from '../lib/relay'
 import { requestPublicNetwork } from '../lib/setup'
 import { internal } from './_generated/api'
 import { type ActionCtx, httpAction } from './_generated/server'
-import { challengeHttp, registerHttp, sessionHttp } from './controllers'
+import {
+    challengeHttp,
+    deregisterHttp,
+    registerHttp,
+    sessionHttp,
+} from './controllers'
 
 // Controller endpoints (ADR-0009, NEM-134). A Controller proves itself only
 // at `/controllers/register` and `/controllers/session`, by signing a nonce
@@ -33,6 +38,12 @@ http.route({
     path: '/controllers/session',
     method: 'POST',
     handler: sessionHttp,
+})
+
+http.route({
+    path: '/controllers/deregister',
+    method: 'POST',
+    handler: deregisterHttp,
 })
 
 /** Needs a Controller session; lists that Controller's sealed requests. */

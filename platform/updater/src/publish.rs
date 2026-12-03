@@ -12,7 +12,10 @@ use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
 
 use crate::install::UpdaterArch;
-use crate::manifest::{STACK_FILES, image_names_a_tag, is_sha256_digest, log_reader_stack_path};
+use crate::manifest::{
+    CANARY_CONVEX_STACK_PATH, STACK_FILES, image_names_a_tag, is_sha256_digest,
+    log_reader_stack_path,
+};
 use crate::version::PlatformVersion;
 use crate::{
     ManifestError, RELEASE_SERVICES, ReleaseChannel, ReleaseManifest, ServiceImage,
@@ -165,6 +168,11 @@ pub struct PublishRequest {
     /// keeps the notes it was signed with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_notes: Option<String>,
+    /// The Canary Convex site URL the Canary channel manifest names (ADR-0045).
+    /// Blank or missing leaves it out. Neither the Release's own manifest nor
+    /// the Stable channel manifest ever names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canary_convex_site_url: Option<String>,
 }
 
 /// A tag the workflow applies to one digest. Third-party images never appear.
@@ -176,12 +184,15 @@ pub struct ImageTag {
     pub digest: String,
 }
 
-/// What the workflow should publish. `signed_manifest` is the bytes
-/// `verify_manifest` accepts. Every channel in the decision gets them.
+/// What the workflow should publish. `signed_manifest` is the Release's own
+/// manifest, which the GitHub release keeps; it names no channel's cloud.
+/// `channel_manifests` holds the bytes for each channel in the decision. Every
+/// one is bytes `verify_manifest` accepts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublishPlan {
     pub decision: PublishDecision,
     pub signed_manifest: Vec<u8>,
+    pub channel_manifests: Vec<(ReleaseChannel, Vec<u8>)>,
     /// The Platform version's own image tags.
     pub version_tags: Vec<ImageTag>,
     /// `:canary` and `:latest`, for the channels that move.
@@ -242,6 +253,8 @@ pub enum PublishError {
     SigningKey,
     #[error("the next wrapper pin is not a release-signing public key")]
     Pin,
+    #[error("the Canary Convex site URL is not an https URL")]
+    CanaryConvexUrl,
 }
 
 impl PublishDecision {
@@ -613,8 +626,21 @@ pub fn plan_publish(
         },
         PublishAction::Finish => source_manifest(request, &decision)?,
     };
-    let signed_manifest = sign_manifest(&manifest, signing_key);
-    verify_manifest(&signed_manifest, &signing_key.verifying_key()).map_err(publish_error)?;
+    let canary_convex = canary_convex(request)?;
+    let sign = |manifest: &ReleaseManifest| {
+        let signed = sign_manifest(manifest, signing_key);
+        verify_manifest(&signed, &signing_key.verifying_key()).map_err(publish_error)?;
+        Ok::<_, PublishError>(signed)
+    };
+    let signed_manifest = sign(&manifest)?;
+    let mut channel_manifests = Vec::with_capacity(decision.channels.len());
+    for channel in &decision.channels {
+        let signed = match (channel, &canary_convex) {
+            (ReleaseChannel::Canary, Some(url)) => sign(&naming_canary_convex(&manifest, url))?,
+            _ => signed_manifest.clone(),
+        };
+        channel_manifests.push((*channel, signed));
+    }
     let version_tags = image_tags(&manifest, &decision.platform_version);
     let pointer_tags = decision
         .channels
@@ -630,6 +656,7 @@ pub fn plan_publish(
     Ok(PublishPlan {
         decision,
         signed_manifest,
+        channel_manifests,
         version_tags,
         pointer_tags,
     })
@@ -660,7 +687,35 @@ fn source_manifest(
     if promised != Some(manifest.platform_version.as_str()) {
         return Err(PublishError::CutVersion);
     }
-    Ok(manifest.clone())
+    let mut manifest = manifest.clone();
+    manifest
+        .stack_files
+        .retain(|file| file.path != CANARY_CONVEX_STACK_PATH);
+    Ok(manifest)
+}
+
+fn canary_convex(request: &PublishRequest) -> Result<Option<String>, PublishError> {
+    let Some(url) = request
+        .canary_convex_site_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+    else {
+        return Ok(None);
+    };
+    if !url.starts_with("https://") || url.contains(char::is_whitespace) {
+        return Err(PublishError::CanaryConvexUrl);
+    }
+    Ok(Some(url.to_string()))
+}
+
+fn naming_canary_convex(manifest: &ReleaseManifest, url: &str) -> ReleaseManifest {
+    let mut named = manifest.clone();
+    named.stack_files.push(StackFile {
+        path: CANARY_CONVEX_STACK_PATH.to_string(),
+        contents: url.to_string(),
+    });
+    named
 }
 
 fn notes(request: &PublishRequest) -> Option<String> {
@@ -1033,7 +1088,22 @@ mod tests {
             build: Some(build()),
             source_manifest: None,
             release_notes: None,
+            canary_convex_site_url: None,
         }
+    }
+
+    const CANARY_CONVEX: &str = "https://canary-convex.example.site";
+
+    /// The verified manifest the plan writes to `channel`, if it moves it.
+    fn on_channel(plan: &PublishPlan, channel: crate::ReleaseChannel) -> Option<ReleaseManifest> {
+        plan.channel_manifests
+            .iter()
+            .find(|(moved, _)| *moved == channel)
+            .map(|(_, bytes)| verify_manifest(bytes, &key().verifying_key()).expect("verify"))
+    }
+
+    fn names_convex(manifest: &ReleaseManifest) -> Option<String> {
+        crate::manifest::canary_convex_site_url(manifest)
     }
 
     fn planned(request: &PublishRequest) -> (PublishPlan, ReleaseManifest) {
@@ -1902,5 +1972,53 @@ mod tests {
         let encoded = BASE64.encode(key().to_bytes());
         let loaded = signing_key_from_base64(&encoded).expect("load");
         assert_eq!(loaded.to_bytes(), key().to_bytes());
+    }
+
+    #[test]
+    fn only_the_canary_channel_manifest_names_a_configured_canary_convex() {
+        let mut request = publish(canary("c1", &OLD_SCHEME));
+        request.canary_convex_site_url = Some(format!(" {CANARY_CONVEX}\n"));
+        let (plan, released) = planned(&request);
+
+        let on_canary = on_channel(&plan, Canary).expect("canary moves");
+        assert_eq!(names_convex(&on_canary).as_deref(), Some(CANARY_CONVEX));
+        assert_eq!(names_convex(&released), None);
+        assert_eq!(plan.channel_manifests.len(), 1);
+
+        for unset in [None, Some("  ".to_string())] {
+            request.canary_convex_site_url = unset;
+            let (plan, released) = planned(&request);
+            assert_eq!(on_channel(&plan, Canary), Some(released));
+        }
+
+        request.canary_convex_site_url = Some("http://canary-convex.example.site".to_string());
+        assert_eq!(
+            plan_publish(&request, &key()),
+            Err(PublishError::CanaryConvexUrl)
+        );
+    }
+
+    #[test]
+    fn a_promotion_names_the_canary_convex_on_canary_and_never_on_stable() {
+        let mut candidate_request = publish(canary("c1", &OLD_SCHEME));
+        candidate_request.canary_convex_site_url = Some(CANARY_CONVEX.to_string());
+        let (candidate_plan, _) = planned(&candidate_request);
+        let candidate = on_channel(&candidate_plan, Canary).expect("canary");
+
+        let prior = with(&[("0.1.4-canary.1", "c1", "tree-c")]);
+        let release = serving(promote("0.1.4-canary.1", &prior), "0.1.4-canary.1", "0.1.3");
+        let mut request = publish(release);
+        request.source_manifest = Some(candidate);
+        request.build = None;
+        request.canary_convex_site_url = Some(CANARY_CONVEX.to_string());
+        let (plan, released) = planned(&request);
+
+        let on_stable = on_channel(&plan, Stable).expect("stable moves");
+        assert_eq!(names_convex(&on_stable), None);
+        assert_eq!(on_stable, released);
+        assert_eq!(
+            names_convex(&on_channel(&plan, Canary).expect("canary moves")).as_deref(),
+            Some(CANARY_CONVEX)
+        );
     }
 }

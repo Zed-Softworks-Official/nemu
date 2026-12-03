@@ -8,6 +8,27 @@ import {
 } from '~/test/render-with-controller'
 import SettingsPage from './page'
 
+const site = vi.hoisted(() => ({ channel: 'stable' as 'stable' | 'canary' }))
+const nav = vi.hoisted(() => ({ leave: vi.fn<(url: string) => void>() }))
+const cloud = vi.hoisted(() => ({
+    homes: [] as { controllerId: string; name: string }[],
+}))
+
+vi.mock('~/lib/dashboard-channel', () => ({
+    get DASHBOARD_CHANNEL() {
+        return site.channel
+    },
+    get OTHER_DASHBOARD_URL() {
+        return site.channel === 'stable'
+            ? 'https://canary.nemu.test'
+            : 'https://app.nemu.test'
+    },
+}))
+
+vi.mock('~/lib/navigate-away', () => ({
+    navigateAway: (url: string) => nav.leave(url),
+}))
+
 const signedIn = vi.hoisted(() => ({
     user: {
         id: 'user_ada',
@@ -32,12 +53,7 @@ vi.mock('@nemu/cloud', () => {
     return {
         api: reference('api'),
         useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }),
-        useQuery: () => [
-            {
-                controllerId: 'lake',
-                name: 'Lake House',
-            },
-        ],
+        useQuery: () => cloud.homes,
         useMutation: () => vi.fn(async () => null),
     }
 })
@@ -114,6 +130,10 @@ function card(title: string): HTMLElement {
 describe('Settings page', () => {
     beforeEach(() => {
         localStorage.clear()
+        cloud.homes = [{ controllerId: 'lake', name: 'Lake House' }]
+        site.channel = 'stable'
+        nav.leave.mockReset()
+        window.history.replaceState(null, '', '/settings')
     })
 
     it('shows an Owner the Home’s people, Access Clients and installed Release', async () => {
@@ -267,6 +287,63 @@ describe('Settings page', () => {
         )
     })
 
+    function holdReleaseCheck(controller: FakeController): () => void {
+        let finish = () => {}
+        controller.releaseCheck = new Promise((resolve) => {
+            finish = resolve
+        })
+        return () => act(() => finish())
+    }
+
+    it('shows the Release channel and lets the Owner switch it before the update check finishes', async () => {
+        const controller = home()
+        controller.role = 'owner'
+        const finishCheck = holdReleaseCheck(controller)
+        renderWithController(<SettingsPage />, controller)
+
+        expect(await screen.findByText('2026.11.0')).toBeInTheDocument()
+        expect(
+            screen.getByText('Stable', { selector: 'p' })
+        ).toBeInTheDocument()
+        expect(
+            screen.getByText('Checking for a newer Release…')
+        ).toBeInTheDocument()
+        expect(
+            screen.queryByRole('button', { name: 'Install' })
+        ).not.toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Canary' })).toBeEnabled()
+
+        finishCheck()
+
+        expect(
+            await screen.findByText('A newer Release is available.')
+        ).toBeInTheDocument()
+        expect(
+            screen.getByRole('button', { name: 'Install' })
+        ).toBeInTheDocument()
+    })
+
+    it('shows the Release once the update check finishes on a Controller without the local Release status', async () => {
+        const controller = home()
+        controller.role = 'owner'
+        controller.reportsLocalReleaseStatus = false
+        const finishCheck = holdReleaseCheck(controller)
+        renderWithController(<SettingsPage />, controller)
+
+        expect(
+            await screen.findByText('Reading the installed Release…')
+        ).toBeInTheDocument()
+        expect(screen.queryByText('2026.11.0')).not.toBeInTheDocument()
+
+        finishCheck()
+
+        expect(await screen.findByText('2026.11.0')).toBeInTheDocument()
+        expect(
+            screen.getByText('A newer Release is available.')
+        ).toBeInTheDocument()
+        expect(controller.releaseStatusRequests).toEqual(['lan'])
+    })
+
     it('installs only the Release it read', async () => {
         const controller = home()
         controller.role = 'owner'
@@ -333,6 +410,122 @@ describe('Settings page', () => {
         expect(
             await screen.findByRole('button', { name: 'Stable' })
         ).toBeEnabled()
+    })
+
+    it('hands the Home to the Canary dashboard once it switches to Canary', async () => {
+        const controller = home()
+        controller.role = 'owner'
+        renderWithController(<SettingsPage />, controller)
+
+        const warning = await openCanaryWarning()
+        fireEvent.click(
+            within(warning).getByRole('button', { name: 'Switch to Canary' })
+        )
+
+        await waitFor(() =>
+            expect(nav.leave).toHaveBeenCalledWith(
+                `https://canary.nemu.test/handoff?controller=lake&path=%2Fsettings`
+            )
+        )
+    })
+
+    it('hands the Home to the Canary dashboard without waiting for the update check', async () => {
+        const controller = home()
+        controller.role = 'owner'
+        holdReleaseCheck(controller)
+        renderWithController(<SettingsPage />, controller)
+
+        const warning = await openCanaryWarning()
+        fireEvent.click(
+            within(warning).getByRole('button', { name: 'Switch to Canary' })
+        )
+
+        await waitFor(() =>
+            expect(nav.leave).toHaveBeenCalledWith(
+                `https://canary.nemu.test/handoff?controller=lake&path=%2Fsettings`
+            )
+        )
+    })
+
+    it('tells the Owner when the Home can’t register with the Canary cloud, and stays on Stable', async () => {
+        const controller = home()
+        controller.role = 'owner'
+        controller.canaryConvexReachable = false
+        renderWithController(<SettingsPage />, controller)
+
+        const warning = await openCanaryWarning()
+        fireEvent.click(
+            within(warning).getByRole('button', { name: 'Switch to Canary' })
+        )
+
+        expect(
+            await screen.findByText(
+                'The Home couldn’t register with the Canary cloud service, so it stays on Stable. Try again later.'
+            )
+        ).toBeInTheDocument()
+        expect(controller.releaseChannelSwitches).toEqual([])
+        expect(controller.releaseStatus?.channel).toBe('stable')
+        expect(nav.leave).not.toHaveBeenCalled()
+    })
+
+    it('switches the Home this dashboard opened when the Account has several', async () => {
+        site.channel = 'canary'
+        const lakeId = `nemu_${'a'.repeat(32)}`
+        cloud.homes = [
+            { controllerId: `nemu_${'b'.repeat(32)}`, name: 'Cabin' },
+            { controllerId: lakeId, name: 'Lake House' },
+        ]
+        localStorage.setItem('nemu.controller.id', lakeId)
+        const controller = home()
+        controller.role = 'owner'
+        if (controller.releaseStatus)
+            controller.releaseStatus.channel = 'canary'
+        renderWithController(<SettingsPage />, controller)
+
+        expect(
+            await screen.findByDisplayValue('Lake House')
+        ).toBeInTheDocument()
+        fireEvent.click(await screen.findByRole('button', { name: 'Stable' }))
+
+        await waitFor(() =>
+            expect(nav.leave).toHaveBeenCalledWith(
+                `https://app.nemu.test/handoff?controller=${lakeId}&path=%2Fsettings`
+            )
+        )
+    })
+
+    it('goes back to the Stable dashboard once the Canary dashboard switches the Home to Stable', async () => {
+        site.channel = 'canary'
+        const controller = home()
+        controller.role = 'owner'
+        if (controller.releaseStatus)
+            controller.releaseStatus.channel = 'canary'
+        renderWithController(<SettingsPage />, controller)
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Stable' }))
+
+        await waitFor(() =>
+            expect(nav.leave).toHaveBeenCalledWith(
+                `https://app.nemu.test/handoff?controller=lake&path=%2Fsettings`
+            )
+        )
+    })
+
+    it('stays when a switch leaves the Home on this dashboard’s channel', async () => {
+        const controller = home()
+        controller.role = 'owner'
+        if (controller.releaseStatus)
+            controller.releaseStatus.channel = 'canary'
+        renderWithController(<SettingsPage />, controller)
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Stable' }))
+
+        await waitFor(() =>
+            expect(controller.releaseChannelSwitches).toEqual([
+                { channel: 'stable', via: 'lan' },
+            ])
+        )
+        expect(nav.leave).not.toHaveBeenCalled()
     })
 
     it('switches the Home back to Stable without a warning', async () => {

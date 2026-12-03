@@ -1,31 +1,45 @@
 import { useController } from '@nemu/controller'
-import type { UpdateStatusResponse } from '@nemu/protocol'
+import type { LocalReleaseStatus, UpdateStatusResponse } from '@nemu/protocol'
 import { useEffect, useState } from 'react'
 import { errorMessage, isConnected } from '~/lib/connection'
 
-export function useReleaseStatus(): {
-    release: UpdateStatusResponse | null
-    error: string | null
-} {
+/**
+ * The Release status, read in two steps: the installed Release first, from
+ * the local Release status, then whether a newer Release is available,
+ * which waits for the channel manifest. A Controller that predates the
+ * local Release status skips `checking`.
+ */
+export type ReleaseRead =
+    | { kind: 'reading' }
+    | { kind: 'checking'; installed: LocalReleaseStatus }
+    | { kind: 'read'; release: UpdateStatusResponse }
+    | { kind: 'error'; message: string }
+
+export function useReleaseStatus(): ReleaseRead {
     const { status, getReleaseStatus } = useController()
     const live = isConnected(status)
-    const [release, setRelease] = useState<UpdateStatusResponse | null>(null)
-    const [error, setError] = useState<string | null>(null)
+    const [read, setRead] = useState<ReleaseRead>({ kind: 'reading' })
 
     useEffect(() => {
         if (!live) return
         let current = true
-        getReleaseStatus().then(
-            (read) => {
-                if (!current) return
-                setRelease(read)
-                setError(null)
+        getReleaseStatus({
+            onLocalStatus: (installed) => {
+                if (current) setRead({ kind: 'checking', installed })
+            },
+        }).then(
+            (release) => {
+                if (current) setRead({ kind: 'read', release })
             },
             (cause: unknown) => {
                 if (!current) return
-                setError(
-                    errorMessage(cause, 'Could not read the installed Release')
-                )
+                setRead({
+                    kind: 'error',
+                    message: errorMessage(
+                        cause,
+                        'Could not read the installed Release'
+                    ),
+                })
             }
         )
         return () => {
@@ -33,5 +47,5 @@ export function useReleaseStatus(): {
         }
     }, [live, getReleaseStatus, status.mode])
 
-    return { release, error }
+    return read
 }

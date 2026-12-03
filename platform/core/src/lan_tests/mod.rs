@@ -5,13 +5,17 @@
 
 mod access_client_tests;
 mod approval_tests;
+mod canary_registration_tests;
+mod channel_handoff_tests;
 mod claim_window_tests;
+mod fake_convex;
 mod fixture;
 mod health_trend_tests;
 mod invitation_tests;
 mod local_link_handler_tests;
 mod local_link_tests;
 mod local_pairing_tests;
+mod relay_subscription_tests;
 mod retired_http_tests;
 mod routing_tests;
 mod service_log_tests;

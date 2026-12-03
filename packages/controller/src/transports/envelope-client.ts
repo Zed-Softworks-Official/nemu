@@ -4,11 +4,14 @@ import {
     type AccessClientApprovalDecision,
     ApiError,
     type ApplyUpdateResponse,
+    type ApprovedChannelHandoff,
     type AssignRoomRequest,
     accessClientApprovalSchema,
     accessClientSchema,
     applyUpdateResponseSchema,
+    approvedChannelHandoffSchema,
     assignRoomRequestSchema,
+    type ChannelHandoffRequest,
     type CommandResult,
     type CommissionRequest,
     type CommissionResponse,
@@ -34,6 +37,8 @@ import {
     homeMeterDesignationResultSchema,
     householdMemberSchema,
     LOCAL_LINK_ONLY_REQUESTS,
+    type LocalReleaseStatus,
+    localReleaseStatusSchema,
     type MatterWifiResponse,
     type PatchDeviceRequest,
     type PatchRoomRequest,
@@ -174,6 +179,7 @@ const RELAY_READS: ReadonlySet<ControllerRequest['type']> = new Set<
     'getHomeMeterDesignation',
     'exportHistoryBackup',
     'releaseStatus',
+    'localReleaseStatus',
     'getSession',
     'getSystemStatus',
     'getHealthTrend',
@@ -437,6 +443,15 @@ export class EnvelopeClient implements ControllerTransport {
         }
         this.throwIfCommandError(parsed, 'read the installed Release')
         throw new Error('Unexpected relay response for releaseStatus')
+    }
+
+    async getLocalReleaseStatus(): Promise<LocalReleaseStatus> {
+        const parsed = await this.request({ type: 'localReleaseStatus' })
+        if (parsed.message.type === 'localReleaseStatus') {
+            return localReleaseStatusSchema.parse(parsed.message)
+        }
+        this.throwIfCommandError(parsed, 'read the installed Release')
+        throw new Error('Unexpected relay response for localReleaseStatus')
     }
 
     /**
@@ -835,6 +850,20 @@ export class EnvelopeClient implements ControllerTransport {
         throw new Error(
             'Unexpected relay response for decideAccessClientApproval'
         )
+    }
+
+    async approveChannelHandoff(
+        handoff: Omit<ChannelHandoffRequest, 'type'>
+    ): Promise<ApprovedChannelHandoff> {
+        const parsed = await this.request({
+            type: 'approveChannelHandoff',
+            ...handoff,
+        })
+        if (parsed.message.type === 'channelHandoff') {
+            return approvedChannelHandoffSchema.parse(parsed.message)
+        }
+        this.throwIfCommandError(parsed, 'approve the Channel handoff')
+        throw new Error('Unexpected relay response for approveChannelHandoff')
     }
 
     async revokeCurrentAccessClient(): Promise<void> {

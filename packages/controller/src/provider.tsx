@@ -40,7 +40,6 @@ import {
     type SwitchReleaseChannelResponse,
     type SystemStatus,
     statusFromMode,
-    type UpdateStatusResponse,
 } from '@nemu/protocol'
 import type { ConvexReactClient } from 'convex/react'
 import {
@@ -59,6 +58,10 @@ import {
     pendingAccessClientApprovals,
 } from './access-client-approvals.ts'
 import type { AccessClientKeyStore } from './access-client-keys.ts'
+import type {
+    ChannelHandoffGrant,
+    ChannelHandoffOffer,
+} from './channel-handoff.ts'
 import {
     commissioningFailedStepLabel,
     commissioningFailureGuidance,
@@ -141,7 +144,7 @@ type ControllerContextValue = {
     /** Revokes this Access Client only. */
     revokeCurrentAccessClient: () => Promise<void>
     leaveHome: () => Promise<void>
-    getReleaseStatus: () => Promise<UpdateStatusResponse>
+    getReleaseStatus: ControllerConnection['getReleaseStatus']
     /** The caller's Membership role, only for deciding what to show. */
     getSession: () => Promise<SessionResponse>
     getSystemStatus: () => Promise<SystemStatus>
@@ -155,6 +158,10 @@ type ControllerContextValue = {
     switchReleaseChannel: (
         channel: ReleaseChannel
     ) => Promise<SwitchReleaseChannelResponse>
+    /** Pairs the other channel's dashboard for this Membership (ADR-0046). */
+    approveChannelHandoff: (
+        offer: ChannelHandoffOffer
+    ) => Promise<ChannelHandoffGrant>
 }
 
 const ControllerContext = createContext<ControllerContextValue | null>(null)
@@ -387,7 +394,8 @@ export function ControllerProvider({
     const leaveHome = useCallback(() => connection.leaveHome(), [connection])
     const getSession = useCallback(() => connection.getSession(), [connection])
     const getReleaseStatus = useCallback(
-        () => connection.getReleaseStatus(),
+        (options?: Parameters<ControllerConnection['getReleaseStatus']>[0]) =>
+            connection.getReleaseStatus(options),
         [connection]
     )
     const getSystemStatus = useCallback(
@@ -413,6 +421,10 @@ export function ControllerProvider({
     )
     const switchReleaseChannel = useCallback(
         (channel: ReleaseChannel) => connection.switchReleaseChannel(channel),
+        [connection]
+    )
+    const approveChannelHandoff = useCallback(
+        (offer: ChannelHandoffOffer) => connection.approveChannelHandoff(offer),
         [connection]
     )
 
@@ -460,6 +472,7 @@ export function ControllerProvider({
             rollbackRelease,
             followedUpdate,
             switchReleaseChannel,
+            approveChannelHandoff,
         }),
         [
             connection,
@@ -504,6 +517,7 @@ export function ControllerProvider({
             rollbackRelease,
             followedUpdate,
             switchReleaseChannel,
+            approveChannelHandoff,
         ]
     )
 

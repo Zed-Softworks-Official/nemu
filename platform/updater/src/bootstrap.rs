@@ -97,6 +97,7 @@ pub fn bootstrap(
     stored.services = manifest.services.clone();
     stored.build_identity = crate::build_identity::build_identity(&manifest, arch);
     stored.last_hourly_check = Some(now);
+    stored.canary_convex_site_url = crate::canary_convex_on(channel, &manifest);
     write_stored_release(controller_dir, &stored)
         .map_err(|error| BootstrapError::Unavailable(error.to_string()))?;
     Ok(BootstrapOutcome::Installed {
@@ -121,7 +122,9 @@ mod tests {
         ManifestHost, ManifestHostError, ReleaseManifest, ServiceImage, StackFile, UpdaterBinaries,
         sign_manifest,
     };
-    use crate::{RELEASE_SERVICES, ReleaseChannel, installed_release_path, read_stored_release};
+    use crate::{
+        RELEASE_SERVICES, ReleaseChannel, installed_release_path, local_status, read_stored_release,
+    };
 
     struct TempHome(PathBuf);
 
@@ -246,6 +249,50 @@ mod tests {
         assert_eq!(stored.platform_version.as_deref(), Some("0.1.2"));
         assert_eq!(stored.services.len(), RELEASE_SERVICES.len());
         assert_eq!(stored.last_hourly_check, Some(1_000));
+    }
+
+    fn naming_canary_convex(mut manifest: ReleaseManifest, url: &str) -> ReleaseManifest {
+        manifest.stack_files.push(StackFile {
+            path: "channel/canary-convex-site-url".to_string(),
+            contents: url.to_string(),
+        });
+        manifest
+    }
+
+    fn bootstrapped_url(channel: ReleaseChannel, manifest: &ReleaseManifest) -> Option<String> {
+        let home = TempHome::new();
+        let host = Host(vec![(channel, sign_manifest(manifest, &key()))]);
+        bootstrap(
+            home.path(),
+            channel,
+            &host,
+            Some(&key().verifying_key()),
+            UpdaterArch::Amd64,
+            0,
+        )
+        .expect("bootstrap");
+        assert!(!home.path().join("channel").exists());
+        local_status(home.path())
+            .expect("local status")
+            .canary_convex_site_url
+    }
+
+    #[test]
+    fn a_fresh_canary_home_reports_the_canary_convex_its_manifest_names() {
+        let canary = naming_canary_convex(
+            manifest("0.1.2-canary.1"),
+            "https://canary-convex.example.site",
+        );
+
+        assert_eq!(
+            bootstrapped_url(ReleaseChannel::Canary, &canary).as_deref(),
+            Some("https://canary-convex.example.site")
+        );
+        assert_eq!(
+            bootstrapped_url(ReleaseChannel::Canary, &manifest("0.1.2-canary.1")),
+            None
+        );
+        assert_eq!(bootstrapped_url(ReleaseChannel::Stable, &canary), None);
     }
 
     #[test]

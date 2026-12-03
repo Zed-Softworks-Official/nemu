@@ -3,7 +3,11 @@ import {
     lastUpdateCopy,
     rollbackReasonCopy,
 } from '@nemu/controller/update-copy'
-import type { UpdateResult, UpdateStatusResponse } from '@nemu/protocol'
+import type {
+    LocalReleaseStatus,
+    UpdateResult,
+    UpdateStatusResponse,
+} from '@nemu/protocol'
 import { useRouter, useSegments } from 'expo-router'
 import { useState } from 'react'
 import { View } from 'react-native'
@@ -16,7 +20,7 @@ import { useReleaseStatus } from '~/components/use-release-status'
 import { errorMessage, isConnected } from '~/lib/connection'
 import { updateSheetHref } from '~/lib/tab-routes'
 
-const CHANNEL_LABELS: Record<UpdateStatusResponse['channel'], string> = {
+const CHANNEL_LABELS: Record<LocalReleaseStatus['channel'], string> = {
     stable: 'Stable',
     canary: 'Canary',
 }
@@ -24,13 +28,20 @@ const CHANNEL_LABELS: Record<UpdateStatusResponse['channel'], string> = {
 /**
  * The installed Release and whether a newer one is available, for every
  * active Membership (NEM-95). Owners can install an update and roll back
- * (NEM-96). All of it works the same over LAN and Relay.
+ * (NEM-96). All of it works the same over LAN and Relay. The installed
+ * Release shows before the channel manifest says whether a newer one is out.
  */
 export function ReleaseSettings() {
     const { activeHome } = useHomeSession()
     const { status } = useController()
-    const { release, error } = useReleaseStatus()
+    const read = useReleaseStatus()
     const live = isConnected(status)
+    const installed =
+        read.kind === 'checking'
+            ? read.installed
+            : read.kind === 'read'
+              ? read.release
+              : null
     const home = activeHome?.name ?? 'this Home'
 
     return (
@@ -43,12 +54,17 @@ export function ReleaseSettings() {
                     Connect to {home} to see its installed Release.
                 </Text>
             )}
-            {live && error ? (
+            {live && read.kind === 'error' ? (
                 <Text accessibilityRole="alert" className="text-sm">
-                    {error}
+                    {read.message}
                 </Text>
-            ) : release ? (
-                <InstalledRelease home={home} live={live} release={release} />
+            ) : installed ? (
+                <InstalledRelease
+                    home={home}
+                    installed={installed}
+                    live={live}
+                    release={read.kind === 'read' ? read.release : null}
+                />
             ) : live ? (
                 <Text className="text-muted-foreground text-sm">
                     Reading the installed Release…
@@ -60,12 +76,14 @@ export function ReleaseSettings() {
 
 function InstalledRelease({
     home,
+    installed,
     live,
     release,
 }: {
     home: string
+    installed: LocalReleaseStatus
     live: boolean
-    release: UpdateStatusResponse
+    release: UpdateStatusResponse | null
 }) {
     const role = useLastKnownRole()
     return (
@@ -75,22 +93,26 @@ function InstalledRelease({
                     Installed Release
                 </Text>
                 <Text className="font-mono text-foreground text-sm">
-                    {release.platformVersion}
+                    {installed.platformVersion}
                 </Text>
             </View>
             <View className="flex-row justify-between gap-4">
                 <Text className="text-muted-foreground text-sm">Channel</Text>
                 <Text className="text-foreground text-sm">
-                    {CHANNEL_LABELS[release.channel]}
+                    {CHANNEL_LABELS[installed.channel]}
                 </Text>
             </View>
-            {release.lastUpdateResult ? (
+            {installed.lastUpdateResult ? (
                 <LastUpdate
                     owner={role === 'owner'}
-                    result={release.lastUpdateResult}
+                    result={installed.lastUpdateResult}
                 />
             ) : null}
-            {release.newerReleaseAvailable ? (
+            {!release ? (
+                <Text className="text-muted-foreground text-sm">
+                    Checking for a newer Release…
+                </Text>
+            ) : release.newerReleaseAvailable ? (
                 <View className="gap-1">
                     <Text className="text-foreground text-sm">
                         A newer Release is available.
@@ -107,7 +129,13 @@ function InstalledRelease({
                 </Text>
             )}
             {role === 'owner' ? (
-                <OwnerReleaseActions live={live} release={release} />
+                <OwnerReleaseActions
+                    installed={installed}
+                    live={live}
+                    newerReleaseAvailable={
+                        release?.newerReleaseAvailable ?? false
+                    }
+                />
             ) : null}
         </View>
     )
@@ -117,11 +145,13 @@ const ROLLBACK_NOT_STARTED = 'The Controller did not start the rollback'
 
 /** Hidden for Members; the Controller refuses them either way. */
 function OwnerReleaseActions({
+    installed,
     live,
-    release,
+    newerReleaseAvailable,
 }: {
+    installed: LocalReleaseStatus
     live: boolean
-    release: UpdateStatusResponse
+    newerReleaseAvailable: boolean
 }) {
     const router = useRouter()
     const segments = useSegments()
@@ -129,8 +159,8 @@ function OwnerReleaseActions({
     const [confirming, setConfirming] = useState(false)
     const [starting, setStarting] = useState(false)
     const [error, setError] = useState<string | null>(null)
-    const { maintenanceMode, rollbackStuck } = release
-    const canRollBack = release.rollbackSnapshotAvailable || rollbackStuck
+    const { maintenanceMode, rollbackStuck } = installed
+    const canRollBack = installed.rollbackSnapshotAvailable || rollbackStuck
     // A stuck rollback holds maintenance; retrying it is the way out.
     const rollbackOff = !live || starting || (maintenanceMode && !rollbackStuck)
 
@@ -158,7 +188,7 @@ function OwnerReleaseActions({
                         : 'The Controller is in maintenance while a Release is installed or rolled back.'}
                 </Text>
             ) : null}
-            {release.newerReleaseAvailable ? (
+            {newerReleaseAvailable ? (
                 <View className="flex-row">
                     <Button
                         disabled={!live || starting || maintenanceMode}

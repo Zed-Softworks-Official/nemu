@@ -15,7 +15,10 @@ import SetupPage from './page'
 const HOME = 'nemu_25d5ba67a8c15121c405e90e7fdffe80'
 const GARAGE = 'nemu_0a1b2c3d4e5f60718293a4b5c6d7e8f9'
 
-const keys = vi.hoisted(() => ({ supported: true }))
+const keys = vi.hoisted(() => ({
+    supported: true,
+    paired: [] as string[],
+}))
 const router = vi.hoisted(() => ({
     replace: vi.fn(),
     push: vi.fn(),
@@ -27,7 +30,11 @@ const cloud = vi.hoisted(() => ({
         invitationId: string
         homeName: string
     }>,
-    homes: [] as Array<{ controllerId: string }>,
+    homes: [] as Array<{ controllerId: string; name: string }>,
+    client: {
+        query: async (name: string) =>
+            name === 'controllers.listMine' ? cloud.homes : null,
+    },
     onYourNetwork:
         vi.fn<
             (options: {
@@ -64,11 +71,7 @@ vi.mock('@nemu/cloud', () => ({
         invitations: { listMine: 'invitations.listMine' },
         setup: { postOffer: 'setup.postOffer', answer: 'setup.answer' },
     },
-    useConvex: () => ({
-        query: vi.fn(async (name: string) =>
-            name === 'controllers.listMine' ? cloud.homes : null
-        ),
-    }),
+    useConvex: () => cloud.client,
     useQuery: (name: string) =>
         name === 'invitations.listMine' ? cloud.invitations : [],
 }))
@@ -86,7 +89,8 @@ vi.mock('@nemu/controller', async (importOriginal) => ({
 vi.mock('~/lib/access-client-keys', () => ({
     dashboardKeyStore: {
         supported: async () => keys.supported,
-        load: async () => null,
+        load: async (controllerId: string) =>
+            keys.paired.includes(controllerId) ? { controllerId } : null,
         save: async () => {},
         generate: async () => {
             throw new Error('not used')
@@ -152,8 +156,9 @@ function linkedTo(): string[] {
 
 beforeEach(() => {
     keys.supported = true
+    keys.paired = []
     cloud.invitations = []
-    cloud.homes = [{ controllerId: HOME }]
+    cloud.homes = [{ controllerId: HOME, name: 'Lake House' }]
     cloud.onYourNetwork.mockReset()
     cloud.onYourNetwork.mockResolvedValue([])
     localStorage.clear()
@@ -403,7 +408,7 @@ describe('SetupPage', () => {
                 { controllerId: GARAGE, name: 'Garage Controller' },
                 { controllerId: HOME, name: 'Lake House' },
             ])
-            cloud.homes = [{ controllerId: HOME }]
+            cloud.homes = [{ controllerId: HOME, name: 'Lake House' }]
 
             render(<SetupPage />)
 
@@ -465,5 +470,75 @@ describe('SetupPage', () => {
                 })
             ).toBeInTheDocument()
         })
+    })
+})
+
+describe('A browser already paired with the Home it remembers', () => {
+    beforeEach(() => {
+        keys.paired = [HOME]
+        localStorage.setItem('nemu.controller.id', HOME)
+    })
+
+    it('finishes pairing when Nemu cloud doesn’t list the Home yet', async () => {
+        cloud.homes = []
+
+        render(<SetupPage />)
+
+        expect(
+            await screen.findByRole('button', { name: 'Finish pairing' })
+        ).toBeInTheDocument()
+    })
+
+    it('pairs another Home when Nemu cloud already lists this one', async () => {
+        render(<SetupPage />)
+
+        await waitFor(() => expect(cloud.onYourNetwork).toHaveBeenCalled())
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        expect(
+            screen.queryByRole('button', { name: 'Finish pairing' })
+        ).not.toBeInTheDocument()
+    })
+
+    it('links back to the Home it has open', async () => {
+        render(<SetupPage />)
+
+        expect(
+            await screen.findByRole('link', { name: 'Back to Lake House' })
+        ).toHaveAttribute('href', '/')
+    })
+
+    it('links back to the Home it has open before Nemu cloud lists it, while the Account has others', async () => {
+        cloud.homes = [
+            { controllerId: `nemu_${'c'.repeat(32)}`, name: 'Cabin' },
+        ]
+
+        render(<SetupPage />)
+
+        expect(
+            await screen.findByRole('link', { name: 'Back to your Home' })
+        ).toHaveAttribute('href', '/')
+    })
+
+    it('offers no way back while Nemu cloud lists none of the Account’s Homes, which would only send it here again', async () => {
+        cloud.homes = []
+
+        render(<SetupPage />)
+
+        await screen.findByRole('button', { name: 'Finish pairing' })
+        expect(
+            screen.queryByRole('link', { name: /^Back to/ })
+        ).not.toBeInTheDocument()
+    })
+
+    it('offers no way back to a Home it has no keys for', async () => {
+        keys.paired = []
+
+        render(<SetupPage />)
+
+        await waitFor(() => expect(cloud.onYourNetwork).toHaveBeenCalled())
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        expect(
+            screen.queryByRole('link', { name: /^Back to/ })
+        ).not.toBeInTheDocument()
     })
 })
