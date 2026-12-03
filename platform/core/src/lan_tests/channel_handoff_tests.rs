@@ -409,7 +409,10 @@ impl UpdaterControl for SwitchingUpdater {
         Err("not under test".to_string())
     }
 
-    fn canary_convex_site_url(&self, _channel: &str) -> Result<Option<String>, String> {
+    fn canary_convex_site_url(
+        &self,
+        _channel: nemu_home::updater_control::ReleaseChannel,
+    ) -> Result<Option<String>, String> {
         Ok(Some(self.canary_convex_site_url.clone()))
     }
 }

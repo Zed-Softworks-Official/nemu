@@ -182,6 +182,30 @@ where
     Ok(serde_json::from_value(value).ok())
 }
 
+/// A Release channel the Updater can follow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReleaseChannel {
+    Stable,
+    Canary,
+}
+
+impl ReleaseChannel {
+    pub fn parse(channel: &str) -> Option<Self> {
+        match channel {
+            "stable" => Some(Self::Stable),
+            "canary" => Some(Self::Canary),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Canary => "canary",
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ForwardError {
     Refused,
@@ -225,7 +249,7 @@ pub trait UpdaterControl: Send + Sync {
     /// The Canary Convex site URL `channel`'s verified manifest names, read
     /// without switching. `Ok(None)` when it names none, or the Updater
     /// predates the request.
-    fn canary_convex_site_url(&self, channel: &str) -> Result<Option<String>, String> {
+    fn canary_convex_site_url(&self, channel: ReleaseChannel) -> Result<Option<String>, String> {
         let _ = channel;
         Ok(None)
     }
