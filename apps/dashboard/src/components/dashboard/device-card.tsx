@@ -64,7 +64,7 @@ export function DeviceCard({ device }: { device: PresentedDevice }) {
     return (
         <Card className="transition-colors hover:ring-foreground/20" size="sm">
             <CardHeader>
-                <div className="mb-3 flex size-9 items-center justify-center rounded-lg bg-muted text-muted-foreground group-hover/card:text-foreground">
+                <div className="mb-3 flex size-9 items-center justify-center rounded-sm bg-muted text-muted-foreground group-hover/card:text-foreground">
                     <DeviceIcon category={device.category} />
                 </div>
                 <CardTitle>{device.name}</CardTitle>

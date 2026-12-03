@@ -207,7 +207,7 @@ function UpdateNotice({ result }: { result: UpdateResult }) {
     if (!shown) return null
     return (
         <View
-            className="absolute inset-x-4 top-16 rounded-xl bg-foreground px-4 py-3"
+            className="absolute inset-x-4 top-16 rounded-sm bg-foreground px-4 py-3"
             pointerEvents="none"
         >
             <Text accessibilityRole="alert" className="text-background">
