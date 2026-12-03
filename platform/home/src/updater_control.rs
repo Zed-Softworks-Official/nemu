@@ -37,6 +37,11 @@ pub struct ReleaseStatus {
     /// Update has ended, or when the Updater predates Update results.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_update_result: Option<UpdateResult>,
+    /// The Canary Convex site URL the Home's verified Canary manifest names
+    /// (ADR-0045). For Core's cloud registrations only; never sent to a
+    /// dashboard. `None` on Stable, or when the Updater predates it.
+    #[serde(skip)]
+    pub canary_convex_site_url: Option<String>,
 }
 
 impl ReleaseStatus {
@@ -187,6 +192,13 @@ pub trait UpdaterControl: Send + Sync {
     /// Passes a browser's Updater link offer for Access Client `client` to the
     /// Updater, which answers it.
     fn open_link(&self, client: &str, offer: &str) -> Result<UpdaterLinkAnswer, String>;
+    /// The Canary Convex site URL `channel`'s verified manifest names, read
+    /// without switching. `Ok(None)` when it names none, or the Updater
+    /// predates the request.
+    fn canary_convex_site_url(&self, channel: &str) -> Result<Option<String>, String> {
+        let _ = channel;
+        Ok(None)
+    }
 }
 
 /// What every operation answers when the Updater's socket is missing.
@@ -406,6 +418,7 @@ mod tests {
             rollback_stuck: false,
             update: None,
             last_update_result: None,
+            canary_convex_site_url: None,
         });
 
         let forwarded = forward_release_status("owner", "active", &updater).expect("owner");
@@ -440,6 +453,7 @@ mod tests {
             rollback_stuck: false,
             update: None,
             last_update_result: None,
+            canary_convex_site_url: None,
         });
 
         for role in ["owner", "member"] {
@@ -468,6 +482,7 @@ mod tests {
             rollback_stuck: update.stuck,
             update: Some(update),
             last_update_result,
+            canary_convex_site_url: None,
         })
     }
 
@@ -606,6 +621,7 @@ mod tests {
             rollback_stuck: false,
             update: None,
             last_update_result: None,
+            canary_convex_site_url: None,
         });
 
         let member = forward_install("member", "active", None, &updater);
@@ -641,6 +657,7 @@ mod tests {
             rollback_stuck: false,
             update: None,
             last_update_result: None,
+            canary_convex_site_url: None,
         });
         let check = |confirmed, updater: &FakeUpdater| {
             check_confirmed_release("owner", "active", confirmed, updater)
@@ -680,6 +697,7 @@ mod tests {
             rollback_stuck: false,
             update: None,
             last_update_result: None,
+            canary_convex_site_url: None,
         });
 
         let member = forward_rollback("member", "active", &updater);
@@ -712,6 +730,7 @@ mod tests {
             rollback_stuck: false,
             update: None,
             last_update_result: None,
+            canary_convex_site_url: None,
         });
 
         let member = forward_switch_channel("member", "active", "canary", &updater);
