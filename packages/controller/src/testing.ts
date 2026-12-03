@@ -36,6 +36,7 @@ import {
     type IdentifyResponse,
     type LanUpdateStatus,
     LOCAL_LINK_ONLY_REQUESTS,
+    type LocalReleaseStatus,
     MAINTENANCE_ERROR_CODE,
     type MatterWifiResponse,
     type PatchDeviceRequest,
@@ -281,6 +282,16 @@ export class FakeController {
      * status carries no Update or result, and no LAN status endpoint answers.
      */
     reportsUpdates = true
+    /**
+     * Set false to act as a Controller that predates the local Release
+     * status: it answers `unsupported_action`.
+     */
+    reportsLocalReleaseStatus = true
+    /**
+     * While set, a full Release status read waits for it, as Core waits for
+     * the channel manifest. The local Release status does not wait.
+     */
+    releaseCheck: Promise<void> | null = null
     /**
      * Set false to act as a Home that can't register with the Canary Convex:
      * a switch to Canary is refused and the Home stays on its channel.
@@ -602,13 +613,13 @@ export class FakeController {
      * @internal
      */
     readRelease(via: TransportMode): UpdateStatusResponse {
-        if (!this.membershipActive) {
-            throw new ApiError(
-                'inactive_membership',
-                'This Membership is not active',
-                403
-            )
-        }
+        this.requireActiveMembership()
+        const release = this.releaseAsRead()
+        this.releaseStatusRequests.push(via)
+        return release
+    }
+
+    private releaseAsRead(): UpdateStatusResponse {
         if (!this.releaseStatus) {
             throw new ApiError(
                 'updater_unavailable',
@@ -616,11 +627,31 @@ export class FakeController {
                 503
             )
         }
-        this.releaseStatusRequests.push(via)
         const release = structuredClone(this.releaseStatus)
         if (this.reportsUpdates) return release
         const { update: _update, lastUpdateResult: _result, ...older } = release
         return older
+    }
+
+    /**
+     * The local Release status as Core returns it, without the newer
+     * Release that only the channel manifest tells.
+     * @internal
+     */
+    readLocalRelease(): LocalReleaseStatus {
+        if (!this.reportsLocalReleaseStatus) {
+            throw new ApiError(
+                'unsupported_action',
+                'This Controller does not support "localReleaseStatus". Update the Controller.'
+            )
+        }
+        this.requireActiveMembership()
+        const {
+            newerReleaseAvailable: _newer,
+            availableRelease: _available,
+            ...local
+        } = this.releaseAsRead()
+        return local
     }
 
     /**
@@ -1433,8 +1464,14 @@ export class FakeTransport implements ControllerTransport {
 
     async getReleaseStatus(): Promise<UpdateStatusResponse> {
         this.authorize()
+        await this.controller.releaseCheck
         // The rule lives on the controller so LAN and Relay agree.
         return this.controller.readRelease(this.mode)
+    }
+
+    async getLocalReleaseStatus(): Promise<LocalReleaseStatus> {
+        this.authorize()
+        return this.controller.readLocalRelease()
     }
 
     async installRelease(

@@ -287,6 +287,63 @@ describe('Settings page', () => {
         )
     })
 
+    function holdReleaseCheck(controller: FakeController): () => void {
+        let finish = () => {}
+        controller.releaseCheck = new Promise((resolve) => {
+            finish = resolve
+        })
+        return () => act(() => finish())
+    }
+
+    it('shows the Release channel and lets the Owner switch it before the update check finishes', async () => {
+        const controller = home()
+        controller.role = 'owner'
+        const finishCheck = holdReleaseCheck(controller)
+        renderWithController(<SettingsPage />, controller)
+
+        expect(await screen.findByText('2026.11.0')).toBeInTheDocument()
+        expect(
+            screen.getByText('Stable', { selector: 'p' })
+        ).toBeInTheDocument()
+        expect(
+            screen.getByText('Checking for a newer Release…')
+        ).toBeInTheDocument()
+        expect(
+            screen.queryByRole('button', { name: 'Install' })
+        ).not.toBeInTheDocument()
+        expect(screen.getByRole('button', { name: 'Canary' })).toBeEnabled()
+
+        finishCheck()
+
+        expect(
+            await screen.findByText('A newer Release is available.')
+        ).toBeInTheDocument()
+        expect(
+            screen.getByRole('button', { name: 'Install' })
+        ).toBeInTheDocument()
+    })
+
+    it('shows the Release once the update check finishes on a Controller without the local Release status', async () => {
+        const controller = home()
+        controller.role = 'owner'
+        controller.reportsLocalReleaseStatus = false
+        const finishCheck = holdReleaseCheck(controller)
+        renderWithController(<SettingsPage />, controller)
+
+        expect(
+            await screen.findByText('Reading the installed Release…')
+        ).toBeInTheDocument()
+        expect(screen.queryByText('2026.11.0')).not.toBeInTheDocument()
+
+        finishCheck()
+
+        expect(await screen.findByText('2026.11.0')).toBeInTheDocument()
+        expect(
+            screen.getByText('A newer Release is available.')
+        ).toBeInTheDocument()
+        expect(controller.releaseStatusRequests).toEqual(['lan'])
+    })
+
     it('installs only the Release it read', async () => {
         const controller = home()
         controller.role = 'owner'

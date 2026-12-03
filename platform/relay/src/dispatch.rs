@@ -112,6 +112,8 @@ pub(crate) enum ControllerRequest {
     ImportHistoryBackup { archive: String },
     #[serde(rename = "releaseStatus")]
     ReleaseStatus,
+    #[serde(rename = "localReleaseStatus")]
+    LocalReleaseStatus,
     #[serde(rename = "installRelease")]
     InstallRelease {
         /// The Release the Owner confirmed. Absent from older clients.
@@ -267,6 +269,7 @@ impl ControllerRequest {
                 | ControllerRequest::GetHomeMeterDesignation
                 | ControllerRequest::ExportHistoryBackup
                 | ControllerRequest::ReleaseStatus
+                | ControllerRequest::LocalReleaseStatus
                 | ControllerRequest::GetSession
                 | ControllerRequest::GetSystemStatus
                 | ControllerRequest::GetHealthTrend { .. }
@@ -727,6 +730,10 @@ pub(crate) async fn dispatch(
         ControllerRequest::ReleaseStatus => body_outcome(
             "releaseStatus",
             nemu_home::updates::read_release_status(&state.home, auth).await,
+        ),
+        ControllerRequest::LocalReleaseStatus => body_outcome(
+            "localReleaseStatus",
+            nemu_home::updates::read_local_release_status(&state.home, auth).await,
         ),
     }
 }

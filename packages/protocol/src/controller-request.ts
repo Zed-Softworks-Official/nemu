@@ -9,6 +9,7 @@ import {
     createRoomRequestSchema,
     deleteRoomRequestSchema,
     householdMemberSchema,
+    localReleaseStatusSchema,
     matterWifiResponseSchema,
     patchDeviceMessageSchema,
     patchOutletRequestSchema,
@@ -180,6 +181,8 @@ export const controllerRequestSchema = z.union([
     exportHistoryBackupMessageSchema,
     importHistoryBackupMessageSchema,
     z.object({ type: z.literal('releaseStatus') }),
+    /** Older Controllers answer `unsupported_action`. */
+    z.object({ type: z.literal('localReleaseStatus') }),
     applyUpdateRequestSchema.extend({ type: z.literal('installRelease') }),
     z.object({ type: z.literal('rollbackRelease') }),
     z.object({
@@ -254,6 +257,9 @@ export const controllerReplySchema = z.union([
     historyBackupRestoredSchema,
     releaseStatusSchema.extend({
         type: z.literal('releaseStatus'),
+    }),
+    localReleaseStatusSchema.extend({
+        type: z.literal('localReleaseStatus'),
     }),
     applyUpdateResponseSchema.extend({
         type: z.literal('installRelease'),

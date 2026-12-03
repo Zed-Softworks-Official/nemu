@@ -18,6 +18,7 @@ import type {
     AccessClient,
     AccessClientApproval,
     HouseholdMember,
+    LocalReleaseStatus,
     ReleaseChannel,
     UpdateResult,
 } from '@nemu/protocol'
@@ -65,6 +66,7 @@ import { navigateAway } from '~/lib/navigate-away'
 
 type ReleaseReadState =
     | { kind: 'idle' }
+    | { kind: 'reading' }
     | { kind: 'checking' }
     | { kind: 'current' }
     | { kind: 'newer'; platformVersion?: string }
@@ -128,8 +130,7 @@ export default function SettingsPage() {
     const [rollbackError, setRollbackError] = useState<string | null>(null)
     const [busyChannel, setBusyChannel] = useState(false)
     const [channelError, setChannelError] = useState<string | null>(null)
-    const updateStateRef = useRef(updateState)
-    updateStateRef.current = updateState
+    const latestReleaseRead = useRef(0)
 
     const myEmail = user?.primaryEmailAddress?.emailAddress?.toLowerCase()
     const me = members.find(
@@ -166,18 +167,30 @@ export default function SettingsPage() {
     }, [loadHousehold])
 
     // Every active Membership can read the installed Release; only Owners
-    // see the update actions (NEM-95).
+    // see the update actions (NEM-95). The local part shows first; the
+    // newer Release waits for the channel manifest. The latest read wins.
     const readRelease = useCallback(async () => {
         if (!connected) return
-        if (updateStateRef.current.kind === 'checking') return
-        setUpdateState({ kind: 'checking' })
+        const read = ++latestReleaseRead.current
+        const latest = () => read === latestReleaseRead.current
+        const showLocal = (local: LocalReleaseStatus) => {
+            setPlatformVersion(local.platformVersion)
+            setReleaseChannel(local.channel)
+            setLastUpdateResult(local.lastUpdateResult ?? null)
+            setRollbackSnapshotAvailable(local.rollbackSnapshotAvailable)
+            setRollbackStuck(local.rollbackStuck)
+        }
+        setUpdateState({ kind: 'reading' })
         try {
-            const report = await getReleaseStatus()
-            setPlatformVersion(report.platformVersion)
-            setReleaseChannel(report.channel)
-            setLastUpdateResult(report.lastUpdateResult ?? null)
-            setRollbackSnapshotAvailable(report.rollbackSnapshotAvailable)
-            setRollbackStuck(report.rollbackStuck)
+            const report = await getReleaseStatus({
+                onLocalStatus: (local) => {
+                    if (!latest()) return
+                    showLocal(local)
+                    setUpdateState({ kind: 'checking' })
+                },
+            })
+            if (!latest()) return
+            showLocal(report)
             setUpdateState(
                 report.newerReleaseAvailable
                     ? {
@@ -188,6 +201,7 @@ export default function SettingsPage() {
                     : { kind: 'current' }
             )
         } catch (err) {
+            if (!latest()) return
             setPlatformVersion(null)
             setReleaseChannel(null)
             setLastUpdateResult(null)
@@ -479,6 +493,7 @@ export default function SettingsPage() {
                                             !rollbackStuck
                                         }
                                         canRefresh={
+                                            updateState.kind !== 'reading' &&
                                             updateState.kind !== 'checking' &&
                                             !busyInstall &&
                                             !busyRollback &&
@@ -752,8 +767,10 @@ function releaseChannelLabel(channel: string | null): string {
 function updateStatusCopy(state: ReleaseReadState): string {
     switch (state.kind) {
         case 'idle':
-        case 'checking':
+        case 'reading':
             return 'Reading the installed Release…'
+        case 'checking':
+            return 'Checking for a newer Release…'
         case 'current':
             return 'No newer Release is available.'
         case 'newer':

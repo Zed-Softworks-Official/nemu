@@ -66,6 +66,36 @@ impl ReleaseStatus {
     }
 }
 
+/// Release status the Updater knows without the channel manifest: no
+/// newer Release, which only the manifest can tell.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalReleaseStatus {
+    pub platform_version: String,
+    pub channel: String,
+    pub maintenance_mode: bool,
+    pub rollback_snapshot_available: bool,
+    pub rollback_stuck: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update: Option<Update>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_update_result: Option<UpdateResult>,
+}
+
+impl From<ReleaseStatus> for LocalReleaseStatus {
+    fn from(status: ReleaseStatus) -> Self {
+        Self {
+            platform_version: status.platform_version,
+            channel: status.channel,
+            maintenance_mode: status.maintenance_mode,
+            rollback_snapshot_available: status.rollback_snapshot_available,
+            rollback_stuck: status.rollback_stuck,
+            update: status.update,
+            last_update_result: status.last_update_result,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UpdateKind {
@@ -224,6 +254,22 @@ pub(crate) fn forward_release_status(
         MembershipRole::Owner => status,
         MembershipRole::Member => status.without_owner_details(),
     })
+}
+
+/// Forwards a local status read, which skips the channel manifest, for any
+/// active Owner or Member.
+pub(crate) fn forward_local_release_status(
+    role: &str,
+    member_status: &str,
+    updater: &dyn UpdaterControl,
+) -> Result<LocalReleaseStatus, ForwardError> {
+    let role = active_role(role, member_status).map_err(|_| ForwardError::Refused)?;
+    let local = updater.status_check().map_err(ForwardError::Unavailable)?;
+    Ok(match role {
+        MembershipRole::Owner => local,
+        MembershipRole::Member => local.without_owner_details(),
+    }
+    .into())
 }
 
 /// Refuses an install when the channel no longer serves `confirmed`. This also
