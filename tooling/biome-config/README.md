@@ -33,4 +33,4 @@ Add the package as a devDependency: `"@nemu/biome-config": "workspace:*"`.
 
 ## Plugins
 
-- `button-radius.grit` — rejects `rounded-md` and larger (and `rounded-(--radius)`) in class strings, so every rounded surface uses `rounded-sm`, the button radius. The root `biome.json` loads it by path.
+- `button-radius.grit` — allows only `rounded-sm`, `rounded-full`, `rounded-none`, `rounded-[2px]`, and `rounded-(--radius-sm)` in class strings, so every rounded surface uses the button radius. The root `biome.json` loads it by path.
