@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use serde::Serialize;
 
 use crate::audit;
@@ -7,7 +9,7 @@ use crate::members::{require_active_member, require_owner};
 use crate::pairing::members::MembershipRefusal;
 use crate::relay_crypto::local_link_answer::{AnswerPeer, SignedAnswer, sign_answer};
 use crate::state::Home;
-use crate::updater_control::{self, ForwardError, ReleaseStatus};
+use crate::updater_control::{self, ForwardError, ReleaseStatus, UpdaterControl};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -80,8 +82,9 @@ pub async fn rollback_release(
     Ok(ApplyUpdateResponse { started: true })
 }
 
-/// Switches the Release channel for an Owner and records it in the Audit
-/// log. Home network and Relay both use this. A Member is refused.
+/// Switches the Release channel for an Owner and, once the Updater has
+/// switched, records it in the Audit log. A refused switch records nothing.
+/// Home network and Relay both use this. A Member is refused.
 ///
 /// The Canary Convex registration follows the channel (ADR-0045). A switch
 /// to Canary registers with the Canary Convex and publishes every
@@ -105,23 +108,21 @@ pub async fn switch_release_channel(
             ));
         }
     };
-    audit::record(
-        &state.db,
-        updater_control::switch_channel_audit(auth.user_id.clone(), channel),
-    )
-    .await
-    .map_err(Error::internal)?;
     let canary_convex = &state.canary_convex;
     let _switching = canary_convex.switching().await;
     if to_canary {
         join_canary_convex(state).await?;
     }
-    let switched = updater_control::forward_switch_channel(
-        &member.role,
-        &member.status,
-        channel,
-        state.updater.as_ref(),
-    );
+    let owned_channel = channel.to_owned();
+    let switched = ask_updater(state, move |updater| {
+        updater_control::forward_switch_channel(
+            &member.role,
+            &member.status,
+            &owned_channel,
+            updater,
+        )
+    })
+    .await?;
     let left_canary = match &switched {
         Ok(_) => !to_canary,
         Err(_) => to_canary,
@@ -129,14 +130,20 @@ pub async fn switch_release_channel(
     if left_canary {
         canary_convex.leave().await;
     }
-    switched.map_err(forward_error)
+    let outcome = switched.map_err(forward_error)?;
+    audit::record(
+        &state.db,
+        updater_control::switch_channel_audit(auth.user_id.clone(), channel),
+    )
+    .await
+    .map_err(Error::internal)?;
+    Ok(outcome)
 }
 
 /// Registers with the Canary Convex the Canary manifest names.
 async fn join_canary_convex(state: &Home) -> Result<()> {
-    let site_url = state
-        .updater
-        .canary_convex_site_url("canary")
+    let site_url = ask_updater(state, |updater| updater.canary_convex_site_url("canary"))
+        .await?
         .map_err(|message| forward_error(ForwardError::Unavailable(message)))?
         .ok_or_else(|| {
             canary_registration_failed(
@@ -169,13 +176,12 @@ pub async fn open_updater_link(
     offer: &str,
 ) -> Result<SignedAnswer> {
     require_active_member(state, auth).await?;
-    let updater = std::sync::Arc::clone(&state.updater);
     let (client, owned_offer) = (auth.access_client_id.to_string(), offer.to_owned());
-    // A blocking socket call to the Updater, kept off the async workers.
-    let link = tokio::task::spawn_blocking(move || updater.open_link(&client, &owned_offer))
-        .await
-        .map_err(|error| Error::internal(error.to_string()))?
-        .map_err(|message| Error::service_unavailable("updater_unavailable", message))?;
+    let link = ask_updater(state, move |updater| {
+        updater.open_link(&client, &owned_offer)
+    })
+    .await?
+    .map_err(|message| Error::service_unavailable("updater_unavailable", message))?;
     let identity = &state.identity;
     Ok(sign_answer(
         &identity.keypair.signing_key,
@@ -185,6 +191,19 @@ pub async fn open_updater_link(
         &link.answer,
         &link.fingerprint,
     ))
+}
+
+/// Runs `call` against the Updater on a blocking thread. Updater calls are
+/// blocking socket calls, and some wait on a manifest fetch, so they stay
+/// off the async workers.
+async fn ask_updater<T: Send + 'static>(
+    state: &Home,
+    call: impl FnOnce(&dyn UpdaterControl) -> T + Send + 'static,
+) -> Result<T> {
+    let updater = Arc::clone(&state.updater);
+    tokio::task::spawn_blocking(move || call(updater.as_ref()))
+        .await
+        .map_err(|error| Error::internal(error.to_string()))
 }
 
 fn forward_error(error: ForwardError) -> Error {
