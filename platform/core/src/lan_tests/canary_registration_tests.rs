@@ -20,14 +20,14 @@ use nemu_relay::{
 };
 
 /// The two deployments a Canary Home registers with.
-struct Clouds {
-    production: FakeConvex,
-    canary: FakeConvex,
+pub(super) struct Clouds {
+    pub(super) production: FakeConvex,
+    pub(super) canary: FakeConvex,
 }
 
 /// A Home with an Owner, whose outboxes start empty and which remembers no
 /// Canary registration.
-async fn owned_home() -> (Home, Client) {
+pub(super) async fn owned_home() -> (Home, Client) {
     let home = Home::new().await;
     let conn = home.state.db.get().await.unwrap();
     conn.interact(|conn| {
@@ -41,7 +41,7 @@ async fn owned_home() -> (Home, Client) {
     (home, owner)
 }
 
-async fn clouds(home: &Home) -> Clouds {
+pub(super) async fn clouds(home: &Home) -> Clouds {
     Clouds {
         production: FakeConvex::start(home).await,
         canary: FakeConvex::start(home).await,
@@ -50,13 +50,13 @@ async fn clouds(home: &Home) -> Clouds {
 
 /// Core as it starts: the production Relay loop, and the Canary
 /// registration, which `reconcile` brings in line with the Updater.
-fn start_core(home: &Home, clouds: &Clouds) -> Arc<CanaryRegistration> {
+pub(super) fn start_core(home: &Home, clouds: &Clouds) -> Arc<CanaryRegistration> {
     let relay = RelayState::new(home.state.clone(), Some(clouds.production.link(home)));
     spawn_relay_loop(relay.clone(), None);
     canary_registration(home, relay)
 }
 
-fn canary_registration(home: &Home, relay: RelayState) -> Arc<CanaryRegistration> {
+pub(super) fn canary_registration(home: &Home, relay: RelayState) -> Arc<CanaryRegistration> {
     let identity = home.state.identity.clone();
     CanaryRegistration::new(relay, None, move |site_url| {
         Ok(nemu_relay::ConvexLink::loopback(

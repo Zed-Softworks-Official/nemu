@@ -80,33 +80,83 @@ pub async fn rollback_release(
     Ok(ApplyUpdateResponse { started: true })
 }
 
-/// Forwards an Owner channel change to the Updater and records it in the Audit log.
-/// Home network and Relay both use this. A Member is refused.
+/// Switches the Release channel for an Owner and records it in the Audit
+/// log. Home network and Relay both use this. A Member is refused.
+///
+/// The Canary Convex registration follows the channel (ADR-0045). A switch
+/// to Canary registers with the Canary Convex and publishes every
+/// projection there before the Updater is asked, and is refused, leaving the
+/// Home on Stable, when that fails. A switch the Updater refuses leaves the
+/// Canary Convex again. A switch to Stable leaves it after the Updater
+/// switches. The reply comes once all of this is done.
 pub async fn switch_release_channel(
     state: &Home,
     auth: &AuthenticatedClient,
     channel: &str,
 ) -> Result<updater_control::SwitchChannelOutcome> {
     let member = require_owner(state, auth).await?;
-    if channel != "stable" && channel != "canary" {
-        return Err(Error::bad_request(
-            "unknown_channel",
-            "Release channel must be stable or canary",
-        ));
-    }
+    let to_canary = match channel {
+        "canary" => true,
+        "stable" => false,
+        _ => {
+            return Err(Error::bad_request(
+                "unknown_channel",
+                "Release channel must be stable or canary",
+            ));
+        }
+    };
     audit::record(
         &state.db,
         updater_control::switch_channel_audit(auth.user_id.clone(), channel),
     )
     .await
     .map_err(Error::internal)?;
-    updater_control::forward_switch_channel(
+    let canary_convex = &state.canary_convex;
+    let _switching = canary_convex.switching().await;
+    if to_canary {
+        join_canary_convex(state).await?;
+    }
+    let switched = updater_control::forward_switch_channel(
         &member.role,
         &member.status,
         channel,
         state.updater.as_ref(),
-    )
-    .map_err(forward_error)
+    );
+    let left_canary = match &switched {
+        Ok(_) => !to_canary,
+        Err(_) => to_canary,
+    };
+    if left_canary {
+        canary_convex.leave().await;
+    }
+    switched.map_err(forward_error)
+}
+
+/// Registers with the Canary Convex the Canary manifest names.
+async fn join_canary_convex(state: &Home) -> Result<()> {
+    let site_url = state
+        .updater
+        .canary_convex_site_url("canary")
+        .map_err(|message| forward_error(ForwardError::Unavailable(message)))?
+        .ok_or_else(|| {
+            canary_registration_failed(
+                "The Canary channel names no Canary cloud service, so the Home stays on Stable.",
+            )
+        })?;
+    state
+        .canary_convex
+        .join(&site_url)
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, "registering with the Canary Convex failed");
+            canary_registration_failed(
+                "The Home couldn’t register with the Canary cloud service, so it stays on Stable. Try again later.",
+            )
+        })
+}
+
+fn canary_registration_failed(message: &str) -> Error {
+    Error::service_unavailable("canary_registration_failed", message)
 }
 
 /// Opens a browser's Updater link (ADR-0044) for any active Owner or Member.
