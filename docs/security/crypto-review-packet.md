@@ -234,6 +234,8 @@ ADR-0046 adds a pairing authority: a paired Access Client approves a new Access 
 
 **Request.** The approver sends the sealed, signed request `approveChannelHandoff` (item 3) carrying the new client's public keys and its `nemu-pairing` token. Core refuses it unless the approver is an active Access Client of an active Membership and the token verifies and names the approver's own Account. The Access grant binds only the new client's keys.
 
+**Origin.** Core cannot tell which dashboard origin sent the request. The rule that a handoff targets only the other channel's dashboard is enforced by the dashboards; Core enforces the active approver and the same Account and Membership, and stores the request's `dashboard` value only as the Access Client's label.
+
 **New: the signed Controller encryption key.** The new dashboard never talks to Core before it holds a grant; the grant comes back through the approver's top-level navigation. So the reply carries Core's encryption key signed with its Ed25519 identity key:
 
 ```
