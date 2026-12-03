@@ -399,6 +399,16 @@ export class ControllerConnection {
     }
 
     /**
+     * Convex auth became ready. An attempt still under way spent part of its
+     * Local link timeout waiting for it, so it starts over with its full time
+     * rather than failing and leaving the client offline until the next tick.
+     */
+    async authReady(): Promise<void> {
+        if (this.status.mode === 'lan' || this.status.mode === 'relay') return
+        await this.reprobe()
+    }
+
+    /**
      * Runs `work` as the only connection attempt, aborting the one before.
      * Does nothing once stopped.
      */

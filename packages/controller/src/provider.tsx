@@ -275,8 +275,7 @@ export function ControllerProvider({
         const becameAllowed = relayAllowed && !relayWasAllowed.current
         relayWasAllowed.current = relayAllowed
         if (!autoStart || !becameAllowed) return
-        if (connection.getStatus().mode !== 'offline') return
-        void connection.reprobe()
+        void connection.authReady()
     }, [connection, autoStart, relayAllowed])
 
     const reprobe = useCallback(() => connection.reprobe(), [connection])
