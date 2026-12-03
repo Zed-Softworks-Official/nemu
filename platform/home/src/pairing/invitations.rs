@@ -18,7 +18,7 @@ use std::future::Future;
 use diesel::prelude::*;
 use uuid::Uuid;
 
-use super::outbox::{self, ConvexDeployment, Outbox, PublishOutcome, Sink};
+use super::outbox::{self, ConvexDeployment, Outbox, PublishOutcome, Sink, with_published_at};
 use crate::db::schema::{invitation_outbox as table, members};
 use crate::relay_crypto::invitation::{
     InvitationProjection, InvitationState, SignedInvitationProjection, sign_invitation,
@@ -89,10 +89,9 @@ impl Outbox for InvitationOutbox {
         limit: i64,
     ) -> Result<Vec<PendingRow>, String> {
         let unpublished = table::table.into_boxed();
-        let unpublished = match deployment {
-            ConvexDeployment::Production => unpublished.filter(table::published_at.is_null()),
-            ConvexDeployment::Canary => unpublished.filter(table::canary_published_at.is_null()),
-        };
+        let unpublished = with_published_at!(deployment, table, |published_at| {
+            unpublished.filter(published_at.is_null())
+        });
         unpublished
             .order(table::sequence.asc())
             .limit(limit)
@@ -116,14 +115,9 @@ impl Outbox for InvitationOutbox {
         sequence: i64,
     ) -> QueryResult<usize> {
         let row = diesel::update(table::table.find(sequence));
-        match deployment {
-            ConvexDeployment::Production => row
-                .set(table::published_at.eq(diesel::dsl::now))
-                .execute(conn),
-            ConvexDeployment::Canary => row
-                .set(table::canary_published_at.eq(diesel::dsl::now))
-                .execute(conn),
-        }
+        with_published_at!(deployment, table, |published_at| {
+            row.set(published_at.eq(diesel::dsl::now)).execute(conn)
+        })
     }
 
     fn settle_canary(conn: &mut PgConnection) -> QueryResult<usize> {

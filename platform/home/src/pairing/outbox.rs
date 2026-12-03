@@ -51,6 +51,26 @@ pub enum ConvexDeployment {
     Canary,
 }
 
+/// Runs `$body` with `$column` bound to the outbox `$table`'s column that
+/// records when a row reached `$deployment`: `published_at` for production,
+/// `canary_published_at` for the Canary Convex. The two columns are
+/// different Diesel types, so this picks one per call site.
+macro_rules! with_published_at {
+    ($deployment:expr, $table:ident, |$column:ident| $body:expr) => {
+        match $deployment {
+            $crate::pairing::outbox::ConvexDeployment::Production => {
+                let $column = $table::published_at;
+                $body
+            }
+            $crate::pairing::outbox::ConvexDeployment::Canary => {
+                let $column = $table::canary_published_at;
+                $body
+            }
+        }
+    };
+}
+pub(crate) use with_published_at;
+
 /// Where an outbox's signed projections go: Convex, or a fake in tests.
 pub trait Sink<Signed>: Send + Sync {
     fn publish(
