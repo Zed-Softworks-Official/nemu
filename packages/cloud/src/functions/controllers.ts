@@ -14,6 +14,7 @@ import {
     spendNonce,
 } from '../lib/controllerChallenge'
 import { authedQuery } from '../lib/customFunctions'
+import { deleteControllerRows } from '../lib/deregister'
 import { errorCode } from '../lib/errors'
 import { json, jsonError, readJson, withControllerSession } from '../lib/http'
 import { currentEpoch } from '../lib/membershipRoutes'
@@ -121,6 +122,19 @@ export const acceptSessionChallenge = internalMutation({
 })
 
 const CHALLENGE_CLEANUP_BATCH = 500
+
+const DEREGISTER_BATCH = 500
+
+/**
+ * Deletes a batch of the Controller's rows. Returns how many it deleted;
+ * fewer than a full batch means none are left.
+ */
+export const deregisterBatch = internalMutation({
+    args: { controllerId: v.string() },
+    returns: v.number(),
+    handler: async (ctx, args) =>
+        await deleteControllerRows(ctx, args.controllerId, DEREGISTER_BATCH),
+})
 
 /**
  * Forgets used nonces once they have expired, when nobody could use them
@@ -319,3 +333,25 @@ export const sessionHttp = httpAction(async (ctx, req) => {
         return jsonError(500, 'Failed to mint a session')
     }
 })
+
+/**
+ * Needs a Controller session; no body. Deletes every row the Controller
+ * has in this deployment (ADR-0045) and touches no other Controller's.
+ * 200 `{ ok: true }`, also when nothing was left to delete.
+ */
+export const deregisterHttp = httpAction(
+    withControllerSession(async (ctx, _req, controllerId) => {
+        try {
+            let deleted: number
+            do {
+                deleted = await ctx.runMutation(
+                    internal.controllers.deregisterBatch,
+                    { controllerId }
+                )
+            } while (deleted === DEREGISTER_BATCH)
+            return json(200, { ok: true })
+        } catch {
+            return jsonError(500, 'Failed to deregister')
+        }
+    })
+)
