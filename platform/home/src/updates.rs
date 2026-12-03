@@ -51,18 +51,8 @@ pub async fn read_local_release_status(
     Ok(followed(state, status).await.into())
 }
 
-/// The Updater reports the Canary Convex its channel names, which can change
-/// without a switch through Core: a restore, an installer run, or a manifest
-/// naming a new one. A Canary status naming none yet changes nothing.
 async fn followed(state: &Home, status: ReleaseStatus) -> ReleaseStatus {
-    let reported = match (status.channel.as_str(), &status.canary_convex_site_url) {
-        ("stable", _) => Some(None),
-        (_, Some(site_url)) => Some(Some(site_url.clone())),
-        (_, None) => None,
-    };
-    if let Some(reported) = reported {
-        state.canary_convex.follow(reported).await;
-    }
+    state.canary_convex.follow(Ok(&status)).await;
     status
 }
 

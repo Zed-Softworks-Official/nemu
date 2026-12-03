@@ -504,6 +504,9 @@ pub async fn read_system_status(home: &Home, auth: &AuthenticatedClient) -> Resu
     let monitor = &home.system;
     let gathering = monitor.start_gathering();
     let release = home.updater.status_check();
+    if let Ok(status) = &release {
+        home.canary_convex.follow(Ok(status)).await;
+    }
     let statuses = service_statuses(home, &release).await;
     let now = monitor.now();
     let services = monitor.observe_services(statuses, gathering);

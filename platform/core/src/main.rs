@@ -217,7 +217,8 @@ async fn main() {
         move |site_url| ConvexLink::canary(site_url, Arc::clone(&identity))
     });
     home.canary_convex.keep(canary.clone());
-    canary.spawn_startup_reconcile(Arc::clone(&home.updater));
+    home.canary_convex
+        .spawn_startup_follow(Arc::clone(&home.updater));
     pairing::approvals::spawn_expiry_loop(home.clone());
 
     let link_routes = local_link::routes(relay);
