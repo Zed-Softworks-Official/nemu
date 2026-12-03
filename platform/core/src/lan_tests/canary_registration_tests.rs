@@ -263,6 +263,29 @@ async fn a_stable_home_that_remembers_a_canary_registration_deregisters_until_it
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn back_on_canary_before_a_deregister_finishes_publishes_everything_again() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (home, owner) = owned_home().await;
+    let clouds = clouds(&home).await;
+    let canary = start_core(&home, &clouds);
+    canary.join(&clouds.canary.site_url()).await.unwrap();
+    clouds.canary.lose_deregister_answers(usize::MAX);
+
+    canary.reconcile(Ok(None)).await;
+    eventually("the Canary Convex to delete the registration", || {
+        !clouds.canary.registered()
+    })
+    .await;
+    canary.reconcile(Ok(Some(clouds.canary.site_url()))).await;
+
+    eventually("the Owner's Membership in the Canary Convex again", || {
+        clouds.canary.registered() && clouds.canary.holds_membership(&owner.membership_id)
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn an_unreachable_canary_convex_leaves_production_working() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let (home, owner) = owned_home().await;
