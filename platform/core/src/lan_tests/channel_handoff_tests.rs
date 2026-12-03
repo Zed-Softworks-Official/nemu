@@ -14,6 +14,8 @@ use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::canary_registration_tests::canary_registration;
+use super::fake_convex::FakeConvex;
 use super::fixture::{CONTROLLER_ID, Client, Home, code, new_keys};
 use super::local_pairing_tests::token;
 use nemu_home::pairing::access_clients::{AccessClientInput, insert_access_client};
@@ -358,8 +360,11 @@ async fn a_revoked_or_inactive_approver_cannot_hand_off() {
     collect(home, &reply, &canary, household.member);
 }
 
-/// An Updater that switches channel without installing anything.
-struct SwitchingUpdater;
+/// An Updater that switches channel without installing anything. Its
+/// Canary manifest names `canary_convex_site_url`.
+struct SwitchingUpdater {
+    canary_convex_site_url: String,
+}
 
 impl UpdaterControl for SwitchingUpdater {
     fn status(&self) -> Result<ReleaseStatus, String> {
@@ -388,6 +393,10 @@ impl UpdaterControl for SwitchingUpdater {
     fn open_link(&self, _client: &str, _offer: &str) -> Result<UpdaterLinkAnswer, String> {
         Err("not under test".to_string())
     }
+
+    fn canary_convex_site_url(&self, _channel: &str) -> Result<Option<String>, String> {
+        Ok(Some(self.canary_convex_site_url.clone()))
+    }
 }
 
 fn switch_to(channel: &str) -> Value {
@@ -404,8 +413,13 @@ fn session_role(reply: &Value) -> &str {
 async fn a_handed_off_access_client_outlives_channel_switches_until_revoked() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let mut household = household().await;
-    household.home.state.updater = Arc::new(SwitchingUpdater);
+    let canary_convex = FakeConvex::start(&household.home).await;
+    household.home.state.updater = Arc::new(SwitchingUpdater {
+        canary_convex_site_url: canary_convex.site_url(),
+    });
     household.home = household.home.rebuilt();
+    let registration = canary_registration(&household.home, household.home.relay());
+    household.home.state.canary_convex.keep(registration);
     let home = &household.home;
     let owner = &household.owner_client;
 

@@ -189,6 +189,7 @@ async fn main() {
         approvals: Arc::default(),
         account_verifier,
         updater: Arc::new(SocketUpdater::new(config.updater_socket.clone())),
+        canary_convex: Arc::default(),
         service_log: Arc::new(log_reader::SocketLogReader::new(
             config.log_reader_socket.clone(),
         )),
@@ -215,6 +216,7 @@ async fn main() {
         let identity = Arc::clone(&home.identity);
         move |site_url| ConvexLink::canary(site_url, Arc::clone(&identity))
     });
+    home.canary_convex.keep(canary.clone());
     let updater = Arc::clone(&home.updater);
     let reconciling = Arc::clone(&canary);
     tokio::spawn(async move {
