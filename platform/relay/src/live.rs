@@ -11,7 +11,6 @@ use std::sync::Arc;
 use convex::{AuthenticationToken, ConvexClient, FunctionResult, Value};
 use futures_util::{Stream, StreamExt};
 use serde_json::Value as JsonValue;
-use tracing::info;
 
 use crate::registration::ControllerSessions;
 
@@ -56,7 +55,6 @@ impl Live for ConvexLive {
         sessions: &'a Arc<ControllerSessions>,
     ) -> LiveFuture<'a, Arc<dyn LiveConnection>> {
         Box::pin(async move {
-            info!(cloud_url = %self.cloud_url, "connecting the relay subscription");
             let mut client = ConvexClient::new(&self.cloud_url)
                 .await
                 .map_err(|e| format!("convex client connect failed: {e}"))?;

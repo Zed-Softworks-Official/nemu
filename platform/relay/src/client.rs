@@ -109,7 +109,7 @@ pub(crate) async fn run_link(
     deployment: ConvexDeployment,
     offers: Option<Arc<dyn LinkOffers>>,
 ) {
-    info!(?deployment, "relay client started");
+    info!(?deployment, site_url = %link.site_url, "relay client started");
     let relay = Relay {
         state: &state,
         link: &link,
@@ -224,6 +224,7 @@ async fn subscribe(
     relay: &Relay<'_>,
     offers: Option<Arc<dyn LinkOffers>>,
 ) -> Result<Subscribed, String> {
+    info!(deployment = ?relay.deployment, "connecting the relay subscription");
     let connection = relay.link.live.connect(&relay.link.sessions).await?;
     let mut sub = connection.subscribe("relay:pendingForMe").await?.peekable();
     let offers = match offers {
