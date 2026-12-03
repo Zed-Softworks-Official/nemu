@@ -40,7 +40,6 @@ import {
     type SwitchReleaseChannelResponse,
     type SystemStatus,
     statusFromMode,
-    type UpdateStatusResponse,
 } from '@nemu/protocol'
 import type { ConvexReactClient } from 'convex/react'
 import {
@@ -145,7 +144,7 @@ type ControllerContextValue = {
     /** Revokes this Access Client only. */
     revokeCurrentAccessClient: () => Promise<void>
     leaveHome: () => Promise<void>
-    getReleaseStatus: () => Promise<UpdateStatusResponse>
+    getReleaseStatus: ControllerConnection['getReleaseStatus']
     /** The caller's Membership role, only for deciding what to show. */
     getSession: () => Promise<SessionResponse>
     getSystemStatus: () => Promise<SystemStatus>
@@ -395,7 +394,8 @@ export function ControllerProvider({
     const leaveHome = useCallback(() => connection.leaveHome(), [connection])
     const getSession = useCallback(() => connection.getSession(), [connection])
     const getReleaseStatus = useCallback(
-        () => connection.getReleaseStatus(),
+        (options?: Parameters<ControllerConnection['getReleaseStatus']>[0]) =>
+            connection.getReleaseStatus(options),
         [connection]
     )
     const getSystemStatus = useCallback(
