@@ -1,5 +1,6 @@
 import { auth } from '@clerk/nextjs/server'
 import { SidebarInset, SidebarProvider } from '@nemu/ui/components/sidebar'
+import { ChannelRedirect } from '~/components/channel-redirect'
 import { Header } from '~/components/header/header'
 import { PairingGate } from '~/components/pairing-gate'
 import { AppSidebar } from '~/components/sidebar/app-sidebar'
@@ -14,24 +15,28 @@ export default async function AppLayout({
     return (
         <SignedOutRedirect>
             <PairingGate>
-                <UpdateGate>
-                    <SidebarProvider
-                        style={
-                            {
-                                '--sidebar-width': 'calc(var(--spacing) * 72)',
-                                '--header-height': 'calc(var(--spacing) * 12)',
-                            } as React.CSSProperties
-                        }
-                    >
-                        <AppSidebar variant="inset" />
-                        <SidebarInset className="md:peer-data-[variant=inset]:peer-data-[state=collapsed]:ml-3 md:peer-data-[variant=inset]:m-3 md:peer-data-[variant=inset]:ml-0 md:peer-data-[variant=inset]:rounded-sm md:peer-data-[variant=inset]:border md:peer-data-[variant=inset]:border-border md:peer-data-[variant=inset]:shadow-lg">
-                            <Header />
-                            <div className="flex flex-1 flex-col p-5">
-                                {children}
-                            </div>
-                        </SidebarInset>
-                    </SidebarProvider>
-                </UpdateGate>
+                <ChannelRedirect>
+                    <UpdateGate>
+                        <SidebarProvider
+                            style={
+                                {
+                                    '--sidebar-width':
+                                        'calc(var(--spacing) * 72)',
+                                    '--header-height':
+                                        'calc(var(--spacing) * 12)',
+                                } as React.CSSProperties
+                            }
+                        >
+                            <AppSidebar variant="inset" />
+                            <SidebarInset className="md:peer-data-[variant=inset]:peer-data-[state=collapsed]:ml-3 md:peer-data-[variant=inset]:m-3 md:peer-data-[variant=inset]:ml-0 md:peer-data-[variant=inset]:rounded-sm md:peer-data-[variant=inset]:border md:peer-data-[variant=inset]:border-border md:peer-data-[variant=inset]:shadow-lg">
+                                <Header />
+                                <div className="flex flex-1 flex-col p-5">
+                                    {children}
+                                </div>
+                            </SidebarInset>
+                        </SidebarProvider>
+                    </UpdateGate>
+                </ChannelRedirect>
             </PairingGate>
         </SignedOutRedirect>
     )
