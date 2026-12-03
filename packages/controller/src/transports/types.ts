@@ -4,6 +4,7 @@ import type {
     AccessClientApprovalDecision,
     ApplyUpdateResponse,
     AssignRoomRequest,
+    ChannelHandoffRequest,
     CommandResult,
     CommissionRequest,
     CommissionResponse,
@@ -18,6 +19,7 @@ import type {
     HomeMeterDesignationSelection,
     HouseholdMember,
     MatterWifiResponse,
+    PairingGrant,
     PatchDeviceRequest,
     PatchOutletRequest,
     PatchRoomRequest,
@@ -104,6 +106,13 @@ export interface ControllerTransport {
         approvalId: string,
         decision: AccessClientApprovalDecision
     ): Promise<AccessClientApproval>
+    /**
+     * Channel handoff (ADR-0046): pairs the other dashboard's new Access
+     * Client for this Membership. Returns its grant, unverified.
+     */
+    approveChannelHandoff?(
+        handoff: Omit<ChannelHandoffRequest, 'type'>
+    ): Promise<PairingGrant>
     /** Access Client revocation for the calling Access Client only. */
     revokeCurrentAccessClient?(): Promise<void>
     /** Leaving a Home: ends the caller's Membership and all its Access Clients. */

@@ -16,6 +16,7 @@ import {
     ApiError,
     type ApplyUpdateResponse,
     type AssignRoomRequest,
+    type ChannelHandoffRequest,
     type CommandResult,
     type CommissioningProgress,
     type CommissionRequest,
@@ -36,6 +37,7 @@ import {
     LOCAL_LINK_ONLY_REQUESTS,
     MAINTENANCE_ERROR_CODE,
     type MatterWifiResponse,
+    type PairingGrant,
     type PatchDeviceRequest,
     type PatchRoomRequest,
     type PermitJoinResponse,
@@ -62,11 +64,13 @@ import {
 } from '@nemu/protocol'
 import {
     type AccessClientKeyStore,
+    type AccessClientKeys,
     type AccessClientRecord,
     accessClientKeysFromSecrets,
     createMemoryAccessClientKeyStore,
     SignedRefusal,
 } from './access-client-keys.ts'
+import type { ChannelHandoffGrant } from './channel-handoff.ts'
 import type { ControllerConnectors } from './connection.ts'
 import type {
     ControllerTransport,
@@ -205,6 +209,17 @@ export class FakeController {
         decision: AccessClientApprovalDecision
         via: TransportMode
     }> = []
+    /** Channel handoffs this Controller paired, in order. */
+    readonly channelHandoffs: Array<{
+        offer: Omit<ChannelHandoffRequest, 'type'>
+        accessClientId: string
+        via: TransportMode
+    }> = []
+    /**
+     * Set to a Core refusal code, such as `channel_handoff_other_account`,
+     * to refuse every Channel handoff with it.
+     */
+    channelHandoffRefusal: string | null = null
     /** Installed Release status, or null when the Controller cannot read it. */
     releaseStatus: UpdateStatusResponse | null = null
 
@@ -446,6 +461,45 @@ export class FakeController {
         const decided = structuredClone(approval)
         this.emit({ type: 'accessClientApproval', approval: decided })
         return decided
+    }
+
+    /**
+     * A Channel handoff, as Core pairs it: a new Access Client of this
+     * Membership, labeled for its dashboard. The fake has no Accounts, so
+     * only `channelHandoffRefusal` refuses one. @internal
+     */
+    approveChannelHandoff(
+        offer: Omit<ChannelHandoffRequest, 'type'>,
+        via: TransportMode
+    ): PairingGrant {
+        if (this.channelHandoffRefusal) {
+            throw new ApiError(
+                this.channelHandoffRefusal,
+                'The Controller refused this Channel handoff',
+                403
+            )
+        }
+        const { accessClientId, membershipId } = this.pairAccessClient()
+        this.accessClients = [
+            ...this.accessClients,
+            {
+                id: accessClientId,
+                label:
+                    offer.dashboard === 'canary'
+                        ? 'Canary dashboard'
+                        : 'Stable dashboard',
+                createdAt: new Date().toISOString(),
+                lastSeenAt: null,
+                userId: null,
+            },
+        ]
+        this.channelHandoffs.push({ offer, accessClientId, via })
+        return {
+            controllerId: this.controllerId,
+            accessClientId,
+            membershipId,
+            grant: 'fake.grant.signature',
+        }
     }
 
     /** Report Matter commissioning progress, as the Controller does. */
@@ -1354,6 +1408,13 @@ export class FakeTransport implements ControllerTransport {
         return this.controller.decideApproval(approvalId, decision, this.mode)
     }
 
+    async approveChannelHandoff(
+        offer: Omit<ChannelHandoffRequest, 'type'>
+    ): Promise<PairingGrant> {
+        this.authorize()
+        return this.controller.approveChannelHandoff(offer, this.mode)
+    }
+
     async getReleaseStatus(): Promise<UpdateStatusResponse> {
         this.authorize()
         // The rule lives on the controller so LAN and Relay agree.
@@ -1564,6 +1625,31 @@ export async function pairFakeAccessClient(
             accessClientId,
             membershipId,
             grant: 'fake.grant.signature',
+            controllerSigningKey: new Uint8Array(32).fill(1),
+            controllerEncryptionKey: new Uint8Array(32).fill(2),
+        },
+    }
+    await keyStore.save(record)
+    return record
+}
+
+/**
+ * Keeps `keys` with a fake Controller's Channel handoff grant, as
+ * `collectChannelHandoff` does with a real one. The fake's grant and pinned
+ * keys are placeholders, which `collectChannelHandoff` would refuse.
+ */
+export async function collectFakeChannelHandoff(
+    keyStore: AccessClientKeyStore,
+    keys: AccessClientKeys,
+    grant: ChannelHandoffGrant
+): Promise<AccessClientRecord> {
+    const record: AccessClientRecord = {
+        keys,
+        enrollment: {
+            controllerId: grant.controllerId,
+            accessClientId: grant.accessClientId,
+            membershipId: grant.membershipId,
+            grant: grant.grant,
             controllerSigningKey: new Uint8Array(32).fill(1),
             controllerEncryptionKey: new Uint8Array(32).fill(2),
         },
