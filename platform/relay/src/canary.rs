@@ -28,6 +28,7 @@ use nemu_home::pairing::outbox::{
     ConvexDeployment, Outbox, begin_canary_delivery, publish_pending,
 };
 use nemu_home::pairing::routing::RoutingOutbox;
+use nemu_home::updater_control::UpdaterControl;
 
 use crate::claim_window::spawn_claim_window_reports;
 use crate::client::{run_link, spawn_publishers};
@@ -60,6 +61,8 @@ pub struct CanaryRegistration {
 struct Tasks {
     /// The running registration's Relay loop and publishers.
     running: Vec<JoinHandle<()>>,
+    /// The Canary Convex site URL the running registration uses.
+    running_site_url: Option<String>,
     /// A deregistration from the Canary Convex at this site URL, retrying in
     /// the background.
     leaving: Option<(String, JoinHandle<()>)>,
@@ -78,10 +81,21 @@ impl Drop for Tasks {
 }
 
 impl Tasks {
+    fn running_with(&self, site_url: &str) -> bool {
+        self.running_site_url.as_deref() == Some(site_url)
+    }
+
+    fn leaving_from(&self, site_url: &str) -> bool {
+        self.leaving
+            .as_ref()
+            .is_some_and(|(leaving, task)| leaving == site_url && !task.is_finished())
+    }
+
     fn stop(&mut self, state: &RelayState) {
         for task in self.running.drain(..) {
             task.abort();
         }
+        self.running_site_url = None;
         *state
             .canary
             .write()
@@ -107,9 +121,11 @@ impl CanaryRegistration {
     }
 
     /// Brings the registration in line with the Canary Convex the Updater
-    /// reports at startup: registers with it, or deregisters a remembered
-    /// one when it reports none. When the Updater can't be read, a
-    /// remembered registration is kept. Never waits on the Canary Convex.
+    /// reports: registers with it, or deregisters a remembered one when it
+    /// reports none. When the Updater can't be read, a remembered
+    /// registration is kept. A registration already in line is left as it
+    /// is, so this runs after every status read. Never waits on the Canary
+    /// Convex.
     pub async fn reconcile(&self, reported: Result<Option<String>, String>) {
         let remembered = match self.remembered().await {
             Ok(remembered) => remembered,
@@ -131,11 +147,41 @@ impl CanaryRegistration {
             },
         };
         if let Some(previous) = remembered.filter(|previous| *previous != site_url) {
-            self.spawn_deregister(&mut *self.tasks.lock().await, previous);
+            let mut tasks = self.tasks.lock().await;
+            if !tasks.leaving_from(&previous) {
+                self.spawn_deregister(&mut tasks, previous);
+            }
         }
         if let Err(error) = self.start(&site_url, Confirm::InBackground).await {
             warn!(%error, "starting the Canary Convex registration failed");
         }
+    }
+
+    /// Reconciles with the Canary Convex the Updater reports at startup, as
+    /// Core does when it starts, and again, backing off, until the Updater
+    /// has answered once.
+    pub fn spawn_startup_reconcile(
+        self: &Arc<Self>,
+        updater: Arc<dyn UpdaterControl>,
+    ) -> JoinHandle<()> {
+        let registration = Arc::clone(self);
+        tokio::spawn(async move {
+            let mut retry = MIN_RETRY;
+            loop {
+                let updater = Arc::clone(&updater);
+                let reported = tokio::task::spawn_blocking(move || updater.status_check())
+                    .await
+                    .map_err(|error| error.to_string())
+                    .and_then(|status| status.map(|status| status.canary_convex_site_url));
+                let answered = reported.is_ok();
+                registration.reconcile(reported).await;
+                if answered {
+                    break;
+                }
+                tokio::time::sleep(retry).await;
+                retry = (retry * 2).min(MAX_RETRY);
+            }
+        })
     }
 
     /// Registers with the Canary Convex at `site_url` and publishes every
@@ -158,8 +204,10 @@ impl CanaryRegistration {
         let mut tasks = self.tasks.lock().await;
         tasks.stop(&self.state);
         match self.remembered().await {
-            Ok(Some(site_url)) => self.spawn_deregister(&mut tasks, site_url),
-            Ok(None) => {}
+            Ok(Some(site_url)) if !tasks.leaving_from(&site_url) => {
+                self.spawn_deregister(&mut tasks, site_url);
+            }
+            Ok(_) => {}
             Err(error) => warn!(%error, "reading the Canary Convex registration failed"),
         }
     }
@@ -170,6 +218,9 @@ impl CanaryRegistration {
 
     async fn start(&self, site_url: &str, confirm: Confirm) -> Result<(), String> {
         let mut tasks = self.tasks.lock().await;
+        if confirm == Confirm::InBackground && tasks.running_with(site_url) {
+            return Ok(());
+        }
         if let Some((leaving, _)) = &tasks.leaving
             && leaving == site_url
             && let Some((_, task)) = tasks.leaving.take()
@@ -198,6 +249,7 @@ impl CanaryRegistration {
             .write()
             .unwrap_or_else(|poison| poison.into_inner()) = Some(link.clone());
         tasks.running = spawn_publishers(&self.state, &link, ConvexDeployment::Canary).into();
+        tasks.running_site_url = Some(site_url.to_owned());
         tasks.running.push(spawn_claim_window_reports(
             self.state.home.db.clone(),
             &link.site_url,
@@ -260,6 +312,13 @@ impl CanaryConvexRegistration for CanaryRegistration {
 
     fn leave(&self) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send + '_>> {
         Box::pin(CanaryRegistration::leave(self))
+    }
+
+    fn reconcile(
+        &self,
+        reported: Option<String>,
+    ) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(CanaryRegistration::reconcile(self, Ok(reported)))
     }
 }
 
