@@ -104,6 +104,7 @@ impl SocketUpdater {
             rollback_stuck: flag("rollbackStuck"),
             update: readable(status, "update"),
             last_update_result: readable(status, "lastUpdateResult"),
+            canary_convex_site_url: readable(status, "canaryConvexSiteUrl"),
         })
     }
 }
@@ -187,6 +188,20 @@ impl UpdaterControl for SocketUpdater {
             OPEN_LINK_TIMEOUT,
         )?;
         readable(&value, "link").ok_or_else(|| "the Updater sent no link answer".to_string())
+    }
+
+    fn canary_convex_site_url(&self, channel: &str) -> Result<Option<String>, String> {
+        if channel != "stable" && channel != "canary" {
+            return Err(format!("unknown Release channel: {channel}"));
+        }
+        match self.request(
+            json!({ "op": "canaryConvexSiteUrl", "channel": channel }),
+            REQUEST_TIMEOUT,
+        ) {
+            Ok(value) => Ok(readable(&value, "canaryConvexSiteUrl")),
+            Err(error) if error == UNKNOWN_REQUEST => Ok(None),
+            Err(error) => Err(error),
+        }
     }
 }
 
@@ -460,5 +475,63 @@ mod tests {
             reply(serde_json::json!({ "platformVersion": "0.4.9" })),
             None
         );
+    }
+
+    #[test]
+    fn a_channels_canary_convex_is_asked_for_and_an_older_updater_knows_none() {
+        let (socket, server) = fake_updater_socket(vec![
+            r#"{"ok":true,"canaryConvexSiteUrl":"https://canary-convex.example.site"}"#,
+            r#"{"ok":true,"canaryConvexSiteUrl":null}"#,
+            r#"{"ok":false,"error":"unknown request"}"#,
+            r#"{"ok":false,"error":"the release manifest was rejected"}"#,
+        ]);
+        let updater = super::SocketUpdater::new(&socket);
+
+        assert_eq!(
+            updater.canary_convex_site_url("canary"),
+            Ok(Some("https://canary-convex.example.site".to_string()))
+        );
+        assert_eq!(updater.canary_convex_site_url("stable"), Ok(None));
+        assert_eq!(updater.canary_convex_site_url("canary"), Ok(None));
+        assert_eq!(
+            updater.canary_convex_site_url("canary"),
+            Err("the release manifest was rejected".to_string())
+        );
+        assert!(updater.canary_convex_site_url("beta").is_err());
+        assert_eq!(
+            server.join().unwrap(),
+            [
+                r#"{"op":"canaryConvexSiteUrl","channel":"canary"}"#,
+                r#"{"op":"canaryConvexSiteUrl","channel":"stable"}"#,
+                r#"{"op":"canaryConvexSiteUrl","channel":"canary"}"#,
+                r#"{"op":"canaryConvexSiteUrl","channel":"canary"}"#,
+            ]
+        );
+    }
+
+    #[test]
+    fn the_local_status_carries_the_canary_convex_when_the_updater_sends_one() {
+        let (socket, server) = fake_updater_socket(vec![
+            r#"{"ok":true,"status":{"platformVersion":"0.4.10-canary.1","channel":"canary","canaryConvexSiteUrl":"https://canary-convex.example.site"}}"#,
+            r#"{"ok":true,"status":{"platformVersion":"0.4.9","channel":"stable"}}"#,
+        ]);
+        let updater = super::SocketUpdater::new(&socket);
+
+        assert_eq!(
+            updater
+                .status_check()
+                .expect("canary")
+                .canary_convex_site_url
+                .as_deref(),
+            Some("https://canary-convex.example.site")
+        );
+        assert_eq!(
+            updater
+                .status_check()
+                .expect("older")
+                .canary_convex_site_url,
+            None
+        );
+        server.join().unwrap();
     }
 }
