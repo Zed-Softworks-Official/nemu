@@ -18,6 +18,10 @@ pub trait CanaryConvexRegistration: Send + Sync {
     /// Deregisters from the Canary Convex. Returns at once; a failed
     /// deregister retries in the background.
     fn leave(&self) -> Pending<'_, ()>;
+    /// Brings the registration in line with the Canary Convex site URL the
+    /// Updater reports, `None` on Stable. Leaves one already in line as it
+    /// is.
+    fn reconcile(&self, reported: Option<String>) -> Pending<'_, ()>;
 }
 
 /// The Canary Convex registration, once Core has handed it over, and the
@@ -48,6 +52,17 @@ impl CanaryConvex {
         match self.registration.get() {
             Some(registration) => registration.join(site_url).await,
             None => Err(NOT_KEPT.to_string()),
+        }
+    }
+
+    /// Follows the Canary Convex site URL a Release status reports, unless
+    /// a channel switch is running, which decides for itself.
+    pub(crate) async fn follow(&self, reported: Option<String>) {
+        let Some(registration) = self.registration.get() else {
+            return;
+        };
+        if let Ok(_idle) = self.switching.try_lock() {
+            registration.reconcile(reported).await;
         }
     }
 

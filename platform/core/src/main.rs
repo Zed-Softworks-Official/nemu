@@ -217,15 +217,7 @@ async fn main() {
         move |site_url| ConvexLink::canary(site_url, Arc::clone(&identity))
     });
     home.canary_convex.keep(canary.clone());
-    let updater = Arc::clone(&home.updater);
-    let reconciling = Arc::clone(&canary);
-    tokio::spawn(async move {
-        let reported = tokio::task::spawn_blocking(move || updater.status_check())
-            .await
-            .map_err(|error| error.to_string())
-            .and_then(|status| status.map(|status| status.canary_convex_site_url));
-        reconciling.reconcile(reported).await;
-    });
+    canary.spawn_startup_reconcile(Arc::clone(&home.updater));
     pairing::approvals::spawn_expiry_loop(home.clone());
 
     let link_routes = local_link::routes(relay);

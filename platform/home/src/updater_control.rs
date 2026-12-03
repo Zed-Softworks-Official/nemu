@@ -257,19 +257,18 @@ pub(crate) fn forward_release_status(
 }
 
 /// Forwards a local status read, which skips the channel manifest, for any
-/// active Owner or Member.
+/// active Owner or Member. The caller answers it as a [`LocalReleaseStatus`].
 pub(crate) fn forward_local_release_status(
     role: &str,
     member_status: &str,
     updater: &dyn UpdaterControl,
-) -> Result<LocalReleaseStatus, ForwardError> {
+) -> Result<ReleaseStatus, ForwardError> {
     let role = active_role(role, member_status).map_err(|_| ForwardError::Refused)?;
     let local = updater.status_check().map_err(ForwardError::Unavailable)?;
     Ok(match role {
         MembershipRole::Owner => local,
         MembershipRole::Member => local.without_owner_details(),
-    }
-    .into())
+    })
 }
 
 /// Refuses an install when the channel no longer serves `confirmed`. This also

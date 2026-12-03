@@ -19,36 +19,60 @@ pub struct ApplyUpdateResponse {
     pub(crate) started: bool,
 }
 
-/// Reads Release status for any active Owner or Member.
+/// Reads Release status for any active Owner or Member, and brings the
+/// Canary Convex registration in line with it.
 /// Home network and Relay both use this.
 pub async fn read_release_status(
     state: &Home,
     auth: &AuthenticatedClient,
 ) -> Result<ReleaseStatus> {
     let member = require_active_member(state, auth).await?;
-    updater_control::forward_release_status(&member.role, &member.status, state.updater.as_ref())
-        .map_err(|error| match error {
-            ForwardError::Refused => MembershipRefusal::Inactive.into(),
-            other => forward_error(other),
-        })
+    let status = updater_control::forward_release_status(
+        &member.role,
+        &member.status,
+        state.updater.as_ref(),
+    )
+    .map_err(read_error)?;
+    Ok(followed(state, status).await)
 }
 
 /// Reads the Release status the Updater knows without the channel manifest,
-/// for any active Owner or Member. Home network and Relay both use this.
+/// for any active Owner or Member, and brings the Canary Convex registration
+/// in line with it. Home network and Relay both use this.
 pub async fn read_local_release_status(
     state: &Home,
     auth: &AuthenticatedClient,
 ) -> Result<LocalReleaseStatus> {
     let member = require_active_member(state, auth).await?;
-    updater_control::forward_local_release_status(
+    let status = updater_control::forward_local_release_status(
         &member.role,
         &member.status,
         state.updater.as_ref(),
     )
-    .map_err(|error| match error {
+    .map_err(read_error)?;
+    Ok(followed(state, status).await.into())
+}
+
+/// The Updater reports the Canary Convex its channel names, which can change
+/// without a switch through Core: a restore, an installer run, or a manifest
+/// naming a new one. A Canary status naming none yet changes nothing.
+async fn followed(state: &Home, status: ReleaseStatus) -> ReleaseStatus {
+    let reported = match (status.channel.as_str(), &status.canary_convex_site_url) {
+        ("stable", _) => Some(None),
+        (_, Some(site_url)) => Some(Some(site_url.clone())),
+        (_, None) => None,
+    };
+    if let Some(reported) = reported {
+        state.canary_convex.follow(reported).await;
+    }
+    status
+}
+
+fn read_error(error: ForwardError) -> Error {
+    match error {
         ForwardError::Refused => MembershipRefusal::Inactive.into(),
         other => forward_error(other),
-    })
+    }
 }
 
 /// Forwards an Owner install to the Updater and records it in the Audit log.
