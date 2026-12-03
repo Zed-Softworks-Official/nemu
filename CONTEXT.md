@@ -84,6 +84,10 @@ A signed-in Account on the Home network taking ownership of an unclaimed Control
 **Access Client approval**:
 An existing Access Client of the same Membership, or an Owner, allowing a new Access Client to pair. Accepting an Invitation needs no approval, because the Invitation is the Owner's approval.
 
+**Channel handoff**:
+A paired Access Client on one dashboard authorizing a new Access Client for the same Membership on the other channel's dashboard. It is not Local pairing and is not a Presence check.
+_Avoid_: Canary pairing, origin transfer
+
 **Invitation**:
 An Owner's request to add an Account to a Home. An Invitation identifies the Account but grants no access until the Account accepts it from the Home network.
 
@@ -144,6 +148,13 @@ The product experience for frequent, live observation and direct control of Devi
 
 **Management surface**:
 The product experience for configuration, administration, bulk work, long-form History, diagnostics, and other desktop-shaped workflows. The dashboard is the primary Management surface.
+
+**Stable dashboard**:
+The web dashboard published from Stable, served at `app.nemu.sh`. It manages Homes on the Stable Release channel.
+
+**Canary dashboard**:
+The web dashboard published from Canary, served at `canary.nemu.sh`. It manages Homes on the Canary Release channel. It is not a Release: no Home installs it.
+_Avoid_: Canary build, dashboard preview
 
 **Command outcome**:
 The result of a Command. `accepted` is transitional, while `confirmed`, `rejected`, `failed`, and `unconfirmed` are final outcomes.
