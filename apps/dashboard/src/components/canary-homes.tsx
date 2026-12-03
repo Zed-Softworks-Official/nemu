@@ -9,11 +9,11 @@ import {
 import Link from 'next/link'
 
 import {
+    otherDashboardHost,
     otherDashboardStayUrl,
     ownHandoffPath,
     sectionPath,
 } from '~/lib/channel-handoff'
-import { OTHER_DASHBOARD_URL } from '~/lib/dashboard-channel'
 
 export type ListedHome = { controllerId: string; name: string }
 
@@ -26,7 +26,7 @@ export function OtherHomesLink(props: { className?: string }) {
                 className="font-medium text-foreground underline underline-offset-4"
                 href={otherDashboardStayUrl()}
             >
-                {new URL(OTHER_DASHBOARD_URL).host}
+                {otherDashboardHost()}
             </a>
         </p>
     )
@@ -86,7 +86,7 @@ export function ChooseCanaryHome(props: { homes: ListedHome[]; path: string }) {
  * Stable dashboard and never redirects there, so the two can't loop.
  */
 export function HomeNotOnCanary(props: { path: string }) {
-    const otherHost = new URL(OTHER_DASHBOARD_URL).host
+    const otherHost = otherDashboardHost()
     return (
         <div className="space-y-6 text-center">
             <div className="space-y-2">

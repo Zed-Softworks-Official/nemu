@@ -15,10 +15,11 @@ import {
 import { dashboardKeyStore } from '~/lib/access-client-keys'
 import {
     currentPath,
+    otherDashboardHost,
     ownHandoffPath,
     stayRequested,
 } from '~/lib/channel-handoff'
-import { DASHBOARD_CHANNEL, OTHER_DASHBOARD_URL } from '~/lib/dashboard-channel'
+import { DASHBOARD_CHANNEL } from '~/lib/dashboard-channel'
 
 const PAIRING_CHECK_TIMEOUT_MS = 15_000
 
@@ -65,7 +66,7 @@ function nextStep(homes: ListedHome[], hasKeys: boolean): GateStep {
     return {
         kind: 'go',
         path: ownHandoffPath(home.controllerId, currentPath()),
-        message: `Pairing this dashboard through ${new URL(OTHER_DASHBOARD_URL).host}…`,
+        message: `Pairing this dashboard through ${otherDashboardHost()}…`,
     }
 }
 
