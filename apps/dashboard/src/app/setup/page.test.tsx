@@ -507,14 +507,27 @@ describe('A browser already paired with the Home it remembers', () => {
         ).toHaveAttribute('href', '/')
     })
 
-    it('links back to the Home it has open before Nemu cloud lists it', async () => {
-        cloud.homes = []
+    it('links back to the Home it has open before Nemu cloud lists it, while the Account has others', async () => {
+        cloud.homes = [
+            { controllerId: `nemu_${'c'.repeat(32)}`, name: 'Cabin' },
+        ]
 
         render(<SetupPage />)
 
         expect(
             await screen.findByRole('link', { name: 'Back to your Home' })
         ).toHaveAttribute('href', '/')
+    })
+
+    it('offers no way back while Nemu cloud lists none of the Account’s Homes, which would only send it here again', async () => {
+        cloud.homes = []
+
+        render(<SetupPage />)
+
+        await screen.findByRole('button', { name: 'Finish pairing' })
+        expect(
+            screen.queryByRole('link', { name: /^Back to/ })
+        ).not.toBeInTheDocument()
     })
 
     it('offers no way back to a Home it has no keys for', async () => {
