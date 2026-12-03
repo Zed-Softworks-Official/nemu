@@ -175,6 +175,8 @@ const NEW_CONTROLLER_NAME = 'your new controller'
 function OnYourNetworkList(props: {
     listing: OnYourNetwork
     disabled: boolean
+    /** The Account can pair another way, so no claim is nothing to report. */
+    hideWhenEmpty: boolean
     onClaim: (target: Target) => void
     onLookAgain: () => void
 }) {
@@ -203,6 +205,7 @@ function OnYourNetworkList(props: {
         )
     }
     if (listing.controllers.length === 0) {
+        if (props.hideWhenEmpty) return null
         return (
             <div className="space-y-2 rounded-sm border border-border/80 bg-muted/30 p-4 text-sm">
                 <p className="font-medium">
@@ -255,6 +258,9 @@ export default function SetupPage() {
         api.invitations.listMine,
         isSignedIn ? {} : 'skip'
     )
+    // The Homes the Account belongs to. A Member's new browser pairs with
+    // one of them, which the Controller holds for approval; it is no claim.
+    const homes = useQuery(api.controllers.listMine, isSignedIn ? {} : 'skip')
 
     const [phase, setPhase] = useState<Phase>('discover')
     const [label, setLabel] = useState(defaultLabel)
@@ -268,6 +274,8 @@ export default function SetupPage() {
     const [openHomeName, setOpenHomeName] = useState<string | null>(null)
     const [error, setError] = useState<string | null>(null)
     const [pairAgain, setPairAgain] = useState<string | null>(null)
+    // The remembered Home this browser already holds keys for.
+    const [pairedId, setPairedId] = useState<string | null>(null)
     // Pairing needs non-extractable Web Crypto Ed25519 and X25519 keys
     // (ADR-0001); null while the check runs.
     const [browserSupported, setBrowserSupported] = useState<boolean | null>(
@@ -323,12 +331,13 @@ export default function SetupPage() {
         let live = true
         void (async () => {
             if (!(await dashboardKeyStore.load(rememberedId))) return
-            const homes = await convex.query(api.controllers.listMine, {})
+            if (live) setPairedId(rememberedId)
+            const listedHomes = await convex.query(api.controllers.listMine, {})
             if (!live) return
-            const listed = homes.find(
+            const listed = listedHomes.find(
                 (home) => home.controllerId === rememberedId
             )
-            if (opensRememberedHome(homes)) {
+            if (opensRememberedHome(listedHomes)) {
                 setOpenHomeName(listed?.name ?? 'your Home')
             }
             if (listed) return
@@ -425,6 +434,15 @@ export default function SetupPage() {
         setError(null)
     }
 
+    const invitedIds = new Set(
+        (invitations ?? []).map((invitation) => invitation.controllerId)
+    )
+    const homesToPair = (homes ?? []).filter(
+        (home) =>
+            home.controllerId !== pairedId && !invitedIds.has(home.controllerId)
+    )
+    const hasOtherWayIn = homesToPair.length > 0 || invitedIds.size > 0
+
     const pairingFailed = pairing.phase === 'failed'
     const canCancel =
         phase === 'pairing' &&
@@ -513,9 +531,36 @@ export default function SetupPage() {
                             </Button>
                         </div>
                     ) : null}
+                    {homesToPair.map((home) => (
+                        <div
+                            className="space-y-2 rounded-sm border bg-muted/40 p-3 text-sm"
+                            key={home.controllerId}
+                        >
+                            <p className="font-medium">{home.name}</p>
+                            <p className="text-muted-foreground text-xs leading-relaxed">
+                                Pair this browser at home: join that home&apos;s
+                                Wi-Fi network, then pair. An Owner pairs right
+                                away; a Member&apos;s new browser waits for
+                                approval.
+                            </p>
+                            <Button
+                                disabled={!label.trim()}
+                                onClick={() =>
+                                    startPairing({
+                                        controllerId: home.controllerId,
+                                        name: home.name,
+                                    })
+                                }
+                                type="button"
+                            >
+                                Pair with {home.name}
+                            </Button>
+                        </div>
+                    ))}
                     {claim?.kind === 'none' ? (
                         <OnYourNetworkList
                             disabled={!label.trim()}
+                            hideWhenEmpty={hasOtherWayIn}
                             listing={listing}
                             onClaim={startPairing}
                             onLookAgain={() => void lookOnYourNetwork()}

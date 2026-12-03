@@ -73,7 +73,11 @@ vi.mock('@nemu/cloud', () => ({
     },
     useConvex: () => cloud.client,
     useQuery: (name: string) =>
-        name === 'invitations.listMine' ? cloud.invitations : [],
+        name === 'invitations.listMine'
+            ? cloud.invitations
+            : name === 'controllers.listMine'
+              ? cloud.homes
+              : [],
 }))
 
 vi.mock('@nemu/controller', async (importOriginal) => ({
@@ -306,6 +310,30 @@ describe('SetupPage', () => {
         ).toBeInTheDocument()
     })
 
+    it('pairs a Member’s new browser with a Home the Account belongs to, not as a claim', async () => {
+        cloud.homes = [{ controllerId: HOME, name: 'Lake House' }]
+        network.pair.mockImplementation(async (_link, input) => {
+            const progress: LocalPairingProgress = input
+            progress.onStep?.({ step: 'pairing' })
+            progress.onStep?.({
+                step: 'awaitingApproval',
+                approvalId: 'apr_1',
+                expiresAt: '2026-11-29T10:05:00.000Z',
+            })
+            await new Promise(() => {})
+        })
+
+        render(<SetupPage />)
+
+        fireEvent.click(
+            await screen.findByRole('button', { name: 'Pair with Lake House' })
+        )
+        expect(
+            await screen.findByText('Waiting for approval')
+        ).toBeInTheDocument()
+        expect(linkedTo()).toEqual([HOME])
+    })
+
     describe('with a claim link', () => {
         it('claims the Controller the link names over a Local link', async () => {
             openClaimLink(HOME)
@@ -430,6 +458,7 @@ describe('SetupPage', () => {
         })
 
         it('says when no Controller on this network is waiting to be claimed', async () => {
+            cloud.homes = []
             cloud.onYourNetwork.mockResolvedValue([])
 
             render(<SetupPage />)
@@ -496,6 +525,9 @@ describe('A browser already paired with the Home it remembers', () => {
         await new Promise((resolve) => setTimeout(resolve, 50))
         expect(
             screen.queryByRole('button', { name: 'Finish pairing' })
+        ).not.toBeInTheDocument()
+        expect(
+            screen.queryByRole('button', { name: 'Pair with Lake House' })
         ).not.toBeInTheDocument()
     })
 
