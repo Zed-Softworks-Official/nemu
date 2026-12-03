@@ -96,9 +96,11 @@ export default function SettingsPage() {
         isAuthenticated ? {} : 'skip'
     )
 
-    const controller = controllers?.[0]
     const controllerId =
-        controller?.controllerId ?? getRememberedControllerId() ?? '—'
+        getRememberedControllerId() ?? controllers?.[0]?.controllerId ?? '—'
+    const controller = controllers?.find(
+        (listed) => listed.controllerId === controllerId
+    )
     const connected = status.mode === 'lan' || status.mode === 'relay'
 
     const [members, setMembers] = useState<HouseholdMember[]>([])

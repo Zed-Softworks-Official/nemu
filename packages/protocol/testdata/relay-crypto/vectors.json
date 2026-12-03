@@ -770,6 +770,16 @@
             }
         }
     ],
+    "controllerEncryptionKeys": [
+        {
+            "name": "Controller encryption key",
+            "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
+            "signed": {
+                "controllerEncryptionKey": "HN1GeooaX_V_U3KV1Yb_E3POfPFqeqUcFhi_TL9w4wU",
+                "controllerEncryptionKeySignature": "JodVXNeTtNgx4WtTbU-Obs3ec2FiuMfL0tR4hpLi2jhS0TtKiAUeqd00tIFvhAK0PytxhGUl5uWYLrqYWSMCBQ"
+            }
+        }
+    ],
     "controllerRegistrations": [
         {
             "name": "Controller registration",
@@ -789,6 +799,40 @@
         }
     ],
     "rejections": {
+        "controllerEncryptionKeys": [
+            {
+                "name": "with the key swapped for another",
+                "signed": {
+                    "controllerEncryptionKey": "FMtYj1PmPrejpr8L_s_asXfVylziAaW5TzTZwWGNYXM",
+                    "controllerEncryptionKeySignature": "JodVXNeTtNgx4WtTbU-Obs3ec2FiuMfL0tR4hpLi2jhS0TtKiAUeqd00tIFvhAK0PytxhGUl5uWYLrqYWSMCBQ"
+                },
+                "expectedError": "bad_signature"
+            },
+            {
+                "name": "signed by a key other than the Controller",
+                "signed": {
+                    "controllerEncryptionKey": "HN1GeooaX_V_U3KV1Yb_E3POfPFqeqUcFhi_TL9w4wU",
+                    "controllerEncryptionKeySignature": "eznuXnNNtgu5hMwvrFRmCXr_C-0U9im_hDFjYwM1K0_8_FRcl0JxFSjt2YQZ6750ulyiel-NkQ4o-tsOz6j6CQ"
+                },
+                "expectedError": "bad_signature"
+            },
+            {
+                "name": "signed for another Controller",
+                "signed": {
+                    "controllerEncryptionKey": "HN1GeooaX_V_U3KV1Yb_E3POfPFqeqUcFhi_TL9w4wU",
+                    "controllerEncryptionKeySignature": "JEG8dmO3gjMfPNyCBzc_agKALLGyLUiSgdDUWSx95MIqUZz9UJbv0PJFDY8TRP1Lg5FUChN5w8bxaKpXl60hAg"
+                },
+                "expectedError": "bad_signature"
+            },
+            {
+                "name": "with a truncated signature",
+                "signed": {
+                    "controllerEncryptionKey": "HN1GeooaX_V_U3KV1Yb_E3POfPFqeqUcFhi_TL9w4wU",
+                    "controllerEncryptionKeySignature": "JodVXNeTtNgx4WtTbU-Obs3ec2FiuMfL0tR4hpLi2jhS0TtKiAUeqd00tIFvhAK0PytxhGUl5uWYLrqYWS"
+                },
+                "expectedError": "malformed"
+            }
+        ],
         "controllerRegistrations": [
             {
                 "name": "claiming the Controller key, signed by another",

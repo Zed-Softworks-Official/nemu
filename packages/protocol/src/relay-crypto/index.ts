@@ -31,6 +31,15 @@ export {
     verifyControllerSession,
 } from './controller-auth.ts'
 export {
+    CONTROLLER_ENCRYPTION_KEY_LABEL,
+    ControllerEncryptionKeyError,
+    type ControllerEncryptionKeyRejection,
+    controllerEncryptionKeyMessage,
+    type SignedControllerEncryptionKey,
+    signControllerEncryptionKey,
+    verifyControllerEncryptionKey,
+} from './controller-encryption-key.ts'
+export {
     CONTROLLER_ID_LABEL,
     deriveControllerId,
     isControllerId,

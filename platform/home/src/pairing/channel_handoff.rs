@@ -8,20 +8,24 @@
 //! to the approver's Membership only when the token names the approver's
 //! own Account. The Access grant it returns is bound to keys only the new
 //! Access Client holds, so the approver passing it back exposes nothing.
+//! The reply also carries the Controller's encryption key signed by its
+//! identity key, so the new dashboard doesn't take that key on the
+//! approver's word.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::caller::AuthenticatedClient;
 use crate::error::{Error, Result};
 use crate::members::require_active_member;
 use crate::pairing::exchange::{PairedAccessClient, bind_access_client};
 use crate::pairing::signed::verify_account;
+use crate::relay_crypto::controller_encryption_key::{SignedEncryptionKey, sign_encryption_key};
 use crate::relay_crypto::public_keys::{acceptable_encryption_key, acceptable_signing_key};
 use crate::relay_crypto::wire::b64url_decode_32;
 use crate::state::Home;
 
 /// The dashboard the new Access Client belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Dashboard {
     Stable,
@@ -50,6 +54,16 @@ pub struct ChannelHandoff {
     pub encryption_key: String,
 }
 
+/// The `channelHandoff` reply: the new Access Client's grant, and the
+/// Controller's encryption key signed by its identity key.
+#[derive(Debug, Clone, Serialize)]
+pub struct ApprovedChannelHandoff {
+    #[serde(flatten)]
+    pub paired: PairedAccessClient,
+    #[serde(flatten)]
+    pub encryption_key: SignedEncryptionKey,
+}
+
 fn unusable_keys() -> Error {
     Error::bad_request(
         "invalid_access_client_keys",
@@ -69,7 +83,7 @@ pub async fn approve_channel_handoff(
     state: &Home,
     auth: &AuthenticatedClient,
     handoff: ChannelHandoff,
-) -> Result<PairedAccessClient> {
+) -> Result<ApprovedChannelHandoff> {
     let approver = require_active_member(state, auth).await?;
     let signing_key = public_key(&handoff.signing_key, acceptable_signing_key)?;
     let encryption_key = public_key(&handoff.encryption_key, acceptable_encryption_key)?;
@@ -80,7 +94,7 @@ pub async fn approve_channel_handoff(
             "A Channel handoff pairs only the approver's own Account",
         ));
     }
-    bind_access_client(
+    let paired = bind_access_client(
         state,
         &approver,
         handoff.dashboard.label(),
@@ -93,5 +107,13 @@ pub async fn approve_channel_handoff(
             },
         }),
     )
-    .await
+    .await?;
+    Ok(ApprovedChannelHandoff {
+        paired,
+        encryption_key: sign_encryption_key(
+            &state.identity.keypair.signing_key,
+            &state.identity.controller_id,
+            &state.identity.encryption_key.public_key,
+        ),
+    })
 }

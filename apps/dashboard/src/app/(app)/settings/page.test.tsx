@@ -10,6 +10,9 @@ import SettingsPage from './page'
 
 const site = vi.hoisted(() => ({ channel: 'stable' as 'stable' | 'canary' }))
 const nav = vi.hoisted(() => ({ leave: vi.fn<(url: string) => void>() }))
+const cloud = vi.hoisted(() => ({
+    homes: [] as { controllerId: string; name: string }[],
+}))
 
 vi.mock('~/lib/dashboard-channel', () => ({
     get DASHBOARD_CHANNEL() {
@@ -50,12 +53,7 @@ vi.mock('@nemu/cloud', () => {
     return {
         api: reference('api'),
         useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }),
-        useQuery: () => [
-            {
-                controllerId: 'lake',
-                name: 'Lake House',
-            },
-        ],
+        useQuery: () => cloud.homes,
         useMutation: () => vi.fn(async () => null),
     }
 })
@@ -132,6 +130,7 @@ function card(title: string): HTMLElement {
 describe('Settings page', () => {
     beforeEach(() => {
         localStorage.clear()
+        cloud.homes = [{ controllerId: 'lake', name: 'Lake House' }]
         site.channel = 'stable'
         nav.leave.mockReset()
         window.history.replaceState(null, '', '/settings')
@@ -392,6 +391,32 @@ describe('Settings page', () => {
         expect(controller.releaseChannelSwitches).toEqual([])
         expect(controller.releaseStatus?.channel).toBe('stable')
         expect(nav.leave).not.toHaveBeenCalled()
+    })
+
+    it('switches the Home this dashboard opened when the Account has several', async () => {
+        site.channel = 'canary'
+        const lakeId = `nemu_${'a'.repeat(32)}`
+        cloud.homes = [
+            { controllerId: `nemu_${'b'.repeat(32)}`, name: 'Cabin' },
+            { controllerId: lakeId, name: 'Lake House' },
+        ]
+        localStorage.setItem('nemu.controller.id', lakeId)
+        const controller = home()
+        controller.role = 'owner'
+        if (controller.releaseStatus)
+            controller.releaseStatus.channel = 'canary'
+        renderWithController(<SettingsPage />, controller)
+
+        expect(
+            await screen.findByDisplayValue('Lake House')
+        ).toBeInTheDocument()
+        fireEvent.click(await screen.findByRole('button', { name: 'Stable' }))
+
+        await waitFor(() =>
+            expect(nav.leave).toHaveBeenCalledWith(
+                `https://app.nemu.test/handoff?controller=${lakeId}&path=%2Fsettings`
+            )
+        )
     })
 
     it('goes back to the Stable dashboard once the Canary dashboard switches the Home to Stable', async () => {
