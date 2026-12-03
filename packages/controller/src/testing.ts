@@ -41,6 +41,7 @@ import {
     type PermitJoinResponse,
     RELAY_DISCONNECTED_ERROR_CODE,
     type Reading,
+    type ReleaseChannel,
     type RenameDeviceRequest,
     type RenameRoomRequest,
     type Room,
@@ -52,6 +53,7 @@ import {
     type SessionResponse,
     type SessionRole,
     type StepProgress,
+    type SwitchReleaseChannelResponse,
     type SystemStatus,
     serviceLogErrorCode,
     type UpdateKind,
@@ -269,6 +271,11 @@ export class FakeController {
         via: TransportMode
         /** The confirmed Release, when the client sent one. */
         platformVersion?: string
+    }> = []
+    /** Release channel switches that reached this Controller. */
+    readonly releaseChannelSwitches: Array<{
+        channel: ReleaseChannel
+        via: TransportMode
     }> = []
     private reachableBeforeRestart: { lan: boolean; relay: boolean } | null =
         null
@@ -586,6 +593,24 @@ export class FakeController {
             previousPlatformVersion: release.platformVersion,
         }
         return { started: true }
+    }
+
+    /** Owners only, as in Core. @internal */
+    switchReleaseChannel(
+        channel: ReleaseChannel,
+        via: TransportMode
+    ): SwitchReleaseChannelResponse {
+        this.requireActiveMembership()
+        if (this.role !== 'owner') {
+            throw new ApiError(
+                'owner_required',
+                'Only the home owner can do that',
+                403
+            )
+        }
+        this.requireReleaseStatus().channel = channel
+        this.releaseChannelSwitches.push({ channel, via })
+        return { channel, installed: false }
     }
 
     advanceUpdate(step: UpdateStep, stepProgress: StepProgress): void {
@@ -1345,6 +1370,13 @@ export class FakeTransport implements ControllerTransport {
     async rollbackRelease(): Promise<ApplyUpdateResponse> {
         this.authorize()
         return this.controller.startReleaseUpdate('rollback', this.mode)
+    }
+
+    async switchReleaseChannel(
+        channel: ReleaseChannel
+    ): Promise<SwitchReleaseChannelResponse> {
+        this.authorize()
+        return this.controller.switchReleaseChannel(channel, this.mode)
     }
 
     subscribeEvents(cb: (event: DeviceEvent) => void): () => void {

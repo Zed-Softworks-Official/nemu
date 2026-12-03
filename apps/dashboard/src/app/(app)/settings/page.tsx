@@ -21,6 +21,17 @@ import type {
     ReleaseChannel,
     UpdateResult,
 } from '@nemu/protocol'
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogMedia,
+    AlertDialogTitle,
+} from '@nemu/ui/components/alert-dialog'
 import { Badge } from '@nemu/ui/components/badge'
 import { Button } from '@nemu/ui/components/button'
 import {
@@ -39,6 +50,7 @@ import {
     LaptopIcon,
     RadioTowerIcon,
     RotateCwIcon,
+    TriangleAlertIcon,
     UsersIcon,
 } from 'lucide-react'
 import { useRouter } from 'next/navigation'
@@ -775,6 +787,7 @@ function CoreUpdatesBlock({
     channelError: string | null
     onSwitchChannel: (channel: ReleaseChannel) => void
 }) {
+    const [confirmingCanary, setConfirmingCanary] = useState(false)
     const busy = busyInstall || busyRollback || busyChannel
     const destructive =
         state.kind === 'error' ||
@@ -821,7 +834,7 @@ function CoreUpdatesBlock({
                     <Button
                         aria-pressed={channel === 'canary'}
                         disabled={busy || channel !== 'stable'}
-                        onClick={() => onSwitchChannel('canary')}
+                        onClick={() => setConfirmingCanary(true)}
                         size="sm"
                         variant={channel === 'canary' ? 'secondary' : 'outline'}
                     >
@@ -856,6 +869,35 @@ function CoreUpdatesBlock({
                     ) : null}
                 </div>
             </div>
+            <AlertDialog
+                onOpenChange={setConfirmingCanary}
+                open={confirmingCanary}
+            >
+                <AlertDialogContent>
+                    <AlertDialogHeader>
+                        <AlertDialogMedia>
+                            <TriangleAlertIcon />
+                        </AlertDialogMedia>
+                        <AlertDialogTitle>
+                            Switch to the Canary channel?
+                        </AlertDialogTitle>
+                        <AlertDialogDescription>
+                            Canary is the development channel. Its Releases are
+                            untested, and things in this Home may break. Stay on
+                            Stable for a Home people rely on.
+                        </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                        <AlertDialogCancel>Cancel</AlertDialogCancel>
+                        <AlertDialogAction
+                            onClick={() => onSwitchChannel('canary')}
+                            variant="destructive"
+                        >
+                            Switch to Canary
+                        </AlertDialogAction>
+                    </AlertDialogFooter>
+                </AlertDialogContent>
+            </AlertDialog>
         </div>
     )
 }
