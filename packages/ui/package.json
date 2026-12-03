@@ -12,7 +12,8 @@
     },
     "scripts": {
         "check-types": "tsc --noEmit",
-        "ui-add": "shadcn add"
+        "ui-add": "shadcn add",
+        "lint": "biome check ."
     },
     "dependencies": {
         "@clerk/ui": "catalog:",
