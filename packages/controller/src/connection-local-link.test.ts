@@ -150,25 +150,33 @@ describe('Choosing a path to the Controller', () => {
 
     it('bounds opening the link and its first answer by one timeout', async () => {
         const { connect } = await home()
-        // A link that opens late, to a Controller that never answers on it.
+        // A link that opens, to a Controller that never answers on it. The
+        // first answer gets a minute of its own, so only the timeout shared
+        // with opening the link can end the wait.
         const silent = new FakeLinkController({})
+        const timeout = new AbortController()
         const connection = connect({
-            localLinkTimeoutMs: 200,
+            localLinkTimeoutMs: 60_000,
+            localLinkDeadline: () => timeout.signal,
             connectors: {
-                openLocalLink: async () => {
-                    await new Promise((resolve) => setTimeout(resolve, 150))
-                    return new LocalLink(dataChannelPipe(silent.connect()))
-                },
+                openLocalLink: async () =>
+                    new LocalLink(dataChannelPipe(silent.connect())),
                 createRelayTransport: () => null,
             },
         })
-        const started = Date.now()
+        let settled = false
+        const starting = connection.start().finally(() => {
+            settled = true
+        })
+        await until(() => silent.received.length > 0)
+        await new Promise((resolve) => setImmediate(resolve))
+        assert.equal(settled, false, 'gave up before the timeout')
 
-        await connection.start()
+        timeout.abort()
+        await until(() => settled)
+        await starting
 
-        const took = Date.now() - started
-        assert.ok(took >= 200, `gave up after ${took} ms`)
-        assert.ok(took < 330, `took ${took} ms, past one timeout`)
+        assert.notEqual(connection.getStatus().mode, 'lan')
     })
 
     it('gives a link waiting on Convex auth its full time once auth is ready', async () => {
