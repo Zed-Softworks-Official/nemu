@@ -193,15 +193,19 @@ impl CanaryRegistration {
         if confirm == Confirm::InBackground && tasks.running_with(site_url) {
             return Ok(());
         }
+        // A deregister already sent may have deleted every row, so a
+        // registration that stops one publishes everything again.
+        let mut rejoining = false;
         if let Some((leaving, _)) = &tasks.leaving
             && leaving == site_url
             && let Some((_, task)) = tasks.leaving.take()
         {
             task.abort();
+            rejoining = true;
         }
         tasks.stop(&self.state);
         let link = (self.connect)(site_url)?;
-        if self.remembered().await?.as_deref() != Some(site_url) {
+        if rejoining || self.remembered().await?.as_deref() != Some(site_url) {
             begin_canary_delivery(&self.state.home).await?;
             write_setting(
                 &self.state.home.db,
