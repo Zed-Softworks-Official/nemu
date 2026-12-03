@@ -264,12 +264,14 @@ export default function SettingsPage() {
         setChannelError(null)
         try {
             await switchReleaseChannel(channel)
-            await readRelease()
             if (channel !== DASHBOARD_CHANNEL && controllerId !== '—') {
                 navigateAway(
                     otherDashboardHandoffUrl(controllerId, currentPath())
                 )
+                void readRelease()
+                return
             }
+            await readRelease()
         } catch (err) {
             setChannelError(
                 err instanceof Error
