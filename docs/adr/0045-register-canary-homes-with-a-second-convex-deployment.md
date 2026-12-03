@@ -4,7 +4,7 @@ Status: accepted.
 
 The Canary dashboard (`canary.nemu.sh`) runs Canary Convex functions, so it needs its own long-lived Convex deployment, the Canary Convex. A Canary function change must never break the Stable dashboard or mobile. A Home on the Canary Release channel registers with **both** production Convex and the Canary Convex. It publishes its Membership routing projections and Invitations to both, and reads Relay mail and Local link setup offers from both. Production Convex stays the Home's main registration, so the mobile app, which talks only to production Convex, keeps reaching Canary Homes. Moving data between deployments is never needed: the Controller is authoritative and re-projects everything it publishes.
 
-The Canary Convex site URL is a field in the signed Canary Release manifest, not part of the Controller build. Promotion publishes a Release candidate's unchanged build as Stable (ADR-0035), so a URL compiled into the build would follow it to Stable Homes. The channel decides whether a Home registers with the Canary Convex; the build does not.
+The Canary Convex site URL is carried in the signed Canary Release manifest as the stack file `channel/canary-convex-site-url`, not as a new top-level field and not in the Controller build. Today's Updaters reject unknown manifest fields, so a field would stop every Canary Home updating; they skip unknown stack files, and no Updater writes this one to disk. Promotion publishes a Release candidate's unchanged build as Stable (ADR-0035), so a URL compiled into the build would follow it to Stable Homes. The channel decides whether a Home registers with the Canary Convex; the build does not.
 
 ## Lifecycle
 
