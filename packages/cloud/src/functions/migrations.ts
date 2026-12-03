@@ -1,5 +1,6 @@
 import { isControllerId } from '@nemu/protocol/relay-crypto'
 import { v } from 'convex/values'
+import { CONTROLLER_TABLES } from '../lib/controllerTables'
 import { internal } from './_generated/api'
 import type { TableNames } from './_generated/dataModel'
 import { internalMutation } from './_generated/server'
@@ -85,15 +86,6 @@ export const deleteRetiredTables = internalMutation({
         return 0
     },
 })
-
-/** Every table keyed by a Controller ID. */
-const CONTROLLER_TABLES = [
-    'controllers',
-    'spentControllerChallenges',
-    'membershipRoutes',
-    'invitations',
-    'relayMessages',
-] as const
 
 /**
  * NEM-215: Controller IDs are now derived from identity keys (ADR-0041),
