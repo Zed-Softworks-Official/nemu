@@ -2,23 +2,20 @@
 //! Convex alongside production Convex (ADR-0045). Core runs its cloud link
 //! against two fake Convex deployments, as `main` wires it: the production
 //! Relay loop, and the Canary registration reconciled with the Canary Convex
-//! the Updater reports. Local link offers arrive over each Convex's live
-//! subscription (NEM-383), which the fakes serve when a test asks.
+//! the Updater reports.
 //!
 //! These tests need the isolated test PostgreSQL
 //! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
-use std::future::Future;
-use std::pin::Pin;
 use std::sync::Arc;
 
 use diesel::prelude::*;
 use serde_json::json;
 
 use super::fake_convex::{FakeConvex, eventually, hanging, loopback};
+use super::fixture::CONTROLLER_ID;
 use super::fixture::{Client, Home, identity_body, open, pair};
 use nemu_db::schema::settings;
-use nemu_relay::link::{LinkOffer, LinkOffers};
 use nemu_relay::{
     CANARY_CONVEX_SITE_URL_SETTING, CanaryRegistration, RelayState, spawn_relay_loop,
 };
@@ -32,6 +29,14 @@ pub(super) struct Clouds {
 /// A Home with an Owner, whose outboxes start empty and which remembers no
 /// Canary registration.
 pub(super) async fn owned_home() -> (Home, Client) {
+    let home = unclaimed_home().await;
+    let owner = pair(&home, 81, identity_body("owner-1", "owner@example.com")).await;
+    (home, owner)
+}
+
+/// A registered Home with no Members, whose outboxes start empty and which
+/// remembers no Canary registration.
+async fn unclaimed_home() -> Home {
     let home = Home::new().await;
     let conn = home.state.db.get().await.unwrap();
     conn.interact(|conn| {
@@ -41,8 +46,7 @@ pub(super) async fn owned_home() -> (Home, Client) {
     .await
     .unwrap()
     .unwrap();
-    let owner = pair(&home, 81, identity_body("owner-1", "owner@example.com")).await;
-    (home, owner)
+    home
 }
 
 pub(super) async fn clouds(home: &Home) -> Clouds {
@@ -260,105 +264,63 @@ async fn an_unreachable_canary_convex_leaves_production_working() {
     assert!(canary.join(&refusing).await.is_err());
 }
 
-/// Answers every Local link offer, as Core's WebRTC endpoint would.
-struct AnswerEveryOffer;
-
-impl LinkOffers for AnswerEveryOffer {
-    fn answer<'a>(
-        &'a self,
-        _offer: &'a LinkOffer,
-    ) -> Pin<Box<dyn Future<Output = Option<String>> + Send + 'a>> {
-        Box::pin(async { Some("controller-answer".to_string()) })
-    }
+/// Opens `home`'s Claim window, as its first boot does, and returns the
+/// report that tells Convex so.
+async fn open_claim_window(home: &Home) -> serde_json::Value {
+    let closes_at =
+        nemu_home::pairing::claim::open_on_boot(&home.state.db, CONTROLLER_ID, chrono::Utc::now())
+            .await
+            .unwrap()
+            .expect("an unclaimed Home's first boot opens the window");
+    json!({ "open": true, "closesAt": closes_at.timestamp_millis() })
 }
 
-/// Core as it starts, answering Local link offers on both deployments' live
-/// subscriptions, with both subscriptions connected.
-async fn start_core_answering_offers(home: &Home, clouds: &Clouds) -> Arc<CanaryRegistration> {
-    let offers: Arc<dyn LinkOffers> = Arc::new(AnswerEveryOffer);
-    let relay = RelayState::new(home.state.clone(), Some(clouds.production.live_link(home)));
-    spawn_relay_loop(relay.clone(), Some(offers.clone()));
-    let (identity, canary_convex) = (home.state.identity.clone(), clouds.canary.clone());
-    let canary = CanaryRegistration::new(relay, Some(offers), move |site_url| {
-        Ok(
-            nemu_relay::ConvexLink::loopback(site_url, identity.clone(), None)
-                .with_live(Arc::new(canary_convex.clone())),
-        )
-    });
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_canary_home_reports_its_claim_window_to_both_deployments() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = unclaimed_home().await;
+    let opened = open_claim_window(&home).await;
+    let clouds = clouds(&home).await;
+
+    let canary = start_core(&home, &clouds);
     canary.reconcile(Ok(Some(clouds.canary.site_url()))).await;
-    eventually("both subscriptions", || {
-        clouds.production.live_connections() > 0 && clouds.canary.live_connections() > 0
+
+    eventually("the open window in both", || {
+        [&clouds.production, &clouds.canary]
+            .iter()
+            .all(|convex| convex.claim_windows() == [opened.clone()])
     })
     .await;
-    canary
-}
-
-#[tokio::test]
-#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn a_local_link_offer_through_the_canary_convex_is_answered_through_it() {
-    let _home = nemu_db::HOME_TABLES.lock().await;
-    let (home, _owner) = owned_home().await;
-    let clouds = clouds(&home).await;
-    let _canary = start_core_answering_offers(&home, &clouds).await;
-
-    clouds.canary.offer("setup-canary");
-
-    eventually("the answer in the Canary Convex", || {
-        clouds.canary.answered_offers() == ["setup-canary"]
+    pair(&home, 82, identity_body("owner-1", "owner@example.com")).await;
+    let closed = json!({ "open": false });
+    eventually("the claimed window closed in both", || {
+        [&clouds.production, &clouds.canary]
+            .iter()
+            .all(|convex| convex.claim_windows() == [opened.clone(), closed.clone()])
     })
     .await;
-    assert!(clouds.production.answered_offers().is_empty());
 }
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn a_local_link_offer_through_production_is_answered_through_production() {
+async fn a_stable_home_reports_its_claim_window_only_to_production() {
     let _home = nemu_db::HOME_TABLES.lock().await;
-    let (home, _owner) = owned_home().await;
+    let home = unclaimed_home().await;
+    let opened = open_claim_window(&home).await;
     let clouds = clouds(&home).await;
-    let _canary = start_core_answering_offers(&home, &clouds).await;
 
-    clouds.production.offer("setup-production");
+    let canary = start_core(&home, &clouds);
+    canary.reconcile(Ok(None)).await;
 
-    eventually("the answer in production", || {
-        clouds.production.answered_offers() == ["setup-production"]
+    eventually("the open window in production", || {
+        clouds.production.claim_windows() == [opened.clone()]
     })
     .await;
-    assert!(clouds.canary.answered_offers().is_empty());
-}
-
-#[tokio::test]
-#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn a_relay_request_on_the_canary_subscription_is_answered_through_it() {
-    let _home = nemu_db::HOME_TABLES.lock().await;
-    let (home, owner) = owned_home().await;
-    let clouds = clouds(&home).await;
-    let _canary = start_core_answering_offers(&home, &clouds).await;
-    let (sealed, keys) = home
-        .seal(&owner, json!({ "type": "getSystemStatus" }))
-        .await;
-
-    clouds.canary.mail_live(&sealed);
-
-    let reply = answered_through(&clouds.canary, &owner, &sealed, &keys).await;
-    assert_eq!(reply["type"], "systemStatus", "{reply}");
-    assert!(clouds.production.replies().is_empty());
-}
-
-#[tokio::test]
-#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn a_relay_request_on_the_production_subscription_is_answered_through_production() {
-    let _home = nemu_db::HOME_TABLES.lock().await;
-    let (home, owner) = owned_home().await;
-    let clouds = clouds(&home).await;
-    let _canary = start_core_answering_offers(&home, &clouds).await;
-    let (sealed, keys) = home
-        .seal(&owner, json!({ "type": "getSystemStatus" }))
-        .await;
-
-    clouds.production.mail_live(&sealed);
-
-    let reply = answered_through(&clouds.production, &owner, &sealed, &keys).await;
-    assert_eq!(reply["type"], "systemStatus", "{reply}");
-    assert!(clouds.canary.replies().is_empty());
+    pair(&home, 82, identity_body("owner-1", "owner@example.com")).await;
+    eventually("the claimed window closed in production", || {
+        clouds.production.claim_windows() == [opened.clone(), json!({ "open": false })]
+    })
+    .await;
+    assert_eq!(clouds.canary.all_calls(), 0);
 }

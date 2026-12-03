@@ -7,6 +7,10 @@
 //! hooking each place that opens or closes it, Core reads the window every
 //! [`CHECK_INTERVAL`] and reports what changed. A report Convex refuses is
 //! sent again on the next check.
+//!
+//! Production Convex always hears it. A Canary registration runs a reporter
+//! of its own against the Canary Convex, whose dashboard lists unclaimed
+//! Controllers from there (ADR-0045), and stops it when it stops.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -15,6 +19,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use serde_json::{Value as JsonValue, json};
+use tokio::task::JoinHandle;
 use tracing::warn;
 
 use crate::registration::ControllerSessions;
@@ -103,7 +108,7 @@ pub(crate) fn spawn_claim_window_reports(
     db: DbPool,
     site_url: &str,
     sessions: Arc<ControllerSessions>,
-) {
+) -> JoinHandle<()> {
     let sink = HttpSink {
         url: format!(
             "{}/controllers/claim-window",
@@ -119,13 +124,13 @@ pub(crate) fn spawn_claim_window_reports(
                 Ok(()) => failing = false,
                 Err(error) if !failing => {
                     failing = true;
-                    warn!(%error, "reporting the Claim window to Convex failed; retrying");
+                    warn!(%error, url = %sink.url, "reporting the Claim window to Convex failed; retrying");
                 }
                 Err(_) => {}
             }
             tokio::time::sleep(CHECK_INTERVAL).await;
         }
-    });
+    })
 }
 
 #[cfg(test)]
