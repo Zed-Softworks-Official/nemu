@@ -52,6 +52,21 @@ async fn unclaimed_home() -> Home {
     home
 }
 
+/// Whether `home` still remembers a Canary registration.
+async fn remembers_canary(home: &Home) -> bool {
+    let conn = home.state.db.get().await.unwrap();
+    conn.interact(|conn| {
+        settings::table
+            .find(CANARY_CONVEX_SITE_URL_SETTING)
+            .count()
+            .get_result::<i64>(conn)
+    })
+    .await
+    .unwrap()
+    .unwrap()
+        > 0
+}
+
 pub(super) async fn clouds(home: &Home) -> Clouds {
     Clouds {
         production: FakeConvex::start(home).await,
@@ -226,6 +241,16 @@ async fn a_stable_home_that_remembers_a_canary_registration_deregisters_until_it
     })
     .await;
     assert_eq!(clouds.canary.calls("/controllers/deregister"), 3);
+    // Core forgets the URL only after the fake has answered, so wait for that
+    // before stopping it, or the next start deregisters again.
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+    while remembers_canary(&home).await {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting: the Canary registration forgotten"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
     drop(after);
 
     // It is forgotten: the next start has nothing to deregister.
