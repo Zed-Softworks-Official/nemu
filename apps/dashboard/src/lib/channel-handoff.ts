@@ -219,6 +219,11 @@ export function returnUrl(
     return `${OTHER_DASHBOARD_URL}${HANDOFF_PAGE}?${query}#${fragment}`
 }
 
+/** The other channel's dashboard as people know it, such as `canary.nemu.sh`. */
+export function otherDashboardHost(): string {
+    return new URL(OTHER_DASHBOARD_URL).host
+}
+
 /** `path` on the other dashboard, told not to send this visit back. */
 export function otherDashboardStayUrl(path = '/'): string {
     const url = new URL(ownPath(path), OTHER_DASHBOARD_URL)
