@@ -30,7 +30,7 @@ const cloud = vi.hoisted(() => ({
         invitationId: string
         homeName: string
     }>,
-    homes: [] as Array<{ controllerId: string }>,
+    homes: [] as Array<{ controllerId: string; name: string }>,
     client: {
         query: async (name: string) =>
             name === 'controllers.listMine' ? cloud.homes : null,
@@ -158,7 +158,7 @@ beforeEach(() => {
     keys.supported = true
     keys.paired = []
     cloud.invitations = []
-    cloud.homes = [{ controllerId: HOME }]
+    cloud.homes = [{ controllerId: HOME, name: 'Lake House' }]
     cloud.onYourNetwork.mockReset()
     cloud.onYourNetwork.mockResolvedValue([])
     localStorage.clear()
@@ -408,7 +408,7 @@ describe('SetupPage', () => {
                 { controllerId: GARAGE, name: 'Garage Controller' },
                 { controllerId: HOME, name: 'Lake House' },
             ])
-            cloud.homes = [{ controllerId: HOME }]
+            cloud.homes = [{ controllerId: HOME, name: 'Lake House' }]
 
             render(<SetupPage />)
 
@@ -496,6 +496,36 @@ describe('A browser already paired with the Home it remembers', () => {
         await new Promise((resolve) => setTimeout(resolve, 50))
         expect(
             screen.queryByRole('button', { name: 'Finish pairing' })
+        ).not.toBeInTheDocument()
+    })
+
+    it('links back to the Home it has open', async () => {
+        render(<SetupPage />)
+
+        expect(
+            await screen.findByRole('link', { name: 'Back to Lake House' })
+        ).toHaveAttribute('href', '/')
+    })
+
+    it('links back to the Home it has open before Nemu cloud lists it', async () => {
+        cloud.homes = []
+
+        render(<SetupPage />)
+
+        expect(
+            await screen.findByRole('link', { name: 'Back to your Home' })
+        ).toHaveAttribute('href', '/')
+    })
+
+    it('offers no way back to a Home it has no keys for', async () => {
+        keys.paired = []
+
+        render(<SetupPage />)
+
+        await waitFor(() => expect(cloud.onYourNetwork).toHaveBeenCalled())
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        expect(
+            screen.queryByRole('link', { name: /^Back to/ })
         ).not.toBeInTheDocument()
     })
 })

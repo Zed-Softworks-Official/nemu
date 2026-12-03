@@ -16,7 +16,8 @@ const CABIN = `nemu_${'b'.repeat(32)}`
 const nav = vi.hoisted(() => ({ replace: vi.fn() }))
 const site = vi.hoisted(() => ({
     channel: 'stable' as 'stable' | 'canary',
-    homes: [] as { controllerId: string; name: string }[],
+    homes: [] as { controllerId: string; name: string }[] | undefined,
+    authLoading: false,
 }))
 const keys = vi.hoisted(() => ({
     store: null as ReturnType<typeof createMemoryAccessClientKeyStore> | null,
@@ -28,7 +29,10 @@ vi.mock('next/navigation', () => ({
 
 vi.mock('@nemu/cloud', () => ({
     api: { controllers: { listMine: 'controllers.listMine' } },
-    useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }),
+    useConvexAuth: () => ({
+        isAuthenticated: !site.authLoading,
+        isLoading: site.authLoading,
+    }),
     useQuery: () => site.homes,
 }))
 
@@ -66,6 +70,7 @@ function renderGate(controller: FakeController) {
 
 beforeEach(() => {
     site.channel = 'stable'
+    site.authLoading = false
     site.homes = [{ controllerId: LAKE, name: 'Lake House' }]
     sessionStorage.clear()
     window.history.replaceState(null, '', '/')
@@ -86,6 +91,65 @@ describe('PairingGate', () => {
 
         expect(await screen.findByText('Home')).toBeInTheDocument()
         expect(nav.replace).not.toHaveBeenCalled()
+    })
+
+    it('opens a paired Home before sign-in and Nemu cloud’s list of Homes arrive', async () => {
+        const controller = lake()
+        const keyStore = keys.store
+        if (!keyStore) throw new Error('no key store')
+        await pairFakeAccessClient(controller, keyStore)
+        site.authLoading = true
+        site.homes = undefined
+
+        renderGate(controller)
+
+        expect(await screen.findByText('Home')).toBeInTheDocument()
+        expect(
+            screen.queryByText('Checking controller pairing…')
+        ).not.toBeInTheDocument()
+    })
+
+    it('still sends a paired browser to setup once Nemu cloud lists none of its Homes', async () => {
+        const controller = lake()
+        const keyStore = keys.store
+        if (!keyStore) throw new Error('no key store')
+        await pairFakeAccessClient(controller, keyStore)
+        site.homes = undefined
+        const { rerender } = renderGate(controller)
+        expect(await screen.findByText('Home')).toBeInTheDocument()
+
+        site.homes = []
+        rerender(
+            <ControllerProvider
+                accessClientKeyStore={keyStore}
+                connectors={fakeControllerConnectors(controller)}
+            >
+                <PairingGate>
+                    <p>Home</p>
+                </PairingGate>
+            </ControllerProvider>
+        )
+
+        await waitFor(() => expect(nav.replace).toHaveBeenCalledWith('/setup'))
+        expect(screen.queryByText('Home')).not.toBeInTheDocument()
+    })
+
+    it('sends a revoked browser to pair again before Nemu cloud’s list of Homes arrives', async () => {
+        const controller = lake()
+        const keyStore = keys.store
+        if (!keyStore) throw new Error('no key store')
+        const record = await pairFakeAccessClient(controller, keyStore)
+        controller.revokeAccessClient(record.enrollment.accessClientId)
+        site.homes = undefined
+
+        renderGate(controller)
+
+        await waitFor(() =>
+            expect(nav.replace).toHaveBeenCalledWith(
+                '/setup?pairAgain=tombstoned_access_client'
+            )
+        )
+        expect(screen.queryByText('Home')).not.toBeInTheDocument()
     })
 
     it('sends a browser that only holds an old bearer token to pair at home', async () => {
