@@ -7,7 +7,7 @@ use crate::members::{require_active_member, require_owner};
 use crate::pairing::members::MembershipRefusal;
 use crate::relay_crypto::local_link_answer::{AnswerPeer, SignedAnswer, sign_answer};
 use crate::state::Home;
-use crate::updater_control::{self, ForwardError, ReleaseStatus};
+use crate::updater_control::{self, ForwardError, LocalReleaseStatus, ReleaseStatus};
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,6 +27,24 @@ pub async fn read_release_status(
             ForwardError::Refused => MembershipRefusal::Inactive.into(),
             other => forward_error(other),
         })
+}
+
+/// Reads the Release status the Updater knows without the channel manifest,
+/// for any active Owner or Member. Home network and Relay both use this.
+pub async fn read_local_release_status(
+    state: &Home,
+    auth: &AuthenticatedClient,
+) -> Result<LocalReleaseStatus> {
+    let member = require_active_member(state, auth).await?;
+    updater_control::forward_local_release_status(
+        &member.role,
+        &member.status,
+        state.updater.as_ref(),
+    )
+    .map_err(|error| match error {
+        ForwardError::Refused => MembershipRefusal::Inactive.into(),
+        other => forward_error(other),
+    })
 }
 
 /// Forwards an Owner install to the Updater and records it in the Audit log.

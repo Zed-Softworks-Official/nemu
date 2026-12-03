@@ -77,6 +77,99 @@ async fn release_status(household: &Household, client: &Client) -> Value {
     )
 }
 
+struct UnreachableManifestUpdater {
+    local: ReleaseStatus,
+}
+
+impl UpdaterControl for UnreachableManifestUpdater {
+    fn status(&self) -> Result<ReleaseStatus, String> {
+        Err("the channel manifest did not download".to_string())
+    }
+
+    fn status_check(&self) -> Result<ReleaseStatus, String> {
+        Ok(self.local.clone())
+    }
+
+    fn install(&self, _platform_version: Option<&str>) -> Result<(), String> {
+        Err("not under test".to_string())
+    }
+
+    fn rollback(&self) -> Result<(), String> {
+        Err("not under test".to_string())
+    }
+
+    fn switch_channel(&self, _channel: &str) -> Result<SwitchChannelOutcome, String> {
+        Err("not under test".to_string())
+    }
+
+    fn maintenance_mode(&self) -> bool {
+        self.local.maintenance_mode
+    }
+
+    fn open_link(
+        &self,
+        _client: &str,
+        _offer: &str,
+    ) -> Result<nemu_home::updater_control::UpdaterLinkAnswer, String> {
+        Err("not under test".to_string())
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn the_local_release_status_answers_without_the_channel_manifest() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let mut household = household().await;
+    household.home.state.updater = Arc::new(UnreachableManifestUpdater {
+        local: ReleaseStatus {
+            channel: "canary".to_string(),
+            last_update_result: Some(UpdateResult::Installed {
+                platform_version: Some("0.4.10".to_string()),
+            }),
+            ..idle()
+        },
+    });
+    household.home = household.home.rebuilt();
+    let local = |client| {
+        let home = &household.home;
+        async move {
+            body_of(
+                home.ask(client, json!({ "type": "localReleaseStatus" }))
+                    .await,
+                "localReleaseStatus",
+            )
+        }
+    };
+
+    assert_eq!(
+        local(&household.owner).await,
+        json!({
+            "platformVersion": "0.4.10",
+            "channel": "canary",
+            "maintenanceMode": false,
+            "rollbackSnapshotAvailable": true,
+            "rollbackStuck": false,
+            "lastUpdateResult": { "outcome": "installed", "platformVersion": "0.4.10" },
+        })
+    );
+    assert_eq!(
+        local(&household.member).await,
+        json!({
+            "platformVersion": "0.4.10",
+            "channel": "canary",
+            "maintenanceMode": false,
+            "rollbackSnapshotAvailable": true,
+            "rollbackStuck": false,
+            "lastUpdateResult": { "outcome": "installed" },
+        })
+    );
+    let full = household
+        .home
+        .ask(&household.owner, json!({ "type": "releaseStatus" }))
+        .await;
+    assert_eq!(code(&full), "updater_unavailable", "{full}");
+}
+
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn only_an_owner_reads_the_running_updates_versions_and_reason() {
