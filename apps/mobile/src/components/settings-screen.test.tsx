@@ -1,6 +1,6 @@
 import { FakeController } from '@nemu/controller/testing'
 import type { SessionRole, UpdateStatusResponse } from '@nemu/protocol'
-import { render, screen } from '@testing-library/react-native'
+import { act, render, screen } from '@testing-library/react-native'
 
 import { HomeSessionProvider, type MobileHome } from '~/components/home-session'
 import { pairedServices } from '~/test/home-session-services'
@@ -95,6 +95,57 @@ describe.each([
         expect(screen.getByText('Canary')).toBeTruthy()
         expect(screen.getByText('This is the latest Release.')).toBeTruthy()
         expect(screen.queryByText(MEMBER_NOTE)).toBeNull()
+    })
+
+    function holdReleaseCheck(controller: FakeController): () => Promise<void> {
+        let finish = () => {}
+        controller.releaseCheck = new Promise((resolve) => {
+            finish = resolve
+        })
+        return () =>
+            act(async () => {
+                finish()
+            })
+    }
+
+    it('shows the installed Release before the update check finishes', async () => {
+        const controller = lake('owner')
+        const finishCheck = holdReleaseCheck(controller)
+        await renderSettings(controller)
+
+        expect(await screen.findByText('2026.11.0')).toBeTruthy()
+        expect(screen.getByText('Stable')).toBeTruthy()
+        expect(screen.getByText('Checking for a newer Release…')).toBeTruthy()
+        expect(screen.queryByText('A newer Release is available.')).toBeNull()
+        expect(screen.queryByText(OWNER_ONLY)).toBeNull()
+
+        await finishCheck()
+
+        expect(
+            await screen.findByText('A newer Release is available.')
+        ).toBeTruthy()
+        expect(screen.getByText(OWNER_ONLY)).toBeTruthy()
+        expect(screen.queryByText('Checking for a newer Release…')).toBeNull()
+        expect(controller.releaseStatusRequests).toEqual([mode])
+    })
+
+    it('shows the installed Release once the update check finishes on a Controller without the local Release status', async () => {
+        const controller = lake('owner')
+        controller.reportsLocalReleaseStatus = false
+        const finishCheck = holdReleaseCheck(controller)
+        await renderSettings(controller)
+
+        expect(
+            await screen.findByText('Reading the installed Release…')
+        ).toBeTruthy()
+        expect(screen.queryByText('2026.11.0')).toBeNull()
+
+        await finishCheck()
+
+        expect(await screen.findByText('2026.11.0')).toBeTruthy()
+        expect(screen.getByText('A newer Release is available.')).toBeTruthy()
+        expect(screen.getByText(OWNER_ONLY)).toBeTruthy()
+        expect(controller.releaseStatusRequests).toEqual([mode])
     })
 
     it('tells everyone when the installed Release cannot be read', async () => {
