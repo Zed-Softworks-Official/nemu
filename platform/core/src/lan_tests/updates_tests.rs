@@ -735,6 +735,26 @@ async fn a_release_status_read_on_canary_registers_with_the_canary_convex() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_system_status_read_on_canary_registers_with_the_canary_convex() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let switching = switching(naming_the_canary_convex).await;
+    switching.updater.now_on("canary");
+
+    let reply = switching.read("getSystemStatus").await;
+
+    assert_eq!(reply["type"], "systemStatus", "{reply}");
+    eventually("the Canary registration", || {
+        switching.clouds.canary.registered()
+            && switching
+                .clouds
+                .canary
+                .holds_membership(&switching.owner.membership_id)
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_release_status_read_on_stable_leaves_the_canary_convex() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let switching = switching(naming_the_canary_convex).await;
@@ -767,8 +787,8 @@ async fn a_failed_startup_status_check_is_retried_until_the_canary_convex_is_joi
         gate: None,
     });
 
-    let registration = start_core(&home, &clouds);
-    let _startup = registration.spawn_startup_reconcile(updater);
+    home.state.canary_convex.keep(start_core(&home, &clouds));
+    let _startup = home.state.canary_convex.spawn_startup_follow(updater);
 
     eventually("the Canary registration", || clouds.canary.registered()).await;
 }

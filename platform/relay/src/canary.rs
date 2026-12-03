@@ -28,7 +28,6 @@ use nemu_home::pairing::outbox::{
     ConvexDeployment, Outbox, begin_canary_delivery, publish_pending,
 };
 use nemu_home::pairing::routing::RoutingOutbox;
-use nemu_home::updater_control::UpdaterControl;
 
 use crate::claim_window::spawn_claim_window_reports;
 use crate::client::{run_link, spawn_publishers};
@@ -122,8 +121,8 @@ impl CanaryRegistration {
 
     /// Brings the registration in line with the Canary Convex the Updater
     /// reports: registers with it, or deregisters a remembered one when it
-    /// reports none. When the Updater can't be read, a remembered
-    /// registration is kept. A registration already in line is left as it
+    /// reports none. When the site URL isn't known, because the Updater
+    /// can't be read or names none yet, a remembered registration is kept. A registration already in line is left as it
     /// is, so this runs after every status read. Never waits on the Canary
     /// Convex.
     pub async fn reconcile(&self, reported: Result<Option<String>, String>) {
@@ -140,7 +139,7 @@ impl CanaryRegistration {
             Ok(None) => return,
             Err(error) => match remembered.clone() {
                 Some(site_url) => {
-                    warn!(%error, "the Updater can't be read; keeping the Canary registration");
+                    warn!(%error, "keeping the remembered Canary registration");
                     site_url
                 }
                 None => return,
@@ -155,33 +154,6 @@ impl CanaryRegistration {
         if let Err(error) = self.start(&site_url, Confirm::InBackground).await {
             warn!(%error, "starting the Canary Convex registration failed");
         }
-    }
-
-    /// Reconciles with the Canary Convex the Updater reports at startup, as
-    /// Core does when it starts, and again, backing off, until the Updater
-    /// has answered once.
-    pub fn spawn_startup_reconcile(
-        self: &Arc<Self>,
-        updater: Arc<dyn UpdaterControl>,
-    ) -> JoinHandle<()> {
-        let registration = Arc::clone(self);
-        tokio::spawn(async move {
-            let mut retry = MIN_RETRY;
-            loop {
-                let updater = Arc::clone(&updater);
-                let reported = tokio::task::spawn_blocking(move || updater.status_check())
-                    .await
-                    .map_err(|error| error.to_string())
-                    .and_then(|status| status.map(|status| status.canary_convex_site_url));
-                let answered = reported.is_ok();
-                registration.reconcile(reported).await;
-                if answered {
-                    break;
-                }
-                tokio::time::sleep(retry).await;
-                retry = (retry * 2).min(MAX_RETRY);
-            }
-        })
     }
 
     /// Registers with the Canary Convex at `site_url` and publishes every
@@ -316,9 +288,9 @@ impl CanaryConvexRegistration for CanaryRegistration {
 
     fn reconcile(
         &self,
-        reported: Option<String>,
+        reported: Result<Option<String>, String>,
     ) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send + '_>> {
-        Box::pin(CanaryRegistration::reconcile(self, Ok(reported)))
+        Box::pin(CanaryRegistration::reconcile(self, reported))
     }
 }
 
