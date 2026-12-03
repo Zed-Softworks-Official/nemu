@@ -241,7 +241,6 @@ export default function SettingsPage() {
     }
 
     async function handleSwitchChannel(channel: ReleaseChannel) {
-        if (busyChannel) return
         setBusyChannel(true)
         setChannelError(null)
         try {
@@ -858,9 +857,10 @@ function CoreUpdatesBlock({
                                 <AlertDialogDescription>
                                     Canary is the development channel, and its
                                     Releases may break things in this Home.
-                                    Switching back to Stable does not undo a
-                                    Canary Release that is already installed.
-                                    Stay on Stable for a Home people rely on.
+                                    Switching may install the latest Canary
+                                    Release right away, and switching back to
+                                    Stable does not undo it. Stay on Stable for
+                                    a Home people rely on.
                                 </AlertDialogDescription>
                             </AlertDialogHeader>
                             <AlertDialogFooter>
