@@ -153,11 +153,13 @@ function takeKeptFragment(): z.infer<typeof keptHandoffSchema> | null {
 
 /**
  * What this handoff page was opened with. When sign-in dropped its
- * fragment, the offer or grant kept for this page comes back, once.
+ * fragment, the offer or grant kept for this page comes back, once. The
+ * offer or grant is for this page only, so the address bar drops it.
  */
 export function takeHandoffLocation(): HandoffLocation | null {
     const kept = takeKeptFragment()
     const url = new URL(window.location.href)
+    window.history.replaceState(null, '', `${url.pathname}${url.search}`)
     if (
         !url.hash &&
         kept?.pathname === url.pathname &&
@@ -231,19 +233,29 @@ export function otherDashboardStayUrl(path = '/'): string {
     return url.toString()
 }
 
+function stayInAddress(): boolean {
+    return new URLSearchParams(window.location.search).get('stay') === '1'
+}
+
 /**
- * Whether this visit asked to stay on this dashboard: `?stay=1` on any page
- * of it, kept for the rest of the tab's visit.
+ * Whether this visit asked to stay on this dashboard: `?stay=1` on this
+ * page, or on an earlier one that {@link rememberStayRequest} kept.
  */
 export function stayRequested(): boolean {
+    if (stayInAddress()) return true
     try {
-        if (new URLSearchParams(window.location.search).get('stay') === '1') {
-            sessionStorage.setItem(STAY_KEY, '1')
-        }
         return sessionStorage.getItem(STAY_KEY) === '1'
     } catch {
-        return new URLSearchParams(window.location.search).get('stay') === '1'
+        return false
     }
+}
+
+/** Keeps this page's `?stay=1` for the rest of the tab's visit. */
+export function rememberStayRequest(): void {
+    if (!stayInAddress()) return
+    try {
+        sessionStorage.setItem(STAY_KEY, '1')
+    } catch {}
 }
 
 /**

@@ -17,6 +17,7 @@ import {
     currentPath,
     otherDashboardHost,
     ownHandoffPath,
+    rememberStayRequest,
     stayRequested,
 } from '~/lib/channel-handoff'
 import { DASHBOARD_CHANNEL } from '~/lib/dashboard-channel'
@@ -91,6 +92,8 @@ export function PairingGate(props: { children: React.ReactNode }) {
     )
     const { pairingLoss } = useController()
     const [hasKeys, setHasKeys] = useState<boolean | null>(null)
+
+    useEffect(rememberStayRequest, [])
 
     useEffect(() => {
         const controllerId = getRememberedControllerId()
