@@ -25,7 +25,9 @@ mod version;
 mod wrapper;
 
 pub use bootstrap::{BootstrapError, BootstrapOutcome, bootstrap};
-pub use channel::{ChannelError, ChannelSwitch, save_channel, switch_channel};
+pub use channel::{
+    ChannelError, ChannelSwitch, canary_convex_site_url_of, save_channel, switch_channel,
+};
 pub use daemon::{
     DEFAULT_CLIENT_UID, EXIT_RESTART_FOR_BINARY, HostOps, Request, Response, SOCKET_PATH,
     SwitchOutcome, UpdaterOps, bind as bind_control_socket, handle_line,
@@ -107,6 +109,10 @@ pub struct ReleaseStatus {
     /// How the last Update ended, until the next one starts.
     #[serde(default)]
     pub last_update_result: Option<UpdateResult>,
+    /// The Canary Convex site URL from the last verified Canary manifest.
+    /// Always `None` on Stable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canary_convex_site_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -133,6 +139,23 @@ pub struct StoredRelease {
     /// not carry it; rollback writes it again after that copy is restored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub declined_platform_version: Option<String>,
+    /// From the last verified manifest of the stored channel, while it is
+    /// Canary. An Updater older than this field drops it when it writes the
+    /// file; the next verified manifest restores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canary_convex_site_url: Option<String>,
+}
+
+/// The Canary Convex site URL a verified manifest of `channel` gives the
+/// Home. Stable never has one, whatever its manifest says.
+pub(crate) fn canary_convex_on(
+    channel: ReleaseChannel,
+    manifest: &ReleaseManifest,
+) -> Option<String> {
+    match channel {
+        ReleaseChannel::Canary => manifest::canary_convex_site_url(manifest),
+        ReleaseChannel::Stable => None,
+    }
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -234,6 +257,10 @@ fn installed_status(controller_dir: &Path) -> Result<(StoredRelease, ReleaseStat
         rollback_stuck: rollback::rollback_stuck(controller_dir),
         update: update::current_in_maintenance(controller_dir),
         last_update_result: update::last_result(controller_dir),
+        canary_convex_site_url: stored
+            .canary_convex_site_url
+            .clone()
+            .filter(|_| channel == ReleaseChannel::Canary),
     };
     Ok((stored, report))
 }
