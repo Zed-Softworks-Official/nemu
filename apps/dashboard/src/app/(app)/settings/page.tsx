@@ -99,7 +99,7 @@ export default function SettingsPage() {
     )
 
     const controllerId =
-        getRememberedControllerId() ?? controllers?.[0]?.controllerId ?? '—'
+        getRememberedControllerId() ?? controllers?.[0]?.controllerId ?? null
     const controller = controllers?.find(
         (listed) => listed.controllerId === controllerId
     )
@@ -264,7 +264,7 @@ export default function SettingsPage() {
         setChannelError(null)
         try {
             await switchReleaseChannel(channel)
-            if (channel !== DASHBOARD_CHANNEL && controllerId !== '—') {
+            if (channel !== DASHBOARD_CHANNEL && controllerId) {
                 navigateAway(
                     otherDashboardHandoffUrl(controllerId, currentPath())
                 )
@@ -298,7 +298,7 @@ export default function SettingsPage() {
             setInviteError('Enter the Google account email to invite.')
             return
         }
-        if (controllerId === '—') {
+        if (!controllerId) {
             setInviteError('Controller is not linked yet.')
             return
         }
@@ -326,7 +326,7 @@ export default function SettingsPage() {
     }
 
     async function handleRemoveMember(member: HouseholdMember) {
-        if (controllerId === '—') return
+        if (!controllerId) return
         try {
             // Removing a Member ends its Membership, and revoking a pending
             // one revokes the Invitation; the Controller publishes both.
@@ -352,7 +352,7 @@ export default function SettingsPage() {
 
     /** Drops this browser's keys and Home on this browser only. */
     async function clearThisBrowser() {
-        if (controllerId && controllerId !== '—') {
+        if (controllerId) {
             await dashboardKeyStore.clear(controllerId).catch(() => {})
         }
         discardLegacyClientTokens()
@@ -440,7 +440,7 @@ export default function SettingsPage() {
                                         Controller ID
                                     </p>
                                     <p className="mt-1 break-all font-mono text-sm">
-                                        {controllerId}
+                                        {controllerId ?? '—'}
                                     </p>
                                 </div>
                                 <div>
