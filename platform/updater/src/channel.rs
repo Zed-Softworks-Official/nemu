@@ -2,7 +2,7 @@ use std::path::Path;
 
 use crate::install::InstallEnv;
 use crate::{
-    ReleaseChannel, StoredRelease, maintenance_mode, read_stored_release, release_is_eligible,
+    ReleaseChannel, ReleaseManifest, maintenance_mode, read_stored_release, release_is_eligible,
     verify_manifest, write_stored_release,
 };
 
@@ -69,8 +69,14 @@ pub fn save_channel(
     {
         return Err(ChannelError::PlatformVersionMissing);
     }
-    let newer = chosen_release_is_newer(controller_dir, env, channel, &stored)?;
+    let manifest = verified_manifest(env, channel)?;
+    let newer = manifest
+        .as_ref()
+        .is_some_and(|manifest| release_is_eligible(controller_dir, &stored, manifest, env.arch));
     stored.channel = Some(channel);
+    stored.canary_convex_site_url = manifest
+        .as_ref()
+        .and_then(|manifest| crate::canary_convex_on(channel, manifest));
     write_stored_release(controller_dir, &stored)
         .map_err(|error| ChannelError::Unavailable(error.to_string()))?;
     Ok(ChannelSwitch {
@@ -79,32 +85,36 @@ pub fn save_channel(
     })
 }
 
-/// `Ok(true)` when the chosen channel has a verified newer Release.
-/// A missing manifest or a missing release key is not newer. A manifest
-/// that does not verify is rejected before the channel is saved.
-fn chosen_release_is_newer(
-    controller_dir: &Path,
+/// The Canary Convex site URL `channel`'s verified manifest names, without
+/// saving the channel or installing anything. Core asks before it switches a
+/// Home to Canary. A manifest that does not verify is rejected.
+pub fn canary_convex_site_url_of(
+    channel: ReleaseChannel,
+    env: &InstallEnv<'_>,
+) -> Result<Option<String>, ChannelError> {
+    Ok(verified_manifest(env, channel)?
+        .and_then(|manifest| crate::canary_convex_on(channel, &manifest)))
+}
+
+/// The verified manifest `channel` serves. A missing manifest or a missing
+/// release key is `None`; a manifest that does not verify is rejected.
+fn verified_manifest(
     env: &InstallEnv<'_>,
     channel: ReleaseChannel,
-    stored: &StoredRelease,
-) -> Result<bool, ChannelError> {
+) -> Result<Option<ReleaseManifest>, ChannelError> {
     let Some(release_key) = env.release_key else {
-        return Ok(false);
+        return Ok(None);
     };
     let Some(bytes) = env
         .manifests
         .fetch(channel)
         .map_err(|error| ChannelError::Unavailable(error.to_string()))?
     else {
-        return Ok(false);
+        return Ok(None);
     };
-    let manifest = verify_manifest(&bytes, release_key).map_err(|_| ChannelError::Rejected)?;
-    Ok(release_is_eligible(
-        controller_dir,
-        stored,
-        &manifest,
-        env.arch,
-    ))
+    verify_manifest(&bytes, release_key)
+        .map(Some)
+        .map_err(|_| ChannelError::Rejected)
 }
 
 #[cfg(test)]
@@ -119,7 +129,7 @@ mod tests {
     use base64::engine::general_purpose::STANDARD as BASE64;
     use ed25519_dalek::{SigningKey, VerifyingKey};
 
-    use super::{ChannelError, switch_channel};
+    use super::{ChannelError, canary_convex_site_url_of, switch_channel};
     use crate::install::{
         Clock, ContainerRuntime, CoreHealth, FreeSpace, HealthView, InstallEnv, SpaceReport,
         UpdaterArch, install,
@@ -771,5 +781,187 @@ mod tests {
         host.publish(ReleaseChannel::Stable, signed("0.4.11"));
         let outcome = switched(home.path(), &world, &host, ReleaseChannel::Stable).expect("switch");
         assert!(outcome.installed);
+    }
+
+    const CANARY_CONVEX: &str = "https://canary-convex.example.site";
+
+    fn naming_canary_convex(mut manifest: ReleaseManifest, url: &str) -> ReleaseManifest {
+        manifest.stack_files.push(StackFile {
+            path: "channel/canary-convex-site-url".to_string(),
+            contents: url.to_string(),
+        });
+        manifest
+    }
+
+    fn signed_naming(version: &str, url: &str) -> Vec<u8> {
+        sign_manifest(
+            &naming_canary_convex(release_manifest(version), url),
+            &release_signing_key(),
+        )
+    }
+
+    fn reported_url(home: &Path) -> Option<String> {
+        crate::local_status(home)
+            .expect("local status")
+            .canary_convex_site_url
+    }
+
+    fn env<'a>(host: &'a FakeHost, world: &'a World, public: &'a VerifyingKey) -> InstallEnv<'a> {
+        InstallEnv {
+            manifests: host,
+            release_key: Some(public),
+            runtime: world,
+            health: world,
+            space: world,
+            clock: world,
+            arch: UpdaterArch::Amd64,
+        }
+    }
+
+    #[test]
+    fn switching_to_canary_reports_its_convex_and_switching_back_clears_it() {
+        let home = TempHome::new();
+        seed_running(home.path());
+        write_stored(
+            home.path(),
+            &stored_version(ReleaseChannel::Stable, "0.4.9"),
+        );
+        let world = World::new();
+        let host = FakeHost::new(vec![
+            (
+                ReleaseChannel::Stable,
+                signed_naming("0.4.9", CANARY_CONVEX),
+            ),
+            (
+                ReleaseChannel::Canary,
+                signed_naming("0.4.9", CANARY_CONVEX),
+            ),
+        ]);
+        assert_eq!(reported_url(home.path()), None);
+
+        switched(home.path(), &world, &host, ReleaseChannel::Canary).expect("to canary");
+        assert_eq!(reported_url(home.path()).as_deref(), Some(CANARY_CONVEX));
+
+        switched(home.path(), &world, &host, ReleaseChannel::Stable).expect("to stable");
+        assert_eq!(reported_url(home.path()), None);
+    }
+
+    #[test]
+    fn a_canary_manifest_with_a_bad_signature_changes_nothing() {
+        let home = TempHome::new();
+        seed_running(home.path());
+        write_stored(
+            home.path(),
+            &stored_version(ReleaseChannel::Stable, "0.4.9"),
+        );
+        let world = World::new();
+        let host = FakeHost::new(vec![(
+            ReleaseChannel::Canary,
+            signed_naming("0.4.9", CANARY_CONVEX),
+        )]);
+        switched(home.path(), &world, &host, ReleaseChannel::Canary).expect("to canary");
+        let before = read_stored(home.path());
+
+        let forged = sign_manifest(
+            &naming_canary_convex(release_manifest("0.4.9"), "https://forged.example.site"),
+            &SigningKey::from_bytes(&[0x22; 32]),
+        );
+        host.publish(ReleaseChannel::Canary, forged);
+        let refused = switched(home.path(), &world, &host, ReleaseChannel::Canary);
+
+        assert_eq!(refused, Err(ChannelError::Rejected));
+        assert_eq!(read_stored(home.path()), before);
+        assert_eq!(reported_url(home.path()).as_deref(), Some(CANARY_CONVEX));
+        let public = release_signing_key().verifying_key();
+        assert_eq!(
+            canary_convex_site_url_of(ReleaseChannel::Canary, &env(&host, &world, &public)),
+            Err(ChannelError::Rejected)
+        );
+    }
+
+    #[test]
+    fn the_hourly_check_remembers_the_canary_convex_the_channel_names_now() {
+        let home = TempHome::new();
+        seed_running(home.path());
+        write_stored(
+            home.path(),
+            &stored_version(ReleaseChannel::Canary, "0.4.9"),
+        );
+        let world = World::new();
+        let host = FakeHost::new(vec![(
+            ReleaseChannel::Canary,
+            signed_naming("0.4.9", CANARY_CONVEX),
+        )]);
+        let public = release_signing_key().verifying_key();
+
+        assert!(!hourly_check(home.path(), &env(&host, &world, &public)).expect("check"));
+
+        assert_eq!(reported_url(home.path()).as_deref(), Some(CANARY_CONVEX));
+        assert_eq!(generation(home.path()), "1");
+    }
+
+    #[test]
+    fn a_channels_canary_convex_is_read_without_switching_or_installing() {
+        let home = TempHome::new();
+        seed_running(home.path());
+        write_stored(
+            home.path(),
+            &stored_version(ReleaseChannel::Stable, "0.4.9"),
+        );
+        let before = read_stored(home.path());
+        let world = World::new();
+        let host = FakeHost::new(vec![
+            (ReleaseChannel::Stable, signed("0.4.9")),
+            (
+                ReleaseChannel::Canary,
+                signed_naming("0.4.10", CANARY_CONVEX),
+            ),
+        ]);
+        let public = release_signing_key().verifying_key();
+        let env = env(&host, &world, &public);
+
+        assert_eq!(
+            canary_convex_site_url_of(ReleaseChannel::Canary, &env),
+            Ok(Some(CANARY_CONVEX.to_string()))
+        );
+        assert_eq!(
+            canary_convex_site_url_of(ReleaseChannel::Stable, &env),
+            Ok(None)
+        );
+        assert_eq!(read_stored(home.path()), before);
+        assert_eq!(generation(home.path()), "1");
+    }
+
+    #[test]
+    fn a_promoted_build_that_was_declined_on_canary_stays_declined_without_the_canary_convex() {
+        let home = TempHome::new();
+        seed_running(home.path());
+        write_stored(
+            home.path(),
+            &stored_version(ReleaseChannel::Canary, "0.4.9"),
+        );
+        let world = World::new();
+        let key = release_signing_key();
+        let candidate = release_manifest("0.4.10-canary.1");
+        let host = FakeHost::new(vec![(
+            ReleaseChannel::Canary,
+            sign_manifest(
+                &naming_canary_convex(candidate.clone(), CANARY_CONVEX),
+                &key,
+            ),
+        )]);
+        let public = key.verifying_key();
+        let env = env(&host, &world, &public);
+        install(home.path(), &env, None).expect("candidate");
+        crate::rollback::rollback(home.path(), &env).expect("rollback");
+
+        let promoted = ReleaseManifest {
+            platform_version: "0.4.10".to_string(),
+            ..candidate
+        };
+        host.publish(ReleaseChannel::Stable, sign_manifest(&promoted, &key));
+        let outcome = switched(home.path(), &world, &host, ReleaseChannel::Stable).expect("switch");
+
+        assert!(!outcome.installed);
     }
 }

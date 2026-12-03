@@ -32,6 +32,22 @@ pub fn log_reader_stack_path(arch: UpdaterArch) -> &'static str {
     }
 }
 
+/// Where a Canary Release manifest names the Canary Convex site URL
+/// (ADR-0045). A stack file, like the Log reader, so an Updater that predates
+/// it skips it instead of rejecting the manifest. No Updater writes it to the
+/// Controller directory, and it is not part of the build.
+pub const CANARY_CONVEX_STACK_PATH: &str = "channel/canary-convex-site-url";
+
+/// The Canary Convex site URL a verified manifest names, if any.
+pub fn canary_convex_site_url(manifest: &ReleaseManifest) -> Option<String> {
+    manifest
+        .stack_files
+        .iter()
+        .find(|file| file.path == CANARY_CONVEX_STACK_PATH)
+        .map(|file| file.contents.trim().to_string())
+        .filter(|url| url.starts_with("https://"))
+}
+
 /// One service image, pinned by digest. `image` is the repository without a tag.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

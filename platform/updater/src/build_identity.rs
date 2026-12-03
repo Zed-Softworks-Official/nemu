@@ -9,7 +9,7 @@ use ed25519_dalek::VerifyingKey;
 use sha2::{Digest, Sha256};
 
 use crate::install::{UpdaterArch, decode_binary};
-use crate::manifest::{ManifestHost, ReleaseManifest, verify_manifest};
+use crate::manifest::{CANARY_CONVEX_STACK_PATH, ManifestHost, ReleaseManifest, verify_manifest};
 use crate::{ReleaseChannel, StoredRelease};
 
 /// One build identity per line. It is neither in the Rollback snapshot nor in
@@ -19,7 +19,8 @@ const DECLINED_BUILDS_FILE: &str = "updater/declined-builds";
 
 /// A hash of the build a Home of this architecture would run: service digests,
 /// stack files, migrations, and its Updater binary. The Platform version,
-/// release notes, hotfix mark, next pin, and list order are not part of it.
+/// release notes, hotfix mark, next pin, Canary Convex site URL, and list
+/// order are not part of it.
 /// `None` when the manifest has no readable binary for the architecture.
 pub(crate) fn build_identity(manifest: &ReleaseManifest, arch: UpdaterArch) -> Option<String> {
     let binary = decode_binary(manifest, arch).ok()?;
@@ -33,6 +34,7 @@ pub(crate) fn build_identity(manifest: &ReleaseManifest, arch: UpdaterArch) -> O
     let mut stack_files: Vec<_> = manifest
         .stack_files
         .iter()
+        .filter(|file| file.path != CANARY_CONVEX_STACK_PATH)
         .map(|file| (&file.path, &file.contents))
         .collect();
     stack_files.sort_by_key(|(path, _)| *path);
