@@ -805,11 +805,10 @@ describe('Controller encryption keys (NEM-379)', () => {
             )
             assert.deepEqual(signed, v.signed)
             assert.deepEqual(
-                verifyControllerEncryptionKey(
-                    v.signed,
-                    v.controllerId,
-                    h(controller.signingPublic)
-                ),
+                verifyControllerEncryptionKey(v.signed, {
+                    controllerId: v.controllerId,
+                    identityKey: h(controller.signingPublic),
+                }),
                 h(controller.encryptionPublic)
             )
         })
@@ -819,11 +818,10 @@ describe('Controller encryption keys (NEM-379)', () => {
         it(`rejects a Controller encryption key ${r.name}`, () => {
             assert.throws(
                 () =>
-                    verifyControllerEncryptionKey(
-                        r.signed,
-                        fixture.controllerId.controllerId,
-                        h(controller.signingPublic)
-                    ),
+                    verifyControllerEncryptionKey(r.signed, {
+                        controllerId: fixture.controllerId.controllerId,
+                        identityKey: h(controller.signingPublic),
+                    }),
                 (error) =>
                     error instanceof ControllerEncryptionKeyError &&
                     error.code === r.expectedError

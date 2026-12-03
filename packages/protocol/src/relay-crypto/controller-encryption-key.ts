@@ -31,34 +31,36 @@ export class ControllerEncryptionKeyError extends Error {
     }
 }
 
+/** A Controller as its identity key vouches for it. */
+export type ControllerIdentity = {
+    controllerId: string
+    /** Ed25519 public key. */
+    identityKey: Uint8Array
+}
+
+/** A Controller and the X25519 encryption key it signs. */
+export type ControllerKeys = ControllerIdentity & {
+    encryptionKey: Uint8Array
+}
+
 /** The bytes the Controller signs. */
 export function controllerEncryptionKeyMessage(
-    controllerId: string,
-    identityKey: Uint8Array,
-    encryptionKey: Uint8Array
+    controller: ControllerKeys
 ): Uint8Array {
     return lvCat(
         CONTROLLER_ENCRYPTION_KEY_LABEL,
-        utf8Encode(controllerId),
-        identityKey,
-        encryptionKey
+        utf8Encode(controller.controllerId),
+        controller.identityKey,
+        controller.encryptionKey
     )
 }
 
 export async function signControllerEncryptionKey(
     controllerSigner: Ed25519Signer,
-    controller: {
-        controllerId: string
-        identityKey: Uint8Array
-        encryptionKey: Uint8Array
-    }
+    controller: ControllerKeys
 ): Promise<SignedControllerEncryptionKey> {
     const signature = await controllerSigner.sign(
-        controllerEncryptionKeyMessage(
-            controller.controllerId,
-            controller.identityKey,
-            controller.encryptionKey
-        )
+        controllerEncryptionKeyMessage(controller)
     )
     return {
         controllerEncryptionKey: b64urlEncode(controller.encryptionKey),
@@ -67,14 +69,13 @@ export async function signControllerEncryptionKey(
 }
 
 /**
- * Returns the encryption key when `identityKey` signed it for
- * `controllerId`. The caller checks that the Controller ID derives from
- * `identityKey`. Throws a `ControllerEncryptionKeyError`.
+ * Returns the encryption key when the Controller's identity key signed it
+ * for its Controller ID. The caller checks that the Controller ID derives
+ * from the identity key. Throws a `ControllerEncryptionKeyError`.
  */
 export function verifyControllerEncryptionKey(
     signed: SignedControllerEncryptionKey,
-    controllerId: string,
-    identityKey: Uint8Array
+    controller: ControllerIdentity
 ): Uint8Array {
     const encryptionKey = b64urlDecodeLength(signed.controllerEncryptionKey, 32)
     const signature = b64urlDecodeLength(
@@ -88,12 +89,11 @@ export function verifyControllerEncryptionKey(
     ) {
         throw new ControllerEncryptionKeyError('malformed')
     }
-    const message = controllerEncryptionKeyMessage(
-        controllerId,
-        identityKey,
-        encryptionKey
-    )
-    if (!ed25519Verify(identityKey, message, signature)) {
+    const message = controllerEncryptionKeyMessage({
+        ...controller,
+        encryptionKey,
+    })
+    if (!ed25519Verify(controller.identityKey, message, signature)) {
         throw new ControllerEncryptionKeyError('bad_signature')
     }
     return encryptionKey
