@@ -6,6 +6,7 @@ import {
     SidebarHeader,
 } from '@nemu/ui/components/sidebar'
 import Link from 'next/link'
+import { NavHomes } from './nav-homes'
 import { NavMain } from './nav-main'
 import { NavUser } from './nav-user'
 
@@ -22,6 +23,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
             </SidebarHeader>
             <SidebarContent>
                 <NavMain />
+                <NavHomes />
             </SidebarContent>
             <SidebarFooter>
                 <NavUser />

@@ -5,6 +5,13 @@ import { getRememberedControllerId, useController } from '@nemu/controller'
 import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
 
+import {
+    CanaryHomeList,
+    ChooseCanaryHome,
+    HomeNotOnCanary,
+    type ListedHome,
+    OtherHomesLink,
+} from '~/components/canary-homes'
 import { dashboardKeyStore } from '~/lib/access-client-keys'
 import {
     currentPath,
@@ -14,6 +21,40 @@ import {
 import { DASHBOARD_CHANNEL } from '~/lib/dashboard-channel'
 
 const PAIRING_CHECK_TIMEOUT_MS = 15_000
+
+type GateStep =
+    | { kind: 'open' }
+    | { kind: 'go'; path: string }
+    | { kind: 'choose' }
+    | { kind: 'notOnCanary' }
+
+/**
+ * Where a signed-in browser goes once its Homes and keys are known. The
+ * Canary dashboard lists only Canary Homes: it asks which one to open when
+ * there are several, and never redirects for a Home it can't find.
+ */
+function nextStep(homes: ListedHome[], hasKeys: boolean): GateStep {
+    if (DASHBOARD_CHANNEL === 'stable') {
+        return hasKeys && homes.length > 0
+            ? { kind: 'open' }
+            : { kind: 'go', path: '/setup' }
+    }
+    if (homes.length === 0) return { kind: 'go', path: '/no-homes' }
+    const remembered = getRememberedControllerId()
+    const home = remembered
+        ? homes.find((listed) => listed.controllerId === remembered)
+        : homes.length === 1
+          ? homes[0]
+          : undefined
+    if (remembered && !home) return { kind: 'notOnCanary' }
+    if (!home) return { kind: 'choose' }
+    if (remembered && hasKeys) return { kind: 'open' }
+    if (stayRequested()) return { kind: 'go', path: '/setup' }
+    return {
+        kind: 'go',
+        path: ownHandoffPath(home.controllerId, currentPath()),
+    }
+}
 
 /**
  * Lets the dashboard open only for a browser that holds Access Client keys
@@ -67,20 +108,16 @@ export function PairingGate(props: { children: React.ReactNode }) {
         router.replace(`/setup?pairAgain=${pairingLoss.reason}`)
     }, [pairingLoss, router])
 
+    const step =
+        isAuthenticated && hasKeys !== null && homes !== undefined
+            ? nextStep(homes, hasKeys)
+            : null
+    const goTo = step?.kind === 'go' ? step.path : null
+
     useEffect(() => {
-        if (authLoading || !isAuthenticated || pairingLoss) return
-        if (hasKeys === null || homes === undefined) return
-        if (hasKeys && homes.length > 0) return
-        const remembered = getRememberedControllerId()
-        const home =
-            homes.find((listed) => listed.controllerId === remembered) ??
-            homes[0]
-        if (DASHBOARD_CHANNEL === 'canary' && home && !stayRequested()) {
-            router.replace(ownHandoffPath(home.controllerId, currentPath()))
-            return
-        }
-        router.replace('/setup')
-    }, [authLoading, hasKeys, isAuthenticated, pairingLoss, homes, router])
+        if (authLoading || pairingLoss || !goTo) return
+        router.replace(goTo)
+    }, [authLoading, pairingLoss, goTo, router])
 
     useEffect(() => {
         if (!isUnresolved) return
@@ -108,7 +145,23 @@ export function PairingGate(props: { children: React.ReactNode }) {
         )
     }
 
-    if (pairingLoss || !hasKeys || homes === undefined || homes.length === 0) {
+    if (homes && step?.kind === 'choose') {
+        return <ChooseCanaryHome homes={homes} />
+    }
+
+    if (homes && step?.kind === 'notOnCanary') {
+        return (
+            <main className="flex min-h-svh items-center justify-center bg-background p-6">
+                <div className="w-full max-w-md space-y-6">
+                    <HomeNotOnCanary path={currentPath()} />
+                    <CanaryHomeList homes={homes} />
+                    <OtherHomesLink className="text-center text-muted-foreground text-sm" />
+                </div>
+            </main>
+        )
+    }
+
+    if (pairingLoss || step?.kind !== 'open') {
         return (
             <div className="flex min-h-svh items-center justify-center text-muted-foreground text-sm">
                 Redirecting to setup…
