@@ -79,7 +79,6 @@ export default function HandoffPage() {
             return
         }
 
-        // The Home's page shows whether it is still connecting.
         const open = () => {
             setRememberedControllerId(location.controllerId)
             void reprobe()
@@ -124,9 +123,6 @@ export default function HandoffPage() {
                 open()
                 return
             }
-            // Only a Canary Home could be paired through the Canary
-            // dashboard, and the Stable dashboard can't tell one apart
-            // before it is paired.
             if (location.switching && DASHBOARD_CHANNEL === 'stable') {
                 router.replace('/setup')
                 return

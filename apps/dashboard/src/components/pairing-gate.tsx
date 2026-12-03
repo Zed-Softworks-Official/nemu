@@ -116,9 +116,6 @@ export function PairingGate(props: { children: React.ReactNode }) {
         router.replace(`/setup?pairAgain=${pairingLoss.reason}`)
     }, [pairingLoss, router])
 
-    // Keys for the remembered Home open it at once: Nemu cloud's list of
-    // Homes only routes, and can still send the browser elsewhere when it
-    // arrives. The Controller alone decides access, through pairingLoss.
     const step =
         isAuthenticated && hasKeys !== null && homes !== undefined
             ? nextStep(homes, hasKeys)
