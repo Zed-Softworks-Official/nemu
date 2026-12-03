@@ -37,6 +37,7 @@ export default defineSchema({
         expiresAt: v.number(),
     })
         .index('by_nonce', ['nonce'])
+        .index('by_controller', ['controllerId'])
         .index('by_expires_at', ['expiresAt']),
 
     /**
