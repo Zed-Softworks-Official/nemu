@@ -2,8 +2,8 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use nemu_home::updater_control::{
-    ReleaseStatus, RollbackReason, StepProgress, SwitchChannelOutcome, Update, UpdateKind,
-    UpdateResult, UpdateStep, UpdaterControl,
+    ReleaseChannel, ReleaseStatus, RollbackReason, StepProgress, SwitchChannelOutcome, Update,
+    UpdateKind, UpdateResult, UpdateStep, UpdaterControl,
 };
 use serde_json::{Value, json};
 
@@ -417,11 +417,11 @@ impl UpdaterControl for SwitchingUpdater {
         Err("not under test".to_string())
     }
 
-    fn canary_convex_site_url(&self, channel: &str) -> Result<Option<String>, String> {
+    fn canary_convex_site_url(&self, channel: ReleaseChannel) -> Result<Option<String>, String> {
         self.pass_gate("canary_convex_site_url")?;
         Ok(match channel {
-            "canary" => self.canary_convex_site_url.clone(),
-            _ => None,
+            ReleaseChannel::Canary => self.canary_convex_site_url.clone(),
+            ReleaseChannel::Stable => None,
         })
     }
 }
