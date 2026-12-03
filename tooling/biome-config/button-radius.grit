@@ -3,12 +3,12 @@ language js
 or {
     JsStringLiteralExpression() as $class,
     JsxString() as $class,
-    JsTemplateChunkElement() as $class
+    JsTemplateChunkElement() as $class,
+    JsLiteralMemberName() as $class
 } where {
-    $class <: r"(?s).*\brounded(?:-[setrblxy]{1,2})?-(?:md|lg|xl|2xl|3xl|4xl)\b.*",
-    register_diagnostic(
-        span = $class,
-        message = "Round corners with rounded-sm, the button radius. Use rounded-full only for circles.",
-        severity = "error"
-    )
+    $class <: or {
+        r"(?s)(?:.*[\s'\x22`:!])?rounded(?:-[setrblxy]{1,2})?-(?:md|lg|xl|2xl|3xl|4xl)\b.*",
+        r"(?s).*\brounded(?:-[setrblxy]{1,2})?-[\[(](?:var\()?--radius(?:-(?:md|lg|xl|2xl|3xl|4xl))?[)\]].*"
+    },
+    register_diagnostic(span=$class, message="Round corners with rounded-sm, the button radius. Use rounded-full only for circles.", severity="error")
 }

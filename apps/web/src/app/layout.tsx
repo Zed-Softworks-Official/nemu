@@ -2,9 +2,9 @@ import '~/styles/globals.css'
 
 import { ClerkProvider } from '@clerk/nextjs'
 import { ui } from '@clerk/ui'
-import { shadcn } from '@clerk/ui/themes'
 import favicon from '@nemu/assets/icons/favicon.ico'
 import { ThemeProvider } from '@nemu/ui/components/theme-provider'
+import { clerkAppearance } from '@nemu/ui/lib/clerk-appearance'
 import { cn } from '@nemu/ui/lib/utils'
 import type { Metadata } from 'next'
 import { Geist_Mono, Manrope } from 'next/font/google'
@@ -32,16 +32,7 @@ export default function RootLayout({
 }: Readonly<{ children: React.ReactNode }>) {
     return (
         <ClerkProvider
-            appearance={{
-                theme: shadcn,
-                variables: { borderRadius: 'var(--radius-sm)' },
-                elements: {
-                    cardBox: { borderRadius: 'var(--radius-sm)' },
-                    card: { borderRadius: 'var(--radius-sm)' },
-                    popoverBox: { borderRadius: 'var(--radius-sm)' },
-                    modalContent: { borderRadius: 'var(--radius-sm)' },
-                },
-            }}
+            appearance={clerkAppearance}
             publishableKey={env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY}
             ui={ui}
         >
