@@ -32,7 +32,7 @@ export function ConnectionBadge() {
             case 'probing':
                 return {
                     status,
-                    icon: <Loader2 className="size-4 animate-spine" />,
+                    icon: <Loader2 className="size-4 animate-spin" />,
                     variant: 'ghost',
                 }
             case 'offline':
