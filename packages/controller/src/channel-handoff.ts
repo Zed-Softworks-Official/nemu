@@ -88,7 +88,10 @@ function signedEncryptionKey(
     signingKey: Uint8Array
 ): Uint8Array {
     try {
-        return verifyControllerEncryptionKey(grant, controllerId, signingKey)
+        return verifyControllerEncryptionKey(grant, {
+            controllerId,
+            identityKey: signingKey,
+        })
     } catch (error) {
         if (error instanceof ControllerEncryptionKeyError) throw invalidGrant()
         throw error
