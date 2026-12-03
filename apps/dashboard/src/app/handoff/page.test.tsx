@@ -379,3 +379,62 @@ describe('Channel handoff', () => {
         expect(controller.channelHandoffs).toEqual([])
     })
 })
+
+describe('A broken handoff link', () => {
+    async function expectBrokenLink(url: string, page: React.ReactNode) {
+        arriveAt(url, { stable: memoryStore(), canary: memoryStore() })
+
+        renderPage(page, lake())
+
+        expect(
+            await screen.findByRole('heading', {
+                name: 'This handoff link is broken',
+            })
+        ).toBeInTheDocument()
+        expect(screen.queryByText(/refused/)).not.toBeInTheDocument()
+        expect(
+            screen.getByRole('link', { name: 'Pair this browser' })
+        ).toHaveAttribute('href', '/setup')
+        expect(
+            screen.getByRole('link', { name: /^Open .*nemu\.test$/ })
+        ).toBeInTheDocument()
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        expect(nav.leave).not.toHaveBeenCalled()
+        expect(nav.replace).not.toHaveBeenCalled()
+    }
+
+    it('says so on /handoff without a valid Home', async () => {
+        await expectBrokenLink(
+            `${CANARY_URL}/handoff?controller=nemu_short&path=%2F`,
+            <HandoffPage />
+        )
+    })
+
+    it('says so on /handoff with a grant that doesn’t parse', async () => {
+        await expectBrokenLink(
+            `${CANARY_URL}/handoff?controller=${LAKE}&path=%2F#grant=%7Bnope`,
+            <HandoffPage />
+        )
+    })
+
+    it('says so on /handoff/approve without a Home', async () => {
+        await expectBrokenLink(
+            `${STABLE_URL}/handoff/approve?path=%2F`,
+            <ApproveHandoffPage />
+        )
+    })
+
+    it('says so on /handoff/approve with an offer that doesn’t parse', async () => {
+        await expectBrokenLink(
+            `${STABLE_URL}/handoff/approve?controller=${LAKE}&path=%2F#offer=%7B%22dashboard%22%3A1%7D`,
+            <ApproveHandoffPage />
+        )
+    })
+
+    it('says so on /handoff/approve without an offer', async () => {
+        await expectBrokenLink(
+            `${STABLE_URL}/handoff/approve?controller=${LAKE}&path=%2F`,
+            <ApproveHandoffPage />
+        )
+    })
+})

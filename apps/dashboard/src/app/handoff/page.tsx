@@ -69,7 +69,7 @@ export default function HandoffPage() {
             `${window.location.pathname}${window.location.search}`
         )
         if (!location) {
-            setPhase({ kind: 'failed', failed: 'refused' })
+            setPhase({ kind: 'failed', failed: 'broken' })
             return
         }
         if (location.failed) {
