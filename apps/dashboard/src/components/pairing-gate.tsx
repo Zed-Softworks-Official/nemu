@@ -22,6 +22,8 @@ import { DASHBOARD_CHANNEL, OTHER_DASHBOARD_URL } from '~/lib/dashboard-channel'
 
 const PAIRING_CHECK_TIMEOUT_MS = 15_000
 
+const OPEN = { kind: 'open' } as const satisfies GateStep
+
 const TO_SETUP = {
     kind: 'go',
     path: '/setup',
@@ -41,7 +43,7 @@ type GateStep =
  */
 function nextStep(homes: ListedHome[], hasKeys: boolean): GateStep {
     if (DASHBOARD_CHANNEL === 'stable') {
-        return hasKeys && homes.length > 0 ? { kind: 'open' } : TO_SETUP
+        return hasKeys && homes.length > 0 ? OPEN : TO_SETUP
     }
     if (homes.length === 0) {
         return {
@@ -58,7 +60,7 @@ function nextStep(homes: ListedHome[], hasKeys: boolean): GateStep {
           : undefined
     if (remembered && !home) return { kind: 'notOnCanary' }
     if (!home) return { kind: 'choose' }
-    if (remembered && hasKeys) return { kind: 'open' }
+    if (remembered && hasKeys) return OPEN
     if (stayRequested()) return TO_SETUP
     return {
         kind: 'go',
@@ -109,20 +111,22 @@ export function PairingGate(props: { children: React.ReactNode }) {
         }
     }, [])
 
-    const isUnresolved =
-        authLoading ||
-        hasKeys === null ||
-        (isAuthenticated && homes === undefined)
-
     useEffect(() => {
         if (!pairingLoss) return
         router.replace(`/setup?pairAgain=${pairingLoss.reason}`)
     }, [pairingLoss, router])
 
+    // Keys for the remembered Home open it at once: Nemu cloud's list of
+    // Homes only routes, and can still send the browser elsewhere when it
+    // arrives. The Controller alone decides access, through pairingLoss.
     const step =
         isAuthenticated && hasKeys !== null && homes !== undefined
             ? nextStep(homes, hasKeys)
-            : null
+            : hasKeys && (authLoading || isAuthenticated)
+              ? OPEN
+              : null
+    const isUnresolved =
+        step === null && (authLoading || hasKeys === null || isAuthenticated)
     const goTo = step?.kind === 'go' ? step.path : null
 
     useEffect(() => {
@@ -148,7 +152,7 @@ export function PairingGate(props: { children: React.ReactNode }) {
         )
     }
 
-    if (!isAuthenticated) {
+    if (step === null) {
         return (
             <div className="flex min-h-svh items-center justify-center text-muted-foreground text-sm">
                 Signing in…
