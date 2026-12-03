@@ -9,6 +9,7 @@ import {
     accessClientSchema,
     applyUpdateResponseSchema,
     assignRoomRequestSchema,
+    type ChannelHandoffRequest,
     type CommandResult,
     type CommissionRequest,
     type CommissionResponse,
@@ -35,10 +36,12 @@ import {
     householdMemberSchema,
     LOCAL_LINK_ONLY_REQUESTS,
     type MatterWifiResponse,
+    type PairingGrant,
     type PatchDeviceRequest,
     type PatchRoomRequest,
     type PermitJoinResponse,
     pairAgainReasonSchema,
+    pairingGrantSchema,
     parseDeviceList,
     patchRoomRequestSchema,
     permitJoinRequestSchema,
@@ -835,6 +838,20 @@ export class EnvelopeClient implements ControllerTransport {
         throw new Error(
             'Unexpected relay response for decideAccessClientApproval'
         )
+    }
+
+    async approveChannelHandoff(
+        handoff: Omit<ChannelHandoffRequest, 'type'>
+    ): Promise<PairingGrant> {
+        const parsed = await this.request({
+            type: 'approveChannelHandoff',
+            ...handoff,
+        })
+        if (parsed.message.type === 'channelHandoff') {
+            return pairingGrantSchema.parse(parsed.message)
+        }
+        this.throwIfCommandError(parsed, 'approve the Channel handoff')
+        throw new Error('Unexpected relay response for approveChannelHandoff')
     }
 
     async revokeCurrentAccessClient(): Promise<void> {
