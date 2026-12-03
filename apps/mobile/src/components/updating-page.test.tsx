@@ -104,11 +104,11 @@ describe.each([
         })
         controller.releaseStatus = structuredClone(RELEASE)
         controller.previousPlatformVersion = '0.4.8'
-        controller.startReleaseUpdate(
-            kind,
-            'lan',
-            kind === 'install' ? '0.4.10' : undefined
-        )
+        controller.startReleaseUpdate({
+            type: kind,
+            via: 'lan',
+            platformVersion: kind === 'install' ? '0.4.10' : undefined,
+        })
         controller.role = role
         return controller
     }

@@ -566,11 +566,15 @@ export class FakeController {
      * enters maintenance and answers; it restarts on `restart()`.
      * @internal
      */
-    startReleaseUpdate(
-        type: UpdateKind,
-        via: TransportMode,
+    startReleaseUpdate({
+        type,
+        via,
+        platformVersion,
+    }: {
+        type: UpdateKind
+        via: TransportMode
         platformVersion?: string
-    ): ApplyUpdateResponse {
+    }): ApplyUpdateResponse {
         this.requireOwner()
         const release = this.requireReleaseStatus()
         const available = release.availableRelease?.platformVersion
@@ -600,10 +604,13 @@ export class FakeController {
     }
 
     /** Owners only, as in Core. @internal */
-    switchReleaseChannel(
-        channel: ReleaseChannel,
+    switchReleaseChannel({
+        channel,
+        via,
+    }: {
+        channel: ReleaseChannel
         via: TransportMode
-    ): SwitchReleaseChannelResponse {
+    }): SwitchReleaseChannelResponse {
         this.requireOwner()
         this.requireReleaseStatus().channel = channel
         this.releaseChannelSwitches.push({ channel, via })
@@ -1357,23 +1364,29 @@ export class FakeTransport implements ControllerTransport {
         platformVersion?: string
     ): Promise<ApplyUpdateResponse> {
         this.authorize()
-        return this.controller.startReleaseUpdate(
-            'install',
-            this.mode,
-            platformVersion
-        )
+        return this.controller.startReleaseUpdate({
+            type: 'install',
+            via: this.mode,
+            platformVersion,
+        })
     }
 
     async rollbackRelease(): Promise<ApplyUpdateResponse> {
         this.authorize()
-        return this.controller.startReleaseUpdate('rollback', this.mode)
+        return this.controller.startReleaseUpdate({
+            type: 'rollback',
+            via: this.mode,
+        })
     }
 
     async switchReleaseChannel(
         channel: ReleaseChannel
     ): Promise<SwitchReleaseChannelResponse> {
         this.authorize()
-        return this.controller.switchReleaseChannel(channel, this.mode)
+        return this.controller.switchReleaseChannel({
+            channel,
+            via: this.mode,
+        })
     }
 
     subscribeEvents(cb: (event: DeviceEvent) => void): () => void {
