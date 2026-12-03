@@ -46,6 +46,8 @@ export type HandoffLocation = {
     /** A path on this dashboard's own origin. */
     path: string
     failed: HandoffFailure | null
+    /** Opened from this dashboard's own list of Homes. */
+    switching: boolean
     offer: ChannelHandoffOffer | null
     grant: ChannelHandoffGrant | null
 }
@@ -97,6 +99,7 @@ function readHandoffLocation(href: string): HandoffLocation | null {
         failed: failed
             ? (handoffFailureSchema.safeParse(failed).data ?? 'broken')
             : null,
+        switching: url.searchParams.get('switch') === '1',
         offer,
         grant,
     }
@@ -160,6 +163,13 @@ function handoffQuery(controllerId: string, path: string): URLSearchParams {
 /** This dashboard's own handoff page, which starts a handoff for `path`. */
 export function ownHandoffPath(controllerId: string, path: string): string {
     return `${HANDOFF_PAGE}?${handoffQuery(controllerId, path)}`
+}
+
+/** This dashboard's handoff page, opened to switch to another of the Account's Homes. */
+export function switchHomePath(controllerId: string, path: string): string {
+    const query = handoffQuery(controllerId, path)
+    query.set('switch', '1')
+    return `${HANDOFF_PAGE}?${query}`
 }
 
 /** The other dashboard's handoff page: it opens `path` there once it has access. */

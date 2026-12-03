@@ -14,7 +14,7 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 
 import { OtherHomesLink } from '~/components/canary-homes'
-import { ownHandoffPath, sectionPath } from '~/lib/channel-handoff'
+import { sectionPath, switchHomePath } from '~/lib/channel-handoff'
 import { DASHBOARD_CHANNEL } from '~/lib/dashboard-channel'
 
 /**
@@ -44,7 +44,7 @@ export function NavHomes() {
                                 isActive={home.controllerId === current}
                             >
                                 <Link
-                                    href={ownHandoffPath(
+                                    href={switchHomePath(
                                         home.controllerId,
                                         section
                                     )}
