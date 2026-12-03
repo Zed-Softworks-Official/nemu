@@ -93,6 +93,7 @@ cargo test --locked -p nemu lan_tests::channel_handoff_tests -- --ignored
 cargo test --locked -p nemu lan_tests::retired_http_tests -- --ignored
 cargo test --locked -p nemu-relay handler::tests -- --ignored
 cargo test --locked -p nemu lan_tests::routing_tests -- --ignored
+cargo test --locked -p nemu lan_tests::canary_registration_tests -- --ignored
 cargo test --locked -p nemu lan_tests::health_trend_tests -- --ignored
 cargo test --locked -p nemu lan_tests::system_status_tests -- --ignored
 cargo test --locked -p nemu lan_tests::updates_tests -- --ignored

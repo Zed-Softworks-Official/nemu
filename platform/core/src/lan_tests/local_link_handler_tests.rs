@@ -82,7 +82,7 @@ async fn a_handshake_over_the_relay_is_refused_before_it_is_read() {
         json!({ "type": "getApprovalStatus", "approvalId": "anything" }),
         json!("not even a handshake"),
     ] {
-        let refused = handshake_on(&home, RequestPath::Relay, message).await;
+        let refused = handshake_on(&home, RequestPath::RELAY, message).await;
         assert_eq!(code(&refused), "needs_local_link", "{refused}");
     }
     assert_eq!(
@@ -581,7 +581,7 @@ async fn an_owner_and_a_member_read_the_same_system_status_on_a_local_link() {
     assert_eq!(as_owner, as_member);
     let over_relay = request_on(
         &household.home,
-        RequestPath::Relay,
+        RequestPath::RELAY,
         &household.owner,
         2,
         json!({ "type": "getSystemStatus" }),
