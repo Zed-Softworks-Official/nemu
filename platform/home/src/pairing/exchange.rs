@@ -86,7 +86,8 @@ pub struct StartedRun {
     pub start: SignedPairingStart,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PairedAccessClient {
     pub controller_id: String,
     pub access_client_id: Uuid,

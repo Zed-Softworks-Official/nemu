@@ -1,5 +1,6 @@
 pub mod access_clients;
 pub mod approvals;
+pub mod channel_handoff;
 pub mod claim;
 pub mod exchange;
 pub mod invitations;
