@@ -8,7 +8,11 @@ import {
 } from '@nemu/ui/components/item'
 import Link from 'next/link'
 
-import { otherDashboardStayUrl, ownHandoffPath } from '~/lib/channel-handoff'
+import {
+    otherDashboardStayUrl,
+    ownHandoffPath,
+    sectionPath,
+} from '~/lib/channel-handoff'
 import { OTHER_DASHBOARD_URL } from '~/lib/dashboard-channel'
 
 export type ListedHome = { controllerId: string; name: string }
@@ -28,13 +32,21 @@ export function OtherHomesLink(props: { className?: string }) {
     )
 }
 
-/** The Account's Canary Homes, each opened through its own handoff page. */
-export function CanaryHomeList(props: { homes: ListedHome[] }) {
+/**
+ * The Account's Canary Homes, each opened through its own handoff page at
+ * the section of `path`.
+ */
+export function CanaryHomeList(props: { homes: ListedHome[]; path: string }) {
     return (
         <ItemGroup className="gap-2">
             {props.homes.map((home) => (
                 <Item asChild key={home.controllerId} variant="outline">
-                    <Link href={ownHandoffPath(home.controllerId, '/')}>
+                    <Link
+                        href={ownHandoffPath(
+                            home.controllerId,
+                            sectionPath(props.path)
+                        )}
+                    >
                         <ItemContent>
                             <ItemTitle>{home.name}</ItemTitle>
                         </ItemContent>
@@ -49,7 +61,7 @@ export function CanaryHomeList(props: { homes: ListedHome[] }) {
 }
 
 /** Which Canary Home to open, when there is more than one. */
-export function ChooseCanaryHome(props: { homes: ListedHome[] }) {
+export function ChooseCanaryHome(props: { homes: ListedHome[]; path: string }) {
     return (
         <main className="flex min-h-svh items-center justify-center bg-background p-6">
             <div className="w-full max-w-md space-y-6">
@@ -62,7 +74,7 @@ export function ChooseCanaryHome(props: { homes: ListedHome[] }) {
                         channel.
                     </p>
                 </div>
-                <CanaryHomeList homes={props.homes} />
+                <CanaryHomeList homes={props.homes} path={props.path} />
                 <OtherHomesLink className="text-center text-muted-foreground text-sm" />
             </div>
         </main>
