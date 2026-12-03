@@ -263,7 +263,11 @@ describe('Update follower', () => {
 
     it('shows the Update on first connect at home while Core does not answer', async () => {
         const controller = home()
-        controller.startReleaseUpdate('install', 'lan', '0.4.0')
+        controller.startReleaseUpdate({
+            type: 'install',
+            via: 'lan',
+            platformVersion: '0.4.0',
+        })
         controller.restart()
         const connection = connect(controller)
 
@@ -521,7 +525,11 @@ describe('Update follower', () => {
         const controller = home()
         const connection = connect(controller)
         await connection.start()
-        controller.startReleaseUpdate('install', 'relay', '0.4.0')
+        controller.startReleaseUpdate({
+            type: 'install',
+            via: 'relay',
+            platformVersion: '0.4.0',
+        })
 
         const result = await connection.sendCommand({
             deviceId: 'lamp',
@@ -537,7 +545,11 @@ describe('Update follower', () => {
         const controller = home()
         const connection = connect(controller)
         await connection.start()
-        controller.startReleaseUpdate('install', 'relay', '0.4.0')
+        controller.startReleaseUpdate({
+            type: 'install',
+            via: 'relay',
+            platformVersion: '0.4.0',
+        })
         controller.commandResult = () => {
             throw new ApiError('maintenance', 'the home is in maintenance', 409)
         }

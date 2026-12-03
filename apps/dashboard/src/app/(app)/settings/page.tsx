@@ -21,6 +21,18 @@ import type {
     ReleaseChannel,
     UpdateResult,
 } from '@nemu/protocol'
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogMedia,
+    AlertDialogTitle,
+    AlertDialogTrigger,
+} from '@nemu/ui/components/alert-dialog'
 import { Badge } from '@nemu/ui/components/badge'
 import { Button } from '@nemu/ui/components/button'
 import {
@@ -39,6 +51,7 @@ import {
     LaptopIcon,
     RadioTowerIcon,
     RotateCwIcon,
+    TriangleAlertIcon,
     UsersIcon,
 } from 'lucide-react'
 import { useRouter } from 'next/navigation'
@@ -818,15 +831,49 @@ function CoreUpdatesBlock({
                     >
                         Stable
                     </Button>
-                    <Button
-                        aria-pressed={channel === 'canary'}
-                        disabled={busy || channel !== 'stable'}
-                        onClick={() => onSwitchChannel('canary')}
-                        size="sm"
-                        variant={channel === 'canary' ? 'secondary' : 'outline'}
-                    >
-                        Canary
-                    </Button>
+                    <AlertDialog>
+                        <AlertDialogTrigger asChild>
+                            <Button
+                                aria-pressed={channel === 'canary'}
+                                disabled={busy || channel !== 'stable'}
+                                size="sm"
+                                variant={
+                                    channel === 'canary'
+                                        ? 'secondary'
+                                        : 'outline'
+                                }
+                            >
+                                Canary
+                            </Button>
+                        </AlertDialogTrigger>
+                        <AlertDialogContent>
+                            <AlertDialogHeader>
+                                <AlertDialogMedia>
+                                    <TriangleAlertIcon />
+                                </AlertDialogMedia>
+                                <AlertDialogTitle>
+                                    Switch to the Canary channel?
+                                </AlertDialogTitle>
+                                <AlertDialogDescription>
+                                    Canary is the development channel, and its
+                                    Releases may break things in this Home.
+                                    Switching may install the latest Canary
+                                    Release right away, and switching back to
+                                    Stable does not undo it. Stay on Stable for
+                                    a Home people rely on.
+                                </AlertDialogDescription>
+                            </AlertDialogHeader>
+                            <AlertDialogFooter>
+                                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                                <AlertDialogAction
+                                    onClick={() => onSwitchChannel('canary')}
+                                    variant="destructive"
+                                >
+                                    Switch to Canary
+                                </AlertDialogAction>
+                            </AlertDialogFooter>
+                        </AlertDialogContent>
+                    </AlertDialog>
                     {canRollback ? (
                         <Button
                             disabled={busyRollback || busyChannel}

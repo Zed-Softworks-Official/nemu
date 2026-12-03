@@ -48,7 +48,11 @@ afterEach(() => {
 describe('The Updating page', () => {
     it('shows an Owner the install, its step, its measured bar and the target Release', async () => {
         const controller = home('owner')
-        controller.startReleaseUpdate('install', 'lan', '2026.12.0')
+        controller.startReleaseUpdate({
+            type: 'install',
+            via: 'lan',
+            platformVersion: '2026.12.0',
+        })
         controller.advanceUpdate('installing', { done: 2, total: 5 })
         renderApp(controller)
 
@@ -71,7 +75,11 @@ describe('The Updating page', () => {
     it('shows a Member the same Update without the Platform version', async () => {
         const controller = home('member')
         controller.role = 'owner'
-        controller.startReleaseUpdate('install', 'lan', '2026.12.0')
+        controller.startReleaseUpdate({
+            type: 'install',
+            via: 'lan',
+            platformVersion: '2026.12.0',
+        })
         controller.role = 'member'
         controller.advanceUpdate('preparing', { done: 512, total: 2048 })
         renderApp(controller)
@@ -90,7 +98,11 @@ describe('The Updating page', () => {
 
     it('counts the health check in seconds', async () => {
         const controller = home('owner')
-        controller.startReleaseUpdate('install', 'lan', '2026.12.0')
+        controller.startReleaseUpdate({
+            type: 'install',
+            via: 'lan',
+            platformVersion: '2026.12.0',
+        })
         controller.advanceUpdate('checkingHealth', { done: 24, total: 60 })
         renderApp(controller)
 
@@ -102,7 +114,7 @@ describe('The Updating page', () => {
 
     it('tells a rollback from an install', async () => {
         const controller = home('owner')
-        controller.startReleaseUpdate('rollback', 'lan')
+        controller.startReleaseUpdate({ type: 'rollback', via: 'lan' })
         controller.advanceUpdate('rollingBack', { done: 0, total: 0 })
         renderApp(controller)
 
@@ -118,7 +130,11 @@ describe('The Updating page', () => {
 
     it('says a stuck rollback is stuck and that the Controller is retrying', async () => {
         const controller = home('owner')
-        controller.startReleaseUpdate('install', 'lan', '2026.12.0')
+        controller.startReleaseUpdate({
+            type: 'install',
+            via: 'lan',
+            platformVersion: '2026.12.0',
+        })
         controller.finishReleaseUpdate('rollbackStuck')
         renderApp(controller)
 
@@ -139,7 +155,11 @@ describe('The Updating page', () => {
 
     it('shows Restarting… when this browser comes back while Core is down', async () => {
         const controller = home('owner')
-        controller.startReleaseUpdate('install', 'lan', '2026.12.0')
+        controller.startReleaseUpdate({
+            type: 'install',
+            via: 'lan',
+            platformVersion: '2026.12.0',
+        })
         const first = renderApp(controller)
         expect(
             await screen.findByRole('heading', { name: 'Installing an update' })
@@ -173,7 +193,11 @@ describe('The Updating page', () => {
                 shouldAdvanceTime: true,
             })
             const controller = home('owner')
-            controller.startReleaseUpdate('install', 'lan', '2026.12.0')
+            controller.startReleaseUpdate({
+                type: 'install',
+                via: 'lan',
+                platformVersion: '2026.12.0',
+            })
             controller.role = role
             renderApp(controller)
             await screen.findByRole('heading', { name: 'Installing an update' })

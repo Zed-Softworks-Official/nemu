@@ -41,6 +41,7 @@ import {
     type PermitJoinResponse,
     RELAY_DISCONNECTED_ERROR_CODE,
     type Reading,
+    type ReleaseChannel,
     type RenameDeviceRequest,
     type RenameRoomRequest,
     type Room,
@@ -52,6 +53,7 @@ import {
     type SessionResponse,
     type SessionRole,
     type StepProgress,
+    type SwitchReleaseChannelResponse,
     type SystemStatus,
     serviceLogErrorCode,
     type UpdateKind,
@@ -269,6 +271,11 @@ export class FakeController {
         via: TransportMode
         /** The confirmed Release, when the client sent one. */
         platformVersion?: string
+    }> = []
+    /** Release channel switches that reached this Controller. */
+    readonly releaseChannelSwitches: Array<{
+        channel: ReleaseChannel
+        via: TransportMode
     }> = []
     private reachableBeforeRestart: { lan: boolean; relay: boolean } | null =
         null
@@ -505,6 +512,17 @@ export class FakeController {
         )
     }
 
+    private requireOwner(): void {
+        this.requireActiveMembership()
+        if (this.role !== 'owner') {
+            throw new ApiError(
+                'owner_required',
+                'Only the home owner can do that',
+                403
+            )
+        }
+    }
+
     /** @internal */
     requireActiveMembership(): void {
         if (!this.membershipActive) {
@@ -548,19 +566,16 @@ export class FakeController {
      * enters maintenance and answers; it restarts on `restart()`.
      * @internal
      */
-    startReleaseUpdate(
-        type: UpdateKind,
-        via: TransportMode,
+    startReleaseUpdate({
+        type,
+        via,
+        platformVersion,
+    }: {
+        type: UpdateKind
+        via: TransportMode
         platformVersion?: string
-    ): ApplyUpdateResponse {
-        this.requireActiveMembership()
-        if (this.role !== 'owner') {
-            throw new ApiError(
-                'owner_required',
-                'Only the home owner can do that',
-                403
-            )
-        }
+    }): ApplyUpdateResponse {
+        this.requireOwner()
         const release = this.requireReleaseStatus()
         const available = release.availableRelease?.platformVersion
         if (platformVersion !== undefined && platformVersion !== available) {
@@ -586,6 +601,20 @@ export class FakeController {
             previousPlatformVersion: release.platformVersion,
         }
         return { started: true }
+    }
+
+    /** Owners only, as in Core. @internal */
+    switchReleaseChannel({
+        channel,
+        via,
+    }: {
+        channel: ReleaseChannel
+        via: TransportMode
+    }): SwitchReleaseChannelResponse {
+        this.requireOwner()
+        this.requireReleaseStatus().channel = channel
+        this.releaseChannelSwitches.push({ channel, via })
+        return { channel, installed: false }
     }
 
     advanceUpdate(step: UpdateStep, stepProgress: StepProgress): void {
@@ -1335,16 +1364,29 @@ export class FakeTransport implements ControllerTransport {
         platformVersion?: string
     ): Promise<ApplyUpdateResponse> {
         this.authorize()
-        return this.controller.startReleaseUpdate(
-            'install',
-            this.mode,
-            platformVersion
-        )
+        return this.controller.startReleaseUpdate({
+            type: 'install',
+            via: this.mode,
+            platformVersion,
+        })
     }
 
     async rollbackRelease(): Promise<ApplyUpdateResponse> {
         this.authorize()
-        return this.controller.startReleaseUpdate('rollback', this.mode)
+        return this.controller.startReleaseUpdate({
+            type: 'rollback',
+            via: this.mode,
+        })
+    }
+
+    async switchReleaseChannel(
+        channel: ReleaseChannel
+    ): Promise<SwitchReleaseChannelResponse> {
+        this.authorize()
+        return this.controller.switchReleaseChannel({
+            channel,
+            via: this.mode,
+        })
     }
 
     subscribeEvents(cb: (event: DeviceEvent) => void): () => void {

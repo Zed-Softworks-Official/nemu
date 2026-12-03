@@ -284,6 +284,73 @@ describe('Settings page', () => {
         )
     })
 
+    async function openCanaryWarning(): Promise<HTMLElement> {
+        fireEvent.click(await screen.findByRole('button', { name: 'Canary' }))
+        return screen.findByRole('alertdialog', {
+            name: 'Switch to the Canary channel?',
+        })
+    }
+
+    it('warns the Owner before switching the Home to Canary', async () => {
+        const controller = home()
+        controller.role = 'owner'
+        renderWithController(<SettingsPage />, controller)
+
+        await openCanaryWarning()
+
+        expect(controller.releaseChannelSwitches).toEqual([])
+    })
+
+    it('keeps the Home on Stable when the Owner cancels the Canary warning', async () => {
+        const controller = home()
+        controller.role = 'owner'
+        renderWithController(<SettingsPage />, controller)
+
+        const warning = await openCanaryWarning()
+        fireEvent.click(within(warning).getByRole('button', { name: 'Cancel' }))
+
+        await waitFor(() =>
+            expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+        )
+        expect(controller.releaseChannelSwitches).toEqual([])
+    })
+
+    it('switches the Home to Canary once the Owner confirms the warning', async () => {
+        const controller = home()
+        controller.role = 'owner'
+        renderWithController(<SettingsPage />, controller)
+
+        const warning = await openCanaryWarning()
+        fireEvent.click(
+            within(warning).getByRole('button', { name: 'Switch to Canary' })
+        )
+
+        await waitFor(() =>
+            expect(controller.releaseChannelSwitches).toEqual([
+                { channel: 'canary', via: 'lan' },
+            ])
+        )
+        expect(
+            await screen.findByRole('button', { name: 'Stable' })
+        ).toBeEnabled()
+    })
+
+    it('switches the Home back to Stable without a warning', async () => {
+        const controller = home()
+        controller.role = 'owner'
+        if (controller.releaseStatus)
+            controller.releaseStatus.channel = 'canary'
+        renderWithController(<SettingsPage />, controller)
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Stable' }))
+        await waitFor(() =>
+            expect(controller.releaseChannelSwitches).toEqual([
+                { channel: 'stable', via: 'lan' },
+            ])
+        )
+        expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    })
+
     it('tells the Owner when the Controller does not start the Update', async () => {
         const controller = home()
         controller.role = 'owner'
