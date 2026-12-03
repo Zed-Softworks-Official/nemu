@@ -63,12 +63,6 @@ export default function HandoffPage() {
         if (ran.current || !homesKnown) return
         ran.current = true
         const location = takeHandoffLocation()
-        // The offer or grant was for this page only.
-        window.history.replaceState(
-            null,
-            '',
-            `${window.location.pathname}${window.location.search}`
-        )
         if (!location) {
             setPhase({ kind: 'failed', failed: 'broken' })
             return
