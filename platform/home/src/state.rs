@@ -38,6 +38,9 @@ pub struct Home {
     /// without `NEMU_CLERK_ISSUER`; pairing then can't verify an Account.
     pub account_verifier: Option<Arc<crate::account_proof::AccountVerifier>>,
     pub updater: Arc<dyn UpdaterControl>,
+    /// The Canary Convex registration a channel switch joins and leaves
+    /// (ADR-0045). Core hands it over once it has built its cloud link.
+    pub canary_convex: Arc<crate::canary_convex::CanaryConvex>,
     /// The host Log reader (ADR-0042).
     pub service_log: Arc<dyn crate::service_log::ServiceLogReader>,
     /// One permit per live Service log tail (`service_log::MAX_TAILS`).

@@ -372,6 +372,27 @@ describe('Settings page', () => {
         )
     })
 
+    it('tells the Owner when the Home can’t register with the Canary cloud, and stays on Stable', async () => {
+        const controller = home()
+        controller.role = 'owner'
+        controller.canaryConvexReachable = false
+        renderWithController(<SettingsPage />, controller)
+
+        const warning = await openCanaryWarning()
+        fireEvent.click(
+            within(warning).getByRole('button', { name: 'Switch to Canary' })
+        )
+
+        expect(
+            await screen.findByText(
+                'The Home couldn’t register with the Canary cloud service, so it stays on Stable. Try again later.'
+            )
+        ).toBeInTheDocument()
+        expect(controller.releaseChannelSwitches).toEqual([])
+        expect(controller.releaseStatus?.channel).toBe('stable')
+        expect(nav.leave).not.toHaveBeenCalled()
+    })
+
     it('switches the Home this dashboard opened when the Account has several', async () => {
         site.channel = 'canary'
         const lakeId = `nemu_${'a'.repeat(32)}`
