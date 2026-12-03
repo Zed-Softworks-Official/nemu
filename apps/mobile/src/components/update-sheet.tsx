@@ -17,7 +17,7 @@ import { errorMessage } from '~/lib/connection'
  * Confirms installing the available Release: its version and release notes.
  */
 export function UpdateSheet({ onClose }: { onClose: () => void }) {
-    const { release, error } = useReleaseStatus()
+    const read = useReleaseStatus()
     const role = useLastKnownRole()
     return (
         <ControllerSheet onClose={onClose} title="Install update">
@@ -25,16 +25,16 @@ export function UpdateSheet({ onClose }: { onClose: () => void }) {
                 <Text className="text-muted-foreground text-sm">
                     Only an Owner can install an update.
                 </Text>
-            ) : error ? (
+            ) : read.kind === 'error' ? (
                 <Text accessibilityRole="alert" className="text-sm">
-                    {error}
+                    {read.message}
                 </Text>
-            ) : !release || role !== 'owner' ? (
+            ) : read.kind !== 'read' || role !== 'owner' ? (
                 <Text className="text-muted-foreground text-sm">
                     Reading the available Release…
                 </Text>
-            ) : release.newerReleaseAvailable ? (
-                <Confirmation onStarted={onClose} release={release} />
+            ) : read.release.newerReleaseAvailable ? (
+                <Confirmation onStarted={onClose} release={read.release} />
             ) : (
                 <Text className="text-muted-foreground text-sm">
                     This is the latest Release.

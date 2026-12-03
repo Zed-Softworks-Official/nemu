@@ -2,9 +2,9 @@ import { Button } from '@nemu/ui/components/button'
 
 import {
     type HandoffFailure,
+    otherDashboardHost,
     otherDashboardStayUrl,
 } from '~/lib/channel-handoff'
-import { OTHER_DASHBOARD_URL } from '~/lib/dashboard-channel'
 
 /** A step of a Channel handoff still under way. */
 export function HandoffProgress(props: { children: React.ReactNode }) {
@@ -52,7 +52,7 @@ function failureMessage(failed: HandoffFailure, otherHost: string): string {
  */
 export function HandoffFallback(props: { failed: HandoffFailure }) {
     const { failed } = props
-    const otherHost = new URL(OTHER_DASHBOARD_URL).host
+    const otherHost = otherDashboardHost()
     return (
         <div className="space-y-6 text-center">
             <div className="space-y-2">

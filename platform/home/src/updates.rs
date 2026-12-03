@@ -10,7 +10,7 @@ use crate::pairing::members::MembershipRefusal;
 use crate::relay_crypto::local_link_answer::{AnswerPeer, SignedAnswer, sign_answer};
 use crate::state::Home;
 use crate::updater_control::{
-    self, ForwardError, LocalReleaseStatus, ReleaseStatus, UpdaterControl,
+    self, ForwardError, LocalReleaseStatus, ReleaseChannel, ReleaseStatus, UpdaterControl,
 };
 
 #[derive(Serialize)]
@@ -19,36 +19,60 @@ pub struct ApplyUpdateResponse {
     pub(crate) started: bool,
 }
 
-/// Reads Release status for any active Owner or Member.
+/// Reads Release status for any active Owner or Member, and brings the
+/// Canary Convex registration in line with it.
 /// Home network and Relay both use this.
 pub async fn read_release_status(
     state: &Home,
     auth: &AuthenticatedClient,
 ) -> Result<ReleaseStatus> {
     let member = require_active_member(state, auth).await?;
-    updater_control::forward_release_status(&member.role, &member.status, state.updater.as_ref())
-        .map_err(|error| match error {
-            ForwardError::Refused => MembershipRefusal::Inactive.into(),
-            other => forward_error(other),
-        })
+    let status = updater_control::forward_release_status(
+        &member.role,
+        &member.status,
+        state.updater.as_ref(),
+    )
+    .map_err(read_error)?;
+    Ok(followed(state, status).await)
 }
 
 /// Reads the Release status the Updater knows without the channel manifest,
-/// for any active Owner or Member. Home network and Relay both use this.
+/// for any active Owner or Member, and brings the Canary Convex registration
+/// in line with it. Home network and Relay both use this.
 pub async fn read_local_release_status(
     state: &Home,
     auth: &AuthenticatedClient,
 ) -> Result<LocalReleaseStatus> {
     let member = require_active_member(state, auth).await?;
-    updater_control::forward_local_release_status(
+    let status = updater_control::forward_local_release_status(
         &member.role,
         &member.status,
         state.updater.as_ref(),
     )
-    .map_err(|error| match error {
+    .map_err(read_error)?;
+    Ok(followed(state, status).await.into())
+}
+
+/// The Updater reports the Canary Convex its channel names, which can change
+/// without a switch through Core: a restore, an installer run, or a manifest
+/// naming a new one. A Canary status naming none yet changes nothing.
+async fn followed(state: &Home, status: ReleaseStatus) -> ReleaseStatus {
+    let reported = match (status.channel.as_str(), &status.canary_convex_site_url) {
+        ("stable", _) => Some(None),
+        (_, Some(site_url)) => Some(Some(site_url.clone())),
+        (_, None) => None,
+    };
+    if let Some(reported) = reported {
+        state.canary_convex.follow(reported).await;
+    }
+    status
+}
+
+fn read_error(error: ForwardError) -> Error {
+    match error {
         ForwardError::Refused => MembershipRefusal::Inactive.into(),
         other => forward_error(other),
-    })
+    }
 }
 
 /// Forwards an Owner install to the Updater and records it in the Audit log.
@@ -107,69 +131,81 @@ pub async fn rollback_release(
 /// Home network and Relay both use this. A Member is refused.
 ///
 /// The Canary Convex registration follows the channel (ADR-0045). A switch
-/// to Canary registers with the Canary Convex and publishes every
-/// projection there before the Updater is asked, and is refused, leaving the
-/// Home on Stable, when that fails. A switch the Updater refuses leaves the
-/// Canary Convex again. A switch to Stable leaves it after the Updater
-/// switches. The reply comes once all of this is done.
+/// from Stable to Canary registers with the Canary Convex and publishes
+/// every projection there before the Updater is asked, and is refused,
+/// leaving the Home on Stable, when that fails. A switch to Stable leaves it
+/// after the Updater switches. When the Updater answers with an error, the
+/// Home leaves only if the Updater then reports Stable: it may have refused
+/// a Home already on Canary, or switched without its answer arriving. The
+/// reply comes once all of this is done.
 pub async fn switch_release_channel(
     state: &Home,
     auth: &AuthenticatedClient,
     channel: &str,
 ) -> Result<updater_control::SwitchChannelOutcome> {
     let member = require_owner(state, auth).await?;
-    let to_canary = match channel {
-        "canary" => true,
-        "stable" => false,
-        _ => {
-            return Err(Error::bad_request(
-                "unknown_channel",
-                "Release channel must be stable or canary",
-            ));
-        }
+    let Some(channel) = ReleaseChannel::parse(channel) else {
+        return Err(Error::bad_request(
+            "unknown_channel",
+            "Release channel must be stable or canary",
+        ));
     };
+    let to_canary = channel == ReleaseChannel::Canary;
     let canary_convex = &state.canary_convex;
     let _switching = canary_convex.switching().await;
-    if to_canary {
+    let before = current_channel(state).await?.map_err(forward_error)?;
+    if to_canary && before != "canary" {
         join_canary_convex(state).await?;
     }
-    let owned_channel = channel.to_owned();
     let switched = ask_updater(state, move |updater| {
         updater_control::forward_switch_channel(
             &member.role,
             &member.status,
-            &owned_channel,
+            channel.as_str(),
             updater,
         )
     })
     .await?;
-    let left_canary = match &switched {
-        Ok(_) => !to_canary,
-        Err(_) => to_canary,
+    let on_canary = match &switched {
+        Ok(_) => to_canary,
+        Err(_) => current_channel(state).await?.unwrap_or(before) == "canary",
     };
-    if left_canary {
+    if !on_canary {
         canary_convex.leave().await;
     }
     let outcome = switched.map_err(forward_error)?;
     audit::record(
         &state.db,
-        updater_control::switch_channel_audit(auth.user_id.clone(), channel),
+        updater_control::switch_channel_audit(auth.user_id.clone(), channel.as_str()),
     )
     .await
     .map_err(Error::internal)?;
     Ok(outcome)
 }
 
+/// The Release channel the Updater reports now, read without the manifest.
+async fn current_channel(state: &Home) -> Result<std::result::Result<String, ForwardError>> {
+    ask_updater(state, |updater| {
+        updater
+            .status_check()
+            .map(|status| status.channel)
+            .map_err(ForwardError::Unavailable)
+    })
+    .await
+}
+
 /// Registers with the Canary Convex the Canary manifest names.
 async fn join_canary_convex(state: &Home) -> Result<()> {
-    let site_url = ask_updater(state, |updater| updater.canary_convex_site_url("canary"))
-        .await?
-        .map_err(|message| forward_error(ForwardError::Unavailable(message)))?
-        .ok_or_else(|| {
-            canary_registration_failed(
-                "The Canary channel names no Canary cloud service, so the Home stays on Stable.",
-            )
-        })?;
+    let site_url = ask_updater(state, |updater| {
+        updater.canary_convex_site_url(ReleaseChannel::Canary)
+    })
+    .await?
+    .map_err(|message| forward_error(ForwardError::Unavailable(message)))?
+    .ok_or_else(|| {
+        canary_registration_failed(
+            "The Canary channel names no Canary cloud service, so the Home stays on Stable.",
+        )
+    })?;
     state
         .canary_convex
         .join(&site_url)

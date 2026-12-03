@@ -41,16 +41,22 @@ export const handoffFailureSchema = z.enum([
 ])
 export type HandoffFailure = z.infer<typeof handoffFailureSchema>
 
+/**
+ * A handoff page's Home and path, and what it carries: nothing yet, why the
+ * other dashboard couldn't approve, an offer to approve, or a grant.
+ */
 export type HandoffLocation = {
     controllerId: string
     /** A path on this dashboard's own origin. */
     path: string
-    failed: HandoffFailure | null
     /** Opened from this dashboard's own list of Homes. */
     switching: boolean
-    offer: ChannelHandoffOffer | null
-    grant: ChannelHandoffGrant | null
-}
+} & (
+    | { kind: 'start' }
+    | { kind: 'failed'; failed: HandoffFailure }
+    | { kind: 'offer'; offer: ChannelHandoffOffer }
+    | { kind: 'grant'; grant: ChannelHandoffGrant }
+)
 
 function ownPath(path: string | null): string {
     if (
@@ -82,7 +88,8 @@ function fromFragment<T>(
 
 /**
  * What a handoff page was opened with, or null when its link is broken: it
- * names no valid Home, or carries an offer or grant that doesn't parse.
+ * names no valid Home, or carries an offer or grant that doesn't parse, or
+ * both.
  */
 function readHandoffLocation(href: string): HandoffLocation | null {
     const url = new URL(href)
@@ -91,18 +98,23 @@ function readHandoffLocation(href: string): HandoffLocation | null {
     const fragment = new URLSearchParams(url.hash.slice(1))
     const offer = fromFragment(fragment, 'offer', channelHandoffOfferSchema)
     const grant = fromFragment(fragment, 'grant', channelHandoffGrantSchema)
-    if (offer === BROKEN || grant === BROKEN) return null
-    const failed = url.searchParams.get('failed')
-    return {
+    if (offer === BROKEN || grant === BROKEN || (offer && grant)) return null
+    const place = {
         controllerId,
         path: ownPath(url.searchParams.get('path')),
-        failed: failed
-            ? (handoffFailureSchema.safeParse(failed).data ?? 'broken')
-            : null,
         switching: url.searchParams.get('switch') === '1',
-        offer,
-        grant,
     }
+    const failed = url.searchParams.get('failed')
+    if (failed) {
+        return {
+            ...place,
+            kind: 'failed',
+            failed: handoffFailureSchema.safeParse(failed).data ?? 'broken',
+        }
+    }
+    if (offer) return { ...place, kind: 'offer', offer }
+    if (grant) return { ...place, kind: 'grant', grant }
+    return { ...place, kind: 'start' }
 }
 
 /**
@@ -141,11 +153,13 @@ function takeKeptFragment(): z.infer<typeof keptHandoffSchema> | null {
 
 /**
  * What this handoff page was opened with. When sign-in dropped its
- * fragment, the offer or grant kept for this page comes back, once.
+ * fragment, the offer or grant kept for this page comes back, once. The
+ * offer or grant is for this page only, so the address bar drops it.
  */
 export function takeHandoffLocation(): HandoffLocation | null {
     const kept = takeKeptFragment()
     const url = new URL(window.location.href)
+    window.history.replaceState(null, '', `${url.pathname}${url.search}`)
     if (
         !url.hash &&
         kept?.pathname === url.pathname &&
@@ -207,6 +221,11 @@ export function returnUrl(
     return `${OTHER_DASHBOARD_URL}${HANDOFF_PAGE}?${query}#${fragment}`
 }
 
+/** The other channel's dashboard as people know it, such as `canary.nemu.sh`. */
+export function otherDashboardHost(): string {
+    return new URL(OTHER_DASHBOARD_URL).host
+}
+
 /** `path` on the other dashboard, told not to send this visit back. */
 export function otherDashboardStayUrl(path = '/'): string {
     const url = new URL(ownPath(path), OTHER_DASHBOARD_URL)
@@ -214,19 +233,29 @@ export function otherDashboardStayUrl(path = '/'): string {
     return url.toString()
 }
 
+function stayInAddress(): boolean {
+    return new URLSearchParams(window.location.search).get('stay') === '1'
+}
+
 /**
- * Whether this visit asked to stay on this dashboard: `?stay=1` on any page
- * of it, kept for the rest of the tab's visit.
+ * Whether this visit asked to stay on this dashboard: `?stay=1` on this
+ * page, or on an earlier one that {@link rememberStayRequest} kept.
  */
 export function stayRequested(): boolean {
+    if (stayInAddress()) return true
     try {
-        if (new URLSearchParams(window.location.search).get('stay') === '1') {
-            sessionStorage.setItem(STAY_KEY, '1')
-        }
         return sessionStorage.getItem(STAY_KEY) === '1'
     } catch {
-        return new URLSearchParams(window.location.search).get('stay') === '1'
+        return false
     }
+}
+
+/** Keeps this page's `?stay=1` for the rest of the tab's visit. */
+export function rememberStayRequest(): void {
+    if (!stayInAddress()) return
+    try {
+        sessionStorage.setItem(STAY_KEY, '1')
+    } catch {}
 }
 
 /**

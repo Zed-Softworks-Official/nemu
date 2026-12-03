@@ -28,4 +28,4 @@ Both deployments trust the production Clerk instance, so an Account is the same 
 - The Canary dashboard must manage a Home still running the previous Stable Release, because the switch can finish before a Canary Release installs.
 - The Canary dashboard lists only Canary Homes, with a link to `app.nemu.sh` for the rest. The Stable dashboard lists every Home.
 - A dashboard redirects only on a channel the Controller reported. A Canary dashboard that can't find a Home shows a message and a link instead of redirecting, so the two never loop.
-- `canary.nemu.sh` must be in the production Clerk instance's allowed origins and in the Controller CORS allowlist.
+- `canary.nemu.sh` must be in the production Clerk instance's allowed origins.

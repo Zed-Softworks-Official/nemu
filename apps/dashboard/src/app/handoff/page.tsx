@@ -3,6 +3,7 @@
 import { useAuth } from '@clerk/nextjs'
 import { api, useConvexAuth, useQuery } from '@nemu/cloud'
 import {
+    type ChannelHandoffGrant,
     collectChannelHandoff,
     createChannelHandoffOffer,
     setRememberedControllerId,
@@ -17,7 +18,6 @@ import { dashboardKeyStore } from '~/lib/access-client-keys'
 import {
     approveUrl,
     type HandoffFailure,
-    type HandoffLocation,
     PENDING_HANDOFF_MS,
     takeHandoffLocation,
 } from '~/lib/channel-handoff'
@@ -63,32 +63,23 @@ export default function HandoffPage() {
         if (ran.current || !homesKnown) return
         ran.current = true
         const location = takeHandoffLocation()
-        // The offer or grant was for this page only.
-        window.history.replaceState(
-            null,
-            '',
-            `${window.location.pathname}${window.location.search}`
-        )
         if (!location) {
             setPhase({ kind: 'failed', failed: 'broken' })
             return
         }
-        if (location.failed) {
+        if (location.kind === 'failed') {
             void dashboardKeyStore.discardPending(location.controllerId)
             setPhase({ kind: 'failed', failed: location.failed })
             return
         }
 
-        // The Home's page shows whether it is still connecting.
         const open = () => {
             setRememberedControllerId(location.controllerId)
             void reprobe()
             router.replace(location.path)
         }
 
-        const collect = async (
-            grant: NonNullable<HandoffLocation['grant']>
-        ) => {
+        const collect = async (grant: ChannelHandoffGrant) => {
             setPhase({ kind: 'working', message: 'Pairing this dashboard…' })
             const keys = await dashboardKeyStore.loadPending(
                 location.controllerId
@@ -126,9 +117,6 @@ export default function HandoffPage() {
                 open()
                 return
             }
-            // Only a Canary Home could be paired through the Canary
-            // dashboard, and the Stable dashboard can't tell one apart
-            // before it is paired.
             if (location.switching && DASHBOARD_CHANNEL === 'stable') {
                 router.replace('/setup')
                 return
@@ -159,7 +147,8 @@ export default function HandoffPage() {
             )
         }
 
-        const run = location.grant ? collect(location.grant) : start()
+        const run =
+            location.kind === 'grant' ? collect(location.grant) : start()
         run.catch(() => setPhase({ kind: 'failed', failed: 'refused' }))
     }, [homesKnown, reprobe, router])
 

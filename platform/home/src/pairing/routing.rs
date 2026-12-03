@@ -26,7 +26,7 @@ use diesel::prelude::*;
 use uuid::Uuid;
 
 pub use super::outbox::PublishOutcome;
-use super::outbox::{self, ConvexDeployment, Outbox, Sink};
+use super::outbox::{self, ConvexDeployment, Outbox, Sink, with_published_at};
 use crate::db::schema::{access_clients, members, membership_routing_outbox as table};
 use crate::relay_crypto::projection::{
     MAX_ROUTED_ACCESS_CLIENTS, MembershipProjection, MembershipRoutingState,
@@ -134,10 +134,9 @@ impl Outbox for RoutingOutbox {
         limit: i64,
     ) -> Result<Vec<PendingChange>, String> {
         let unpublished = table::table.into_boxed();
-        let unpublished = match deployment {
-            ConvexDeployment::Production => unpublished.filter(table::published_at.is_null()),
-            ConvexDeployment::Canary => unpublished.filter(table::canary_published_at.is_null()),
-        };
+        let unpublished = with_published_at!(deployment, table, |published_at| {
+            unpublished.filter(published_at.is_null())
+        });
         let rows = unpublished
             .order(table::sequence.asc())
             .limit(limit)
@@ -174,14 +173,9 @@ impl Outbox for RoutingOutbox {
         sequence: i64,
     ) -> QueryResult<usize> {
         let row = diesel::update(table::table.find(sequence));
-        match deployment {
-            ConvexDeployment::Production => row
-                .set(table::published_at.eq(diesel::dsl::now))
-                .execute(conn),
-            ConvexDeployment::Canary => row
-                .set(table::canary_published_at.eq(diesel::dsl::now))
-                .execute(conn),
-        }
+        with_published_at!(deployment, table, |published_at| {
+            row.set(published_at.eq(diesel::dsl::now)).execute(conn)
+        })
     }
 
     fn settle_canary(conn: &mut PgConnection) -> QueryResult<usize> {

@@ -102,7 +102,6 @@ pub enum Response {
         ok: bool,
         error: String,
     },
-    /// Last: an untagged read would take any other answer for it.
     CanaryConvex {
         ok: bool,
         #[serde(rename = "canaryConvexSiteUrl")]
@@ -519,6 +518,55 @@ mod tests {
             *fake.calls.lock().unwrap(),
             ["canaryConvex:canary", "canaryConvex:stable"]
         );
+    }
+
+    #[test]
+    fn each_answer_reads_back_as_itself() {
+        let answers = [
+            Response::Status {
+                ok: true,
+                status: status(),
+            },
+            Response::Maintenance {
+                ok: true,
+                maintenance: true,
+            },
+            Response::Started {
+                ok: true,
+                started: true,
+            },
+            Response::Switched {
+                ok: true,
+                switch: SwitchOutcome {
+                    channel: ReleaseChannel::Canary,
+                    installed: false,
+                },
+            },
+            Response::Linked {
+                ok: true,
+                link: LinkAnswer {
+                    answer: "v=0".into(),
+                    fingerprint: "sha-256 AB".into(),
+                },
+            },
+            Response::error("no Rollback snapshot"),
+            Response::CanaryConvex {
+                ok: true,
+                canary_convex_site_url: None,
+            },
+            Response::CanaryConvex {
+                ok: true,
+                canary_convex_site_url: Some("https://canary-convex.example.site".into()),
+            },
+        ];
+        for answer in answers {
+            let line = serde_json::to_string(&answer).unwrap();
+            assert_eq!(
+                serde_json::from_str::<Response>(&line).unwrap(),
+                answer,
+                "{line}"
+            );
+        }
     }
 
     #[test]

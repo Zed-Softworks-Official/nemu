@@ -15,10 +15,12 @@ import {
 import { dashboardKeyStore } from '~/lib/access-client-keys'
 import {
     currentPath,
+    otherDashboardHost,
     ownHandoffPath,
+    rememberStayRequest,
     stayRequested,
 } from '~/lib/channel-handoff'
-import { DASHBOARD_CHANNEL, OTHER_DASHBOARD_URL } from '~/lib/dashboard-channel'
+import { DASHBOARD_CHANNEL } from '~/lib/dashboard-channel'
 
 const PAIRING_CHECK_TIMEOUT_MS = 15_000
 
@@ -65,7 +67,7 @@ function nextStep(homes: ListedHome[], hasKeys: boolean): GateStep {
     return {
         kind: 'go',
         path: ownHandoffPath(home.controllerId, currentPath()),
-        message: `Pairing this dashboard through ${new URL(OTHER_DASHBOARD_URL).host}…`,
+        message: `Pairing this dashboard through ${otherDashboardHost()}…`,
     }
 }
 
@@ -90,6 +92,8 @@ export function PairingGate(props: { children: React.ReactNode }) {
     )
     const { pairingLoss } = useController()
     const [hasKeys, setHasKeys] = useState<boolean | null>(null)
+
+    useEffect(rememberStayRequest, [])
 
     useEffect(() => {
         const controllerId = getRememberedControllerId()
@@ -116,9 +120,6 @@ export function PairingGate(props: { children: React.ReactNode }) {
         router.replace(`/setup?pairAgain=${pairingLoss.reason}`)
     }, [pairingLoss, router])
 
-    // Keys for the remembered Home open it at once: Nemu cloud's list of
-    // Homes only routes, and can still send the browser elsewhere when it
-    // arrives. The Controller alone decides access, through pairingLoss.
     const step =
         isAuthenticated && hasKeys !== null && homes !== undefined
             ? nextStep(homes, hasKeys)

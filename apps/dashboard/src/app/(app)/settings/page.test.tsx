@@ -429,6 +429,24 @@ describe('Settings page', () => {
         )
     })
 
+    it('hands the Home to the Canary dashboard without waiting for the update check', async () => {
+        const controller = home()
+        controller.role = 'owner'
+        holdReleaseCheck(controller)
+        renderWithController(<SettingsPage />, controller)
+
+        const warning = await openCanaryWarning()
+        fireEvent.click(
+            within(warning).getByRole('button', { name: 'Switch to Canary' })
+        )
+
+        await waitFor(() =>
+            expect(nav.leave).toHaveBeenCalledWith(
+                `https://canary.nemu.test/handoff?controller=lake&path=%2Fsettings`
+            )
+        )
+    })
+
     it('tells the Owner when the Home can’t register with the Canary cloud, and stays on Stable', async () => {
         const controller = home()
         controller.role = 'owner'

@@ -1,7 +1,8 @@
 /**
  * Every Convex table keyed by a Controller ID. Deregister deletes a
  * Controller's rows in this order, so the registry row goes last and a
- * Controller stays listed until everything else is gone.
+ * Controller stays listed until everything else is gone. It leaves spent
+ * challenges to expire.
  */
 export const CONTROLLER_TABLES = [
     'spentControllerChallenges',

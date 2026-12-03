@@ -8,8 +8,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use nemu_home::updater_control::{
-    AvailableRelease, ReleaseStatus, SwitchChannelOutcome, UPDATER_UNAVAILABLE, UpdaterControl,
-    UpdaterLinkAnswer,
+    AvailableRelease, ReleaseChannel, ReleaseStatus, SwitchChannelOutcome, UPDATER_UNAVAILABLE,
+    UpdaterControl, UpdaterLinkAnswer,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -190,12 +190,9 @@ impl UpdaterControl for SocketUpdater {
         readable(&value, "link").ok_or_else(|| "the Updater sent no link answer".to_string())
     }
 
-    fn canary_convex_site_url(&self, channel: &str) -> Result<Option<String>, String> {
-        if channel != "stable" && channel != "canary" {
-            return Err(format!("unknown Release channel: {channel}"));
-        }
+    fn canary_convex_site_url(&self, channel: ReleaseChannel) -> Result<Option<String>, String> {
         match self.request(
-            json!({ "op": "canaryConvexSiteUrl", "channel": channel }),
+            json!({ "op": "canaryConvexSiteUrl", "channel": channel.as_str() }),
             REQUEST_TIMEOUT,
         ) {
             Ok(value) => Ok(readable(&value, "canaryConvexSiteUrl")),
@@ -219,7 +216,7 @@ mod tests {
         RollbackReason, StepProgress, Update, UpdateKind, UpdateResult, UpdateStep,
     };
 
-    use super::{AvailableRelease, UpdaterControl};
+    use super::{AvailableRelease, ReleaseChannel, UpdaterControl};
 
     fn fake_updater_socket(
         replies: Vec<&'static str>,
@@ -487,17 +484,17 @@ mod tests {
         ]);
         let updater = super::SocketUpdater::new(&socket);
 
+        let (stable, canary) = (ReleaseChannel::Stable, ReleaseChannel::Canary);
         assert_eq!(
-            updater.canary_convex_site_url("canary"),
+            updater.canary_convex_site_url(canary),
             Ok(Some("https://canary-convex.example.site".to_string()))
         );
-        assert_eq!(updater.canary_convex_site_url("stable"), Ok(None));
-        assert_eq!(updater.canary_convex_site_url("canary"), Ok(None));
+        assert_eq!(updater.canary_convex_site_url(stable), Ok(None));
+        assert_eq!(updater.canary_convex_site_url(canary), Ok(None));
         assert_eq!(
-            updater.canary_convex_site_url("canary"),
+            updater.canary_convex_site_url(canary),
             Err("the release manifest was rejected".to_string())
         );
-        assert!(updater.canary_convex_site_url("beta").is_err());
         assert_eq!(
             server.join().unwrap(),
             [

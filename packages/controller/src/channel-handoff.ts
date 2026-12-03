@@ -9,8 +9,8 @@ import {
     ApiError,
     type ApprovedChannelHandoff,
     approvedChannelHandoffSchema,
+    channelHandoffRequestSchema,
     type ReleaseChannel,
-    releaseChannelSchema,
 } from '@nemu/protocol'
 import {
     acceptableSigningKey,
@@ -34,15 +34,8 @@ import {
 } from './pairing.ts'
 
 /** What the new dashboard offers the paired one. */
-export const channelHandoffOfferSchema = z.object({
-    /** The dashboard the new Access Client belongs to. */
-    dashboard: releaseChannelSchema,
-    /** Its Account's `nemu-pairing` token. */
-    pairingToken: z.string().min(1),
-    /** Its Ed25519 public key, base64url. */
-    signingKey: z.string().min(1),
-    /** Its X25519 public key, base64url. */
-    encryptionKey: z.string().min(1),
+export const channelHandoffOfferSchema = channelHandoffRequestSchema.omit({
+    type: true,
 })
 export type ChannelHandoffOffer = z.infer<typeof channelHandoffOfferSchema>
 
@@ -95,7 +88,10 @@ function signedEncryptionKey(
     signingKey: Uint8Array
 ): Uint8Array {
     try {
-        return verifyControllerEncryptionKey(grant, controllerId, signingKey)
+        return verifyControllerEncryptionKey(grant, {
+            controllerId,
+            identityKey: signingKey,
+        })
     } catch (error) {
         if (error instanceof ControllerEncryptionKeyError) throw invalidGrant()
         throw error
