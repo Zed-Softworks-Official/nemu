@@ -65,6 +65,17 @@ async function seed(t: TestConvex, controllerId: string) {
             signature: 'sig',
             deleteAt: Date.now() + 60_000,
         })
+        await ctx.db.insert('setupOffers', {
+            controllerId,
+            accountId: 'user_1',
+            offer: 'offer',
+            deleteAt: Date.now() + 60_000,
+        })
+        await ctx.db.insert('openClaimWindows', {
+            controllerId,
+            publicNetwork: '203.0.113.7',
+            expiresAt: Date.now() + 60_000,
+        })
     })
 }
 
@@ -74,6 +85,8 @@ const TABLES = [
     'membershipRoutes',
     'invitations',
     'relayMessages',
+    'setupOffers',
+    'openClaimWindows',
 ] as const
 
 async function controllerIdsIn(t: TestConvex) {

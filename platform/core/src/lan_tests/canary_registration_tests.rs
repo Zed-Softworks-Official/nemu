@@ -1,0 +1,257 @@
+//! NEM-372: a Home on Canary keeps a second registration with the Canary
+//! Convex alongside production Convex (ADR-0045). Core runs its cloud link
+//! against two fake Convex deployments, as `main` wires it: the production
+//! Relay loop, and the Canary registration reconciled with the Canary Convex
+//! the Updater reports.
+//!
+//! These tests need the isolated test PostgreSQL
+//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
+
+use std::sync::Arc;
+
+use diesel::prelude::*;
+use serde_json::json;
+
+use super::fake_convex::{FakeConvex, eventually, hanging, loopback};
+use super::fixture::{Client, Home, identity_body, open, pair};
+use nemu_db::schema::settings;
+use nemu_relay::{
+    CANARY_CONVEX_SITE_URL_SETTING, CanaryRegistration, RelayState, spawn_relay_loop,
+};
+
+/// The two deployments a Canary Home registers with.
+struct Clouds {
+    production: FakeConvex,
+    canary: FakeConvex,
+}
+
+/// A Home with an Owner, whose outboxes start empty and which remembers no
+/// Canary registration.
+async fn owned_home() -> (Home, Client) {
+    let home = Home::new().await;
+    let conn = home.state.db.get().await.unwrap();
+    conn.interact(|conn| {
+        diesel::sql_query("TRUNCATE membership_routing_outbox, invitation_outbox").execute(conn)?;
+        diesel::delete(settings::table.find(CANARY_CONVEX_SITE_URL_SETTING)).execute(conn)
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    let owner = pair(&home, 81, identity_body("owner-1", "owner@example.com")).await;
+    (home, owner)
+}
+
+async fn clouds(home: &Home) -> Clouds {
+    Clouds {
+        production: FakeConvex::start(home).await,
+        canary: FakeConvex::start(home).await,
+    }
+}
+
+/// Core as it starts: the production Relay loop, and the Canary
+/// registration, which `reconcile` brings in line with the Updater.
+fn start_core(home: &Home, clouds: &Clouds) -> Arc<CanaryRegistration> {
+    let relay = RelayState::new(home.state.clone(), Some(clouds.production.link(home)));
+    spawn_relay_loop(relay.clone(), None);
+    canary_registration(home, relay)
+}
+
+fn canary_registration(home: &Home, relay: RelayState) -> Arc<CanaryRegistration> {
+    let identity = home.state.identity.clone();
+    CanaryRegistration::new(relay, None, move |site_url| {
+        Ok(nemu_relay::ConvexLink::loopback(
+            site_url,
+            identity.clone(),
+            None,
+        ))
+    })
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_reported_canary_convex_gets_a_registration_and_every_projection_change() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (home, owner) = owned_home().await;
+    let clouds = clouds(&home).await;
+
+    let canary = start_core(&home, &clouds);
+    canary.reconcile(Ok(Some(clouds.canary.site_url()))).await;
+
+    eventually("both registrations", || {
+        clouds.production.registered() && clouds.canary.registered()
+    })
+    .await;
+    eventually("the Owner's Membership in both", || {
+        clouds.production.holds_membership(&owner.membership_id)
+            && clouds.canary.holds_membership(&owner.membership_id)
+    })
+    .await;
+    let member = home
+        .member(Some("member-1"), "member@example.com", "member", "active")
+        .await
+        .to_string();
+    let invitation = home
+        .member(None, "guest@example.com", "member", "pending")
+        .await
+        .to_string();
+    eventually("the new Membership and Invitation in both", || {
+        [&clouds.production, &clouds.canary]
+            .iter()
+            .all(|convex| convex.holds_membership(&member) && convex.holds_invitation(&invitation))
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn joining_the_canary_convex_registers_and_publishes_before_it_returns() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (home, owner) = owned_home().await;
+    let invitation = home
+        .member(None, "guest@example.com", "member", "pending")
+        .await
+        .to_string();
+    let clouds = clouds(&home).await;
+    let canary = start_core(&home, &clouds);
+
+    canary.join(&clouds.canary.site_url()).await.unwrap();
+
+    assert!(clouds.canary.registered());
+    assert!(clouds.canary.holds_membership(&owner.membership_id));
+    assert!(clouds.canary.holds_invitation(&invitation));
+}
+
+/// Core's answer to `owner`'s request, read from `convex`'s mailbox once it
+/// appears there.
+async fn answered_through(
+    convex: &FakeConvex,
+    owner: &Client,
+    sealed: &nemu_home::relay_crypto::envelope::SealedRequest,
+    keys: &nemu_home::relay_crypto::envelope::RequestKeys,
+) -> serde_json::Value {
+    eventually("a reply", || !convex.replies().is_empty()).await;
+    open(owner, sealed, keys, &convex.replies()[0])
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_relay_request_through_the_canary_convex_is_answered_through_it() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (home, owner) = owned_home().await;
+    let clouds = clouds(&home).await;
+    let (sealed, keys) = home
+        .seal(&owner, json!({ "type": "getSystemStatus" }))
+        .await;
+    clouds.canary.mail(&sealed);
+
+    let canary = start_core(&home, &clouds);
+    canary.reconcile(Ok(Some(clouds.canary.site_url()))).await;
+
+    let reply = answered_through(&clouds.canary, &owner, &sealed, &keys).await;
+    assert_eq!(reply["type"], "systemStatus", "{reply}");
+    assert!(clouds.production.replies().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_relay_request_through_production_is_answered_through_production() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (home, owner) = owned_home().await;
+    let clouds = clouds(&home).await;
+    let (sealed, keys) = home
+        .seal(&owner, json!({ "type": "getSystemStatus" }))
+        .await;
+    clouds.production.mail(&sealed);
+
+    let canary = start_core(&home, &clouds);
+    canary.reconcile(Ok(Some(clouds.canary.site_url()))).await;
+
+    let reply = answered_through(&clouds.production, &owner, &sealed, &keys).await;
+    assert_eq!(reply["type"], "systemStatus", "{reply}");
+    eventually("the Canary registration", || clouds.canary.registered()).await;
+    assert!(clouds.canary.replies().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn with_no_canary_convex_reported_core_keeps_a_single_registration() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (home, owner) = owned_home().await;
+    let clouds = clouds(&home).await;
+    let (sealed, keys) = home
+        .seal(&owner, json!({ "type": "getSystemStatus" }))
+        .await;
+    clouds.production.mail(&sealed);
+
+    let canary = start_core(&home, &clouds);
+    canary.reconcile(Ok(None)).await;
+
+    let reply = answered_through(&clouds.production, &owner, &sealed, &keys).await;
+    assert_eq!(reply["type"], "systemStatus", "{reply}");
+    eventually("the Owner's Membership", || {
+        clouds.production.holds_membership(&owner.membership_id)
+    })
+    .await;
+    assert_eq!(clouds.canary.all_calls(), 0);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_stable_home_that_remembers_a_canary_registration_deregisters_until_it_succeeds() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (home, _owner) = owned_home().await;
+    let clouds = clouds(&home).await;
+    let before = start_core(&home, &clouds);
+    before.join(&clouds.canary.site_url()).await.unwrap();
+    drop(before);
+    clouds.canary.fail_deregistering(2);
+
+    // Core restarts on Stable, where the Updater reports no Canary Convex.
+    let after = start_core(&home, &clouds);
+    after.reconcile(Ok(None)).await;
+
+    eventually("the third deregistration to succeed", || {
+        !clouds.canary.registered()
+    })
+    .await;
+    assert_eq!(clouds.canary.calls("/controllers/deregister"), 3);
+    drop(after);
+
+    // It is forgotten: the next start has nothing to deregister.
+    let calls = clouds.canary.all_calls();
+    let again = start_core(&home, &clouds);
+    again.reconcile(Ok(None)).await;
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert_eq!(clouds.canary.all_calls(), calls);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_unreachable_canary_convex_leaves_production_working() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (home, owner) = owned_home().await;
+    let clouds = clouds(&home).await;
+    let (sealed, keys) = home
+        .seal(&owner, json!({ "type": "getSystemStatus" }))
+        .await;
+    clouds.production.mail(&sealed);
+    let unreachable = hanging().await;
+
+    let canary = start_core(&home, &clouds);
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        canary.reconcile(Ok(Some(unreachable))),
+    )
+    .await
+    .expect("startup never waits on the Canary Convex");
+
+    let reply = answered_through(&clouds.production, &owner, &sealed, &keys).await;
+    assert_eq!(reply["type"], "systemStatus", "{reply}");
+    eventually("the Owner's Membership in production", || {
+        clouds.production.registered() && clouds.production.holds_membership(&owner.membership_id)
+    })
+    .await;
+    // Nothing listens on port 1.
+    let refusing = loopback("http://127.0.0.1:1", &home).site_url;
+    assert!(canary.join(&refusing).await.is_err());
+}

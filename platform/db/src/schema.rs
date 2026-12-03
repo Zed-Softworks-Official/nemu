@@ -357,6 +357,7 @@ diesel::table! {
         state -> Varchar,
         created_at -> Timestamptz,
         published_at -> Nullable<Timestamptz>,
+        canary_published_at -> Nullable<Timestamptz>,
     }
 }
 
@@ -387,6 +388,7 @@ diesel::table! {
         state -> Varchar,
         created_at -> Timestamptz,
         published_at -> Nullable<Timestamptz>,
+        canary_published_at -> Nullable<Timestamptz>,
     }
 }
 
