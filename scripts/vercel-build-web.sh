@@ -13,7 +13,7 @@ cp "$ROOT/infra/prod/zigbee2mqtt/configuration.yaml" "$PUBLIC_DIR/zigbee2mqtt/co
 chmod +x "$PUBLIC_DIR/install.sh"
 
 # Production publishes the production Convex deployment. Canary publishes the
-# preview deployment named for that branch. Other previews keep the shared URL.
+# long-lived Canary Convex (ADR-0045). Other previews keep the shared URL.
 if [ -n "${CONVEX_DEPLOY_KEY:-}" ] && { [ "${VERCEL_ENV:-}" = "production" ] || [ "${VERCEL_TARGET_ENV:-}" = "canary" ]; }; then
     pnpm --filter @nemu/cloud exec convex deploy \
         --cmd-url-env-var-name NEXT_PUBLIC_CONVEX_URL \
