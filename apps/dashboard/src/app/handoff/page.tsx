@@ -3,6 +3,7 @@
 import { useAuth } from '@clerk/nextjs'
 import { api, useConvexAuth, useQuery } from '@nemu/cloud'
 import {
+    type ChannelHandoffGrant,
     collectChannelHandoff,
     createChannelHandoffOffer,
     setRememberedControllerId,
@@ -17,7 +18,6 @@ import { dashboardKeyStore } from '~/lib/access-client-keys'
 import {
     approveUrl,
     type HandoffFailure,
-    type HandoffLocation,
     PENDING_HANDOFF_MS,
     takeHandoffLocation,
 } from '~/lib/channel-handoff'
@@ -73,7 +73,7 @@ export default function HandoffPage() {
             setPhase({ kind: 'failed', failed: 'broken' })
             return
         }
-        if (location.failed) {
+        if (location.kind === 'failed') {
             void dashboardKeyStore.discardPending(location.controllerId)
             setPhase({ kind: 'failed', failed: location.failed })
             return
@@ -86,9 +86,7 @@ export default function HandoffPage() {
             router.replace(location.path)
         }
 
-        const collect = async (
-            grant: NonNullable<HandoffLocation['grant']>
-        ) => {
+        const collect = async (grant: ChannelHandoffGrant) => {
             setPhase({ kind: 'working', message: 'Pairing this dashboard…' })
             const keys = await dashboardKeyStore.loadPending(
                 location.controllerId
@@ -159,7 +157,8 @@ export default function HandoffPage() {
             )
         }
 
-        const run = location.grant ? collect(location.grant) : start()
+        const run =
+            location.kind === 'grant' ? collect(location.grant) : start()
         run.catch(() => setPhase({ kind: 'failed', failed: 'refused' }))
     }, [homesKnown, reprobe, router])
 

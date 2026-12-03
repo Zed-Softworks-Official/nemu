@@ -43,7 +43,7 @@ export default function ApproveHandoffPage() {
             '',
             `${window.location.pathname}${window.location.search}`
         )
-        if (!location?.offer) {
+        if (location?.kind !== 'offer') {
             setBroken(true)
             return
         }
