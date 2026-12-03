@@ -52,7 +52,7 @@ export function UpdateGate(props: { children: React.ReactNode }) {
 function UpdatingPage({ update }: { update: ShownUpdate }) {
     return (
         <main className="flex min-h-svh items-center justify-center p-5">
-            <div className="w-full max-w-md space-y-5 rounded-2xl border border-border bg-card p-6 shadow-lg">
+            <div className="w-full max-w-md space-y-5 rounded-sm border border-border bg-card p-6 shadow-lg">
                 {update.phase === 'rollbackStuck' ? (
                     <div className="space-y-2">
                         <h1 className="font-semibold text-lg">
@@ -175,7 +175,7 @@ function FinishedNotice({ result }: { result: UpdateResult }) {
     if (dismissed === result) return null
     return (
         <div className="fixed inset-x-0 top-4 z-50 flex justify-center px-4">
-            <div className="flex items-center gap-2 rounded-xl border border-border bg-popover py-2 pr-2 pl-3 text-popover-foreground text-sm shadow-lg">
+            <div className="flex items-center gap-2 rounded-sm border border-border bg-popover py-2 pr-2 pl-3 text-popover-foreground text-sm shadow-lg">
                 <CircleCheckIcon aria-hidden className="size-4" />
                 <output>{updateFinishedNotice(result)}</output>
                 <Button

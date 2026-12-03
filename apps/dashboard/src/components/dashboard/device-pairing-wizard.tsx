@@ -271,11 +271,11 @@ function ChooseProtocolStep({
     return (
         <div className="grid gap-4 md:grid-cols-2">
             <button
-                className="rounded-2xl border bg-card p-8 text-left shadow-sm transition-colors hover:border-primary"
+                className="rounded-sm border bg-card p-8 text-left shadow-sm transition-colors hover:border-primary"
                 onClick={onChooseMatter}
                 type="button"
             >
-                <div className="mb-6 flex size-14 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                <div className="mb-6 flex size-14 items-center justify-center rounded-sm bg-primary/10 text-primary">
                     <QrCodeIcon className="size-7" />
                 </div>
                 <h2 className="font-semibold text-2xl">Works with Matter</h2>
@@ -285,11 +285,11 @@ function ChooseProtocolStep({
                 </p>
             </button>
             <button
-                className="rounded-2xl border bg-card p-8 text-left shadow-sm transition-colors hover:border-primary"
+                className="rounded-sm border bg-card p-8 text-left shadow-sm transition-colors hover:border-primary"
                 onClick={onChooseZigbee}
                 type="button"
             >
-                <div className="mb-6 flex size-14 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                <div className="mb-6 flex size-14 items-center justify-center rounded-sm bg-primary/10 text-primary">
                     <RadioTowerIcon className="size-7" />
                 </div>
                 <h2 className="font-semibold text-2xl">Zigbee</h2>
@@ -328,7 +328,7 @@ function ZigbeePrepareStep({
                 </CardHeader>
                 <CardContent>
                     <div
-                        className={`rounded-lg border p-4 ${
+                        className={`rounded-sm border p-4 ${
                             isHome
                                 ? 'bg-muted/30'
                                 : 'border-warning/20 bg-warning/5'
@@ -548,7 +548,7 @@ function MatterWifiStep({
             <CardContent className="space-y-4">
                 {hasSavedWifi ? (
                     <button
-                        className={`w-full rounded-xl border p-4 text-left ${
+                        className={`w-full rounded-sm border p-4 text-left ${
                             useSaved ? 'border-primary bg-primary/5' : ''
                         }`}
                         onClick={() => onUseSavedChange(true)}
@@ -878,7 +878,7 @@ function MatterQrScanButton({ onCode }: { onCode: (code: string) => void }) {
             {scanning ? (
                 <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 bg-black/80 p-6">
                     <video
-                        className="max-h-[70vh] w-full max-w-md rounded-lg"
+                        className="max-h-[70vh] w-full max-w-md rounded-sm"
                         muted
                         playsInline
                         ref={videoRef}
@@ -925,7 +925,7 @@ function ZigbeeDiscoverStep({
                 </CardHeader>
                 <CardContent className="space-y-5">
                     {!isHome ? (
-                        <div className="rounded-lg border border-warning/20 bg-warning/5 p-3 text-sm">
+                        <div className="rounded-sm border border-warning/20 bg-warning/5 p-3 text-sm">
                             Home connection lost. Reconnect before retrying.
                         </div>
                     ) : null}
@@ -988,8 +988,8 @@ function ConfigureStep({
             </CardHeader>
             <CardContent className="space-y-5">
                 {selectedDevice && presented ? (
-                    <div className="flex items-center gap-3 rounded-lg bg-muted/40 p-3">
-                        <div className="flex size-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
+                    <div className="flex items-center gap-3 rounded-sm bg-muted/40 p-3">
+                        <div className="flex size-9 items-center justify-center rounded-sm bg-primary/10 text-primary">
                             <DeviceIcon category={presented.category} />
                         </div>
                         <div>
@@ -1073,7 +1073,7 @@ function ConfigureStep({
 
                 {error ? (
                     <div
-                        className="rounded-lg border border-destructive/20 bg-destructive/5 p-3 text-sm"
+                        className="rounded-sm border border-destructive/20 bg-destructive/5 p-3 text-sm"
                         role="alert"
                     >
                         {error.message}
@@ -1140,8 +1140,8 @@ function DiscoveredDevice({
     const presented = presentDevice(device)
 
     return (
-        <div className="flex items-center gap-3 rounded-lg border p-3">
-            <div className="flex size-9 items-center justify-center rounded-lg bg-primary/10 text-primary">
+        <div className="flex items-center gap-3 rounded-sm border p-3">
+            <div className="flex size-9 items-center justify-center rounded-sm bg-primary/10 text-primary">
                 <DeviceIcon category={presented.category} />
             </div>
             <div className="min-w-0 flex-1">

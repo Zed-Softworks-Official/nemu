@@ -303,7 +303,7 @@ function DevicesTable({
                         key={device.id}
                     >
                         <div className="flex min-w-0 items-center gap-3">
-                            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                            <div className="flex size-9 shrink-0 items-center justify-center rounded-sm bg-muted text-muted-foreground">
                                 <DeviceIcon category={device.category} />
                             </div>
                             <div className="min-w-0">
@@ -423,7 +423,7 @@ function StatusNotice({
 }) {
     return (
         <div
-            className={`flex flex-col gap-3 rounded-lg border px-4 py-3 text-sm sm:flex-row sm:items-center ${
+            className={`flex flex-col gap-3 rounded-sm border px-4 py-3 text-sm sm:flex-row sm:items-center ${
                 variant === 'error'
                     ? 'border-destructive/20 bg-destructive/5'
                     : 'bg-muted/30'

@@ -133,7 +133,7 @@ export function HomeDashboard() {
                     description="Nemu could not load devices from your controller."
                     title={greeting}
                 />
-                <Empty className="rounded-xl border">
+                <Empty className="rounded-sm border">
                     <EmptyHeader>
                         <EmptyMedia variant="icon">
                             <TriangleAlertIcon />
@@ -163,7 +163,7 @@ export function HomeDashboard() {
                     description="Connect to your Nemu controller to control devices."
                     title={greeting}
                 />
-                <Empty className="rounded-xl border">
+                <Empty className="rounded-sm border">
                     <EmptyHeader>
                         <EmptyMedia variant="icon">
                             <ServerOffIcon />
@@ -278,7 +278,7 @@ export function HomeDashboard() {
                 </div>
 
                 {presentedDevices.length === 0 ? (
-                    <Empty className="rounded-xl border border-dashed">
+                    <Empty className="rounded-sm border border-dashed">
                         <EmptyHeader>
                             <EmptyTitle>No devices yet</EmptyTitle>
                             <EmptyDescription>

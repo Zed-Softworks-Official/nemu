@@ -143,7 +143,7 @@ function PairingProgress(props: {
             )
         case 'awaitingApproval':
             return (
-                <output className="block rounded-xl border border-border/80 bg-muted/30 p-4 text-sm">
+                <output className="block rounded-sm border border-border/80 bg-muted/30 p-4 text-sm">
                     <span className="block font-medium">
                         Waiting for approval
                     </span>
@@ -190,7 +190,7 @@ function OnYourNetworkList(props: {
     )
     if (listing.kind === 'failed') {
         return (
-            <div className="space-y-2 rounded-xl border border-border/80 bg-muted/30 p-4 text-sm">
+            <div className="space-y-2 rounded-sm border border-border/80 bg-muted/30 p-4 text-sm">
                 <p role="alert">
                     Couldn’t check for controllers on this network. Check your
                     connection and look again.
@@ -201,7 +201,7 @@ function OnYourNetworkList(props: {
     }
     if (listing.controllers.length === 0) {
         return (
-            <div className="space-y-2 rounded-xl border border-border/80 bg-muted/30 p-4 text-sm">
+            <div className="space-y-2 rounded-sm border border-border/80 bg-muted/30 p-4 text-sm">
                 <p className="font-medium">
                     No controller on this network is waiting to be claimed.
                 </p>
@@ -220,7 +220,7 @@ function OnYourNetworkList(props: {
             <p className="font-medium text-sm">On your network</p>
             {listing.controllers.map((controller) => (
                 <div
-                    className="flex items-center justify-between gap-2 rounded-xl border border-border/80 bg-muted/30 p-4 text-sm"
+                    className="flex items-center justify-between gap-2 rounded-sm border border-border/80 bg-muted/30 p-4 text-sm"
                     key={controller.controllerId}
                 >
                     <div className="min-w-0">
@@ -439,14 +439,14 @@ export default function SetupPage() {
             </div>
 
             {pairAgain ? (
-                <output className="block rounded-xl border border-border/80 bg-muted/30 p-4 text-sm">
+                <output className="block rounded-sm border border-border/80 bg-muted/30 p-4 text-sm">
                     {pairAgain}
                 </output>
             ) : null}
 
             {browserSupported === false ? (
                 <p
-                    className="rounded-xl border border-border/80 bg-muted/30 p-4 text-sm"
+                    className="rounded-sm border border-border/80 bg-muted/30 p-4 text-sm"
                     role="alert"
                 >
                     {UNSUPPORTED_BROWSER_MESSAGE}
@@ -457,7 +457,7 @@ export default function SetupPage() {
                 <div className="space-y-4">
                     {claim?.kind === 'invalid' ? (
                         <p
-                            className="rounded-xl border border-border/80 bg-muted/30 p-4 text-sm"
+                            className="rounded-sm border border-border/80 bg-muted/30 p-4 text-sm"
                             role="alert"
                         >
                             This claim link doesn’t name a Nemu controller, so
@@ -466,7 +466,7 @@ export default function SetupPage() {
                         </p>
                     ) : null}
                     {claim?.kind === 'link' ? (
-                        <div className="space-y-2 rounded-xl border border-border/80 bg-muted/30 p-4 text-sm">
+                        <div className="space-y-2 rounded-sm border border-border/80 bg-muted/30 p-4 text-sm">
                             <p className="font-medium">
                                 Claim your new controller
                             </p>
@@ -502,7 +502,7 @@ export default function SetupPage() {
                     ) : null}
                     {invitations?.map((invitation) => (
                         <div
-                            className="space-y-2 rounded-lg border bg-muted/40 p-3 text-sm"
+                            className="space-y-2 rounded-sm border bg-muted/40 p-3 text-sm"
                             key={`${invitation.controllerId}/${invitation.invitationId}`}
                         >
                             <p className="font-medium">

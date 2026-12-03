@@ -44,7 +44,7 @@ export function NavUser() {
                             className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
                             size={'lg'}
                         >
-                            <Avatar className="size-8 rounded-lg">
+                            <Avatar className="size-8 rounded-sm">
                                 <AvatarImage
                                     alt={displayName}
                                     src={user.imageUrl}
@@ -66,18 +66,18 @@ export function NavUser() {
                     </DropdownMenuTrigger>
                     <DropdownMenuContent
                         align="end"
-                        className="w-(--radix-dropdown-menu-trigger-width) min-w-56 rounded-lg"
+                        className="w-(--radix-dropdown-menu-trigger-width) min-w-56 rounded-sm"
                         side={isMobile ? 'bottom' : 'right'}
                         sideOffset={4}
                     >
                         <DropdownMenuLabel>
                             <div className="flex items-center gap-2 px-1 py-1.5 text-left text-sm">
-                                <Avatar className="h-8 w-8 rounded-lg">
+                                <Avatar className="h-8 w-8 rounded-sm">
                                     <AvatarImage
                                         alt={displayName}
                                         src={user.imageUrl}
                                     />
-                                    <AvatarFallback className="rounded-lg">
+                                    <AvatarFallback className="rounded-sm">
                                         {initials}
                                     </AvatarFallback>
                                 </Avatar>
@@ -171,9 +171,9 @@ function NavUserSkeleton() {
         <SidebarMenu>
             <SidebarMenuItem>
                 <SidebarMenuButton size={'lg'}>
-                    <Avatar className="size-8 rounded-lg">
+                    <Avatar className="size-8 rounded-sm">
                         <AvatarFallback>
-                            <Skeleton className="size-8 rounded-lg" />
+                            <Skeleton className="size-8 rounded-sm" />
                         </AvatarFallback>
                     </Avatar>
                     <div className="grid flex-1 text-left text-sm leading-tight">
