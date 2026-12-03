@@ -285,6 +285,27 @@ describe('Registering a Controller', () => {
         })
     })
 
+    test('a replayed registration cannot bring back a deregistered Controller', async () => {
+        const t = setup()
+        const body = await registrationBody(t)
+        expect((await post(t, '/controllers/register', body)).status).toBe(200)
+        const deregistered = await t
+            .withIdentity({
+                subject: CONTROLLER_ID,
+                issuer: CONTROLLER_JWT_ISSUER,
+            })
+            .fetch('/controllers/deregister', { method: 'POST' })
+        expect(deregistered.status).toBe(200)
+
+        const replay = await post(t, '/controllers/register', body)
+
+        expect(replay).toEqual({
+            status: 401,
+            body: { error: 'bad_challenge' },
+        })
+        expect(await storedController(t)).toBeNull()
+    })
+
     test('a nonce is spent by a failed attempt too', async () => {
         const t = setup()
         const nonce = await challenge(t)

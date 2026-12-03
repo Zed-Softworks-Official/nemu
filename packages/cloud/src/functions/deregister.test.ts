@@ -15,6 +15,10 @@ const DEVICE_ID = 'zigbee-0x00124b0012345678'
 
 type TableName = keyof typeof schema.tables
 const TABLES = Object.keys(schema.tables) as TableName[]
+/** Spent challenges stay until they expire, so none can be replayed. */
+const DELETED_TABLES = TABLES.filter(
+    (table) => table !== 'spentControllerChallenges'
+)
 
 function setup() {
     const t = convexTest(schema, modules)
@@ -134,9 +138,10 @@ describe('Deregistering a Controller', () => {
 
         expect(result).toEqual({ status: 200, body: { ok: true } })
         const left = await rowsFor(t, LEAVING)
-        for (const table of TABLES) {
+        for (const table of DELETED_TABLES) {
             expect(left[table], table).toBe(0)
         }
+        expect(left.spentControllerChallenges).toBe(1)
         expect(await rowsFor(t, STAYING)).toEqual(staying)
     })
 
@@ -145,10 +150,15 @@ describe('Deregistering a Controller', () => {
         await seed(t, LEAVING)
         await t.run(async (ctx) => {
             for (let i = 0; i < 1_200; i++) {
-                await ctx.db.insert('spentControllerChallenges', {
+                await ctx.db.insert('relayMessages', {
+                    kind: 'request',
                     controllerId: LEAVING,
-                    nonce: `nonce-${i}`,
-                    expiresAt: Date.now() + 60_000,
+                    identityEpoch: 1,
+                    accessClientId: 'access-client-1',
+                    requestId: `req-batch-${i}`,
+                    ciphertext: 'ciphertext',
+                    signature: 'signature',
+                    deleteAt: Date.now() + 60_000,
                 })
             }
         })
@@ -157,7 +167,7 @@ describe('Deregistering a Controller', () => {
 
         expect(result.status).toBe(200)
         const left = await rowsFor(t, LEAVING)
-        for (const table of TABLES) {
+        for (const table of DELETED_TABLES) {
             expect(left[table], table).toBe(0)
         }
     })
