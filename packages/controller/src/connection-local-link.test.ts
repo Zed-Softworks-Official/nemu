@@ -65,7 +65,8 @@ async function home() {
             reprobeIntervalMs: 10,
             localLinkRetryMs: 40,
             // Generous, so a link that opens never races it on a busy test
-            // machine. A test that waits it out sets its own.
+            // machine. A test that waits it out ends it through
+            // `localLinkDeadline`.
             localLinkTimeoutMs: 2_000,
             connectors: {
                 openLocalLink: async () => {
@@ -115,8 +116,9 @@ describe('Choosing a path to the Controller', () => {
             },
             answer: async () => null,
         }
+        const timeout = new AbortController()
         const connection = connect({
-            localLinkTimeoutMs: 100,
+            localLinkDeadline: () => timeout.signal,
             connectors: {
                 openLocalLink: ({ controllerId, signal }) =>
                     openWebRtcLink({
@@ -137,13 +139,19 @@ describe('Choosing a path to the Controller', () => {
                     }),
             },
         })
-        const started = Date.now()
+        let settled = false
+        const starting = connection.start().finally(() => {
+            settled = true
+        })
+        await until(() => offers.length > 0)
+        await new Promise((resolve) => setImmediate(resolve))
+        assert.equal(settled, false, 'gave up on the link before its timeout')
+        assert.deepEqual(controller.wire, [], 'used the Relay before its turn')
 
-        await connection.start()
+        timeout.abort()
+        await starting
 
         assert.equal(connection.getStatus().mode, 'relay')
-        assert.ok(Date.now() - started >= 100, 'waited for the link first')
-        assert.ok(offers.length >= 1)
         assert.deepEqual(await connection.getDevices(), [])
         assert.ok(controller.wire.length > 0)
     })
@@ -181,30 +189,41 @@ describe('Choosing a path to the Controller', () => {
 
     it('gives a link waiting on Convex auth its full time once auth is ready', async () => {
         const { core, connect } = await home()
-        // After a reload, the browser's offer waits for Convex auth, and the
-        // link then takes most of its timeout to open.
+        // After a reload, the browser's offer waits for Convex auth, and by
+        // the time auth is ready the first attempt's timeout has run out.
         let authReady = false
+        const deadlines: AbortController[] = []
+        let openLink = () => {}
+        const linkOpens = new Promise<void>((resolve) => {
+            openLink = resolve
+        })
         const connection = connect({
-            localLinkTimeoutMs: 300,
+            localLinkDeadline: () => {
+                const deadline = new AbortController()
+                deadlines.push(deadline)
+                return deadline.signal
+            },
             reprobeIntervalMs: 60_000,
             relayAllowed: () => authReady,
             connectors: {
                 openLocalLink: async ({ signal }) => {
-                    while (!authReady) {
-                        if (signal.aborted) throw new Error('aborted')
-                        await new Promise((resolve) => setTimeout(resolve, 5))
-                    }
-                    await new Promise((resolve) => setTimeout(resolve, 200))
+                    await new Promise<void>((resolve, reject) => {
+                        signal.addEventListener('abort', reject, { once: true })
+                        linkOpens.then(resolve)
+                    })
                     return new LocalLink(dataChannelPipe(core.connect()))
                 },
                 createRelayTransport: () => null,
             },
         })
         const starting = connection.start()
-        await new Promise((resolve) => setTimeout(resolve, 200))
+        await until(() => deadlines.length === 1)
 
         authReady = true
-        await Promise.all([starting, connection.authReady()])
+        const reprobing = connection.authReady()
+        deadlines[0]?.abort()
+        openLink()
+        await Promise.all([starting, reprobing])
 
         assert.equal(connection.getStatus().mode, 'lan')
     })
