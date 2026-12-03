@@ -38,11 +38,6 @@ export default function ApproveHandoffPage() {
         if (ran.current) return
         ran.current = true
         const location = takeHandoffLocation()
-        window.history.replaceState(
-            null,
-            '',
-            `${window.location.pathname}${window.location.search}`
-        )
         if (location?.kind !== 'offer') {
             setBroken(true)
             return

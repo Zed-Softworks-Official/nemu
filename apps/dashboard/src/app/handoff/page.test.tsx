@@ -535,6 +535,7 @@ describe('A broken handoff link', () => {
             })
         ).toBeInTheDocument()
         expect(screen.queryByText(/refused/)).not.toBeInTheDocument()
+        expect(window.location.hash).toBe('')
         expect(
             screen.getByRole('link', { name: 'Pair this browser' })
         ).toHaveAttribute('href', '/setup')

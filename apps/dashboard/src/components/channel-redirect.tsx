@@ -6,6 +6,7 @@ import { useEffect, useRef } from 'react'
 import {
     currentPath,
     otherDashboardHandoffUrl,
+    rememberStayRequest,
     stayRequested,
 } from '~/lib/channel-handoff'
 import { DASHBOARD_CHANNEL } from '~/lib/dashboard-channel'
@@ -23,6 +24,7 @@ export function ChannelRedirect(props: { children: React.ReactNode }) {
     const checked = useRef(false)
 
     useEffect(() => {
+        rememberStayRequest()
         if (!connected || checked.current) return
         checked.current = true
         if (stayRequested()) return
