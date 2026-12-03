@@ -13,6 +13,7 @@ use diesel::prelude::*;
 use serde_json::json;
 
 use super::fake_convex::{FakeConvex, eventually, hanging, loopback};
+use super::fixture::CONTROLLER_ID;
 use super::fixture::{Client, Home, identity_body, open, pair};
 use nemu_db::schema::settings;
 use nemu_relay::{
@@ -28,6 +29,14 @@ pub(super) struct Clouds {
 /// A Home with an Owner, whose outboxes start empty and which remembers no
 /// Canary registration.
 pub(super) async fn owned_home() -> (Home, Client) {
+    let home = unclaimed_home().await;
+    let owner = pair(&home, 81, identity_body("owner-1", "owner@example.com")).await;
+    (home, owner)
+}
+
+/// A registered Home with no Members, whose outboxes start empty and which
+/// remembers no Canary registration.
+async fn unclaimed_home() -> Home {
     let home = Home::new().await;
     let conn = home.state.db.get().await.unwrap();
     conn.interact(|conn| {
@@ -37,8 +46,7 @@ pub(super) async fn owned_home() -> (Home, Client) {
     .await
     .unwrap()
     .unwrap();
-    let owner = pair(&home, 81, identity_body("owner-1", "owner@example.com")).await;
-    (home, owner)
+    home
 }
 
 pub(super) async fn clouds(home: &Home) -> Clouds {
@@ -254,4 +262,65 @@ async fn an_unreachable_canary_convex_leaves_production_working() {
     // Nothing listens on port 1.
     let refusing = loopback("http://127.0.0.1:1", &home).site_url;
     assert!(canary.join(&refusing).await.is_err());
+}
+
+/// Opens `home`'s Claim window, as its first boot does, and returns the
+/// report that tells Convex so.
+async fn open_claim_window(home: &Home) -> serde_json::Value {
+    let closes_at =
+        nemu_home::pairing::claim::open_on_boot(&home.state.db, CONTROLLER_ID, chrono::Utc::now())
+            .await
+            .unwrap()
+            .expect("an unclaimed Home's first boot opens the window");
+    json!({ "open": true, "closesAt": closes_at.timestamp_millis() })
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_canary_home_reports_its_claim_window_to_both_deployments() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = unclaimed_home().await;
+    let opened = open_claim_window(&home).await;
+    let clouds = clouds(&home).await;
+
+    let canary = start_core(&home, &clouds);
+    canary.reconcile(Ok(Some(clouds.canary.site_url()))).await;
+
+    eventually("the open window in both", || {
+        [&clouds.production, &clouds.canary]
+            .iter()
+            .all(|convex| convex.claim_windows() == [opened.clone()])
+    })
+    .await;
+    pair(&home, 82, identity_body("owner-1", "owner@example.com")).await;
+    let closed = json!({ "open": false });
+    eventually("the claimed window closed in both", || {
+        [&clouds.production, &clouds.canary]
+            .iter()
+            .all(|convex| convex.claim_windows() == [opened.clone(), closed.clone()])
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_stable_home_reports_its_claim_window_only_to_production() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = unclaimed_home().await;
+    let opened = open_claim_window(&home).await;
+    let clouds = clouds(&home).await;
+
+    let canary = start_core(&home, &clouds);
+    canary.reconcile(Ok(None)).await;
+
+    eventually("the open window in production", || {
+        clouds.production.claim_windows() == [opened.clone()]
+    })
+    .await;
+    pair(&home, 82, identity_body("owner-1", "owner@example.com")).await;
+    eventually("the claimed window closed in production", || {
+        clouds.production.claim_windows() == [opened.clone(), json!({ "open": false })]
+    })
+    .await;
+    assert_eq!(clouds.canary.all_calls(), 0);
 }
