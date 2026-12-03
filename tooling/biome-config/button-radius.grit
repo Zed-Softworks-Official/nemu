@@ -17,7 +17,7 @@ or {
             }
         },
         and {
-            $class <: r"(?s)(?:.*?[\s'\x22`:!])?rounded(?:-[setrblxy]{1,2})?-([\[(][^\s'\x22`]*[\])]).*"($first),
+            $class <: r"(?s)(?:.*?[\s'\x22`:!])??rounded(?:-[setrblxy]{1,2})?-([\[(][^\s'\x22`]*[\])]).*"($first),
             not $first <: or {
                 "[2px]",
                 "(--radius-sm)",
