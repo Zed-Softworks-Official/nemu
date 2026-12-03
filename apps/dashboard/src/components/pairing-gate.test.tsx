@@ -68,6 +68,7 @@ beforeEach(() => {
     site.channel = 'stable'
     site.homes = [{ controllerId: LAKE, name: 'Lake House' }]
     sessionStorage.clear()
+    window.history.replaceState(null, '', '/')
     nav.replace.mockReset()
     keys.store = createMemoryAccessClientKeyStore()
     localStorage.clear()
@@ -93,6 +94,9 @@ describe('PairingGate', () => {
 
         renderGate(controller)
 
+        expect(
+            await screen.findByText('Redirecting to setup…')
+        ).toBeInTheDocument()
         await waitFor(() => expect(nav.replace).toHaveBeenCalledWith('/setup'))
         expect(screen.queryByText('Home')).not.toBeInTheDocument()
     })
@@ -139,6 +143,33 @@ describe('PairingGate on the Canary dashboard', () => {
             { controllerId: CABIN, name: 'Cabin' },
         ]
         localStorage.clear()
+    })
+
+    it('keeps the section the user opened when choosing a Canary Home', async () => {
+        window.history.replaceState(null, '', '/system/services/zigbee/log')
+
+        renderGate(lake())
+
+        expect(
+            await screen.findByRole('link', { name: 'Cabin' })
+        ).toHaveAttribute('href', `/handoff?controller=${CABIN}&path=%2Fsystem`)
+    })
+
+    it('says it is pairing through the Stable dashboard while it goes to the handoff', async () => {
+        site.homes = [{ controllerId: LAKE, name: 'Lake House' }]
+
+        renderGate(lake())
+
+        expect(
+            await screen.findByText(
+                'Pairing this dashboard through app.nemu.test…'
+            )
+        ).toBeInTheDocument()
+        await waitFor(() =>
+            expect(nav.replace).toHaveBeenCalledWith(
+                `/handoff?controller=${LAKE}&path=%2F`
+            )
+        )
     })
 
     it('lets the Account choose among several Canary Homes', async () => {
@@ -191,6 +222,9 @@ describe('PairingGate on the Canary dashboard', () => {
 
         renderGate(lake())
 
+        expect(
+            await screen.findByText('None of your Homes are on Canary…')
+        ).toBeInTheDocument()
         await waitFor(() =>
             expect(nav.replace).toHaveBeenCalledWith('/no-homes')
         )

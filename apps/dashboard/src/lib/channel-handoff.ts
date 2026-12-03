@@ -219,6 +219,14 @@ export function stayRequested(): boolean {
     }
 }
 
+/**
+ * The page every Home has for `path`: its section, without the parts that
+ * name one Home's own Devices, services or filters.
+ */
+export function sectionPath(path: string): string {
+    return `/${new URL(path, 'https://nemu.invalid').pathname.split('/')[1]}`
+}
+
 /** The page this dashboard shows now, to open the same one elsewhere. */
 export function currentPath(): string {
     const query = new URLSearchParams(window.location.search)
