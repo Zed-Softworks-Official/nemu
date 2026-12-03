@@ -60,9 +60,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PageHeader } from '~/components/dashboard/page-header'
 import { env } from '~/env'
 import { dashboardKeyStore } from '~/lib/access-client-keys'
-import { currentPath, otherDashboardHandoffUrl } from '~/lib/channel-handoff'
+import { currentPath, handOffToOtherDashboard } from '~/lib/channel-handoff'
 import { DASHBOARD_CHANNEL } from '~/lib/dashboard-channel'
-import { navigateAway } from '~/lib/navigate-away'
 
 type ReleaseReadState =
     | { kind: 'idle' }
@@ -265,9 +264,7 @@ export default function SettingsPage() {
         try {
             await switchReleaseChannel(channel)
             if (channel !== DASHBOARD_CHANNEL && controllerId) {
-                navigateAway(
-                    otherDashboardHandoffUrl(controllerId, currentPath())
-                )
+                handOffToOtherDashboard(controllerId, currentPath())
                 void readRelease()
                 return
             }
