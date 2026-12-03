@@ -30,6 +30,10 @@ export const env = createEnv({
             .optional(),
         NEXT_PUBLIC_SITE_URL: z.string().url(),
         NEXT_PUBLIC_DASHBOARD_URL: z.string().url(),
+        /** The Release channel whose Homes this dashboard manages; `stable` if unset. */
+        NEXT_PUBLIC_RELEASE_CHANNEL: z.enum(['stable', 'canary']).optional(),
+        /** The other channel's dashboard (ADR-0046); its public URL if unset. */
+        NEXT_PUBLIC_OTHER_DASHBOARD_URL: z.string().url().optional(),
     },
 
     /**
@@ -45,6 +49,9 @@ export const env = createEnv({
         NEXT_PUBLIC_CONVEX_SITE_URL: process.env.NEXT_PUBLIC_CONVEX_SITE_URL,
         NEXT_PUBLIC_SITE_URL: process.env.NEXT_PUBLIC_SITE_URL,
         NEXT_PUBLIC_DASHBOARD_URL: process.env.NEXT_PUBLIC_DASHBOARD_URL,
+        NEXT_PUBLIC_RELEASE_CHANNEL: process.env.NEXT_PUBLIC_RELEASE_CHANNEL,
+        NEXT_PUBLIC_OTHER_DASHBOARD_URL:
+            process.env.NEXT_PUBLIC_OTHER_DASHBOARD_URL,
     },
     /**
      * Run `build` or `dev` with `SKIP_ENV_VALIDATION` to skip env validation. This is especially

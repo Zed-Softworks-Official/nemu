@@ -8,6 +8,24 @@ import {
 } from '~/test/render-with-controller'
 import SettingsPage from './page'
 
+const site = vi.hoisted(() => ({ channel: 'stable' as 'stable' | 'canary' }))
+const nav = vi.hoisted(() => ({ leave: vi.fn<(url: string) => void>() }))
+
+vi.mock('~/lib/dashboard-channel', () => ({
+    get DASHBOARD_CHANNEL() {
+        return site.channel
+    },
+    get OTHER_DASHBOARD_URL() {
+        return site.channel === 'stable'
+            ? 'https://canary.nemu.test'
+            : 'https://app.nemu.test'
+    },
+}))
+
+vi.mock('~/lib/navigate-away', () => ({
+    navigateAway: (url: string) => nav.leave(url),
+}))
+
 const signedIn = vi.hoisted(() => ({
     user: {
         id: 'user_ada',
@@ -114,6 +132,9 @@ function card(title: string): HTMLElement {
 describe('Settings page', () => {
     beforeEach(() => {
         localStorage.clear()
+        site.channel = 'stable'
+        nav.leave.mockReset()
+        window.history.replaceState(null, '', '/settings')
     })
 
     it('shows an Owner the Home’s people, Access Clients and installed Release', async () => {
@@ -333,6 +354,57 @@ describe('Settings page', () => {
         expect(
             await screen.findByRole('button', { name: 'Stable' })
         ).toBeEnabled()
+    })
+
+    it('hands the Home to the Canary dashboard once it switches to Canary', async () => {
+        const controller = home()
+        controller.role = 'owner'
+        renderWithController(<SettingsPage />, controller)
+
+        const warning = await openCanaryWarning()
+        fireEvent.click(
+            within(warning).getByRole('button', { name: 'Switch to Canary' })
+        )
+
+        await waitFor(() =>
+            expect(nav.leave).toHaveBeenCalledWith(
+                `https://canary.nemu.test/handoff?controller=lake&path=%2Fsettings`
+            )
+        )
+    })
+
+    it('goes back to the Stable dashboard once the Canary dashboard switches the Home to Stable', async () => {
+        site.channel = 'canary'
+        const controller = home()
+        controller.role = 'owner'
+        if (controller.releaseStatus)
+            controller.releaseStatus.channel = 'canary'
+        renderWithController(<SettingsPage />, controller)
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Stable' }))
+
+        await waitFor(() =>
+            expect(nav.leave).toHaveBeenCalledWith(
+                `https://app.nemu.test/handoff?controller=lake&path=%2Fsettings`
+            )
+        )
+    })
+
+    it('stays when a switch leaves the Home on this dashboard’s channel', async () => {
+        const controller = home()
+        controller.role = 'owner'
+        if (controller.releaseStatus)
+            controller.releaseStatus.channel = 'canary'
+        renderWithController(<SettingsPage />, controller)
+
+        fireEvent.click(await screen.findByRole('button', { name: 'Stable' }))
+
+        await waitFor(() =>
+            expect(controller.releaseChannelSwitches).toEqual([
+                { channel: 'stable', via: 'lan' },
+            ])
+        )
+        expect(nav.leave).not.toHaveBeenCalled()
     })
 
     it('switches the Home back to Stable without a warning', async () => {

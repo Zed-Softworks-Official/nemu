@@ -1,0 +1,158 @@
+import {
+    type ChannelHandoffGrant,
+    type ChannelHandoffOffer,
+    channelHandoffGrantSchema,
+    channelHandoffOfferSchema,
+} from '@nemu/controller'
+import { isControllerId } from '@nemu/protocol/relay-crypto'
+import { z } from 'zod'
+
+import { OTHER_DASHBOARD_URL } from '~/lib/dashboard-channel'
+
+// Channel handoff (ADR-0046) by top-level navigation between the two
+// dashboards. The Home and the path to open travel in the query; the offer
+// and the grant travel in the fragment, which never reaches a server.
+
+/** Where the new dashboard makes its keys, and collects its grant. */
+const HANDOFF_PAGE = '/handoff'
+/** Where the paired dashboard approves an offer. */
+const APPROVE_PAGE = '/handoff/approve'
+
+/** How long the new dashboard keeps keys waiting for their grant. */
+export const PENDING_HANDOFF_MS = 10 * 60_000
+
+const STAY_KEY = 'nemu.dashboard.stay'
+
+export const handoffFailureSchema = z.enum([
+    'unpaired',
+    'refused',
+    'unreachable',
+    'expired',
+    'unsupported',
+])
+export type HandoffFailure = z.infer<typeof handoffFailureSchema>
+
+export type HandoffLocation = {
+    controllerId: string
+    /** A path on this dashboard's own origin. */
+    path: string
+    failed: HandoffFailure | null
+    offer: ChannelHandoffOffer | null
+    grant: ChannelHandoffGrant | null
+}
+
+function ownPath(path: string | null): string {
+    if (
+        !path?.startsWith('/') ||
+        path.startsWith('//') ||
+        path.includes('\\')
+    ) {
+        return '/'
+    }
+    return path
+}
+
+function fromFragment<T>(
+    fragment: URLSearchParams,
+    name: string,
+    schema: z.ZodType<T>
+): T | null {
+    const raw = fragment.get(name)
+    if (!raw) return null
+    try {
+        const parsed = schema.safeParse(JSON.parse(raw))
+        return parsed.success ? parsed.data : null
+    } catch {
+        return null
+    }
+}
+
+/** What a handoff page was opened with, or null when it names no Home. */
+export function readHandoffLocation(href: string): HandoffLocation | null {
+    const url = new URL(href)
+    const controllerId = url.searchParams.get('controller')
+    if (!controllerId || !isControllerId(controllerId)) return null
+    const fragment = new URLSearchParams(url.hash.slice(1))
+    const failed = url.searchParams.get('failed')
+    return {
+        controllerId,
+        path: ownPath(url.searchParams.get('path')),
+        failed: failed
+            ? (handoffFailureSchema.safeParse(failed).data ?? 'refused')
+            : null,
+        offer: fromFragment(fragment, 'offer', channelHandoffOfferSchema),
+        grant: fromFragment(fragment, 'grant', channelHandoffGrantSchema),
+    }
+}
+
+function handoffQuery(controllerId: string, path: string): URLSearchParams {
+    return new URLSearchParams({ controller: controllerId, path })
+}
+
+/** This dashboard's own handoff page, which starts a handoff for `path`. */
+export function ownHandoffPath(controllerId: string, path: string): string {
+    return `${HANDOFF_PAGE}?${handoffQuery(controllerId, path)}`
+}
+
+/** The other dashboard's handoff page: it opens `path` there once it has access. */
+export function otherDashboardHandoffUrl(
+    controllerId: string,
+    path: string
+): string {
+    return `${OTHER_DASHBOARD_URL}${ownHandoffPath(controllerId, path)}`
+}
+
+/** The other dashboard's page that approves `offer`. */
+export function approveUrl(
+    controllerId: string,
+    path: string,
+    offer: ChannelHandoffOffer
+): string {
+    const fragment = new URLSearchParams({ offer: JSON.stringify(offer) })
+    return `${OTHER_DASHBOARD_URL}${APPROVE_PAGE}?${handoffQuery(controllerId, path)}#${fragment}`
+}
+
+/** Back to the new dashboard, with its grant or why there is none. */
+export function returnUrl(
+    controllerId: string,
+    path: string,
+    outcome: { grant: ChannelHandoffGrant } | { failed: HandoffFailure }
+): string {
+    const query = handoffQuery(controllerId, path)
+    if ('failed' in outcome) {
+        query.set('failed', outcome.failed)
+        return `${OTHER_DASHBOARD_URL}${HANDOFF_PAGE}?${query}`
+    }
+    const fragment = new URLSearchParams({
+        grant: JSON.stringify(outcome.grant),
+    })
+    return `${OTHER_DASHBOARD_URL}${HANDOFF_PAGE}?${query}#${fragment}`
+}
+
+/** The other dashboard, told not to send this visit back. */
+export function otherDashboardStayUrl(): string {
+    return `${OTHER_DASHBOARD_URL}/?stay=1`
+}
+
+/**
+ * Whether this visit asked to stay on this dashboard: `?stay=1` on any page
+ * of it, kept for the rest of the tab's visit.
+ */
+export function stayRequested(): boolean {
+    try {
+        if (new URLSearchParams(window.location.search).get('stay') === '1') {
+            sessionStorage.setItem(STAY_KEY, '1')
+        }
+        return sessionStorage.getItem(STAY_KEY) === '1'
+    } catch {
+        return new URLSearchParams(window.location.search).get('stay') === '1'
+    }
+}
+
+/** The page this dashboard shows now, to open the same one elsewhere. */
+export function currentPath(): string {
+    const query = new URLSearchParams(window.location.search)
+    query.delete('stay')
+    const search = query.toString()
+    return `${window.location.pathname}${search ? `?${search}` : ''}`
+}
