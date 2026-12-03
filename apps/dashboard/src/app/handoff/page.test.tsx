@@ -22,6 +22,7 @@ import ApproveHandoffPage from './approve/page'
 import HandoffPage from './page'
 
 const LAKE = `nemu_${'a'.repeat(32)}`
+const CABIN = `nemu_${'b'.repeat(32)}`
 const STABLE_URL = 'https://app.nemu.test'
 const CANARY_URL = 'https://canary.nemu.test'
 
@@ -31,6 +32,9 @@ type KeyStore = ReturnType<typeof createMemoryAccessClientKeyStore>
 const site = vi.hoisted(() => ({
     channel: 'stable' as ReleaseChannel,
     keyStore: null as unknown,
+}))
+const cloud = vi.hoisted(() => ({
+    homes: [] as { controllerId: string; name: string }[],
 }))
 const nav = vi.hoisted(() => ({
     leave: vi.fn<(url: string) => void>(),
@@ -73,7 +77,7 @@ vi.mock('@clerk/nextjs', () => ({
 vi.mock('@nemu/cloud', () => ({
     api: { controllers: { listMine: 'controllers.listMine' } },
     useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }),
-    useQuery: () => [{ controllerId: LAKE }],
+    useQuery: () => cloud.homes,
 }))
 
 // The fake Controller's grant is a placeholder that only its own helper
@@ -187,6 +191,7 @@ async function connectsWith(
 }
 
 beforeEach(() => {
+    cloud.homes = [{ controllerId: LAKE, name: 'Lake House' }]
     nav.leave.mockReset()
     nav.replace.mockReset()
     localStorage.clear()
@@ -347,5 +352,30 @@ describe('Channel handoff', () => {
         )
 
         await waitFor(() => expect(nav.replace).toHaveBeenCalledWith('/setup'))
+    })
+
+    it('says a Home the Canary Convex doesn’t list isn’t on Canary, without redirecting', async () => {
+        const controller = new FakeController({ controllerId: CABIN })
+        const stable = memoryStore()
+        await pairFakeAccessClient(controller, stable)
+        arriveAt(`${CANARY_URL}/handoff?controller=${CABIN}&path=%2Fdevices`, {
+            stable,
+            canary: memoryStore(),
+        })
+
+        renderPage(<HandoffPage />, controller)
+
+        expect(
+            await screen.findByRole('heading', {
+                name: 'This Home isn’t on Canary',
+            })
+        ).toBeInTheDocument()
+        expect(
+            screen.getByRole('link', { name: 'Open on app.nemu.test' })
+        ).toHaveAttribute('href', `${STABLE_URL}/devices?stay=1`)
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        expect(nav.leave).not.toHaveBeenCalled()
+        expect(nav.replace).not.toHaveBeenCalled()
+        expect(controller.channelHandoffs).toEqual([])
     })
 })
