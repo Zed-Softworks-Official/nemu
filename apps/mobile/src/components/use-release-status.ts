@@ -4,44 +4,42 @@ import { useEffect, useState } from 'react'
 import { errorMessage, isConnected } from '~/lib/connection'
 
 /**
- * `installed` arrives first, from the local Release status. `release` also
- * says whether a newer Release is available, and waits for the channel
- * manifest. A Controller that predates the local Release status fills both
- * at once.
+ * The Release status, read in two steps: the installed Release first, from
+ * the local Release status, then whether a newer Release is available,
+ * which waits for the channel manifest. A Controller that predates the
+ * local Release status skips `checking`.
  */
-export function useReleaseStatus(): {
-    installed: LocalReleaseStatus | null
-    release: UpdateStatusResponse | null
-    error: string | null
-} {
+export type ReleaseRead =
+    | { kind: 'reading' }
+    | { kind: 'checking'; installed: LocalReleaseStatus }
+    | { kind: 'read'; release: UpdateStatusResponse }
+    | { kind: 'error'; message: string }
+
+export function useReleaseStatus(): ReleaseRead {
     const { status, getReleaseStatus } = useController()
     const live = isConnected(status)
-    const [installed, setInstalled] = useState<LocalReleaseStatus | null>(null)
-    const [release, setRelease] = useState<UpdateStatusResponse | null>(null)
-    const [error, setError] = useState<string | null>(null)
+    const [read, setRead] = useState<ReleaseRead>({ kind: 'reading' })
 
     useEffect(() => {
         if (!live) return
         let current = true
         getReleaseStatus({
-            onLocalStatus: (local) => {
-                if (!current) return
-                setInstalled(local)
-                setRelease(null)
-                setError(null)
+            onLocalStatus: (installed) => {
+                if (current) setRead({ kind: 'checking', installed })
             },
         }).then(
-            (read) => {
-                if (!current) return
-                setInstalled(read)
-                setRelease(read)
-                setError(null)
+            (release) => {
+                if (current) setRead({ kind: 'read', release })
             },
             (cause: unknown) => {
                 if (!current) return
-                setError(
-                    errorMessage(cause, 'Could not read the installed Release')
-                )
+                setRead({
+                    kind: 'error',
+                    message: errorMessage(
+                        cause,
+                        'Could not read the installed Release'
+                    ),
+                })
             }
         )
         return () => {
@@ -49,5 +47,5 @@ export function useReleaseStatus(): {
         }
     }, [live, getReleaseStatus, status.mode])
 
-    return { installed, release, error }
+    return read
 }

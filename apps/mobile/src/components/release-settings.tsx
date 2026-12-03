@@ -34,8 +34,14 @@ const CHANNEL_LABELS: Record<LocalReleaseStatus['channel'], string> = {
 export function ReleaseSettings() {
     const { activeHome } = useHomeSession()
     const { status } = useController()
-    const { installed, release, error } = useReleaseStatus()
+    const read = useReleaseStatus()
     const live = isConnected(status)
+    const installed =
+        read.kind === 'checking'
+            ? read.installed
+            : read.kind === 'read'
+              ? read.release
+              : null
     const home = activeHome?.name ?? 'this Home'
 
     return (
@@ -48,16 +54,16 @@ export function ReleaseSettings() {
                     Connect to {home} to see its installed Release.
                 </Text>
             )}
-            {live && error ? (
+            {live && read.kind === 'error' ? (
                 <Text accessibilityRole="alert" className="text-sm">
-                    {error}
+                    {read.message}
                 </Text>
             ) : installed ? (
                 <InstalledRelease
                     home={home}
                     installed={installed}
                     live={live}
-                    release={release}
+                    release={read.kind === 'read' ? read.release : null}
                 />
             ) : live ? (
                 <Text className="text-muted-foreground text-sm">
