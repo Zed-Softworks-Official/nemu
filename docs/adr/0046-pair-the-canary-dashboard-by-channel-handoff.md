@@ -16,3 +16,7 @@ The Canary dashboard's Access Client stays paired when the Home returns to Stabl
 - **Move the existing key to the other origin.** Rejected: the keys are non-extractable by design, and making them extractable would weaken every browser.
 - **Allow any paired Access Client to approve any new Access Client over Relay.** Rejected as broader than needed. The handoff covers only the other channel's dashboard for the approver's own Membership.
 - **Revoke the Canary dashboard's Access Client when the Home returns to Stable.** Rejected: it would force another handoff on the next switch, and Owners can revoke it by hand.
+
+## Consequences
+
+- The new dashboard collects its grant from the approver's navigation, not from Core, so Core signs its encryption key into the handoff reply (`nemu-controller-encryption-key-v1`) and the new dashboard verifies it against the Controller ID before saving. See the crypto review packet's Channel handoff addendum.

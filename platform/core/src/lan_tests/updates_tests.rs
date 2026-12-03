@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use nemu_home::updater_control::{
     ReleaseStatus, RollbackReason, StepProgress, SwitchChannelOutcome, Update, UpdateKind,
@@ -6,7 +6,9 @@ use nemu_home::updater_control::{
 };
 use serde_json::{Value, json};
 
-use super::fixture::{Client, body_of};
+use super::canary_registration_tests::{Clouds, clouds, owned_home, start_core};
+use super::fake_convex::{FakeConvex, eventually};
+use super::fixture::{Client, Home, body_of, code};
 use super::system_status_tests::{Household, household};
 
 struct ReportingUpdater {
@@ -164,4 +166,263 @@ async fn only_an_owner_reads_the_update_results_version_and_reason() {
         assert_eq!(read["lastUpdateResult"], member);
         assert_eq!(read["platformVersion"], "0.4.10");
     }
+}
+
+/// An Updater on Stable that switches channel, or refuses to. It notes each
+/// channel it is asked for, and whether the Canary Convex then held the
+/// Home's registration and the Owner's Membership.
+struct SwitchingUpdater {
+    canary_convex_site_url: Option<String>,
+    refuses: bool,
+    canary: FakeConvex,
+    owner_membership_id: String,
+    asked: Mutex<Vec<(String, bool)>>,
+}
+
+impl SwitchingUpdater {
+    fn asked(&self) -> Vec<(String, bool)> {
+        self.asked.lock().unwrap().clone()
+    }
+}
+
+impl UpdaterControl for SwitchingUpdater {
+    fn status(&self) -> Result<ReleaseStatus, String> {
+        Ok(idle())
+    }
+
+    fn install(&self, _platform_version: Option<&str>) -> Result<(), String> {
+        Err("not under test".to_string())
+    }
+
+    fn rollback(&self) -> Result<(), String> {
+        Err("not under test".to_string())
+    }
+
+    fn switch_channel(&self, channel: &str) -> Result<SwitchChannelOutcome, String> {
+        let canary_ready =
+            self.canary.registered() && self.canary.holds_membership(&self.owner_membership_id);
+        self.asked
+            .lock()
+            .unwrap()
+            .push((channel.to_string(), canary_ready));
+        if self.refuses {
+            return Err("the Updater refused the switch".to_string());
+        }
+        Ok(SwitchChannelOutcome {
+            channel: channel.to_string(),
+            installed: false,
+        })
+    }
+
+    fn maintenance_mode(&self) -> bool {
+        false
+    }
+
+    fn open_link(
+        &self,
+        _client: &str,
+        _offer: &str,
+    ) -> Result<nemu_home::updater_control::UpdaterLinkAnswer, String> {
+        Err("not under test".to_string())
+    }
+
+    fn canary_convex_site_url(&self, channel: &str) -> Result<Option<String>, String> {
+        Ok(match channel {
+            "canary" => self.canary_convex_site_url.clone(),
+            _ => None,
+        })
+    }
+}
+
+/// How the Updater answers in a test.
+struct Manifest {
+    canary_convex_site_url: Option<String>,
+    refuses: bool,
+}
+
+/// A Home with an Owner, wired as `main` wires Core: production Convex, a
+/// Canary Convex registration handed to the Home, and `manifest`'s Updater.
+struct Switching {
+    home: Home,
+    owner: Client,
+    clouds: Clouds,
+    updater: Arc<SwitchingUpdater>,
+}
+
+async fn switching(manifest: impl FnOnce(&Clouds) -> Manifest) -> Switching {
+    let (mut home, owner) = owned_home().await;
+    let clouds = clouds(&home).await;
+    let manifest = manifest(&clouds);
+    let updater = Arc::new(SwitchingUpdater {
+        canary_convex_site_url: manifest.canary_convex_site_url,
+        refuses: manifest.refuses,
+        canary: clouds.canary.clone(),
+        owner_membership_id: owner.membership_id.clone(),
+        asked: Mutex::default(),
+    });
+    home.state.updater = updater.clone();
+    let home = home.rebuilt();
+    let registration = start_core(&home, &clouds);
+    home.state.canary_convex.keep(registration);
+    Switching {
+        home,
+        owner,
+        clouds,
+        updater,
+    }
+}
+
+fn naming_the_canary_convex(clouds: &Clouds) -> Manifest {
+    Manifest {
+        canary_convex_site_url: Some(clouds.canary.site_url()),
+        refuses: false,
+    }
+}
+
+impl Switching {
+    async fn switch_to(&self, channel: &str) -> Value {
+        self.home
+            .ask(
+                &self.owner,
+                json!({ "type": "switchReleaseChannel", "channel": channel }),
+            )
+            .await
+    }
+
+    /// The newest `count` channel switch Audit records, newest first.
+    /// Earlier tests' records share the Audit log.
+    async fn channel_switch_audit(&self, count: usize) -> Vec<Value> {
+        self.home
+            .audit_records()
+            .await
+            .into_iter()
+            .filter(|record| record["detail"]["action"] == "switchChannel")
+            .take(count)
+            .map(|record| {
+                json!({
+                    "actorUserId": record["actorUserId"],
+                    "summary": record["summary"],
+                    "detail": record["detail"],
+                })
+            })
+            .collect()
+    }
+}
+
+fn channel_switch_record(channel: &str) -> Value {
+    json!({
+        "actorUserId": "owner-1",
+        "summary": format!("switched Release channel to {channel}"),
+        "detail": { "action": "switchChannel", "channel": channel },
+    })
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_switch_to_canary_registers_with_the_canary_convex_before_the_updater_is_asked() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let switching = switching(naming_the_canary_convex).await;
+
+    let reply = switching.switch_to("canary").await;
+
+    assert_eq!(
+        body_of(reply, "switchReleaseChannel"),
+        json!({ "channel": "canary", "installed": false })
+    );
+    assert_eq!(switching.updater.asked(), [("canary".to_string(), true)]);
+    assert!(switching.clouds.canary.registered());
+    assert_eq!(
+        switching.channel_switch_audit(1).await,
+        [channel_switch_record("canary")]
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_unreachable_canary_convex_refuses_the_switch_and_leaves_the_home_on_stable() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    // Nothing listens on port 1.
+    let switching = switching(|_| Manifest {
+        canary_convex_site_url: Some("http://127.0.0.1:1".to_string()),
+        refuses: false,
+    })
+    .await;
+
+    let reply = switching.switch_to("canary").await;
+
+    assert_eq!(code(&reply), "canary_registration_failed", "{reply}");
+    assert!(switching.updater.asked().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_canary_manifest_naming_no_canary_convex_refuses_the_switch() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let switching = switching(|_| Manifest {
+        canary_convex_site_url: None,
+        refuses: false,
+    })
+    .await;
+
+    let reply = switching.switch_to("canary").await;
+
+    assert_eq!(code(&reply), "canary_registration_failed", "{reply}");
+    assert!(switching.updater.asked().is_empty());
+    assert_eq!(switching.clouds.canary.all_calls(), 0);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_switch_the_updater_refuses_removes_the_canary_registration() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let switching = switching(|clouds| Manifest {
+        refuses: true,
+        ..naming_the_canary_convex(clouds)
+    })
+    .await;
+
+    let reply = switching.switch_to("canary").await;
+
+    assert_eq!(code(&reply), "updater_unavailable", "{reply}");
+    assert_eq!(switching.updater.asked(), [("canary".to_string(), true)]);
+    eventually("the Canary registration removed", || {
+        !switching.clouds.canary.registered()
+    })
+    .await;
+    assert!(
+        !switching
+            .clouds
+            .canary
+            .holds_membership(&switching.owner.membership_id)
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_switch_to_stable_deregisters_and_retries_a_failed_deregister_in_the_background() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let switching = switching(naming_the_canary_convex).await;
+    let to_canary = switching.switch_to("canary").await;
+    assert_eq!(to_canary["type"], "switchReleaseChannel", "{to_canary}");
+    switching.clouds.canary.fail_deregistering(2);
+
+    let reply = switching.switch_to("stable").await;
+
+    assert_eq!(
+        body_of(reply, "switchReleaseChannel"),
+        json!({ "channel": "stable", "installed": false })
+    );
+    assert_eq!(switching.updater.asked()[1].0, "stable");
+    eventually("the third deregistration to succeed", || {
+        !switching.clouds.canary.registered()
+    })
+    .await;
+    assert_eq!(switching.clouds.canary.calls("/controllers/deregister"), 3);
+    assert_eq!(
+        switching.channel_switch_audit(2).await,
+        [
+            channel_switch_record("stable"),
+            channel_switch_record("canary")
+        ]
+    );
 }

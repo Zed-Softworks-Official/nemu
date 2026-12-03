@@ -15,6 +15,7 @@ import {
     type AccessClientApprovalDecision,
     ApiError,
     type ApplyUpdateResponse,
+    type ApprovedChannelHandoff,
     type AssignRoomRequest,
     type ChannelHandoffRequest,
     type CommandResult,
@@ -37,7 +38,6 @@ import {
     LOCAL_LINK_ONLY_REQUESTS,
     MAINTENANCE_ERROR_CODE,
     type MatterWifiResponse,
-    type PairingGrant,
     type PatchDeviceRequest,
     type PatchRoomRequest,
     type PermitJoinResponse,
@@ -62,6 +62,7 @@ import {
     type UpdateStatusResponse,
     type UpdateStep,
 } from '@nemu/protocol'
+import { b64urlEncode } from '@nemu/protocol/relay-crypto'
 import {
     type AccessClientKeyStore,
     type AccessClientKeys,
@@ -280,6 +281,11 @@ export class FakeController {
      * status carries no Update or result, and no LAN status endpoint answers.
      */
     reportsUpdates = true
+    /**
+     * Set false to act as a Home that can't register with the Canary Convex:
+     * a switch to Canary is refused and the Home stays on its channel.
+     */
+    canaryConvexReachable = true
     /** Installs and rollbacks that reached this Controller. */
     readonly releaseUpdates: Array<{
         type: UpdateKind
@@ -471,7 +477,7 @@ export class FakeController {
     approveChannelHandoff(
         offer: Omit<ChannelHandoffRequest, 'type'>,
         via: TransportMode
-    ): PairingGrant {
+    ): ApprovedChannelHandoff {
         if (this.channelHandoffRefusal) {
             throw new ApiError(
                 this.channelHandoffRefusal,
@@ -499,6 +505,8 @@ export class FakeController {
             accessClientId,
             membershipId,
             grant: 'fake.grant.signature',
+            controllerEncryptionKey: b64urlEncode(new Uint8Array(32).fill(2)),
+            controllerEncryptionKeySignature: 'fake-signature',
         }
     }
 
@@ -666,7 +674,15 @@ export class FakeController {
         via: TransportMode
     }): SwitchReleaseChannelResponse {
         this.requireOwner()
-        this.requireReleaseStatus().channel = channel
+        const release = this.requireReleaseStatus()
+        if (channel === 'canary' && !this.canaryConvexReachable) {
+            throw new ApiError(
+                'canary_registration_failed',
+                CANARY_REGISTRATION_FAILED,
+                503
+            )
+        }
+        release.channel = channel
         this.releaseChannelSwitches.push({ channel, via })
         return { channel, installed: false }
     }
@@ -1410,7 +1426,7 @@ export class FakeTransport implements ControllerTransport {
 
     async approveChannelHandoff(
         offer: Omit<ChannelHandoffRequest, 'type'>
-    ): Promise<PairingGrant> {
+    ): Promise<ApprovedChannelHandoff> {
         this.authorize()
         return this.controller.approveChannelHandoff(offer, this.mode)
     }
@@ -1554,6 +1570,10 @@ export function healthySystemStatus(): SystemStatus {
     }
 }
 
+/** Core's refusal when it can't register with the Canary Convex. */
+const CANARY_REGISTRATION_FAILED =
+    'The Home couldn’t register with the Canary cloud service, so it stays on Stable. Try again later.'
+
 const FAKE_UPDATE_STEPS: Record<UpdateKind, [UpdateStep, ...UpdateStep[]]> = {
     install: ['preparing', 'installing', 'checkingHealth'],
     rollback: ['rollingBack', 'checkingHealth'],
@@ -1635,8 +1655,8 @@ export async function pairFakeAccessClient(
 
 /**
  * Keeps `keys` with a fake Controller's Channel handoff grant, as
- * `collectChannelHandoff` does with a real one. The fake's grant and pinned
- * keys are placeholders, which `collectChannelHandoff` would refuse.
+ * `collectChannelHandoff` does with a real one. The fake's grant, keys and
+ * signatures are placeholders, which `collectChannelHandoff` would refuse.
  */
 export async function collectFakeChannelHandoff(
     keyStore: AccessClientKeyStore,

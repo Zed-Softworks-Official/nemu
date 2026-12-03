@@ -14,9 +14,14 @@ use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use super::canary_registration_tests::canary_registration;
+use super::fake_convex::FakeConvex;
 use super::fixture::{CONTROLLER_ID, Client, Home, code, new_keys};
 use super::local_pairing_tests::token;
 use nemu_home::pairing::access_clients::{AccessClientInput, insert_access_client};
+use nemu_home::relay_crypto::controller_encryption_key::{
+    EncryptionKeyRejection, verify_encryption_key,
+};
 use nemu_home::relay_crypto::cpace::PartyKeys;
 use nemu_home::relay_crypto::grant::verify_grant;
 use nemu_home::relay_crypto::wire::b64url_encode;
@@ -100,6 +105,24 @@ fn handoff(dashboard: &str, new: &NewDashboard, pairing_token: &str) -> Value {
     })
 }
 
+/// The Controller encryption key in the reply, checked as the new dashboard
+/// checks it: signed by the Controller's identity key.
+fn signed_encryption_key(
+    reply: &Value,
+    signing_key: &[u8; 32],
+) -> Result<[u8; 32], EncryptionKeyRejection> {
+    verify_encryption_key(
+        CONTROLLER_ID,
+        signing_key,
+        reply["controllerEncryptionKey"]
+            .as_str()
+            .unwrap_or_default(),
+        reply["controllerEncryptionKeySignature"]
+            .as_str()
+            .unwrap_or_default(),
+    )
+}
+
 /// The new Access Client, from the approver's reply, checked as the new
 /// dashboard checks it.
 fn collect(home: &Home, reply: &Value, new: &NewDashboard, membership: Uuid) -> Client {
@@ -107,6 +130,10 @@ fn collect(home: &Home, reply: &Value, new: &NewDashboard, membership: Uuid) -> 
     assert_eq!(reply["controllerId"], CONTROLLER_ID);
     assert_eq!(reply["membershipId"], membership.to_string());
     let pinned = home.controller_keys();
+    assert_eq!(
+        signed_encryption_key(reply, &pinned.signing_key),
+        Ok(pinned.encryption_key)
+    );
     let grant = verify_grant(
         reply["grant"].as_str().unwrap(),
         CONTROLLER_ID,
@@ -183,6 +210,38 @@ async fn a_member_hands_off_to_the_canary_dashboard_over_relay() {
             "dashboard": "canary",
             "approverAccessClientId": household.member_client.access_client_id,
         })
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn the_new_dashboard_refuses_an_encryption_key_the_controller_did_not_sign() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+    let home = &household.home;
+    let canary = new_dashboard(16);
+    let pinned = home.controller_keys();
+
+    let reply = home
+        .ask_over_relay(
+            &household.member_client,
+            handoff("canary", &canary, &token("member-1", "member@example.com")),
+        )
+        .await;
+    collect(home, &reply, &canary, household.member);
+
+    // An approver that swaps in a key of its own.
+    let mut tampered = reply.clone();
+    tampered["controllerEncryptionKey"] = json!(b64url_encode(&canary.keys.encryption_key));
+    assert_eq!(
+        signed_encryption_key(&tampered, &pinned.signing_key),
+        Err(EncryptionKeyRejection::BadSignature)
+    );
+
+    // The real key, checked against another identity key.
+    assert_eq!(
+        signed_encryption_key(&reply, &canary.keys.signing_key),
+        Err(EncryptionKeyRejection::BadSignature)
     );
 }
 
@@ -301,8 +360,11 @@ async fn a_revoked_or_inactive_approver_cannot_hand_off() {
     collect(home, &reply, &canary, household.member);
 }
 
-/// An Updater that switches channel without installing anything.
-struct SwitchingUpdater;
+/// An Updater that switches channel without installing anything. Its
+/// Canary manifest names `canary_convex_site_url`.
+struct SwitchingUpdater {
+    canary_convex_site_url: String,
+}
 
 impl UpdaterControl for SwitchingUpdater {
     fn status(&self) -> Result<ReleaseStatus, String> {
@@ -331,6 +393,10 @@ impl UpdaterControl for SwitchingUpdater {
     fn open_link(&self, _client: &str, _offer: &str) -> Result<UpdaterLinkAnswer, String> {
         Err("not under test".to_string())
     }
+
+    fn canary_convex_site_url(&self, _channel: &str) -> Result<Option<String>, String> {
+        Ok(Some(self.canary_convex_site_url.clone()))
+    }
 }
 
 fn switch_to(channel: &str) -> Value {
@@ -347,8 +413,13 @@ fn session_role(reply: &Value) -> &str {
 async fn a_handed_off_access_client_outlives_channel_switches_until_revoked() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let mut household = household().await;
-    household.home.state.updater = Arc::new(SwitchingUpdater);
+    let canary_convex = FakeConvex::start(&household.home).await;
+    household.home.state.updater = Arc::new(SwitchingUpdater {
+        canary_convex_site_url: canary_convex.site_url(),
+    });
     household.home = household.home.rebuilt();
+    let registration = canary_registration(&household.home, household.home.relay());
+    household.home.state.canary_convex.keep(registration);
     let home = &household.home;
     let owner = &household.owner_client;
 

@@ -20,6 +20,7 @@ import {
     signControllerRegistration,
     signControllerSession,
 } from './controller-auth.ts'
+import { signControllerEncryptionKey } from './controller-encryption-key.ts'
 import { deriveControllerId } from './controller-id.ts'
 import {
     CpaceInitiator,
@@ -1042,6 +1043,16 @@ export async function buildRelayCryptoVectors() {
         ...overrides,
     })
 
+    const controllerEncryptionKey = {
+        controllerId: CONTROLLER_ID,
+        identityKey: hexDecode(controller.signingPublic),
+        encryptionKey: hexDecode(controller.encryptionPublic),
+    }
+    const signedEncryptionKey = await signControllerEncryptionKey(
+        signer(controller),
+        controllerEncryptionKey
+    )
+
     const pendingInvitation: InvitationProjection = {
         controllerId: CONTROLLER_ID,
         identityEpoch: IDENTITY_EPOCH,
@@ -1131,6 +1142,14 @@ export async function buildRelayCryptoVectors() {
             { name: 'accepted Invitation', signed: signedAcceptedInvitation },
             { name: 'revoked Invitation', signed: signedRevokedInvitation },
         ],
+        /** Signed by `keys.controller` for a Channel handoff reply (NEM-379). */
+        controllerEncryptionKeys: [
+            {
+                name: 'Controller encryption key',
+                controllerId: CONTROLLER_ID,
+                signed: signedEncryptionKey,
+            },
+        ],
         /** Signed by the key each registers (NEM-134). */
         controllerRegistrations: [
             {
@@ -1146,6 +1165,52 @@ export async function buildRelayCryptoVectors() {
             },
         ],
         rejections: {
+            /** Verified against `controllerId` and `keys.controller`. */
+            controllerEncryptionKeys: [
+                {
+                    name: 'with the key swapped for another',
+                    signed: {
+                        ...signedEncryptionKey,
+                        controllerEncryptionKey: b64urlEncode(
+                            hexDecode(accessClient.encryptionPublic)
+                        ),
+                    },
+                    expectedError: 'bad_signature',
+                },
+                {
+                    name: 'signed by a key other than the Controller',
+                    signed: await signControllerEncryptionKey(
+                        signer(impostor),
+                        controllerEncryptionKey
+                    ),
+                    expectedError: 'bad_signature',
+                },
+                {
+                    name: 'signed for another Controller',
+                    signed: await signControllerEncryptionKey(
+                        signer(controller),
+                        {
+                            ...controllerEncryptionKey,
+                            controllerId: deriveControllerId(
+                                hexDecode(impostor.signingPublic)
+                            ),
+                        }
+                    ),
+                    expectedError: 'bad_signature',
+                },
+                {
+                    name: 'with a truncated signature',
+                    signed: {
+                        ...signedEncryptionKey,
+                        controllerEncryptionKeySignature:
+                            signedEncryptionKey.controllerEncryptionKeySignature.slice(
+                                0,
+                                -4
+                            ),
+                    },
+                    expectedError: 'malformed',
+                },
+            ],
             /** Each must fail verification against its own `publicKey`. */
             controllerRegistrations: [
                 {

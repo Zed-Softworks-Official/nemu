@@ -1611,7 +1611,7 @@ impl Home {
         state.convex = Some(crate::ConvexLink {
             site_url: "https://127.0.0.1:9".to_string(),
             sessions: Arc::new(sessions),
-            cloud_url: "https://127.0.0.1:9".to_string(),
+            live: Arc::new(crate::live::ConvexLive::new("https://127.0.0.1:9")),
         });
         Self {
             mailbox: Mailbox { state },
