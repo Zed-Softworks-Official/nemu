@@ -512,6 +512,17 @@ export class FakeController {
         )
     }
 
+    private requireOwner(): void {
+        this.requireActiveMembership()
+        if (this.role !== 'owner') {
+            throw new ApiError(
+                'owner_required',
+                'Only the home owner can do that',
+                403
+            )
+        }
+    }
+
     /** @internal */
     requireActiveMembership(): void {
         if (!this.membershipActive) {
@@ -560,14 +571,7 @@ export class FakeController {
         via: TransportMode,
         platformVersion?: string
     ): ApplyUpdateResponse {
-        this.requireActiveMembership()
-        if (this.role !== 'owner') {
-            throw new ApiError(
-                'owner_required',
-                'Only the home owner can do that',
-                403
-            )
-        }
+        this.requireOwner()
         const release = this.requireReleaseStatus()
         const available = release.availableRelease?.platformVersion
         if (platformVersion !== undefined && platformVersion !== available) {
@@ -600,14 +604,7 @@ export class FakeController {
         channel: ReleaseChannel,
         via: TransportMode
     ): SwitchReleaseChannelResponse {
-        this.requireActiveMembership()
-        if (this.role !== 'owner') {
-            throw new ApiError(
-                'owner_required',
-                'Only the home owner can do that',
-                403
-            )
-        }
+        this.requireOwner()
         this.requireReleaseStatus().channel = channel
         this.releaseChannelSwitches.push({ channel, via })
         return { channel, installed: false }

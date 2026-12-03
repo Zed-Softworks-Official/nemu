@@ -31,6 +31,7 @@ import {
     AlertDialogHeader,
     AlertDialogMedia,
     AlertDialogTitle,
+    AlertDialogTrigger,
 } from '@nemu/ui/components/alert-dialog'
 import { Badge } from '@nemu/ui/components/badge'
 import { Button } from '@nemu/ui/components/button'
@@ -240,6 +241,7 @@ export default function SettingsPage() {
     }
 
     async function handleSwitchChannel(channel: ReleaseChannel) {
+        if (busyChannel) return
         setBusyChannel(true)
         setChannelError(null)
         try {
@@ -787,7 +789,6 @@ function CoreUpdatesBlock({
     channelError: string | null
     onSwitchChannel: (channel: ReleaseChannel) => void
 }) {
-    const [confirmingCanary, setConfirmingCanary] = useState(false)
     const busy = busyInstall || busyRollback || busyChannel
     const destructive =
         state.kind === 'error' ||
@@ -831,15 +832,48 @@ function CoreUpdatesBlock({
                     >
                         Stable
                     </Button>
-                    <Button
-                        aria-pressed={channel === 'canary'}
-                        disabled={busy || channel !== 'stable'}
-                        onClick={() => setConfirmingCanary(true)}
-                        size="sm"
-                        variant={channel === 'canary' ? 'secondary' : 'outline'}
-                    >
-                        Canary
-                    </Button>
+                    <AlertDialog>
+                        <AlertDialogTrigger asChild>
+                            <Button
+                                aria-pressed={channel === 'canary'}
+                                disabled={busy || channel !== 'stable'}
+                                size="sm"
+                                variant={
+                                    channel === 'canary'
+                                        ? 'secondary'
+                                        : 'outline'
+                                }
+                            >
+                                Canary
+                            </Button>
+                        </AlertDialogTrigger>
+                        <AlertDialogContent>
+                            <AlertDialogHeader>
+                                <AlertDialogMedia>
+                                    <TriangleAlertIcon />
+                                </AlertDialogMedia>
+                                <AlertDialogTitle>
+                                    Switch to the Canary channel?
+                                </AlertDialogTitle>
+                                <AlertDialogDescription>
+                                    Canary is the development channel, and its
+                                    Releases may break things in this Home.
+                                    Switching back to Stable does not undo a
+                                    Canary Release that is already installed.
+                                    Stay on Stable for a Home people rely on.
+                                </AlertDialogDescription>
+                            </AlertDialogHeader>
+                            <AlertDialogFooter>
+                                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                                <AlertDialogAction
+                                    onClick={() => onSwitchChannel('canary')}
+                                    variant="destructive"
+                                >
+                                    Switch to Canary
+                                </AlertDialogAction>
+                            </AlertDialogFooter>
+                        </AlertDialogContent>
+                    </AlertDialog>
                     {canRollback ? (
                         <Button
                             disabled={busyRollback || busyChannel}
@@ -869,35 +903,6 @@ function CoreUpdatesBlock({
                     ) : null}
                 </div>
             </div>
-            <AlertDialog
-                onOpenChange={setConfirmingCanary}
-                open={confirmingCanary}
-            >
-                <AlertDialogContent>
-                    <AlertDialogHeader>
-                        <AlertDialogMedia>
-                            <TriangleAlertIcon />
-                        </AlertDialogMedia>
-                        <AlertDialogTitle>
-                            Switch to the Canary channel?
-                        </AlertDialogTitle>
-                        <AlertDialogDescription>
-                            Canary is the development channel. Its Releases are
-                            untested, and things in this Home may break. Stay on
-                            Stable for a Home people rely on.
-                        </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                        <AlertDialogCancel>Cancel</AlertDialogCancel>
-                        <AlertDialogAction
-                            onClick={() => onSwitchChannel('canary')}
-                            variant="destructive"
-                        >
-                            Switch to Canary
-                        </AlertDialogAction>
-                    </AlertDialogFooter>
-                </AlertDialogContent>
-            </AlertDialog>
         </div>
     )
 }
