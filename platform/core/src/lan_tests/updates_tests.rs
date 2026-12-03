@@ -262,12 +262,13 @@ async fn only_an_owner_reads_the_update_results_version_and_reason() {
     }
 }
 
-/// An Updater on Stable that switches channel, or refuses to. It notes each
-/// channel it is asked for, and whether the Canary Convex then held the
-/// Home's registration and the Owner's Membership.
+/// An Updater, starting on Stable, that switches channel, or refuses to. It
+/// notes each channel it is asked for, and whether the Canary Convex then
+/// held the Home's registration and the Owner's Membership.
 struct SwitchingUpdater {
     canary_convex_site_url: Option<String>,
-    refuses: bool,
+    answer: Mutex<Answer>,
+    channel: Mutex<String>,
     canary: FakeConvex,
     owner_membership_id: String,
     asked: Mutex<Vec<(String, bool)>>,
@@ -277,6 +278,10 @@ struct SwitchingUpdater {
 impl SwitchingUpdater {
     fn asked(&self) -> Vec<(String, bool)> {
         self.asked.lock().unwrap().clone()
+    }
+
+    fn answer_from_now_on(&self, answer: Answer) {
+        *self.answer.lock().unwrap() = answer;
     }
 
     /// Waits, blocking its thread, until the test lets `call` through.
@@ -335,9 +340,26 @@ impl GateKeeper {
     }
 }
 
+/// How the Updater answers a channel switch.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Answer {
+    Switches,
+    /// Refuses, staying on its channel, as one already in maintenance does.
+    Refuses,
+    /// Switches, but its answer never reaches Core, which times out.
+    SwitchesUnanswered,
+}
+
 impl UpdaterControl for SwitchingUpdater {
     fn status(&self) -> Result<ReleaseStatus, String> {
-        Ok(idle())
+        let channel = self.channel.lock().unwrap().clone();
+        Ok(ReleaseStatus {
+            canary_convex_site_url: (channel == "canary")
+                .then(|| self.canary_convex_site_url.clone())
+                .flatten(),
+            channel,
+            ..idle()
+        })
     }
 
     fn install(&self, _platform_version: Option<&str>) -> Result<(), String> {
@@ -356,8 +378,13 @@ impl UpdaterControl for SwitchingUpdater {
             .lock()
             .unwrap()
             .push((channel.to_string(), canary_ready));
-        if self.refuses {
+        let answer = *self.answer.lock().unwrap();
+        if answer == Answer::Refuses {
             return Err("the Updater refused the switch".to_string());
+        }
+        *self.channel.lock().unwrap() = channel.to_string();
+        if answer == Answer::SwitchesUnanswered {
+            return Err("the Updater did not answer: timed out".to_string());
         }
         Ok(SwitchChannelOutcome {
             channel: channel.to_string(),
@@ -389,7 +416,7 @@ impl UpdaterControl for SwitchingUpdater {
 /// How the Updater answers in a test.
 struct Manifest {
     canary_convex_site_url: Option<String>,
-    refuses: bool,
+    answer: Answer,
     gate: Option<Gate>,
 }
 
@@ -409,7 +436,8 @@ async fn switching(manifest: impl FnOnce(&Clouds) -> Manifest) -> Switching {
     let manifest = manifest(&clouds);
     let updater = Arc::new(SwitchingUpdater {
         canary_convex_site_url: manifest.canary_convex_site_url,
-        refuses: manifest.refuses,
+        answer: Mutex::new(manifest.answer),
+        channel: Mutex::new("stable".to_string()),
         canary: clouds.canary.clone(),
         owner_membership_id: owner.membership_id.clone(),
         asked: Mutex::default(),
@@ -432,7 +460,7 @@ async fn switching(manifest: impl FnOnce(&Clouds) -> Manifest) -> Switching {
 fn naming_the_canary_convex(clouds: &Clouds) -> Manifest {
     Manifest {
         canary_convex_site_url: Some(clouds.canary.site_url()),
-        refuses: false,
+        answer: Answer::Switches,
         gate: None,
     }
 }
@@ -510,7 +538,7 @@ async fn an_unreachable_canary_convex_refuses_the_switch_and_leaves_the_home_on_
     // Nothing listens on port 1.
     let switching = switching(|_| Manifest {
         canary_convex_site_url: Some("http://127.0.0.1:1".to_string()),
-        refuses: false,
+        answer: Answer::Switches,
         gate: None,
     })
     .await;
@@ -528,7 +556,7 @@ async fn a_canary_manifest_naming_no_canary_convex_refuses_the_switch() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let switching = switching(|_| Manifest {
         canary_convex_site_url: None,
-        refuses: false,
+        answer: Answer::Switches,
         gate: None,
     })
     .await;
@@ -546,7 +574,7 @@ async fn a_canary_manifest_naming_no_canary_convex_refuses_the_switch() {
 async fn a_switch_the_updater_refuses_removes_the_canary_registration() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let switching = switching(|clouds| Manifest {
-        refuses: true,
+        answer: Answer::Refuses,
         ..naming_the_canary_convex(clouds)
     })
     .await;
@@ -566,6 +594,41 @@ async fn a_switch_the_updater_refuses_removes_the_canary_registration() {
             .canary
             .holds_membership(&switching.owner.membership_id)
     );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_refused_switch_to_canary_keeps_a_home_already_on_canary_registered() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let switching = switching(naming_the_canary_convex).await;
+    let to_canary = switching.switch_to("canary").await;
+    assert_eq!(to_canary["type"], "switchReleaseChannel", "{to_canary}");
+    switching.updater.answer_from_now_on(Answer::Refuses);
+
+    let reply = switching.switch_to("canary").await;
+
+    assert_eq!(code(&reply), "updater_unavailable", "{reply}");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(switching.clouds.canary.calls("/controllers/deregister"), 0);
+    assert!(switching.clouds.canary.registered());
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_switch_to_canary_the_updater_made_without_answering_keeps_the_registration() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let switching = switching(|clouds| Manifest {
+        answer: Answer::SwitchesUnanswered,
+        ..naming_the_canary_convex(clouds)
+    })
+    .await;
+
+    let reply = switching.switch_to("canary").await;
+
+    assert_eq!(code(&reply), "updater_unavailable", "{reply}");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(switching.clouds.canary.calls("/controllers/deregister"), 0);
+    assert!(switching.clouds.canary.registered());
 }
 
 #[tokio::test]
