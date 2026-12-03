@@ -45,6 +45,8 @@ import {
     accessClientApprovalEventSchema,
     accessClientApprovalRelayReplySchemas,
     accessClientApprovalRelayRequestSchemas,
+    channelHandoffReplySchema,
+    channelHandoffRequestSchema,
 } from './local-pairing.ts'
 import { signedLocalLinkAnswerSchema } from './relay-crypto/local-link-answer.ts'
 import {
@@ -157,6 +159,8 @@ export const controllerRequestSchema = z.union([
     z.object({ type: z.literal('revokeCurrent') }),
     /** Access Client approval (ADR-0039): list and decide over Relay. */
     ...accessClientApprovalRelayRequestSchemas,
+    /** Channel handoff (ADR-0046): on a Local link or over Relay. */
+    channelHandoffRequestSchema,
     /** Leaving a Home: ends the caller's own Membership. */
     z.object({ type: z.literal('leaveHome') }),
     z.object({ type: z.literal('getCapabilitySnapshot') }),
@@ -239,6 +243,7 @@ export const controllerReplySchema = z.union([
         accessClients: z.array(accessClientSchema),
     }),
     ...accessClientApprovalRelayReplySchemas,
+    channelHandoffReplySchema,
     capabilitySnapshotEventSchema,
     capabilityChangeEventSchema,
     z.object({ type: z.literal('capabilityWatchAck') }),
