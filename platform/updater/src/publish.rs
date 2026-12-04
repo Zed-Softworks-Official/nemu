@@ -562,11 +562,9 @@ fn decide_promotion(
             facts.decision(PublishAction::Promote, plain, commit, Some(version))
         }
     };
+    // Stable only: Canary keeps the candidate, which is the same build.
     if facts.moves_stable(plain) {
         decision.channels.push(ReleaseChannel::Stable);
-    }
-    if facts.moves_canary(plain) {
-        decision.channels.push(ReleaseChannel::Canary);
     }
     Ok(decision)
 }
@@ -1570,7 +1568,7 @@ mod tests {
     }
 
     #[test]
-    fn promotion_changes_only_the_version_and_notes_and_moves_both_channels() {
+    fn promotion_changes_only_the_version_and_notes_and_moves_stable_only() {
         let mut candidate_request = publish(canary("c1", &OLD_SCHEME));
         candidate_request.release_notes = Some("- Candidate".to_string());
         let pin = BASE64.encode(
@@ -1599,14 +1597,13 @@ mod tests {
         assert_eq!(plan.decision.git_tag.as_deref(), Some("v0.1.4"));
         // The tag goes on the commit that was built, not on master's.
         assert_eq!(plan.decision.commit, "c1");
-        assert_eq!(plan.decision.channels, [Stable, Canary]);
+        // Canary keeps serving the candidate, so its Homes are not offered
+        // the same build under the plain version.
+        assert_eq!(plan.decision.channels, [Stable]);
         assert!(!plan.decision.prerelease);
         assert!(!plan.decision.merge_back_to_canary);
         assert_eq!(tags_for(&plan.version_tags, "nemu-core"), ["0.1.4"]);
-        assert_eq!(
-            tags_for(&plan.pointer_tags, "nemu-core"),
-            ["latest", "canary"]
-        );
+        assert_eq!(tags_for(&plan.pointer_tags, "nemu-core"), ["latest"]);
 
         request.release_notes = Some("- Everything".to_string());
         let (_, noted) = planned(&request);
@@ -1697,9 +1694,10 @@ mod tests {
             ("0.1.4", "c2", "tree-c"),
         ]);
         for (canary_at, stable_at, expected) in [
-            ("0.1.4-canary.2", "0.1.3", vec![Stable, Canary]),
-            ("0.1.4-canary.2", "0.1.4", vec![Stable, Canary]),
-            ("0.1.4", "0.1.4", vec![Stable, Canary]),
+            ("0.1.4-canary.2", "0.1.3", vec![Stable]),
+            ("0.1.4-canary.2", "0.1.4", vec![Stable]),
+            // Canary moved by a promotion published before ADR-0047.
+            ("0.1.4", "0.1.4", vec![Stable]),
             ("0.1.5-canary.1", "0.1.3", vec![Stable]),
             ("0.1.5-canary.1", "0.1.5", vec![]),
         ] {
@@ -1999,7 +1997,7 @@ mod tests {
     }
 
     #[test]
-    fn a_promotion_names_the_canary_convex_on_canary_and_never_on_stable() {
+    fn a_promotion_of_a_candidate_naming_the_canary_convex_never_names_it_on_stable() {
         let mut candidate_request = publish(canary("c1", &OLD_SCHEME));
         candidate_request.canary_convex_site_url = Some(CANARY_CONVEX.to_string());
         let (candidate_plan, _) = planned(&candidate_request);
@@ -2016,9 +2014,6 @@ mod tests {
         let on_stable = on_channel(&plan, Stable).expect("stable moves");
         assert_eq!(names_convex(&on_stable), None);
         assert_eq!(on_stable, released);
-        assert_eq!(
-            names_convex(&on_channel(&plan, Canary).expect("canary moves")).as_deref(),
-            Some(CANARY_CONVEX)
-        );
+        assert_eq!(on_channel(&plan, Canary), None);
     }
 }
