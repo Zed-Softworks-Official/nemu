@@ -385,10 +385,12 @@ impl CapabilityPushes {
                 event = self.events.recv(), if events_open => match event {
                     Ok(event) if relay_pushes(&event) => self.seal(&event).await,
                     Ok(_) => continue,
-                    // Progress is transient: a skipped step is followed by the next.
+                    // Commissioning progress is transient: a skipped step is
+                    // followed by the next. The others are not, so clients
+                    // read them again.
                     Err(RecvError::Lagged(skipped)) => {
-                        debug!(skipped, "commissioning pushes lagged");
-                        continue;
+                        warn!(skipped, "Home event pushes lagged; telling clients to read again");
+                        self.seal(&DeviceEvent::HomeEventsMissed).await
                     }
                     Err(RecvError::Closed) => {
                         events_open = false;

@@ -281,6 +281,26 @@ describe.each([
         expect(await screen.findByText('Location not set')).toBeTruthy()
     })
 
+    it('reads both again when Core says it missed pushes (NEM-440)', async () => {
+        const controller = home({ lanReachable, role: 'member' })
+        controller.automations.timezone = 'Europe/London'
+        renderWithController(<HomeTimeAndPlace />, controller)
+        expect(await screen.findByText('Europe/London')).toBeTruthy()
+
+        act(() => {
+            controller.automations.losePushes(() => {
+                controller.automations.timezone = 'Asia/Tokyo'
+                controller.automations.location = {
+                    latitude: 35.68,
+                    longitude: 139.69,
+                }
+            })
+        })
+
+        expect(await screen.findByText('Asia/Tokyo')).toBeTruthy()
+        expect(await screen.findByText('35.68, 139.69')).toBeTruthy()
+    })
+
     it('reads both again after the connection comes back, catching changes it missed (NEM-438)', async () => {
         const controller = home({ lanReachable, role: 'member' })
         controller.automations.timezone = 'Europe/London'

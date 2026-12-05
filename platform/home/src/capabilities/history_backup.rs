@@ -29,6 +29,7 @@ use uuid::Uuid;
 use crate::audit::{self, AuditKind, AuditWrite};
 use crate::automations::store::{self as automations, AutomationRow, RestoredAutomations};
 use crate::caller::AuthenticatedClient;
+use crate::events::DeviceEvent;
 use crate::home_location::{self, ArchivedHomeLocation};
 use crate::identity::ControllerIdentity;
 use crate::pairing::members::find_member_by_user_id;
@@ -1222,6 +1223,8 @@ pub async fn import_for_client(
         resumed_at,
         actor.as_deref(),
     )?;
+    let timezone_changed = restored.snapshot.timezone_periods != current.timezone_periods;
+    let location_changed = restored.snapshot.home_location != current.home_location;
     let conn = state
         .db
         .get()
@@ -1233,6 +1236,13 @@ pub async fn import_for_client(
         .map_err(|_| BackupClientError::Failed)?
         .map_err(|_| BackupClientError::Failed)?;
     automations::announce_restored(state, &automations);
+    // Open clients read the Home timezone and location again.
+    if timezone_changed {
+        state.emit(DeviceEvent::HomeTimezoneChanged);
+    }
+    if location_changed {
+        state.emit(DeviceEvent::HomeLocationChanged);
+    }
     Ok(automations)
 }
 

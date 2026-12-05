@@ -1830,3 +1830,35 @@ async fn schedules_pausing_or_resuming_is_pushed_to_every_watch() {
     let on_relay = next_push(&mut relay).await;
     assert_eq!(laptop.open_push(&mut laptop_on_relay, &on_relay), expected);
 }
+
+// A lagged event stream (NEM-440)
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_lagged_event_stream_tells_every_watch_to_read_again() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut phone = home.client("user_owner", "owner", 1).await;
+    let mut laptop = home.client("user_member", "member", 2).await;
+    let mut laptop_on_relay = laptop.watch(&home, "laptop-relay", None).await;
+    let (link, mut link_pushes) = home.state().open_links.open();
+    let mut phone_on_link = phone
+        .watch_on(&home, RequestPath::LocalLink(link), "phone-link", None)
+        .await;
+    // Subscribed, but not reading yet: the Home sends more than the events
+    // channel holds, so the oldest are dropped.
+    let pushes = CapabilityPushes::new(home.state().clone());
+    for _ in 0..1_024 {
+        home.state()
+            .home
+            .emit(nemu_home::events::DeviceEvent::HomeLocationChanged);
+    }
+    let (out, mut relay) = tokio::sync::mpsc::channel(16);
+    tokio::spawn(pushes.run(out));
+
+    let expected = json!({ "type": "homeEventsMissed" });
+    let on_link = next_link_push(&mut link_pushes).await;
+    assert_eq!(phone.open_push(&mut phone_on_link, &on_link), expected);
+    let on_relay = next_push(&mut relay).await;
+    assert_eq!(laptop.open_push(&mut laptop_on_relay, &on_relay), expected);
+}

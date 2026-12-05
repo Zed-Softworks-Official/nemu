@@ -26,7 +26,7 @@ use tracing::warn;
 use uuid::Uuid;
 
 use super::engine::{self, Firing, SourceFuture, Timing, TriggerSource};
-use super::model::{self, Trigger, TriggerKind};
+use super::model::{Trigger, TriggerKind};
 use super::runs::{RunStartedBy, SkipReason};
 use super::schedule::{self, TimeTrigger};
 use super::store::{self, AutomationRow, interact};
@@ -410,7 +410,7 @@ fn time_trigger(trigger: &Trigger) -> Option<TimeTrigger> {
         Trigger::Time { time, weekdays, .. } => Some(TimeTrigger::Weekly {
             at: time.0,
             weekdays: weekdays.iter().fold(WeekdaySet::EMPTY, |mut set, weekday| {
-                set.insert(chrono_weekday(*weekday));
+                set.insert((*weekday).into());
                 set
             }),
         }),
@@ -422,24 +422,9 @@ fn time_trigger(trigger: &Trigger) -> Option<TimeTrigger> {
             offset_minutes,
             ..
         } => Some(TimeTrigger::Sun(schedule::SunTime {
-            event: match event {
-                model::SunEvent::Sunrise => schedule::SunEvent::Sunrise,
-                model::SunEvent::Sunset => schedule::SunEvent::Sunset,
-            },
+            event: (*event).into(),
             offset_minutes: i32::try_from(*offset_minutes).ok()?,
         })),
         Trigger::State { .. } => None,
-    }
-}
-
-fn chrono_weekday(weekday: model::Weekday) -> chrono::Weekday {
-    match weekday {
-        model::Weekday::Mon => chrono::Weekday::Mon,
-        model::Weekday::Tue => chrono::Weekday::Tue,
-        model::Weekday::Wed => chrono::Weekday::Wed,
-        model::Weekday::Thu => chrono::Weekday::Thu,
-        model::Weekday::Fri => chrono::Weekday::Fri,
-        model::Weekday::Sat => chrono::Weekday::Sat,
-        model::Weekday::Sun => chrono::Weekday::Sun,
     }
 }

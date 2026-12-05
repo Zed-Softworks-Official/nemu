@@ -377,6 +377,50 @@ async fn a_backup_restored_on_new_hardware_keeps_the_home_timezone_and_location(
     );
 }
 
+/// NEM-449: open clients re-read the Home timezone and location when a
+/// restore changes them, and only then.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_restore_that_changes_the_home_timezone_or_location_is_announced() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let Household { home, owner, .. } = household().await;
+    home.ask(
+        &owner,
+        json!({ "type": "setHomeTimezone", "timezone": "Australia/Sydney" }),
+    )
+    .await;
+    home.ask(
+        &owner,
+        json!({ "type": "setHomeLocation", "latitude": -33.87, "longitude": 151.21 }),
+    )
+    .await;
+    let backup = home
+        .ask_over_relay(&owner, json!({ "type": "exportHistoryBackup" }))
+        .await;
+    assert_eq!(backup["type"], "historyBackup", "{backup}");
+    nemu_home::test_support::clear_home_timezone_and_location(&home.state.db).await;
+    let import = json!({ "type": "importHistoryBackup", "archive": backup["archive"] });
+    let home_settings_events = |events: &mut tokio::sync::broadcast::Receiver<DeviceEvent>| {
+        sent_events(events)
+            .into_iter()
+            .filter(|kind| kind.starts_with("home"))
+            .collect::<Vec<_>>()
+    };
+
+    let mut events = home.state.events.subscribe();
+    let restored = home.ask_over_relay(&owner, import.clone()).await;
+    assert_eq!(restored["type"], "historyBackupRestored", "{restored}");
+    assert_eq!(
+        home_settings_events(&mut events),
+        ["homeTimezoneChanged", "homeLocationChanged"]
+    );
+
+    // Restoring the same backup again changes neither.
+    let restored = home.ask_over_relay(&owner, import).await;
+    assert_eq!(restored["type"], "historyBackupRestored", "{restored}");
+    assert_eq!(home_settings_events(&mut events), Vec::<String>::new());
+}
+
 /// NEM-427: the backup and the Home both have an open timezone period, and
 /// the database allows only one. The Home's own timezone was set on purpose,
 /// so it stays.
