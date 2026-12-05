@@ -1,0 +1,147 @@
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { describe, it } from 'node:test'
+import {
+    checkDocLinks,
+    checkInstructionFiles,
+    checkMobileLayout,
+    checkSkillLock,
+    checkSkillMirrors,
+    REPO_OWNED_SKILLS,
+    ROOT_AGENTS_MAX_BYTES,
+} from './agent-guardrails.mjs'
+
+function repo(files) {
+    const root = mkdtempSync(join(tmpdir(), 'guardrails-'))
+    for (const [path, content] of Object.entries(files)) {
+        mkdirSync(dirname(join(root, path)), { recursive: true })
+        writeFileSync(join(root, path), content)
+    }
+    return root
+}
+
+function withSkills(names, lock = names) {
+    const files = {
+        'skills-lock.json': JSON.stringify({
+            skills: Object.fromEntries(lock.map((n) => [n, {}])),
+        }),
+    }
+    for (const n of [...names, ...REPO_OWNED_SKILLS]) {
+        files[`.agents/skills/${n}/SKILL.md`] = n
+    }
+    return files
+}
+
+function linkAll(root, names) {
+    mkdirSync(join(root, '.claude/skills'), { recursive: true })
+    for (const n of names) {
+        symlinkSync(
+            `../../.agents/skills/${n}`,
+            join(root, '.claude/skills', n)
+        )
+    }
+}
+
+describe('skill mirrors', () => {
+    it('accept a symlink per skill', () => {
+        const root = repo(withSkills(['tdd']))
+        linkAll(root, ['tdd', ...REPO_OWNED_SKILLS])
+        assert.deepEqual(checkSkillMirrors(root), [])
+    })
+
+    it('report a skill Claude cannot see', () => {
+        const root = repo(withSkills(['tdd']))
+        linkAll(root, REPO_OWNED_SKILLS)
+        assert.match(
+            checkSkillMirrors(root).join(),
+            /\.claude\/skills\/tdd is missing/
+        )
+    })
+
+    it('report a copied skill that drifted', () => {
+        const root = repo({
+            ...withSkills(['tdd']),
+            '.claude/skills/tdd/SKILL.md': 'stale',
+        })
+        linkAll(root, REPO_OWNED_SKILLS)
+        assert.match(checkSkillMirrors(root).join(), /drifted/)
+    })
+})
+
+describe('skill lock', () => {
+    it('report a skill that is neither pinned nor repo-owned', () => {
+        const root = repo(withSkills(['tdd', 'stray'], ['tdd']))
+        assert.match(checkSkillLock(root).join(), /stray is neither pinned/)
+    })
+
+    it('report a pinned skill that is not installed', () => {
+        const root = repo(withSkills(['tdd'], ['tdd', 'gone']))
+        assert.match(checkSkillLock(root).join(), /pins gone/)
+    })
+})
+
+describe('instruction files', () => {
+    it('accept an AGENTS.md with a CLAUDE.md that imports it', () => {
+        const root = repo({
+            'AGENTS.md': '# Nemu',
+            'CLAUDE.md': '@AGENTS.md\n',
+        })
+        assert.deepEqual(
+            checkInstructionFiles(root, ['AGENTS.md', 'CLAUDE.md']),
+            []
+        )
+    })
+
+    it('report an AGENTS.md Claude never loads', () => {
+        const root = repo({ 'apps/x/AGENTS.md': 'x' })
+        assert.match(
+            checkInstructionFiles(root, ['apps/x/AGENTS.md']).join(),
+            /never loads it/
+        )
+    })
+
+    it('report a CLAUDE.md that duplicates its AGENTS.md', () => {
+        const root = repo({ 'AGENTS.md': 'same', 'CLAUDE.md': 'same' })
+        assert.match(
+            checkInstructionFiles(root, ['AGENTS.md', 'CLAUDE.md']).join(),
+            /must contain only/
+        )
+    })
+
+    it('report a root AGENTS.md over its budget', () => {
+        const root = repo({
+            'AGENTS.md': 'x'.repeat(ROOT_AGENTS_MAX_BYTES + 1),
+            'CLAUDE.md': '@AGENTS.md',
+        })
+        assert.match(
+            checkInstructionFiles(root, ['AGENTS.md', 'CLAUDE.md']).join(),
+            /over its 4096-byte budget/
+        )
+    })
+})
+
+describe('doc links', () => {
+    it('report a relative link to a missing file and skip URLs', () => {
+        const root = repo({
+            'AGENTS.md': '[a](docs/missing.md) [b](https://x.test) [c](#top)',
+        })
+        assert.deepEqual(checkDocLinks(root, ['AGENTS.md']), [
+            'AGENTS.md links to docs/missing.md, which does not exist',
+        ])
+    })
+})
+
+describe('mobile layout', () => {
+    it('report foreign lockfiles, native folders and non-route files', () => {
+        const errors = checkMobileLayout([
+            'apps/mobile/package-lock.json',
+            'apps/mobile/ios/Podfile',
+            'apps/mobile/src/app/use-thing.ts',
+            'apps/mobile/src/app/home.test.tsx',
+            'apps/mobile/src/app/(app)/_layout.tsx',
+        ])
+        assert.equal(errors.length, 4)
+    })
+})
