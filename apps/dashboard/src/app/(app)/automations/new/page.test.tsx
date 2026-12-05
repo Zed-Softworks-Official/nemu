@@ -42,17 +42,12 @@ function saveButton(): HTMLElement {
     return screen.getByRole('button', { name: 'Save Automation' })
 }
 
-/** Names it and adds an action that turns the porch light on. */
+/** Names it and keeps the action it starts with: the porch light on. */
 async function nameAndAction(user: UserEvent, name = 'Porch on') {
     await user.type(screen.getByLabelText('Name'), name)
     const action = part('Action 1')
-    await user.selectOptions(within(action).getByLabelText('Device'), [
-        PORCH_LIGHT_ID,
-    ])
-    await user.click(within(action).getByLabelText('Set On/off'))
-    await user.selectOptions(within(action).getByLabelText('On/off value'), [
-        'ON',
-    ])
+    expect(within(action).getByLabelText('Device')).toHaveValue(PORCH_LIGHT_ID)
+    expect(within(action).getByLabelText('On/off value')).toHaveValue('ON')
 }
 
 /** Saves and returns what reached the Controller. */
@@ -218,6 +213,11 @@ describe('The trigger editor', () => {
                 .getAllByRole('option')
                 .map((option) => option.textContent)
         ).toEqual(['is'])
+        expect(
+            within(within(trigger).getByLabelText('Value'))
+                .getAllByRole('option')
+                .map((option) => option.textContent)
+        ).toEqual(['Closed', 'Open'])
         await user.selectOptions(within(trigger).getByLabelText('Value'), [
             'false',
         ])
@@ -247,7 +247,9 @@ describe('The trigger editor', () => {
         await user.selectOptions(within(trigger).getByLabelText('Match'), [
             'above',
         ])
-        await user.type(within(trigger).getByLabelText('Value (W)'), '100')
+        const threshold = within(trigger).getByLabelText('Value (W)')
+        await user.clear(threshold)
+        await user.type(threshold, '100')
 
         expect((await save(user, controller)).triggers).toMatchObject([
             {
@@ -374,7 +376,7 @@ describe('The condition editor', () => {
         const user = await renderEditor(controller)
         await nameAndAction(user)
         const condition = await addCondition(user, 'weekdays')
-        for (const day of ['Mon', 'Tue', 'Wed', 'Thu', 'Fri']) {
+        for (const day of ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']) {
             await user.click(within(condition).getByLabelText(day))
         }
 
@@ -394,9 +396,13 @@ describe('The condition editor', () => {
         await user.selectOptions(within(condition).getByLabelText('Field'), [
             'state',
         ])
-        await user.selectOptions(within(condition).getByLabelText('Value'), [
-            'OFF',
-        ])
+        const value = within(condition).getByLabelText('Value')
+        expect(
+            within(value)
+                .getAllByRole('option')
+                .map((option) => option.textContent)
+        ).toEqual(['On', 'Off'])
+        await user.selectOptions(value, ['OFF'])
 
         expect((await save(user, controller)).conditions).toMatchObject([
             {
@@ -437,6 +443,7 @@ describe('The action editor', () => {
         const action = part('Action 1')
         await user.click(within(action).getByLabelText('Set Brightness'))
         const brightness = within(action).getByLabelText('Brightness value')
+        await user.clear(brightness)
         await user.type(brightness, '300')
 
         expect(
@@ -463,22 +470,17 @@ describe('The action editor', () => {
             STRIP_ID,
         ])
         await user.click(within(action).getByLabelText('Set Outlet 1'))
+        expect(within(action).getByLabelText('Set On/off')).not.toBeChecked()
         await user.click(within(action).getByLabelText('Set Outlet 2'))
 
-        expect(
-            screen.getByText(
-                'Action 1: an action that sets an outlet sets only that outlet. Add another action for the rest.'
-            )
-        ).toBeInTheDocument()
-        expect(saveButton()).toBeDisabled()
-
-        await user.click(within(action).getByLabelText('Set Outlet 2'))
+        // Setting an outlet sets only that outlet.
+        expect(within(action).getByLabelText('Set Outlet 1')).not.toBeChecked()
         await user.selectOptions(
-            within(action).getByLabelText('Outlet 1 value'),
+            within(action).getByLabelText('Outlet 2 value'),
             ['OFF']
         )
         expect((await save(user, controller)).actions).toMatchObject([
-            { deviceId: STRIP_ID, payload: { outlet_1: 'OFF' } },
+            { deviceId: STRIP_ID, payload: { outlet_2: 'OFF' } },
         ])
     })
 
@@ -498,34 +500,47 @@ describe('The action editor', () => {
 })
 
 describe('Saving an Automation', () => {
-    it('needs a name and an action', async () => {
+    it('needs a name and something to set', async () => {
         const user = await renderEditor(automationHome())
 
         expect(saveButton()).toBeDisabled()
         expect(screen.getByText('Give it a name.')).toBeInTheDocument()
-        expect(
-            screen.getByText('Action 1: choose a Device.')
-        ).toBeInTheDocument()
 
         await nameAndAction(user)
         expect(saveButton()).toBeEnabled()
+
+        await user.click(within(part('Action 1')).getByLabelText('Set On/off'))
+        expect(
+            screen.getByText('Action 1: choose something to set.')
+        ).toBeInTheDocument()
+        expect(saveButton()).toBeDisabled()
     })
 
-    it('waits for the Home timezone before saving a time trigger', async () => {
+    it('offers times only once the Home timezone is set', async () => {
         const controller = automationHome({ timezone: null })
         const user = await renderEditor(controller)
         await nameAndAction(user)
 
-        expect(saveButton()).toBeDisabled()
+        const kinds = within(part('Trigger 1')).getByLabelText('Kind')
         expect(
-            screen.getByText(/Set the Home timezone before saving/)
-        ).toBeInTheDocument()
+            within(kinds)
+                .getAllByRole('option')
+                .map((option) => option.textContent)
+        ).toEqual(['Device state'])
         expect(
             screen.getByRole('link', { name: 'Home settings' })
         ).toHaveAttribute('href', '/settings')
-
-        await chooseStateTrigger(user, FRONT_DOOR_ID, 'contact')
         expect(saveButton()).toBeEnabled()
+
+        await user.click(screen.getByRole('button', { name: 'Add condition' }))
+        const conditionKinds = within(part('Condition 1')).getByLabelText(
+            'Kind'
+        )
+        expect(
+            within(conditionKinds)
+                .getAllByRole('option')
+                .map((option) => option.textContent)
+        ).toEqual(['Device state'])
     })
 
     it('reads times in the Home timezone', async () => {

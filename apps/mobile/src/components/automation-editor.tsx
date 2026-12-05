@@ -2,12 +2,31 @@ import { useController } from '@nemu/controller'
 import {
     type AutomationContext,
     automationProblems,
-    fieldsByDevice,
     observableFields,
     refusalText,
     settableFields,
 } from '@nemu/controller/automation-checks'
-import { fieldLabel, WEEKDAYS } from '@nemu/controller/automation-text'
+import {
+    conditionKinds,
+    draftFrom,
+    firstValue,
+    newAction,
+    newCondition,
+    newStatePart,
+    newTrigger,
+    triggerKinds,
+    withActionField,
+} from '@nemu/controller/automation-draft'
+import {
+    useEditConflict,
+    useStateFields,
+} from '@nemu/controller/automation-hooks'
+import {
+    fieldLabel,
+    stateValueLabel,
+    WEEKDAYS,
+    withUnit,
+} from '@nemu/controller/automation-text'
 import {
     type ActionInput,
     AUTOMATION_LIMITS,
@@ -23,7 +42,7 @@ import {
     type Weekday,
 } from '@nemu/protocol'
 import { cn } from '@nemu/ui/lib/utils'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Pressable, TextInput, View } from 'react-native'
 
 import {
@@ -39,17 +58,6 @@ import { Button } from '~/components/ui/button'
 import { Text } from '~/components/ui/text'
 import { useHomeTimeAndPlace } from '~/components/use-home-time-and-place'
 import { colors } from '~/constants/colors'
-import {
-    conditionKinds,
-    draftFrom,
-    firstValue,
-    newAction,
-    newCondition,
-    newStatePart,
-    newTrigger,
-    triggerKinds,
-    withActionField,
-} from '~/lib/automation-draft'
 import { errorMessage } from '~/lib/connection'
 
 const TRIGGER_KIND_LABELS: Record<TriggerInput['kind'], string> = {
@@ -97,32 +105,15 @@ function EditorLoader({
     automation?: Automation
     onSaved: (automation: Automation) => void
 }) {
-    const { listDeviceStateFields } = useController()
     const { loaded: home, error: homeError } = useHomeTimeAndPlace()
     const deviceName = useDeviceName(automation)
-    const [fields, setFields] = useState<Map<string, StateField[]> | null>(null)
-    const [error, setError] = useState<string | null>(null)
+    const read = useStateFields()
+    const fields = read.state === 'loaded' ? read.fields : null
 
-    useEffect(() => {
-        let current = true
-        listDeviceStateFields().then(
-            (devices) => {
-                if (current) setFields(fieldsByDevice(devices))
-            },
-            (cause) => {
-                if (current) {
-                    setError(
-                        errorMessage(cause, 'Could not read what Devices do.')
-                    )
-                }
-            }
-        )
-        return () => {
-            current = false
-        }
-    }, [listDeviceStateFields])
-
-    const failed = error ?? homeError
+    const failed =
+        read.state === 'failed'
+            ? errorMessage(read.error, 'Could not read what Devices do.')
+            : homeError
     if (failed) {
         return (
             <Text accessibilityRole="alert" className="text-destructive">
@@ -143,32 +134,6 @@ function EditorLoader({
             onSaved={onSaved}
         />
     )
-}
-
-/**
- * Whether the Automation being edited was changed or deleted by someone
- * else since the editor opened. Set `ownSave` before saving: pushes after
- * that are this editor's own.
- */
-function useEditConflict(automationId: string | undefined) {
-    const { connection } = useController()
-    const [conflict, setConflict] = useState<'changed' | 'deleted' | null>(null)
-    const ownSave = useRef(false)
-    useEffect(
-        () =>
-            connection.subscribeEvents((event) => {
-                if (
-                    event.type !== 'automationChanged' ||
-                    event.automationId !== automationId ||
-                    ownSave.current
-                ) {
-                    return
-                }
-                setConflict(event.change === 'deleted' ? 'deleted' : 'changed')
-            }),
-        [automationId, connection]
-    )
-    return { conflict, ownSave }
 }
 
 function replaceAt<T>(list: readonly T[], index: number, value: T): T[] {
@@ -195,7 +160,7 @@ function EditorForm({
     )
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState<string | null>(null)
-    const { conflict, ownSave } = useEditConflict(automation?.id)
+    const { conflict, ownSave, loadTheirs } = useEditConflict(automation?.id)
     const problems = useMemo(
         () => automationProblems(draft, context),
         [draft, context]
@@ -220,6 +185,15 @@ function EditorForm({
             setError(refusalText(cause, context))
         } finally {
             setBusy(false)
+        }
+    }
+
+    async function startFromTheirs() {
+        setError(null)
+        try {
+            setDraft(draftFrom(await loadTheirs(), context))
+        } catch (cause) {
+            setError(errorMessage(cause, 'Could not read their version.'))
         }
     }
 
@@ -401,12 +375,26 @@ function EditorForm({
                     </View>
                 </View>
             ) : null}
-            {conflict ? (
+            {conflict === 'deleted' ? (
                 <Text accessibilityRole="alert" className="text-foreground">
-                    {conflict === 'deleted'
-                        ? 'Someone deleted this Automation since you opened it, so it can’t be saved.'
-                        : 'Someone changed this Automation since you opened it. Saving replaces their changes.'}
+                    Someone deleted this Automation since you opened it, so it
+                    can’t be saved.
                 </Text>
+            ) : conflict === 'changed' ? (
+                <View className="gap-2">
+                    <Text accessibilityRole="alert" className="text-foreground">
+                        Someone changed this Automation since you opened it.
+                        Saving replaces their changes.
+                    </Text>
+                    <View className="flex-row">
+                        <Button
+                            disabled={disabled}
+                            onPress={() => void startFromTheirs()}
+                            title="Load their version"
+                            variant="outline"
+                        />
+                    </View>
+                </View>
             ) : null}
             {error ? (
                 <Text accessibilityRole="alert" className="text-destructive">
@@ -1072,7 +1060,7 @@ function StatePartFields({
                 ) : (
                     <NumberField
                         disabled={disabled}
-                        label="Value"
+                        label={withUnit('Value', field)}
                         onChange={(threshold) =>
                             onChange({
                                 ...part,
@@ -1110,24 +1098,19 @@ function ValueField({
         return (
             <NumberField
                 disabled={disabled}
-                label={label}
+                label={withUnit(label, field)}
                 onChange={(next) => onChange(next ?? Number.NaN)}
-                placeholder={
-                    range
-                        ? `${range.min}–${range.max}${kind.unit ? ` ${kind.unit}` : ''}`
-                        : kind.unit
-                }
+                placeholder={range ? `${range.min}–${range.max}` : undefined}
                 value={typeof value === 'number' ? value : Number.NaN}
             />
         )
     }
-    const choices =
-        kind.kind === 'boolean'
-            ? [
-                  { value: 'true', label: 'true' },
-                  { value: 'false', label: 'false' },
-              ]
-            : kind.values.map((v) => ({ value: v, label: v }))
+    const values: (string | boolean)[] =
+        kind.kind === 'boolean' ? [true, false] : kind.values
+    const choices = values.map((v) => ({
+        value: String(v),
+        label: stateValueLabel(field.name, v),
+    }))
     return (
         <NativePicker
             disabled={disabled}

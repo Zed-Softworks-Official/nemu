@@ -14,6 +14,7 @@ import type {
     NeedsAttention,
     RunStartedBy,
     SkipReason,
+    StateField,
     StateMatch,
     TimePoint,
     TriggerInput,
@@ -81,13 +82,81 @@ function fieldWords(name: string): string {
 /** Looks up a Device's name; the Controller's copy wins when it sent one. */
 export type DeviceNames = (deviceId: string) => string
 
-const SOME_DEVICE: DeviceNames = () => 'A Device'
+/**
+ * What a summary can look up: Device names, and each Device's state fields
+ * for their units. Both are optional; the editor's `AutomationContext` has
+ * both.
+ */
+export type TextLookup = {
+    deviceName?: DeviceNames
+    fields?: ReadonlyMap<string, readonly StateField[]>
+}
 
 function deviceName(
     part: { deviceId: string; deviceName?: string },
-    names: DeviceNames
+    lookup: TextLookup
 ): string {
-    return part.deviceName ?? names(part.deviceId)
+    return part.deviceName ?? lookup.deviceName?.(part.deviceId) ?? 'A Device'
+}
+
+function unitOf(
+    lookup: TextLookup,
+    deviceId: string,
+    field: string
+): string | undefined {
+    const value = lookup.fields
+        ?.get(deviceId)
+        ?.find((candidate) => candidate.name === field)?.value
+    return value?.kind === 'numeric' ? value.unit : undefined
+}
+
+/** Words for true and false, by field; others read yes and no. */
+const BOOLEAN_WORDS: Record<string, [string, string]> = {
+    contact: ['closed', 'open'],
+    occupancy: ['occupied', 'clear'],
+    presence: ['present', 'away'],
+    water_leak: ['detected', 'not detected'],
+    smoke: ['detected', 'not detected'],
+    vibration: ['detected', 'not detected'],
+    tamper: ['detected', 'not detected'],
+    battery_low: ['low', 'not low'],
+}
+
+/**
+ * A Device state value in the middle of a sentence: `ON` is "on", a door's
+ * `contact: false` is "open", and a number carries its unit ("40 W", "55%").
+ */
+export function stateValueText(
+    field: string,
+    value: unknown,
+    unit?: string
+): string {
+    if (typeof value === 'boolean') {
+        const [yes, no] = BOOLEAN_WORDS[field] ?? ['yes', 'no']
+        return value ? yes : no
+    }
+    if (typeof value === 'number') {
+        if (!unit) return String(value)
+        return unit === '%' ? `${value}%` : `${value} ${unit}`
+    }
+    if (typeof value === 'string') {
+        const words = /^[A-Z0-9_]+$/.test(value) ? value.toLowerCase() : value
+        return words.replaceAll('_', ' ')
+    }
+    return JSON.stringify(value)
+}
+
+/** A label for a value of `field`, with its unit when it has one: "Value (W)". */
+export function withUnit(label: string, field: StateField | undefined): string {
+    const value = field?.value
+    return value?.kind === 'numeric' && value.unit
+        ? `${label} (${value.unit})`
+        : label
+}
+
+/** A Device state value as a choice in a picker: "On", "Open". */
+export function stateValueLabel(field: string, value: unknown): string {
+    return capital(stateValueText(field, value))
 }
 
 function plural(count: number, one: string): string {
@@ -111,31 +180,22 @@ function sunText(event: 'sunrise' | 'sunset', offsetMinutes: number): string {
     return `${plural(Math.abs(offsetMinutes), 'minute')} ${when} ${event}`
 }
 
-function valueText(value: unknown): string {
-    return typeof value === 'string' ? value : JSON.stringify(value)
-}
+type Watched = { deviceId: string; field: string; match: StateMatch }
 
-/** How a State trigger reads when it fires on the change itself. */
-function changesText(match: StateMatch): string {
+/**
+ * How a match reads: `holds` when it must hold (a condition, or a held
+ * trigger), else as the change that fires a State trigger.
+ */
+function matchText(part: Watched, lookup: TextLookup, holds: boolean): string {
+    const { match, field } = part
+    const unit = unitOf(lookup, part.deviceId, field)
     switch (match.kind) {
         case 'equals':
-            return `is ${valueText(match.value)}`
+            return `is ${stateValueText(field, match.value, unit)}`
         case 'above':
-            return `goes above ${match.threshold}`
+            return `${holds ? 'is' : 'goes'} above ${stateValueText(field, match.threshold, unit)}`
         case 'below':
-            return `goes below ${match.threshold}`
-    }
-}
-
-/** How a match reads when it must hold: a condition, or a held trigger. */
-function holdsText(match: StateMatch): string {
-    switch (match.kind) {
-        case 'equals':
-            return `is ${valueText(match.value)}`
-        case 'above':
-            return `is above ${match.threshold}`
-        case 'below':
-            return `is below ${match.threshold}`
+            return `${holds ? 'is' : 'goes'} below ${stateValueText(field, match.threshold, unit)}`
     }
 }
 
@@ -143,7 +203,7 @@ type Named<T> = T & { deviceName?: string }
 
 export function triggerText(
     trigger: Named<TriggerInput>,
-    names: DeviceNames = SOME_DEVICE
+    lookup: TextLookup = {}
 ): string {
     switch (trigger.kind) {
         case 'time':
@@ -157,10 +217,10 @@ export function triggerText(
                 ? `At ${trigger.event}`
                 : capital(sunText(trigger.event, trigger.offsetMinutes))
         case 'state': {
-            const subject = `${deviceName(trigger, names)} ${fieldWords(trigger.field)}`
+            const subject = `${deviceName(trigger, lookup)} ${fieldWords(trigger.field)}`
             return trigger.holdMinutes == null
-                ? `When ${subject} ${changesText(trigger.match)}`
-                : `When ${subject} ${holdsText(trigger.match)} for ${plural(trigger.holdMinutes, 'minute')}`
+                ? `When ${subject} ${matchText(trigger, lookup, false)}`
+                : `When ${subject} ${matchText(trigger, lookup, true)} for ${plural(trigger.holdMinutes, 'minute')}`
         }
     }
 }
@@ -169,12 +229,12 @@ export function triggerText(
 export function triggersSummary(
     first: Named<TriggerInput>,
     count: number,
-    names: DeviceNames = SOME_DEVICE
+    lookup: TextLookup = {}
 ): string {
     const more = count - 1
     return more > 0
-        ? `${triggerText(first, names)}, and ${plural(more, 'more trigger')}`
-        : triggerText(first, names)
+        ? `${triggerText(first, lookup)}, and ${plural(more, 'more trigger')}`
+        : triggerText(first, lookup)
 }
 
 function timePointText(point: TimePoint): string {
@@ -185,7 +245,7 @@ function timePointText(point: TimePoint): string {
 
 export function conditionText(
     condition: Named<ConditionInput>,
-    names: DeviceNames = SOME_DEVICE
+    lookup: TextLookup = {}
 ): string {
     switch (condition.kind) {
         case 'timeWindow':
@@ -195,18 +255,21 @@ export function conditionText(
                 ? 'Every day'
                 : `On ${weekdaysText(condition.weekdays)}`
         case 'state':
-            return `${deviceName(condition, names)} ${fieldWords(condition.field)} ${holdsText(condition.match)}`
+            return `${deviceName(condition, lookup)} ${fieldWords(condition.field)} ${matchText(condition, lookup, true)}`
     }
 }
 
 export function actionText(
     action: Named<ActionInput>,
-    names: DeviceNames = SOME_DEVICE
+    lookup: TextLookup = {}
 ): string {
     const values = Object.entries(action.payload)
-        .map(([field, value]) => `${fieldWords(field)} to ${valueText(value)}`)
+        .map(
+            ([field, value]) =>
+                `${fieldWords(field)} to ${stateValueText(field, value, unitOf(lookup, action.deviceId, field))}`
+        )
         .join(', ')
-    return `Set ${deviceName(action, names)} ${values}`
+    return `Set ${deviceName(action, lookup)} ${values}`
 }
 
 const SKIP_REASONS: Record<SkipReason, string> = {
