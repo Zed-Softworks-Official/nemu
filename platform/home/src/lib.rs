@@ -26,6 +26,8 @@ mod error;
 pub mod events;
 pub mod health;
 pub mod health_trend;
+pub mod home_location;
+pub mod home_timezone;
 pub mod identity;
 pub mod ledger;
 pub mod members;

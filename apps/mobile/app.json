@@ -20,6 +20,7 @@
         },
         "android": {
             "package": "dev.zedsoftworks.nemu",
+            "blockedPermissions": ["android.permission.ACCESS_FINE_LOCATION"],
             "adaptiveIcon": {
                 "backgroundColor": "#E6F4FE",
                 "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -51,6 +52,19 @@
             "@clerk/expo-native-components",
             "./plugins/with-local-network-cleartext",
             "expo-status-bar",
+            [
+                "expo-location",
+                {
+                    "locationWhenInUsePermission": "Nemu uses your approximate location, rounded to about 1 km, to set your Home location so Automations can run at sunrise and sunset. It stays on your Controller.",
+                    "locationAlwaysAndWhenInUsePermission": false,
+                    "locationAlwaysPermission": false,
+                    "locationFullAccuracyPermission": false,
+                    "motionUsagePermission": false,
+                    "isIosReducedAccuracyByDefault": true,
+                    "isIosBackgroundLocationEnabled": false,
+                    "isAndroidBackgroundLocationEnabled": false
+                }
+            ],
             [
                 "expo-camera",
                 {

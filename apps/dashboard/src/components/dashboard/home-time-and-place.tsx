@@ -1,0 +1,347 @@
+'use client'
+
+import { useController, useControllerFeature } from '@nemu/controller'
+import {
+    type HomeLocation,
+    type HomeTimezone,
+    roundCoordinate,
+    type SessionRole,
+} from '@nemu/protocol'
+import { Button } from '@nemu/ui/components/button'
+import {
+    Card,
+    CardContent,
+    CardDescription,
+    CardHeader,
+    CardTitle,
+} from '@nemu/ui/components/card'
+import { Input } from '@nemu/ui/components/input'
+import { Separator } from '@nemu/ui/components/separator'
+import { LocateFixedIcon } from 'lucide-react'
+import { useCallback, useEffect, useId, useState } from 'react'
+
+type Loaded = {
+    role: SessionRole
+    timezone: HomeTimezone
+    location: HomeLocation | null
+}
+
+function browserTimezone(): string {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone
+}
+
+function failure(error: unknown): string {
+    return error instanceof Error ? error.message : String(error)
+}
+
+/** The day a pending timezone change starts, read in that timezone. */
+function effectiveDay(next: NonNullable<HomeTimezone['next']>): string {
+    return new Intl.DateTimeFormat(undefined, {
+        dateStyle: 'medium',
+        timeZone: next.timezone,
+    }).format(new Date(next.effectiveFrom))
+}
+
+function coordinateText(value: number | undefined): string {
+    return value === undefined ? '' : String(value)
+}
+
+/**
+ * The Home timezone and the optional Home location (NEM-415). Owners change
+ * them; Members see them. Shown only when the Controller announces
+ * Automations, which are what use them.
+ */
+export function HomeTimeAndPlace() {
+    const supported = useControllerFeature('automations')
+    if (supported !== true) return null
+    return <HomeTimeAndPlaceCard />
+}
+
+function HomeTimeAndPlaceCard() {
+    const { getSession, getHomeTimezone, getHomeLocation } = useController()
+    const [loaded, setLoaded] = useState<Loaded | null>(null)
+    const [error, setError] = useState<string | null>(null)
+
+    useEffect(() => {
+        let current = true
+        Promise.all([getSession(), getHomeTimezone(), getHomeLocation()]).then(
+            ([session, timezone, location]) => {
+                if (current)
+                    setLoaded({ role: session.role, timezone, location })
+            },
+            (cause) => {
+                if (current) setError(failure(cause))
+            }
+        )
+        return () => {
+            current = false
+        }
+    }, [getSession, getHomeTimezone, getHomeLocation])
+
+    return (
+        <Card>
+            <CardHeader>
+                <CardTitle>Home time and place</CardTitle>
+                <CardDescription>
+                    Schedules run in the Home timezone. Sunrise and sunset use
+                    the Home location, rounded to about 1 km. Both stay on the
+                    Controller.
+                </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4">
+                {error ? (
+                    <p className="text-destructive text-sm" role="alert">
+                        {error}
+                    </p>
+                ) : null}
+                {loaded === null ? null : loaded.role === 'owner' ? (
+                    <OwnerForm
+                        initial={loaded}
+                        onLocation={(location) =>
+                            setLoaded({ ...loaded, location })
+                        }
+                        onTimezone={(timezone) =>
+                            setLoaded({ ...loaded, timezone })
+                        }
+                    />
+                ) : (
+                    <MemberView loaded={loaded} />
+                )}
+            </CardContent>
+        </Card>
+    )
+}
+
+function PendingChange({ timezone }: { timezone: HomeTimezone }) {
+    if (!timezone.next) return null
+    return (
+        <p className="text-muted-foreground text-xs">
+            Changes to {timezone.next.timezone} at midnight on{' '}
+            {effectiveDay(timezone.next)}.
+        </p>
+    )
+}
+
+function MemberView({ loaded }: { loaded: Loaded }) {
+    const { timezone, location } = loaded
+    return (
+        <>
+            <div className="space-y-1">
+                <p className="text-muted-foreground text-xs">Home timezone</p>
+                <p className="font-medium text-sm">
+                    {timezone.timezone ?? 'Timezone not set'}
+                </p>
+                <PendingChange timezone={timezone} />
+            </div>
+            <div className="space-y-1">
+                <p className="text-muted-foreground text-xs">Home location</p>
+                <p className="font-medium text-sm">
+                    {location
+                        ? `${location.latitude}, ${location.longitude}`
+                        : 'Location not set'}
+                </p>
+            </div>
+            <p className="text-muted-foreground text-xs">
+                Only Owners can change these.
+            </p>
+        </>
+    )
+}
+
+function OwnerForm({
+    initial,
+    onTimezone,
+    onLocation,
+}: {
+    initial: Loaded
+    onTimezone: (timezone: HomeTimezone) => void
+    onLocation: (location: HomeLocation | null) => void
+}) {
+    const { setHomeTimezone, setHomeLocation, clearHomeLocation } =
+        useController()
+    const ids = useId()
+    // The first time, the browser's own timezone is the likely answer.
+    const [timezone, setTimezone] = useState(
+        initial.timezone.timezone ?? browserTimezone()
+    )
+    const [pending, setPending] = useState(initial.timezone)
+    const [latitude, setLatitude] = useState(
+        coordinateText(initial.location?.latitude)
+    )
+    const [longitude, setLongitude] = useState(
+        coordinateText(initial.location?.longitude)
+    )
+    const [busy, setBusy] = useState<'timezone' | 'location' | null>(null)
+    const [error, setError] = useState<string | null>(null)
+
+    const run = useCallback(
+        async (what: 'timezone' | 'location', work: () => Promise<void>) => {
+            setBusy(what)
+            setError(null)
+            try {
+                await work()
+            } catch (cause) {
+                setError(failure(cause))
+            } finally {
+                setBusy(null)
+            }
+        },
+        []
+    )
+
+    const saveTimezone = () =>
+        run('timezone', async () => {
+            const saved = await setHomeTimezone(timezone.trim())
+            setPending(saved)
+            onTimezone(saved)
+        })
+
+    const showLocation = (location: HomeLocation | null) => {
+        setLatitude(coordinateText(location?.latitude))
+        setLongitude(coordinateText(location?.longitude))
+    }
+
+    const saveLocation = () =>
+        run('location', async () => {
+            const lat = Number(latitude)
+            const lon = Number(longitude)
+            if (latitude.trim() === '' || longitude.trim() === '') {
+                throw new Error('Enter both a latitude and a longitude.')
+            }
+            const saved = await setHomeLocation({
+                latitude: roundCoordinate(lat),
+                longitude: roundCoordinate(lon),
+            })
+            showLocation(saved)
+            onLocation(saved)
+        })
+
+    const clearLocation = () =>
+        run('location', async () => {
+            await clearHomeLocation()
+            showLocation(null)
+            onLocation(null)
+        })
+
+    const fillFromBrowser = () => {
+        if (!navigator.geolocation) {
+            setError("This browser can't share its location.")
+            return
+        }
+        setError(null)
+        navigator.geolocation.getCurrentPosition(
+            ({ coords }) =>
+                showLocation({
+                    latitude: roundCoordinate(coords.latitude),
+                    longitude: roundCoordinate(coords.longitude),
+                }),
+            (cause) => setError(cause.message || 'Location unavailable.'),
+            { enableHighAccuracy: false, maximumAge: 600_000 }
+        )
+    }
+
+    return (
+        <>
+            <div className="space-y-2">
+                <label
+                    className="font-medium text-sm"
+                    htmlFor={`${ids}-timezone`}
+                >
+                    Home timezone
+                </label>
+                <div className="flex gap-2">
+                    <Input
+                        id={`${ids}-timezone`}
+                        onChange={(event) => setTimezone(event.target.value)}
+                        placeholder="Europe/London"
+                        value={timezone}
+                    />
+                    <Button
+                        disabled={busy !== null || !timezone.trim()}
+                        onClick={() => void saveTimezone()}
+                        size="sm"
+                    >
+                        Save timezone
+                    </Button>
+                </div>
+                {pending.timezone === null ? (
+                    <p className="text-muted-foreground text-xs">
+                        Not set yet. The first timezone applies at once.
+                    </p>
+                ) : (
+                    <PendingChange timezone={pending} />
+                )}
+            </div>
+            <Separator />
+            <div className="space-y-2">
+                <p className="font-medium text-sm">Home location</p>
+                <div className="grid grid-cols-2 gap-2">
+                    <div className="space-y-1">
+                        <label
+                            className="text-muted-foreground text-xs"
+                            htmlFor={`${ids}-latitude`}
+                        >
+                            Latitude
+                        </label>
+                        <Input
+                            id={`${ids}-latitude`}
+                            inputMode="decimal"
+                            onChange={(event) =>
+                                setLatitude(event.target.value)
+                            }
+                            placeholder="51.51"
+                            value={latitude}
+                        />
+                    </div>
+                    <div className="space-y-1">
+                        <label
+                            className="text-muted-foreground text-xs"
+                            htmlFor={`${ids}-longitude`}
+                        >
+                            Longitude
+                        </label>
+                        <Input
+                            id={`${ids}-longitude`}
+                            inputMode="decimal"
+                            onChange={(event) =>
+                                setLongitude(event.target.value)
+                            }
+                            placeholder="-0.13"
+                            value={longitude}
+                        />
+                    </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                    <Button
+                        onClick={fillFromBrowser}
+                        size="sm"
+                        variant="outline"
+                    >
+                        <LocateFixedIcon data-icon="inline-start" />
+                        Use this browser's location
+                    </Button>
+                    <Button
+                        disabled={busy !== null}
+                        onClick={() => void saveLocation()}
+                        size="sm"
+                    >
+                        Save location
+                    </Button>
+                    <Button
+                        disabled={busy !== null}
+                        onClick={() => void clearLocation()}
+                        size="sm"
+                        variant="ghost"
+                    >
+                        Clear location
+                    </Button>
+                </div>
+            </div>
+            {error ? (
+                <p className="text-destructive text-sm" role="alert">
+                    {error}
+                </p>
+            ) : null}
+        </>
+    )
+}

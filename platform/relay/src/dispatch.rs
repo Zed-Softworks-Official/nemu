@@ -250,6 +250,19 @@ pub(crate) enum ControllerRequest {
     /// [`LocalLinkOnly`]: a browser's offer for a link to the Updater.
     #[serde(rename = "openUpdaterLink")]
     OpenUpdaterLink { offer: String },
+    #[serde(rename = "getHomeTimezone")]
+    GetHomeTimezone,
+    /// Owner-only.
+    #[serde(rename = "setHomeTimezone")]
+    SetHomeTimezone { timezone: String },
+    #[serde(rename = "getHomeLocation")]
+    GetHomeLocation,
+    /// Owner-only. Core rounds the coordinates before storing them.
+    #[serde(rename = "setHomeLocation")]
+    SetHomeLocation { latitude: f64, longitude: f64 },
+    /// Owner-only.
+    #[serde(rename = "clearHomeLocation")]
+    ClearHomeLocation,
 }
 
 impl ControllerRequest {
@@ -279,6 +292,8 @@ impl ControllerRequest {
                 | ControllerRequest::TailServiceLog { .. }
                 | ControllerRequest::EndServiceLogTail { .. }
                 | ControllerRequest::OpenUpdaterLink { .. }
+                | ControllerRequest::GetHomeTimezone
+                | ControllerRequest::GetHomeLocation
         )
     }
 
@@ -526,6 +541,29 @@ pub(crate) async fn dispatch(
                 Err(error) => error_message(error.code(), error.message()),
             }
         }
+        ControllerRequest::GetHomeTimezone => body_outcome(
+            "homeTimezone",
+            nemu_home::home_timezone::read_for_client(&state.home, auth).await,
+        ),
+        ControllerRequest::SetHomeTimezone { timezone } => body_outcome(
+            "homeTimezone",
+            nemu_home::home_timezone::set_for_client(&state.home, auth, &timezone).await,
+        ),
+        ControllerRequest::GetHomeLocation => body_outcome(
+            "homeLocation",
+            nemu_home::home_location::read_for_client(&state.home, auth).await,
+        ),
+        ControllerRequest::SetHomeLocation {
+            latitude,
+            longitude,
+        } => body_outcome(
+            "homeLocation",
+            nemu_home::home_location::set_for_client(&state.home, auth, latitude, longitude).await,
+        ),
+        ControllerRequest::ClearHomeLocation => body_outcome(
+            "homeLocation",
+            nemu_home::home_location::clear_for_client(&state.home, auth).await,
+        ),
         ControllerRequest::GetHomeMeterDesignation => {
             match nemu_home::capabilities::home_meter::read_designation_for_client(
                 &state.home,

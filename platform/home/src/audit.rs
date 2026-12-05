@@ -36,6 +36,10 @@ pub enum AuditKind {
     /// (`open_claim_window`) and the First-Owner claim that closes it
     /// (`first_owner_claim`).
     ClaimWindow,
+    /// An Owner set the Home timezone (NEM-415).
+    HomeTimezoneChange,
+    /// An Owner set or cleared the Home location (NEM-415).
+    HomeLocationChange,
 }
 
 impl AuditKind {
@@ -54,6 +58,8 @@ impl AuditKind {
             Self::RoomDeletion => "room_deletion",
             Self::AccessClientApproval => "access_client_approval",
             Self::ClaimWindow => "claim_window",
+            Self::HomeTimezoneChange => "home_timezone_change",
+            Self::HomeLocationChange => "home_location_change",
         }
     }
 }

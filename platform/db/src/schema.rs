@@ -320,6 +320,15 @@ diesel::table! {
 }
 
 diesel::table! {
+    home_location (singleton) {
+        singleton -> Bool,
+        latitude -> Float8,
+        longitude -> Float8,
+        updated_at -> Timestamptz,
+    }
+}
+
+diesel::table! {
     home_meter_designation_periods (id) {
         id -> Uuid,
         effective_from -> Timestamptz,
@@ -502,6 +511,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     history_gaps,
     history_missing_intervals,
     history_retention_checkpoints,
+    home_location,
     home_meter_designation_periods,
     home_timezone_periods,
     invitation_outbox,
