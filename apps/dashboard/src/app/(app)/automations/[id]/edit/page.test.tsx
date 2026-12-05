@@ -2,6 +2,7 @@ import type { FakeController } from '@nemu/controller/testing'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { chooseOption } from '~/components/automations/select-testing'
 import {
     automationHome,
     DOOR_OPEN,
@@ -93,18 +94,18 @@ describe('Editing an Automation', () => {
         const user = await renderEdit(controller, created.id)
 
         const action = screen.getByRole('group', { name: 'Action 1' })
-        expect(
-            within(action).getByRole('option', {
-                name: 'Heater Plug (removed)',
-            })
-        ).toBeInTheDocument()
+        expect(within(action).getByLabelText('Device')).toHaveTextContent(
+            'Heater Plug (removed)'
+        )
         expect(
             screen.getByText("Action 1: Heater Plug can't be set.")
         ).toBeInTheDocument()
 
-        await user.selectOptions(within(action).getByLabelText('Device'), [
-            PORCH_LIGHT_ID,
-        ])
+        await chooseOption(
+            user,
+            within(action).getByLabelText('Device'),
+            'Porch Light'
+        )
         expect(within(action).getByLabelText('Set On/off')).toBeChecked()
         await user.click(
             screen.getByRole('button', { name: 'Save Automation' })
