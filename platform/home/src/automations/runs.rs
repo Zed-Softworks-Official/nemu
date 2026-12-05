@@ -20,6 +20,7 @@ use super::store::{self, account_ref, interact};
 use crate::caller::AuthenticatedClient;
 use crate::commands::{CommandError, FinalCommandOutcome, execute_set};
 use crate::db::schema::automation_runs as runs;
+use crate::devices::command_payload;
 use crate::error::{Error, Result};
 use crate::events::DeviceEvent;
 use crate::ledger::{self, CommandOutcome};
@@ -467,7 +468,8 @@ pub(crate) async fn run(
     for (action, sent) in automation.actions.iter().zip(&run.actions) {
         let home = home.clone();
         let (position, command_id) = (sent.position, sent.command_id.clone());
-        let (device_id, payload) = (action.device_id, JsonValue::Object(action.payload.clone()));
+        // A strip's outlet is set as `{ outlet, state }`.
+        let (device_id, payload) = (action.device_id, command_payload(&action.payload));
         sends.spawn(async move {
             let sent = execute_set(&home, &command_id, device_id, payload, chain_depth).await;
             (position, sent)
