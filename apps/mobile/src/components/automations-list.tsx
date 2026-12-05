@@ -1,5 +1,14 @@
-import { useController, useControllerFeature } from '@nemu/controller'
+import {
+    useController,
+    useControllerFeature,
+    useControllerSession,
+} from '@nemu/controller'
+import {
+    AUTOMATION_LIMIT_TEXT,
+    atAutomationLimit,
+} from '@nemu/controller/automation-checks'
 import { useStateFieldsIfAny } from '@nemu/controller/automation-hooks'
+import { rereadsAutomationList } from '@nemu/controller/automation-pushes'
 import {
     instantText,
     needsAttentionText,
@@ -7,14 +16,16 @@ import {
     type TextLookup,
     triggersSummary,
 } from '@nemu/controller/automation-text'
+import { useHomeTimeAndPlace } from '@nemu/controller/home-time-and-place'
 import type { AutomationSummary } from '@nemu/protocol'
 import { useRouter, useSegments } from 'expo-router'
 import { useCallback, useEffect, useState } from 'react'
 import { Pressable, View } from 'react-native'
 import { useHomeControl } from '~/components/home-control'
+import { HomeTimeAndPlace } from '~/components/home-time-and-place'
+import { MembershipRoleProvider } from '~/components/membership-role'
 import { Button } from '~/components/ui/button'
 import { Text } from '~/components/ui/text'
-import { useHomeTimeAndPlace } from '~/components/use-home-time-and-place'
 import { errorMessage } from '~/lib/connection'
 import { automationSheetHref, newAutomationSheetHref } from '~/lib/tab-routes'
 
@@ -58,14 +69,7 @@ function useAutomationList() {
     useEffect(() => {
         void refresh()
         return connection.subscribeEvents((event) => {
-            if (
-                event.type === 'automationChanged' ||
-                event.type === 'automationRunFinished' ||
-                // Core dropped some pushes (NEM-440).
-                event.type === 'homeEventsMissed'
-            ) {
-                void refresh()
-            }
+            if (rereadsAutomationList(event)) void refresh()
         })
     }, [connection, refresh])
 
@@ -78,6 +82,10 @@ function AutomationList() {
     const { automations, error } = useAutomationList()
     const { loaded } = useHomeTimeAndPlace()
     const timezone = loaded?.timezone.timezone ?? null
+    // The first time an Owner opens Automations with no Home timezone, the
+    // form pre-filled with this phone's timezone; nothing is saved until
+    // they save it (story 49).
+    const owner = useControllerSession()?.role === 'owner'
     const { devices } = useHomeControl()
     const lookup: TextLookup = {
         deviceName: (deviceId) =>
@@ -88,15 +96,33 @@ function AutomationList() {
 
     return (
         <View className="gap-4">
-            <View className="flex-row">
-                <Button
-                    onPress={() =>
-                        router.push(newAutomationSheetHref(segments))
-                    }
-                    title="New Automation"
-                    variant="outline"
-                />
-            </View>
+            {owner && loaded?.timezone.timezone === null ? (
+                <View accessibilityLabel="Set up schedules" className="gap-3">
+                    <Text className="text-muted-foreground">
+                        Set the Home timezone so Automations can run at set
+                        times. This phone’s timezone is filled in: check it,
+                        then save.
+                    </Text>
+                    <MembershipRoleProvider>
+                        <HomeTimeAndPlace />
+                    </MembershipRoleProvider>
+                </View>
+            ) : null}
+            {automations !== null && atAutomationLimit(automations.length) ? (
+                <Text className="text-muted-foreground">
+                    {AUTOMATION_LIMIT_TEXT}
+                </Text>
+            ) : (
+                <View className="flex-row">
+                    <Button
+                        onPress={() =>
+                            router.push(newAutomationSheetHref(segments))
+                        }
+                        title="New Automation"
+                        variant="outline"
+                    />
+                </View>
+            )}
             {error ? (
                 <Text accessibilityRole="alert" className="text-destructive">
                     {error}

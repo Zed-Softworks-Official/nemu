@@ -1,4 +1,5 @@
 import { ControllerProvider } from '@nemu/controller'
+import { deviceTimezone } from '@nemu/controller/home-time-and-place'
 import {
     FakeController,
     fakeAccessClientKeyStore,
@@ -239,6 +240,60 @@ describe.each([
         ).toBeTruthy()
         expect(second.getByText('Off')).toBeTruthy()
         expect(second.getByText('Not run yet')).toBeTruthy()
+    })
+
+    it("offers an Owner the phone's timezone when the Home has none, saving only when they do (story 49)", async () => {
+        const phone = deviceTimezone()
+        const controller = home()
+        controller.automations.timezone = null
+        controller.role = 'owner'
+
+        await openList(controller)
+
+        const setup = within(await screen.findByLabelText('Set up schedules'))
+        expect(setup.getByLabelText('Home timezone').props.value).toBe(phone)
+        expect(controller.automations.timezone).toBeNull()
+        await act(async () => {
+            fireEvent.press(
+                setup.getByRole('button', { name: 'Save timezone' })
+            )
+        })
+        await waitFor(() => expect(controller.automations.timezone).toBe(phone))
+        await waitFor(() =>
+            expect(screen.queryByLabelText('Set up schedules')).toBeNull()
+        )
+    })
+
+    it('offers a Member no timezone form', async () => {
+        const controller = home()
+        controller.automations.timezone = null
+        controller.role = 'member'
+
+        await openList(controller)
+
+        await screen.findByRole('button', { name: 'New Automation' })
+        expect(screen.queryByLabelText('Set up schedules')).toBeNull()
+    })
+
+    it('says when the Home is at its Automation limit instead of offering a new one', async () => {
+        const controller = home()
+        for (let index = 0; index < 200; index++) {
+            controller.automations.create({
+                ...MORNING,
+                name: `Automation ${index}`,
+            })
+        }
+
+        await openList(controller)
+
+        expect(
+            await screen.findByText(
+                'This Home has 200 Automations, the most it can have. Delete one to add another.'
+            )
+        ).toBeTruthy()
+        expect(
+            screen.queryByRole('button', { name: 'New Automation' })
+        ).toBeNull()
     })
 
     async function openAutomation(controller: FakeController, name: string) {

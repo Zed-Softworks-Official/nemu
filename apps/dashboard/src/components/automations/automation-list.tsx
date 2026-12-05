@@ -1,6 +1,10 @@
 'use client'
 
-import { useController } from '@nemu/controller'
+import { useController, useControllerSession } from '@nemu/controller'
+import {
+    AUTOMATION_LIMIT_TEXT,
+    atAutomationLimit,
+} from '@nemu/controller/automation-checks'
 import { useStateFieldsIfAny } from '@nemu/controller/automation-hooks'
 import {
     instantText,
@@ -9,7 +13,7 @@ import {
     type TextLookup,
     triggersSummary,
 } from '@nemu/controller/automation-text'
-import { AUTOMATION_LIMITS, type AutomationSummary } from '@nemu/protocol'
+import type { AutomationSummary } from '@nemu/protocol'
 import { Badge } from '@nemu/ui/components/badge'
 import { Button } from '@nemu/ui/components/button'
 import {
@@ -24,11 +28,33 @@ import { Skeleton } from '@nemu/ui/components/skeleton'
 import { PlusIcon, TriangleAlertIcon, WorkflowIcon } from 'lucide-react'
 import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
+import { HomeTimeAndPlace } from '~/components/dashboard/home-time-and-place'
 import {
     failureText,
     useAutomationEvents,
     useHomeClock,
 } from './automations-gate'
+
+/**
+ * The first time an Owner opens Automations and the Home has no timezone,
+ * the Home time and place form, pre-filled with this browser's timezone
+ * (story 49). Nothing is saved until the Owner saves it; the location is
+ * filled from the browser only when they ask.
+ */
+export function HomeTimezoneSetup() {
+    const session = useControllerSession()
+    const { timezone } = useHomeClock()
+    if (session?.role !== 'owner' || timezone.timezone !== null) return null
+    return (
+        <section aria-label="Set up schedules" className="space-y-3">
+            <p className="text-muted-foreground text-sm">
+                Set the Home timezone so Automations can run at set times. This
+                browser's timezone is filled in: check it, then save.
+            </p>
+            <HomeTimeAndPlace />
+        </section>
+    )
+}
 
 /** Every Automation in the Home, kept current by Automation pushes. */
 export function AutomationList() {
@@ -69,12 +95,8 @@ export function AutomationList() {
         )
     }
 
-    const full = automations.length >= AUTOMATION_LIMITS.automations
-    const newButton = full ? (
-        <p className="text-muted-foreground text-sm">
-            This Home has {AUTOMATION_LIMITS.automations} Automations, the most
-            it can have. Delete one to add another.
-        </p>
+    const newButton = atAutomationLimit(automations.length) ? (
+        <p className="text-muted-foreground text-sm">{AUTOMATION_LIMIT_TEXT}</p>
     ) : (
         <Button asChild size="sm">
             <Link href="/automations/new">
