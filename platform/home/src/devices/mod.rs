@@ -5,13 +5,17 @@ mod protocol;
 pub(crate) mod registry;
 pub(crate) mod setup_store;
 pub(crate) mod state_cache;
+mod state_fields;
+mod state_report;
 
 pub use descriptor::DeviceDescriptor;
 pub use device_type::DeviceType;
 pub use limits::{DeviceLimits, ValueRange};
 pub use protocol::Protocol;
 pub use registry::DeviceRegistry;
-pub use state_cache::StateCache;
+pub use state_cache::{DeviceStateChange, StateCache};
+pub use state_fields::{FieldValue, StateField, describe, state_fields};
+pub use state_report::record_state;
 
 /// A Device row as the registry holds it.
 pub use nemu_db::models::Device;

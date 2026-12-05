@@ -159,6 +159,7 @@ diesel::table! {
         claimed_at -> Nullable<Timestamptz>,
         created_at -> Timestamptz,
         updated_at -> Timestamptz,
+        chain_depth -> Int2,
     }
 }
 
