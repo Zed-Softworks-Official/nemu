@@ -21,11 +21,7 @@ pub enum TimeTrigger {
     Sun(SunTime),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SunEvent {
-    Sunrise,
-    Sunset,
-}
+pub use super::model::SunEvent;
 
 /// A sun event shifted by `offset_minutes` (negative is earlier).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -199,7 +195,7 @@ pub fn in_window(
     let tz = timezone_at(periods, at)?;
     let edge_on = |edge: WindowEdge, date: NaiveDate| match edge {
         WindowEdge::At(time) => Some(resolve_local(tz, date.and_time(time))),
-        WindowEdge::Sun(sun) => location.and_then(|location| sun_time(sun, date, location)),
+        WindowEdge::Sun(sun) => location.and_then(|location| sun_time(sun, date, location, tz)),
     };
     let today = at.with_timezone(&tz).date_naive();
     // The window that opened yesterday may wrap into today.
@@ -249,7 +245,7 @@ fn occurrence(
             .contains(date.weekday())
             .then(|| resolve_local(tz, date.and_time(*at))),
         TimeTrigger::Once { at } => (at.date() == date).then(|| resolve_local(tz, *at)),
-        TimeTrigger::Sun(sun) => location.and_then(|location| sun_time(*sun, date, location)),
+        TimeTrigger::Sun(sun) => location.and_then(|location| sun_time(*sun, date, location, tz)),
     }
 }
 
@@ -259,15 +255,26 @@ fn occurrence(
 /// This is NOAA's solar calculation (Meeus, *Astronomical Algorithms*),
 /// with the usual 0.833° allowance for refraction and the sun's radius,
 /// evaluated again at the event so the sun's motion during the day counts.
+///
+/// The events are those around solar noon nearest local noon on `date` in
+/// `tz`. Where the UTC offset and the longitude sit on opposite sides of
+/// the date line (Pacific/Apia, Pacific/Kiritimati), that solar day starts
+/// on a different UTC date than the local one.
 pub fn sun_event(
     event: SunEvent,
     date: NaiveDate,
     location: HomeLocation,
+    tz: Tz,
 ) -> Option<DateTime<Utc>> {
-    let midnight = date.and_time(NaiveTime::MIN).and_utc();
+    let solar_noon_minutes = 720.0 - 4.0 * location.longitude;
+    let local_noon = resolve_local(tz, date.and_time(NaiveTime::from_hms_opt(12, 0, 0)?));
+    let utc_midnight = date.and_time(NaiveTime::MIN).and_utc();
+    let solar_noon = utc_midnight + TimeDelta::seconds((solar_noon_minutes * 60.0) as i64);
+    let days_off = ((local_noon - solar_noon).num_seconds() as f64 / 86_400.0).round() as i64;
+    let midnight = utc_midnight + TimeDelta::days(days_off);
     let midnight_julian_day = midnight.timestamp() as f64 / 86_400.0 + UNIX_EPOCH_JULIAN_DAY;
-    // Minutes after UTC midnight, starting from solar noon.
-    let mut minutes = 720.0 - 4.0 * location.longitude;
+    // Minutes after that UTC midnight, starting from solar noon.
+    let mut minutes = solar_noon_minutes;
     for _ in 0..3 {
         let sun = SolarPosition::at(midnight_julian_day + minutes / 1_440.0);
         let hour_angle = horizon_hour_angle(location.latitude, sun.declination)?;
@@ -280,9 +287,14 @@ pub fn sun_event(
     Some(midnight + TimeDelta::seconds((minutes * 60.0).round() as i64))
 }
 
-/// A sun event on local `date`, shifted by its offset.
-fn sun_time(sun: SunTime, date: NaiveDate, location: HomeLocation) -> Option<DateTime<Utc>> {
-    sun_event(sun.event, date, location)
+/// A sun event on local `date` in `tz`, shifted by its offset.
+fn sun_time(
+    sun: SunTime,
+    date: NaiveDate,
+    location: HomeLocation,
+    tz: Tz,
+) -> Option<DateTime<Utc>> {
+    sun_event(sun.event, date, location, tz)
         .map(|instant| instant + TimeDelta::minutes(i64::from(sun.offset_minutes)))
 }
 
@@ -991,7 +1003,11 @@ mod tests {
         let midwinter = NaiveDate::from_ymd_opt(2026, 12, 21).unwrap();
         for date in [midsummer, midwinter] {
             for event in [SunEvent::Sunrise, SunEvent::Sunset] {
-                assert_eq!(sun_event(event, date, TROMSO), None, "{event:?} on {date}");
+                assert_eq!(
+                    sun_event(event, date, TROMSO, chrono_tz::Europe::Oslo),
+                    None,
+                    "{event:?} on {date}"
+                );
             }
         }
         // A sun trigger waits for the polar night or day to end.
@@ -1113,6 +1129,61 @@ mod tests {
             ),
             Ok(true)
         );
+    }
+
+    /// Where the UTC offset and the longitude sit on opposite sides of the
+    /// date line, sun events are still those of the local calendar day, and
+    /// a sunset-to-sunrise window holds from local midnight to sunrise.
+    #[test]
+    fn sun_events_follow_the_local_day_across_the_date_line() {
+        let dark = window(
+            sun_edge(SunEvent::Sunset, 0),
+            sun_edge(SunEvent::Sunrise, 0),
+        );
+        let homes = [
+            ("Pacific/Apia", -13.8333, -171.7667),
+            ("Pacific/Tongatapu", -21.1393, -175.2049),
+            ("Pacific/Kiritimati", 1.8721, -157.4278),
+            ("Pacific/Chatham", -43.9535, -176.5597),
+        ];
+        let date = NaiveDate::from_ymd_opt(2026, 12, 21).unwrap();
+        for (timezone, latitude, longitude) in homes {
+            let tz: Tz = timezone.parse().unwrap();
+            let location = HomeLocation {
+                latitude,
+                longitude,
+            };
+            let local = |instant: DateTime<Utc>| instant.with_timezone(&tz).naive_local();
+            let sunrise = local(sun_event(SunEvent::Sunrise, date, location, tz).unwrap());
+            let sunset = local(sun_event(SunEvent::Sunset, date, location, tz).unwrap());
+            assert_eq!(sunrise.date(), date, "{timezone} sunrise {sunrise}");
+            assert_eq!(sunset.date(), date, "{timezone} sunset {sunset}");
+            assert!(
+                (time(5, 0)..time(8, 0)).contains(&sunrise.time()),
+                "{timezone} sunrise {sunrise}"
+            );
+            assert!(
+                (time(18, 0)..time(22, 0)).contains(&sunset.time()),
+                "{timezone} sunset {sunset}"
+            );
+
+            let periods = home_in(timezone);
+            let at = |hour, min| resolve_local(tz, date.and_time(time(hour, min)));
+            for (instant, inside) in [
+                (at(0, 0), true),
+                (at(2, 0), true),
+                (at(4, 30), true),
+                (at(12, 0), false),
+                (at(23, 0), true),
+            ] {
+                assert_eq!(
+                    in_window(&dark, &periods, Some(location), instant),
+                    Ok(inside),
+                    "{timezone} at {}",
+                    local(instant)
+                );
+            }
+        }
     }
 
     #[test]

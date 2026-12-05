@@ -422,7 +422,7 @@ fn time_trigger(trigger: &Trigger) -> Option<TimeTrigger> {
             offset_minutes,
             ..
         } => Some(TimeTrigger::Sun(schedule::SunTime {
-            event: (*event).into(),
+            event: *event,
             offset_minutes: i32::try_from(*offset_minutes).ok()?,
         })),
         Trigger::State { .. } => None,

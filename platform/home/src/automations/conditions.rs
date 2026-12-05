@@ -167,7 +167,7 @@ fn window_edge(point: &TimePoint) -> WindowEdge {
             event,
             offset_minutes,
         } => WindowEdge::Sun(SunTime {
-            event: (*event).into(),
+            event: *event,
             offset_minutes: i32::try_from(*offset_minutes).unwrap_or(0),
         }),
     }
