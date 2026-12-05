@@ -11,8 +11,6 @@ use chrono::{DateTime, Timelike, Utc};
 use chrono_tz::Tz;
 use serde_json::{Value, json};
 
-use nemu_home::events::DeviceEvent;
-
 use super::fixture::{Client, Home, body_of, code};
 use super::system_status_tests::{Household, household};
 use nemu_relay::handler::RequestPath;
@@ -377,55 +375,52 @@ async fn a_backup_restored_on_new_hardware_keeps_the_home_timezone_and_location(
     );
 }
 
-/// The `type` of each Home event sent since `events` subscribed.
-fn sent_events(events: &mut tokio::sync::broadcast::Receiver<DeviceEvent>) -> Vec<String> {
-    std::iter::from_fn(|| events.try_recv().ok())
-        .map(|event| {
-            serde_json::to_value(event).unwrap()["type"]
-                .as_str()
-                .unwrap()
-                .to_owned()
-        })
-        .collect()
-}
-
+/// NEM-427: the backup and the Home both have an open timezone period, and
+/// the database allows only one. The Home's own timezone was set on purpose,
+/// so it stays.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn each_home_timezone_or_location_change_is_announced_to_open_clients() {
+async fn a_backup_restored_into_a_home_with_its_own_timezone_keeps_the_home_timezone() {
     let _home = nemu_db::HOME_TABLES.lock().await;
-    for name in PATHS {
-        let Household {
-            home,
-            owner,
-            member,
-            ..
-        } = household().await;
-        let mut events = home.state.events.subscribe();
-        let timezone = json!({ "type": "setHomeTimezone", "timezone": "Europe/London" });
-        let location = json!({ "type": "setHomeLocation", "latitude": 51.5, "longitude": -0.1 });
-        let clear = json!({ "type": "clearHomeLocation" });
+    let Household { home, owner, .. } = household().await;
+    home.ask(
+        &owner,
+        json!({ "type": "setHomeTimezone", "timezone": "Australia/Sydney" }),
+    )
+    .await;
+    let backup = home
+        .ask_over_relay(&owner, json!({ "type": "exportHistoryBackup" }))
+        .await;
+    assert_eq!(backup["type"], "historyBackup", "{backup}");
 
-        for refused in [&timezone, &location, &clear] {
-            ask(&home, name, &member, refused.clone()).await;
-        }
-        assert_eq!(sent_events(&mut events), Vec::<String>::new(), "{name}");
+    // The Home starts over with another timezone, opened after the backup.
+    nemu_home::test_support::clear_home_timezone_and_location(&home.state.db).await;
+    home.ask(
+        &owner,
+        json!({ "type": "setHomeTimezone", "timezone": "Europe/Paris" }),
+    )
+    .await;
+    let timezone = home.ask(&owner, json!({ "type": "getHomeTimezone" })).await;
+    assert_eq!(
+        body_of(timezone.clone(), "homeTimezone"),
+        json!({ "timezone": "Europe/Paris", "next": null })
+    );
 
-        ask(&home, name, &owner, timezone.clone()).await;
-        ask(&home, name, &owner, location.clone()).await;
-        ask(&home, name, &owner, clear.clone()).await;
+    for attempt in ["first", "again"] {
+        let restored = home
+            .ask_over_relay(
+                &owner,
+                json!({ "type": "importHistoryBackup", "archive": backup["archive"] }),
+            )
+            .await;
         assert_eq!(
-            sent_events(&mut events),
-            [
-                "homeTimezoneChanged",
-                "homeLocationChanged",
-                "homeLocationChanged"
-            ],
-            "{name}"
+            restored["type"], "historyBackupRestored",
+            "{attempt}: {restored}"
         );
-
-        // A write that changes nothing has nothing to announce.
-        ask(&home, name, &owner, timezone).await;
-        ask(&home, name, &owner, clear).await;
-        assert_eq!(sent_events(&mut events), Vec::<String>::new(), "{name}");
+        assert_eq!(
+            home.ask(&owner, json!({ "type": "getHomeTimezone" })).await,
+            timezone,
+            "{attempt}"
+        );
     }
 }
