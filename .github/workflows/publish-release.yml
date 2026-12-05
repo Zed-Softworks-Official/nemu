@@ -114,7 +114,7 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.100.0
+          toolchain: 1.100.1
 
       - name: Build publish-release
         run: cargo build --release --locked --bin publish-release --manifest-path platform/updater/Cargo.toml
@@ -189,7 +189,7 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.100.0
+          toolchain: 1.100.1
 
       - name: Build the Updater binary
         # From the repo root, so platform/rust-toolchain.toml does not make
@@ -307,7 +307,7 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.100.0
+          toolchain: 1.100.1
 
       - name: Build publish-release
         run: cargo build --release --locked --bin publish-release --manifest-path platform/updater/Cargo.toml
