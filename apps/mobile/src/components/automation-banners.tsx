@@ -78,6 +78,7 @@ function Banner({
                 <View className="flex-row gap-2">
                     <Button
                         accessibilityHint="Opens the Automation"
+                        accessibilityLabel={`View: ${title}`}
                         onPress={() =>
                             router.push(
                                 automationSheetHref(segments, automationId)
@@ -89,6 +90,7 @@ function Banner({
                     />
                     <Button
                         accessibilityHint={`Hides “${title}” on this phone`}
+                        accessibilityLabel={`Dismiss: ${title}`}
                         onPress={onDismiss}
                         size="sm"
                         title="Dismiss"

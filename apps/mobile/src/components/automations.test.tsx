@@ -230,7 +230,7 @@ describe.each([
         ).toBeTruthy()
         expect(
             first.getByText(
-                'Needs attention: Reading Lamp was removed. Edit it to fix.'
+                'Needs attention: Reading Lamp was removed. Edit the Automation to fix it.'
             )
         ).toBeTruthy()
 

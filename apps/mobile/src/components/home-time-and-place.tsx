@@ -47,7 +47,9 @@ function HomeTimeAndPlaceSection({ owner }: { owner: boolean }) {
 
     return (
         <View className="gap-3">
-            <Text className="font-semibold text-lg">Home time and place</Text>
+            <Text className="font-semibold text-foreground text-lg">
+                Home time and place
+            </Text>
             <Text className="text-muted-foreground text-sm">
                 Schedules run in the Home timezone. Sunrise and sunset use the
                 Home location, rounded to about 1 km. Both stay on the
