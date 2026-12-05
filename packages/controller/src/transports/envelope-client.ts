@@ -33,6 +33,7 @@ import {
     type Device,
     type DeviceCommand,
     type DeviceEvent,
+    type DeviceStateFields,
     type HealthTrendPage,
     type HistoryQuery,
     type HistoryQueryRead,
@@ -904,6 +905,16 @@ export class EnvelopeClient implements ControllerTransport {
                 'list Automations'
             )
         ).automations
+    }
+
+    async listDeviceStateFields(): Promise<DeviceStateFields[]> {
+        return (
+            await this.expect(
+                { type: 'listDeviceStateFields' },
+                'deviceStateFields',
+                "read the Devices' state fields"
+            )
+        ).devices
     }
 
     async getAutomation(automationId: string): Promise<Automation> {

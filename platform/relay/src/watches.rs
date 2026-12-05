@@ -404,9 +404,12 @@ impl CapabilityPushes {
 }
 
 /// Whether a Home event goes to the watches. Only the Protocol-neutral
-/// commissioning step does: capability changes come from their own
-/// subscription, and the older commissioning and interview events carry free
-/// text, so they stay on the LAN WebSocket.
+/// commissioning step and Automation changes (ids only) do: capability
+/// changes come from their own subscription, and the older commissioning and
+/// interview events carry free text, so they stay on the LAN WebSocket.
 fn relay_pushes(event: &DeviceEvent) -> bool {
-    matches!(event, DeviceEvent::CommissioningStep(_))
+    matches!(
+        event,
+        DeviceEvent::CommissioningStep(_) | DeviceEvent::AutomationChanged { .. }
+    )
 }

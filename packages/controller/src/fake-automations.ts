@@ -21,12 +21,14 @@ import {
     type Condition,
     type Device,
     type DeviceEvent,
+    type DeviceStateFields,
     type HomeLocation,
     type HomeTimezone,
     type NeedsAttention,
     type RunOutcome,
     roundCoordinate,
     type SessionRole,
+    type StateField,
     type Trigger,
     type TriggerInput,
 } from '@nemu/protocol'
@@ -78,6 +80,19 @@ function usesSun(
     )
 }
 
+function defaultStateFields(device: Device): StateField[] {
+    const state = device.state?.state
+    if (state !== 'ON' && state !== 'OFF') return []
+    return [
+        {
+            name: 'state',
+            observable: true,
+            settable: true,
+            value: { kind: 'enum', values: ['ON', 'OFF'] },
+        },
+    ]
+}
+
 function runOutcome(actions: ActionOutcome[]): RunOutcome {
     const confirmed = actions.filter(
         ({ outcome }) => outcome === 'confirmed'
@@ -113,6 +128,11 @@ export class FakeAutomations {
      * doesn't accept (`field_not_settable`).
      */
     saveRefusal: ((input: AutomationInput) => ApiError | null) | null = null
+    /**
+     * Each Device's state fields, by Device id. A Device not here gets an
+     * on/off `state` when it reports one, as Core describes a switch.
+     */
+    readonly stateFields = new Map<string, StateField[]>()
     /** Automation, timezone and location requests that reached the Controller. */
     readonly requests: Array<{ type: string; via: 'lan' | 'relay' }> = []
     /** Commands Automation runs sent, in order. */
@@ -532,6 +552,16 @@ export class FakeAutomations {
     markNeedsAttention(automationId: string, needs: NeedsAttention): void {
         this.require(automationId).needsAttention = structuredClone(needs)
         this.changed(automationId, 'updated')
+    }
+
+    /** Every Device's state fields, as `listDeviceStateFields` lists them. */
+    deviceStateFields(): DeviceStateFields[] {
+        return this.host.devices().map((device) => ({
+            deviceId: device.id,
+            fields: structuredClone(
+                this.stateFields.get(device.id) ?? defaultStateFields(device)
+            ),
+        }))
     }
 
     private deviceName(deviceId: string): string {

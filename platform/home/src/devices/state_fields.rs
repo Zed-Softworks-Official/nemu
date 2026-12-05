@@ -12,8 +12,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use uuid::Uuid;
 
+use crate::caller::AuthenticatedClient;
 use crate::capabilities::CapabilityKind;
 use crate::devices::{DeviceLimits, DeviceType, ValueRange};
+use crate::error::Result;
+use crate::members::require_active_member;
 use crate::state::Home;
 
 /// One top-level key of a Device's state.
@@ -198,6 +201,45 @@ pub async fn state_fields(home: &Home, device_id: Uuid) -> Option<Vec<StateField
         reported.as_ref(),
         &capabilities,
     ))
+}
+
+/// One Device's state fields, as `listDeviceStateFields` lists them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceStateFields {
+    pub device_id: Uuid,
+    pub fields: Vec<StateField>,
+}
+
+/// The `deviceStateFields` reply body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DeviceStateFieldsList {
+    pub devices: Vec<DeviceStateFields>,
+}
+
+/// Any Membership reads every Device's state fields, so an Automation
+/// editor offers only what each Device reports and accepts.
+pub async fn list_state_fields_for_client(
+    home: &Home,
+    auth: &AuthenticatedClient,
+) -> Result<DeviceStateFieldsList> {
+    require_active_member(home, auth).await?;
+    let mut ids: Vec<Uuid> = home
+        .registry
+        .list()
+        .await
+        .iter()
+        .map(|device| device.id)
+        .collect();
+    ids.sort();
+    let mut devices = Vec::with_capacity(ids.len());
+    for device_id in ids {
+        // A Device that left since the list was read is simply left out.
+        if let Some(fields) = state_fields(home, device_id).await {
+            devices.push(DeviceStateFields { device_id, fields });
+        }
+    }
+    Ok(DeviceStateFieldsList { devices })
 }
 
 #[cfg(test)]

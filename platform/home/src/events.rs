@@ -73,6 +73,23 @@ pub enum DeviceEvent {
     /// carries only enums (`commissioning_progress.rs`).
     #[serde(rename = "commissioningStep")]
     CommissioningStep(crate::commissioning_progress::CommissioningProgress),
+    /// An Automation was created, changed or deleted (NEM-416). Carries the
+    /// id only; clients read the Automation again.
+    #[serde(rename = "automationChanged")]
+    AutomationChanged {
+        #[serde(rename = "automationId")]
+        automation_id: uuid::Uuid,
+        change: AutomationChange,
+    },
+}
+
+/// What happened to an Automation, as `automationChanged` says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AutomationChange {
+    Created,
+    Updated,
+    Deleted,
 }
 
 impl DeviceEvent {
