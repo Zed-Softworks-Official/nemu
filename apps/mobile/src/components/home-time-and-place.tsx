@@ -46,9 +46,34 @@ export function HomeTimeAndPlace() {
 }
 
 function HomeTimeAndPlaceSection({ owner }: { owner: boolean }) {
-    const { getHomeTimezone, getHomeLocation } = useController()
+    const { connection, getHomeTimezone, getHomeLocation } = useController()
     const [loaded, setLoaded] = useState<Loaded | null>(null)
     const [error, setError] = useState<string | null>(null)
+
+    // Another Owner's change arrives as a push; read the setting again.
+    useEffect(() => {
+        let current = true
+        const update = (change: Partial<Loaded>) => {
+            if (current) setLoaded((was) => (was ? { ...was, ...change } : was))
+        }
+        const unsubscribe = connection.subscribeEvents((event) => {
+            if (event.type === 'homeTimezoneChanged') {
+                getHomeTimezone().then(
+                    (timezone) => update({ timezone }),
+                    () => {}
+                )
+            } else if (event.type === 'homeLocationChanged') {
+                getHomeLocation().then(
+                    (location) => update({ location }),
+                    () => {}
+                )
+            }
+        })
+        return () => {
+            current = false
+            unsubscribe()
+        }
+    }, [connection, getHomeTimezone, getHomeLocation])
 
     useEffect(() => {
         let current = true
@@ -82,7 +107,15 @@ function HomeTimeAndPlaceSection({ owner }: { owner: boolean }) {
                 </Text>
             ) : null}
             {loaded === null ? null : owner ? (
-                <OwnerForm initial={loaded} />
+                <OwnerForm
+                    current={loaded}
+                    onLocation={(location) =>
+                        setLoaded((was) => (was ? { ...was, location } : was))
+                    }
+                    onTimezone={(timezone) =>
+                        setLoaded((was) => (was ? { ...was, timezone } : was))
+                    }
+                />
             ) : (
                 <MemberView loaded={loaded} />
             )}
@@ -157,23 +190,42 @@ function Field({
     )
 }
 
-function OwnerForm({ initial }: { initial: Loaded }) {
+/** The timezone the Home is heading to; the first time, the phone's own. */
+function formTimezone(timezone: HomeTimezone): string {
+    return timezone.next?.timezone ?? timezone.timezone ?? phoneTimezone()
+}
+
+function OwnerForm({
+    current,
+    onTimezone,
+    onLocation,
+}: {
+    current: Loaded
+    onTimezone: (timezone: HomeTimezone) => void
+    onLocation: (location: HomeLocation | null) => void
+}) {
     const { status, setHomeTimezone, setHomeLocation, clearHomeLocation } =
         useController()
     const live = isConnected(status)
-    // The first time, the phone's own timezone is the likely answer.
-    const [timezone, setTimezone] = useState(
-        initial.timezone.timezone ?? phoneTimezone()
-    )
-    const [saved, setSaved] = useState(initial.timezone)
+    const saved = current.timezone
+    const [timezone, setTimezone] = useState(() => formTimezone(saved))
     const [latitude, setLatitude] = useState(
-        coordinateText(initial.location?.latitude)
+        coordinateText(current.location?.latitude)
     )
     const [longitude, setLongitude] = useState(
-        coordinateText(initial.location?.longitude)
+        coordinateText(current.location?.longitude)
     )
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState<string | null>(null)
+
+    // A saved or pushed change replaces what the form shows.
+    useEffect(() => {
+        setTimezone(formTimezone(saved))
+    }, [saved])
+    useEffect(() => {
+        setLatitude(coordinateText(current.location?.latitude))
+        setLongitude(coordinateText(current.location?.longitude))
+    }, [current.location])
 
     async function run(work: () => Promise<void>) {
         setBusy(true)
@@ -194,7 +246,7 @@ function OwnerForm({ initial }: { initial: Loaded }) {
 
     const saveTimezone = () =>
         run(async () => {
-            setSaved(await setHomeTimezone(timezone.trim()))
+            onTimezone(await setHomeTimezone(timezone.trim()))
         })
 
     const saveLocation = () =>
@@ -202,18 +254,19 @@ function OwnerForm({ initial }: { initial: Loaded }) {
             if (latitude.trim() === '' || longitude.trim() === '') {
                 throw new Error('Enter both a latitude and a longitude.')
             }
-            showLocation(
-                await setHomeLocation({
-                    latitude: roundCoordinate(Number(latitude)),
-                    longitude: roundCoordinate(Number(longitude)),
-                })
-            )
+            const location = await setHomeLocation({
+                latitude: roundCoordinate(Number(latitude)),
+                longitude: roundCoordinate(Number(longitude)),
+            })
+            showLocation(location)
+            onLocation(location)
         })
 
     const clearLocation = () =>
         run(async () => {
             await clearHomeLocation()
             showLocation(null)
+            onLocation(null)
         })
 
     const fillFromPhone = () =>

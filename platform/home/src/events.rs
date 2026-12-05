@@ -73,6 +73,12 @@ pub enum DeviceEvent {
     /// carries only enums (`commissioning_progress.rs`).
     #[serde(rename = "commissioningStep")]
     CommissioningStep(crate::commissioning_progress::CommissioningProgress),
+    /// The Home timezone or its waiting change moved. Carries nothing:
+    /// clients read it again.
+    HomeTimezoneChanged,
+    /// The Home location was set or cleared. Carries nothing: clients read
+    /// it again.
+    HomeLocationChanged,
 }
 
 impl DeviceEvent {

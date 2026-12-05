@@ -1,6 +1,6 @@
 import { useControllerFeature } from '@nemu/controller'
 import { FakeController } from '@nemu/controller/testing'
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
     DASHBOARD_ACCESS_CLIENT_ID,
@@ -168,6 +168,65 @@ describe.each([
         expect(await screen.findByText('Timezone not set')).toBeTruthy()
         expect(screen.getByText('Location not set')).toBeTruthy()
         expect(screen.queryByText('Europe/Lisbon')).toBeNull()
+    })
+
+    it("shows a Member another Owner's changes as Core announces them", async () => {
+        const controller = home({ lanReachable, role: 'member' })
+        renderWithController(<HomeTimeAndPlace />, controller)
+        expect(await screen.findByText('Timezone not set')).toBeTruthy()
+
+        act(() => {
+            controller.automations.timezone = 'Asia/Tokyo'
+            controller.emit({ type: 'homeTimezoneChanged' })
+        })
+        expect(await screen.findByText('Asia/Tokyo')).toBeTruthy()
+
+        act(() => {
+            controller.automations.location = {
+                latitude: 35.68,
+                longitude: 139.69,
+            }
+            controller.emit({ type: 'homeLocationChanged' })
+        })
+        expect(await screen.findByText('35.68, 139.69')).toBeTruthy()
+
+        act(() => {
+            controller.automations.location = null
+            controller.emit({ type: 'homeLocationChanged' })
+        })
+        expect(await screen.findByText('Location not set')).toBeTruthy()
+    })
+
+    it("refills an Owner's form with another Owner's changes", async () => {
+        const controller = home({ lanReachable })
+        controller.automations.timezone = 'Europe/London'
+        renderWithController(<HomeTimeAndPlace />, controller)
+        const timezone = await screen.findByLabelText('Home timezone')
+        await waitFor(() =>
+            expect((timezone as HTMLInputElement).value).toBe('Europe/London')
+        )
+
+        act(() => {
+            controller.automations.timezone = 'Asia/Tokyo'
+            controller.automations.location = {
+                latitude: 35.68,
+                longitude: 139.69,
+            }
+            controller.emit({ type: 'homeTimezoneChanged' })
+            controller.emit({ type: 'homeLocationChanged' })
+        })
+
+        await waitFor(() =>
+            expect(
+                (screen.getByLabelText('Home timezone') as HTMLInputElement)
+                    .value
+            ).toBe('Asia/Tokyo')
+        )
+        await waitFor(() =>
+            expect(
+                (screen.getByLabelText('Latitude') as HTMLInputElement).value
+            ).toBe('35.68')
+        )
     })
 
     it('stays hidden when the Controller does not announce Automations', async () => {
