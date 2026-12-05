@@ -15,6 +15,7 @@ import type { ComponentType } from 'react'
 import { Pressable, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
+import { HomeSwitcher } from '~/components/home-switcher'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 import { activeTab, type Tab } from '~/lib/tab-routes'
@@ -74,6 +75,8 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
     const segments = useSegments() as string[]
     const leaf = segments.at(-1)
     const focused = links.some((link) => link.name === leaf) ? leaf : 'home'
+    const closeDrawer = () =>
+        props.navigation.dispatch({ type: 'CLOSE_DRAWER' })
 
     return (
         <View className="flex-1 border-border border-l bg-background">
@@ -86,37 +89,38 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
                 }}
                 style={{ backgroundColor: 'transparent' }}
             >
-                <View className="flex-row items-start justify-between gap-3 border-border border-b px-5 pb-5">
-                    <View className="min-w-0 flex-1 gap-1">
-                        <View className="flex-row items-center gap-2">
-                            <Bolt
-                                color={colors.primary}
-                                size={18}
-                                strokeWidth={2.25}
-                            />
-                            <Text className="font-sans-semibold text-foreground text-lg">
-                                Nemu
+                <View className="gap-4 border-border border-b px-5 pb-5">
+                    <View className="flex-row items-start justify-between gap-3">
+                        <View className="min-w-0 flex-1 gap-1">
+                            <View className="flex-row items-center gap-2">
+                                <Bolt
+                                    color={colors.primary}
+                                    size={18}
+                                    strokeWidth={2.25}
+                                />
+                                <Text className="font-sans-semibold text-foreground text-lg">
+                                    Nemu
+                                </Text>
+                            </View>
+                            <Text className="text-muted-foreground text-sm">
+                                More views and settings
                             </Text>
                         </View>
-                        <Text className="text-muted-foreground text-sm">
-                            More views and settings
-                        </Text>
+                        <Pressable
+                            accessibilityLabel="Close menu"
+                            accessibilityRole="button"
+                            className="size-10 items-center justify-center rounded-sm active:bg-muted"
+                            hitSlop={8}
+                            onPress={closeDrawer}
+                        >
+                            <X
+                                color={colors.foreground}
+                                size={20}
+                                strokeWidth={2}
+                            />
+                        </Pressable>
                     </View>
-                    <Pressable
-                        accessibilityLabel="Close menu"
-                        accessibilityRole="button"
-                        className="size-10 items-center justify-center rounded-sm active:bg-muted"
-                        hitSlop={8}
-                        onPress={() =>
-                            props.navigation.dispatch({ type: 'CLOSE_DRAWER' })
-                        }
-                    >
-                        <X
-                            color={colors.foreground}
-                            size={20}
-                            strokeWidth={2}
-                        />
-                    </Pressable>
+                    <HomeSwitcher onDone={closeDrawer} />
                 </View>
 
                 <View className="gap-1 p-3">
@@ -135,9 +139,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
                                 key={link.name}
                                 onPress={() => {
                                     openLink(link.name, activeTab(segments))
-                                    props.navigation.dispatch({
-                                        type: 'CLOSE_DRAWER',
-                                    })
+                                    closeDrawer()
                                 }}
                             >
                                 <View
