@@ -3,6 +3,7 @@ import { describe, it } from 'node:test'
 
 import {
     AUTOMATION_LIMITS,
+    AUTOMATION_READ_REQUESTS,
     automationInputSchema,
     automationSchema,
     roundCoordinate,
@@ -761,6 +762,84 @@ describe('Automation pushes (NEM-410)', () => {
                 change: 'renamed',
             }).success,
             false
+        )
+    })
+})
+
+describe('Device state fields (NEM-416)', () => {
+    it('reads what each Device reports and accepts', () => {
+        assert.deepEqual(request({ type: 'listDeviceStateFields' }), {
+            type: 'listDeviceStateFields',
+        })
+        const listed = {
+            type: 'deviceStateFields',
+            devices: [
+                {
+                    deviceId: LAMP,
+                    fields: [
+                        {
+                            name: 'state',
+                            observable: true,
+                            settable: true,
+                            value: { kind: 'enum', values: ['ON', 'OFF'] },
+                        },
+                        {
+                            name: 'brightness',
+                            observable: true,
+                            settable: true,
+                            value: {
+                                kind: 'numeric',
+                                range: { min: 0, max: 254 },
+                            },
+                        },
+                        {
+                            name: 'power',
+                            observable: true,
+                            settable: false,
+                            value: { kind: 'numeric', unit: 'W' },
+                        },
+                    ],
+                },
+                {
+                    deviceId: DOOR,
+                    fields: [
+                        {
+                            name: 'contact',
+                            observable: true,
+                            settable: false,
+                            value: { kind: 'boolean' },
+                        },
+                    ],
+                },
+            ],
+        }
+        assert.deepEqual(reply(listed), listed)
+        assert.equal(
+            controllerReplySchema.safeParse({
+                type: 'deviceStateFields',
+                devices: [
+                    {
+                        deviceId: LAMP,
+                        fields: [
+                            {
+                                name: 'state',
+                                observable: true,
+                                settable: true,
+                                value: { kind: 'toggle' },
+                            },
+                        ],
+                    },
+                ],
+            }).success,
+            false
+        )
+    })
+
+    it('is a read, so it works while the Relay reconnects', () => {
+        assert.ok(
+            (AUTOMATION_READ_REQUESTS as readonly string[]).includes(
+                'listDeviceStateFields'
+            )
         )
     })
 })

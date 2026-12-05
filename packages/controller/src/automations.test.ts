@@ -380,11 +380,44 @@ for (const via of ['lan', 'relay'] as const) {
             }
         })
 
+        it('lists what each Device reports and accepts, for any Membership (NEM-416)', async () => {
+            const controller = home('member')
+            const connection = await connected(via, controller)
+            const listed = await connection.listDeviceStateFields()
+            assert.deepEqual(
+                listed.find((device) => device.deviceId === LAMP)?.fields,
+                [
+                    {
+                        name: 'state',
+                        observable: true,
+                        settable: true,
+                        value: { kind: 'enum', values: ['ON', 'OFF'] },
+                    },
+                ]
+            )
+
+            const contact = [
+                {
+                    name: 'contact',
+                    observable: true,
+                    settable: false,
+                    value: { kind: 'boolean' as const },
+                },
+            ]
+            controller.automations.stateFields.set(PLUG, contact)
+            const scripted = await connection.listDeviceStateFields()
+            assert.deepEqual(
+                scripted.find((device) => device.deviceId === PLUG)?.fields,
+                contact
+            )
+        })
+
         it('answers unsupported_action from a Controller without Automations', async () => {
             const controller = home('owner')
             controller.features = []
             const connection = await connected(via, controller)
             const requests = [
+                () => connection.listDeviceStateFields(),
                 () => connection.listAutomations(),
                 () => connection.getAutomation(LAMP),
                 () => connection.createAutomation(porchAtSeven()),

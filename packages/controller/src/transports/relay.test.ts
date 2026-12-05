@@ -1808,6 +1808,19 @@ describe('Automation requests over Relay (NEM-412)', () => {
         finishedAt: null,
     }
     const attention = [{ kind: 'schedulesPaused', since: null }]
+    const stateFields = [
+        {
+            deviceId: LAMP,
+            fields: [
+                {
+                    name: 'state',
+                    observable: true,
+                    settable: true,
+                    value: { kind: 'enum', values: ['ON', 'OFF'] },
+                },
+            ],
+        },
+    ]
     const timezone = { timezone: 'Europe/London', next: null }
     const location = { latitude: 51.51, longitude: -0.13 }
 
@@ -1887,6 +1900,12 @@ describe('Automation requests over Relay (NEM-412)', () => {
                 nextCursor: 'c2',
             },
             result: { runs: [run], nextCursor: 'c2' },
+        },
+        listDeviceStateFields: {
+            call: (relay) => relay.listDeviceStateFields(),
+            sent: { type: 'listDeviceStateFields' },
+            reply: { type: 'deviceStateFields', devices: stateFields },
+            result: stateFields,
         },
         getAutomationAttention: {
             call: (relay) => relay.getAutomationAttention(),

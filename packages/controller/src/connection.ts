@@ -21,6 +21,7 @@ import {
     type Device,
     type DeviceCommand,
     type DeviceEvent,
+    type DeviceStateFields,
     type HealthTrend,
     type HistoryQuery,
     type HistoryQueryRead,
@@ -92,6 +93,7 @@ import {
 
 /** Transport methods behind the `automations` feature. */
 type AutomationRequest =
+    | 'listDeviceStateFields'
     | 'listAutomations'
     | 'getAutomation'
     | 'createAutomation'
@@ -1127,6 +1129,14 @@ export class ControllerConnection {
      */
     async listAutomations(): Promise<AutomationSummary[]> {
         return await this.automationRequest('listAutomations')()
+    }
+
+    /**
+     * What each Device reports (for State triggers and conditions) and
+     * accepts (for actions), so an editor offers only valid choices.
+     */
+    async listDeviceStateFields(): Promise<DeviceStateFields[]> {
+        return await this.automationRequest('listDeviceStateFields')()
     }
 
     async getAutomation(automationId: string): Promise<Automation> {

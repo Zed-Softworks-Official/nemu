@@ -33,6 +33,7 @@ import {
     type Device,
     type DeviceCommand,
     type DeviceEvent,
+    type DeviceStateFields,
     type HealthTrend,
     type HealthTrendPage,
     type HistoryQuery,
@@ -1402,6 +1403,12 @@ export class FakeTransport implements ControllerTransport {
 
     async listAutomations(): Promise<AutomationSummary[]> {
         return this.automation('listAutomations', (a) => a.list())
+    }
+
+    async listDeviceStateFields(): Promise<DeviceStateFields[]> {
+        return this.automation('listDeviceStateFields', (a) =>
+            a.deviceStateFields()
+        )
     }
 
     async getAutomation(automationId: string): Promise<Automation> {

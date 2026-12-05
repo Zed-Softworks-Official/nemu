@@ -170,6 +170,7 @@ type ControllerContextValue = {
      * `unsupported_action`.
      */
     listAutomations: ControllerConnection['listAutomations']
+    listDeviceStateFields: ControllerConnection['listDeviceStateFields']
     getAutomation: ControllerConnection['getAutomation']
     createAutomation: ControllerConnection['createAutomation']
     updateAutomation: ControllerConnection['updateAutomation']
@@ -452,6 +453,9 @@ export function ControllerProvider({
     const listAutomations = useCallback<
         ControllerConnection['listAutomations']
     >((...args) => connection.listAutomations(...args), [connection])
+    const listDeviceStateFields = useCallback<
+        ControllerConnection['listDeviceStateFields']
+    >((...args) => connection.listDeviceStateFields(...args), [connection])
     const getAutomation = useCallback<ControllerConnection['getAutomation']>(
         (...args) => connection.getAutomation(...args),
         [connection]
@@ -539,6 +543,7 @@ export function ControllerProvider({
             switchReleaseChannel,
             approveChannelHandoff,
             listAutomations,
+            listDeviceStateFields,
             getAutomation,
             createAutomation,
             updateAutomation,
@@ -598,6 +603,7 @@ export function ControllerProvider({
             switchReleaseChannel,
             approveChannelHandoff,
             listAutomations,
+            listDeviceStateFields,
             getAutomation,
             createAutomation,
             updateAutomation,
