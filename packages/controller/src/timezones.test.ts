@@ -4,6 +4,7 @@ import {
     IANA_TIMEZONES,
     isListedTimezone,
     searchTimezones,
+    TIMEZONE_ALIASES,
 } from './timezones.ts'
 
 describe('Home timezone list (NEM-429)', () => {
@@ -40,5 +41,31 @@ describe('Home timezone list (NEM-429)', () => {
         assert.equal(isListedTimezone('Europe/London'), true)
         assert.equal(isListedTimezone('europe/london'), false)
         assert.equal(isListedTimezone('Mars/Olympus_Mons'), false)
+    })
+
+    it('finds a timezone by an old name (NEM-439)', () => {
+        assert.deepEqual(searchTimezones('calcutta'), ['Asia/Kolkata'])
+        assert.deepEqual(searchTimezones('Kiev'), ['Europe/Kyiv'])
+        assert.deepEqual(searchTimezones('saigon'), ['Asia/Ho_Chi_Minh'])
+        assert.deepEqual(searchTimezones('asia/rangoon'), ['Asia/Yangon'])
+        // Zones merged into another with the same clocks since 1970.
+        assert.deepEqual(searchTimezones('amsterdam'), ['Europe/Brussels'])
+    })
+
+    it('offers a timezone once, however many of its names match', () => {
+        // America/Buenos_Aires is the old name of the listed one.
+        assert.deepEqual(searchTimezones('buenos'), [
+            'America/Argentina/Buenos_Aires',
+        ])
+        const asia = searchTimezones('asia', 400)
+        assert.equal(new Set(asia).size, asia.length)
+    })
+
+    it('maps every old name to a listed timezone, and no listed one', () => {
+        assert.ok(Object.keys(TIMEZONE_ALIASES).length > 100)
+        for (const [alias, timezone] of Object.entries(TIMEZONE_ALIASES)) {
+            assert.equal(isListedTimezone(timezone), true, alias)
+            assert.equal(isListedTimezone(alias), false, alias)
+        }
     })
 })

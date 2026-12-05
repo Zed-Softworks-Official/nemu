@@ -102,6 +102,21 @@ describe.each([
         )
     })
 
+    it('finds a timezone by its old name and saves the current one (NEM-439)', async () => {
+        const controller = home({ lanReachable })
+        renderWithController(<HomeTimeAndPlace />, controller)
+
+        fireEvent.change(await screen.findByLabelText('Home timezone'), {
+            target: { value: 'Calcutta' },
+        })
+        fireEvent.click(screen.getByRole('button', { name: 'Asia/Kolkata' }))
+        fireEvent.click(screen.getByRole('button', { name: 'Save timezone' }))
+
+        await waitFor(() =>
+            expect(controller.automations.timezone).toBe('Asia/Kolkata')
+        )
+    })
+
     it('only saves a timezone from the list', async () => {
         const controller = home({ lanReachable })
         renderWithController(<HomeTimeAndPlace />, controller)
