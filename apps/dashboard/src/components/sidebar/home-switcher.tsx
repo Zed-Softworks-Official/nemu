@@ -105,8 +105,7 @@ export function HomeSwitcher() {
                         <DropdownMenuItem asChild>
                             <a href={otherDashboardStayUrl()}>
                                 <span className="truncate">
-                                    {canary ? 'Stable' : 'Canary'} Homes on{' '}
-                                    {otherDashboardHost()}
+                                    Open {otherDashboardHost()}
                                 </span>
                                 <ArrowUpRight className="ml-auto" />
                             </a>
