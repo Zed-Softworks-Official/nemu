@@ -38,3 +38,8 @@ jest.mock('~/components/native-slider', () =>
 jest.mock('~/components/native-picker', () =>
     jest.requireActual('~/components/native-picker.tsx')
 )
+
+// Likewise the SwiftUI date and time picker: use the typed field.
+jest.mock('~/components/native-time-field', () =>
+    jest.requireActual('~/components/native-time-field.tsx')
+)

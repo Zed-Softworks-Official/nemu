@@ -41,6 +41,22 @@ export function createRoomSheetHref(segments: readonly string[]) {
     return `/(app)/(tabs)/${activeTab(segments)}/room/new` as const
 }
 
+/** The sheet for one Automation, on the active tab's Stack. */
+export function automationSheetHref(
+    segments: readonly string[],
+    automationId: string
+) {
+    return {
+        pathname: `/(app)/(tabs)/${activeTab(segments)}/automation/[automationId]`,
+        params: { automationId },
+    } as const
+}
+
+/** The new-Automation sheet, on the active tab's Stack. */
+export function newAutomationSheetHref(segments: readonly string[]) {
+    return `/(app)/(tabs)/${activeTab(segments)}/automation/new` as const
+}
+
 /** The add-Device sheet, on the active tab's Stack. */
 export function addDeviceHref(segments: readonly string[]) {
     return `/(app)/(tabs)/${activeTab(segments)}/add-device` as const
@@ -52,10 +68,11 @@ const TAB_ROOTS = {
     '(energy)': '/(app)/(tabs)/(energy)/energy',
 } as const satisfies Record<Tab, string>
 
-type StackScreen = 'account' | 'rooms' | 'settings' | 'system'
+type StackScreen = 'account' | 'automations' | 'rooms' | 'settings' | 'system'
 
 const STACK_SCREENS: readonly StackScreen[] = [
     'account',
+    'automations',
     'rooms',
     'settings',
     'system',

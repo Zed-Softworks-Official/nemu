@@ -1,0 +1,793 @@
+import { ControllerProvider } from '@nemu/controller'
+import {
+    FakeController,
+    fakeAccessClientKeyStore,
+    fakeControllerConnectors,
+} from '@nemu/controller/testing'
+import { ApiError, type AutomationInput, type Device } from '@nemu/protocol'
+import { Slot } from 'expo-router'
+import {
+    act,
+    fireEvent,
+    renderRouter,
+    screen,
+    waitFor,
+    within,
+} from 'expo-router/testing-library'
+import { Text } from 'react-native'
+
+// The drawer animates with Reanimated, whose Jest mock can't load under
+// Reanimated 4.7. Render its content beside the scene, without animation.
+jest.mock('react-native-drawer-layout', () => {
+    const { createContext } = require('react')
+    const { View } = require('react-native')
+    return {
+        Drawer: ({
+            children,
+            renderDrawerContent,
+        }: {
+            children: React.ReactNode
+            renderDrawerContent: () => React.ReactNode
+        }) => (
+            <View>
+                {renderDrawerContent()}
+                {children}
+            </View>
+        ),
+        DrawerProgressContext: createContext(undefined),
+        useDrawerProgress: () => ({ value: 0 }),
+    }
+})
+jest.mock('~/components/home-switcher', () => ({
+    HomeSwitcher: () => null,
+}))
+
+const LAMP_ID = '00000000-0000-4000-8000-00000000000a'
+const SENSOR_ID = '00000000-0000-4000-8000-00000000000b'
+const STRIP_ID = '00000000-0000-4000-8000-00000000000c'
+
+const LAMP: Device = {
+    id: LAMP_ID,
+    name: 'Reading Lamp',
+    type: 'light',
+    protocol: 'zigbee',
+    externalId: 'lamp-ext',
+    online: true,
+    state: { state: 'OFF', brightness: 127 },
+}
+const SENSOR: Device = {
+    id: SENSOR_ID,
+    name: 'Hall Sensor',
+    type: 'sensor',
+    protocol: 'zigbee',
+    externalId: 'sensor-ext',
+    online: true,
+    state: { temperature: 19, contact: true },
+}
+const STRIP: Device = {
+    id: STRIP_ID,
+    name: 'Power Strip',
+    type: 'switch',
+    protocol: 'zigbee',
+    externalId: 'strip-ext',
+    online: true,
+    state: {},
+}
+
+const MORNING: AutomationInput = {
+    name: 'Morning lights',
+    enabled: true,
+    triggers: [
+        { kind: 'time', time: '07:00', weekdays: ['mon', 'tue', 'wed'] },
+        { kind: 'oneOff', date: '2026-12-24', time: '06:30' },
+    ],
+    conditions: [],
+    actions: [{ deviceId: LAMP_ID, payload: { state: 'ON' } }],
+}
+
+/** The signed-in tree with the real layouts and Automation routes. */
+function routes(controller: FakeController) {
+    const accessClientKeyStore = fakeAccessClientKeyStore({
+        [controller.controllerId]: 'phone-access-client',
+    })
+    const tabRoot = (title: string) => () => <Text>{title}</Text>
+    return {
+        _layout: () => (
+            <ControllerProvider
+                accessClientKeyStore={accessClientKeyStore}
+                connectors={fakeControllerConnectors(controller)}
+                controllerId={controller.controllerId}
+            >
+                <Slot />
+            </ControllerProvider>
+        ),
+        '(app)/_layout': require('../app/(app)/_layout'),
+        '(app)/(tabs)/_layout': require('../app/(app)/(tabs)/_layout'),
+        '(app)/(tabs)/(home,devices,energy)/_layout': require('../app/(app)/(tabs)/(home,devices,energy)/_layout'),
+        '(app)/(tabs)/(home)/index': tabRoot('Home tab'),
+        '(app)/(tabs)/(devices)/devices': tabRoot('Devices tab'),
+        '(app)/(tabs)/(energy)/energy': tabRoot('Energy tab'),
+        '(app)/(tabs)/(home,devices,energy)/automations': require('../app/(app)/(tabs)/(home,devices,energy)/automations'),
+        '(app)/(tabs)/(home,devices,energy)/automation/[automationId]': require('../app/(app)/(tabs)/(home,devices,energy)/automation/[automationId]'),
+        '(app)/(tabs)/(home,devices,energy)/automation/new': require('../app/(app)/(tabs)/(home,devices,energy)/automation/new'),
+    }
+}
+
+/** Screens behind an open sheet are hidden from accessibility, not gone. */
+const behind = { includeHiddenElements: true }
+
+const button = (name: string | RegExp) => screen.getByRole('button', { name })
+const press = (name: string | RegExp) =>
+    act(async () => {
+        fireEvent.press(button(name))
+    })
+const isDisabled = (name: string | RegExp) =>
+    Boolean(button(name).props.accessibilityState?.disabled)
+const type = (label: string, value: string) =>
+    act(async () => {
+        fireEvent.changeText(screen.getByLabelText(label), value)
+    })
+const card = (label: string) => within(screen.getByLabelText(label))
+/** The options a picker inside a card offers, in order. */
+const options = (cardLabel: string, picker: string) =>
+    within(card(cardLabel).getByLabelText(picker))
+        .getAllByRole('button')
+        .map((option) => option.props.accessibilityLabel)
+const pick = (cardLabel: string, picker: string, option: string) =>
+    act(async () => {
+        fireEvent.press(
+            within(card(cardLabel).getByLabelText(picker)).getByRole('button', {
+                name: option,
+            })
+        )
+    })
+const typeIn = (cardLabel: string, field: string, value: string) =>
+    act(async () => {
+        fireEvent.changeText(card(cardLabel).getByLabelText(field), value)
+    })
+const pressIn = (cardLabel: string, name: string) =>
+    act(async () => {
+        fireEvent.press(card(cardLabel).getByRole('button', { name }))
+    })
+/** Problems the editor lists before it lets you save. */
+const problems = () =>
+    within(screen.getByLabelText('Before you save'))
+        .queryAllByText(/.+/)
+        .map((problem) => problem.props.children)
+
+describe.each([
+    ['LAN', true],
+    ['Relay', false],
+] as const)('Automations in the mobile app over %s (NEM-421)', (_label, lanReachable) => {
+    function home(features?: string[]): FakeController {
+        const controller = new FakeController({
+            controllerId: 'lake',
+            acceptedAccessClients: ['phone-access-client'],
+            lanReachable,
+            devices: [
+                structuredClone(LAMP),
+                structuredClone(SENSOR),
+                structuredClone(STRIP),
+            ],
+            ...(features ? { features } : {}),
+        })
+        controller.automations.timezone = 'Europe/London'
+        return controller
+    }
+
+    async function openList(controller: FakeController) {
+        const rendered = await renderRouter(routes(controller), {
+            initialUrl: '/energy',
+        })
+        const link = await screen.findByRole('button', {
+            name: /^Automations /,
+        })
+        await act(async () => {
+            fireEvent.press(link)
+        })
+        return rendered
+    }
+
+    it('lists each Automation with its triggers, state and last run', async () => {
+        const controller = home()
+        const morning = controller.automations.create(MORNING)
+        controller.automations.create({
+            ...MORNING,
+            name: 'Away mode',
+            enabled: false,
+            triggers: [
+                {
+                    kind: 'state',
+                    deviceId: SENSOR_ID,
+                    field: 'contact',
+                    match: { kind: 'equals', value: false },
+                    holdMinutes: 5,
+                },
+            ],
+        })
+        controller.automations.runNow(morning.id)
+        controller.automations.markNeedsAttention(morning.id, {
+            reason: 'deviceRemoved',
+            devices: [{ deviceId: LAMP_ID, deviceName: 'Reading Lamp' }],
+        })
+
+        const rendered = await openList(controller)
+
+        expect(rendered.getSegments()).toEqual([
+            '(app)',
+            '(tabs)',
+            '(energy)',
+            'automations',
+        ])
+        const first = within(await screen.findByLabelText('Morning lights'))
+        expect(
+            first.getByText('At 07:00 on Mon, Tue, Wed, and 1 more trigger')
+        ).toBeTruthy()
+        expect(first.getByText('On')).toBeTruthy()
+        expect(first.getByText(/^Last run .* Succeeded$/)).toBeTruthy()
+        expect(
+            first.getByText('Needs attention: Reading Lamp was removed')
+        ).toBeTruthy()
+
+        const second = within(screen.getByLabelText('Away mode'))
+        expect(
+            second.getByText('When Hall Sensor contact is false for 5 minutes')
+        ).toBeTruthy()
+        expect(second.getByText('Off')).toBeTruthy()
+        expect(second.getByText('Not run yet')).toBeTruthy()
+    })
+
+    async function openAutomation(controller: FakeController, name: string) {
+        const rendered = await openList(controller)
+        await act(async () => {
+            fireEvent.press(await screen.findByRole('button', { name }))
+        })
+        await screen.findByRole('button', { name: 'Run now' })
+        return rendered
+    }
+
+    it('shows what an Automation does and who made and changed it', async () => {
+        const controller = home()
+        controller.automations.location = { latitude: 51.51, longitude: -0.13 }
+        controller.automations.caller = { accountId: 'a-1', name: 'Ana' }
+        const created = controller.automations.create({
+            ...MORNING,
+            triggers: [
+                ...MORNING.triggers,
+                { kind: 'sun', event: 'sunset', offsetMinutes: -30 },
+            ],
+            conditions: [
+                {
+                    kind: 'timeWindow',
+                    start: { kind: 'time', time: '22:00' },
+                    end: { kind: 'sun', event: 'sunrise', offsetMinutes: 0 },
+                },
+                { kind: 'weekdays', weekdays: ['sat', 'sun'] },
+                {
+                    kind: 'state',
+                    deviceId: SENSOR_ID,
+                    field: 'temperature',
+                    match: { kind: 'below', threshold: 18 },
+                },
+            ],
+            actions: [
+                {
+                    deviceId: LAMP_ID,
+                    payload: { state: 'ON', brightness: 200 },
+                },
+            ],
+        })
+        controller.automations.caller = { accountId: 'a-2', name: 'Ben' }
+        controller.automations.setEnabled(created.id, true)
+
+        const rendered = await openAutomation(controller, 'Morning lights')
+
+        expect(rendered.getSegments().slice(2)).toEqual([
+            '(energy)',
+            'automation',
+            '[automationId]',
+        ])
+        const when = within(screen.getByLabelText('When'))
+        expect(when.getByText('At 07:00 on Mon, Tue, Wed')).toBeTruthy()
+        expect(when.getByText('Once on 2026-12-24 at 06:30')).toBeTruthy()
+        expect(when.getByText('30 minutes before sunset')).toBeTruthy()
+        const onlyIf = within(screen.getByLabelText('Only if'))
+        expect(onlyIf.getByText('Between 22:00 and at sunrise')).toBeTruthy()
+        expect(onlyIf.getByText('Only on Sat, Sun')).toBeTruthy()
+        expect(
+            onlyIf.getByText('Hall Sensor temperature is below 18')
+        ).toBeTruthy()
+        expect(
+            within(screen.getByLabelText('Then')).getByText(
+                'Set Reading Lamp: state ON, brightness 200'
+            )
+        ).toBeTruthy()
+        expect(screen.getByText('Created by Ana')).toBeTruthy()
+        expect(screen.getByText('Last edited by Ben')).toBeTruthy()
+        expect(screen.getByText('Times are in Europe/London.')).toBeTruthy()
+    })
+
+    it('turns an Automation off and on, and follows changes made elsewhere', async () => {
+        const controller = home()
+        const morning = controller.automations.create(MORNING)
+        await openAutomation(controller, 'Morning lights')
+
+        await act(async () => {
+            fireEvent(screen.getByLabelText('Enabled'), 'valueChange', false)
+        })
+        await waitFor(() =>
+            expect(controller.automations.get(morning.id).enabled).toBe(false)
+        )
+        expect(
+            within(screen.getByLabelText('Morning lights', behind)).getByText(
+                'Off',
+                behind
+            )
+        ).toBeTruthy()
+
+        // Another phone renames it and turns it back on.
+        await act(async () => {
+            controller.automations.update(morning.id, {
+                ...MORNING,
+                name: 'Wake up',
+            })
+        })
+        expect(await screen.findByText('Wake up')).toBeTruthy()
+        expect(screen.getByLabelText('Enabled').props.value).toBe(true)
+    })
+
+    it('runs an Automation now and lists each action’s Command outcome', async () => {
+        const controller = home()
+        const morning = controller.automations.create({
+            ...MORNING,
+            actions: [
+                { deviceId: LAMP_ID, payload: { state: 'ON' } },
+                { deviceId: STRIP_ID, payload: { state: 'OFF' } },
+            ],
+        })
+        controller.automations.actionOutcome = ({ deviceId }) =>
+            deviceId === STRIP_ID
+                ? { outcome: 'unconfirmed', errorCode: 'dispatch_expired' }
+                : { outcome: 'confirmed', errorCode: null }
+        controller.automations.caller = { accountId: 'a-1', name: 'Ana' }
+        await openAutomation(controller, 'Morning lights')
+        expect(screen.getByText('No runs yet.')).toBeTruthy()
+
+        await press('Run now')
+
+        const history = within(await screen.findByLabelText('Run history'))
+        expect(await history.findByText('Partly failed')).toBeTruthy()
+        expect(history.getByText('Run now by Ana')).toBeTruthy()
+        expect(history.getByText('Reading Lamp: Confirmed')).toBeTruthy()
+        expect(
+            history.getByText('Power Strip: Not confirmed (dispatch_expired)')
+        ).toBeTruthy()
+        expect(controller.automations.commands.map((c) => c.commandId)).toEqual(
+            [
+                expect.stringMatching(`^automation:${morning.id}:`),
+                expect.stringMatching(`^automation:${morning.id}:`),
+            ]
+        )
+    })
+
+    it('shows skipped runs and pages back through older ones', async () => {
+        const controller = home()
+        controller.automations.timezone = 'America/New_York'
+        const morning = controller.automations.create(MORNING)
+        const [trigger] = controller.automations.get(morning.id).triggers
+        for (let day = 1; day <= 12; day += 1) {
+            const dueAt = `2026-11-${String(day).padStart(2, '0')}T07:00:00Z`
+            controller.automations.recordRun({
+                id: `00000000-0000-4000-8000-0000000001${String(day).padStart(2, '0')}`,
+                automationId: morning.id,
+                startedBy: {
+                    kind: 'trigger',
+                    triggerId: trigger?.id ?? '',
+                    triggerKind: 'time',
+                },
+                chainDepth: 0,
+                dueAt,
+                ranAt: null,
+                result: 'skipped',
+                skipReason: day === 12 ? 'missed' : 'conditionNotMet',
+                outcome: null,
+                actions: [],
+                finishedAt: dueAt,
+            })
+        }
+        await openAutomation(controller, 'Morning lights')
+
+        const history = () => within(screen.getByLabelText('Run history'))
+        expect(
+            await history().findByText('Skipped: it was due too long ago')
+        ).toBeTruthy()
+        expect(
+            history().getAllByText('Started by trigger 1 (time)')
+        ).toHaveLength(10)
+        // Read in the Home timezone: 07:00 UTC is 2 AM in New York.
+        expect(history().getByText(/^Nov 12, 2026,? 2:00/)).toBeTruthy()
+
+        await press('Show older runs')
+        await waitFor(() =>
+            expect(
+                history().getAllByText('Started by trigger 1 (time)')
+            ).toHaveLength(12)
+        )
+        expect(
+            screen.queryByRole('button', { name: 'Show older runs' })
+        ).toBeNull()
+    })
+
+    it('deletes an Automation after asking, then closes', async () => {
+        const controller = home()
+        controller.automations.create(MORNING)
+        const rendered = await openAutomation(controller, 'Morning lights')
+
+        await press('Delete Automation')
+        expect(screen.getByText('Delete Morning lights?')).toBeTruthy()
+        await press('Cancel')
+        expect(controller.automations.list()).toHaveLength(1)
+
+        await press('Delete Automation')
+        await press('Delete')
+
+        await waitFor(() =>
+            expect(rendered.getSegments()).not.toContain('automation')
+        )
+        expect(controller.automations.list()).toHaveLength(0)
+        await waitFor(() =>
+            expect(screen.queryByLabelText('Morning lights')).toBeNull()
+        )
+    })
+
+    /** A dimmable lamp, a sensor that only reports, and a two-outlet strip. */
+    function withFields(controller: FakeController): FakeController {
+        controller.automations.stateFields.set(LAMP_ID, [
+            {
+                name: 'state',
+                observable: true,
+                settable: true,
+                value: { kind: 'enum', values: ['ON', 'OFF'] },
+            },
+            {
+                name: 'brightness',
+                observable: true,
+                settable: true,
+                value: { kind: 'numeric', range: { min: 0, max: 254 } },
+            },
+        ])
+        controller.automations.stateFields.set(SENSOR_ID, [
+            {
+                name: 'temperature',
+                observable: true,
+                settable: false,
+                value: { kind: 'numeric', unit: '°C' },
+            },
+            {
+                name: 'contact',
+                observable: true,
+                settable: false,
+                value: { kind: 'boolean' },
+            },
+        ])
+        controller.automations.stateFields.set(STRIP_ID, [
+            {
+                name: 'state',
+                observable: false,
+                settable: true,
+                value: { kind: 'enum', values: ['ON', 'OFF'] },
+            },
+            {
+                name: 'outlet_1',
+                observable: true,
+                settable: true,
+                value: { kind: 'enum', values: ['ON', 'OFF'] },
+            },
+            {
+                name: 'outlet_2',
+                observable: true,
+                settable: true,
+                value: { kind: 'enum', values: ['ON', 'OFF'] },
+            },
+        ])
+        return controller
+    }
+
+    async function openNew(controller: FakeController) {
+        const rendered = await openList(controller)
+        await press('New Automation')
+        await screen.findByLabelText('Action 1')
+        return rendered
+    }
+
+    it('creates an Automation from a time trigger and an action, then closes', async () => {
+        const controller = withFields(home())
+        const rendered = await openNew(controller)
+        expect(rendered.getSegments().slice(2)).toEqual([
+            '(energy)',
+            'automation',
+            'new',
+        ])
+        expect(screen.getByText('Times are in Europe/London.')).toBeTruthy()
+
+        await type('Name', 'Wake up')
+        await typeIn('Trigger 1', 'Time', '06:45')
+        for (const day of ['Sat', 'Sun']) await pressIn('Trigger 1', day)
+        await pick('Action 1', 'Device', 'Reading Lamp')
+        await pick('Action 1', 'state', 'ON')
+        await press('Create Automation')
+
+        await waitFor(() =>
+            expect(rendered.getSegments()).not.toContain('automation')
+        )
+        const [created] = controller.automations.list()
+        expect(created?.name).toBe('Wake up')
+        const saved = controller.automations.get(created?.id ?? '')
+        expect(saved.triggers).toEqual([
+            expect.objectContaining({
+                kind: 'time',
+                time: '06:45',
+                weekdays: ['mon', 'tue', 'wed', 'thu', 'fri'],
+            }),
+        ])
+        expect(saved.actions).toEqual([
+            expect.objectContaining({
+                deviceId: LAMP_ID,
+                payload: { state: 'ON' },
+            }),
+        ])
+        expect(await screen.findByLabelText('Wake up')).toBeTruthy()
+    })
+
+    it('offers times only once the Home timezone is set', async () => {
+        const controller = withFields(home())
+        controller.automations.timezone = null
+        await openNew(controller)
+
+        expect(options('Trigger 1', 'Type')).toEqual(['Device state'])
+        expect(
+            screen.getByText(
+                'Set the Home timezone in Settings to use times and days.'
+            )
+        ).toBeTruthy()
+        await press('Add condition')
+        expect(options('Condition 1', 'Type')).toEqual(['Device state'])
+    })
+
+    it('offers sunrise and sunset only once the Home location is set', async () => {
+        const controller = withFields(home())
+        await openNew(controller)
+        expect(options('Trigger 1', 'Type')).toEqual([
+            'At a time',
+            'Once',
+            'Device state',
+        ])
+        expect(
+            screen.getByText(
+                'Set the Home location in Settings to use sunrise and sunset.'
+            )
+        ).toBeTruthy()
+        await press('Add condition')
+        await pick('Condition 1', 'Type', 'Between times')
+        expect(options('Condition 1', 'Starts at')).toEqual(['A time'])
+    })
+
+    it('saves a sunset trigger and a window that ends at sunrise', async () => {
+        const controller = withFields(home())
+        controller.automations.location = { latitude: 51.51, longitude: -0.13 }
+        await openNew(controller)
+
+        await type('Name', 'Evening')
+        await pick('Trigger 1', 'Type', 'Sunrise or sunset')
+        await pick('Trigger 1', 'Event', 'Sunset')
+        await pick('Trigger 1', 'When', 'Before')
+        await typeIn('Trigger 1', 'Minutes', '200')
+        expect(problems()).toContain(
+            'Trigger 1: the offset is at most 180 minutes.'
+        )
+        expect(isDisabled('Create Automation')).toBe(true)
+        await typeIn('Trigger 1', 'Minutes', '30')
+
+        await press('Add condition')
+        await pick('Condition 1', 'Type', 'Between times')
+        await typeIn('Condition 1', 'Start time', '22:00')
+        await pick('Condition 1', 'Ends at', 'Sunrise')
+        await press('Create Automation')
+
+        await waitFor(() =>
+            expect(controller.automations.list()).toHaveLength(1)
+        )
+        const saved = controller.automations.get(
+            controller.automations.list()[0]?.id ?? ''
+        )
+        expect(saved.triggers[0]).toEqual(
+            expect.objectContaining({
+                kind: 'sun',
+                event: 'sunset',
+                offsetMinutes: -30,
+            })
+        )
+        expect(saved.conditions).toEqual([
+            {
+                kind: 'timeWindow',
+                start: { kind: 'time', time: '22:00' },
+                end: { kind: 'sun', event: 'sunrise', offsetMinutes: 0 },
+            },
+        ])
+    })
+
+    it('watches only fields a Device reports, with above and below for numbers', async () => {
+        const controller = withFields(home())
+        await openNew(controller)
+        await pick('Trigger 1', 'Type', 'Device state')
+
+        await pick('Trigger 1', 'Device', 'Hall Sensor')
+        expect(options('Trigger 1', 'Field')).toEqual([
+            'temperature',
+            'contact',
+        ])
+        await pick('Trigger 1', 'Field', 'contact')
+        expect(options('Trigger 1', 'Is')).toEqual(['Equal to'])
+        await pick('Trigger 1', 'Field', 'temperature')
+        expect(options('Trigger 1', 'Is')).toEqual([
+            'Equal to',
+            'Above',
+            'Below',
+        ])
+        await pick('Trigger 1', 'Is', 'Above')
+        await typeIn('Trigger 1', 'Value', '24.5')
+        await typeIn('Trigger 1', 'For minutes', '10')
+        await type('Name', 'Too warm')
+        await press('Create Automation')
+
+        await waitFor(() =>
+            expect(controller.automations.list()).toHaveLength(1)
+        )
+        expect(
+            controller.automations.get(
+                controller.automations.list()[0]?.id ?? ''
+            ).triggers[0]
+        ).toEqual(
+            expect.objectContaining({
+                kind: 'state',
+                deviceId: SENSOR_ID,
+                field: 'temperature',
+                match: { kind: 'above', threshold: 24.5 },
+                holdMinutes: 10,
+            })
+        )
+    })
+
+    it('offers only settable fields and allowed values in actions', async () => {
+        const controller = withFields(home())
+        await openNew(controller)
+
+        // The sensor only reports, so it can't be an action's Device.
+        expect(options('Action 1', 'Device')).toEqual([
+            'Reading Lamp',
+            'Power Strip',
+        ])
+        await pick('Action 1', 'Device', 'Reading Lamp')
+        await act(async () => {
+            fireEvent(
+                card('Action 1').getByLabelText('Set brightness'),
+                'valueChange',
+                true
+            )
+        })
+        await typeIn('Action 1', 'brightness', '300')
+        expect(problems()).toContain(
+            'Action 1: brightness must be from 0 to 254.'
+        )
+        expect(isDisabled('Create Automation')).toBe(true)
+        await typeIn('Action 1', 'brightness', '200')
+
+        // One outlet per action: setting an outlet sets only that outlet.
+        await press('Add action')
+        await pick('Action 2', 'Device', 'Power Strip')
+        await act(async () => {
+            fireEvent(
+                card('Action 2').getByLabelText('Set outlet_2'),
+                'valueChange',
+                true
+            )
+        })
+        expect(card('Action 2').getByLabelText('Set state').props.value).toBe(
+            false
+        )
+        await pick('Action 2', 'outlet_2', 'OFF')
+        await type('Name', 'Lights')
+        await press('Create Automation')
+
+        await waitFor(() =>
+            expect(controller.automations.list()).toHaveLength(1)
+        )
+        expect(
+            controller.automations
+                .get(controller.automations.list()[0]?.id ?? '')
+                .actions.map(({ deviceId, payload }) => ({ deviceId, payload }))
+        ).toEqual([
+            { deviceId: LAMP_ID, payload: { state: 'ON', brightness: 200 } },
+            { deviceId: STRIP_ID, payload: { outlet_2: 'OFF' } },
+        ])
+    })
+
+    it('explains the limits on triggers, conditions and actions', async () => {
+        const controller = withFields(home())
+        const full = controller.automations.create({
+            ...MORNING,
+            triggers: Array.from({ length: 10 }, (_, hour) => ({
+                kind: 'time' as const,
+                time: `0${hour}:00`,
+                weekdays: ['mon' as const],
+            })),
+        })
+        await openAutomation(controller, 'Morning lights')
+        await press('Edit')
+
+        expect(isDisabled('Add trigger')).toBe(true)
+        expect(
+            screen.getByText('An Automation can have up to 10 triggers.')
+        ).toBeTruthy()
+        expect(
+            screen.getByText(
+                'Up to 10 conditions and 25 actions. A Home can have 200 Automations.'
+            )
+        ).toBeTruthy()
+        await press('Remove trigger 10')
+        expect(isDisabled('Add trigger')).toBe(false)
+        expect(full.triggers).toHaveLength(10)
+    })
+
+    it('edits an Automation, keeping its triggers, and shows refusals', async () => {
+        const controller = withFields(home())
+        const morning = controller.automations.create(MORNING)
+        const triggerIds = morning.triggers.map((trigger) => trigger.id)
+        await openAutomation(controller, 'Morning lights')
+        await press('Edit')
+
+        expect(screen.getByLabelText('Name').props.value).toBe('Morning lights')
+        await type('Name', 'Early lights')
+        controller.automations.saveRefusal = () =>
+            new ApiError(
+                'value_not_allowed',
+                'The Reading Lamp can’t do that',
+                400
+            )
+        await press('Save Automation')
+        expect(
+            await screen.findByText('The Reading Lamp can’t do that')
+        ).toBeTruthy()
+
+        controller.automations.saveRefusal = null
+        await press('Save Automation')
+        expect(await screen.findByText('Early lights')).toBeTruthy()
+        expect(screen.getByRole('button', { name: 'Run now' })).toBeTruthy()
+        expect(
+            controller.automations
+                .get(morning.id)
+                .triggers.map((trigger) => trigger.id)
+        ).toEqual(triggerIds)
+    })
+
+    it('hides Automations when the Controller does not announce them', async () => {
+        const controller = home([])
+        await renderRouter(routes(controller), { initialUrl: '/energy' })
+        await screen.findByRole('button', { name: /^Settings / })
+        // The session is read; the link stays away.
+        await act(async () => {})
+        expect(
+            screen.queryByRole('button', { name: /^Automations / })
+        ).toBeNull()
+
+        await renderRouter(routes(controller), {
+            initialUrl: '/automations',
+        })
+        expect(
+            await screen.findByText(
+                'This Controller doesn’t run Automations yet. Update it to use them.'
+            )
+        ).toBeTruthy()
+        expect(controller.automations.requests).toEqual([])
+    })
+})
