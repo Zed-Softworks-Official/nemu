@@ -141,6 +141,26 @@ describe.each([
         )
     })
 
+    it('finds a timezone by its old name and saves the current one (NEM-439)', async () => {
+        const controller = lake('owner')
+        await renderSettings(controller)
+
+        await fireEvent.changeText(
+            await screen.findByLabelText('Home timezone'),
+            'Kiev'
+        )
+        await fireEvent.press(
+            screen.getByRole('button', { name: 'Europe/Kyiv' })
+        )
+        await fireEvent.press(
+            screen.getByRole('button', { name: 'Save timezone' })
+        )
+
+        await waitFor(() =>
+            expect(controller.automations.timezone).toBe('Europe/Kyiv')
+        )
+    })
+
     it('only saves a timezone from the list', async () => {
         await renderSettings(lake('owner'))
 
