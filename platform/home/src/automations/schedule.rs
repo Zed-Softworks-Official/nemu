@@ -80,11 +80,12 @@ pub fn next_due(
     if matches!(trigger, TimeTrigger::Sun(_)) && location.is_none() {
         return Err(ScheduleError::LocationUnset);
     }
-    for period in periods {
+    for (index, period) in periods.iter().enumerate() {
         if period.effective_until.is_some_and(|until| until <= after) {
             continue;
         }
         let tz = parse_timezone(&period.timezone)?;
+        let change = Change::around(periods, index, tz)?;
         let from = after.max(period.effective_from);
         // A day early, so a local time that falls before `from` on the
         // period's first local date is still considered.
@@ -103,12 +104,83 @@ pub fn next_due(
             let Some(due) = occurrence(trigger, location, tz, date) else {
                 continue;
             };
-            if due > after && in_period(period, due) {
+            if change.ran_before(trigger, location, date) {
+                continue;
+            }
+            if let Some(cut_short) = change.cut_short(period, date, due) {
+                if cut_short > after {
+                    return Ok(Some(cut_short));
+                }
+            } else if due > after && in_period(period, due) {
                 return Ok(Some(due));
             }
         }
     }
     Ok(None)
+}
+
+/// How a period meets the Home timezone changes on either side of it. A
+/// change starts at local midnight in the new timezone, so moving east cuts
+/// the last old local date short and moving west repeats the start of the
+/// first new one. Each local date still runs a trigger once.
+struct Change<'a> {
+    /// The period that ended when this one started, with its timezone.
+    previous: Option<(&'a TimezonePeriod, Tz)>,
+    /// This period's first local date.
+    first_date: NaiveDate,
+    /// The first local date of the period that starts when this one ends.
+    next_first_date: Option<NaiveDate>,
+}
+
+impl<'a> Change<'a> {
+    fn around(periods: &'a [TimezonePeriod], index: usize, tz: Tz) -> Result<Self, ScheduleError> {
+        let period = &periods[index];
+        let previous = match index.checked_sub(1).map(|before| &periods[before]) {
+            Some(previous) if previous.effective_until == Some(period.effective_from) => {
+                Some((previous, parse_timezone(&previous.timezone)?))
+            }
+            _ => None,
+        };
+        let next_first_date = match periods.get(index + 1) {
+            Some(next) if period.effective_until == Some(next.effective_from) => Some(
+                next.effective_from
+                    .with_timezone(&parse_timezone(&next.timezone)?)
+                    .date_naive(),
+            ),
+            _ => None,
+        };
+        Ok(Self {
+            previous,
+            first_date: period.effective_from.with_timezone(&tz).date_naive(),
+            next_first_date,
+        })
+    }
+
+    /// Whether `trigger` already ran on this period's first local `date`
+    /// in the previous timezone, before the change (moving west).
+    fn ran_before(
+        &self,
+        trigger: &TimeTrigger,
+        location: Option<HomeLocation>,
+        date: NaiveDate,
+    ) -> bool {
+        date == self.first_date
+            && self.previous.is_some_and(|(previous, tz)| {
+                occurrence(trigger, location, tz, date).is_some_and(|due| in_period(previous, due))
+            })
+    }
+
+    /// When `due`, on a local `date` the change cut short (moving east),
+    /// falls after the change: it runs at the change instead.
+    fn cut_short(
+        &self,
+        period: &TimezonePeriod,
+        date: NaiveDate,
+        due: DateTime<Utc>,
+    ) -> Option<DateTime<Utc>> {
+        let until = period.effective_until?;
+        (due >= until && self.next_first_date.is_some_and(|next| date < next)).then_some(until)
+    }
 }
 
 /// Whether `at` is inside `window` in the Home timezone.
@@ -516,6 +588,133 @@ mod tests {
                 "{trigger:?} after {after}"
             );
         }
+    }
+
+    /// Every due time from `from` up to `to`, as the Time trigger source
+    /// walks them.
+    fn due_between(
+        trigger: TimeTrigger,
+        periods: &[TimezonePeriod],
+        from: DateTime<Utc>,
+        to: DateTime<Utc>,
+    ) -> Vec<DateTime<Utc>> {
+        let mut due = Vec::new();
+        let mut after = from;
+        while let Ok(Some(at)) = next_due(&trigger, periods, None, after) {
+            if at > to {
+                break;
+            }
+            due.push(at);
+            after = at;
+        }
+        due
+    }
+
+    /// `first` until midnight on 2026-06-16 in `second`, then `second`.
+    fn moved(first: &str, second: &str, change: DateTime<Utc>) -> Vec<TimezonePeriod> {
+        vec![
+            TimezonePeriod {
+                timezone: first.to_owned(),
+                effective_from: utc(2026, 1, 1, 0, 0),
+                effective_until: Some(change),
+            },
+            TimezonePeriod {
+                timezone: second.to_owned(),
+                effective_from: change,
+                effective_until: None,
+            },
+        ]
+    }
+
+    #[test]
+    fn moving_east_runs_the_cut_short_day_at_the_change() {
+        // Midnight in New York on 2026-06-16 is 21:00 on the 15th in Los
+        // Angeles, so 22:00 on the 15th never comes in Los Angeles.
+        let periods = moved(
+            "America/Los_Angeles",
+            "America/New_York",
+            utc(2026, 6, 16, 4, 0),
+        );
+        let ten_at_night = TimeTrigger::Weekly {
+            at: time(22, 0),
+            weekdays: WeekdaySet::ALL,
+        };
+        let on_the_15th = TimeTrigger::Once {
+            at: local(2026, 6, 15, 22, 0),
+        };
+        assert_eq!(
+            due_between(
+                ten_at_night,
+                &periods,
+                utc(2026, 6, 14, 12, 0),
+                utc(2026, 6, 18, 12, 0)
+            ),
+            [
+                // 22:00 PDT on the 14th.
+                utc(2026, 6, 15, 5, 0),
+                // The 15th, at the change.
+                utc(2026, 6, 16, 4, 0),
+                // 22:00 EDT on the 16th and 17th.
+                utc(2026, 6, 17, 2, 0),
+                utc(2026, 6, 18, 2, 0),
+            ]
+        );
+        assert_eq!(
+            due_between(
+                on_the_15th,
+                &periods,
+                utc(2026, 6, 14, 12, 0),
+                utc(2026, 6, 18, 12, 0)
+            ),
+            [utc(2026, 6, 16, 4, 0)]
+        );
+    }
+
+    #[test]
+    fn moving_west_runs_the_repeated_hours_once() {
+        // Midnight in Los Angeles on 2026-06-16 is 03:00 that day in New
+        // York, so 00:00 to 03:00 on the 16th comes twice.
+        let periods = moved(
+            "America/New_York",
+            "America/Los_Angeles",
+            utc(2026, 6, 16, 7, 0),
+        );
+        let two_at_night = TimeTrigger::Weekly {
+            at: time(2, 0),
+            weekdays: WeekdaySet::ALL,
+        };
+        let five_in_the_morning = TimeTrigger::Weekly {
+            at: time(5, 0),
+            weekdays: WeekdaySet::ALL,
+        };
+        let on_the_16th = TimeTrigger::Once {
+            at: local(2026, 6, 16, 2, 0),
+        };
+        let span = (utc(2026, 6, 15, 0, 0), utc(2026, 6, 18, 0, 0));
+        assert_eq!(
+            due_between(two_at_night, &periods, span.0, span.1),
+            [
+                // 02:00 EDT on the 15th and 16th.
+                utc(2026, 6, 15, 6, 0),
+                utc(2026, 6, 16, 6, 0),
+                // 02:00 PDT on the 17th; not again on the 16th.
+                utc(2026, 6, 17, 9, 0),
+            ]
+        );
+        assert_eq!(
+            due_between(five_in_the_morning, &periods, span.0, span.1),
+            [
+                // 05:00 EDT on the 15th.
+                utc(2026, 6, 15, 9, 0),
+                // The 16th's 05:00 comes after the change: PDT.
+                utc(2026, 6, 16, 12, 0),
+                utc(2026, 6, 17, 12, 0),
+            ]
+        );
+        assert_eq!(
+            due_between(on_the_16th, &periods, span.0, span.1),
+            [utc(2026, 6, 16, 6, 0)]
+        );
     }
 
     #[test]
