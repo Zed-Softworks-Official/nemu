@@ -473,3 +473,17 @@ pub fn flood_revocations(home: &Home, count: usize) {
         home.revocations.announce(uuid::Uuid::new_v4());
     }
 }
+
+/// Forgets the Home timezone and the Home location, so a test Home starts
+/// with neither set.
+pub async fn clear_home_timezone_and_location(pool: &DbPool) {
+    use crate::db::schema::{home_location, home_timezone_periods};
+    use diesel::prelude::*;
+
+    on_test_database(pool, |conn| {
+        diesel::delete(home_timezone_periods::table).execute(conn)?;
+        diesel::delete(home_location::table).execute(conn)?;
+        Ok(())
+    })
+    .await;
+}
