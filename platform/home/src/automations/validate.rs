@@ -9,6 +9,7 @@ use serde_json::{Value as JsonValue, json};
 use uuid::Uuid;
 
 use super::model::{Action, AutomationInput, Condition, StateMatch, TimePoint, Trigger};
+use crate::devices::state_fields::is_outlet_field;
 use crate::devices::{FieldValue, StateField};
 use crate::error::Error;
 
@@ -204,6 +205,10 @@ fn check_shape(input: &AutomationInput) -> Result<(), Error> {
         }
         if action.payload.values().any(has_toggle) {
             return Err(invalid("Actions set absolute values, never a toggle"));
+        }
+        // A strip takes one outlet per Command (`state_fields::command_payload`).
+        if keys > 1 && action.payload.keys().any(|field| is_outlet_field(field)) {
+            return Err(invalid("An action sets one outlet of a strip on its own"));
         }
     }
     Ok(())

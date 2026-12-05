@@ -9,7 +9,7 @@
 //! only absolute values: `ON` and `OFF`, never `TOGGLE`.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value as JsonValue;
+use serde_json::{Map, Value as JsonValue, json};
 use uuid::Uuid;
 
 use crate::caller::AuthenticatedClient;
@@ -73,6 +73,14 @@ const READINGS: [(&str, Option<ValueRange>, Option<&str>); 4] = [
     ("battery", Some(PERCENT), Some("%")),
 ];
 
+/// The setpoints a thermostat reports and takes, in °C. Core doesn't know
+/// their limits yet, so the Device keeps any value within its own.
+const SETPOINTS: [&str; 3] = [
+    "occupied_heating_setpoint",
+    "occupied_cooling_setpoint",
+    "current_heating_setpoint",
+];
+
 fn capability_field(kind: CapabilityKind) -> (&'static str, &'static str) {
     match kind {
         CapabilityKind::Power => ("power", "W"),
@@ -106,6 +114,14 @@ impl Fields {
             value,
         });
     }
+
+    /// A field a Command sets that the Device doesn't report back.
+    fn add_set_only(&mut self, name: &str, value: FieldValue) {
+        self.add(name, true, value);
+        if let Some(field) = self.0.iter_mut().find(|field| field.name == name) {
+            field.observable = false;
+        }
+    }
 }
 
 /// The state fields of a Device of `device_type` with `limits`, its last
@@ -126,9 +142,15 @@ pub fn describe(
                 .collect()
         })
         .unwrap_or_default();
+    let outlets = reported.map(outlets).unwrap_or_default();
     let mut fields = Fields::default();
 
     match device_type {
+        // A strip that reports only its outlets has no state of its own to
+        // watch, but setting `state` switches every outlet.
+        DeviceType::Strip if !outlets.is_empty() && !reports("state") => {
+            fields.add_set_only("state", values(&["ON", "OFF"]));
+        }
         DeviceType::Light | DeviceType::Switch | DeviceType::Strip | DeviceType::Fan
             if gangs.is_empty() || reports("state") =>
         {
@@ -149,6 +171,20 @@ pub fn describe(
     }
     for gang in gangs {
         fields.add(gang, true, values(&["ON", "OFF"]));
+    }
+    for (outlet, _) in &outlets {
+        fields.add(outlet, true, values(&["ON", "OFF"]));
+    }
+    if reports("position") {
+        let settable = device_type == DeviceType::Cover;
+        fields.add("position", settable, numeric(Some(PERCENT), Some("%")));
+    }
+    if device_type == DeviceType::Climate {
+        for setpoint in SETPOINTS {
+            if reports(setpoint) {
+                fields.add(setpoint, true, numeric(None, Some("°C")));
+            }
+        }
     }
 
     if limits.brightness.is_some() || reports("brightness") {
@@ -176,6 +212,62 @@ pub fn describe(
         }
     }
     fields.0
+}
+
+/// The field a strip's outlet is set and watched by: `outlet_<id>`, for the
+/// outlet's Component id.
+const OUTLET_PREFIX: &str = "outlet_";
+
+/// Each outlet a strip reports in its nested `outlets`, as `(field, state)`.
+fn outlets(state: &Map<String, JsonValue>) -> Vec<(String, JsonValue)> {
+    let Some(JsonValue::Array(outlets)) = state.get("outlets") else {
+        return Vec::new();
+    };
+    outlets
+        .iter()
+        .filter_map(|outlet| {
+            let id = match outlet.get("id")? {
+                JsonValue::String(id) if !id.is_empty() => id.clone(),
+                JsonValue::Number(id) => id.to_string(),
+                _ => return None,
+            };
+            Some((format!("{OUTLET_PREFIX}{id}"), outlet.get("state")?.clone()))
+        })
+        .collect()
+}
+
+/// A Device's reported state as its state fields: the top-level keys, with
+/// a strip's nested `outlets` as one `outlet_<id>` field each. State
+/// triggers and conditions read these values.
+pub fn field_values(state: &JsonValue) -> Map<String, JsonValue> {
+    let Some(state) = state.as_object() else {
+        return Map::new();
+    };
+    let mut values: Map<String, JsonValue> = state
+        .iter()
+        .filter(|(key, _)| key.as_str() != "outlets")
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    values.extend(outlets(state));
+    values
+}
+
+/// The Command payload that carries out an action's `payload`. A strip's
+/// adapter takes one outlet per Command as `{ outlet, state }`, so an
+/// action that sets an outlet sets only that one; anything else is sent as
+/// it is.
+pub fn command_payload(payload: &Map<String, JsonValue>) -> JsonValue {
+    if let [(field, value)] = payload.iter().collect::<Vec<_>>()[..]
+        && let Some(outlet) = field.strip_prefix(OUTLET_PREFIX)
+    {
+        return json!({ "outlet": outlet, "state": value });
+    }
+    JsonValue::Object(payload.clone())
+}
+
+/// Whether `field` names one outlet of a strip.
+pub(crate) fn is_outlet_field(field: &str) -> bool {
+    field.starts_with(OUTLET_PREFIX)
 }
 
 /// The state fields of the Device `device_id`, or `None` when the Home has

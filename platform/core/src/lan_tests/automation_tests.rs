@@ -946,6 +946,65 @@ async fn a_backup_keeps_the_automations_but_not_their_runs_and_flags_missing_dev
     );
 }
 
+/// NEM-426: each outlet of a strip is a state field an Automation watches
+/// and sets, one outlet per action so each action stays one Command.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_automation_watches_and_switches_each_outlet_of_a_strip() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let Household { home, member, .. } = household().await;
+    let devices = devices(&home).await;
+    let strip = device(&home, "0xa416000000000005", "Desk strip", DeviceType::Strip).await;
+    report(
+        &home,
+        strip,
+        json!({ "outlets": [
+            { "id": "1", "name": "Lamp", "state": "OFF" },
+            { "id": "2", "name": "Kettle", "state": "OFF" },
+        ] }),
+    )
+    .await;
+    let base = door_opens_light_on(&devices, "Desk");
+    let with = |change: &dyn Fn(&mut Value)| {
+        let mut automation = base.clone();
+        change(&mut automation);
+        automation
+    };
+
+    let saved = create(
+        &home,
+        "relay",
+        &member,
+        with(&|a| {
+            a["triggers"][0] = json!({ "kind": "state", "deviceId": strip,
+                "field": "outlet_1", "match": { "kind": "equals", "value": "ON" } });
+            a["actions"][0] = json!({ "deviceId": strip, "payload": { "outlet_2": "ON" } });
+        }),
+    )
+    .await;
+    assert_eq!(saved["actions"][0]["payload"], json!({ "outlet_2": "ON" }));
+
+    for payload in [
+        json!({ "outlet_1": "ON", "outlet_2": "ON" }),
+        json!({ "outlet_1": "ON", "state": "OFF" }),
+    ] {
+        let error = refusal(
+            &home,
+            &member,
+            with(&|a| a["actions"][0] = json!({ "deviceId": strip, "payload": payload })),
+        )
+        .await;
+        assert_eq!(error["code"], "automation_invalid", "{payload}: {error}");
+    }
+    let error = refusal(
+        &home,
+        &member,
+        with(&|a| a["actions"][0] = json!({ "deviceId": strip, "payload": { "outlet_3": "ON" } })),
+    )
+    .await;
+    assert_eq!(error["code"], "field_not_settable", "{error}");
+}
+
 /// The `automationChanged` pushes waiting on `events`, as (id, change).
 fn automation_pushes(
     events: &mut tokio::sync::broadcast::Receiver<nemu_home::events::DeviceEvent>,
