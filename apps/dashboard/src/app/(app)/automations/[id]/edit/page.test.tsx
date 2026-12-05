@@ -105,7 +105,7 @@ describe('Editing an Automation', () => {
         await user.selectOptions(within(action).getByLabelText('Device'), [
             PORCH_LIGHT_ID,
         ])
-        await user.click(within(action).getByLabelText('Set state'))
+        await user.click(within(action).getByLabelText('Set On/off'))
         await user.click(
             screen.getByRole('button', { name: 'Save Automation' })
         )

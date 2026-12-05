@@ -2,6 +2,13 @@
 
 import { useController, useDevices } from '@nemu/controller'
 import {
+    type AutomationContext,
+    observableFields,
+    refusalText,
+    settableFields,
+} from '@nemu/controller/automation-checks'
+import { fieldLabel } from '@nemu/controller/automation-text'
+import {
     AUTOMATION_LIMITS,
     type Automation,
     type DeviceStateFields,
@@ -27,16 +34,12 @@ import {
     automationDraft,
     type ConditionDraft,
     checkDraft,
-    type DraftContext,
     emptyDraft,
     type MatchDraft,
     newAction,
     newCondition,
     newTrigger,
-    observableFields,
     type PointDraft,
-    refusalText,
-    settableFields,
     type TriggerDraft,
 } from './automation-draft'
 import { failureText, useHomeClock } from './automations-gate'
@@ -160,7 +163,7 @@ function EditorForm({
     const [saving, setSaving] = useState(false)
     const [refusal, setRefusal] = useState<string | null>(null)
 
-    const context = useMemo<DraftContext>(() => {
+    const context = useMemo<AutomationContext>(() => {
         const removed = new Map<string, string>()
         for (const part of [
             ...(automation?.triggers ?? []),
@@ -177,8 +180,8 @@ function EditorForm({
             ),
             deviceName: (deviceId) =>
                 names.get(deviceId) ?? removed.get(deviceId) ?? 'A Device',
-            timezoneSet: timezone.timezone !== null,
-            locationSet: location !== null,
+            timezone: timezone.timezone,
+            hasLocation: location !== null,
         }
     }, [automation, fields, names, timezone.timezone, location])
 
@@ -501,7 +504,7 @@ function TriggerEditor({
 }: {
     trigger: TriggerDraft
     index: number
-    context: DraftContext
+    context: AutomationContext
     deviceOptions: DeviceOption[]
     today: string
     onChange: (trigger: TriggerDraft) => void
@@ -509,7 +512,7 @@ function TriggerEditor({
 }) {
     const kinds = TRIGGER_KINDS.filter(
         ({ value }) =>
-            value !== 'sun' || context.locationSet || trigger.kind === 'sun'
+            value !== 'sun' || context.hasLocation || trigger.kind === 'sun'
     )
     return (
         <PartFieldset
@@ -632,7 +635,7 @@ function StateMatchFields({
     matchLabels,
     onChange,
 }: {
-    context: DraftContext
+    context: AutomationContext
     deviceOptions: DeviceOption[]
     deviceId: string
     field: string
@@ -677,7 +680,7 @@ function StateMatchFields({
                     onChange={(next) => onChange(pickField(next, deviceId))}
                     options={fields.map((candidate) => ({
                         value: candidate.name,
-                        label: candidate.name,
+                        label: fieldLabel(candidate.name),
                     }))}
                     value={field}
                 />
@@ -724,7 +727,7 @@ function StateMatchFields({
 function withMissing(
     options: DeviceOption[],
     deviceId: string,
-    context: DraftContext
+    context: AutomationContext
 ): { value: string; label: string; disabled?: boolean }[] {
     if (!deviceId || options.some((option) => option.value === deviceId)) {
         return options
@@ -810,7 +813,7 @@ function ConditionEditor({
 }: {
     condition: ConditionDraft
     index: number
-    context: DraftContext
+    context: AutomationContext
     deviceOptions: DeviceOption[]
     onChange: (condition: ConditionDraft) => void
     onRemove: () => void
@@ -887,11 +890,11 @@ function PointEditor({
 }: {
     point: PointDraft
     end: boolean
-    context: DraftContext
+    context: AutomationContext
     onChange: (point: PointDraft) => void
 }) {
     const which = end ? 'End' : 'Start'
-    const sunAllowed = context.locationSet || point.kind === 'sun'
+    const sunAllowed = context.hasLocation || point.kind === 'sun'
     const choice = point.kind === 'time' ? 'time' : point.event
     return (
         <div className="space-y-3">
@@ -945,7 +948,7 @@ function ActionEditor({
 }: {
     action: ActionDraft
     index: number
-    context: DraftContext
+    context: AutomationContext
     deviceOptions: DeviceOption[]
     onChange: (action: ActionDraft) => void
     onRemove?: () => void
@@ -1020,12 +1023,12 @@ function SettableField({
                     }
                     type="checkbox"
                 />
-                Set {field.name}
+                Set {fieldLabel(field.name)}
             </label>
             {value !== undefined ? (
                 <ValueControl
                     field={field}
-                    label={`${field.name} value`}
+                    label={`${fieldLabel(field.name)} value`}
                     onChange={onChange}
                     value={value}
                 />

@@ -49,8 +49,8 @@ async function nameAndAction(user: UserEvent, name = 'Porch on') {
     await user.selectOptions(within(action).getByLabelText('Device'), [
         PORCH_LIGHT_ID,
     ])
-    await user.click(within(action).getByLabelText('Set state'))
-    await user.selectOptions(within(action).getByLabelText('state value'), [
+    await user.click(within(action).getByLabelText('Set On/off'))
+    await user.selectOptions(within(action).getByLabelText('On/off value'), [
         'ON',
     ])
 }
@@ -258,7 +258,7 @@ describe('The trigger editor', () => {
             within(fields)
                 .getAllByRole('option')
                 .map((option) => option.textContent)
-        ).toEqual(['outlet_1', 'outlet_2'])
+        ).toEqual(['Outlet 1', 'Outlet 2'])
     })
 
     it('explains the trigger limit', async () => {
@@ -411,8 +411,8 @@ describe('The action editor', () => {
         ])
 
         await user.selectOptions(devices, [HEATER_PLUG_ID])
-        expect(within(action).getByLabelText('Set state')).toBeInTheDocument()
-        expect(within(action).queryByLabelText('Set power')).toBeNull()
+        expect(within(action).getByLabelText('Set On/off')).toBeInTheDocument()
+        expect(within(action).queryByLabelText('Set Power')).toBeNull()
     })
 
     it('saves several values and refuses one out of range', async () => {
@@ -420,12 +420,12 @@ describe('The action editor', () => {
         const user = await renderEditor(controller)
         await nameAndAction(user)
         const action = part('Action 1')
-        await user.click(within(action).getByLabelText('Set brightness'))
-        const brightness = within(action).getByLabelText('brightness value')
+        await user.click(within(action).getByLabelText('Set Brightness'))
+        const brightness = within(action).getByLabelText('Brightness value')
         await user.type(brightness, '300')
 
         expect(
-            screen.getByText('Action 1: brightness must be from 0 to 254.')
+            screen.getByText('Action 1: Brightness must be from 0 to 254.')
         ).toBeInTheDocument()
         expect(saveButton()).toBeDisabled()
 
@@ -447,8 +447,8 @@ describe('The action editor', () => {
         await user.selectOptions(within(action).getByLabelText('Device'), [
             STRIP_ID,
         ])
-        await user.click(within(action).getByLabelText('Set outlet_1'))
-        await user.click(within(action).getByLabelText('Set outlet_2'))
+        await user.click(within(action).getByLabelText('Set Outlet 1'))
+        await user.click(within(action).getByLabelText('Set Outlet 2'))
 
         expect(
             screen.getByText(
@@ -457,9 +457,9 @@ describe('The action editor', () => {
         ).toBeInTheDocument()
         expect(saveButton()).toBeDisabled()
 
-        await user.click(within(action).getByLabelText('Set outlet_2'))
+        await user.click(within(action).getByLabelText('Set Outlet 2'))
         await user.selectOptions(
-            within(action).getByLabelText('outlet_1 value'),
+            within(action).getByLabelText('Outlet 1 value'),
             ['OFF']
         )
         expect((await save(user, controller)).actions).toMatchObject([
@@ -557,7 +557,7 @@ describe('Saving an Automation', () => {
 
         expect(
             await screen.findByText(
-                "Porch Light doesn't accept that value for state."
+                "Porch Light doesn't accept that value for on/off."
             )
         ).toBeInTheDocument()
     })
