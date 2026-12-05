@@ -117,9 +117,8 @@ follow its steps 1, 2, 4, and 6, with these overrides:
   Implement <ticket title + link> of spec <spec title + link>.
   Notes: <notes dir, if step 2 of implement-spec wrote one>.
   Your worktree starts from integration branch <name> at <sha>; confirm it.
-  Read AGENTS.md and CODING_STANDARDS.md, then every principle skill
-  CODING_STANDARDS.md lists that applies to this ticket. Use the Graphify
-  MCP tools before grep to explore code. Build it with the
+  Read AGENTS.md. Use the Graphify MCP tools before grep to explore
+  code. Build it with the
   tdd skill. The ticket's acceptance criteria are the agreed test seams:
   don't ask the user to confirm seams, and report any seam you chose beyond
   them. Commit on your branch with `Refs <ticket id>` in each body.
@@ -149,9 +148,7 @@ follow its steps 1, 2, 4, and 6, with these overrides:
 `implement` is user-invoked, so read
 [`.agents/skills/implement/SKILL.md`](../implement/SKILL.md) and follow it.
 Move the ticket to In Progress and assign it first. Work on a branch named
-from the ticket's `gitBranchName`, cut from `origin/canary`. Read
-`CODING_STANDARDS.md` and the principle skills that apply before writing
-code. When it calls `tdd`, the ticket's acceptance criteria are the agreed
+from the ticket's `gitBranchName`, cut from `origin/canary`. When it calls `tdd`, the ticket's acceptance criteria are the agreed
 test seams: don't ask the user to confirm seams, and log any seam you chose
 beyond them. Its closing `code-review` call is step 5 below.
 
