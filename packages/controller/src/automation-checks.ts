@@ -373,6 +373,8 @@ export function refusalText(
             return 'Set the Home timezone in Home settings first.'
         case codes.homeLocationRequired:
             return 'Set the Home location in Home settings to use sunrise or sunset.'
+        case codes.oneOffPassed:
+            return 'Its one-off time has passed. Pick a later time to turn it on.'
         case codes.deviceNotFound:
             return 'A Device it uses is no longer in this Home. Choose another.'
         case codes.fieldNotObservable:
