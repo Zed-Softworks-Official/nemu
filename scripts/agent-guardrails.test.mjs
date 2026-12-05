@@ -204,3 +204,13 @@ describe('pull requests', () => {
         assert.match(warnings[0], /NEM-30/)
     })
 })
+
+describe('coding standards', () => {
+    it('report a standards file over its budget', () => {
+        const root = repo({ 'CODING_STANDARDS.md': 'x'.repeat(2000) })
+        assert.match(
+            checkInstructionFiles(root, ['CODING_STANDARDS.md']).join(),
+            /CODING_STANDARDS\.md is 2000 bytes/
+        )
+    })
+})

@@ -117,7 +117,7 @@ follow its steps 1, 2, 4, and 6, with these overrides:
   Implement <ticket title + link> of spec <spec title + link>.
   Notes: <notes dir, if step 2 of implement-spec wrote one>.
   Your worktree starts from integration branch <name> at <sha>; confirm it.
-  Read AGENTS.md. Use the Graphify MCP tools before grep to explore
+  Read AGENTS.md and CODING_STANDARDS.md. Use the Graphify MCP tools before grep to explore
   code. Build it with the
   tdd skill. The ticket's acceptance criteria are the agreed test seams:
   don't ask the user to confirm seams, and report any seam you chose beyond
