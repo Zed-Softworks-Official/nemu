@@ -9,22 +9,24 @@ import { colors } from '~/constants/colors'
 
 /**
  * The active Home, opening a list of the Account's Homes to switch to, or
- * Home selection to add one. `onChoose` runs after either.
+ * Home selection to add one. `onDone` runs after either.
  */
-export function HomeSwitcher(props: { onChoose: () => void }) {
+export function HomeSwitcher(props: { onDone: () => void }) {
     const { homes, activeHome, selectHome, switchHome } = useHomeSession()
     const [open, setOpen] = useState(false)
+
+    if (!activeHome) return null
 
     function choose(action: () => void) {
         setOpen(false)
         action()
-        props.onChoose()
+        props.onDone()
     }
 
     return (
         <View className="gap-1">
             <Pressable
-                accessibilityLabel={`Home: ${activeHome?.name}. Switch Home`}
+                accessibilityLabel={`Home: ${activeHome.name}. Switch Home`}
                 accessibilityRole="button"
                 accessibilityState={{ expanded: open }}
                 className={cn(
@@ -41,7 +43,7 @@ export function HomeSwitcher(props: { onChoose: () => void }) {
                         className="font-sans-medium text-base text-foreground"
                         numberOfLines={1}
                     >
-                        {activeHome?.name}
+                        {activeHome.name}
                     </Text>
                     <Text className="text-muted-foreground text-xs">
                         Switch Home
@@ -53,7 +55,7 @@ export function HomeSwitcher(props: { onChoose: () => void }) {
                 <View className="gap-0.5 rounded-sm border border-border p-1">
                     {(homes ?? []).map((home) => {
                         const selected =
-                            home.controllerId === activeHome?.controllerId
+                            home.controllerId === activeHome.controllerId
                         return (
                             <Pressable
                                 accessibilityLabel={home.name}
@@ -62,11 +64,7 @@ export function HomeSwitcher(props: { onChoose: () => void }) {
                                 className="flex-row items-center gap-2 rounded-sm px-2 py-2.5 active:bg-muted"
                                 key={home.controllerId}
                                 onPress={() =>
-                                    choose(() => {
-                                        if (!selected) {
-                                            selectHome(home.controllerId)
-                                        }
-                                    })
+                                    choose(() => selectHome(home.controllerId))
                                 }
                             >
                                 <Text

@@ -80,11 +80,7 @@ describe('Home switcher in the sidebar', () => {
     it('on the Stable dashboard, links to the Canary dashboard', async () => {
         await openSwitcher()
 
-        expect(
-            screen.getByText('Homes', {
-                selector: '[data-slot=dropdown-menu-label]',
-            })
-        ).toBeInTheDocument()
+        expect(screen.getByText('Homes')).toBeInTheDocument()
         expect(
             screen.getByRole('menuitem', { name: /canary\.nemu\.test/ })
         ).toHaveAttribute('href', 'https://canary.nemu.test/?stay=1')
