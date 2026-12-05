@@ -1,6 +1,7 @@
 'use client'
 
 import { useController, useControllerFeature } from '@nemu/controller'
+import { rereadsAutomation } from '@nemu/controller/automation-pushes'
 import {
     Breadcrumb,
     BreadcrumbItem,
@@ -41,14 +42,7 @@ function useAutomationName(automationId: string | undefined): string {
             )
         void read()
         const unsubscribe = connection.subscribeEvents((event) => {
-            if (
-                event.type === 'homeEventsMissed' ||
-                (event.type === 'automationChanged' &&
-                    event.automationId === automationId &&
-                    event.change === 'updated')
-            ) {
-                void read()
-            }
+            if (rereadsAutomation(event, automationId)) void read()
         })
         return () => {
             current = false

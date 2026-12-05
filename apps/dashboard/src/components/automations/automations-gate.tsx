@@ -1,7 +1,12 @@
 'use client'
 
 import { useController, useControllerSession } from '@nemu/controller'
-import type { DeviceEvent, HomeLocation, HomeTimezone } from '@nemu/protocol'
+import { rereadsAutomationList } from '@nemu/controller/automation-pushes'
+import {
+    type HomeTimeAndPlace,
+    useHomeTimeAndPlace,
+} from '@nemu/controller/home-time-and-place'
+import type { DeviceEvent } from '@nemu/protocol'
 import {
     Empty,
     EmptyDescription,
@@ -17,14 +22,10 @@ import {
     useContext,
     useEffect,
     useRef,
-    useState,
 } from 'react'
 
 /** The Home's timezone and location, which editors and run times need. */
-export type HomeClock = {
-    timezone: HomeTimezone
-    location: HomeLocation | null
-}
+export type HomeClock = HomeTimeAndPlace
 
 const HomeClockContext = createContext<HomeClock | null>(null)
 
@@ -36,36 +37,18 @@ export function useHomeClock(): HomeClock {
 }
 
 /**
- * Calls `onEvent` for every Automation push (changed, run finished), and
- * when Core says it dropped some (`homeEventsMissed`, NEM-440). Pushes
- * carry ids only, so handlers read again.
+ * Calls `onEvent` for every push that calls for reading the Automation list
+ * again (`rereadsAutomationList`). Pushes carry ids only, so handlers read
+ * again.
  */
-export function useAutomationEvents(
-    onEvent: (
-        event: Extract<
-            DeviceEvent,
-            {
-                type:
-                    | 'automationChanged'
-                    | 'automationRunFinished'
-                    | 'homeEventsMissed'
-            }
-        >
-    ) => void
-) {
+export function useAutomationEvents(onEvent: (event: DeviceEvent) => void) {
     const { connection } = useController()
     const handler = useRef(onEvent)
     handler.current = onEvent
     useEffect(
         () =>
             connection.subscribeEvents((event) => {
-                if (
-                    event.type === 'automationChanged' ||
-                    event.type === 'automationRunFinished' ||
-                    event.type === 'homeEventsMissed'
-                ) {
-                    handler.current(event)
-                }
+                if (rereadsAutomationList(event)) handler.current(event)
             }),
         [connection]
     )
@@ -113,49 +96,12 @@ export function AutomationsGate({ children }: { children: ReactNode }) {
 }
 
 function HomeClockProvider({ children }: { children: ReactNode }) {
-    const { connection, getHomeTimezone, getHomeLocation } = useController()
-    const [clock, setClock] = useState<HomeClock | null>(null)
-    const [error, setError] = useState<string | null>(null)
-
-    useEffect(() => {
-        let current = true
-        const update = (change: Partial<HomeClock>) => {
-            if (current) setClock((was) => (was ? { ...was, ...change } : was))
-        }
-        const unsubscribe = connection.subscribeEvents((event) => {
-            // Core says when it dropped pushes: read both again (NEM-440).
-            const missed = event.type === 'homeEventsMissed'
-            if (missed || event.type === 'homeTimezoneChanged') {
-                getHomeTimezone().then(
-                    (timezone) => update({ timezone }),
-                    () => {}
-                )
-            }
-            if (missed || event.type === 'homeLocationChanged') {
-                getHomeLocation().then(
-                    (location) => update({ location }),
-                    () => {}
-                )
-            }
-        })
-        Promise.all([getHomeTimezone(), getHomeLocation()]).then(
-            ([timezone, location]) => {
-                if (current) setClock({ timezone, location })
-            },
-            (cause) => {
-                if (current) setError(failureText(cause))
-            }
-        )
-        return () => {
-            current = false
-            unsubscribe()
-        }
-    }, [connection, getHomeTimezone, getHomeLocation])
+    const { loaded: clock, error } = useHomeTimeAndPlace()
 
     if (error) {
         return (
             <p className="text-destructive text-sm" role="alert">
-                {error}
+                {failureText(error)}
             </p>
         )
     }
