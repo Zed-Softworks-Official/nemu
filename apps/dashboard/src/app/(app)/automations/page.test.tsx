@@ -98,6 +98,24 @@ describe('Automations list', () => {
         ).toBeInTheDocument()
     })
 
+    it('reads the list again when Core says it missed pushes (NEM-440)', async () => {
+        const controller = automationHome()
+        await renderList(controller)
+        expect(
+            await screen.findByText('No Automations yet')
+        ).toBeInTheDocument()
+
+        act(() => {
+            controller.automations.losePushes(() =>
+                controller.automations.create(MORNING_LIGHT)
+            )
+        })
+
+        expect(
+            await screen.findByRole('link', { name: /Morning light/ })
+        ).toBeInTheDocument()
+    })
+
     it('explains the Home limit instead of offering a new Automation', async () => {
         const controller = automationHome()
         for (let index = 0; index < 200; index++) {

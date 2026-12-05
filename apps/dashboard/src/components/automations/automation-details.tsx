@@ -109,6 +109,11 @@ export function AutomationDetails({ automationId }: { automationId: string }) {
     }, [load, loadNewestRuns])
 
     useAutomationEvents((event) => {
+        if (event.type === 'homeEventsMissed') {
+            void load()
+            void loadNewestRuns()
+            return
+        }
         if (event.automationId !== automationId) return
         if (event.type === 'automationRunFinished') {
             void loadNewestRuns()

@@ -265,6 +265,31 @@ describe('An Automation’s run history', () => {
         )
     })
 
+    it('reads everything again when Core says it missed pushes (NEM-440)', async () => {
+        const { controller, automationId } = morningHome()
+        await renderDetails(controller, automationId)
+        expect(await screen.findByText('No runs yet')).toBeInTheDocument()
+
+        act(() =>
+            controller.automations.losePushes(() => {
+                controller.automations.timezone = 'America/New_York'
+                controller.automations.recordRun(
+                    scriptedRun(automationId, { dueAt: '2026-12-04T12:00:00Z' })
+                )
+                controller.automations.setEnabled(automationId, false)
+            })
+        )
+
+        expect(
+            await within(history()).findByText(/7:00.*Time trigger/)
+        ).toBeInTheDocument()
+        await waitFor(() =>
+            expect(
+                screen.getByRole('switch', { name: 'Enabled' })
+            ).not.toBeChecked()
+        )
+    })
+
     it('says so when someone else deletes it', async () => {
         const { controller, automationId } = morningHome()
         await renderDetails(controller, automationId)

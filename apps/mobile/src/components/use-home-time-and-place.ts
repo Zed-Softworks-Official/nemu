@@ -30,12 +30,15 @@ export function useHomeTimeAndPlace(): {
             if (current) setLoaded((was) => (was ? { ...was, ...change } : was))
         }
         const unsubscribe = connection.subscribeEvents((event) => {
-            if (event.type === 'homeTimezoneChanged') {
+            // Core says when it dropped pushes: read both again (NEM-440).
+            const missed = event.type === 'homeEventsMissed'
+            if (missed || event.type === 'homeTimezoneChanged') {
                 getHomeTimezone().then(
                     (timezone) => update({ timezone }),
                     () => {}
                 )
-            } else if (event.type === 'homeLocationChanged') {
+            }
+            if (missed || event.type === 'homeLocationChanged') {
                 getHomeLocation().then(
                     (location) => update({ location }),
                     () => {}

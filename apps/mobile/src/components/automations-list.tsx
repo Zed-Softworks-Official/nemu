@@ -59,7 +59,9 @@ function useAutomationList() {
         return connection.subscribeEvents((event) => {
             if (
                 event.type === 'automationChanged' ||
-                event.type === 'automationRunFinished'
+                event.type === 'automationRunFinished' ||
+                // Core dropped some pushes (NEM-440).
+                event.type === 'homeEventsMissed'
             ) {
                 void refresh()
             }

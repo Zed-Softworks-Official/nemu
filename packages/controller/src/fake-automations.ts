@@ -147,8 +147,30 @@ export class FakeAutomations {
     private readonly runs = new Map<string, AutomationRun[]>()
     private readonly host: FakeAutomationHost
 
+    /** Set while pushes are lost, as when Core falls behind. */
+    private dropping = false
+
     constructor(host: FakeAutomationHost) {
         this.host = host
+    }
+
+    /**
+     * Makes `change` without its pushes reaching clients, as when Core's
+     * watches fall behind, then tells clients so with `homeEventsMissed`
+     * (NEM-440).
+     */
+    losePushes<T>(change: () => T): T {
+        this.dropping = true
+        try {
+            return change()
+        } finally {
+            this.dropping = false
+            this.host.emit({ type: 'homeEventsMissed' })
+        }
+    }
+
+    private push(event: DeviceEvent): void {
+        if (!this.dropping) this.host.emit(event)
     }
 
     /** Every Automation, as `listAutomations` orders them. */
@@ -272,7 +294,7 @@ export class FakeAutomations {
         const runs = this.runs.get(run.automationId) ?? []
         this.runs.set(run.automationId, [structuredClone(run), ...runs])
         if (run.outcome !== 'pending') {
-            this.host.emit({
+            this.push({
                 type: 'automationRunFinished',
                 automationId: run.automationId,
                 runId: run.id,
@@ -388,7 +410,7 @@ export class FakeAutomations {
         }
         const after = this.homeTimezone()
         if (JSON.stringify(after) !== before) {
-            this.host.emit({ type: 'homeTimezoneChanged' })
+            this.push({ type: 'homeTimezoneChanged' })
         }
         return after
     }
@@ -414,7 +436,7 @@ export class FakeAutomations {
             this.location?.latitude !== rounded.latitude ||
             this.location?.longitude !== rounded.longitude
         this.location = rounded
-        if (changed) this.host.emit({ type: 'homeLocationChanged' })
+        if (changed) this.push({ type: 'homeLocationChanged' })
         return { ...rounded }
     }
 
@@ -423,7 +445,7 @@ export class FakeAutomations {
         this.requireOwner()
         if (this.location === null) return
         this.location = null
-        this.host.emit({ type: 'homeLocationChanged' })
+        this.push({ type: 'homeLocationChanged' })
         for (const automation of this.automations.values()) {
             if (!usesSun(automation.triggers, automation.conditions)) continue
             automation.needsAttention = { reason: 'homeLocationMissing' }
@@ -633,6 +655,6 @@ export class FakeAutomations {
         automationId: string,
         change: 'created' | 'updated' | 'deleted'
     ): void {
-        this.host.emit({ type: 'automationChanged', automationId, change })
+        this.push({ type: 'automationChanged', automationId, change })
     }
 }
