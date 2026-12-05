@@ -28,6 +28,7 @@ use uuid::Uuid;
 
 use crate::audit::{self, AuditKind, AuditWrite};
 use crate::caller::AuthenticatedClient;
+use crate::home_location::{self, ArchivedHomeLocation};
 use crate::identity::ControllerIdentity;
 use crate::pairing::members::find_member_by_user_id;
 use crate::pairing::tombstones::{
@@ -343,6 +344,10 @@ pub(crate) struct HistorySnapshot {
     /// are never filtered by retention. Absent in older archives.
     #[serde(default)]
     pub(crate) access_client_tombstones: Vec<ArchivedAccessClientTombstone>,
+    /// The Home location (NEM-415), so a restored Home keeps its sunrise and
+    /// sunset. Absent in older archives.
+    #[serde(default)]
+    pub(crate) home_location: Option<ArchivedHomeLocation>,
 }
 
 impl Default for HistorySnapshot {
@@ -363,6 +368,7 @@ impl Default for HistorySnapshot {
             designation_periods: Vec::new(),
             budget: None,
             access_client_tombstones: Vec::new(),
+            home_location: None,
         }
     }
 }
@@ -778,6 +784,8 @@ fn merge_snapshot(
         designation_periods,
         budget: archive.budget.clone().or(current.budget.clone()),
         access_client_tombstones,
+        // A location the Home already has was set on purpose; keep it.
+        home_location: current.home_location.or(archive.home_location),
     }
 }
 
@@ -1239,6 +1247,7 @@ fn load_history_snapshot(
         designation_periods: load_designations(conn)?,
         budget: load_budget(conn)?,
         access_client_tombstones: load_tombstones_on(conn)?,
+        home_location: home_location::load_archived(conn)?,
         capabilities,
     })
 }
@@ -1289,6 +1298,9 @@ fn apply_history_restore(
             insert_budget(conn, budget)?;
         }
         restore_tombstones_on(conn, &snapshot.access_client_tombstones)?;
+        if let Some(location) = &snapshot.home_location {
+            home_location::restore_on(conn, location)?;
+        }
         audit::insert_on(conn, audit)?;
         Ok(())
     })
@@ -2429,7 +2441,60 @@ mod tests {
             }),
             // Revoked years ago: tombstones never age out.
             access_client_tombstones: vec![tombstone(80, backup - Duration::days(3650))],
+            home_location: Some(home_location(51.51, -0.13, backup)),
         }
+    }
+
+    fn home_location(
+        latitude: f64,
+        longitude: f64,
+        updated_at: DateTime<Utc>,
+    ) -> ArchivedHomeLocation {
+        ArchivedHomeLocation {
+            latitude,
+            longitude,
+            updated_at,
+        }
+    }
+
+    #[test]
+    fn a_restore_brings_back_the_home_location_unless_the_home_has_one() {
+        let backup = at_backup();
+        let source = rich_history();
+        let bytes = export_history("owner", "active", &source, &key(), backup).unwrap();
+        let restore_onto = |current: &HistorySnapshot| {
+            import_history(
+                "owner",
+                "active",
+                current,
+                &bytes,
+                &key(),
+                backup + Duration::hours(1),
+                Some("owner-1"),
+            )
+            .unwrap()
+            .snapshot
+            .home_location
+        };
+
+        assert_eq!(
+            restore_onto(&HistorySnapshot::default()),
+            source.home_location
+        );
+        let elsewhere = home_location(48.86, 2.35, backup + Duration::minutes(5));
+        let current = HistorySnapshot {
+            home_location: Some(elsewhere),
+            ..HistorySnapshot::default()
+        };
+        assert_eq!(restore_onto(&current), Some(elsewhere));
+    }
+
+    #[test]
+    fn archives_from_before_the_home_location_still_open() {
+        let mut document = serde_json::to_value(HistorySnapshot::default()).unwrap();
+        document.as_object_mut().unwrap().remove("home_location");
+        let snapshot: HistorySnapshot = serde_json::from_value(document).unwrap();
+        assert_eq!(snapshot.home_location, None);
     }
 
     fn tombstone(id: u128, revoked_at: DateTime<Utc>) -> ArchivedAccessClientTombstone {
