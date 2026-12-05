@@ -9,7 +9,7 @@ import {
     type AttentionDismissalStore,
     attentionItemKey,
     MAX_ATTENTION_DISMISSALS,
-} from './attention-dismissals.ts'
+} from './attention-banners.ts'
 import { useController, useControllerSession } from './provider.tsx'
 
 const REFRESHING_PUSHES = new Set([

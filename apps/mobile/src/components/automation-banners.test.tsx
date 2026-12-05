@@ -156,7 +156,9 @@ describe('Automation banners on the phone (NEM-422)', () => {
         ).toBeTruthy()
         const skipped = within(await banner('Evening lights was skipped'))
         expect(
-            skipped.getByText(/Skipped: it was due too long ago/)
+            skipped.getByText(
+                'Its last run was skipped because it was due more than 15 minutes before the Controller could run it.'
+            )
         ).toBeTruthy()
         const needs = within(await banner('Evening lights needs attention'))
         expect(
@@ -196,7 +198,7 @@ describe('Automation banners on the phone (NEM-422)', () => {
         const paused = within(await banner('Schedules are paused'))
         expect(
             paused.getByText(
-                /clock isn’t synchronized, so Automations won’t run on their schedules/
+                /clock isn't synchronized, so Automations won't run on their schedules/
             )
         ).toBeTruthy()
         expect(paused.getByText(/Paused since .*2026/)).toBeTruthy()
