@@ -13,7 +13,7 @@ use serde_json::{Map, Value as JsonValue, json};
 use uuid::Uuid;
 
 use crate::caller::AuthenticatedClient;
-use crate::capabilities::CapabilityKind;
+use crate::capabilities::{Availability, CapabilityKind, CapabilityState, PhysicalScope};
 use crate::devices::{DeviceLimits, DeviceType, ValueRange};
 use crate::error::Result;
 use crate::members::require_active_member;
@@ -276,23 +276,56 @@ pub async fn state_fields(home: &Home, device_id: Uuid) -> Option<Vec<StateField
     let device = home.registry.get(device_id).await?;
     let limits = home.registry.limits(device_id).await;
     let reported = home.state_cache.get_state(device_id);
-    let capabilities: Vec<CapabilityKind> = home
-        .capabilities
-        .snapshot()
+    let snapshot = home.capabilities.snapshot();
+    let (components, whole): (Vec<&CapabilityState>, Vec<&CapabilityState>) = snapshot
         .capabilities
         .iter()
         .filter(|capability| {
             capability.device.protocol == device.protocol
                 && capability.device.external_id == device.external_id
         })
-        .map(|capability| capability.kind)
-        .collect();
-    Some(describe(
+        .partition(|capability| {
+            matches!(capability.physical_scope, PhysicalScope::Component { .. })
+        });
+    let kinds: Vec<CapabilityKind> = whole.iter().map(|capability| capability.kind).collect();
+    let mut fields = Fields(describe(
         DeviceType::parse(&device.device_type),
         limits,
         reported.as_ref(),
-        &capabilities,
-    ))
+        &kinds,
+    ));
+    // One field per component, so a strip's outlets each have their own.
+    for capability in components {
+        let (_, unit) = capability_field(capability.kind);
+        let name = capability_field_name(capability);
+        fields.add(&name, false, numeric(None, Some(unit)));
+    }
+    Some(fields.0)
+}
+
+/// The Device state field a canonical Capability is watched by: its kind
+/// (`power`), or `<kind>_<componentId>` for one component of the Device,
+/// such as one outlet of a strip.
+pub(crate) fn capability_field_name(capability: &CapabilityState) -> String {
+    let (name, _) = capability_field(capability.kind);
+    match &capability.physical_scope {
+        PhysicalScope::Component { component_id } => format!("{name}_{component_id}"),
+        PhysicalScope::Home | PhysicalScope::Device => name.to_string(),
+    }
+}
+
+/// A Capability's current value in its field's unit (energy in kWh), or
+/// `None` when it has none.
+pub(crate) fn capability_reading(capability: &CapabilityState) -> Option<f64> {
+    if !matches!(capability.availability, Availability::Available) {
+        return None;
+    }
+    let value = capability.value.as_ref()?;
+    let reading = value.value() as f64 / 10_f64.powi(i32::from(value.scale()));
+    Some(match capability.kind {
+        CapabilityKind::ImportedEnergy | CapabilityKind::ExportedEnergy => reading / 1_000.0,
+        CapabilityKind::Power | CapabilityKind::Voltage | CapabilityKind::Current => reading,
+    })
 }
 
 /// One Device's state fields, as `listDeviceStateFields` lists them.

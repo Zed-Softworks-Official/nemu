@@ -183,7 +183,7 @@ fn change(
         .map(drop)
 }
 
-fn load_periods(conn: &mut PgConnection) -> QueryResult<Vec<TimezonePeriod>> {
+pub(crate) fn load_periods(conn: &mut PgConnection) -> QueryResult<Vec<TimezonePeriod>> {
     Ok(periods::table
         .select(PeriodRow::as_select())
         .order(periods::effective_from)
