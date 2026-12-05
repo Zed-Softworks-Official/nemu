@@ -271,6 +271,24 @@ describe.each([
         )
     })
 
+    it('shares one session read with every other screen asking (NEM-430)', async () => {
+        const controller = home({ lanReachable })
+        renderWithController(
+            <>
+                <FeaturesRead />
+                <FeaturesRead />
+                <HomeTimeAndPlace />
+            </>,
+            controller
+        )
+
+        expect(await screen.findByLabelText('Home timezone')).toBeTruthy()
+        expect(screen.getAllByText('Features read')).toHaveLength(2)
+        expect(controller.sessionRequests).toEqual([
+            lanReachable ? 'lan' : 'relay',
+        ])
+    })
+
     it('stays hidden when the Controller does not announce Automations', async () => {
         const controller = home({ lanReachable, features: [] })
         renderWithController(

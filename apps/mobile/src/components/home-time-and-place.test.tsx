@@ -313,6 +313,17 @@ describe.each([
         )
     })
 
+    it('shares one session read between the Membership role and every feature check (NEM-430)', async () => {
+        const controller = lake('owner')
+        await renderSettings(controller)
+
+        expect(await screen.findByLabelText('Home timezone')).toBeTruthy()
+        expect(screen.getByText('Features read')).toBeTruthy()
+        expect(controller.sessionRequests).toEqual([
+            lanReachable ? 'lan' : 'relay',
+        ])
+    })
+
     it('is hidden when the Controller does not announce Automations', async () => {
         const controller = lake('owner', { features: [] })
         await renderSettings(controller)

@@ -1,4 +1,4 @@
-import { useController } from '@nemu/controller'
+import { useControllerSession } from '@nemu/controller'
 import type { SessionRole } from '@nemu/protocol'
 import {
     createContext,
@@ -7,7 +7,6 @@ import {
     useEffect,
     useState,
 } from 'react'
-import { isConnected } from '~/lib/connection'
 
 /** `undefined` means no provider; `null` means the role is unknown. */
 const MembershipRoleContext = createContext<SessionRole | null | undefined>(
@@ -15,32 +14,13 @@ const MembershipRoleContext = createContext<SessionRole | null | undefined>(
 )
 
 /**
- * Reads this session's Membership role from the Controller over LAN or Relay
- * (NEM-86) once for everything below it, and again whenever the transport
- * changes, so a reconnect picks up a role changed on the Controller.
+ * This session's Membership role for everything below it (NEM-86), from the
+ * session read the Controller provider shares with every screen (NEM-430).
+ * It is read again whenever the transport changes, so a reconnect picks up a
+ * role changed on the Controller.
  */
 export function MembershipRoleProvider({ children }: { children: ReactNode }) {
-    const { status, getSession } = useController()
-    const live = isConnected(status)
-    const [role, setRole] = useState<SessionRole | null>(null)
-
-    useEffect(() => {
-        setRole(null)
-        if (!live) return
-        let current = true
-        getSession().then(
-            (session) => {
-                if (current) setRole(session.role)
-            },
-            () => {
-                if (current) setRole(null)
-            }
-        )
-        return () => {
-            current = false
-        }
-    }, [live, getSession, status.mode])
-
+    const role = useControllerSession()?.role ?? null
     return (
         <MembershipRoleContext.Provider value={role}>
             {children}
