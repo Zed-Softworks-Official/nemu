@@ -59,6 +59,17 @@ impl CommandError {
     }
 }
 
+/// A Command the ledger has settled: `confirmed`, `failed` (with the
+/// `error_code` saying why, such as `dispatch_expired`) or `unconfirmed`.
+/// A Command first confirmed can later be failed by its adapter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FinalCommandOutcome {
+    pub command_id: String,
+    pub device_id: Option<Uuid>,
+    pub outcome: CommandOutcome,
+    pub error_code: Option<String>,
+}
+
 pub(crate) fn device_available(present: bool, online: Option<bool>) -> bool {
     present && online == Some(true)
 }
@@ -142,14 +153,13 @@ pub async fn execute_set(
     .await
     .map_err(CommandError::Store)?;
 
-    if ledger::answers_retry(&decision) {
-        let AdmitDecision::Stored(row) = decision else {
-            unreachable!("a retry carries the stored Command");
-        };
-        return stored_result(row);
-    }
-    let AdmitDecision::Dispatch(row) = decision else {
-        unreachable!("a new Command is dispatched");
+    let row = match decision {
+        AdmitDecision::Stored(row) => return stored_result(row),
+        AdmitDecision::Expired(row) => {
+            announce(state, &row);
+            return stored_result(row);
+        }
+        AdmitDecision::Dispatch(row) => row,
     };
 
     let Some(device) = device else {
@@ -186,10 +196,18 @@ async fn publish_and_record(
             Ok(CommandOutcome::Accepted)
         }
         Err(error) => {
-            if let Err(store) =
-                ledger::mark_failed(&state.db, &row.command_id, "mqtt_error", Utc::now()).await
-            {
-                warn!(%store, command_id = %row.command_id, "failed to record command failure");
+            match ledger::mark_failed(&state.db, &row.command_id, "mqtt_error", Utc::now()).await {
+                Ok(()) => {
+                    let _ = state.command_outcomes.send(FinalCommandOutcome {
+                        command_id: row.command_id.clone(),
+                        device_id: Some(device.id),
+                        outcome: CommandOutcome::Failed,
+                        error_code: Some("mqtt_error".to_string()),
+                    });
+                }
+                Err(store) => {
+                    warn!(%store, command_id = %row.command_id, "failed to record command failure");
+                }
             }
             Err(CommandError::Mqtt(error))
         }
@@ -199,25 +217,58 @@ async fn publish_and_record(
 /// Confirms the Commands the Device had accepted. Returns the chain depth the
 /// Device's new state inherits from them: the deepest one, or 0.
 pub(crate) async fn confirm_device(state: &Home, device_id: Uuid) -> u8 {
-    if let Err(error) = ledger::confirm_accepted(&state.db, device_id, Utc::now()).await {
-        warn!(%error, "failed to confirm commands");
+    match ledger::confirm_accepted(&state.db, device_id, Utc::now()).await {
+        Ok(confirmed) => {
+            for row in &confirmed {
+                announce(state, row);
+            }
+            0
+        }
+        Err(error) => {
+            warn!(%error, "failed to confirm commands");
+            0
+        }
     }
-    0
 }
 
 /// The adapter could not carry out a Command. Ends it as `failed` and tells
 /// connected clients, so nobody waits for a confirmation that cannot come.
 pub async fn fail_device_command(state: &Home, device_id: Uuid, command_id: &str) {
     match ledger::fail_from_adapter(&state.db, command_id, device_id, Utc::now()).await {
-        Ok(true) => state.emit(crate::events::DeviceEvent::CommandResult {
-            request_id: command_id.to_string(),
-            ok: false,
-            outcome: Some(CommandOutcome::Failed.as_str().to_string()),
-            error: Some(CommandError::Failed("failed".to_string()).to_error_body()),
-        }),
-        Ok(false) => {}
+        Ok(Some(row)) => {
+            announce(state, &row);
+            state.emit(crate::events::DeviceEvent::CommandResult {
+                request_id: command_id.to_string(),
+                ok: false,
+                outcome: Some(CommandOutcome::Failed.as_str().to_string()),
+                error: Some(CommandError::Failed("failed".to_string()).to_error_body()),
+            });
+        }
+        Ok(None) => {}
         Err(error) => warn!(%error, "failed to record command failure"),
     }
+}
+
+/// Ends Commands whose dispatch window or confirmation deadline has passed
+/// by `now`, and forgets those past retention.
+pub async fn sweep(state: &Home, now: chrono::DateTime<Utc>) -> Result<(), String> {
+    for row in ledger::sweep(&state.db, now).await? {
+        announce(state, &row);
+    }
+    Ok(())
+}
+
+/// Broadcasts the final outcome of a Command the ledger just settled.
+fn announce(state: &Home, row: &CommandRow) {
+    let Some(outcome) = row.outcome_kind() else {
+        return;
+    };
+    let _ = state.command_outcomes.send(FinalCommandOutcome {
+        command_id: row.command_id.clone(),
+        device_id: row.device_id,
+        outcome,
+        error_code: row.error_code.clone(),
+    });
 }
 
 /// Republish unexpired Commands that were admitted before a restart.
@@ -235,6 +286,10 @@ pub async fn resume_pending(state: &Home, device: &Device) {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "commands_tests.rs"]
+mod outcome_tests;
 
 #[cfg(test)]
 mod tests {

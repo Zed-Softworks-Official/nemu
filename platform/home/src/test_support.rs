@@ -71,6 +71,91 @@ impl CommandPublisher for NullPublisher {
     }
 }
 
+/// A Command a [`RecordingPublisher`] was asked to publish.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PublishedCommand {
+    pub protocol: Protocol,
+    pub topic_id: String,
+    pub payload: JsonValue,
+    pub command_id: String,
+}
+
+/// A [`CommandPublisher`] that records every Command it publishes, as an
+/// adapter that took them would. A test scripts a Command's outcome: a
+/// publish refused here ([`RecordingPublisher::refuse`]) ends `failed`
+/// (`mqtt_error`); after that, a state report confirms it, the adapter
+/// failing it fails it, and the ledger sweep leaves it `unconfirmed`.
+/// Everything else behaves as [`NullPublisher`].
+#[derive(Debug, Default)]
+pub struct RecordingPublisher {
+    published: std::sync::Mutex<Vec<PublishedCommand>>,
+    refused: std::sync::Mutex<std::collections::HashSet<String>>,
+}
+
+impl RecordingPublisher {
+    /// The Commands published so far, oldest first.
+    pub fn published(&self) -> Vec<PublishedCommand> {
+        self.published.lock().unwrap().clone()
+    }
+
+    /// Publishing `command_id` fails, as when MQTT is down.
+    pub fn refuse(&self, command_id: &str) {
+        self.refused.lock().unwrap().insert(command_id.to_string());
+    }
+}
+
+impl CommandPublisher for RecordingPublisher {
+    fn publish_set<'a>(
+        &'a self,
+        protocol: Protocol,
+        topic_id: &'a str,
+        payload: &'a JsonValue,
+        command_id: &'a str,
+    ) -> PublishFuture<'a, ()> {
+        Box::pin(async move {
+            if self.refused.lock().unwrap().contains(command_id) {
+                return Err("the test refused this publish".to_string());
+            }
+            self.published.lock().unwrap().push(PublishedCommand {
+                protocol,
+                topic_id: topic_id.to_string(),
+                payload: payload.clone(),
+                command_id: command_id.to_string(),
+            });
+            Ok(())
+        })
+    }
+
+    fn permit_join(&self, _seconds: u32) -> PublishFuture<'_, ()> {
+        Box::pin(async { not_configured(Protocol::Zigbee) })
+    }
+
+    fn rename_device<'a>(
+        &'a self,
+        protocol: Protocol,
+        _from: &'a str,
+        _to: &'a str,
+    ) -> PublishFuture<'a, ()> {
+        Box::pin(async move { not_configured(protocol) })
+    }
+
+    fn remove_device<'a>(
+        &'a self,
+        protocol: Protocol,
+        _external_id: &'a str,
+    ) -> PublishFuture<'a, ()> {
+        Box::pin(async move { not_configured(protocol) })
+    }
+
+    fn commission(&self, _payload: JsonValue) -> PublishFuture<'_, JsonValue> {
+        Box::pin(async { not_configured(Protocol::Matter) })
+    }
+
+    fn cancel_commission(&self) -> PublishFuture<'_, JsonValue> {
+        Box::pin(async { Ok(json!({ "status": "ok" })) })
+    }
+}
+
 /// An [`UpdaterControl`] whose socket is missing: unavailable, and never in
 /// maintenance.
 #[derive(Debug, Default)]
@@ -243,6 +328,7 @@ pub fn home_on_host(pool: DbPool, controller_id: &str, host: Arc<dyn nemu_system
         )),
         commands: Arc::new(NullPublisher),
         events: tokio::sync::broadcast::channel(8).0,
+        command_outcomes: tokio::sync::broadcast::channel(64).0,
         health: Arc::new(HealthFlags::default()),
         system: Arc::new(crate::system::SystemMonitor::new(
             host,
@@ -270,6 +356,10 @@ pub fn home_on_host(pool: DbPool, controller_id: &str, host: Arc<dyn nemu_system
 /// The isolated test database, and the lock tests hold while they own its
 /// Membership and Access Client tables.
 pub use nemu_db::{HOME_TABLES, test_pool, unreachable_pool};
+
+/// Held by tests that sweep the Command ledger, since a sweep settles or
+/// deletes every Command in the shared test database.
+pub static COMMAND_LEDGER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn on_test_database(
     pool: &DbPool,

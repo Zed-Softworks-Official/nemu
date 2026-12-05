@@ -31,6 +31,8 @@ pub struct Home {
     /// Sends Commands and bridge requests to the adapters (`nemu-mqtt`).
     pub commands: Arc<dyn CommandPublisher>,
     pub events: broadcast::Sender<DeviceEvent>,
+    /// Each Command's final outcome once the ledger settles it.
+    pub command_outcomes: broadcast::Sender<crate::commands::FinalCommandOutcome>,
     pub health: Arc<HealthFlags>,
     pub system: Arc<crate::system::SystemMonitor>,
     pub identity: Arc<ControllerIdentity>,
