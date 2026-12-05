@@ -5,6 +5,7 @@
 
 mod access_client_tests;
 mod approval_tests;
+mod automation_attention_tests;
 mod automation_run_tests;
 mod automation_tests;
 mod canary_registration_tests;
