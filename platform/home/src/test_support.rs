@@ -342,6 +342,7 @@ pub fn home_on_host(pool: DbPool, controller_id: &str, host: Arc<dyn nemu_system
         }),
         updater: Arc::new(MissingUpdater),
         canary_convex: Arc::default(),
+        trustworthy_time: Arc::default(),
         service_log: Arc::new(MissingLogReader),
         service_log_tail_slots: Arc::new(tokio::sync::Semaphore::new(
             crate::service_log::MAX_TAILS,

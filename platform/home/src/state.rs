@@ -40,6 +40,9 @@ pub struct Home {
     /// without `NEMU_CLERK_ISSUER`; pairing then can't verify an Account.
     pub account_verifier: Option<Arc<crate::account_proof::AccountVerifier>>,
     pub updater: Arc<dyn UpdaterControl>,
+    /// Whether the Controller clock can be trusted (ADR-0048), from the
+    /// Updater's answers.
+    pub trustworthy_time: Arc<crate::trustworthy_time::TrustworthyTime>,
     /// The Canary Convex registration a channel switch joins and leaves
     /// (ADR-0045). Core hands it over once it has built its cloud link.
     pub canary_convex: Arc<crate::canary_convex::CanaryConvex>,
