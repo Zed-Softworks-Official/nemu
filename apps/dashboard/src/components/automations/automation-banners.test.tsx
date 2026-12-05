@@ -238,6 +238,44 @@ describe('Automation banners', () => {
         ).toBeNull()
     })
 
+    it('shows a needs-attention banner again when it happens again after a fix', async () => {
+        const { controller, door } = troubledHome()
+        renderBanners(controller)
+        await banner('Door opens needs attention')
+        fireEvent.click(
+            screen.getByRole('button', {
+                name: 'Dismiss: Door opens needs attention',
+            })
+        )
+        expect(
+            screen.queryByRole('alert', { name: 'Door opens needs attention' })
+        ).toBeNull()
+
+        // Someone fixes it; later another Device it uses is removed.
+        act(() => {
+            controller.automations.update(door.id, DOOR_OPEN)
+        })
+        await waitFor(() =>
+            expect(controller.automations.requests).toContainEqual({
+                type: 'getAutomationAttention',
+                via: 'lan',
+            })
+        )
+        await act(async () => {})
+        act(() =>
+            controller.automations.markNeedsAttention(door.id, {
+                reason: 'deviceRemoved',
+                devices: [
+                    { deviceId: HEATER_PLUG_ID, deviceName: 'Old Heater' },
+                ],
+            })
+        )
+
+        expect(await banner('Door opens needs attention')).toHaveTextContent(
+            'Old Heater was removed.'
+        )
+    })
+
     it('shows no banners on a Controller without Automations', async () => {
         const { controller } = troubledHome({ features: [] })
         controller.role = 'owner'

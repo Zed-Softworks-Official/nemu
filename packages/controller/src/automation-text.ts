@@ -355,15 +355,20 @@ export function commandOutcomeText(
 }
 
 export function needsAttentionText(needs: NeedsAttention): string {
+    return `Needs attention: ${needsAttentionReason(needs)}`
+}
+
+/** Why an Automation needs attention, without the "Needs attention" label. */
+export function needsAttentionReason(needs: NeedsAttention): string {
     if (needs.reason === 'homeLocationMissing') {
-        return 'Needs attention: the Home location was cleared, so sunrise and sunset are unknown. Set it in Home settings, then edit this Automation.'
+        return 'the Home location was cleared, so sunrise and sunset are unknown. Set it in Home settings, then edit this Automation.'
     }
     const names = needs.devices.map(({ deviceName }) => deviceName)
     const listed =
         names.length === 1
             ? `${names[0]} was`
             : `${names.slice(0, -1).join(', ')} and ${names.at(-1)} were`
-    return `Needs attention: ${listed} removed. Edit it to fix.`
+    return `${listed} removed. Edit it to fix.`
 }
 
 /** An instant as a date and time in the Home timezone (UTC until one is set). */

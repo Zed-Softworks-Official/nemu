@@ -4,6 +4,7 @@ import {
     createSecretAccessClientKeyStore,
     type LastSeenUpdate,
     lastSeenUpdateSchema,
+    textAttentionDismissalStore,
     type UpdateMemoryStore,
 } from '@nemu/controller'
 import { isControllerId } from '@nemu/protocol/relay-crypto'
@@ -254,21 +255,8 @@ export function createSecureAttentionDismissalStore(
     accountId: string
 ): AttentionDismissalStore {
     const key = accountKey(accountId, 'dismissed-automation-banners')
-    return {
-        load() {
-            try {
-                const parsed: unknown = JSON.parse(
-                    SecureStore.getItem(key) ?? '[]'
-                )
-                return Array.isArray(parsed)
-                    ? parsed.filter((item) => typeof item === 'string')
-                    : []
-            } catch {
-                return []
-            }
-        },
-        save(keys) {
-            SecureStore.setItem(key, JSON.stringify(keys))
-        },
-    }
+    return textAttentionDismissalStore(
+        () => SecureStore.getItem(key),
+        (text) => SecureStore.setItem(key, text)
+    )
 }
