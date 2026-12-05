@@ -1,5 +1,6 @@
 //! Automations (ADR-0021): rules the Controller runs on its own.
 
+pub mod attention;
 pub mod conditions;
 pub mod engine;
 pub mod model;
@@ -11,6 +12,7 @@ pub(crate) mod store;
 mod time_triggers;
 mod validate;
 
+pub use attention::attention_for_client;
 pub use engine::{AutomationEngine, spawn};
 pub use runs::{list_runs_for_client, run_now_for_client, sweep_runs};
 

@@ -308,6 +308,8 @@ pub(crate) enum ControllerRequest {
         #[serde(default)]
         limit: Option<automations::runs::RunsPageLimit>,
     },
+    #[serde(rename = "getAutomationAttention")]
+    GetAutomationAttention,
 }
 
 impl ControllerRequest {
@@ -343,6 +345,7 @@ impl ControllerRequest {
                 | ControllerRequest::ListAutomations
                 | ControllerRequest::GetAutomation { .. }
                 | ControllerRequest::ListAutomationRuns { .. }
+                | ControllerRequest::GetAutomationAttention
         )
     }
 
@@ -659,6 +662,10 @@ pub(crate) async fn dispatch(
             "automationRuns",
             automations::list_runs_for_client(&state.home, auth, automation_id, cursor, limit)
                 .await,
+        ),
+        ControllerRequest::GetAutomationAttention => body_outcome(
+            "automationAttention",
+            automations::attention_for_client(&state.home, auth).await,
         ),
         ControllerRequest::GetHomeMeterDesignation => {
             match nemu_home::capabilities::home_meter::read_designation_for_client(
