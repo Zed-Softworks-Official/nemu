@@ -9,6 +9,7 @@ use serde_json::{Value as JsonValue, json};
 use uuid::Uuid;
 
 use super::model::{Action, AutomationInput, Condition, StateMatch, TimePoint, Trigger};
+use crate::devices::state_fields::is_outlet_field;
 use crate::devices::{FieldValue, StateField};
 use crate::error::Error;
 
@@ -86,10 +87,11 @@ pub(crate) fn validate(
             device_id,
             device_name,
             field,
+            state_match,
             ..
         } = trigger
         {
-            *device_name = Some(observable(context, *device_id, field)?);
+            *device_name = Some(observable(context, *device_id, field, state_match)?);
         }
         trigger.id_mut().get_or_insert_with(Uuid::new_v4);
     }
@@ -98,10 +100,10 @@ pub(crate) fn validate(
             device_id,
             device_name,
             field,
-            ..
+            state_match,
         } = condition
         {
-            *device_name = Some(observable(context, *device_id, field)?);
+            *device_name = Some(observable(context, *device_id, field, state_match)?);
         }
     }
     for action in &mut input.actions {
@@ -204,6 +206,10 @@ fn check_shape(input: &AutomationInput) -> Result<(), Error> {
         if action.payload.values().any(has_toggle) {
             return Err(invalid("Actions set absolute values, never a toggle"));
         }
+        // A strip takes one outlet per Command (`state_fields::command_payload`).
+        if keys > 1 && action.payload.keys().any(|field| is_outlet_field(field)) {
+            return Err(invalid("An action sets one outlet of a strip on its own"));
+        }
     }
     Ok(())
 }
@@ -285,19 +291,40 @@ fn known(context: &Context, device_id: Uuid) -> Result<&KnownDevice, Error> {
     })
 }
 
-/// The Device's name, when it reports `field`.
-fn observable(context: &Context, device_id: Uuid, field: &str) -> Result<String, Error> {
+/// The Device's name, when it reports `field` and `state_match` can compare
+/// its values: `above` and `below` only a number.
+fn observable(
+    context: &Context,
+    device_id: Uuid,
+    field: &str,
+    state_match: &StateMatch,
+) -> Result<String, Error> {
     let device = known(context, device_id)?;
-    if !device
+    let details = Some(json!({ "deviceId": device_id, "field": field }));
+    let Some(known) = device
         .fields
         .iter()
-        .any(|known| known.name == field && known.observable)
-    {
+        .find(|known| known.name == field && known.observable)
+    else {
         return Err(Error::bad_request(
             "field_not_observable",
             format!("{} does not report {field}", device.name),
         )
-        .with_details(Some(json!({ "deviceId": device_id, "field": field }))));
+        .with_details(details));
+    };
+    let threshold = matches!(
+        state_match,
+        StateMatch::Above { .. } | StateMatch::Below { .. }
+    );
+    if threshold && !matches!(known.value, FieldValue::Numeric { .. }) {
+        return Err(Error::bad_request(
+            "field_not_numeric",
+            format!(
+                "{}'s {field} is not a number, so it has no above or below",
+                device.name
+            ),
+        )
+        .with_details(details));
     }
     Ok(device.name.clone())
 }
