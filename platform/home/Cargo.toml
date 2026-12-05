@@ -40,6 +40,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 nemu-db = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints.rust]
 # Crate internals are crate-private; a `pub` must be reachable from the root.
