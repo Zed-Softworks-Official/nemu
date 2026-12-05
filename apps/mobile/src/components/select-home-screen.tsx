@@ -78,7 +78,7 @@ export function SelectHomeScreen(props: { invitations?: PendingInvitation[] }) {
                     </Text>
                     <Text className="text-muted-foreground text-sm leading-relaxed">
                         Commands from this phone go to the Home you choose. You
-                        can switch Homes later in Settings.
+                        can switch Homes later from the menu.
                     </Text>
                 </View>
 
