@@ -13,14 +13,14 @@ import { pairedServices } from '~/test/home-session-services'
 const LAKE: MobileHome = { controllerId: 'lake', name: 'Lake House' }
 const CITY: MobileHome = { controllerId: 'city', name: 'City Flat' }
 
-function Session(props: { onChoose: () => void }) {
+function Session(props: { onDone: () => void }) {
     const { route, activeHome } = useHomeSession()
     if (route === 'select-home') return <Text>Choose a Home</Text>
     if (route !== 'app') return <Text>Loading Homes</Text>
     return (
         <>
             <Text>Controlling {activeHome?.name}</Text>
-            <HomeSwitcher onChoose={props.onChoose} />
+            <HomeSwitcher onDone={props.onDone} />
         </>
     )
 }
@@ -34,14 +34,14 @@ async function setup() {
             [city, 'city-phone'],
         ],
     })
-    const onChoose = jest.fn()
+    const onDone = jest.fn()
     await render(
         <HomeSessionProvider homes={[LAKE, CITY]} services={services}>
-            <Session onChoose={onChoose} />
+            <Session onDone={onDone} />
         </HomeSessionProvider>
     )
     await screen.findByText('Controlling Lake House')
-    return { onChoose }
+    return { onDone }
 }
 
 async function openSwitcher() {
@@ -68,13 +68,13 @@ describe('Home switcher in the menu', () => {
     })
 
     it('switches to the Home chosen and closes', async () => {
-        const { onChoose } = await setup()
+        const { onDone } = await setup()
 
         await openSwitcher()
         await fireEvent.press(screen.getByRole('button', { name: 'City Flat' }))
 
         await screen.findByText('Controlling City Flat')
-        expect(onChoose).toHaveBeenCalled()
+        expect(onDone).toHaveBeenCalled()
     })
 
     it('adds a Home from Home selection', async () => {

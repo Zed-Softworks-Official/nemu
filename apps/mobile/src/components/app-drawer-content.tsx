@@ -75,6 +75,8 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
     const segments = useSegments() as string[]
     const leaf = segments.at(-1)
     const focused = links.some((link) => link.name === leaf) ? leaf : 'home'
+    const closeDrawer = () =>
+        props.navigation.dispatch({ type: 'CLOSE_DRAWER' })
 
     return (
         <View className="flex-1 border-border border-l bg-background">
@@ -109,11 +111,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
                             accessibilityRole="button"
                             className="size-10 items-center justify-center rounded-sm active:bg-muted"
                             hitSlop={8}
-                            onPress={() =>
-                                props.navigation.dispatch({
-                                    type: 'CLOSE_DRAWER',
-                                })
-                            }
+                            onPress={closeDrawer}
                         >
                             <X
                                 color={colors.foreground}
@@ -122,11 +120,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
                             />
                         </Pressable>
                     </View>
-                    <HomeSwitcher
-                        onChoose={() =>
-                            props.navigation.dispatch({ type: 'CLOSE_DRAWER' })
-                        }
-                    />
+                    <HomeSwitcher onDone={closeDrawer} />
                 </View>
 
                 <View className="gap-1 p-3">
@@ -145,9 +139,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
                                 key={link.name}
                                 onPress={() => {
                                     openLink(link.name, activeTab(segments))
-                                    props.navigation.dispatch({
-                                        type: 'CLOSE_DRAWER',
-                                    })
+                                    closeDrawer()
                                 }}
                             >
                                 <View
