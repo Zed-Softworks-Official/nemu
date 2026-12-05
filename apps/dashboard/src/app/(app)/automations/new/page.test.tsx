@@ -265,6 +265,53 @@ describe('The trigger editor', () => {
         ])
     })
 
+    it('asks for a Device when the Home has none', async () => {
+        const controller = automationHome()
+        controller.devices = []
+        controller.automations.stateFields.clear()
+        const user = await renderEditor(controller)
+        await chooseTrigger(user, 'Device state')
+
+        expect(
+            within(part('Trigger 1')).getByLabelText('Device')
+        ).toHaveTextContent('Choose a Device')
+        expect(
+            within(part('Action 1')).getByLabelText('Device')
+        ).toHaveTextContent('Choose a Device')
+    })
+
+    it('keeps a whole field and value when the Device changes', async () => {
+        const controller = automationHome()
+        const user = await renderEditor(controller)
+        await nameAndAction(user)
+        await chooseTrigger(user, 'Device state')
+        const trigger = part('Trigger 1')
+        const device = within(trigger).getByLabelText('Device')
+
+        await chooseOption(user, device, 'Front Door')
+        expect(within(trigger).getByLabelText('Field')).toHaveTextContent(
+            'Contact'
+        )
+        expect(within(trigger).getByLabelText('Value')).toHaveTextContent(
+            'Closed'
+        )
+
+        await chooseOption(user, device, 'Desk Strip')
+        expect(within(trigger).getByLabelText('Field')).toHaveTextContent(
+            'Outlet 1'
+        )
+        expect(within(trigger).getByLabelText('Value')).toHaveTextContent('On')
+
+        expect((await save(user, controller)).triggers).toMatchObject([
+            {
+                kind: 'state',
+                deviceId: STRIP_ID,
+                field: 'outlet_1',
+                match: { kind: 'equals', value: 'ON' },
+            },
+        ])
+    })
+
     it('offers only Devices and fields that report state', async () => {
         const user = await renderEditor(automationHome())
         await chooseTrigger(user, 'Device state')
