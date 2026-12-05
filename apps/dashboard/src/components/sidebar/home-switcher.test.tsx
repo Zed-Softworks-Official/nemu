@@ -1,8 +1,9 @@
 import { SidebarProvider } from '@nemu/ui/components/sidebar'
 import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { NavHomes } from './nav-homes'
+import { HomeSwitcher } from './home-switcher'
 
 const LAKE = `nemu_${'a'.repeat(32)}`
 const CABIN = `nemu_${'b'.repeat(32)}`
@@ -36,15 +37,16 @@ vi.mock('~/lib/dashboard-channel', () => ({
     },
 }))
 
-function renderNav() {
+async function openSwitcher() {
     render(
         <SidebarProvider>
-            <NavHomes />
+            <HomeSwitcher />
         </SidebarProvider>
     )
+    await userEvent.click(screen.getByRole('button', { name: /Lake House/ }))
 }
 
-describe('Home list in the sidebar', () => {
+describe('Home switcher in the sidebar', () => {
     beforeEach(() => {
         site.channel = 'stable'
         site.pathname = '/'
@@ -61,55 +63,61 @@ describe('Home list in the sidebar', () => {
         vi.unstubAllGlobals()
     })
 
-    it('on the Canary dashboard, lists the Canary Homes and links to the Stable dashboard', () => {
-        site.channel = 'canary'
+    it('names the active Home and lists every Home, switching through its handoff page', async () => {
+        await openSwitcher()
 
-        renderNav()
-
-        const lake = screen.getByRole('link', { name: 'Lake House' })
-        expect(lake).toHaveAttribute('data-active', 'true')
-        expect(screen.getByRole('link', { name: 'Cabin' })).toHaveAttribute(
-            'href',
-            `/handoff?controller=${CABIN}&path=%2F&switch=1`
-        )
         expect(
-            screen.getByRole('link', { name: 'app.nemu.test' })
-        ).toHaveAttribute('href', 'https://app.nemu.test/?stay=1')
-    })
-
-    it('on the Stable dashboard, lists every Home and switches through its handoff page', () => {
-        renderNav()
-
-        expect(screen.getByText('Homes')).toBeInTheDocument()
-        expect(
-            screen.getByRole('link', { name: 'Lake House' })
-        ).toHaveAttribute('data-active', 'true')
-        const cabin = screen.getByRole('link', { name: 'Cabin' })
-        expect(cabin).toHaveAttribute('data-active', 'false')
+            screen.getByRole('menuitem', { name: /Lake House/ })
+        ).toHaveAttribute('aria-current', 'true')
+        const cabin = screen.getByRole('menuitem', { name: /Cabin/ })
+        expect(cabin).not.toHaveAttribute('aria-current')
         expect(cabin).toHaveAttribute(
             'href',
             `/handoff?controller=${CABIN}&path=%2F&switch=1`
         )
-        expect(screen.queryByText(/Your other Homes/)).not.toBeInTheDocument()
     })
 
-    it('keeps the section the user is in when switching Homes', () => {
+    it('on the Stable dashboard, links to the Canary dashboard', async () => {
+        await openSwitcher()
+
+        expect(
+            screen.getByText('Homes', {
+                selector: '[data-slot=dropdown-menu-label]',
+            })
+        ).toBeInTheDocument()
+        expect(
+            screen.getByRole('menuitem', { name: /canary\.nemu\.test/ })
+        ).toHaveAttribute('href', 'https://canary.nemu.test/?stay=1')
+    })
+
+    it('on the Canary dashboard, lists the Canary Homes and links to the Stable dashboard', async () => {
+        site.channel = 'canary'
+
+        await openSwitcher()
+
+        expect(screen.getByText('Canary Homes')).toBeInTheDocument()
+        expect(
+            screen.getByRole('menuitem', { name: /app\.nemu\.test/ })
+        ).toHaveAttribute('href', 'https://app.nemu.test/?stay=1')
+    })
+
+    it('keeps the section the user is in when switching Homes', async () => {
         site.pathname = '/energy'
 
-        renderNav()
+        await openSwitcher()
 
-        expect(screen.getByRole('link', { name: 'Cabin' })).toHaveAttribute(
+        expect(screen.getByRole('menuitem', { name: /Cabin/ })).toHaveAttribute(
             'href',
             `/handoff?controller=${CABIN}&path=%2Fenergy&switch=1`
         )
     })
 
-    it('opens a page of one Home’s own things at its section for another Home', () => {
+    it('opens a page of one Home’s own things at its section for another Home', async () => {
         site.pathname = '/devices/light-1'
 
-        renderNav()
+        await openSwitcher()
 
-        expect(screen.getByRole('link', { name: 'Cabin' })).toHaveAttribute(
+        expect(screen.getByRole('menuitem', { name: /Cabin/ })).toHaveAttribute(
             'href',
             `/handoff?controller=${CABIN}&path=%2Fdevices&switch=1`
         )

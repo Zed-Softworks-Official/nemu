@@ -15,6 +15,7 @@ import type { ComponentType } from 'react'
 import { Pressable, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
+import { HomeSwitcher } from '~/components/home-switcher'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 import { activeTab, type Tab } from '~/lib/tab-routes'
@@ -86,37 +87,46 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
                 }}
                 style={{ backgroundColor: 'transparent' }}
             >
-                <View className="flex-row items-start justify-between gap-3 border-border border-b px-5 pb-5">
-                    <View className="min-w-0 flex-1 gap-1">
-                        <View className="flex-row items-center gap-2">
-                            <Bolt
-                                color={colors.primary}
-                                size={18}
-                                strokeWidth={2.25}
-                            />
-                            <Text className="font-sans-semibold text-foreground text-lg">
-                                Nemu
+                <View className="gap-4 border-border border-b px-5 pb-5">
+                    <View className="flex-row items-start justify-between gap-3">
+                        <View className="min-w-0 flex-1 gap-1">
+                            <View className="flex-row items-center gap-2">
+                                <Bolt
+                                    color={colors.primary}
+                                    size={18}
+                                    strokeWidth={2.25}
+                                />
+                                <Text className="font-sans-semibold text-foreground text-lg">
+                                    Nemu
+                                </Text>
+                            </View>
+                            <Text className="text-muted-foreground text-sm">
+                                More views and settings
                             </Text>
                         </View>
-                        <Text className="text-muted-foreground text-sm">
-                            More views and settings
-                        </Text>
+                        <Pressable
+                            accessibilityLabel="Close menu"
+                            accessibilityRole="button"
+                            className="size-10 items-center justify-center rounded-sm active:bg-muted"
+                            hitSlop={8}
+                            onPress={() =>
+                                props.navigation.dispatch({
+                                    type: 'CLOSE_DRAWER',
+                                })
+                            }
+                        >
+                            <X
+                                color={colors.foreground}
+                                size={20}
+                                strokeWidth={2}
+                            />
+                        </Pressable>
                     </View>
-                    <Pressable
-                        accessibilityLabel="Close menu"
-                        accessibilityRole="button"
-                        className="size-10 items-center justify-center rounded-sm active:bg-muted"
-                        hitSlop={8}
-                        onPress={() =>
+                    <HomeSwitcher
+                        onChoose={() =>
                             props.navigation.dispatch({ type: 'CLOSE_DRAWER' })
                         }
-                    >
-                        <X
-                            color={colors.foreground}
-                            size={20}
-                            strokeWidth={2}
-                        />
-                    </Pressable>
+                    />
                 </View>
 
                 <View className="gap-1 p-3">
