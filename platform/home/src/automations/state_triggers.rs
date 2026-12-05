@@ -10,6 +10,10 @@
 //!
 //! Changes wake a task that handles them at once; [`StateTriggers::tick`]
 //! handles any still waiting, then the hold timers that are due.
+//!
+//! The State triggers themselves are read from the database once into an
+//! index by Device and field, and read again only after an Automation
+//! changes (`automationChanged`), so a reading costs no query.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -30,6 +34,7 @@ use super::store::interact;
 use crate::capabilities::CapabilityChange;
 use crate::db::schema::automations;
 use crate::devices::{DeviceStateChange, state_fields};
+use crate::events::DeviceEvent;
 use crate::state::Home;
 
 #[derive(Default)]
@@ -42,12 +47,21 @@ pub(super) struct StateTriggers {
 struct Epoch {
     devices: Option<broadcast::Receiver<DeviceStateChange>>,
     capabilities: Option<broadcast::Receiver<CapabilityChange>>,
+    /// Home events, for the Automation changes that make `index` stale.
+    events: Option<broadcast::Receiver<DeviceEvent>>,
+    /// The State triggers of enabled Automations by the Device and field
+    /// they watch, or `None` until read again.
+    index: Option<Index>,
     /// The last value of each Capability field: that stream carries no
     /// previous value of its own.
     readings: HashMap<(Uuid, String), JsonValue>,
     /// Hold timers running, by Automation and trigger.
     holds: HashMap<(Uuid, Uuid), Hold>,
+    /// How many times the State triggers were read from the database.
+    loads: usize,
 }
+
+type Index = HashMap<(Uuid, String), Vec<Watching>>;
 
 #[derive(Debug, Clone)]
 struct Hold {
@@ -68,11 +82,19 @@ struct Observed {
 }
 
 /// One State trigger that watches the observed field.
+#[derive(Clone)]
 struct Watching {
     automation_id: Uuid,
     trigger_id: Uuid,
     state_match: StateMatch,
     hold_minutes: Option<i64>,
+}
+
+impl StateTriggers {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) async fn loads(&self) -> usize {
+        self.epoch.lock().await.loads
+    }
 }
 
 impl TriggerSource for StateTriggers {
@@ -84,6 +106,7 @@ impl TriggerSource for StateTriggers {
                 let mut epoch = self.epoch.lock().await;
                 epoch.devices = Some(home.state_cache.subscribe());
                 epoch.capabilities = Some(home.capabilities.subscribe());
+                epoch.events = Some(home.events.subscribe());
             }
             tokio::spawn(async move {
                 loop {
@@ -112,6 +135,7 @@ impl TriggerSource for StateTriggers {
 impl Epoch {
     /// Handles every change waiting on either stream.
     async fn handle_waiting(&mut self, home: &Home) {
+        self.forget_changed_automations();
         while let Some(change) = next(&mut self.devices) {
             self.observe(
                 home,
@@ -159,12 +183,11 @@ impl Epoch {
     }
 
     async fn observe(&mut self, home: &Home, observed: Observed) {
-        let watching = match watching(home, observed.device_id, &observed.field).await {
-            Ok(watching) => watching,
-            Err(error) => {
-                warn!(?error, "could not read the State triggers");
-                return;
-            }
+        let Some(watching) = self
+            .watching(home, observed.device_id, &observed.field)
+            .await
+        else {
+            return;
         };
         let now = home.automations.now();
         let chain_depth = observed.chain_depth.saturating_add(1);
@@ -214,21 +237,70 @@ impl Epoch {
             .map(|(key, hold)| (*key, hold.clone()))
             .collect();
         due.sort_by_key(|(_, hold)| hold.due_at);
+        if !due.is_empty() {
+            self.forget_changed_automations();
+        }
         for (key, hold) in due {
             self.holds.remove(&key);
             // The trigger may have been edited away while it held.
-            let still_watching =
-                watching(home, hold.device_id, &hold.field)
-                    .await
-                    .is_ok_and(|watching| {
-                        watching
-                            .iter()
-                            .any(|trigger| (trigger.automation_id, trigger.trigger_id) == key)
-                    });
+            let still_watching = self
+                .watching(home, hold.device_id, &hold.field)
+                .await
+                .is_some_and(|watching| {
+                    watching
+                        .iter()
+                        .any(|trigger| (trigger.automation_id, trigger.trigger_id) == key)
+                });
             if still_watching {
                 run(home, key, hold.due_at, hold.chain_depth).await;
             }
         }
+    }
+
+    /// Drops the index once any Automation changed since it was read. Without
+    /// the event stream (before `start`), it is never kept.
+    fn forget_changed_automations(&mut self) {
+        let Some(events) = self.events.as_mut() else {
+            self.index = None;
+            return;
+        };
+        loop {
+            match events.try_recv() {
+                Ok(DeviceEvent::AutomationChanged { .. }) | Err(TryRecvError::Lagged(_)) => {
+                    self.index = None;
+                }
+                Ok(_) => {}
+                Err(TryRecvError::Empty | TryRecvError::Closed) => return,
+            }
+        }
+    }
+
+    /// The State triggers that watch `field` of the Device `device_id`,
+    /// reading them all from the database first when the index is stale.
+    /// `None` when they can't be read.
+    async fn watching(
+        &mut self,
+        home: &Home,
+        device_id: Uuid,
+        field: &str,
+    ) -> Option<Vec<Watching>> {
+        if self.index.is_none() {
+            self.loads += 1;
+            match load(home).await {
+                Ok(index) => self.index = Some(index),
+                Err(error) => {
+                    warn!(?error, "could not read the State triggers");
+                    return None;
+                }
+            }
+        }
+        let index = self.index.as_ref()?;
+        Some(
+            index
+                .get(&(device_id, field.to_owned()))
+                .cloned()
+                .unwrap_or_default(),
+        )
     }
 }
 
@@ -265,14 +337,10 @@ async fn run(
     }
 }
 
-/// The State triggers of enabled Automations that watch `field` of the
-/// Device `device_id`.
-async fn watching(
-    home: &Home,
-    device_id: Uuid,
-    field: &str,
-) -> crate::error::Result<Vec<Watching>> {
-    let pattern = json!([{ "kind": "state", "deviceId": device_id, "field": field }]);
+/// The State triggers of every enabled Automation, by the Device and field
+/// each watches.
+async fn load(home: &Home) -> crate::error::Result<Index> {
+    let pattern = json!([{ "kind": "state" }]);
     let rows: Vec<(Uuid, JsonValue)> = interact(&home.db, move |conn| {
         automations::table
             .filter(automations::enabled.eq(true))
@@ -281,30 +349,27 @@ async fn watching(
             .load(conn)
     })
     .await?;
-    let field = field.to_owned();
-    Ok(rows
-        .into_iter()
-        .flat_map(|(automation_id, triggers)| {
-            let triggers: Vec<Trigger> = serde_json::from_value(triggers).unwrap_or_default();
-            let field = field.clone();
-            triggers
-                .into_iter()
-                .filter_map(move |trigger| match trigger {
-                    Trigger::State {
-                        id: Some(trigger_id),
-                        device_id: watched,
-                        field: watched_field,
-                        state_match,
-                        hold_minutes,
-                        ..
-                    } if watched == device_id && watched_field == field => Some(Watching {
-                        automation_id,
-                        trigger_id,
-                        state_match,
-                        hold_minutes,
-                    }),
-                    _ => None,
-                })
-        })
-        .collect())
+    let mut index = Index::new();
+    for (automation_id, triggers) in rows {
+        let triggers: Vec<Trigger> = serde_json::from_value(triggers).unwrap_or_default();
+        for trigger in triggers {
+            if let Trigger::State {
+                id: Some(trigger_id),
+                device_id,
+                field,
+                state_match,
+                hold_minutes,
+                ..
+            } = trigger
+            {
+                index.entry((device_id, field)).or_default().push(Watching {
+                    automation_id,
+                    trigger_id,
+                    state_match,
+                    hold_minutes,
+                });
+            }
+        }
+    }
+    Ok(index)
 }
