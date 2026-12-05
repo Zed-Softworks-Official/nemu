@@ -426,6 +426,20 @@ describe.each([
         expect(
             screen.queryByRole('button', { name: 'Show older runs' })
         ).toBeNull()
+
+        // A run that finishes now joins the top, keeping the older pages.
+        await act(async () => {
+            controller.automations.runNow(morning.id)
+        })
+        await waitFor(() =>
+            expect(history().getByText(/^Run now by /)).toBeTruthy()
+        )
+        expect(
+            history().getAllByText('Started by trigger 1 (time)')
+        ).toHaveLength(12)
+        expect(
+            screen.queryByRole('button', { name: 'Show older runs' })
+        ).toBeNull()
     })
 
     it('deletes an Automation after asking, then closes', async () => {
@@ -747,6 +761,37 @@ describe.each([
         await press('Remove trigger 10')
         expect(isDisabled('Add trigger')).toBe(false)
         expect(full.triggers).toHaveLength(10)
+    })
+
+    it('warns when someone changes or deletes it while it is being edited', async () => {
+        const controller = withFields(home())
+        const morning = controller.automations.create(MORNING)
+        await openAutomation(controller, 'Morning lights')
+        await press('Edit')
+        expect(screen.queryByText(/since you opened it/)).toBeNull()
+
+        await act(async () => {
+            controller.automations.update(morning.id, {
+                ...MORNING,
+                name: 'Their lights',
+            })
+        })
+        expect(
+            await screen.findByText(
+                'Someone changed this Automation since you opened it. Saving replaces their changes.'
+            )
+        ).toBeTruthy()
+        expect(screen.getByLabelText('Name').props.value).toBe('Morning lights')
+
+        await act(async () => {
+            controller.automations.delete(morning.id)
+        })
+        expect(
+            await screen.findByText(
+                'Someone deleted this Automation since you opened it, so it can’t be saved.'
+            )
+        ).toBeTruthy()
+        expect(isDisabled('Save Automation')).toBe(true)
     })
 
     it('edits an Automation, keeping its triggers, and shows refusals', async () => {

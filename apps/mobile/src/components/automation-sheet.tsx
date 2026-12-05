@@ -115,7 +115,23 @@ function AutomationDetails({
 }) {
     const { loaded, setLoaded } = useAutomation(automationId)
     const [editing, setEditing] = useState(false)
+    // While editing, the editor stays open even if the Automation is
+    // deleted, so it can say so instead of vanishing.
+    const [opened, setOpened] = useState<Automation | null>(null)
+    const shown = loaded.state === 'loaded' ? loaded.automation : opened
 
+    if (editing && shown) {
+        return (
+            <AutomationEditor
+                automation={shown}
+                onCancel={() => setEditing(false)}
+                onSaved={(saved) => {
+                    setLoaded({ state: 'loaded', automation: saved })
+                    setEditing(false)
+                }}
+            />
+        )
+    }
     if (loaded.state !== 'loaded') {
         return (
             <ControllerSheet onClose={onClose} title="Automation">
@@ -135,18 +151,6 @@ function AutomationDetails({
         )
     }
     const { automation } = loaded
-    if (editing) {
-        return (
-            <AutomationEditor
-                automation={automation}
-                onCancel={() => setEditing(false)}
-                onSaved={(saved) => {
-                    setLoaded({ state: 'loaded', automation: saved })
-                    setEditing(false)
-                }}
-            />
-        )
-    }
     return (
         <ControllerSheet
             detail={automation.enabled ? 'On' : 'Off'}
@@ -159,7 +163,10 @@ function AutomationDetails({
                     setLoaded({ state: 'loaded', automation: next })
                 }
                 onClose={onClose}
-                onEdit={() => setEditing(true)}
+                onEdit={() => {
+                    setOpened(automation)
+                    setEditing(true)
+                }}
             />
         </ControllerSheet>
     )
@@ -339,7 +346,21 @@ function Overview({
     )
 }
 
-/** Newest runs first, a page at a time; a finished run reloads the first page. */
+/** Newer runs first, each run once, the fresher copy winning. */
+function mergeRuns(
+    fresh: readonly AutomationRun[],
+    older: readonly AutomationRun[]
+): AutomationRun[] {
+    const seen = new Set(fresh.map((run) => run.id))
+    return [...fresh, ...older.filter((run) => !seen.has(run.id))]
+}
+
+type Runs = { runs: AutomationRun[]; cursor: string | null }
+
+/**
+ * Newest runs first, a page at a time. A finished run reads the first page
+ * again and adds it on top, keeping older pages already shown.
+ */
 function RunHistory({
     automation,
     timezone,
@@ -350,16 +371,23 @@ function RunHistory({
     refreshKey: number
 }) {
     const { connection, listAutomationRuns } = useController()
-    const [runs, setRuns] = useState<AutomationRun[] | null>(null)
-    const [cursor, setCursor] = useState<string | null>(null)
+    const [loaded, setLoaded] = useState<Runs | null>(null)
     const [error, setError] = useState<string | null>(null)
     const automationId = automation.id
+    const runs = loaded?.runs ?? null
+    const cursor = loaded?.cursor ?? null
 
     const reload = useCallback(async () => {
         try {
             const page = await listAutomationRuns(automationId)
-            setRuns(page.runs)
-            setCursor(page.nextCursor)
+            setLoaded((was) =>
+                was === null
+                    ? { runs: page.runs, cursor: page.nextCursor }
+                    : {
+                          runs: mergeRuns(page.runs, was.runs),
+                          cursor: was.cursor,
+                      }
+            )
             setError(null)
         } catch (cause) {
             setError(errorMessage(cause, 'Could not read the run history.'))
@@ -387,8 +415,10 @@ function RunHistory({
         if (cursor === null) return
         try {
             const page = await listAutomationRuns(automationId, { cursor })
-            setRuns((was) => [...(was ?? []), ...page.runs])
-            setCursor(page.nextCursor)
+            setLoaded((was) => ({
+                runs: mergeRuns(was?.runs ?? [], page.runs),
+                cursor: page.nextCursor,
+            }))
         } catch (cause) {
             setError(errorMessage(cause, 'Could not read older runs.'))
         }

@@ -24,10 +24,11 @@ import {
 } from '@nemu/ui/components/card'
 import { Input } from '@nemu/ui/components/input'
 import { Skeleton } from '@nemu/ui/components/skeleton'
+import { Switch } from '@nemu/ui/components/switch'
 import { LoaderCircleIcon, PlusIcon } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import {
     type ActionDraft,
     type AutomationDraft,
@@ -42,7 +43,11 @@ import {
     type PointDraft,
     type TriggerDraft,
 } from './automation-draft'
-import { failureText, useHomeClock } from './automations-gate'
+import {
+    failureText,
+    useAutomationEvents,
+    useHomeClock,
+} from './automations-gate'
 import { PartFieldset, Select, TextInput, WeekdayPicker } from './form-controls'
 
 /** Today's date in the Home timezone, `YYYY-MM-DD`. */
@@ -156,12 +161,14 @@ function EditorForm({
     const { timezone, location } = useHomeClock()
     const router = useRouter()
     const nameId = useId()
+    const enabledId = useId()
     const today = homeToday(timezone.timezone)
     const [draft, setDraft] = useState<AutomationDraft>(() =>
         automation ? automationDraft(automation) : emptyDraft(today)
     )
     const [saving, setSaving] = useState(false)
     const [refusal, setRefusal] = useState<string | null>(null)
+    const { conflict, ownSave } = useEditConflict(automation?.id)
 
     const context = useMemo<AutomationContext>(() => {
         const removed = new Map<string, string>()
@@ -203,15 +210,17 @@ function EditorForm({
         list.map((other, at) => (at === index ? item : other))
 
     const save = async () => {
-        if (!checked.input) return
+        if (!checked.input || conflict === 'deleted') return
         setSaving(true)
         setRefusal(null)
+        ownSave.current = true
         try {
             const saved = automation
                 ? await updateAutomation(automation.id, checked.input)
                 : await createAutomation(checked.input)
             router.push(`/automations/${saved.id}`)
         } catch (cause) {
+            ownSave.current = false
             setRefusal(refusalText(cause, context))
             setSaving(false)
         }
@@ -244,6 +253,16 @@ function EditorForm({
                             ? `Times are in the Home timezone, ${timezone.timezone}.`
                             : "Times are in the Home timezone, which isn't set yet."}
                     </p>
+                    <div className="flex items-center gap-2 pt-2">
+                        <Switch
+                            checked={draft.enabled}
+                            id={enabledId}
+                            onCheckedChange={(enabled) => update({ enabled })}
+                        />
+                        <label className="text-sm" htmlFor={enabledId}>
+                            Enabled
+                        </label>
+                    </div>
                 </CardContent>
             </Card>
 
@@ -397,6 +416,13 @@ function EditorForm({
                     </ul>
                 </div>
             ) : null}
+            {conflict ? (
+                <p className="text-sm text-warning" role="alert">
+                    {conflict === 'deleted'
+                        ? 'Someone deleted this Automation since you opened it, so it can’t be saved.'
+                        : 'Someone changed this Automation since you opened it. Saving replaces their changes.'}
+                </p>
+            ) : null}
             {refusal ? (
                 <p className="text-destructive text-sm" role="alert">
                     {refusal}
@@ -404,7 +430,11 @@ function EditorForm({
             ) : null}
             <div className="flex gap-2">
                 <Button
-                    disabled={saving || checked.problems.length > 0}
+                    disabled={
+                        saving ||
+                        checked.problems.length > 0 ||
+                        conflict === 'deleted'
+                    }
                     type="submit"
                 >
                     {saving ? (
@@ -429,6 +459,27 @@ function EditorForm({
             </div>
         </form>
     )
+}
+
+/**
+ * Whether the Automation being edited was changed or deleted by someone
+ * else since the editor opened. Set `ownSave` before saving: pushes after
+ * that are this editor's own.
+ */
+function useEditConflict(automationId: string | undefined) {
+    const [conflict, setConflict] = useState<'changed' | 'deleted' | null>(null)
+    const ownSave = useRef(false)
+    useAutomationEvents((event) => {
+        if (
+            event.type !== 'automationChanged' ||
+            event.automationId !== automationId ||
+            ownSave.current
+        ) {
+            return
+        }
+        setConflict(event.change === 'deleted' ? 'deleted' : 'changed')
+    })
+    return { conflict, ownSave }
 }
 
 function PartsCard({

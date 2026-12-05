@@ -23,7 +23,7 @@ import {
     type Weekday,
 } from '@nemu/protocol'
 import { cn } from '@nemu/ui/lib/utils'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, TextInput, View } from 'react-native'
 
 import {
@@ -145,6 +145,32 @@ function EditorLoader({
     )
 }
 
+/**
+ * Whether the Automation being edited was changed or deleted by someone
+ * else since the editor opened. Set `ownSave` before saving: pushes after
+ * that are this editor's own.
+ */
+function useEditConflict(automationId: string | undefined) {
+    const { connection } = useController()
+    const [conflict, setConflict] = useState<'changed' | 'deleted' | null>(null)
+    const ownSave = useRef(false)
+    useEffect(
+        () =>
+            connection.subscribeEvents((event) => {
+                if (
+                    event.type !== 'automationChanged' ||
+                    event.automationId !== automationId ||
+                    ownSave.current
+                ) {
+                    return
+                }
+                setConflict(event.change === 'deleted' ? 'deleted' : 'changed')
+            }),
+        [automationId, connection]
+    )
+    return { conflict, ownSave }
+}
+
 function replaceAt<T>(list: readonly T[], index: number, value: T): T[] {
     return list.map((item, at) => (at === index ? value : item))
 }
@@ -169,6 +195,7 @@ function EditorForm({
     )
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState<string | null>(null)
+    const { conflict, ownSave } = useEditConflict(automation?.id)
     const problems = useMemo(
         () => automationProblems(draft, context),
         [draft, context]
@@ -177,8 +204,10 @@ function EditorForm({
         setDraft((was) => ({ ...was, ...next }))
 
     async function save() {
+        if (conflict === 'deleted') return
         setBusy(true)
         setError(null)
+        ownSave.current = true
         try {
             const input = { ...draft, name: draft.name.trim() }
             onSaved(
@@ -187,6 +216,7 @@ function EditorForm({
                     : await createAutomation(input)
             )
         } catch (cause) {
+            ownSave.current = false
             setError(refusalText(cause, context))
         } finally {
             setBusy(false)
@@ -371,6 +401,13 @@ function EditorForm({
                     </View>
                 </View>
             ) : null}
+            {conflict ? (
+                <Text accessibilityRole="alert" className="text-foreground">
+                    {conflict === 'deleted'
+                        ? 'Someone deleted this Automation since you opened it, so it can’t be saved.'
+                        : 'Someone changed this Automation since you opened it. Saving replaces their changes.'}
+                </Text>
+            ) : null}
             {error ? (
                 <Text accessibilityRole="alert" className="text-destructive">
                     {error}
@@ -378,7 +415,11 @@ function EditorForm({
             ) : null}
             <View className="flex-row">
                 <Button
-                    disabled={disabled || problems.length > 0}
+                    disabled={
+                        disabled ||
+                        problems.length > 0 ||
+                        conflict === 'deleted'
+                    }
                     onPress={() => void save()}
                     title={automation ? 'Save Automation' : 'Create Automation'}
                 />
