@@ -331,7 +331,7 @@ async fn validated(home: &Home, input: AutomationInput) -> Result<AutomationInpu
     )
 }
 
-fn audit_record(actor: Option<String>, action: &str, row: &AutomationRow) -> AuditWrite {
+pub(super) fn audit_record(actor: Option<String>, action: &str, row: &AutomationRow) -> AuditWrite {
     // The audit log stays on the Controller, Owner-only, so it may name the
     // Automation.
     AuditWrite {
