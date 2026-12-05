@@ -283,7 +283,9 @@ describe('An Automation’s run history', () => {
         )
 
         expect(
-            await within(history()).findByText(/7:00.*Time trigger/)
+            await within(history()).findByText(
+                /7:00.*Started by a time trigger/
+            )
         ).toBeInTheDocument()
         await waitFor(() =>
             expect(
