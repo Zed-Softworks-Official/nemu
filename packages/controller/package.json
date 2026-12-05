@@ -13,7 +13,8 @@
     },
     "scripts": {
         "check-types": "tsc --noEmit",
-        "test": "node --experimental-strip-types --test \"src/**/*.test.ts\""
+        "generate-timezones": "node --experimental-strip-types scripts/generate-timezones.ts",
+        "test": "node --experimental-strip-types --test \"src/**/*.test.ts\" \"scripts/**/*.test.ts\""
     },
     "dependencies": {
         "@nemu/protocol": "workspace:*",

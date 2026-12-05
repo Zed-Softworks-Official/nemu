@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
+    currentTimezoneName,
     IANA_TIMEZONES,
     isListedTimezone,
     searchTimezones,
@@ -67,5 +68,16 @@ describe('Home timezone list (NEM-429)', () => {
             assert.equal(isListedTimezone(timezone), true, alias)
             assert.equal(isListedTimezone(alias), false, alias)
         }
+    })
+
+    it('names an old timezone by its listed name (NEM-441)', () => {
+        assert.equal(currentTimezoneName('Asia/Calcutta'), 'Asia/Kolkata')
+        assert.equal(currentTimezoneName('Etc/UTC'), 'UTC')
+        assert.equal(currentTimezoneName('Europe/London'), 'Europe/London')
+        assert.equal(
+            currentTimezoneName('Mars/Olympus_Mons'),
+            'Mars/Olympus_Mons'
+        )
+        assert.equal(currentTimezoneName('constructor'), 'constructor')
     })
 })
