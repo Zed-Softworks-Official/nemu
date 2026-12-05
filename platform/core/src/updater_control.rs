@@ -8,8 +8,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use nemu_home::updater_control::{
-    AvailableRelease, ReleaseChannel, ReleaseStatus, SwitchChannelOutcome, UPDATER_UNAVAILABLE,
-    UpdaterControl, UpdaterLinkAnswer,
+    AvailableRelease, ClockSync, ReleaseChannel, ReleaseStatus, SwitchChannelOutcome,
+    UPDATER_UNAVAILABLE, UpdaterControl, UpdaterLinkAnswer,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -24,6 +24,7 @@ const UNKNOWN_REQUEST: &str = "unknown request";
 const MAINTENANCE_TIMEOUT: Duration = Duration::from_secs(2);
 const OPEN_LINK_TIMEOUT: Duration = Duration::from_secs(15);
 const MAINTENANCE_CACHE: Duration = Duration::from_secs(2);
+const CLOCK_SYNC_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// The host Updater, reached over its Unix socket. Core checks the Owner
 /// role before it forwards anything; the Updater trusts the socket's owner.
@@ -199,6 +200,15 @@ impl UpdaterControl for SocketUpdater {
             Err(error) if error == UNKNOWN_REQUEST => Ok(None),
             Err(error) => Err(error),
         }
+    }
+
+    /// An Updater that is unreachable, predates the request or sends an
+    /// answer Core can't read leaves the clock [`ClockSync::Unknown`].
+    fn clock_sync(&self) -> ClockSync {
+        self.request(json!({ "op": "clockSync" }), CLOCK_SYNC_TIMEOUT)
+            .ok()
+            .and_then(|value| readable(&value, "clockSync"))
+            .unwrap_or(ClockSync::Unknown)
     }
 }
 
@@ -504,6 +514,48 @@ mod tests {
                 r#"{"op":"canaryConvexSiteUrl","channel":"canary"}"#,
             ]
         );
+    }
+
+    /// The flag follows the Updater's answers: trustworthy only while it says
+    /// the host's NTP has synchronized the clock (ADR-0048).
+    #[test]
+    fn trustworthy_time_follows_the_updaters_clock_sync() {
+        use nemu_home::trustworthy_time::TrustworthyTime;
+
+        let (socket, server) = fake_updater_socket(vec![
+            r#"{"ok":true,"clockSync":"synchronized"}"#,
+            r#"{"ok":true,"clockSync":"synchronized"}"#,
+            r#"{"ok":true,"clockSync":"notSynchronized"}"#,
+            r#"{"ok":true,"clockSync":"synchronized"}"#,
+            r#"{"ok":true,"clockSync":"unknown"}"#,
+            r#"{"ok":true,"clockSync":"synchronized"}"#,
+            r#"{"ok":false,"error":"unknown request"}"#,
+            r#"{"ok":true,"clockSync":"synchronized"}"#,
+        ]);
+        let updater = super::SocketUpdater::new(&socket);
+        let time = TrustworthyTime::default();
+        let mut subscriber = time.subscribe();
+        assert!(!time.is_trustworthy());
+
+        let mut check = |expected: bool, changed: bool| {
+            assert_eq!(time.check(&updater), expected);
+            assert_eq!(time.is_trustworthy(), expected);
+            assert_eq!(subscriber.has_changed().unwrap(), changed);
+            assert_eq!(*subscriber.borrow_and_update(), expected);
+        };
+        check(true, true);
+        // The same answer again tells subscribers nothing new.
+        check(true, false);
+        check(false, true);
+        check(true, true);
+        check(false, true);
+        check(true, true);
+        // An older Updater doesn't know the request.
+        check(false, true);
+        check(true, true);
+        assert_eq!(server.join().unwrap(), [r#"{"op":"clockSync"}"#; 8]);
+        // The Updater is unreachable once its socket is gone.
+        check(false, true);
     }
 
     #[test]

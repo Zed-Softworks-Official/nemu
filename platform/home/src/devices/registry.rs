@@ -459,6 +459,16 @@ impl DeviceRegistry {
         }
     }
 
+    /// The limits the Device's bridge reports; none when it reports none.
+    pub async fn limits(&self, id: Uuid) -> DeviceLimits {
+        self.limits
+            .read()
+            .await
+            .get(&id)
+            .copied()
+            .unwrap_or_default()
+    }
+
     pub async fn to_resource(&self, state: &Home, device: &Device) -> DeviceResource {
         let online = match state.state_cache.online_status(device.id) {
             Some(online) => online,
@@ -474,9 +484,7 @@ impl DeviceRegistry {
                 .map(|(component_id, room_id)| (component_id.clone(), room_id.to_string()))
                 .collect();
         }
-        if let Some(limits) = self.limits.read().await.get(&device.id) {
-            resource.limits = *limits;
-        }
+        resource.limits = self.limits(device.id).await;
         resource
     }
 }

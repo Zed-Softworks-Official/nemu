@@ -10,7 +10,10 @@ import {
 describe('Role in the session (NEM-86)', () => {
     it('parses the session reply for Owners and Members', () => {
         for (const role of ['owner', 'member'] as const) {
-            assert.deepEqual(sessionResponseSchema.parse({ role }), { role })
+            assert.deepEqual(
+                sessionResponseSchema.parse({ role, features: [] }),
+                { role, features: [] }
+            )
         }
     })
 
@@ -32,11 +35,47 @@ describe('Role in the session (NEM-86)', () => {
             type: 'session',
             role: 'member',
         })
-        assert.deepEqual(parsed, { type: 'session', role: 'member' })
+        assert.deepEqual(parsed, {
+            type: 'session',
+            role: 'member',
+            features: [],
+        })
         const { type: _type, ...body } = parsed as {
             type: string
             role: string
         }
-        assert.deepEqual(sessionResponseSchema.parse(body), { role: 'member' })
+        assert.deepEqual(sessionResponseSchema.parse(body), {
+            role: 'member',
+            features: [],
+        })
+    })
+})
+
+describe('Controller features in the session (NEM-412)', () => {
+    it('reads the features the Controller announces', () => {
+        assert.deepEqual(
+            sessionResponseSchema.parse({
+                role: 'owner',
+                features: ['automations'],
+            }),
+            { role: 'owner', features: ['automations'] }
+        )
+    })
+
+    it('reads an older Controller that sends no features as none', () => {
+        assert.deepEqual(sessionResponseSchema.parse({ role: 'owner' }), {
+            role: 'owner',
+            features: [],
+        })
+    })
+
+    it('keeps a feature it does not know, so a newer Controller still parses', () => {
+        assert.deepEqual(
+            sessionResponseSchema.parse({
+                role: 'member',
+                features: ['automations', 'scenes'],
+            }).features,
+            ['automations', 'scenes']
+        )
     })
 })

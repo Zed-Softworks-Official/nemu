@@ -9,41 +9,36 @@ use thiserror::Error;
 
 /// UTC bounds of one local day or month, tagged with the timezone that defined it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct CalendarBucket {
-    pub(crate) timezone: String,
-    pub(crate) start: DateTime<Utc>,
-    pub(crate) end: DateTime<Utc>,
-    pub(crate) partial: bool,
+pub struct CalendarBucket {
+    pub timezone: String,
+    pub start: DateTime<Utc>,
+    pub end: DateTime<Utc>,
+    pub partial: bool,
 }
 
 /// One prospective Home timezone. Bounds are UTC instants, half-open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TimezonePeriod {
-    pub(crate) timezone: String,
-    pub(crate) effective_from: DateTime<Utc>,
-    pub(crate) effective_until: Option<DateTime<Utc>>,
+    pub timezone: String,
+    pub effective_from: DateTime<Utc>,
+    pub effective_until: Option<DateTime<Utc>>,
 }
 
 /// Closing the open period and opening the next one at a future midnight.
-/// No running route changes the Home timezone yet; tests cover the rule.
-#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct TimezoneChange {
-    pub(crate) closed: TimezonePeriod,
-    pub(crate) opened: TimezonePeriod,
+pub struct TimezoneChange {
+    pub closed: TimezonePeriod,
+    pub opened: TimezonePeriod,
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
-pub(super) enum CalendarError {
+pub enum CalendarError {
     #[error("unknown IANA timezone")]
     UnknownTimezone,
-    #[cfg(test)]
     #[error("timezone period is open")]
     OpenPeriod,
-    #[cfg(test)]
     #[error("timezone change was requested before the period started")]
     RequestBeforePeriod,
-    #[cfg(test)]
     #[error("timezone is unchanged")]
     UnchangedTimezone,
     #[error("local midnight does not exist")]
@@ -54,7 +49,7 @@ pub(super) enum CalendarError {
     InvalidPeriod,
 }
 
-pub(super) fn daily_bucket(
+pub fn daily_bucket(
     timezone: &str,
     instant: DateTime<Utc>,
 ) -> Result<CalendarBucket, CalendarError> {
@@ -63,7 +58,7 @@ pub(super) fn daily_bucket(
     natural_day(timezone, tz, date)
 }
 
-pub(super) fn monthly_bucket(
+pub fn monthly_bucket(
     timezone: &str,
     instant: DateTime<Utc>,
 ) -> Result<CalendarBucket, CalendarError> {
@@ -76,8 +71,7 @@ pub(super) fn monthly_bucket(
 
 /// A change requested at `requested_at` takes effect at the next midnight in
 /// `new_timezone`. The old period keeps its timezone and earlier bounds.
-#[cfg(test)]
-pub(super) fn schedule_timezone_change(
+pub fn schedule_timezone_change(
     current: &TimezonePeriod,
     new_timezone: &str,
     requested_at: DateTime<Utc>,
@@ -113,8 +107,7 @@ pub(super) fn schedule_timezone_change(
 
 /// Rebuilds every local day in a closed period. Days the period does not cover
 /// completely are partial. An open period has no finite end.
-#[cfg(test)]
-pub(super) fn daily_buckets(period: &TimezonePeriod) -> Result<Vec<CalendarBucket>, CalendarError> {
+pub fn daily_buckets(period: &TimezonePeriod) -> Result<Vec<CalendarBucket>, CalendarError> {
     let until = period.effective_until.ok_or(CalendarError::OpenPeriod)?;
     if until <= period.effective_from {
         return Err(CalendarError::InvalidPeriod);
@@ -202,13 +195,12 @@ fn next_month(date: NaiveDate) -> Result<NaiveDate, CalendarError> {
 
 /// Next local midnight strictly after `instant`. An exact midnight waits for
 /// the following one, so a timezone change does not take effect immediately.
-#[cfg(test)]
-fn next_local_midnight(tz: Tz, instant: DateTime<Utc>) -> Result<DateTime<Utc>, CalendarError> {
+pub fn next_local_midnight(tz: Tz, instant: DateTime<Utc>) -> Result<DateTime<Utc>, CalendarError> {
     let date = instant.with_timezone(&tz).date_naive();
     local_midnight(tz, date.succ_opt().ok_or(CalendarError::DateOverflow)?)
 }
 
-fn local_midnight(tz: Tz, date: NaiveDate) -> Result<DateTime<Utc>, CalendarError> {
+pub fn local_midnight(tz: Tz, date: NaiveDate) -> Result<DateTime<Utc>, CalendarError> {
     match tz.with_ymd_and_hms(date.year(), date.month(), date.day(), 0, 0, 0) {
         chrono::LocalResult::Single(local) => Ok(local.with_timezone(&Utc)),
         chrono::LocalResult::Ambiguous(earliest, _) => Ok(earliest.with_timezone(&Utc)),

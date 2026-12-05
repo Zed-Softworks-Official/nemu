@@ -264,7 +264,7 @@ async fn an_invited_account_pairs_by_its_verified_token_and_the_acceptance_is_au
     // The Membership is active for the token's Account.
     assert_eq!(
         home.ask(&guest, json!({ "type": "getSession" })).await,
-        json!({ "type": "session", "role": "member" })
+        json!({ "type": "session", "role": "member", "features": ["automations"] })
     );
     let owner = owner(&home, 61).await;
     let members = home.ask(&owner, json!({ "type": "listMembers" })).await;
@@ -586,7 +586,7 @@ async fn an_owner_pairs_on_account_authority_without_an_approval() {
         assert_eq!(grant.access_client_id, browser.access_client_id);
         assert_eq!(
             home.ask(&browser, json!({ "type": "getSession" })).await,
-            json!({ "type": "session", "role": "owner" })
+            json!({ "type": "session", "role": "owner", "features": ["automations"] })
         );
 
         let records = home.audit_records().await;
