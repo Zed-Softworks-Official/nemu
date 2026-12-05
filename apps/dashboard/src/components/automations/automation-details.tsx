@@ -2,6 +2,17 @@
 
 import { useController } from '@nemu/controller'
 import {
+    accountText,
+    actionText,
+    commandOutcomeText,
+    conditionText,
+    instantText,
+    needsAttentionText,
+    runResultText,
+    startedByText,
+    triggerText,
+} from '@nemu/controller/automation-text'
+import {
     ApiError,
     AUTOMATION_ERROR_CODES,
     type Automation,
@@ -39,17 +50,6 @@ import {
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useId, useState } from 'react'
-import {
-    accountText,
-    actionText,
-    commandOutcomeText,
-    conditionText,
-    instantText,
-    needsAttentionText,
-    runResultText,
-    startedByText,
-    triggerText,
-} from './automation-text'
 import {
     failureText,
     useAutomationEvents,
@@ -178,7 +178,11 @@ export function AutomationDetails({ automationId }: { automationId: string }) {
                 </p>
             ) : null}
             <AutomationParts automation={automation} />
-            <RunHistory onOlder={loadOlder} runs={runs} />
+            <RunHistory
+                onOlder={loadOlder}
+                runs={runs}
+                triggers={automation.triggers}
+            />
         </div>
     )
 }
@@ -414,9 +418,11 @@ function Part({
 
 function RunHistory({
     runs,
+    triggers,
     onOlder,
 }: {
     runs: Runs | null
+    triggers: readonly { id: string }[]
     onOlder: () => Promise<void>
 }) {
     const { timezone } = useHomeClock()
@@ -439,7 +445,7 @@ function RunHistory({
                     {runs?.runs.map((run) => (
                         <li className="space-y-1 py-2.5 text-sm" key={run.id}>
                             <p className="text-muted-foreground text-xs">
-                                {`${instantText(run.ranAt ?? run.dueAt, timezone.timezone)} · ${startedByText(run.startedBy)}`}
+                                {`${instantText(run.ranAt ?? run.dueAt, timezone.timezone)} · ${startedByText(run.startedBy, triggers)}`}
                             </p>
                             <p className="font-medium">{runResultText(run)}</p>
                             {run.actions.length > 0 ? (

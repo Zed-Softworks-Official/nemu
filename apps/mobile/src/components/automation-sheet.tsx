@@ -1,4 +1,14 @@
 import { useController, useControllerFeature } from '@nemu/controller'
+import {
+    actionText,
+    commandOutcomeText,
+    conditionText,
+    instantText,
+    needsAttentionText,
+    runResultText,
+    startedByText,
+    triggerText,
+} from '@nemu/controller/automation-text'
 import type { Automation, AutomationRun } from '@nemu/protocol'
 import { useCallback, useEffect, useState } from 'react'
 import { View } from 'react-native'
@@ -13,20 +23,7 @@ import { NativeToggle } from '~/components/native-toggle'
 import { Button } from '~/components/ui/button'
 import { Text } from '~/components/ui/text'
 import { useHomeTimeAndPlace } from '~/components/use-home-time-and-place'
-import {
-    actionOutcomeText,
-    actionText,
-    conditionText,
-    instantText,
-    needsAttentionText,
-    runResultText,
-    startedByText,
-    triggerText,
-} from '~/lib/automation-text'
 import { errorMessage } from '~/lib/connection'
-
-/** Names come with every part the Controller sends. */
-const noNames = () => 'A Device'
 
 /**
  * One Automation (NEM-421): what it does, who made it, enable or disable,
@@ -123,7 +120,23 @@ function AutomationDetails({
 }) {
     const { loaded, setLoaded } = useAutomation(automationId)
     const [editing, setEditing] = useState(false)
+    // While editing, the editor stays open even if the Automation is
+    // deleted, so it can say so instead of vanishing.
+    const [opened, setOpened] = useState<Automation | null>(null)
+    const shown = loaded.state === 'loaded' ? loaded.automation : opened
 
+    if (editing && shown) {
+        return (
+            <AutomationEditor
+                automation={shown}
+                onCancel={() => setEditing(false)}
+                onSaved={(saved) => {
+                    setLoaded({ state: 'loaded', automation: saved })
+                    setEditing(false)
+                }}
+            />
+        )
+    }
     if (loaded.state !== 'loaded') {
         return (
             <ControllerSheet onClose={onClose} title="Automation">
@@ -143,18 +156,6 @@ function AutomationDetails({
         )
     }
     const { automation } = loaded
-    if (editing) {
-        return (
-            <AutomationEditor
-                automation={automation}
-                onCancel={() => setEditing(false)}
-                onSaved={(saved) => {
-                    setLoaded({ state: 'loaded', automation: saved })
-                    setEditing(false)
-                }}
-            />
-        )
-    }
     return (
         <ControllerSheet
             detail={automation.enabled ? 'On' : 'Off'}
@@ -167,7 +168,10 @@ function AutomationDetails({
                     setLoaded({ state: 'loaded', automation: next })
                 }
                 onClose={onClose}
-                onEdit={() => setEditing(true)}
+                onEdit={() => {
+                    setOpened(automation)
+                    setEditing(true)
+                }}
             />
         </ControllerSheet>
     )
@@ -215,12 +219,8 @@ function Overview({
                     accessibilityRole="alert"
                     className="gap-1 rounded-sm border border-destructive/40 bg-destructive/10 p-4"
                 >
-                    <Text className="font-medium text-foreground">
-                        Needs attention
-                    </Text>
-                    <Text className="text-muted-foreground text-sm">
-                        {needsAttentionText(automation.needsAttention)}. Edit
-                        and save it to fix it.
+                    <Text className="text-foreground text-sm">
+                        {needsAttentionText(automation.needsAttention)}
                     </Text>
                 </View>
             ) : null}
@@ -302,7 +302,7 @@ function Overview({
             <SheetSection title="When">
                 {automation.triggers.map((trigger) => (
                     <Text className="text-foreground" key={trigger.id}>
-                        {triggerText(trigger, noNames)}
+                        {triggerText(trigger)}
                     </Text>
                 ))}
             </SheetSection>
@@ -314,7 +314,7 @@ function Overview({
                             // Conditions have no ids; their order is fixed.
                             key={`${condition.kind}-${index}`}
                         >
-                            {conditionText(condition, noNames)}
+                            {conditionText(condition)}
                         </Text>
                     ))}
                 </SheetSection>
@@ -325,7 +325,7 @@ function Overview({
                         className="text-foreground"
                         key={`${action.deviceId}-${index}`}
                     >
-                        {actionText(action, noNames)}
+                        {actionText(action)}
                     </Text>
                 ))}
             </SheetSection>
@@ -351,7 +351,21 @@ function Overview({
     )
 }
 
-/** Newest runs first, a page at a time; a finished run reloads the first page. */
+/** Newer runs first, each run once, the fresher copy winning. */
+function mergeRuns(
+    fresh: readonly AutomationRun[],
+    older: readonly AutomationRun[]
+): AutomationRun[] {
+    const seen = new Set(fresh.map((run) => run.id))
+    return [...fresh, ...older.filter((run) => !seen.has(run.id))]
+}
+
+type Runs = { runs: AutomationRun[]; cursor: string | null }
+
+/**
+ * Newest runs first, a page at a time. A finished run reads the first page
+ * again and adds it on top, keeping older pages already shown.
+ */
 function RunHistory({
     automation,
     timezone,
@@ -362,16 +376,23 @@ function RunHistory({
     refreshKey: number
 }) {
     const { connection, listAutomationRuns } = useController()
-    const [runs, setRuns] = useState<AutomationRun[] | null>(null)
-    const [cursor, setCursor] = useState<string | null>(null)
+    const [loaded, setLoaded] = useState<Runs | null>(null)
     const [error, setError] = useState<string | null>(null)
     const automationId = automation.id
+    const runs = loaded?.runs ?? null
+    const cursor = loaded?.cursor ?? null
 
     const reload = useCallback(async () => {
         try {
             const page = await listAutomationRuns(automationId)
-            setRuns(page.runs)
-            setCursor(page.nextCursor)
+            setLoaded((was) =>
+                was === null
+                    ? { runs: page.runs, cursor: page.nextCursor }
+                    : {
+                          runs: mergeRuns(page.runs, was.runs),
+                          cursor: was.cursor,
+                      }
+            )
             setError(null)
         } catch (cause) {
             setError(errorMessage(cause, 'Could not read the run history.'))
@@ -400,8 +421,10 @@ function RunHistory({
         if (cursor === null) return
         try {
             const page = await listAutomationRuns(automationId, { cursor })
-            setRuns((was) => [...(was ?? []), ...page.runs])
-            setCursor(page.nextCursor)
+            setLoaded((was) => ({
+                runs: mergeRuns(was?.runs ?? [], page.runs),
+                cursor: page.nextCursor,
+            }))
         } catch (cause) {
             setError(errorMessage(cause, 'Could not read older runs.'))
         }
@@ -438,7 +461,11 @@ function RunHistory({
                             className="text-muted-foreground text-sm"
                             key={action.position}
                         >
-                            {action.deviceName}: {actionOutcomeText(action)}
+                            {action.deviceName}:{' '}
+                            {commandOutcomeText(
+                                action.outcome,
+                                action.errorCode
+                            )}
                         </Text>
                     ))}
                 </View>

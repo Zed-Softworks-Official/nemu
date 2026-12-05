@@ -224,9 +224,13 @@ describe.each([
             first.getByText('At 07:00 on Mon, Tue, Wed, and 1 more trigger')
         ).toBeTruthy()
         expect(first.getByText('On')).toBeTruthy()
-        expect(first.getByText(/^Last run .* Succeeded$/)).toBeTruthy()
         expect(
-            first.getByText('Needs attention: Reading Lamp was removed')
+            first.getByText(/^Last run .* Ran on time, succeeded$/)
+        ).toBeTruthy()
+        expect(
+            first.getByText(
+                'Needs attention: Reading Lamp was removed. Edit it to fix.'
+            )
         ).toBeTruthy()
 
         const second = within(screen.getByLabelText('Away mode'))
@@ -292,14 +296,14 @@ describe.each([
         expect(when.getByText('Once on 2026-12-24 at 06:30')).toBeTruthy()
         expect(when.getByText('30 minutes before sunset')).toBeTruthy()
         const onlyIf = within(screen.getByLabelText('Only if'))
-        expect(onlyIf.getByText('Between 22:00 and at sunrise')).toBeTruthy()
-        expect(onlyIf.getByText('Only on Sat, Sun')).toBeTruthy()
+        expect(onlyIf.getByText('Between 22:00 and sunrise')).toBeTruthy()
+        expect(onlyIf.getByText('On Sat, Sun')).toBeTruthy()
         expect(
             onlyIf.getByText('Hall Sensor temperature is below 18')
         ).toBeTruthy()
         expect(
             within(screen.getByLabelText('Then')).getByText(
-                'Set Reading Lamp: state ON, brightness 200'
+                'Set Reading Lamp on/off to ON, brightness to 200'
             )
         ).toBeTruthy()
         expect(screen.getByText('Created by Ana')).toBeTruthy()
@@ -398,11 +402,15 @@ describe.each([
         await press('Run now')
 
         const history = within(await screen.findByLabelText('Run history'))
-        expect(await history.findByText('Partly failed')).toBeTruthy()
+        expect(
+            await history.findByText('Ran on time, partly failed')
+        ).toBeTruthy()
         expect(history.getByText('Run now by Ana')).toBeTruthy()
         expect(history.getByText('Reading Lamp: Confirmed')).toBeTruthy()
         expect(
-            history.getByText('Power Strip: Not confirmed (dispatch_expired)')
+            history.getByText(
+                'Power Strip: Not confirmed by the Device (dispatch_expired)'
+            )
         ).toBeTruthy()
         expect(controller.automations.commands.map((c) => c.commandId)).toEqual(
             [
@@ -441,7 +449,9 @@ describe.each([
 
         const history = () => within(screen.getByLabelText('Run history'))
         expect(
-            await history().findByText('Skipped: it was due too long ago')
+            await history().findByText(
+                'Skipped: it was due more than 15 minutes before the Controller could run it'
+            )
         ).toBeTruthy()
         expect(
             history().getAllByText('Started by trigger 1 (time)')
@@ -455,6 +465,20 @@ describe.each([
                 history().getAllByText('Started by trigger 1 (time)')
             ).toHaveLength(12)
         )
+        expect(
+            screen.queryByRole('button', { name: 'Show older runs' })
+        ).toBeNull()
+
+        // A run that finishes now joins the top, keeping the older pages.
+        await act(async () => {
+            controller.automations.runNow(morning.id)
+        })
+        await waitFor(() =>
+            expect(history().getByText(/^Run now by /)).toBeTruthy()
+        )
+        expect(
+            history().getAllByText('Started by trigger 1 (time)')
+        ).toHaveLength(12)
         expect(
             screen.queryByRole('button', { name: 'Show older runs' })
         ).toBeNull()
@@ -556,7 +580,7 @@ describe.each([
         await typeIn('Trigger 1', 'Time', '06:45')
         for (const day of ['Sat', 'Sun']) await pressIn('Trigger 1', day)
         await pick('Action 1', 'Device', 'Reading Lamp')
-        await pick('Action 1', 'state', 'ON')
+        await pick('Action 1', 'On/off', 'ON')
         await press('Create Automation')
 
         await waitFor(() =>
@@ -625,7 +649,7 @@ describe.each([
         await pick('Trigger 1', 'When', 'Before')
         await typeIn('Trigger 1', 'Minutes', '200')
         expect(problems()).toContain(
-            'Trigger 1: the offset is at most 180 minutes.'
+            'Trigger 1: the offset is whole minutes from -180 to 180.'
         )
         expect(isDisabled('Create Automation')).toBe(true)
         await typeIn('Trigger 1', 'Minutes', '30')
@@ -665,12 +689,12 @@ describe.each([
 
         await pick('Trigger 1', 'Device', 'Hall Sensor')
         expect(options('Trigger 1', 'Field')).toEqual([
-            'temperature',
-            'contact',
+            'Temperature',
+            'Contact',
         ])
-        await pick('Trigger 1', 'Field', 'contact')
+        await pick('Trigger 1', 'Field', 'Contact')
         expect(options('Trigger 1', 'Is')).toEqual(['Equal to'])
-        await pick('Trigger 1', 'Field', 'temperature')
+        await pick('Trigger 1', 'Field', 'Temperature')
         expect(options('Trigger 1', 'Is')).toEqual([
             'Equal to',
             'Above',
@@ -712,32 +736,32 @@ describe.each([
         await pick('Action 1', 'Device', 'Reading Lamp')
         await act(async () => {
             fireEvent(
-                card('Action 1').getByLabelText('Set brightness'),
+                card('Action 1').getByLabelText('Set Brightness'),
                 'valueChange',
                 true
             )
         })
-        await typeIn('Action 1', 'brightness', '300')
+        await typeIn('Action 1', 'Brightness', '300')
         expect(problems()).toContain(
-            'Action 1: brightness must be from 0 to 254.'
+            'Action 1: Brightness must be from 0 to 254.'
         )
         expect(isDisabled('Create Automation')).toBe(true)
-        await typeIn('Action 1', 'brightness', '200')
+        await typeIn('Action 1', 'Brightness', '200')
 
         // One outlet per action: setting an outlet sets only that outlet.
         await press('Add action')
         await pick('Action 2', 'Device', 'Power Strip')
         await act(async () => {
             fireEvent(
-                card('Action 2').getByLabelText('Set outlet_2'),
+                card('Action 2').getByLabelText('Set Outlet 2'),
                 'valueChange',
                 true
             )
         })
-        expect(card('Action 2').getByLabelText('Set state').props.value).toBe(
+        expect(card('Action 2').getByLabelText('Set On/off').props.value).toBe(
             false
         )
-        await pick('Action 2', 'outlet_2', 'OFF')
+        await pick('Action 2', 'Outlet 2', 'OFF')
         await type('Name', 'Lights')
         await press('Create Automation')
 
@@ -781,6 +805,37 @@ describe.each([
         expect(full.triggers).toHaveLength(10)
     })
 
+    it('warns when someone changes or deletes it while it is being edited', async () => {
+        const controller = withFields(home())
+        const morning = controller.automations.create(MORNING)
+        await openAutomation(controller, 'Morning lights')
+        await press('Edit')
+        expect(screen.queryByText(/since you opened it/)).toBeNull()
+
+        await act(async () => {
+            controller.automations.update(morning.id, {
+                ...MORNING,
+                name: 'Their lights',
+            })
+        })
+        expect(
+            await screen.findByText(
+                'Someone changed this Automation since you opened it. Saving replaces their changes.'
+            )
+        ).toBeTruthy()
+        expect(screen.getByLabelText('Name').props.value).toBe('Morning lights')
+
+        await act(async () => {
+            controller.automations.delete(morning.id)
+        })
+        expect(
+            await screen.findByText(
+                'Someone deleted this Automation since you opened it, so it can’t be saved.'
+            )
+        ).toBeTruthy()
+        expect(isDisabled('Save Automation')).toBe(true)
+    })
+
     it('edits an Automation, keeping its triggers, and shows refusals', async () => {
         const controller = withFields(home())
         const morning = controller.automations.create(MORNING)
@@ -793,12 +848,15 @@ describe.each([
         controller.automations.saveRefusal = () =>
             new ApiError(
                 'value_not_allowed',
-                'The Reading Lamp can’t do that',
-                400
+                'Reading Lamp does not accept that brightness',
+                400,
+                { deviceId: LAMP_ID, field: 'brightness' }
             )
         await press('Save Automation')
         expect(
-            await screen.findByText('The Reading Lamp can’t do that')
+            await screen.findByText(
+                "Reading Lamp doesn't accept that value for brightness."
+            )
         ).toBeTruthy()
 
         controller.automations.saveRefusal = null
