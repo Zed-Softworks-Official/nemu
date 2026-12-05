@@ -5,5 +5,17 @@
     "plugins": ["./tooling/biome-config/button-radius.grit"],
     "files": {
         "includes": ["**", "!!.agents", "!!platform/matter-harness/golden"]
-    }
+    },
+    "overrides": [
+        {
+            "includes": ["packages/cloud/src/**", "!**/*.test.ts"],
+            "linter": {
+                "rules": {
+                    "suspicious": {
+                        "noConsole": "error"
+                    }
+                }
+            }
+        }
+    ]
 }

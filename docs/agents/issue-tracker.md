@@ -31,10 +31,10 @@ The Nemu team's Git automations match this table: a PR merged into `master` move
 
 Rules:
 
-- Every PR description lists `Closes NEM-123` on its own line for each ticket it completes, and `Refs NEM-123` for tickets it touches but doesn't finish, such as a parent spec with open sub-issues.
+- In a PR description, `Closes NEM-123` names a ticket the PR completes and `Refs NEM-123` one it touches but doesn't finish, such as a parent spec with open sub-issues. CI fails a PR with neither.
 - Name branches with the Linear branch name from the ticket's `gitBranchName` (for example `kzoltany/nem-123-short-title`), so Linear links the branch and PR to the ticket. An integration branch for a spec uses the spec ticket's branch name. Per-ticket branches under an integration branch stay local (see "Branches" in `AGENTS.md`), so their tickets link to the integration PR through its `Closes` lines and their commits' `Refs` lines.
 - Put `Refs NEM-123` in the body of each commit for a ticket.
-- Every `canary` → `master` promotion PR lists `Closes NEM-123` for each ticket whose work it carries, so Linear links them and moves them to Done on merge. Build the list from the `Refs` and `Closes` lines in `git log origin/master..origin/canary`, and keep only tickets that are In Review.
+- A `canary` → `master` promotion PR closes each carried ticket that is In Review. CI warns about every ticket its commits reference that it doesn't close.
 - Never mark a ticket Done just because its branch merged into a feature or integration branch. That's In Review until the work reaches `master`.
 - If work is abandoned, move the ticket back to Todo, or to Canceled with a comment saying why.
 - Comment on the ticket when moving it to In Review. Say what shipped, what wasn't verified, and any follow-up tickets.
@@ -52,10 +52,6 @@ The **origin** is the ticket in hand. Under `/implement-spec`, or when several t
 5. List each follow-up, as a title wrapping a link, in the In Review comment on the originating ticket.
 
 Implementer subagents report follow-ups to the orchestrating agent instead of filing them, and the orchestrator files them once, so parallel workers don't create duplicates.
-
-## Pull request base branch
-
-`master` is the default branch, but it is the Stable branch, not where work lands. Cut every branch from `canary` and open every PR against `canary` (`gh pr create --base canary`). Never target `master` directly: `master` only receives `canary` → `master` promotion PRs after the change is verified on Canary.
 
 ## Pull requests as a triage surface
 

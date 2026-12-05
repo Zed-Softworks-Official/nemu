@@ -421,3 +421,38 @@ function fieldNames(value: unknown): string {
     }
     return ''
 }
+
+/**
+ * Anything that signs, seals, opens or derives from a secret key. Convex
+ * only verifies what the Controller and Access Clients sign (ADR-0005,
+ * ADR-0009), and it never opens a Relay envelope (ADR-0001).
+ */
+const SECRET_KEY_OPERATION =
+    /^((sign|seal|open|issue)[A-Z]\w*|\w*Signer|\w*[Ss]ecret\w*|\w*PublicKey|cpace\w*|hpke\w*|deriveLocal\w*)$/
+
+function relayCryptoImports(source: string): string[] {
+    return [
+        ...source.matchAll(
+            /import\s*\{([^}]*)\}\s*from\s*'@nemu\/protocol\/relay-crypto'/g
+        ),
+    ].flatMap(([, names]) =>
+        (names ?? '')
+            .split(',')
+            .map((name) => name.replace(/^\s*type\s+/, '').trim())
+            .filter(Boolean)
+    )
+}
+
+describe('Convex keys', () => {
+    test('no Convex code signs, seals or opens anything', () => {
+        const uses = Object.entries(SOURCES)
+            .filter(([path]) => !/\.test\.ts$|\/_generated\//.test(path))
+            .flatMap(([path, source]) =>
+                relayCryptoImports(source as string)
+                    .filter((name) => SECRET_KEY_OPERATION.test(name))
+                    .map((name) => `${path}: ${name}`)
+            )
+
+        expect(uses).toEqual([])
+    })
+})

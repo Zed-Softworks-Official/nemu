@@ -1,0 +1,62 @@
+# Rules that used to live as prose in AGENTS.md and docs/agents are checked
+# here. scripts/agent-guardrails.mjs prints how to fix each failure.
+
+name: Agent guardrails
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+  push:
+    branches:
+      - canary
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  pull-request:
+    if: github.event_name == 'pull_request'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Base branch and ticket lines
+        run: node scripts/agent-guardrails.mjs --pr
+
+  guardrails:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install Biome and its config
+        run: pnpm install --frozen-lockfile --filter nemu --filter @nemu/biome-config
+
+      - name: Agent text guardrails
+        run: pnpm agent:check
+
+      - name: Biome
+        run: pnpm exec biome ci .

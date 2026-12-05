@@ -20,6 +20,7 @@
         "format": "biome format --write .",
         "check-types": "turbo run check-types",
         "test": "turbo run test",
+        "agent:check": "node --test scripts/agent-guardrails.test.mjs && node scripts/agent-guardrails.mjs",
         "infra": "bash scripts/infra.sh",
         "infra:full": "bash scripts/infra.sh --full",
         "infra:down": "docker compose -f docker-compose.dev.yml --profile matter down",
