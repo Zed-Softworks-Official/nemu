@@ -39,7 +39,9 @@ export {
     attentionBannerText,
     attentionItemKey,
     createMemoryAttentionDismissalStore,
+    keptDismissals,
     MAX_ATTENTION_DISMISSALS,
+    textAttentionDismissalStore,
 } from './attention-banners.ts'
 export { useAutomationAttention } from './automation-attention.ts'
 export type {

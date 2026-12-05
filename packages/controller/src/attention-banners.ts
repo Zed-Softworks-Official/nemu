@@ -5,7 +5,7 @@
 import type { AttentionItem } from '@nemu/protocol'
 import {
     instantText,
-    needsAttentionText,
+    needsAttentionReason,
     skipReasonText,
 } from './automation-text.ts'
 
@@ -32,6 +32,30 @@ export function createMemoryAttentionDismissalStore(): AttentionDismissalStore {
 }
 
 /**
+ * A dismissal store kept as JSON text in some storage (`localStorage`, the
+ * phone's secure store). Text that doesn't read back counts as no
+ * dismissals.
+ */
+export function textAttentionDismissalStore(
+    read: () => string | null,
+    write: (text: string) => void
+): AttentionDismissalStore {
+    return {
+        load: () => {
+            try {
+                const parsed: unknown = JSON.parse(read() ?? '[]')
+                return Array.isArray(parsed)
+                    ? parsed.filter((key) => typeof key === 'string')
+                    : []
+            } catch {
+                return []
+            }
+        },
+        save: (keys) => write(JSON.stringify(keys)),
+    }
+}
+
+/**
  * What dismisses a banner: its run (runs) or its Automation and reason
  * (needs attention). `null` for paused schedules, which can't be dismissed.
  */
@@ -45,6 +69,35 @@ export function attentionItemKey(item: AttentionItem): string | null {
         case 'schedulesPaused':
             return null
     }
+}
+
+/**
+ * The dismissals still to keep once the attention summary was read after
+ * `changed` Automations of this Home were saved or deleted. A dismissed
+ * needs-attention banner covers one occurrence: once its Automation no
+ * longer needs attention, the dismissal goes, so a later occurrence shows
+ * again. Only Automations this Home announced are looked at, since one list
+ * serves every Home.
+ */
+export function keptDismissals(
+    dismissed: readonly string[],
+    changed: ReadonlySet<string>,
+    items: readonly AttentionItem[]
+): string[] {
+    const stillNeeding = new Set(
+        items.flatMap((item) =>
+            item.kind === 'needsAttention' ? [item.automationId] : []
+        )
+    )
+    return dismissed.filter((key) => {
+        const [kind, automationId] = key.split(':')
+        return (
+            kind !== 'automation' ||
+            automationId === undefined ||
+            !changed.has(automationId) ||
+            stillNeeding.has(automationId)
+        )
+    })
 }
 
 /**
@@ -86,10 +139,7 @@ export function attentionBannerText(
         case 'needsAttention':
             return {
                 title: `${item.automationName} needs attention`,
-                detail: needsAttentionText(item.needsAttention).replace(
-                    /^Needs attention: /,
-                    ''
-                ),
+                detail: needsAttentionReason(item.needsAttention),
             }
     }
 }

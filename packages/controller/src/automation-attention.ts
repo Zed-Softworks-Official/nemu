@@ -9,17 +9,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
     type AttentionDismissalStore,
     attentionItemKey,
+    keptDismissals,
     MAX_ATTENTION_DISMISSALS,
 } from './attention-banners.ts'
+import { rereadsAutomationAttention } from './automation-pushes.ts'
 import { useController, useControllerSession } from './provider.tsx'
-
-const REFRESHING_PUSHES = new Set([
-    'automationChanged',
-    'automationRunFinished',
-    'automationAttentionChanged',
-    'homeTimezoneChanged',
-    'homeEventsMissed',
-])
 
 const EMPTY: AutomationAttention = { items: [], timezone: null }
 
@@ -50,23 +44,41 @@ export function useAutomationAttention(store: AttentionDismissalStore): {
             return
         }
         let current = true
+        // Automations saved or deleted since the last read: their dismissed
+        // needs-attention banners go once they no longer need attention.
+        let changed = new Set<string>()
         const read = () => {
+            const since = changed
+            changed = new Set()
             getAutomationAttention().then(
                 (next) => {
-                    if (current) setAttention(next)
+                    if (!current) return
+                    setAttention(next)
+                    if (since.size === 0) return
+                    setDismissed((was) => {
+                        const kept = keptDismissals(was, since, next.items)
+                        if (kept.length === was.length) return was
+                        store.save(kept)
+                        return kept
+                    })
                 },
-                () => {}
+                () => {
+                    for (const id of since) changed.add(id)
+                }
             )
         }
         const unsubscribe = connection.subscribeEvents((event) => {
-            if (REFRESHING_PUSHES.has(event.type)) read()
+            if (event.type === 'automationChanged') {
+                changed.add(event.automationId)
+            }
+            if (rereadsAutomationAttention(event)) read()
         })
         read()
         return () => {
             current = false
             unsubscribe()
         }
-    }, [connection, getAutomationAttention, session, supported])
+    }, [connection, getAutomationAttention, session, store, supported])
 
     const dismiss = useCallback(
         (item: AttentionItem) => {

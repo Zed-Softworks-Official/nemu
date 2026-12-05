@@ -2,6 +2,7 @@ import { isControllerId } from '@nemu/protocol/relay-crypto'
 import {
     type AttentionDismissalStore,
     createMemoryAttentionDismissalStore,
+    textAttentionDismissalStore,
 } from './attention-banners.ts'
 import {
     createMemoryUpdateMemoryStore,
@@ -91,21 +92,8 @@ const ATTENTION_DISMISSALS_KEY = 'nemu.automations.dismissedBanners'
 /** The Automation banners this browser dismissed, in `localStorage`. */
 export function webAttentionDismissalStore(): AttentionDismissalStore {
     if (!canUseStorage()) return createMemoryAttentionDismissalStore()
-    return {
-        load: () => {
-            try {
-                const parsed: unknown = JSON.parse(
-                    localStorage.getItem(ATTENTION_DISMISSALS_KEY) ?? '[]'
-                )
-                return Array.isArray(parsed)
-                    ? parsed.filter((key) => typeof key === 'string')
-                    : []
-            } catch {
-                return []
-            }
-        },
-        save: (keys) => {
-            localStorage.setItem(ATTENTION_DISMISSALS_KEY, JSON.stringify(keys))
-        },
-    }
+    return textAttentionDismissalStore(
+        () => localStorage.getItem(ATTENTION_DISMISSALS_KEY),
+        (text) => localStorage.setItem(ATTENTION_DISMISSALS_KEY, text)
+    )
 }
