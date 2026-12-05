@@ -84,6 +84,8 @@ cargo test --locked -p nemu-home \
     capabilities::history::tests::stores_one_row_per_observation_and_keeps_recording_since \
     -- --ignored --exact
 cargo test --locked -p nemu-home -- --ignored command_audit_diagnostic_
+cargo test --locked -p nemu-home -- --ignored commands::outcome_tests::
+cargo test --locked -p nemu-home -- --ignored devices::state_report::tests::
 cargo test --locked -p nemu-home -- --ignored devices::setup_store::tests::
 cargo test --locked -p nemu-home -- --ignored devices::registry::tests::
 cargo test --locked -p nemu-home access::tests -- --ignored

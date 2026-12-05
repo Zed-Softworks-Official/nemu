@@ -1,0 +1,135 @@
+use serde_json::json;
+
+use super::{FieldValue, StateField, describe};
+use crate::capabilities::CapabilityKind;
+use crate::devices::{DeviceLimits, DeviceType, ValueRange};
+
+fn on_off() -> FieldValue {
+    FieldValue::Enum {
+        values: vec!["ON".into(), "OFF".into()],
+    }
+}
+
+fn settable(name: &str, value: FieldValue) -> StateField {
+    StateField {
+        name: name.into(),
+        observable: true,
+        settable: true,
+        value,
+    }
+}
+
+fn observed(name: &str, value: FieldValue) -> StateField {
+    StateField {
+        name: name.into(),
+        observable: true,
+        settable: false,
+        value,
+    }
+}
+
+fn numeric(min: i64, max: i64, unit: Option<&str>) -> FieldValue {
+    FieldValue::Numeric {
+        range: Some(ValueRange { min, max }),
+        unit: unit.map(str::to_string),
+    }
+}
+
+#[test]
+fn a_light_is_switched_and_dimmed_within_its_own_brightness_range() {
+    let limits = DeviceLimits {
+        brightness: Some(ValueRange { min: 1, max: 254 }),
+        color_temp: None,
+    };
+    assert_eq!(
+        describe(DeviceType::Light, limits, None, &[]),
+        [
+            settable("state", on_off()),
+            settable("brightness", numeric(1, 254, None)),
+        ]
+    );
+}
+
+#[test]
+fn a_light_that_reports_no_limits_gets_the_default_ranges_for_what_it_reports() {
+    let reported = json!({ "state": "ON", "brightness": 80, "color_temp": 300 });
+    assert_eq!(
+        describe(
+            DeviceType::Light,
+            DeviceLimits::default(),
+            Some(&reported),
+            &[]
+        ),
+        [
+            settable("state", on_off()),
+            settable("brightness", numeric(0, 254, None)),
+            settable("color_temp", numeric(153, 500, Some("mired"))),
+        ]
+    );
+    // An on/off-only light offers no brightness.
+    assert_eq!(
+        describe(
+            DeviceType::Light,
+            DeviceLimits::default(),
+            Some(&json!({ "state": "OFF" })),
+            &[]
+        ),
+        [settable("state", on_off())]
+    );
+}
+
+#[test]
+fn a_plug_is_switched_and_reports_its_power() {
+    assert_eq!(
+        describe(
+            DeviceType::Switch,
+            DeviceLimits::default(),
+            Some(&json!({ "state": "ON", "linkquality": 120 })),
+            &[CapabilityKind::Power],
+        ),
+        [
+            settable("state", on_off()),
+            observed(
+                "power",
+                FieldValue::Numeric {
+                    range: None,
+                    unit: Some("W".into())
+                }
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_contact_sensor_is_only_observed() {
+    let fields = describe(
+        DeviceType::Contact,
+        DeviceLimits::default(),
+        Some(&json!({ "contact": true, "battery": 91 })),
+        &[],
+    );
+    assert_eq!(
+        fields,
+        [
+            observed("contact", FieldValue::Boolean),
+            observed("battery", numeric(0, 100, Some("%"))),
+        ]
+    );
+    assert!(fields.iter().all(|field| !field.settable));
+}
+
+#[test]
+fn each_gang_of_a_multi_gang_switch_is_its_own_field() {
+    assert_eq!(
+        describe(
+            DeviceType::Switch,
+            DeviceLimits::default(),
+            Some(&json!({ "state_left": "ON", "state_right": "OFF" })),
+            &[],
+        ),
+        [
+            settable("state_left", on_off()),
+            settable("state_right", on_off()),
+        ]
+    );
+}

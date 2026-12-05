@@ -16,7 +16,6 @@ use nemu_home::capabilities::{
     registration_message,
 };
 use nemu_home::devices::{Device, Protocol, device_protocol, device_topic_id};
-use nemu_home::diagnostics::{self, DiagnosticKind, DiagnosticWrite};
 use nemu_home::events::{DeviceEvent, InterviewStatus};
 use nemu_home::identity::{read_setting, write_setting};
 
@@ -804,33 +803,13 @@ async fn handle_device_state(
         return Ok(());
     };
 
-    let published = without_meter_report(value.clone());
-    state.state_cache.set_state(device.id, published.clone());
-    state.state_cache.set_online(device.id, true);
-    state.registry.touch_last_seen(&state.db, device.id).await;
-
-    if let Err(error) = diagnostics::record(
-        &state.db,
-        DiagnosticWrite {
-            kind: DiagnosticKind::AdapterEvent,
-            device_id: Some(device.id),
-            payload: json!({ "state": published }),
-            received_at: Utc::now(),
-        },
+    nemu_home::devices::record_state(
+        state,
+        &device,
+        without_meter_report(value.clone()),
+        retained,
     )
-    .await
-    {
-        warn!(%error, "failed to record adapter diagnostic");
-    }
-    if !retained {
-        nemu_home::commands::confirm_device(state, device.id).await;
-    }
-    nemu_home::commands::resume_pending(state, &device).await;
-
-    state.emit(DeviceEvent::DeviceState {
-        device_id: device.id.to_string(),
-        state: published,
-    });
+    .await;
 
     if protocol == Protocol::Zigbee {
         let received_at = Utc::now();
