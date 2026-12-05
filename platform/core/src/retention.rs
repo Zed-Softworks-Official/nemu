@@ -22,6 +22,9 @@ pub fn spawn(home: Home) {
             if let Err(error) = nemu_home::audit::sweep(pool, now).await {
                 warn!(%error, "audit retention sweep failed");
             }
+            if let Err(error) = nemu_home::automations::sweep_runs(&home).await {
+                warn!(?error, "automation run retention sweep failed");
+            }
             // Diagnostic partitions go before any product History cleanup.
             if let Err(error) = nemu_home::diagnostics::prune_before_history(&home, now).await {
                 warn!(%error, "diagnostic retention sweep failed");

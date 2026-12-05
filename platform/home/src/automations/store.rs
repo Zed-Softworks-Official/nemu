@@ -262,7 +262,7 @@ pub async fn delete_for_client(
     Ok(AutomationDeleted { automation_id })
 }
 
-fn not_found() -> Error {
+pub(super) fn not_found() -> Error {
     Error::not_found(
         "automation_not_found",
         "That Automation is not in this Home",
@@ -275,7 +275,10 @@ async fn get_existing(db: &DbPool, automation_id: Uuid) -> Result<AutomationRow>
         .ok_or_else(not_found)
 }
 
-fn find(conn: &mut PgConnection, automation_id: Uuid) -> QueryResult<Option<AutomationRow>> {
+pub(super) fn find(
+    conn: &mut PgConnection,
+    automation_id: Uuid,
+) -> QueryResult<Option<AutomationRow>> {
     automations::table
         .find(automation_id)
         .select(AutomationRow::as_select())
@@ -285,7 +288,7 @@ fn find(conn: &mut PgConnection, automation_id: Uuid) -> QueryResult<Option<Auto
 
 /// The Account a change is recorded against: kept as it is now, so it
 /// survives the person leaving the Home.
-fn account_ref(member: &Member) -> Option<AccountRef> {
+pub(super) fn account_ref(member: &Member) -> Option<AccountRef> {
     member.user_id.as_ref().map(|account_id| AccountRef {
         account_id: account_id.clone(),
         name: member
@@ -354,7 +357,7 @@ async fn reply(home: &Home, row: AutomationRow) -> Result<AutomationReply> {
 }
 
 /// The current name of every Device in the Home.
-async fn device_names(home: &Home) -> HashMap<Uuid, String> {
+pub(super) async fn device_names(home: &Home) -> HashMap<Uuid, String> {
     home.registry
         .list()
         .await
@@ -614,7 +617,7 @@ fn from_json<T: DeserializeOwned>(value: JsonValue) -> Result<T> {
     })
 }
 
-async fn interact<T: Send + 'static>(
+pub(super) async fn interact<T: Send + 'static>(
     pool: &DbPool,
     work: impl FnOnce(&mut PgConnection) -> QueryResult<T> + Send + 'static,
 ) -> Result<T> {

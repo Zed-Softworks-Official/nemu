@@ -81,6 +81,15 @@ pub enum DeviceEvent {
         automation_id: uuid::Uuid,
         change: AutomationChange,
     },
+    /// An Automation run became final, including a skipped run (NEM-417).
+    /// Carries ids only; clients read the runs again.
+    #[serde(rename = "automationRunFinished")]
+    AutomationRunFinished {
+        #[serde(rename = "automationId")]
+        automation_id: uuid::Uuid,
+        #[serde(rename = "runId")]
+        run_id: uuid::Uuid,
+    },
     /// The Home timezone or its waiting change moved. Carries nothing:
     /// clients read it again.
     HomeTimezoneChanged,
