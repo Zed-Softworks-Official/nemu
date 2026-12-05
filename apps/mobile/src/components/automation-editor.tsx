@@ -337,13 +337,13 @@ function EditorForm({
                 </View>
             ) : null}
             {conflict === 'deleted' ? (
-                <Text accessibilityRole="alert" className="text-foreground">
+                <Text accessibilityRole="alert" className="text-warning">
                     Someone deleted this Automation since you opened it, so it
                     can’t be saved.
                 </Text>
             ) : conflict === 'changed' ? (
                 <View className="gap-2">
-                    <Text accessibilityRole="alert" className="text-foreground">
+                    <Text accessibilityRole="alert" className="text-warning">
                         Someone changed this Automation since you opened it.
                         Saving replaces their changes.
                     </Text>

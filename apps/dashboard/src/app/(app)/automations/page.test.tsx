@@ -139,7 +139,7 @@ describe('Automations list', () => {
 
         expect(
             await screen.findByText(
-                'Needs attention: Old Heater was removed. Edit it to fix.'
+                'Needs attention: Old Heater was removed. Edit the Automation to fix it.'
             )
         ).toBeInTheDocument()
     })

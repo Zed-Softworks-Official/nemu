@@ -368,7 +368,7 @@ export function needsAttentionReason(needs: NeedsAttention): string {
         names.length === 1
             ? `${names[0]} was`
             : `${names.slice(0, -1).join(', ')} and ${names.at(-1)} were`
-    return `${listed} removed. Edit it to fix.`
+    return `${listed} removed. Edit the Automation to fix it.`
 }
 
 /** An instant as a date and time in the Home timezone (UTC until one is set). */

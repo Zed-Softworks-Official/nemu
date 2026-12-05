@@ -168,7 +168,9 @@ describe('Automation banners on the phone (NEM-422)', () => {
         ).toBeTruthy()
         const needs = within(await banner('Evening lights needs attention'))
         expect(
-            needs.getByText('Old Lamp was removed. Edit it to fix.')
+            needs.getByText(
+                'Old Lamp was removed. Edit the Automation to fix it.'
+            )
         ).toBeTruthy()
         expect(screen.queryByLabelText('Schedules are paused')).toBeNull()
     })
@@ -181,7 +183,7 @@ describe('Automation banners on the phone (NEM-422)', () => {
 
         const failed = within(await banner('Morning lights failed'))
         await act(async () => {
-            fireEvent.press(failed.getByRole('button', { name: 'View' }))
+            fireEvent.press(failed.getByRole('button', { name: /^View: / }))
         })
 
         expect(rendered.getSegments()).toEqual([
@@ -232,7 +234,7 @@ describe('Automation banners on the phone (NEM-422)', () => {
 
         const skipped = within(await banner('Evening lights was skipped'))
         await act(async () => {
-            fireEvent.press(skipped.getByRole('button', { name: 'Dismiss' }))
+            fireEvent.press(skipped.getByRole('button', { name: /^Dismiss: / }))
         })
         expect(screen.queryByLabelText('Evening lights was skipped')).toBeNull()
         expect(await banner('Evening lights needs attention')).toBeTruthy()
