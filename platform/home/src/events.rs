@@ -90,6 +90,12 @@ pub enum DeviceEvent {
         #[serde(rename = "runId")]
         run_id: uuid::Uuid,
     },
+    /// The Home timezone or its waiting change moved. Carries nothing:
+    /// clients read it again.
+    HomeTimezoneChanged,
+    /// The Home location was set or cleared. Carries nothing: clients read
+    /// it again.
+    HomeLocationChanged,
 }
 
 /// What happened to an Automation, as `automationChanged` says.

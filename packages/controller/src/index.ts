@@ -100,6 +100,7 @@ export {
     useCapabilityState,
     useController,
     useControllerFeature,
+    useControllerSession,
     useDevicePairing,
     useDevices,
 } from './provider.tsx'

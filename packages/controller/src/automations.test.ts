@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 import {
     ApiError,
+    AUTOMATION_ERROR_CODES,
     type AutomationInput,
     type Device,
     type DeviceEvent,
@@ -358,6 +359,33 @@ for (const via of ['lan', 'relay'] as const) {
             )
         })
 
+        it('announces each Home timezone and location change, as Core does', async () => {
+            const controller = home('owner')
+            const connection = await connected(via, controller)
+            const seen = events(connection)
+            const announced = () =>
+                seen.flatMap((event) =>
+                    event.type === 'homeTimezoneChanged' ||
+                    event.type === 'homeLocationChanged'
+                        ? [event.type]
+                        : []
+                )
+
+            await connection.setHomeTimezone('Europe/London')
+            await connection.setHomeLocation({ latitude: 51.5, longitude: 0 })
+            await connection.clearHomeLocation()
+            assert.deepEqual(announced(), [
+                'homeTimezoneChanged',
+                'homeLocationChanged',
+                'homeLocationChanged',
+            ])
+
+            // A write that changes nothing has nothing to announce.
+            await connection.setHomeTimezone('Europe/London')
+            await connection.clearHomeLocation()
+            assert.equal(announced().length, 3)
+        })
+
         it('lets a Member read the Home timezone and location but not change them', async () => {
             const controller = home('member')
             controller.automations.timezone = 'Europe/London'
@@ -410,6 +438,59 @@ for (const via of ['lan', 'relay'] as const) {
                 scripted.find((device) => device.deviceId === PLUG)?.fields,
                 contact
             )
+        })
+
+        it('refuses above or below on a field that is not a number (NEM-437)', async () => {
+            const { controller, connection } = await withTimezone(via, 'member')
+            controller.automations.stateFields.set(PLUG, [
+                {
+                    name: 'state',
+                    observable: true,
+                    settable: true,
+                    value: { kind: 'enum', values: ['ON', 'OFF'] },
+                },
+                {
+                    name: 'power',
+                    observable: true,
+                    settable: false,
+                    value: { kind: 'numeric', unit: 'W' },
+                },
+            ])
+            const whenPlug = (field: string): AutomationInput =>
+                porchAtSeven({
+                    triggers: [
+                        {
+                            kind: 'state',
+                            deviceId: PLUG,
+                            field,
+                            match: { kind: 'above', threshold: 1000 },
+                        },
+                    ],
+                })
+            await assert.rejects(
+                connection.createAutomation(whenPlug('state')),
+                (error: unknown) =>
+                    error instanceof ApiError &&
+                    error.code === AUTOMATION_ERROR_CODES.fieldNotNumeric &&
+                    error.code === 'field_not_numeric'
+            )
+            await assert.rejects(
+                connection.createAutomation(
+                    porchAtSeven({
+                        conditions: [
+                            {
+                                kind: 'state',
+                                deviceId: PLUG,
+                                field: 'state',
+                                match: { kind: 'below', threshold: 1 },
+                            },
+                        ],
+                    })
+                ),
+                refusedWith('field_not_numeric')
+            )
+            const saved = await connection.createAutomation(whenPlug('power'))
+            assert.equal(saved.triggers[0]?.kind, 'state')
         })
 
         it('answers unsupported_action from a Controller without Automations', async () => {

@@ -16,6 +16,7 @@ use crate::caller::AuthenticatedClient;
 use crate::capabilities::home_calendar::{self, TimezonePeriod};
 use crate::db::schema::home_timezone_periods as periods;
 use crate::error::{Error, Result};
+use crate::events::DeviceEvent;
 use crate::members::require_owner;
 use crate::pairing::members::active_membership;
 use crate::state::{DbPool, Home};
@@ -69,7 +70,11 @@ pub async fn set_for_client(
     timezone: &str,
 ) -> Result<HomeTimezone> {
     require_owner(home, auth).await?;
-    set_at(&home.db, auth.user_id.clone(), timezone, Utc::now()).await
+    let (timezone, changed) = apply(&home.db, auth.user_id.clone(), timezone, Utc::now()).await?;
+    if changed {
+        home.emit(DeviceEvent::HomeTimezoneChanged);
+    }
+    Ok(timezone)
 }
 
 /// The Home timezone as it reads at `now`.
@@ -91,10 +96,26 @@ pub async fn set_at(
     timezone: &str,
     now: DateTime<Utc>,
 ) -> Result<HomeTimezone> {
-    if timezone.is_empty()
-        || timezone.len() > MAX_TIMEZONE_LEN
-        || home_calendar::parse_timezone(timezone).is_err()
-    {
+    Ok(apply(db, actor, timezone, now).await?.0)
+}
+
+/// Whether `set_at` takes `timezone`: an IANA name this Controller's tz
+/// database knows, short enough to store. The clients' timezone list is
+/// checked against it (NEM-439).
+pub fn accepts(timezone: &str) -> bool {
+    !timezone.is_empty()
+        && timezone.len() <= MAX_TIMEZONE_LEN
+        && home_calendar::parse_timezone(timezone).is_ok()
+}
+
+/// [`set_at`], and whether it changed what the Home timezone reads.
+async fn apply(
+    db: &DbPool,
+    actor: Option<String>,
+    timezone: &str,
+    now: DateTime<Utc>,
+) -> Result<(HomeTimezone, bool)> {
+    if !accepts(timezone) {
         return Err(Error::bad_request(
             "invalid_timezone",
             "That is not a timezone this Controller knows",
@@ -107,10 +128,11 @@ pub async fn set_at(
             let previous = view(&before, now);
             change(conn, &before, &timezone, now)?;
             let after = view(&load_periods(conn)?, now);
-            if after != previous {
+            let changed = after != previous;
+            if changed {
                 audit::insert_on(conn, &audit_record(actor, &after))?;
             }
-            Ok(after)
+            Ok((after, changed))
         })
     })
     .await

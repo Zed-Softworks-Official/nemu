@@ -5,6 +5,7 @@ use tokio::sync::broadcast;
 use uuid::Uuid;
 
 use crate::capabilities::StateEpoch;
+use crate::devices::state_fields::field_values;
 
 const CHANGE_BUFFER: usize = 512;
 
@@ -13,8 +14,8 @@ const CHANGE_BUFFER: usize = 512;
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeviceStateChange {
     pub device_id: Uuid,
-    /// The top-level key of the Device's reported state, such as `state`,
-    /// `brightness` or `contact`.
+    /// The Device state field, such as `state`, `brightness`, `contact` or
+    /// a strip's `outlet_<id>` (`state_fields::field_values`).
     pub field: String,
     /// `None` when this State epoch has no earlier value for the field.
     pub previous: Option<JsonValue>,
@@ -56,7 +57,7 @@ impl StateCache {
         self.changes.subscribe()
     }
 
-    /// Replaces the Device's state and publishes a change for each top-level
+    /// Replaces the Device's state and publishes a change for each state
     /// field whose value differs from the one it replaces. A field the report
     /// leaves out keeps no change.
     pub(crate) fn record(&self, device_id: Uuid, state: JsonValue, chain_depth: u8) {
@@ -67,12 +68,13 @@ impl StateCache {
                 None
             }
         };
-        let Some(fields) = state.as_object() else {
+        if !state.is_object() {
             return;
-        };
-        let earlier = previous.as_ref().and_then(JsonValue::as_object);
-        for (field, current) in fields {
-            let before = earlier.and_then(|earlier| earlier.get(field));
+        }
+        let fields = field_values(&state);
+        let earlier = previous.as_ref().map(field_values);
+        for (field, current) in &fields {
+            let before = earlier.as_ref().and_then(|earlier| earlier.get(field));
             if before == Some(current) {
                 continue;
             }
@@ -126,5 +128,29 @@ mod tests {
         cache.set_online_if_unknown(other, true);
         assert_eq!(cache.online_status(other), Some(true));
         assert!(cache.online_status(other).unwrap_or(false));
+    }
+
+    #[test]
+    fn an_outlet_switching_on_a_strip_is_a_change_of_that_outlets_field() {
+        let cache = StateCache::new();
+        let strip = Uuid::new_v4();
+        let mut changes = cache.subscribe();
+        let outlets = |second: &str| {
+            serde_json::json!({ "outlets": [
+                { "id": "1", "state": "ON" },
+                { "id": "2", "state": second },
+            ] })
+        };
+        cache.record(strip, outlets("OFF"), 0);
+        while changes.try_recv().is_ok() {}
+
+        cache.record(strip, outlets("ON"), 1);
+        let change = changes.try_recv().unwrap();
+        assert_eq!(
+            (change.field.as_str(), change.previous, change.current),
+            ("outlet_2", Some("OFF".into()), "ON".into())
+        );
+        assert_eq!(change.chain_depth, 1);
+        assert!(changes.try_recv().is_err(), "nothing else changed");
     }
 }

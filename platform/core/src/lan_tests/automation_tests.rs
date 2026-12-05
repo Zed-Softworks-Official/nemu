@@ -560,6 +560,71 @@ async fn an_automation_that_breaks_a_rule_is_refused_with_the_rule_it_breaks() {
     );
 }
 
+/// NEM-437: `above` and `below` compare numbers, so a trigger or condition
+/// that uses one on a boolean or enum field could never fire or hold.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_threshold_on_a_field_that_is_not_a_number_is_refused() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let Household { home, member, .. } = household().await;
+    let devices = devices(&home).await;
+    report(
+        &home,
+        devices.light,
+        json!({ "state": "OFF", "brightness": 10 }),
+    )
+    .await;
+    let base = door_opens_light_on(&devices, "Threshold");
+    let with = |change: &dyn Fn(&mut Value)| {
+        let mut automation = base.clone();
+        change(&mut automation);
+        automation
+    };
+
+    // The door's contact is a boolean.
+    let error = refusal(
+        &home,
+        &member,
+        with(&|a| a["triggers"][0]["match"] = json!({ "kind": "above", "threshold": 0 })),
+    )
+    .await;
+    assert_eq!(error["code"], "field_not_numeric", "{error}");
+    assert_eq!(
+        error["details"],
+        json!({ "deviceId": devices.door, "field": "contact" })
+    );
+    // The light's state is ON or OFF.
+    let error = refusal(
+        &home,
+        &member,
+        with(&|a| {
+            a["conditions"] = json!([{ "kind": "state", "deviceId": devices.light,
+                "field": "state", "match": { "kind": "below", "threshold": 1 } }])
+        }),
+    )
+    .await;
+    assert_eq!(error["code"], "field_not_numeric", "{error}");
+    assert_eq!(
+        error["details"],
+        json!({ "deviceId": devices.light, "field": "state" })
+    );
+
+    // Brightness is a number, so it takes either threshold.
+    let saved = create(
+        &home,
+        "relay",
+        &member,
+        with(&|a| {
+            a["triggers"][0] = json!({ "kind": "state", "deviceId": devices.light,
+                "field": "brightness", "match": { "kind": "above", "threshold": 100 } });
+            a["conditions"] = json!([{ "kind": "state", "deviceId": devices.light,
+                "field": "brightness", "match": { "kind": "below", "threshold": 200 } }]);
+        }),
+    )
+    .await;
+    assert_eq!(saved["triggers"][0]["match"]["kind"], "above");
+}
+
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_retried_write_returns_its_stored_reply_and_changes_nothing_again() {
@@ -879,6 +944,153 @@ async fn a_backup_keeps_the_automations_but_not_their_runs_and_flags_missing_dev
         body_of(fixed, "automation")["automation"]["needsAttention"],
         Value::Null
     );
+}
+
+/// NEM-426: each outlet of a strip is a state field an Automation watches
+/// and sets, one outlet per action so each action stays one Command.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_automation_watches_and_switches_each_outlet_of_a_strip() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let Household { home, member, .. } = household().await;
+    let devices = devices(&home).await;
+    let strip = device(&home, "0xa416000000000005", "Desk strip", DeviceType::Strip).await;
+    report(
+        &home,
+        strip,
+        json!({ "outlets": [
+            { "id": "1", "name": "Lamp", "state": "OFF" },
+            { "id": "2", "name": "Kettle", "state": "OFF" },
+        ] }),
+    )
+    .await;
+    let base = door_opens_light_on(&devices, "Desk");
+    let with = |change: &dyn Fn(&mut Value)| {
+        let mut automation = base.clone();
+        change(&mut automation);
+        automation
+    };
+
+    let saved = create(
+        &home,
+        "relay",
+        &member,
+        with(&|a| {
+            a["triggers"][0] = json!({ "kind": "state", "deviceId": strip,
+                "field": "outlet_1", "match": { "kind": "equals", "value": "ON" } });
+            a["actions"][0] = json!({ "deviceId": strip, "payload": { "outlet_2": "ON" } });
+        }),
+    )
+    .await;
+    assert_eq!(saved["actions"][0]["payload"], json!({ "outlet_2": "ON" }));
+
+    for payload in [
+        json!({ "outlet_1": "ON", "outlet_2": "ON" }),
+        json!({ "outlet_1": "ON", "state": "OFF" }),
+    ] {
+        let error = refusal(
+            &home,
+            &member,
+            with(&|a| a["actions"][0] = json!({ "deviceId": strip, "payload": payload })),
+        )
+        .await;
+        assert_eq!(error["code"], "automation_invalid", "{payload}: {error}");
+    }
+    let error = refusal(
+        &home,
+        &member,
+        with(&|a| a["actions"][0] = json!({ "deviceId": strip, "payload": { "outlet_3": "ON" } })),
+    )
+    .await;
+    assert_eq!(error["code"], "field_not_settable", "{error}");
+}
+
+/// The `automationChanged` pushes waiting on `events`, as (id, change).
+fn automation_pushes(
+    events: &mut tokio::sync::broadcast::Receiver<nemu_home::events::DeviceEvent>,
+) -> Vec<(String, String)> {
+    let mut pushes = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        let event = serde_json::to_value(event).unwrap();
+        if event["type"] == "automationChanged" {
+            pushes.push((
+                event["automationId"].as_str().unwrap().to_owned(),
+                event["change"].as_str().unwrap().to_owned(),
+            ));
+        }
+    }
+    pushes
+}
+
+/// NEM-436: open clients hear about each Automation a restore adds, and a
+/// restore never takes the Home past 200 Automations.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_restore_announces_each_automation_it_adds_and_stops_at_the_limit() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let Household { home, owner, .. } = household().await;
+    let devices = devices(&home).await;
+    let porch = create(
+        &home,
+        "relay",
+        &owner,
+        door_opens_light_on(&devices, "Porch"),
+    )
+    .await;
+    let hall = create(
+        &home,
+        "relay",
+        &owner,
+        door_opens_light_on(&devices, "Hall"),
+    )
+    .await;
+    let backup = home
+        .ask_over_relay(&owner, json!({ "type": "exportHistoryBackup" }))
+        .await;
+    assert_eq!(backup["type"], "historyBackup", "{backup}");
+    let import = json!({ "type": "importHistoryBackup", "archive": backup["archive"] });
+
+    // With room for both, each is announced once.
+    nemu_home::test_support::clear_automations(&home.state.db).await;
+    let mut events = home.state.events.subscribe();
+    let restored = home.ask_over_relay(&owner, import.clone()).await;
+    assert_eq!(restored["type"], "historyBackupRestored", "{restored}");
+    assert_eq!(restored["automationsNotRestored"], json!([]), "{restored}");
+    let mut pushes = automation_pushes(&mut events);
+    pushes.sort();
+    let mut expected = vec![
+        (id_of(&porch), "created".to_owned()),
+        (id_of(&hall), "created".to_owned()),
+    ];
+    expected.sort();
+    assert_eq!(pushes, expected);
+
+    // A restore that adds nothing announces nothing.
+    let again = home.ask_over_relay(&owner, import.clone()).await;
+    assert_eq!(again["type"], "historyBackupRestored", "{again}");
+    assert_eq!(automation_pushes(&mut events), []);
+
+    // With room for one, the older one is restored and the other reported.
+    nemu_home::test_support::clear_automations(&home.state.db).await;
+    for n in 0..199 {
+        let filler = door_opens_light_on(&devices, &format!("Filler {n}"));
+        create(&home, "local link", &owner, filler).await;
+    }
+    let mut events = home.state.events.subscribe();
+    let restored = home.ask_over_relay(&owner, import).await;
+    assert_eq!(restored["type"], "historyBackupRestored", "{restored}");
+    assert_eq!(
+        restored["automationsNotRestored"],
+        json!([{ "automationId": hall["id"], "name": "Hall" }]),
+        "{restored}"
+    );
+    assert_eq!(
+        automation_pushes(&mut events),
+        [(id_of(&porch), "created".to_owned())]
+    );
+    let after = summaries(&home, &owner).await;
+    assert_eq!(after.len(), 200);
+    named(&after, "Porch");
 }
 
 #[tokio::test]

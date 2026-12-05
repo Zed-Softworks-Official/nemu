@@ -52,6 +52,7 @@ import {
     useMemo,
     useRef,
     useState,
+    useSyncExternalStore,
 } from 'react'
 import {
     applyAccessClientApproval,
@@ -73,6 +74,7 @@ import {
     type ControllerUnreachable,
     type PairingLoss,
 } from './connection.ts'
+import { SharedSession } from './shared-session.ts'
 import type { LocalLinkSetupApi } from './transports/local-link-open.ts'
 import type { RelayApi } from './transports/relay.ts'
 import type { FollowedUpdate, UpdateMemoryStore } from './update-follower.ts'
@@ -187,6 +189,7 @@ type ControllerContextValue = {
 }
 
 const ControllerContext = createContext<ControllerContextValue | null>(null)
+const SharedSessionContext = createContext<SharedSession | null>(null)
 
 export type ControllerProviderProps = {
     children: ReactNode
@@ -265,6 +268,14 @@ export function ControllerProvider({
     const [status, setStatus] = useState<ConnectionStatus>(
         statusFromMode('probing')
     )
+
+    const sharedSession = useMemo(
+        () => new SharedSession(() => connection.getSession()),
+        [connection]
+    )
+    useEffect(() => {
+        sharedSession.connect(status.mode)
+    }, [sharedSession, status.mode])
 
     const [followedUpdate, setFollowedUpdate] = useState<FollowedUpdate>(() =>
         connection.getFollowedUpdate()
@@ -622,7 +633,9 @@ export function ControllerProvider({
 
     return (
         <ControllerContext.Provider value={value}>
-            {children}
+            <SharedSessionContext.Provider value={sharedSession}>
+                {children}
+            </SharedSessionContext.Provider>
         </ControllerContext.Provider>
     )
 }
@@ -638,36 +651,35 @@ export function useController(): ControllerContextValue {
 }
 
 /**
+ * This session (role and features) as the connected Controller reports it,
+ * or `null` while unknown: offline, still reading, or refused. Every caller
+ * shares one read per connection (NEM-430), made again whenever the transport
+ * changes, so a Controller updated or a role changed while away is picked up.
+ */
+export function useControllerSession(): SessionResponse | null {
+    const shared = useContext(SharedSessionContext)
+    if (!shared) {
+        throw new Error(
+            'useControllerSession must be used within a ControllerProvider'
+        )
+    }
+    return useSyncExternalStore(
+        useCallback((listener) => shared.subscribe(listener), [shared]),
+        () => shared.current(),
+        () => null
+    )
+}
+
+/**
  * Whether the connected Controller announces `feature` in its session:
  * `null` while unknown (offline, still reading, or refused), so a surface
- * the Controller may not serve stays hidden. Read again whenever the
- * transport changes, so a Controller updated while away is picked up.
+ * the Controller may not serve stays hidden.
  */
 export function useControllerFeature(
     feature: ControllerFeature
 ): boolean | null {
-    const { status, getSession } = useController()
-    const live = status.mode === 'lan' || status.mode === 'relay'
-    const [features, setFeatures] = useState<string[] | null>(null)
-
-    useEffect(() => {
-        setFeatures(null)
-        if (!live) return
-        let current = true
-        getSession().then(
-            (session) => {
-                if (current) setFeatures(session.features)
-            },
-            () => {
-                if (current) setFeatures(null)
-            }
-        )
-        return () => {
-            current = false
-        }
-    }, [live, getSession, status.mode])
-
-    return features === null ? null : features.includes(feature)
+    const session = useControllerSession()
+    return session === null ? null : session.features.includes(feature)
 }
 
 /** Relay pushes no Device state, so Devices are read again this often. */

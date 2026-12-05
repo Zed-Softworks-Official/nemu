@@ -10,6 +10,9 @@ use std::time::Duration as StdDuration;
 use axum::http::StatusCode;
 use chrono::{DateTime, Duration, Utc};
 use nemu_home::test_support::{FakeHost, HostScript};
+use nemu_home::updater_control::{
+    ClockSync, ReleaseStatus, SwitchChannelOutcome, UpdaterControl, UpdaterLinkAnswer,
+};
 use nemu_system::{Celsius, CpuTimes, FilesystemUsage, HostModel, Memory};
 use serde_json::{Value, json};
 
@@ -423,6 +426,51 @@ async fn a_service_status_change_moves_its_since() {
     assert_eq!(changed["services"][3]["status"], "up");
     assert!(since(&changed, "zigbee") >= down_since + Duration::minutes(10));
     assert_eq!(since(&changed, "matter"), since(&first, "matter"));
+}
+
+/// An Updater that only answers the host clock's NTP synchronization.
+struct ClockUpdater(ClockSync);
+
+impl UpdaterControl for ClockUpdater {
+    fn status(&self) -> Result<ReleaseStatus, String> {
+        Err("not under test".into())
+    }
+    fn install(&self, _: Option<&str>) -> Result<(), String> {
+        Err("not under test".into())
+    }
+    fn rollback(&self) -> Result<(), String> {
+        Err("not under test".into())
+    }
+    fn switch_channel(&self, _: &str) -> Result<SwitchChannelOutcome, String> {
+        Err("not under test".into())
+    }
+    fn maintenance_mode(&self) -> bool {
+        false
+    }
+    fn open_link(&self, _: &str, _: &str) -> Result<UpdaterLinkAnswer, String> {
+        Err("not under test".into())
+    }
+    fn clock_sync(&self) -> ClockSync {
+        self.0
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn system_status_says_whether_the_controller_clock_is_trustworthy() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+    let time = &household.home.state.trustworthy_time;
+
+    assert_eq!(household.status().await["trustworthyTime"], false);
+
+    time.check(&ClockUpdater(ClockSync::Synchronized));
+    assert_eq!(household.status().await["trustworthyTime"], true);
+    let member = status_with(&household.home, &household.member).await;
+    assert_eq!(member["trustworthyTime"], true);
+
+    time.check(&ClockUpdater(ClockSync::NotSynchronized));
+    assert_eq!(household.status().await["trustworthyTime"], false);
 }
 
 #[tokio::test]

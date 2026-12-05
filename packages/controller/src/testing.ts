@@ -1737,6 +1737,7 @@ export function healthySystemStatus(): SystemStatus {
                 since,
             })
         ),
+        trustworthyTime: true,
     }
 }
 

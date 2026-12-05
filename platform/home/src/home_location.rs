@@ -15,6 +15,7 @@ use crate::audit::{self, AuditKind, AuditWrite};
 use crate::caller::AuthenticatedClient;
 use crate::db::schema::home_location as location;
 use crate::error::{Error, Result};
+use crate::events::DeviceEvent;
 use crate::members::require_owner;
 use crate::pairing::members::active_membership;
 use crate::state::{DbPool, Home};
@@ -76,10 +77,11 @@ pub async fn set_for_client(
         )
     })?;
     let actor = auth.user_id.clone();
-    interact(&home.db, move |conn| {
+    let changed = interact(&home.db, move |conn| {
         conn.transaction(|conn| {
             let previous = load(conn)?;
-            if previous != Some(coordinates) {
+            let changed = previous != Some(coordinates);
+            if changed {
                 diesel::insert_into(location::table)
                     .values((
                         location::singleton.eq(true),
@@ -96,10 +98,11 @@ pub async fn set_for_client(
                     .execute(conn)?;
                 audit::insert_on(conn, &audit_record(actor, Some(coordinates)))?;
             }
-            Ok(())
+            Ok(changed)
         })
     })
     .await?;
+    announce(home, changed);
     Ok(HomeLocation {
         location: Some(coordinates),
     })
@@ -110,16 +113,25 @@ pub async fn set_for_client(
 pub async fn clear_for_client(home: &Home, auth: &AuthenticatedClient) -> Result<HomeLocation> {
     require_owner(home, auth).await?;
     let actor = auth.user_id.clone();
-    interact(&home.db, move |conn| {
+    let changed = interact(&home.db, move |conn| {
         conn.transaction(|conn| {
-            if diesel::delete(location::table).execute(conn)? > 0 {
+            let cleared = diesel::delete(location::table).execute(conn)? > 0;
+            if cleared {
                 audit::insert_on(conn, &audit_record(actor, None))?;
             }
-            Ok(())
+            Ok(cleared)
         })
     })
     .await?;
+    announce(home, changed);
     Ok(HomeLocation { location: None })
+}
+
+/// Tells open clients to read the Home location again after a change.
+fn announce(home: &Home, changed: bool) {
+    if changed {
+        home.emit(DeviceEvent::HomeLocationChanged);
+    }
 }
 
 /// The stored Home location, if any.

@@ -8,6 +8,7 @@
         "./energy": "./src/energy.ts",
         "./system": "./src/system.ts",
         "./testing": "./src/testing.ts",
+        "./timezones": "./src/timezones.ts",
         "./update-copy": "./src/update-copy.ts"
     },
     "scripts": {

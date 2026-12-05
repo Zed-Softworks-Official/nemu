@@ -711,9 +711,10 @@ pub(crate) async fn dispatch(
             )
             .await
             {
-                Ok(()) => json!({
+                Ok(restored) => json!({
                     "type": "historyBackupRestored",
                     "requestId": request_id,
+                    "automationsNotRestored": restored.not_restored,
                 }),
                 Err(error) => error_message(error.code(), error.message()),
             }

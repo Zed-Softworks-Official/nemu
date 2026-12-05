@@ -1,6 +1,7 @@
 'use client'
 
-import { useController, useControllerFeature } from '@nemu/controller'
+import { useController, useControllerSession } from '@nemu/controller'
+import { isListedTimezone, searchTimezones } from '@nemu/controller/timezones'
 import {
     type HomeLocation,
     type HomeTimezone,
@@ -21,7 +22,6 @@ import { LocateFixedIcon } from 'lucide-react'
 import { useCallback, useEffect, useId, useState } from 'react'
 
 type Loaded = {
-    role: SessionRole
     timezone: HomeTimezone
     location: HomeLocation | null
 }
@@ -50,24 +50,52 @@ function coordinateText(value: number | undefined): string {
  * The Home timezone and the optional Home location (NEM-415). Owners change
  * them; Members see them. Shown only when the Controller announces
  * Automations, which are what use them.
+ *
+ * The session is read again on every new connection and is unknown until
+ * then, so the card mounts afresh and reads both settings again after a
+ * reconnect, catching pushes lost while away (NEM-438).
  */
 export function HomeTimeAndPlace() {
-    const supported = useControllerFeature('automations')
-    if (supported !== true) return null
-    return <HomeTimeAndPlaceCard />
+    const session = useControllerSession()
+    if (!session?.features.includes('automations')) return null
+    return <HomeTimeAndPlaceCard role={session.role} />
 }
 
-function HomeTimeAndPlaceCard() {
-    const { getSession, getHomeTimezone, getHomeLocation } = useController()
+function HomeTimeAndPlaceCard({ role }: { role: SessionRole }) {
+    const { connection, getHomeTimezone, getHomeLocation } = useController()
     const [loaded, setLoaded] = useState<Loaded | null>(null)
     const [error, setError] = useState<string | null>(null)
 
+    // Another Owner's change arrives as a push; read the setting again.
     useEffect(() => {
         let current = true
-        Promise.all([getSession(), getHomeTimezone(), getHomeLocation()]).then(
-            ([session, timezone, location]) => {
-                if (current)
-                    setLoaded({ role: session.role, timezone, location })
+        const update = (change: Partial<Loaded>) => {
+            if (current) setLoaded((was) => (was ? { ...was, ...change } : was))
+        }
+        const unsubscribe = connection.subscribeEvents((event) => {
+            if (event.type === 'homeTimezoneChanged') {
+                getHomeTimezone().then(
+                    (timezone) => update({ timezone }),
+                    () => {}
+                )
+            } else if (event.type === 'homeLocationChanged') {
+                getHomeLocation().then(
+                    (location) => update({ location }),
+                    () => {}
+                )
+            }
+        })
+        return () => {
+            current = false
+            unsubscribe()
+        }
+    }, [connection, getHomeTimezone, getHomeLocation])
+
+    useEffect(() => {
+        let current = true
+        Promise.all([getHomeTimezone(), getHomeLocation()]).then(
+            ([timezone, location]) => {
+                if (current) setLoaded({ timezone, location })
             },
             (cause) => {
                 if (current) setError(failure(cause))
@@ -76,7 +104,7 @@ function HomeTimeAndPlaceCard() {
         return () => {
             current = false
         }
-    }, [getSession, getHomeTimezone, getHomeLocation])
+    }, [getHomeTimezone, getHomeLocation])
 
     return (
         <Card>
@@ -94,9 +122,9 @@ function HomeTimeAndPlaceCard() {
                         {error}
                     </p>
                 ) : null}
-                {loaded === null ? null : loaded.role === 'owner' ? (
+                {loaded === null ? null : role === 'owner' ? (
                     <OwnerForm
-                        initial={loaded}
+                        current={loaded}
                         onLocation={(location) =>
                             setLoaded({ ...loaded, location })
                         }
@@ -148,31 +176,46 @@ function MemberView({ loaded }: { loaded: Loaded }) {
     )
 }
 
+/** The timezone the Home is heading to; the first time, the browser's own. */
+function formTimezone(timezone: HomeTimezone): string {
+    return timezone.next?.timezone ?? timezone.timezone ?? browserTimezone()
+}
+
 function OwnerForm({
-    initial,
+    current,
     onTimezone,
     onLocation,
 }: {
-    initial: Loaded
+    current: Loaded
     onTimezone: (timezone: HomeTimezone) => void
     onLocation: (location: HomeLocation | null) => void
 }) {
     const { setHomeTimezone, setHomeLocation, clearHomeLocation } =
         useController()
     const ids = useId()
-    // The first time, the browser's own timezone is the likely answer.
-    const [timezone, setTimezone] = useState(
-        initial.timezone.timezone ?? browserTimezone()
-    )
-    const [pending, setPending] = useState(initial.timezone)
+    const pending = current.timezone
+    const [timezone, setTimezone] = useState(() => formTimezone(pending))
+    // Typing searches the list; picking a match ends the search.
+    const [searching, setSearching] = useState(false)
     const [latitude, setLatitude] = useState(
-        coordinateText(initial.location?.latitude)
+        coordinateText(current.location?.latitude)
     )
     const [longitude, setLongitude] = useState(
-        coordinateText(initial.location?.longitude)
+        coordinateText(current.location?.longitude)
     )
     const [busy, setBusy] = useState<'timezone' | 'location' | null>(null)
     const [error, setError] = useState<string | null>(null)
+
+    // A saved or pushed change replaces what the form shows.
+    useEffect(() => {
+        setTimezone(formTimezone(pending))
+        setSearching(false)
+    }, [pending])
+    const matches = searching ? searchTimezones(timezone) : []
+    // The prefilled timezone stays saveable even when the browser names it
+    // by an older alias the list leaves out.
+    const choosable =
+        isListedTimezone(timezone) || timezone === formTimezone(pending)
 
     const run = useCallback(
         async (what: 'timezone' | 'location', work: () => Promise<void>) => {
@@ -191,15 +234,18 @@ function OwnerForm({
 
     const saveTimezone = () =>
         run('timezone', async () => {
-            const saved = await setHomeTimezone(timezone.trim())
-            setPending(saved)
-            onTimezone(saved)
+            onTimezone(await setHomeTimezone(timezone.trim()))
         })
 
     const showLocation = (location: HomeLocation | null) => {
         setLatitude(coordinateText(location?.latitude))
         setLongitude(coordinateText(location?.longitude))
     }
+
+    useEffect(() => {
+        setLatitude(coordinateText(current.location?.latitude))
+        setLongitude(coordinateText(current.location?.longitude))
+    }, [current.location])
 
     const saveLocation = () =>
         run('location', async () => {
@@ -251,19 +297,49 @@ function OwnerForm({
                 </label>
                 <div className="flex gap-2">
                     <Input
+                        autoComplete="off"
                         id={`${ids}-timezone`}
-                        onChange={(event) => setTimezone(event.target.value)}
-                        placeholder="Europe/London"
+                        onChange={(event) => {
+                            setTimezone(event.target.value)
+                            setSearching(true)
+                        }}
+                        placeholder="Search, e.g. London"
                         value={timezone}
                     />
                     <Button
-                        disabled={busy !== null || !timezone.trim()}
+                        disabled={busy !== null || !choosable}
                         onClick={() => void saveTimezone()}
                         size="sm"
                     >
                         Save timezone
                     </Button>
                 </div>
+                {matches.length > 0 ? (
+                    <ul
+                        aria-label="Matching timezones"
+                        className="max-h-64 overflow-y-auto rounded-sm border"
+                    >
+                        {matches.map((match) => (
+                            <li key={match}>
+                                <button
+                                    className="w-full px-3 py-2 text-left text-sm hover:bg-muted focus-visible:bg-muted focus-visible:outline-none"
+                                    onClick={() => {
+                                        setTimezone(match)
+                                        setSearching(false)
+                                    }}
+                                    type="button"
+                                >
+                                    {match}
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                ) : null}
+                {choosable ? null : (
+                    <p className="text-muted-foreground text-xs">
+                        Pick a timezone from the list.
+                    </p>
+                )}
                 {pending.timezone === null ? (
                     <p className="text-muted-foreground text-xs">
                         Not set yet. The first timezone applies at once.
