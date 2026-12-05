@@ -50,6 +50,10 @@ function coordinateText(value: number | undefined): string {
  * The Home timezone and the optional Home location (NEM-415). Owners change
  * them; Members see them. Shown only when the Controller announces
  * Automations, which are what use them.
+ *
+ * The session is read again on every new connection and is unknown until
+ * then, so the card mounts afresh and reads both settings again after a
+ * reconnect, catching pushes lost while away (NEM-438).
  */
 export function HomeTimeAndPlace() {
     const session = useControllerSession()

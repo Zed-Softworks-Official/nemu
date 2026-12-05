@@ -1,4 +1,4 @@
-import { useControllerFeature } from '@nemu/controller'
+import { useController, useControllerFeature } from '@nemu/controller'
 import { FakeController } from '@nemu/controller/testing'
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -35,6 +35,19 @@ function browserIn(timezone: string) {
 function FeaturesRead() {
     return useControllerFeature('automations') === null ? null : (
         <p>Features read</p>
+    )
+}
+
+/** Shows the transport in use and probes again on demand. */
+function Reconnect() {
+    const { status, reprobe } = useController()
+    return (
+        <>
+            <p>via {status.mode}</p>
+            <button onClick={() => void reprobe()} type="button">
+                Reconnect
+            </button>
+        </>
     )
 }
 
@@ -237,6 +250,54 @@ describe.each([
             controller.emit({ type: 'homeLocationChanged' })
         })
         expect(await screen.findByText('Location not set')).toBeTruthy()
+    })
+
+    it('reads both again after the connection comes back, catching changes it missed (NEM-438)', async () => {
+        const controller = home({ lanReachable, role: 'member' })
+        controller.automations.timezone = 'Europe/London'
+        renderWithController(
+            <>
+                <Reconnect />
+                <HomeTimeAndPlace />
+            </>,
+            controller
+        )
+        expect(await screen.findByText('Europe/London')).toBeTruthy()
+
+        controller.goOffline()
+        fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
+        await screen.findByText('via offline')
+
+        // Changed while away: the push is lost with the connection.
+        controller.automations.timezone = 'Asia/Tokyo'
+        controller.automations.location = { latitude: 35.68, longitude: 139.69 }
+        controller.lanReachable = lanReachable
+        controller.relayReachable = true
+        fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
+
+        expect(await screen.findByText('Asia/Tokyo')).toBeTruthy()
+        expect(await screen.findByText('35.68, 139.69')).toBeTruthy()
+    })
+
+    it('reads both again when the link reopens on the same path (NEM-438)', async () => {
+        const controller = home({ lanReachable, role: 'member' })
+        controller.automations.timezone = 'Europe/London'
+        renderWithController(
+            <>
+                <Reconnect />
+                <HomeTimeAndPlace />
+            </>,
+            controller
+        )
+        expect(await screen.findByText('Europe/London')).toBeTruthy()
+        const requests = controller.automations.requests.length
+
+        // Changed while the link was down: the push never arrived.
+        controller.automations.timezone = 'Asia/Tokyo'
+        fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
+
+        expect(await screen.findByText('Asia/Tokyo')).toBeTruthy()
+        expect(controller.automations.requests.length).toBeGreaterThan(requests)
     })
 
     it("refills an Owner's form with another Owner's changes", async () => {
