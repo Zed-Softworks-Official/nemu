@@ -7,6 +7,7 @@ import {
     checkDocLinks,
     checkInstructionFiles,
     checkMobileLayout,
+    checkPullRequest,
     checkSkillLock,
     checkSkillMirrors,
     REPO_OWNED_SKILLS,
@@ -143,5 +144,63 @@ describe('mobile layout', () => {
             'apps/mobile/src/app/(app)/_layout.tsx',
         ])
         assert.equal(errors.length, 4)
+    })
+})
+
+describe('pull requests', () => {
+    const body = 'Fixes a thing.\n\nCloses NEM-12\n'
+
+    it('accept a canary PR that closes its ticket', () => {
+        assert.deepEqual(
+            checkPullRequest({ base: 'canary', head: 'feature/nem-12', body }),
+            { errors: [], warnings: [] }
+        )
+    })
+
+    it('reject a feature branch into master', () => {
+        const { errors } = checkPullRequest({
+            base: 'master',
+            head: 'feature/nem-12',
+            body,
+        })
+        assert.match(errors.join(), /Retarget this PR to canary/)
+    })
+
+    it('accept a promote branch into master', () => {
+        const { errors } = checkPullRequest({
+            base: 'master',
+            head: 'promote/0.1.9',
+            body,
+        })
+        assert.deepEqual(errors, [])
+    })
+
+    it('reject a description with no ticket line', () => {
+        const { errors } = checkPullRequest({
+            base: 'canary',
+            head: 'feature/x',
+            body: 'Mentions NEM-12 inline only.',
+        })
+        assert.match(errors.join(), /no `Closes NEM-123`/)
+    })
+
+    it('let a Hotfix sync PR through without a ticket', () => {
+        const { errors } = checkPullRequest({
+            base: 'canary',
+            head: 'sync/stable-0.1.9-to-canary',
+            body: '',
+        })
+        assert.deepEqual(errors, [])
+    })
+
+    it('warn about promoted tickets the promotion does not close', () => {
+        const { warnings } = checkPullRequest({
+            base: 'master',
+            head: 'canary',
+            body,
+            commits: ['fix: a\n\nRefs NEM-12', 'feat: b\n\nRefs NEM-30'],
+        })
+        assert.equal(warnings.length, 1)
+        assert.match(warnings[0], /NEM-30/)
     })
 })

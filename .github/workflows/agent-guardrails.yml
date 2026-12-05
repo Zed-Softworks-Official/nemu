@@ -1,10 +1,11 @@
-# Rules that used to live as prose in AGENTS.md and are now checked here.
-# scripts/agent-guardrails.mjs prints how to fix each failure.
+# Rules that used to live as prose in AGENTS.md and docs/agents are checked
+# here. scripts/agent-guardrails.mjs prints how to fix each failure.
 
 name: Agent guardrails
 
 on:
   pull_request:
+    types: [opened, edited, reopened, synchronize]
   push:
     branches:
       - canary
@@ -14,18 +15,24 @@ permissions:
   contents: read
 
 jobs:
-  pr-base:
-    if: github.event_name == 'pull_request' && github.base_ref == 'master'
+  pull-request:
+    if: github.event_name == 'pull_request'
     runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 5
     steps:
-      - name: Only canary (or a hotfix branch) merges into master
-        env:
-          HEAD_REF: ${{ github.head_ref }}
-        run: |
-          if [[ "$HEAD_REF" != canary && "$HEAD_REF" != hotfix/* ]]; then
-            echo "::error::PRs into master come from canary (promotion) or hotfix/* only. Retarget this PR to canary."
-            exit 1
-          fi
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Base branch and ticket lines
+        run: node scripts/agent-guardrails.mjs --pr
 
   guardrails:
     runs-on: blacksmith-4vcpu-ubuntu-2404
