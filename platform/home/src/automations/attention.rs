@@ -15,10 +15,10 @@ use uuid::Uuid;
 
 use super::model::{Condition, NeedsAttention, Trigger};
 use super::runs::{RunOutcome, SkipReason};
-use super::store::interact;
+use super::store::{from_json, interact};
 use crate::caller::AuthenticatedClient;
 use crate::db::schema::{automation_runs as runs, automations};
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::members::require_active_member;
 use crate::state::Home;
 
@@ -236,12 +236,4 @@ fn latest_runs(conn: &mut PgConnection) -> QueryResult<Vec<LatestRun>> {
         )
         .collect();
     Ok(latest)
-}
-
-fn from_json<T: serde::de::DeserializeOwned>(value: JsonValue) -> Result<T> {
-    serde_json::from_value(value).map_err(|error| {
-        Error::internal(format!(
-            "a stored Automation does not read back for the attention summary: {error}"
-        ))
-    })
 }

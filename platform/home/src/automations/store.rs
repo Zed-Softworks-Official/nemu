@@ -636,12 +636,13 @@ fn last_runs(conn: &mut PgConnection) -> QueryResult<HashMap<Uuid, AutomationRun
         .collect())
 }
 
-fn to_json<T: Serialize>(value: &T) -> QueryResult<JsonValue> {
+pub(super) fn to_json<T: Serialize>(value: &T) -> QueryResult<JsonValue> {
     serde_json::to_value(value)
         .map_err(|error| diesel::result::Error::SerializationError(Box::new(error)))
 }
 
-fn from_json<T: DeserializeOwned>(value: JsonValue) -> Result<T> {
+/// Reads back an Automation or run as stored.
+pub(super) fn from_json<T: DeserializeOwned>(value: JsonValue) -> Result<T> {
     serde_json::from_value(value).map_err(|error| {
         Error::internal(format!("a stored Automation does not read back: {error}"))
     })

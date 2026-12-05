@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use super::engine::FIRST_RUN_DEPTH;
 use super::model::{AccountRef, Automation, NeedsAttention, TriggerKind};
-use super::store::{self, account_ref, interact};
+use super::store::{self, account_ref, from_json, interact, to_json};
 use crate::caller::AuthenticatedClient;
 use crate::commands::{CommandError, FinalCommandOutcome, execute_set};
 use crate::db::schema::automation_runs as runs;
@@ -222,7 +222,7 @@ struct RunRow {
 }
 
 impl RunRow {
-    fn of(run: &AutomationRun) -> Result<Self> {
+    fn of(run: &AutomationRun) -> QueryResult<Self> {
         Ok(Self {
             id: run.id,
             automation_id: run.automation_id,
@@ -523,8 +523,9 @@ async fn settle(home: &Home, run: &mut AutomationRun) -> Result<()> {
     if finished {
         run.finish(home.automations.now());
     }
-    let row = RunRow::of(run)?;
+    let saved = run.clone();
     let updated = interact(&home.db, move |conn| {
+        let row = RunRow::of(&saved)?;
         diesel::update(runs::table.find(row.id))
             .set((
                 runs::actions.eq(row.actions),
@@ -724,8 +725,9 @@ pub(crate) async fn resume_unfinished(home: &Home) -> Result<()> {
 }
 
 async fn insert(db: &DbPool, run: &AutomationRun) -> Result<()> {
-    let row = RunRow::of(run)?;
+    let run = run.clone();
     interact(db, move |conn| {
+        let row = RunRow::of(&run)?;
         diesel::insert_into(runs::table)
             .values(&row)
             .execute(conn)?;
@@ -742,21 +744,11 @@ fn announce(home: &Home, run: &AutomationRun) {
 }
 
 /// The camelCase name a unit enum variant has on the wire.
-fn wire_name<T: Serialize>(value: &T) -> Result<String> {
+fn wire_name<T: Serialize>(value: &T) -> QueryResult<String> {
     match to_json(value)? {
         JsonValue::String(name) => Ok(name),
-        other => Err(Error::internal(format!("{other} is not a wire name"))),
+        other => Err(diesel::result::Error::SerializationError(
+            format!("{other} is not a wire name").into(),
+        )),
     }
-}
-
-fn to_json<T: Serialize>(value: &T) -> Result<JsonValue> {
-    serde_json::to_value(value).map_err(|error| Error::internal(error.to_string()))
-}
-
-fn from_json<T: serde::de::DeserializeOwned>(value: JsonValue) -> Result<T> {
-    serde_json::from_value(value).map_err(|error| {
-        Error::internal(format!(
-            "a stored Automation run does not read back: {error}"
-        ))
-    })
 }
