@@ -748,6 +748,8 @@ describe('Automation pushes (NEM-410)', () => {
         },
         { type: 'automationRunFinished', automationId: AUTOMATION, runId: RUN },
         { type: 'automationAttentionChanged' },
+        { type: 'homeTimezoneChanged' },
+        { type: 'homeLocationChanged' },
     ]
 
     it('arrive on a capability watch and reach clients as events', () => {

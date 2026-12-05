@@ -1,6 +1,6 @@
 import { useControllerFeature } from '@nemu/controller'
 import { FakeController } from '@nemu/controller/testing'
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
     DASHBOARD_ACCESS_CLIENT_ID,
@@ -59,6 +59,48 @@ describe.each([
         await waitFor(() =>
             expect(controller.automations.timezone).toBe('Europe/Lisbon')
         )
+    })
+
+    it('lets an Owner search the timezone list and pick one', async () => {
+        const controller = home({ lanReachable })
+        controller.automations.timezone = 'Europe/London'
+        renderWithController(<HomeTimeAndPlace />, controller)
+        const timezone = await screen.findByLabelText('Home timezone')
+        await waitFor(() =>
+            expect((timezone as HTMLInputElement).value).toBe('Europe/London')
+        )
+
+        fireEvent.change(timezone, { target: { value: 'new york' } })
+        const save = screen.getByRole('button', { name: 'Save timezone' })
+        expect(save).toBeDisabled()
+        fireEvent.click(
+            screen.getByRole('button', { name: 'America/New_York' })
+        )
+
+        expect((timezone as HTMLInputElement).value).toBe('America/New_York')
+        expect(
+            screen.queryByRole('list', { name: 'Matching timezones' })
+        ).toBeNull()
+        fireEvent.click(save)
+        await waitFor(() =>
+            expect(controller.automations.nextTimezone?.timezone).toBe(
+                'America/New_York'
+            )
+        )
+    })
+
+    it('only saves a timezone from the list', async () => {
+        const controller = home({ lanReachable })
+        renderWithController(<HomeTimeAndPlace />, controller)
+
+        fireEvent.change(await screen.findByLabelText('Home timezone'), {
+            target: { value: 'Mars/Olympus_Mons' },
+        })
+
+        expect(
+            screen.getByRole('button', { name: 'Save timezone' })
+        ).toBeDisabled()
+        expect(screen.getByText('Pick a timezone from the list.')).toBeTruthy()
     })
 
     it('shows when a timezone change takes effect', async () => {
@@ -168,6 +210,83 @@ describe.each([
         expect(await screen.findByText('Timezone not set')).toBeTruthy()
         expect(screen.getByText('Location not set')).toBeTruthy()
         expect(screen.queryByText('Europe/Lisbon')).toBeNull()
+    })
+
+    it("shows a Member another Owner's changes as Core announces them", async () => {
+        const controller = home({ lanReachable, role: 'member' })
+        renderWithController(<HomeTimeAndPlace />, controller)
+        expect(await screen.findByText('Timezone not set')).toBeTruthy()
+
+        act(() => {
+            controller.automations.timezone = 'Asia/Tokyo'
+            controller.emit({ type: 'homeTimezoneChanged' })
+        })
+        expect(await screen.findByText('Asia/Tokyo')).toBeTruthy()
+
+        act(() => {
+            controller.automations.location = {
+                latitude: 35.68,
+                longitude: 139.69,
+            }
+            controller.emit({ type: 'homeLocationChanged' })
+        })
+        expect(await screen.findByText('35.68, 139.69')).toBeTruthy()
+
+        act(() => {
+            controller.automations.location = null
+            controller.emit({ type: 'homeLocationChanged' })
+        })
+        expect(await screen.findByText('Location not set')).toBeTruthy()
+    })
+
+    it("refills an Owner's form with another Owner's changes", async () => {
+        const controller = home({ lanReachable })
+        controller.automations.timezone = 'Europe/London'
+        renderWithController(<HomeTimeAndPlace />, controller)
+        const timezone = await screen.findByLabelText('Home timezone')
+        await waitFor(() =>
+            expect((timezone as HTMLInputElement).value).toBe('Europe/London')
+        )
+
+        act(() => {
+            controller.automations.timezone = 'Asia/Tokyo'
+            controller.automations.location = {
+                latitude: 35.68,
+                longitude: 139.69,
+            }
+            controller.emit({ type: 'homeTimezoneChanged' })
+            controller.emit({ type: 'homeLocationChanged' })
+        })
+
+        await waitFor(() =>
+            expect(
+                (screen.getByLabelText('Home timezone') as HTMLInputElement)
+                    .value
+            ).toBe('Asia/Tokyo')
+        )
+        await waitFor(() =>
+            expect(
+                (screen.getByLabelText('Latitude') as HTMLInputElement).value
+            ).toBe('35.68')
+        )
+    })
+
+    it('shares one session read with every other screen asking (NEM-430)', async () => {
+        const controller = home({ lanReachable })
+        renderWithController(
+            <>
+                <FeaturesRead />
+                <FeaturesRead />
+                <HomeTimeAndPlace />
+            </>,
+            controller
+        )
+
+        expect(await screen.findByLabelText('Home timezone')).toBeTruthy()
+        expect(screen.getAllByText('Features read')).toHaveLength(2)
+        expect(controller.sessionRequests).toEqual([
+            lanReachable ? 'lan' : 'relay',
+        ])
     })
 
     it('stays hidden when the Controller does not announce Automations', async () => {
