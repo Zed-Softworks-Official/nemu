@@ -71,6 +71,24 @@ function knownTimezone(timezone: string): boolean {
     }
 }
 
+/** Now as `YYYY-MM-DDTHH:MM` on the clock of `timezone`. */
+function localNow(timezone: string): string {
+    const parts = Object.fromEntries(
+        new Intl.DateTimeFormat('en-CA', {
+            timeZone: timezone,
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            hourCycle: 'h23',
+        })
+            .formatToParts(new Date())
+            .map((part) => [part.type, part.value])
+    )
+    return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`
+}
+
 function usesClock(input: AutomationInput): boolean {
     return (
         input.triggers.some((trigger) => trigger.kind !== 'state') ||
@@ -241,6 +259,7 @@ export class FakeAutomations {
 
     setEnabled(automationId: string, enabled: boolean): Automation {
         const automation = this.require(automationId)
+        if (enabled) this.refuseOneOffsPassed(automation.triggers)
         automation.enabled = enabled
         automation.lastEditedBy = this.caller
         automation.updatedAt = changedAfter(automation.updatedAt)
@@ -579,8 +598,29 @@ export class FakeAutomations {
             )
         }
         this.refuseThresholdOnText(input)
+        if (input.enabled) this.refuseOneOffsPassed(input.triggers)
         const refusal = this.saveRefusal?.(input)
         if (refusal) throw refusal
+    }
+
+    /**
+     * Turning on an Automation whose only triggers are one-offs that have
+     * passed is refused, as Core does (story 14).
+     */
+    private refuseOneOffsPassed(triggers: readonly TriggerInput[]): void {
+        if (this.timezone === null || triggers.length === 0) return
+        const current = localNow(this.timezone)
+        const passed = triggers.every(
+            (trigger) =>
+                trigger.kind === 'oneOff' &&
+                `${trigger.date}T${trigger.time}` <= current
+        )
+        if (passed) {
+            throw refuse(
+                AUTOMATION_ERROR_CODES.oneOffPassed,
+                "This one-off's time has passed. Pick a later time to turn it on"
+            )
+        }
     }
 
     /** `above` and `below` compare numbers, as Core checks (NEM-437). */
