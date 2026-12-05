@@ -515,8 +515,33 @@ export class FakeAutomations {
                 { deviceId: missing }
             )
         }
+        this.refuseThresholdOnText(input)
         const refusal = this.saveRefusal?.(input)
         if (refusal) throw refusal
+    }
+
+    /** `above` and `below` compare numbers, as Core checks (NEM-437). */
+    private refuseThresholdOnText(input: AutomationInput): void {
+        const watched = [...input.triggers, ...input.conditions].flatMap(
+            (part) => (part.kind === 'state' ? [part] : [])
+        )
+        for (const { deviceId, field, match } of watched) {
+            if (match.kind === 'equals') continue
+            const device = this.host
+                .devices()
+                .find((candidate) => candidate.id === deviceId)
+            const fields = device
+                ? (this.stateFields.get(deviceId) ?? defaultStateFields(device))
+                : []
+            const known = fields.find((candidate) => candidate.name === field)
+            if (known && known.value.kind !== 'numeric') {
+                throw refuse(
+                    AUTOMATION_ERROR_CODES.fieldNotNumeric,
+                    `${field} is not a number, so it has no above or below`,
+                    { deviceId, field }
+                )
+            }
+        }
     }
 
     private summary(automation: Automation): AutomationSummary {

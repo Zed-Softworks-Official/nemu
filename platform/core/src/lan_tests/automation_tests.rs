@@ -560,6 +560,71 @@ async fn an_automation_that_breaks_a_rule_is_refused_with_the_rule_it_breaks() {
     );
 }
 
+/// NEM-437: `above` and `below` compare numbers, so a trigger or condition
+/// that uses one on a boolean or enum field could never fire or hold.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_threshold_on_a_field_that_is_not_a_number_is_refused() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let Household { home, member, .. } = household().await;
+    let devices = devices(&home).await;
+    report(
+        &home,
+        devices.light,
+        json!({ "state": "OFF", "brightness": 10 }),
+    )
+    .await;
+    let base = door_opens_light_on(&devices, "Threshold");
+    let with = |change: &dyn Fn(&mut Value)| {
+        let mut automation = base.clone();
+        change(&mut automation);
+        automation
+    };
+
+    // The door's contact is a boolean.
+    let error = refusal(
+        &home,
+        &member,
+        with(&|a| a["triggers"][0]["match"] = json!({ "kind": "above", "threshold": 0 })),
+    )
+    .await;
+    assert_eq!(error["code"], "field_not_numeric", "{error}");
+    assert_eq!(
+        error["details"],
+        json!({ "deviceId": devices.door, "field": "contact" })
+    );
+    // The light's state is ON or OFF.
+    let error = refusal(
+        &home,
+        &member,
+        with(&|a| {
+            a["conditions"] = json!([{ "kind": "state", "deviceId": devices.light,
+                "field": "state", "match": { "kind": "below", "threshold": 1 } }])
+        }),
+    )
+    .await;
+    assert_eq!(error["code"], "field_not_numeric", "{error}");
+    assert_eq!(
+        error["details"],
+        json!({ "deviceId": devices.light, "field": "state" })
+    );
+
+    // Brightness is a number, so it takes either threshold.
+    let saved = create(
+        &home,
+        "relay",
+        &member,
+        with(&|a| {
+            a["triggers"][0] = json!({ "kind": "state", "deviceId": devices.light,
+                "field": "brightness", "match": { "kind": "above", "threshold": 100 } });
+            a["conditions"] = json!([{ "kind": "state", "deviceId": devices.light,
+                "field": "brightness", "match": { "kind": "below", "threshold": 200 } }]);
+        }),
+    )
+    .await;
+    assert_eq!(saved["triggers"][0]["match"]["kind"], "above");
+}
+
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_retried_write_returns_its_stored_reply_and_changes_nothing_again() {

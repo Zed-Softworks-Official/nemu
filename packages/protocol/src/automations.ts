@@ -32,6 +32,8 @@ export const AUTOMATION_ERROR_CODES = {
     homeLocationRequired: 'home_location_required',
     deviceNotFound: 'device_not_found',
     fieldNotObservable: 'field_not_observable',
+    /** `above` or `below` on a field that is not a number (NEM-437). */
+    fieldNotNumeric: 'field_not_numeric',
     fieldNotSettable: 'field_not_settable',
     valueNotAllowed: 'value_not_allowed',
     invalidCursor: 'invalid_cursor',
