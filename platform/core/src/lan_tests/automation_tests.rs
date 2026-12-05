@@ -1142,3 +1142,103 @@ async fn every_membership_reads_what_each_device_reports_and_accepts_on_either_p
         );
     }
 }
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_thermostat_action_is_refused_outside_the_setpoints_and_modes_it_reports() {
+    use nemu_home::devices::{DeviceDescriptor, DeviceLimits, ValueRange};
+
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let Household { home, member, .. } = household().await;
+    let devices = devices(&home).await;
+    // Its bridge's inventory names the thermostat's limits (NEM-442), and
+    // still lists the door and light.
+    let descriptor = |external_id: &str, name: &str, device_type, limits| DeviceDescriptor {
+        external_id: external_id.into(),
+        friendly_name: name.into(),
+        device_type,
+        model: None,
+        limits,
+    };
+    let thermostat_limits = DeviceLimits {
+        occupied_heating_setpoint: Some(ValueRange { min: 5, max: 30 }),
+        system_modes: Some(vec!["off".into(), "heat".into()]),
+        ..DeviceLimits::default()
+    };
+    home.state
+        .registry
+        .sync_from_bridge(
+            &home.state,
+            Protocol::Zigbee,
+            &[
+                descriptor(
+                    "0xa416000000000001",
+                    "Porch light",
+                    DeviceType::Light,
+                    DeviceLimits::default(),
+                ),
+                descriptor(
+                    "0xa416000000000002",
+                    "Front door",
+                    DeviceType::Contact,
+                    DeviceLimits::default(),
+                ),
+                descriptor(
+                    "0xa416000000000003",
+                    "Hall thermostat",
+                    DeviceType::Climate,
+                    thermostat_limits,
+                ),
+            ],
+        )
+        .await
+        .unwrap();
+    let thermostat = home
+        .state
+        .registry
+        .list()
+        .await
+        .into_iter()
+        .find(|device| device.external_id == "0xa416000000000003")
+        .unwrap()
+        .id;
+    report(
+        &home,
+        thermostat,
+        json!({ "local_temperature": 18.5, "occupied_heating_setpoint": 20, "system_mode": "off" }),
+    )
+    .await;
+    let heat_to = |payload: Value| {
+        let mut automation = door_opens_light_on(&devices, "Heat when the door opens");
+        automation["actions"][0] = json!({ "deviceId": thermostat, "payload": payload });
+        automation
+    };
+
+    for payload in [
+        json!({ "occupied_heating_setpoint": 31 }),
+        json!({ "occupied_heating_setpoint": 4.5 }),
+        json!({ "system_mode": "cool" }),
+    ] {
+        let error = refusal(&home, &member, heat_to(payload.clone())).await;
+        assert_eq!(error["code"], "value_not_allowed", "{payload}: {error}");
+    }
+    let saved = create(
+        &home,
+        "relay",
+        &member,
+        heat_to(json!({ "occupied_heating_setpoint": 21.5, "system_mode": "heat" })),
+    )
+    .await;
+    assert_eq!(
+        saved["actions"][0]["payload"],
+        json!({ "occupied_heating_setpoint": 21.5, "system_mode": "heat" })
+    );
+
+    // Its own reading and mode trigger an Automation.
+    let mut cold = heat_to(json!({ "system_mode": "heat" }));
+    cold["triggers"][0] = json!({ "kind": "state", "deviceId": thermostat,
+        "field": "local_temperature", "match": { "kind": "below", "threshold": 17 } });
+    cold["conditions"] = json!([{ "kind": "state", "deviceId": thermostat,
+        "field": "system_mode", "match": { "kind": "equals", "value": "off" } }]);
+    create(&home, "local link", &member, cold).await;
+}

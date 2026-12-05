@@ -17,6 +17,12 @@ export const deviceLimitsSchema = z.object({
         .refine((range) => range.min > 0)
         .optional()
         .catch(undefined),
+    /** A thermostat's setpoints, in whole °C it accepts (NEM-442). */
+    occupiedHeatingSetpoint: valueRangeSchema.optional().catch(undefined),
+    occupiedCoolingSetpoint: valueRangeSchema.optional().catch(undefined),
+    currentHeatingSetpoint: valueRangeSchema.optional().catch(undefined),
+    /** The `system_mode` values a thermostat accepts, as it names them. */
+    systemModes: z.array(z.string()).min(1).optional().catch(undefined),
 })
 export type DeviceLimits = z.infer<typeof deviceLimitsSchema>
 
