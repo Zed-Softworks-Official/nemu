@@ -1910,8 +1910,12 @@ describe('Automation requests over Relay (NEM-412)', () => {
         getAutomationAttention: {
             call: (relay) => relay.getAutomationAttention(),
             sent: { type: 'getAutomationAttention' },
-            reply: { type: 'automationAttention', items: attention },
-            result: attention,
+            reply: {
+                type: 'automationAttention',
+                items: attention,
+                timezone: 'Europe/London',
+            },
+            result: { items: attention, timezone: 'Europe/London' },
         },
         getHomeTimezone: {
             call: (relay) => relay.getHomeTimezone(),

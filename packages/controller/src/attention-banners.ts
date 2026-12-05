@@ -3,7 +3,11 @@
  * ones a viewer dismissed, kept on the client.
  */
 import type { AttentionItem } from '@nemu/protocol'
-import { needsAttentionText, skipReasonText } from './automation-text.ts'
+import {
+    instantText,
+    needsAttentionText,
+    skipReasonText,
+} from './automation-text.ts'
 
 /**
  * The banners this viewer dismissed, kept on the client. Keys are run ids
@@ -43,8 +47,14 @@ export function attentionItemKey(item: AttentionItem): string | null {
     }
 }
 
-/** What a banner says. Times are in this device's timezone. */
-export function attentionBannerText(item: AttentionItem): {
+/**
+ * What a banner says. Times are in the Home timezone (`timezone`, from the
+ * attention summary), or UTC until one is set.
+ */
+export function attentionBannerText(
+    item: AttentionItem,
+    timezone: string | null
+): {
     title: string
     detail: string
 } {
@@ -53,23 +63,25 @@ export function attentionBannerText(item: AttentionItem): {
             return {
                 title: 'Schedules are paused',
                 detail: `The Controller's clock isn't synchronized, so Automations won't run on their schedules until it is. Check that the Controller is online.${
-                    item.since ? ` Paused since ${localTime(item.since)}.` : ''
+                    item.since
+                        ? ` Paused since ${instantText(item.since, timezone)}.`
+                        : ''
                 }`,
             }
         case 'runFailed':
             return item.outcome === 'failed'
                 ? {
                       title: `${item.automationName} failed`,
-                      detail: 'Its last run failed: none of its Devices did what it asked.',
+                      detail: `Its last run failed on ${instantText(item.at, timezone)}: none of its Devices did what it asked.`,
                   }
                 : {
                       title: `${item.automationName} partly failed`,
-                      detail: 'Its last run partly failed: some of its Devices did not do what it asked.',
+                      detail: `Its last run partly failed on ${instantText(item.at, timezone)}: some of its Devices did not do what it asked.`,
                   }
         case 'runSkipped':
             return {
                 title: `${item.automationName} was skipped`,
-                detail: `Its last run was skipped because ${skipReasonText(item.skipReason)}.`,
+                detail: `Its last run on ${instantText(item.at, timezone)} was skipped because ${skipReasonText(item.skipReason)}.`,
             }
         case 'needsAttention':
             return {
@@ -80,11 +92,4 @@ export function attentionBannerText(item: AttentionItem): {
                 ),
             }
     }
-}
-
-function localTime(instant: string): string {
-    return new Intl.DateTimeFormat(undefined, {
-        dateStyle: 'medium',
-        timeStyle: 'short',
-    }).format(new Date(instant))
 }

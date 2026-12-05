@@ -12,6 +12,7 @@ import {
     AUTOMATION_LIMITS,
     AUTOMATION_RUNS_PAGE_LIMIT,
     type Automation,
+    type AutomationAttention,
     type AutomationInput,
     type AutomationRun,
     type AutomationRunsPage,
@@ -64,6 +65,11 @@ function usesClock(input: AutomationInput): boolean {
         input.triggers.some((trigger) => trigger.kind !== 'state') ||
         input.conditions.some((condition) => condition.kind !== 'state')
     )
+}
+
+function compare(a: string, b: string): number {
+    if (a === b) return 0
+    return a < b ? -1 : 1
 }
 
 function usesSun(
@@ -330,17 +336,27 @@ export class FakeAutomations {
     }
 
     /** The attention summary for the caller's role (wire contract). */
-    attention(): AttentionItem[] {
+    attention(): AutomationAttention {
         const items: AttentionItem[] = []
-        if (this.schedulesPaused && this.host.role() === 'owner') {
+        const schedules = [...this.automations.values()].some(
+            (automation) => automation.enabled && usesClock(automation)
+        )
+        if (this.schedulesPaused && schedules && this.host.role() === 'owner') {
             items.push({
                 kind: 'schedulesPaused',
                 since: this.schedulesPaused.since,
             })
         }
-        const runItems: AttentionItem[] = []
+        const runItems: (AttentionItem & { at: string })[] = []
         const needs: AttentionItem[] = []
-        for (const automation of this.automations.values()) {
+        // Core orders by name, ignoring case, then id; runs at the same
+        // instant keep that order.
+        const byName = [...this.automations.values()].sort(
+            (a, b) =>
+                compare(a.name.toLowerCase(), b.name.toLowerCase()) ||
+                compare(a.id, b.id)
+        )
+        for (const automation of byName) {
             const latest = (this.runs.get(automation.id) ?? []).find(
                 (run) =>
                     run.outcome !== 'pending' &&
@@ -379,9 +395,11 @@ export class FakeAutomations {
                 })
             }
         }
-        const at = (item: AttentionItem) => ('at' in item ? item.at : '')
-        runItems.sort((a, b) => at(b).localeCompare(at(a)))
-        return [...items, ...runItems, ...needs]
+        runItems.sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+        return {
+            items: [...items, ...runItems, ...needs],
+            timezone: this.timezone,
+        }
     }
 
     homeTimezone(): HomeTimezone {

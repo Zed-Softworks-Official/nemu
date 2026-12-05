@@ -278,7 +278,9 @@ for (const via of ['lan', 'relay'] as const) {
                     since: '2026-12-04T06:00:00Z',
                 }
 
-                const items = await connection.getAutomationAttention()
+                const { items, timezone } =
+                    await connection.getAutomationAttention()
+                assert.equal(timezone, 'Europe/London')
                 assert.deepEqual(
                     items.map((item) => item.kind),
                     role === 'owner'
@@ -293,6 +295,82 @@ for (const via of ['lan', 'relay'] as const) {
                 )
                 connection.stop()
             }
+        })
+
+        it('shows paused schedules only while an enabled Automation reads the clock (NEM-451)', async () => {
+            const { controller, connection } = await withTimezone(via, 'owner')
+            controller.automations.schedulesPaused = { since: null }
+            const kinds = async () =>
+                (await connection.getAutomationAttention()).items.map(
+                    (item) => item.kind
+                )
+            const follows = await connection.createAutomation(
+                porchAtSeven({
+                    name: 'Lamp follows',
+                    triggers: [
+                        {
+                            kind: 'state',
+                            deviceId: LAMP,
+                            field: 'state',
+                            match: { kind: 'equals', value: 'ON' },
+                        },
+                    ],
+                })
+            )
+            assert.deepEqual(await kinds(), [])
+
+            const morning = await connection.createAutomation(
+                porchAtSeven({ enabled: false })
+            )
+            assert.deepEqual(await kinds(), [])
+            await connection.setAutomationEnabled(morning.id, true)
+            assert.deepEqual(await kinds(), ['schedulesPaused'])
+            await connection.setAutomationEnabled(morning.id, false)
+
+            await connection.updateAutomation(follows.id, {
+                ...porchAtSeven({ name: 'Lamp follows' }),
+                triggers: follows.triggers,
+                conditions: [{ kind: 'weekdays', weekdays: ['sat'] }],
+            })
+            assert.deepEqual(await kinds(), ['schedulesPaused'])
+        })
+
+        it('lists runs newest first, and runs at the same time by Automation name (NEM-451)', async () => {
+            const { controller, connection } = await withTimezone(via, 'member')
+            controller.automations.actionOutcome = () => ({
+                outcome: 'failed',
+                errorCode: 'unavailable',
+            })
+            const at = '2026-12-04T07:00:00.000Z'
+            const later = '2026-12-04T07:01:00.000Z'
+            for (const [name, finishedAt] of [
+                ['Delta', at],
+                ['bravo', at],
+                ['Zulu', later],
+                ['alpha', at],
+                ['Charlie', at],
+            ] as const) {
+                const automation = await connection.createAutomation(
+                    porchAtSeven({ name })
+                )
+                const run = await connection.runAutomationNow(automation.id)
+                controller.automations.recordRun({
+                    ...run,
+                    id: crypto.randomUUID(),
+                    dueAt: finishedAt,
+                    ranAt: finishedAt,
+                    finishedAt,
+                    outcome: 'failed',
+                })
+            }
+
+            const { items } = await connection.getAutomationAttention()
+            assert.deepEqual(
+                items.map((item) =>
+                    'automationName' in item ? item.automationName : null
+                ),
+                ['Zulu', 'alpha', 'bravo', 'Charlie', 'Delta']
+            )
         })
 
         it('lets an Owner set the Home timezone, from the next local midnight once set', async () => {

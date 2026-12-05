@@ -89,8 +89,10 @@ function routes(controller: FakeController) {
     }
 }
 
-function skippedRun(automationId: string): AutomationRun {
-    const at = new Date().toISOString()
+/** When Evening lights was skipped: 7:00 PM in Tokyo, the Home timezone. */
+const SKIPPED_AT = '2026-06-01T10:00:00.000Z'
+
+function skippedRun(automationId: string, at: string): AutomationRun {
     return {
         id: '00000000-0000-4000-8000-0000000000f1',
         automationId,
@@ -110,7 +112,10 @@ function skippedRun(automationId: string): AutomationRun {
     }
 }
 
-/** Morning lights failed; Evening lights was skipped and needs attention. */
+/**
+ * A Home in Tokyo: Morning lights failed; Evening lights was skipped and
+ * needs attention.
+ */
 function troubledHome(features?: string[]) {
     const controller = new FakeController({
         controllerId: 'lake',
@@ -119,7 +124,8 @@ function troubledHome(features?: string[]) {
         devices: [structuredClone(LAMP)],
         ...(features ? { features } : {}),
     })
-    controller.automations.timezone = 'Europe/London'
+    // The phone is in another timezone.
+    controller.automations.timezone = 'Asia/Tokyo'
     const morning = controller.automations.create(MORNING)
     const evening = controller.automations.create({
         ...MORNING,
@@ -130,7 +136,7 @@ function troubledHome(features?: string[]) {
         errorCode: 'unavailable',
     })
     controller.automations.runNow(morning.id)
-    controller.automations.recordRun(skippedRun(evening.id))
+    controller.automations.recordRun(skippedRun(evening.id, SKIPPED_AT))
     controller.automations.markNeedsAttention(evening.id, {
         reason: 'deviceRemoved',
         devices: [{ deviceId: LAMP_ID, deviceName: 'Old Lamp' }],
@@ -151,13 +157,13 @@ describe('Automation banners on the phone (NEM-422)', () => {
         const failed = within(await banner('Morning lights failed'))
         expect(
             failed.getByText(
-                'Its last run failed: none of its Devices did what it asked.'
+                /^Its last run failed on .+: none of its Devices did what it asked\.$/
             )
         ).toBeTruthy()
         const skipped = within(await banner('Evening lights was skipped'))
         expect(
             skipped.getByText(
-                'Its last run was skipped because it was due more than 15 minutes before the Controller could run it.'
+                /^Its last run on Jun 1, 2026, 7:00\sPM was skipped because it was due more than 15 minutes before the Controller could run it\.$/
             )
         ).toBeTruthy()
         const needs = within(await banner('Evening lights needs attention'))
@@ -201,7 +207,10 @@ describe('Automation banners on the phone (NEM-422)', () => {
                 /clock isn't synchronized, so Automations won't run on their schedules/
             )
         ).toBeTruthy()
-        expect(paused.getByText(/Paused since .*2026/)).toBeTruthy()
+        // 09:30 UTC, in the Home timezone.
+        expect(
+            paused.getByText(/Paused since Jun 1, 2026, 6:30\sPM\.$/)
+        ).toBeTruthy()
         expect(paused.queryByRole('button')).toBeNull()
     })
 
