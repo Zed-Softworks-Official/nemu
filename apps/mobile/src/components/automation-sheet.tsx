@@ -1,4 +1,14 @@
 import { useController, useControllerFeature } from '@nemu/controller'
+import {
+    actionText,
+    commandOutcomeText,
+    conditionText,
+    instantText,
+    needsAttentionText,
+    runResultText,
+    startedByText,
+    triggerText,
+} from '@nemu/controller/automation-text'
 import type { Automation, AutomationRun } from '@nemu/protocol'
 import { useCallback, useEffect, useState } from 'react'
 import { View } from 'react-native'
@@ -13,20 +23,7 @@ import { NativeToggle } from '~/components/native-toggle'
 import { Button } from '~/components/ui/button'
 import { Text } from '~/components/ui/text'
 import { useHomeTimeAndPlace } from '~/components/use-home-time-and-place'
-import {
-    actionOutcomeText,
-    actionText,
-    conditionText,
-    instantText,
-    needsAttentionText,
-    runResultText,
-    startedByText,
-    triggerText,
-} from '~/lib/automation-text'
 import { errorMessage } from '~/lib/connection'
-
-/** Names come with every part the Controller sends. */
-const noNames = () => 'A Device'
 
 /**
  * One Automation (NEM-421): what it does, who made it, enable or disable,
@@ -210,12 +207,8 @@ function Overview({
                     accessibilityRole="alert"
                     className="gap-1 rounded-sm border border-destructive/40 bg-destructive/10 p-4"
                 >
-                    <Text className="font-medium text-foreground">
-                        Needs attention
-                    </Text>
-                    <Text className="text-muted-foreground text-sm">
-                        {needsAttentionText(automation.needsAttention)}. Edit
-                        and save it to fix it.
+                    <Text className="text-foreground text-sm">
+                        {needsAttentionText(automation.needsAttention)}
                     </Text>
                 </View>
             ) : null}
@@ -297,7 +290,7 @@ function Overview({
             <SheetSection title="When">
                 {automation.triggers.map((trigger) => (
                     <Text className="text-foreground" key={trigger.id}>
-                        {triggerText(trigger, noNames)}
+                        {triggerText(trigger)}
                     </Text>
                 ))}
             </SheetSection>
@@ -309,7 +302,7 @@ function Overview({
                             // Conditions have no ids; their order is fixed.
                             key={`${condition.kind}-${index}`}
                         >
-                            {conditionText(condition, noNames)}
+                            {conditionText(condition)}
                         </Text>
                     ))}
                 </SheetSection>
@@ -320,7 +313,7 @@ function Overview({
                         className="text-foreground"
                         key={`${action.deviceId}-${index}`}
                     >
-                        {actionText(action, noNames)}
+                        {actionText(action)}
                     </Text>
                 ))}
             </SheetSection>
@@ -432,7 +425,11 @@ function RunHistory({
                             className="text-muted-foreground text-sm"
                             key={action.position}
                         >
-                            {action.deviceName}: {actionOutcomeText(action)}
+                            {action.deviceName}:{' '}
+                            {commandOutcomeText(
+                                action.outcome,
+                                action.errorCode
+                            )}
                         </Text>
                     ))}
                 </View>

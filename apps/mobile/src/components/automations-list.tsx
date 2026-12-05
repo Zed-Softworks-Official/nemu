@@ -1,19 +1,18 @@
 import { useController, useControllerFeature } from '@nemu/controller'
-import type { AutomationSummary } from '@nemu/protocol'
-import { useRouter, useSegments } from 'expo-router'
-import { useCallback, useEffect, useState } from 'react'
-import { Pressable, View } from 'react-native'
-
-import { useHomeControl } from '~/components/home-control'
-import { Button } from '~/components/ui/button'
-import { Text } from '~/components/ui/text'
-import { useHomeTimeAndPlace } from '~/components/use-home-time-and-place'
 import {
     instantText,
     needsAttentionText,
     runResultText,
     triggersSummary,
-} from '~/lib/automation-text'
+} from '@nemu/controller/automation-text'
+import type { AutomationSummary } from '@nemu/protocol'
+import { useRouter, useSegments } from 'expo-router'
+import { useCallback, useEffect, useState } from 'react'
+import { Pressable, View } from 'react-native'
+import { useHomeControl } from '~/components/home-control'
+import { Button } from '~/components/ui/button'
+import { Text } from '~/components/ui/text'
+import { useHomeTimeAndPlace } from '~/components/use-home-time-and-place'
 import { errorMessage } from '~/lib/connection'
 import { automationSheetHref, newAutomationSheetHref } from '~/lib/tab-routes'
 
@@ -164,7 +163,6 @@ function AutomationRow({
             </Text>
             {automation.needsAttention ? (
                 <Text className="text-destructive text-sm">
-                    Needs attention:{' '}
                     {needsAttentionText(automation.needsAttention)}
                 </Text>
             ) : null}

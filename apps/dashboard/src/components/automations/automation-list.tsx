@@ -1,6 +1,12 @@
 'use client'
 
 import { useController } from '@nemu/controller'
+import {
+    instantText,
+    needsAttentionText,
+    runResultText,
+    triggersSummary,
+} from '@nemu/controller/automation-text'
 import { AUTOMATION_LIMITS, type AutomationSummary } from '@nemu/protocol'
 import { Badge } from '@nemu/ui/components/badge'
 import { Button } from '@nemu/ui/components/button'
@@ -16,12 +22,6 @@ import { Skeleton } from '@nemu/ui/components/skeleton'
 import { PlusIcon, TriangleAlertIcon, WorkflowIcon } from 'lucide-react'
 import Link from 'next/link'
 import { useCallback, useEffect, useState } from 'react'
-import {
-    instantText,
-    needsAttentionText,
-    runResultText,
-    triggersSummary,
-} from './automation-text'
 import {
     failureText,
     useAutomationEvents,
@@ -145,7 +145,7 @@ function AutomationRow({ automation }: { automation: AutomationSummary }) {
             <p className="text-sm">
                 {triggersSummary(
                     automation.firstTrigger,
-                    automation.triggerKinds
+                    automation.triggerKinds.length
                 )}
             </p>
             <p className="text-muted-foreground text-xs">
