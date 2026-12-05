@@ -759,6 +759,100 @@ async fn a_metered_outlet_s_reading_crosses_a_threshold() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn readings_look_up_state_triggers_in_memory_until_an_automation_changes() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let engine = engine().await;
+    let strip = engine
+        .device(
+            "0xa419000000000018",
+            DeviceType::Strip,
+            json!({ "outlets": [{ "id": "2", "state": "ON" }] }),
+        )
+        .await;
+    let lamp = engine
+        .device(
+            "0xa419000000000019",
+            DeviceType::Light,
+            json!({ "state": "OFF" }),
+        )
+        .await;
+    outlet_power(&engine, &strip, 20).await;
+    let outlet_off = state_trigger(&strip, "outlet_2", equals(json!("OFF")));
+    let automation_id = engine
+        .automation(json!([outlet_off]), json!([]), &lamp)
+        .await;
+    engine
+        .report(
+            &strip,
+            json!({ "outlets": [{ "id": "2", "state": "OFF" }] }),
+        )
+        .await;
+    assert_eq!(engine.runs(&automation_id).await.len(), 1);
+    let loads = engine.home.state.automations.state_trigger_loads().await;
+
+    // Metered readings of a field no trigger watches, and the watched
+    // field going back and forth, read nothing more from the database.
+    for watts in [30, 40, 150, 160] {
+        outlet_power(&engine, &strip, watts).await;
+    }
+    engine
+        .report(&strip, json!({ "outlets": [{ "id": "2", "state": "ON" }] }))
+        .await;
+    engine
+        .report(
+            &strip,
+            json!({ "outlets": [{ "id": "2", "state": "OFF" }] }),
+        )
+        .await;
+    assert_eq!(engine.runs(&automation_id).await.len(), 2);
+    assert_eq!(
+        engine.home.state.automations.state_trigger_loads().await,
+        loads
+    );
+
+    // Editing the Automation to watch the power reading moves the trigger.
+    let above = json!({ "kind": "above", "threshold": 100.0 });
+    let edited = engine
+        .home
+        .ask(
+            &engine.owner,
+            json!({ "type": "updateAutomation", "automationId": automation_id,
+            "automation": {
+                "name": "Rule",
+                "enabled": true,
+                "triggers": [state_trigger(&strip, "power_2", above)],
+                "conditions": [],
+                "actions": [{ "deviceId": lamp.id, "payload": { "state": "ON" } }],
+            }}),
+        )
+        .await;
+    body_of(edited, "automation");
+    engine
+        .report(&strip, json!({ "outlets": [{ "id": "2", "state": "ON" }] }))
+        .await;
+    engine
+        .report(
+            &strip,
+            json!({ "outlets": [{ "id": "2", "state": "OFF" }] }),
+        )
+        .await;
+    assert_eq!(
+        engine.runs(&automation_id).await.len(),
+        2,
+        "the outlet no longer triggers it"
+    );
+    // The Capability service drops an exact replay, so new values.
+    outlet_power(&engine, &strip, 25).await;
+    outlet_power(&engine, &strip, 155).await;
+    assert_eq!(engine.runs(&automation_id).await.len(), 3);
+    assert_eq!(
+        engine.home.state.automations.state_trigger_loads().await,
+        loads + 1
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn an_outlet_action_sends_the_strip_its_outlet_command() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let engine = engine().await;
