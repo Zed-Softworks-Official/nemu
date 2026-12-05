@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context'
 
 import { AccessClientApprovals } from '~/components/access-client-approvals'
 import { HomeAccessSettings } from '~/components/home-access-settings'
+import { HomeTimeAndPlace } from '~/components/home-time-and-place'
 import { MembershipRoleProvider } from '~/components/membership-role'
 import { ReleaseSettings } from '~/components/release-settings'
 import { ScreenHeader } from '~/components/screen-header'
@@ -20,6 +21,7 @@ export default function SettingsScreen() {
                         <ScreenHeader title="Settings" />
                         <ReleaseSettings />
                         <AccessClientApprovals />
+                        <HomeTimeAndPlace />
                         <HomeAccessSettings />
                     </ScrollView>
                 </StyledSafeAreaView>
