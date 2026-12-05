@@ -837,6 +837,45 @@ describe.each([
         expect(isDisabled('Save Automation')).toBe(true)
     })
 
+    it('checks for changes and deletion while editing when Core says it missed pushes', async () => {
+        const controller = withFields(home())
+        const morning = controller.automations.create(MORNING)
+        await openAutomation(controller, 'Morning lights')
+        await press('Edit')
+
+        // Nothing changed while pushes were lost: no warning.
+        await act(async () => {
+            controller.automations.losePushes(() => undefined)
+        })
+        expect(screen.queryByText(/since you opened it/)).toBeNull()
+
+        await act(async () => {
+            controller.automations.losePushes(() =>
+                controller.automations.update(morning.id, {
+                    ...MORNING,
+                    name: 'Their lights',
+                })
+            )
+        })
+        expect(
+            await screen.findByText(
+                'Someone changed this Automation since you opened it. Saving replaces their changes.'
+            )
+        ).toBeTruthy()
+
+        await act(async () => {
+            controller.automations.losePushes(() =>
+                controller.automations.delete(morning.id)
+            )
+        })
+        expect(
+            await screen.findByText(
+                'Someone deleted this Automation since you opened it, so it can’t be saved.'
+            )
+        ).toBeTruthy()
+        expect(isDisabled('Save Automation')).toBe(true)
+    })
+
     it('loads the other person’s version, and follows a rename in its title', async () => {
         const controller = withFields(home())
         const morning = controller.automations.create(MORNING)

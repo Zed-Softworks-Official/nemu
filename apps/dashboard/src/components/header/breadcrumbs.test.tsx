@@ -47,4 +47,23 @@ describe('Breadcrumbs', () => {
 
         expect(await screen.findByText('Weekday light')).toBeTruthy()
     })
+
+    it('reads the name again when Home events were missed', async () => {
+        const controller = automationHome()
+        const created = controller.automations.create(MORNING_LIGHT)
+        pathname = `/automations/${created.id}`
+        renderWithController(<DashboardBreadcrumbs />, controller)
+        expect(await screen.findByText('Morning light')).toBeTruthy()
+
+        act(() => {
+            controller.automations.losePushes(() =>
+                controller.automations.update(created.id, {
+                    ...MORNING_LIGHT,
+                    name: 'Weekday light',
+                })
+            )
+        })
+
+        expect(await screen.findByText('Weekday light')).toBeTruthy()
+    })
 })

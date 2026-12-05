@@ -238,6 +238,25 @@ describe('Automation banners on the phone (NEM-422)', () => {
         expect(await banner('Evening lights needs attention')).toBeTruthy()
     })
 
+    it('reads the summary again when Core says it missed pushes', async () => {
+        const { controller, morning } = troubledHome()
+        await renderRouter(routes(controller), { initialUrl: '/' })
+        await banner('Morning lights failed')
+
+        controller.automations.actionOutcome = () => ({
+            outcome: 'confirmed',
+            errorCode: null,
+        })
+        await act(async () => {
+            controller.automations.losePushes(() =>
+                controller.automations.runNow(morning.id)
+            )
+        })
+        await waitFor(() =>
+            expect(screen.queryByLabelText('Morning lights failed')).toBeNull()
+        )
+    })
+
     it('shows no banners on a Controller without Automations', async () => {
         const { controller } = troubledHome([])
         controller.role = 'owner'
