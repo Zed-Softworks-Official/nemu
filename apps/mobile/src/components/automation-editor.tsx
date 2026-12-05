@@ -1,24 +1,23 @@
-import { useController } from '@nemu/controller'
 import {
     type AutomationContext,
-    automationProblems,
     observableFields,
-    refusalText,
     settableFields,
 } from '@nemu/controller/automation-checks'
 import {
     conditionKinds,
-    draftFrom,
     firstValue,
+    kindOptions,
     newAction,
     newCondition,
     newStatePart,
     newTrigger,
+    removeAt,
+    replaceAt,
     triggerKinds,
     withActionField,
 } from '@nemu/controller/automation-draft'
 import {
-    useEditConflict,
+    useAutomationDraft,
     useStateFields,
 } from '@nemu/controller/automation-hooks'
 import {
@@ -27,11 +26,11 @@ import {
     WEEKDAYS,
     withUnit,
 } from '@nemu/controller/automation-text'
+import { useHomeTimeAndPlace } from '@nemu/controller/home-time-and-place'
 import {
     type ActionInput,
     AUTOMATION_LIMITS,
     type Automation,
-    type AutomationInput,
     type ConditionInput,
     type StateField,
     type StateMatch,
@@ -42,7 +41,7 @@ import {
     type Weekday,
 } from '@nemu/protocol'
 import { cn } from '@nemu/ui/lib/utils'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Pressable, TextInput, View } from 'react-native'
 
 import {
@@ -51,12 +50,12 @@ import {
     useControllerSheet,
 } from '~/components/controller-sheet'
 import { useHomeControl } from '~/components/home-control'
+import { HOME_READ_FAILED } from '~/components/home-time-and-place'
 import { NativePicker } from '~/components/native-picker'
 import { NativeTimeField } from '~/components/native-time-field'
 import { NativeToggle } from '~/components/native-toggle'
 import { Button } from '~/components/ui/button'
 import { Text } from '~/components/ui/text'
-import { useHomeTimeAndPlace } from '~/components/use-home-time-and-place'
 import { colors } from '~/constants/colors'
 import { errorMessage } from '~/lib/connection'
 
@@ -114,6 +113,8 @@ function EditorLoader({
         read.state === 'failed'
             ? errorMessage(read.error, 'Could not read what Devices do.')
             : homeError
+              ? errorMessage(homeError, HOME_READ_FAILED)
+              : null
     if (failed) {
         return (
             <Text accessibilityRole="alert" className="text-destructive">
@@ -136,14 +137,6 @@ function EditorLoader({
     )
 }
 
-function replaceAt<T>(list: readonly T[], index: number, value: T): T[] {
-    return list.map((item, at) => (at === index ? value : item))
-}
-
-function removeAt<T>(list: readonly T[], index: number): T[] {
-    return list.filter((_, at) => at !== index)
-}
-
 function EditorForm({
     automation,
     context,
@@ -153,49 +146,17 @@ function EditorForm({
     context: AutomationContext
     onSaved: (automation: Automation) => void
 }) {
-    const { createAutomation, updateAutomation } = useController()
     const { reachable } = useControllerSheet()
-    const [draft, setDraft] = useState<AutomationInput>(() =>
-        draftFrom(automation, context)
-    )
-    const [busy, setBusy] = useState(false)
-    const [error, setError] = useState<string | null>(null)
-    const { conflict, ownSave, loadTheirs } = useEditConflict(automation)
-    const problems = useMemo(
-        () => automationProblems(draft, context),
-        [draft, context]
-    )
-    const change = (next: Partial<AutomationInput>) =>
-        setDraft((was) => ({ ...was, ...next }))
-
-    async function save() {
-        if (conflict === 'deleted') return
-        setBusy(true)
-        setError(null)
-        ownSave.current = true
-        try {
-            const input = { ...draft, name: draft.name.trim() }
-            onSaved(
-                automation
-                    ? await updateAutomation(automation.id, input)
-                    : await createAutomation(input)
-            )
-        } catch (cause) {
-            ownSave.current = false
-            setError(refusalText(cause, context))
-        } finally {
-            setBusy(false)
-        }
-    }
-
-    async function startFromTheirs() {
-        setError(null)
-        try {
-            setDraft(draftFrom(await loadTheirs(), context))
-        } catch (cause) {
-            setError(errorMessage(cause, 'Could not read their version.'))
-        }
-    }
+    const {
+        draft,
+        change,
+        problems,
+        conflict,
+        saving: busy,
+        refusal: error,
+        save,
+        startFromTheirs,
+    } = useAutomationDraft(automation, context, onSaved)
 
     const disabled = busy || !reachable
     const { triggers, conditions, actions } = draft
@@ -482,16 +443,6 @@ function PartCard({
             {children}
         </View>
     )
-}
-
-/** With the current kind kept on offer, so an old one still shows. */
-function kindOptions<K extends string>(
-    allowed: readonly K[],
-    current: K,
-    labels: Record<K, string>
-) {
-    const kinds = allowed.includes(current) ? allowed : [...allowed, current]
-    return kinds.map((kind) => ({ value: kind, label: labels[kind] }))
 }
 
 function TriggerCard({

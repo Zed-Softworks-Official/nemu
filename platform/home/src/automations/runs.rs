@@ -15,8 +15,9 @@ use tokio::sync::broadcast::{self, error::RecvError};
 use tracing::warn;
 use uuid::Uuid;
 
+use super::engine::FIRST_RUN_DEPTH;
 use super::model::{AccountRef, Automation, NeedsAttention, TriggerKind};
-use super::store::{self, account_ref, interact};
+use super::store::{self, account_ref, from_json, interact, to_json};
 use crate::caller::AuthenticatedClient;
 use crate::commands::{CommandError, FinalCommandOutcome, execute_set};
 use crate::db::schema::automation_runs as runs;
@@ -221,7 +222,7 @@ struct RunRow {
 }
 
 impl RunRow {
-    fn of(run: &AutomationRun) -> Result<Self> {
+    fn of(run: &AutomationRun) -> QueryResult<Self> {
         Ok(Self {
             id: run.id,
             automation_id: run.automation_id,
@@ -278,7 +279,17 @@ pub async fn run_now_for_client(
     };
     let now = home.automations.now();
     let run = match &automation.needs_attention {
-        Some(reason) => skip(home, automation_id, started_by, now, 0, reason.into()).await?,
+        Some(reason) => {
+            skip(
+                home,
+                automation_id,
+                started_by,
+                now,
+                FIRST_RUN_DEPTH,
+                reason.into(),
+            )
+            .await?
+        }
         None => {
             run(
                 home,
@@ -286,7 +297,7 @@ pub async fn run_now_for_client(
                 started_by,
                 now,
                 now,
-                0,
+                FIRST_RUN_DEPTH,
                 RunResult::OnTime,
             )
             .await?
@@ -512,8 +523,9 @@ async fn settle(home: &Home, run: &mut AutomationRun) -> Result<()> {
     if finished {
         run.finish(home.automations.now());
     }
-    let row = RunRow::of(run)?;
+    let saved = run.clone();
     let updated = interact(&home.db, move |conn| {
+        let row = RunRow::of(&saved)?;
         diesel::update(runs::table.find(row.id))
             .set((
                 runs::actions.eq(row.actions),
@@ -556,22 +568,111 @@ async fn follow(
             warn!(?error, run_id = %run.id, "could not record an Automation run");
         }
         if run.outcome != Some(RunOutcome::Pending) {
+            // A late failure the ledger recorded before this run was saved
+            // as finished may have been passed over by `fail_late`.
+            if let Err(error) = refail_from_ledger(&home, &mut run).await {
+                warn!(?error, run_id = %run.id, "could not re-read the run's Command outcomes");
+            }
             return;
         }
     }
 }
 
-/// Applies a final Command outcome to the action that sent it, if any.
+/// Applies a final Command outcome to the action that sent it, if any. A
+/// Command the adapter fails after it was confirmed (story 45) turns its
+/// confirmed action into a failed one.
 fn apply(run: &mut AutomationRun, outcome: &FinalCommandOutcome) -> bool {
-    let Some(action) = run
-        .actions
-        .iter_mut()
-        .find(|action| action.command_id == outcome.command_id && !action.is_final())
-    else {
+    let Some(action) = run.actions.iter_mut().find(|action| {
+        action.command_id == outcome.command_id
+            && (!action.is_final() || fails_confirmed(action, outcome.outcome))
+    }) else {
         return false;
     };
     action.settle(outcome.outcome, outcome.error_code.clone());
     true
+}
+
+/// Whether `outcome` is a late adapter failure of an action that was
+/// confirmed.
+fn fails_confirmed(action: &RunAction, outcome: CommandOutcome) -> bool {
+    outcome == CommandOutcome::Failed && action.outcome == CommandOutcome::Confirmed.as_str()
+}
+
+/// Fails each confirmed action of a finished run whose ledger row has since
+/// failed, saving and pushing the run again when one did.
+async fn refail_from_ledger(home: &Home, run: &mut AutomationRun) -> Result<()> {
+    let mut changed = false;
+    for action in &mut run.actions {
+        if action.outcome != CommandOutcome::Confirmed.as_str() {
+            continue;
+        }
+        let row = ledger::get(&home.db, &action.command_id)
+            .await
+            .map_err(Error::internal)?;
+        if let Some(row) = row
+            && row.outcome_kind() == Some(CommandOutcome::Failed)
+        {
+            action.settle(CommandOutcome::Failed, row.error_code.clone());
+            changed = true;
+        }
+    }
+    if changed {
+        settle(home, run).await?;
+    }
+    Ok(())
+}
+
+/// Follows late adapter failures (story 45) for as long as the engine
+/// runs: one that fails a Command of a finished run fails that run's
+/// confirmed action, so the run's result and the attention it draws follow.
+/// A run still pending is left to its own follower.
+pub(crate) fn follow_late_failures(home: Home) {
+    let mut outcomes = home.command_outcomes.subscribe();
+    tokio::spawn(async move {
+        loop {
+            let outcome = match outcomes.recv().await {
+                Ok(outcome) => outcome,
+                Err(RecvError::Lagged(_)) => continue,
+                Err(RecvError::Closed) => return,
+            };
+            if outcome.outcome != CommandOutcome::Failed {
+                continue;
+            }
+            if let Err(error) = fail_late(&home, &outcome).await {
+                warn!(?error, command_id = %outcome.command_id, "could not record a late Command failure");
+            }
+        }
+    });
+}
+
+async fn fail_late(home: &Home, outcome: &FinalCommandOutcome) -> Result<()> {
+    let Some(run_id) = run_of(&outcome.command_id) else {
+        return Ok(());
+    };
+    let row = interact(&home.db, move |conn| {
+        runs::table
+            .find(run_id)
+            .filter(runs::outcome.ne("pending"))
+            .select(RunRow::as_select())
+            .first::<RunRow>(conn)
+            .optional()
+    })
+    .await?;
+    let Some(row) = row else {
+        return Ok(());
+    };
+    let mut run = row.into_run()?;
+    if apply(&mut run, outcome) {
+        settle(home, &mut run).await?;
+    }
+    Ok(())
+}
+
+/// The run an Automation's Command id names (see [`command_id`]).
+fn run_of(command_id: &str) -> Option<Uuid> {
+    let mut parts = command_id.strip_prefix("automation:")?.split(':');
+    let _automation = parts.next()?;
+    parts.next()?.parse().ok()
 }
 
 /// Brings each unfinished action up to its ledger row. An action whose
@@ -624,8 +725,9 @@ pub(crate) async fn resume_unfinished(home: &Home) -> Result<()> {
 }
 
 async fn insert(db: &DbPool, run: &AutomationRun) -> Result<()> {
-    let row = RunRow::of(run)?;
+    let run = run.clone();
     interact(db, move |conn| {
+        let row = RunRow::of(&run)?;
         diesel::insert_into(runs::table)
             .values(&row)
             .execute(conn)?;
@@ -642,21 +744,11 @@ fn announce(home: &Home, run: &AutomationRun) {
 }
 
 /// The camelCase name a unit enum variant has on the wire.
-fn wire_name<T: Serialize>(value: &T) -> Result<String> {
+fn wire_name<T: Serialize>(value: &T) -> QueryResult<String> {
     match to_json(value)? {
         JsonValue::String(name) => Ok(name),
-        other => Err(Error::internal(format!("{other} is not a wire name"))),
+        other => Err(diesel::result::Error::SerializationError(
+            format!("{other} is not a wire name").into(),
+        )),
     }
-}
-
-fn to_json<T: Serialize>(value: &T) -> Result<JsonValue> {
-    serde_json::to_value(value).map_err(|error| Error::internal(error.to_string()))
-}
-
-fn from_json<T: serde::de::DeserializeOwned>(value: JsonValue) -> Result<T> {
-    serde_json::from_value(value).map_err(|error| {
-        Error::internal(format!(
-            "a stored Automation run does not read back: {error}"
-        ))
-    })
 }

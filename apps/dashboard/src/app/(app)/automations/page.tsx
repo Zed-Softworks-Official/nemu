@@ -1,5 +1,8 @@
 import { auth } from '@clerk/nextjs/server'
-import { AutomationList } from '~/components/automations/automation-list'
+import {
+    AutomationList,
+    HomeTimezoneSetup,
+} from '~/components/automations/automation-list'
 import { AutomationsGate } from '~/components/automations/automations-gate'
 import { PageHeader } from '~/components/dashboard/page-header'
 
@@ -13,7 +16,10 @@ export default async function AutomationsPage() {
                 title="Automations"
             />
             <AutomationsGate>
-                <AutomationList />
+                <div className="flex flex-col gap-6">
+                    <HomeTimezoneSetup />
+                    <AutomationList />
+                </div>
             </AutomationsGate>
         </div>
     )

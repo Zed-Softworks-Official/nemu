@@ -1,9 +1,12 @@
 import { useController, useControllerFeature } from '@nemu/controller'
 import {
-    currentTimezoneName,
-    isListedTimezone,
-    searchTimezones,
-} from '@nemu/controller/timezones'
+    coordinateText,
+    effectiveDay,
+    formTimezone,
+    type HomeTimeAndPlace as HomeTimeAndPlaceValues,
+    useHomeTimeAndPlace,
+} from '@nemu/controller/home-time-and-place'
+import { isListedTimezone, searchTimezones } from '@nemu/controller/timezones'
 import {
     type HomeLocation,
     type HomeTimezone,
@@ -17,28 +20,11 @@ import { Pressable, TextInput, View } from 'react-native'
 import { useMembershipRole } from '~/components/membership-role'
 import { Button } from '~/components/ui/button'
 import { Text } from '~/components/ui/text'
-import {
-    type HomeTimeAndPlaceValues,
-    useHomeTimeAndPlace,
-} from '~/components/use-home-time-and-place'
 import { colors } from '~/constants/colors'
 import { errorMessage, isConnected } from '~/lib/connection'
 
-function phoneTimezone(): string {
-    return currentTimezoneName(Intl.DateTimeFormat().resolvedOptions().timeZone)
-}
-
-function coordinateText(value: number | undefined): string {
-    return value === undefined ? '' : String(value)
-}
-
-/** The day a pending timezone change starts, read in that timezone. */
-function effectiveDay(next: NonNullable<HomeTimezone['next']>): string {
-    return new Intl.DateTimeFormat(undefined, {
-        dateStyle: 'medium',
-        timeZone: next.timezone,
-    }).format(new Date(next.effectiveFrom))
-}
+/** What a screen says when the Home timezone and location can't be read. */
+export const HOME_READ_FAILED = 'Could not read the Home settings.'
 
 /**
  * The Home timezone and the optional Home location (NEM-415) in Settings.
@@ -69,7 +55,7 @@ function HomeTimeAndPlaceSection({ owner }: { owner: boolean }) {
             </Text>
             {error ? (
                 <Text accessibilityRole="alert" className="text-destructive">
-                    {error}
+                    {errorMessage(error, HOME_READ_FAILED)}
                 </Text>
             ) : null}
             {loaded === null ? null : owner ? (
@@ -154,11 +140,6 @@ function Field({
             />
         </View>
     )
-}
-
-/** The timezone the Home is heading to; the first time, the phone's own. */
-function formTimezone(timezone: HomeTimezone): string {
-    return timezone.next?.timezone ?? timezone.timezone ?? phoneTimezone()
 }
 
 function OwnerForm({

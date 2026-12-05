@@ -217,7 +217,7 @@ async fn any_membership_runs_an_automation_now_on_either_path() {
                 }),
                 "{name} {who}"
             );
-            assert_eq!(run["chainDepth"], 0, "{name} {who}");
+            assert_eq!(run["chainDepth"], 1, "{name} {who}");
             assert_eq!(run["result"], "onTime", "{name} {who}");
             assert_eq!(run["skipReason"], Value::Null, "{name} {who}");
             assert_eq!(run["outcome"], "pending", "{name} {who}");
@@ -351,6 +351,58 @@ async fn a_run_succeeds_when_every_command_is_confirmed_and_fails_when_none_is()
     assert_eq!(failed["actions"][0]["errorCode"], "maintenance", "{failed}");
     let (_, finished) = run_finished(&mut events).await;
     assert_eq!(finished.to_string(), run_id_of_next(&failed));
+}
+
+/// Story 45: the adapter can fail a Command after its Device confirmed it.
+/// The run's action and result follow, whether the run had finished or not,
+/// and a finished run is pushed again so its attention follows too.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_command_failed_after_it_was_confirmed_fails_its_run_action() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let runs = runs().await;
+    nemu_home::automations::engine::start(&runs.home.state).await;
+    let lamp = runs.device("0xa417000000000001", "Lamp").await;
+    let fan = runs.device("0xa417000000000002", "Fan").await;
+    let mut events = runs.home.state.events.subscribe();
+
+    // A finished run.
+    let lamp_only = runs.automation(&[&lamp]).await;
+    let run = runs.run_now("local link", &runs.owner, &lamp_only).await;
+    let run_id = run["id"].as_str().unwrap().to_owned();
+    runs.report(&lamp).await;
+    run_finished(&mut events).await;
+    let page = runs.list_runs(&runs.member, &lamp_only, None).await;
+    assert_eq!(page["runs"][0]["outcome"], "succeeded", "{page}");
+    let command = format!("automation:{lamp_only}:{run_id}:0");
+    nemu_home::commands::fail_device_command(&runs.home.state, lamp.id, &command).await;
+    let (_, again) = run_finished(&mut events).await;
+    assert_eq!(again.to_string(), run_id);
+    let page = runs.list_runs(&runs.member, &lamp_only, None).await;
+    assert_eq!(page["runs"][0]["outcome"], "failed", "{page}");
+    assert_eq!(page["runs"][0]["actions"][0]["outcome"], "failed", "{page}");
+    assert_eq!(
+        page["runs"][0]["actions"][0]["errorCode"], "failed",
+        "{page}"
+    );
+
+    // A run still waiting on another Command.
+    let both = runs.automation(&[&lamp, &fan]).await;
+    let run = runs.run_now("local link", &runs.owner, &both).await;
+    let run_id = run["id"].as_str().unwrap().to_owned();
+    runs.report(&lamp).await;
+    let command = format!("automation:{both}:{run_id}:0");
+    nemu_home::commands::fail_device_command(&runs.home.state, lamp.id, &command).await;
+    runs.report(&fan).await;
+    let (_, finished) = run_finished(&mut events).await;
+    assert_eq!(finished.to_string(), run_id);
+    let page = runs.list_runs(&runs.member, &both, None).await;
+    assert_eq!(page["runs"][0]["outcome"], "partlyFailed", "{page}");
+    assert_eq!(page["runs"][0]["actions"][0]["outcome"], "failed", "{page}");
+    assert_eq!(
+        page["runs"][0]["actions"][1]["outcome"], "confirmed",
+        "{page}"
+    );
 }
 
 #[tokio::test]

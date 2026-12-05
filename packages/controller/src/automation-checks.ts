@@ -348,6 +348,14 @@ function detailsField(
     return null
 }
 
+/** Whether a Home with `count` Automations can't have another (story 10). */
+export function atAutomationLimit(count: number): boolean {
+    return count >= AUTOMATION_LIMITS.automations
+}
+
+/** What a Home at its Automation limit tells the person. */
+export const AUTOMATION_LIMIT_TEXT = `This Home has ${AUTOMATION_LIMITS.automations} Automations, the most it can have. Delete one to add another.`
+
 /** Why the Controller refused to save an Automation, in words. */
 export function refusalText(
     error: unknown,
@@ -362,7 +370,7 @@ export function refusalText(
     const field = at ? fieldLabel(at.field).toLowerCase() : 'that field'
     switch (error.code) {
         case codes.tooManyAutomations:
-            return `This Home has ${AUTOMATION_LIMITS.automations} Automations, the most it can have. Delete one to add another.`
+            return AUTOMATION_LIMIT_TEXT
         case codes.tooManyTriggers:
             return `An Automation can have at most ${AUTOMATION_LIMITS.triggers} triggers.`
         case codes.tooManyConditions:
@@ -373,6 +381,8 @@ export function refusalText(
             return 'Set the Home timezone in Home settings first.'
         case codes.homeLocationRequired:
             return 'Set the Home location in Home settings to use sunrise or sunset.'
+        case codes.oneOffPassed:
+            return 'Its one-off time has passed. Pick a later time to turn it on.'
         case codes.deviceNotFound:
             return 'A Device it uses is no longer in this Home. Choose another.'
         case codes.fieldNotObservable:

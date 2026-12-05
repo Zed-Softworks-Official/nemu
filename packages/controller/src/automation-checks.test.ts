@@ -231,4 +231,16 @@ describe('refusalText', () => {
             "Reading Lamp doesn't accept that value for colour temperature."
         )
     })
+
+    it('says a one-off whose time has passed needs a later time', () => {
+        const refusal = new ApiError(
+            AUTOMATION_ERROR_CODES.oneOffPassed,
+            "This one-off's time has passed",
+            400
+        )
+        assert.equal(
+            refusalText(refusal, context),
+            'Its one-off time has passed. Pick a later time to turn it on.'
+        )
+    })
 })

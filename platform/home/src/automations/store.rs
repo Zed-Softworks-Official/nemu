@@ -15,8 +15,9 @@ use uuid::Uuid;
 use super::model::{
     AccountRef, Action, Automation, AutomationDeleted, AutomationInput, AutomationList,
     AutomationReply, AutomationRunSummary, AutomationSummary, Condition, NeedsAttention,
-    RemovedDevice, Trigger,
+    RemovedDevice, Trigger, TriggerKind,
 };
+use super::time_triggers;
 use super::validate::{self, Context, KnownDevice, MAX_AUTOMATIONS};
 use crate::audit::{self, AuditKind, AuditWrite};
 use crate::caller::AuthenticatedClient;
@@ -207,6 +208,11 @@ pub async fn set_enabled_for_client(
     enabled: bool,
 ) -> Result<AutomationReply> {
     let member = require_active_member(home, auth).await?;
+    if enabled {
+        let existing = get_existing(&home.db, automation_id).await?;
+        let triggers: Vec<Trigger> = from_json(existing.triggers)?;
+        check_can_run_again(home, &triggers).await?;
+    }
     let actor = account_ref(&member);
     let audit_actor = auth.user_id.clone();
     let row = interact(&home.db, move |conn| {
@@ -321,14 +327,38 @@ async fn validated(home: &Home, input: AutomationInput) -> Result<AutomationInpu
             },
         );
     }
-    validate::validate(
+    let input = validate::validate(
         input,
         &Context {
             timezone_set,
             location_set,
             devices,
         },
-    )
+    )?;
+    if input.enabled {
+        check_can_run_again(home, &input.triggers).await?;
+    }
+    Ok(input)
+}
+
+/// An enabled Automation whose only triggers are one-offs that have passed
+/// would never run, nor disable itself after running (story 14), so it is
+/// refused: pick a later time, or save it disabled.
+async fn check_can_run_again(home: &Home, triggers: &[Trigger]) -> Result<()> {
+    if triggers
+        .iter()
+        .any(|trigger| trigger.kind() != TriggerKind::OneOff)
+    {
+        return Ok(());
+    }
+    let periods = interact(&home.db, home_timezone::load_periods).await?;
+    if time_triggers::one_offs_passed(triggers, &periods, home.automations.now()) {
+        return Err(Error::bad_request(
+            "one_off_passed",
+            "This one-off's time has passed. Pick a later time to turn it on",
+        ));
+    }
+    Ok(())
 }
 
 pub(super) fn audit_record(actor: Option<String>, action: &str, row: &AutomationRow) -> AuditWrite {
@@ -606,12 +636,13 @@ fn last_runs(conn: &mut PgConnection) -> QueryResult<HashMap<Uuid, AutomationRun
         .collect())
 }
 
-fn to_json<T: Serialize>(value: &T) -> QueryResult<JsonValue> {
+pub(super) fn to_json<T: Serialize>(value: &T) -> QueryResult<JsonValue> {
     serde_json::to_value(value)
         .map_err(|error| diesel::result::Error::SerializationError(Box::new(error)))
 }
 
-fn from_json<T: DeserializeOwned>(value: JsonValue) -> Result<T> {
+/// Reads back an Automation or run as stored.
+pub(super) fn from_json<T: DeserializeOwned>(value: JsonValue) -> Result<T> {
     serde_json::from_value(value).map_err(|error| {
         Error::internal(format!("a stored Automation does not read back: {error}"))
     })

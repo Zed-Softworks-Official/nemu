@@ -27,7 +27,7 @@ use uuid::Uuid;
 
 use super::engine::{self, Firing, SourceFuture, Timing, TriggerSource};
 use super::model::{Trigger, TriggerKind};
-use super::runs::{RunStartedBy, SkipReason};
+use super::runs::{self, RunStartedBy, SkipReason};
 use super::schedule::{self, TimeTrigger};
 use super::store::{self, AutomationRow, interact};
 use crate::capabilities::home_calendar::TimezonePeriod;
@@ -300,7 +300,7 @@ async fn handle(
 ) -> Result<()> {
     let (in_grace, missed): (Vec<_>, Vec<_>) = due.iter().partition(|at| now - **at <= GRACE);
     if let Some(&&missed) = missed.last() {
-        engine::skip(
+        runs::skip(
             home,
             key.automation_id,
             RunStartedBy::Trigger {
@@ -308,7 +308,7 @@ async fn handle(
                 trigger_kind: key.kind,
             },
             missed,
-            0,
+            engine::FIRST_RUN_DEPTH,
             SkipReason::Missed,
         )
         .await?;
@@ -327,7 +327,7 @@ async fn handle(
                 trigger_kind: key.kind,
                 due_at,
                 timing,
-                chain_depth: 0,
+                chain_depth: engine::FIRST_RUN_DEPTH,
             },
         )
         .await?;
@@ -405,6 +405,23 @@ fn fingerprint(trigger: &Trigger, location: Option<schedule::HomeLocation>) -> J
 }
 
 /// The schedule of a Time trigger; `None` for a State trigger.
+/// Whether the triggers are all one-offs whose times have passed at `now`,
+/// so the Automation could never run again (story 14). With no Home
+/// timezone nothing is due, and saving says so instead.
+pub(crate) fn one_offs_passed(
+    triggers: &[Trigger],
+    periods: &[TimezonePeriod],
+    now: DateTime<Utc>,
+) -> bool {
+    !triggers.is_empty()
+        && triggers.iter().all(|trigger| {
+            trigger.kind() == TriggerKind::OneOff
+                && time_trigger(trigger).is_some_and(|once| {
+                    matches!(schedule::next_due(&once, periods, None, now), Ok(None))
+                })
+        })
+}
+
 fn time_trigger(trigger: &Trigger) -> Option<TimeTrigger> {
     match trigger {
         Trigger::Time { time, weekdays, .. } => Some(TimeTrigger::Weekly {
@@ -422,7 +439,7 @@ fn time_trigger(trigger: &Trigger) -> Option<TimeTrigger> {
             offset_minutes,
             ..
         } => Some(TimeTrigger::Sun(schedule::SunTime {
-            event: (*event).into(),
+            event: *event,
             offset_minutes: i32::try_from(*offset_minutes).ok()?,
         })),
         Trigger::State { .. } => None,

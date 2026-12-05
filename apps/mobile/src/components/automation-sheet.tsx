@@ -2,6 +2,10 @@ import { useController, useControllerFeature } from '@nemu/controller'
 import { mergeRuns } from '@nemu/controller/automation-draft'
 import { useStateFieldsIfAny } from '@nemu/controller/automation-hooks'
 import {
+    rereadsAutomation,
+    rereadsAutomationRuns,
+} from '@nemu/controller/automation-pushes'
+import {
     actionText,
     commandOutcomeText,
     conditionText,
@@ -11,7 +15,13 @@ import {
     startedByText,
     triggerText,
 } from '@nemu/controller/automation-text'
-import type { Automation, AutomationRun } from '@nemu/protocol'
+import { useHomeTimeAndPlace } from '@nemu/controller/home-time-and-place'
+import {
+    ApiError,
+    AUTOMATION_ERROR_CODES,
+    type Automation,
+    type AutomationRun,
+} from '@nemu/protocol'
 import { useCallback, useEffect, useState } from 'react'
 import { View } from 'react-native'
 
@@ -24,7 +34,6 @@ import {
 import { NativeToggle } from '~/components/native-toggle'
 import { Button } from '~/components/ui/button'
 import { Text } from '~/components/ui/text'
-import { useHomeTimeAndPlace } from '~/components/use-home-time-and-place'
 import { errorMessage } from '~/lib/connection'
 
 /**
@@ -78,7 +87,8 @@ function useAutomation(automationId: string) {
             })
         } catch (cause) {
             setLoaded(
-                (cause as { code?: string }).code === 'automation_not_found'
+                cause instanceof ApiError &&
+                    cause.code === AUTOMATION_ERROR_CODES.notFound
                     ? { state: 'gone' }
                     : {
                           state: 'failed',
@@ -94,18 +104,12 @@ function useAutomation(automationId: string) {
     useEffect(() => {
         void refresh()
         return connection.subscribeEvents((event) => {
-            // Core dropped some pushes (NEM-440): read it again.
-            if (event.type === 'homeEventsMissed') {
-                void refresh()
-                return
-            }
+            if (!rereadsAutomation(event, automationId)) return
             if (
-                event.type !== 'automationChanged' ||
-                event.automationId !== automationId
-            ) {
-                return
-            }
-            if (event.change === 'deleted') setLoaded({ state: 'gone' })
+                event.type === 'automationChanged' &&
+                event.change === 'deleted'
+            )
+                setLoaded({ state: 'gone' })
             else void refresh()
         })
     }, [automationId, connection, refresh])
@@ -400,13 +404,7 @@ function RunHistory({
     useEffect(
         () =>
             connection.subscribeEvents((event) => {
-                if (
-                    event.type === 'homeEventsMissed' ||
-                    (event.type === 'automationRunFinished' &&
-                        event.automationId === automationId)
-                ) {
-                    void reload()
-                }
+                if (rereadsAutomationRuns(event, automationId)) void reload()
             }),
         [automationId, connection, reload]
     )

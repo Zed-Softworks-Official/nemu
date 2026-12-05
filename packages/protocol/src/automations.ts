@@ -30,6 +30,8 @@ export const AUTOMATION_ERROR_CODES = {
     invalid: 'automation_invalid',
     homeTimezoneRequired: 'home_timezone_required',
     homeLocationRequired: 'home_location_required',
+    /** An enabled Automation whose only triggers are one-offs that have passed (story 14). */
+    oneOffPassed: 'one_off_passed',
     deviceNotFound: 'device_not_found',
     fieldNotObservable: 'field_not_observable',
     /** `above` or `below` on a field that is not a number (NEM-437). */

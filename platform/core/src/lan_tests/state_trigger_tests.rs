@@ -677,6 +677,57 @@ async fn a_loop_between_automations_stops_at_the_chain_depth_cap() {
     assert_eq!(depths, vec![json!(5), json!(3), json!(1)]);
 }
 
+/// ADR-0047: a chain a schedule starts stops at five runs too, the
+/// schedule's own run counting as the first.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_loop_a_schedule_starts_stops_at_the_chain_depth_cap() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (engine, _door, lamp) = in_london().await;
+    engine.clock.set(june(6, 59));
+    engine.trust(true);
+    let morning = engine
+        .automation(
+            json!([{ "kind": "time", "time": "08:00",
+                "weekdays": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] }]),
+            json!([]),
+            &lamp,
+        )
+        .await;
+    engine
+        .automation_doing(
+            json!([state_trigger(&lamp, "state", equals(json!("ON")))]),
+            json!([]),
+            json!([{ "deviceId": lamp.id, "payload": { "state": "OFF" } }]),
+        )
+        .await;
+    let turns_on = engine
+        .automation(
+            json!([state_trigger(&lamp, "state", equals(json!("OFF")))]),
+            json!([]),
+            &lamp,
+        )
+        .await;
+
+    engine.tick().await;
+
+    // 08:00 in London: the schedule turns the lamp on, and the lamp
+    // carries out each Command it gets.
+    engine.clock.set(june(7, 0));
+    engine.tick().await;
+    assert_eq!(engine.runs(&morning).await[0]["chainDepth"], 1);
+    let mut state = "ON";
+    for _ in 0..5 {
+        engine.advance(Duration::seconds(1));
+        engine.report(&lamp, json!({ "state": state })).await;
+        state = if state == "ON" { "OFF" } else { "ON" };
+    }
+
+    assert_eq!(engine.sent_to(&lamp).len(), 5, "depths 1 to 5 ran");
+    let newest = &engine.runs(&turns_on).await[0];
+    assert_eq!(newest["chainDepth"], 5, "{newest}");
+}
+
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn more_than_ten_runs_a_minute_are_skipped_by_the_rate_cap() {

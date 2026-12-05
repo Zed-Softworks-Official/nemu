@@ -2,10 +2,13 @@
 
 import { useController, useControllerSession } from '@nemu/controller'
 import {
-    currentTimezoneName,
-    isListedTimezone,
-    searchTimezones,
-} from '@nemu/controller/timezones'
+    coordinateText,
+    effectiveDay,
+    formTimezone,
+    type HomeTimeAndPlace as Loaded,
+    useHomeTimeAndPlace,
+} from '@nemu/controller/home-time-and-place'
+import { isListedTimezone, searchTimezones } from '@nemu/controller/timezones'
 import {
     type HomeLocation,
     type HomeTimezone,
@@ -25,29 +28,8 @@ import { Separator } from '@nemu/ui/components/separator'
 import { LocateFixedIcon } from 'lucide-react'
 import { useCallback, useEffect, useId, useState } from 'react'
 
-type Loaded = {
-    timezone: HomeTimezone
-    location: HomeLocation | null
-}
-
-function browserTimezone(): string {
-    return currentTimezoneName(Intl.DateTimeFormat().resolvedOptions().timeZone)
-}
-
 function failure(error: unknown): string {
     return error instanceof Error ? error.message : String(error)
-}
-
-/** The day a pending timezone change starts, read in that timezone. */
-function effectiveDay(next: NonNullable<HomeTimezone['next']>): string {
-    return new Intl.DateTimeFormat(undefined, {
-        dateStyle: 'medium',
-        timeZone: next.timezone,
-    }).format(new Date(next.effectiveFrom))
-}
-
-function coordinateText(value: number | undefined): string {
-    return value === undefined ? '' : String(value)
 }
 
 /**
@@ -66,52 +48,7 @@ export function HomeTimeAndPlace() {
 }
 
 function HomeTimeAndPlaceCard({ role }: { role: SessionRole }) {
-    const { connection, getHomeTimezone, getHomeLocation } = useController()
-    const [loaded, setLoaded] = useState<Loaded | null>(null)
-    const [error, setError] = useState<string | null>(null)
-
-    // Another Owner's change arrives as a push; read the setting again.
-    useEffect(() => {
-        let current = true
-        const update = (change: Partial<Loaded>) => {
-            if (current) setLoaded((was) => (was ? { ...was, ...change } : was))
-        }
-        const unsubscribe = connection.subscribeEvents((event) => {
-            // Core says when it dropped pushes: read both again (NEM-440).
-            const missed = event.type === 'homeEventsMissed'
-            if (missed || event.type === 'homeTimezoneChanged') {
-                getHomeTimezone().then(
-                    (timezone) => update({ timezone }),
-                    () => {}
-                )
-            }
-            if (missed || event.type === 'homeLocationChanged') {
-                getHomeLocation().then(
-                    (location) => update({ location }),
-                    () => {}
-                )
-            }
-        })
-        return () => {
-            current = false
-            unsubscribe()
-        }
-    }, [connection, getHomeTimezone, getHomeLocation])
-
-    useEffect(() => {
-        let current = true
-        Promise.all([getHomeTimezone(), getHomeLocation()]).then(
-            ([timezone, location]) => {
-                if (current) setLoaded({ timezone, location })
-            },
-            (cause) => {
-                if (current) setError(failure(cause))
-            }
-        )
-        return () => {
-            current = false
-        }
-    }, [getHomeTimezone, getHomeLocation])
+    const { loaded, error, setLoaded } = useHomeTimeAndPlace()
 
     return (
         <Card>
@@ -126,7 +63,7 @@ function HomeTimeAndPlaceCard({ role }: { role: SessionRole }) {
             <CardContent className="space-y-4">
                 {error ? (
                     <p className="text-destructive text-sm" role="alert">
-                        {error}
+                        {failure(error)}
                     </p>
                 ) : null}
                 {loaded === null ? null : role === 'owner' ? (
@@ -181,11 +118,6 @@ function MemberView({ loaded }: { loaded: Loaded }) {
             </p>
         </>
     )
-}
-
-/** The timezone the Home is heading to; the first time, the browser's own. */
-function formTimezone(timezone: HomeTimezone): string {
-    return timezone.next?.timezone ?? timezone.timezone ?? browserTimezone()
 }
 
 function OwnerForm({

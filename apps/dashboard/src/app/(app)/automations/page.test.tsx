@@ -1,6 +1,6 @@
 import type { FakeController } from '@nemu/controller/testing'
-import { act, screen, within } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
     automationHome,
     DOOR_OPEN,
@@ -23,6 +23,68 @@ function row(name: string): HTMLElement {
         .getByRole('link', { name: new RegExp(name) })
         .closest('[data-automation-row]') as HTMLElement
 }
+
+afterEach(() => {
+    vi.restoreAllMocks()
+})
+
+function browserIn(timezone: string) {
+    const real = Intl.DateTimeFormat.prototype.resolvedOptions
+    vi.spyOn(
+        Intl.DateTimeFormat.prototype,
+        'resolvedOptions'
+    ).mockImplementation(function (this: Intl.DateTimeFormat) {
+        return { ...real.call(this), timeZone: timezone }
+    })
+}
+
+describe('Setting up schedules on first opening Automations (story 49)', () => {
+    it("offers an Owner the browser's timezone and saves it only when they do", async () => {
+        browserIn('Europe/Lisbon')
+        const controller = automationHome({ timezone: null })
+        controller.role = 'owner'
+
+        await renderList(controller)
+
+        const setup = await screen.findByRole('region', {
+            name: 'Set up schedules',
+        })
+        const timezone = await within(setup).findByLabelText('Home timezone')
+        expect((timezone as HTMLInputElement).value).toBe('Europe/Lisbon')
+        expect(controller.automations.timezone).toBeNull()
+
+        fireEvent.click(
+            within(setup).getByRole('button', { name: 'Save timezone' })
+        )
+        await waitFor(() =>
+            expect(controller.automations.timezone).toBe('Europe/Lisbon')
+        )
+        await waitFor(() =>
+            expect(
+                screen.queryByRole('region', { name: 'Set up schedules' })
+            ).toBeNull()
+        )
+    })
+
+    it('offers nothing to a Member', async () => {
+        const member = automationHome({ timezone: null })
+        await renderList(member)
+        await screen.findByText('No Automations yet')
+        expect(
+            screen.queryByRole('region', { name: 'Set up schedules' })
+        ).toBeNull()
+    })
+
+    it('offers nothing to an Owner once the Home has a timezone', async () => {
+        const owner = automationHome()
+        owner.role = 'owner'
+        await renderList(owner)
+        await screen.findByText('No Automations yet')
+        expect(
+            screen.queryByRole('region', { name: 'Set up schedules' })
+        ).toBeNull()
+    })
+})
 
 describe.each([
     ['a Local link', true],

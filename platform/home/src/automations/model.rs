@@ -65,15 +65,6 @@ impl From<Weekday> for chrono::Weekday {
     }
 }
 
-impl From<SunEvent> for super::schedule::SunEvent {
-    fn from(event: SunEvent) -> Self {
-        match event {
-            SunEvent::Sunrise => Self::Sunrise,
-            SunEvent::Sunset => Self::Sunset,
-        }
-    }
-}
-
 /// How a State trigger or condition compares a Device state field.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]

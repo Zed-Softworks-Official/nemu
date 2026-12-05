@@ -1242,3 +1242,47 @@ async fn a_thermostat_action_is_refused_outside_the_setpoints_and_modes_it_repor
         "field": "system_mode", "match": { "kind": "equals", "value": "off" } }]);
     create(&home, "local link", &member, cold).await;
 }
+
+/// Story 46: a Device its bridge's inventory no longer lists becomes a
+/// tombstone, and the Automations naming it need attention, as when it
+/// leaves on its own.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_device_missing_from_its_bridge_inventory_flags_the_automations_naming_it() {
+    use nemu_home::devices::{DeviceDescriptor, DeviceLimits};
+
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let Household { home, owner, .. } = household().await;
+    let devices = devices(&home).await;
+    create(
+        &home,
+        "local link",
+        &owner,
+        door_opens_light_on(&devices, "Porch"),
+    )
+    .await;
+
+    // The bridge's inventory now lists only the door.
+    home.state
+        .registry
+        .sync_from_bridge(
+            &home.state,
+            Protocol::Zigbee,
+            &[DeviceDescriptor {
+                external_id: "0xa416000000000002".into(),
+                friendly_name: "Front door".into(),
+                device_type: DeviceType::Contact,
+                model: None,
+                limits: DeviceLimits::default(),
+            }],
+        )
+        .await
+        .unwrap();
+
+    assert!(home.state.registry.get(devices.light).await.is_none());
+    assert_eq!(
+        named(&summaries(&home, &owner).await, "Porch")["needsAttention"],
+        json!({ "reason": "deviceRemoved",
+            "devices": [{ "deviceId": devices.light, "deviceName": "Porch light" }] })
+    );
+}

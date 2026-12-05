@@ -30,6 +30,10 @@ const TICK_EVERY: Duration = Duration::from_secs(1);
 
 /// The deepest chain of Automation runs that still runs (ADR-0047).
 pub const MAX_CHAIN_DEPTH: u8 = 5;
+/// The depth of a run no other Automation run led to (a Time trigger, Run
+/// now): every run counts itself, so each chain stops at
+/// [`MAX_CHAIN_DEPTH`] runs however it started.
+pub const FIRST_RUN_DEPTH: u8 = 1;
 /// The most runs one Automation makes in [`RATE_WINDOW`] (ADR-0047).
 pub const MAX_RUNS_PER_MINUTE: usize = 10;
 const RATE_WINDOW: chrono::TimeDelta = chrono::TimeDelta::minutes(1);
@@ -195,6 +199,7 @@ pub fn spawn(home: Home) {
 /// without ticking: [`spawn`] does this first, and tests call it to start
 /// the engine on a clock they move.
 pub async fn start(home: &Home) {
+    runs::follow_late_failures(home.clone());
     if let Err(error) = runs::resume_unfinished(home).await {
         warn!(?error, "could not pick up unfinished Automation runs");
     }
@@ -219,8 +224,8 @@ pub struct Firing {
     /// The trigger's due time, or when its hold ended.
     pub due_at: DateTime<Utc>,
     pub timing: Timing,
-    /// How many Automation runs led here (ADR-0047): 0 for a Time trigger,
-    /// the state change's depth + 1 for a State trigger.
+    /// This run's place in its chain (ADR-0047): [`FIRST_RUN_DEPTH`] for a
+    /// Time trigger, the state change's depth + 1 for a State trigger.
     pub chain_depth: u8,
 }
 
@@ -282,17 +287,4 @@ pub async fn fire(home: &Home, firing: Firing) -> Result<Option<AutomationRun>> 
     )
     .await
     .map(Some)
-}
-
-/// Records a run skipped for `reason` without looking at the Automation,
-/// such as a Time trigger missed by more than the grace window.
-pub async fn skip(
-    home: &Home,
-    automation_id: Uuid,
-    started_by: RunStartedBy,
-    due_at: DateTime<Utc>,
-    chain_depth: u8,
-    reason: SkipReason,
-) -> Result<AutomationRun> {
-    runs::skip(home, automation_id, started_by, due_at, chain_depth, reason).await
 }
