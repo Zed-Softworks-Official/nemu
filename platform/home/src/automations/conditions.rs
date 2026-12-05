@@ -2,7 +2,9 @@
 //! them): a time window and weekdays in the Home timezone, and a Device
 //! state field's current value. Every condition must hold. One Core can't
 //! check, because its Device or field has no value or the Home has no
-//! timezone or location for it, is unavailable, never met.
+//! timezone or location for it, is unavailable, never met. So is a time
+//! window or weekday condition while the clock isn't trustworthy (ADR-0048):
+//! Core can't tell the time, as when Time triggers pause.
 
 use chrono::{DateTime, Utc};
 use serde_json::Value as JsonValue;
@@ -23,8 +25,8 @@ pub enum ConditionCheck {
     Met,
     /// A condition didn't hold: skipped as `conditionNotMet`.
     NotMet,
-    /// A condition's Device or field had no value: skipped as
-    /// `conditionUnavailable`.
+    /// A condition's Device or field had no value, or a time condition met
+    /// an untrustworthy clock: skipped as `conditionUnavailable`.
     Unavailable,
 }
 
@@ -95,6 +97,13 @@ async fn condition_check(
     condition: &Condition,
     now: DateTime<Utc>,
 ) -> ConditionCheck {
+    let reads_the_clock = matches!(
+        condition,
+        Condition::TimeWindow { .. } | Condition::Weekdays { .. }
+    );
+    if reads_the_clock && !home.trustworthy_time.is_trustworthy() {
+        return ConditionCheck::Unavailable;
+    }
     let held = match condition {
         Condition::TimeWindow { start, end } => {
             let window = TimeWindow {
