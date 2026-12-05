@@ -122,6 +122,21 @@ describe.each([
     })
 })
 
+describe('A new Automation', () => {
+    it('can be saved switched off', async () => {
+        const controller = automationHome()
+        const user = await renderEditor(controller)
+        await nameAndAction(user)
+        const enabled = screen.getByRole('switch', { name: 'Enabled' })
+        expect(enabled).toBeChecked()
+
+        await user.click(enabled)
+
+        const saved = await save(user, controller)
+        expect(saved.enabled).toBe(false)
+    })
+})
+
 describe('The trigger editor', () => {
     it('saves a one-off date and time', async () => {
         const controller = automationHome()

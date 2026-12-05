@@ -1,5 +1,5 @@
 import type { FakeController } from '@nemu/controller/testing'
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -114,5 +114,64 @@ describe('Editing an Automation', () => {
         expect(controller.automations.get(created.id).actions).toMatchObject([
             { deviceId: PORCH_LIGHT_ID, payload: { state: 'ON' } },
         ])
+    })
+
+    it('warns when someone changes it while it is open', async () => {
+        const controller = automationHome()
+        const created = controller.automations.create(MORNING_LIGHT)
+        const user = await renderEdit(controller, created.id)
+        expect(screen.queryByText(/since you opened it/)).toBeNull()
+
+        act(() => {
+            controller.automations.update(created.id, {
+                ...MORNING_LIGHT,
+                name: 'Their light',
+            })
+        })
+
+        expect(
+            await screen.findByText(
+                'Someone changed this Automation since you opened it. Saving replaces their changes.'
+            )
+        ).toBeInTheDocument()
+        await user.click(
+            screen.getByRole('button', { name: 'Save Automation' })
+        )
+        await waitFor(() => expect(push).toHaveBeenCalled())
+        expect(controller.automations.get(created.id).name).toBe(
+            'Morning light'
+        )
+    })
+
+    it('warns when it is deleted while open, and keeps it from being saved', async () => {
+        const controller = automationHome()
+        const created = controller.automations.create(MORNING_LIGHT)
+        await renderEdit(controller, created.id)
+
+        act(() => {
+            controller.automations.delete(created.id)
+        })
+
+        expect(
+            await screen.findByText(
+                'Someone deleted this Automation since you opened it, so it can’t be saved.'
+            )
+        ).toBeInTheDocument()
+        expect(
+            screen.getByRole('button', { name: 'Save Automation' })
+        ).toBeDisabled()
+    })
+
+    it('does not warn about its own save', async () => {
+        const controller = automationHome()
+        const created = controller.automations.create(MORNING_LIGHT)
+        const user = await renderEdit(controller, created.id)
+
+        await user.click(
+            screen.getByRole('button', { name: 'Save Automation' })
+        )
+
+        await waitFor(() => expect(push).toHaveBeenCalled())
+        expect(screen.queryByText(/since you opened it/)).toBeNull()
     })
 })
