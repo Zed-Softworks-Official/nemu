@@ -5,9 +5,9 @@ import { WEEKDAYS } from '@nemu/controller/automation-text'
 import type { Weekday } from '@nemu/protocol'
 import { Input } from '@nemu/ui/components/input'
 import {
+    Select,
     SelectContent,
     SelectItem,
-    Select as SelectRoot,
     SelectTrigger,
     SelectValue,
 } from '@nemu/ui/components/select'
@@ -38,7 +38,7 @@ export function LabeledField({
     )
 }
 
-export function Select({
+export function SelectField({
     label,
     value,
     onChange,
@@ -54,7 +54,7 @@ export function Select({
     return (
         <LabeledField label={label}>
             {(id) => (
-                <SelectRoot
+                <Select
                     // Inside a form, Radix mirrors the value into a hidden
                     // select. When the value and options change together, that
                     // select reports '' before its new options arrive. No
@@ -78,7 +78,7 @@ export function Select({
                             </SelectItem>
                         ))}
                     </SelectContent>
-                </SelectRoot>
+                </Select>
             )}
         </LabeledField>
     )

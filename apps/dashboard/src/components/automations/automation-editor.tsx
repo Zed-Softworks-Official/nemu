@@ -55,7 +55,12 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useEffect, useId, useMemo, useState } from 'react'
 import { failureText, useHomeClock } from './automations-gate'
-import { PartFieldset, Select, TextInput, WeekdayPicker } from './form-controls'
+import {
+    PartFieldset,
+    SelectField,
+    TextInput,
+    WeekdayPicker,
+} from './form-controls'
 
 type Option = { value: string; label: string; disabled?: boolean }
 
@@ -532,7 +537,7 @@ function TriggerEditor({
             removeLabel="Remove"
         >
             <div className="grid gap-3 sm:grid-cols-2">
-                <Select
+                <SelectField
                     label="Kind"
                     onChange={(kind) => {
                         if (kind === trigger.kind) return
@@ -571,7 +576,7 @@ function TriggerEditor({
                 ) : null}
                 {trigger.kind === 'sun' ? (
                     <>
-                        <Select
+                        <SelectField
                             label="Event"
                             onChange={(event) =>
                                 onChange({
@@ -654,7 +659,7 @@ function StateMatchFields({
     const { match } = part
     return (
         <div className="grid gap-3 sm:grid-cols-2">
-            <Select
+            <SelectField
                 label="Device"
                 onChange={(deviceId) =>
                     onChange(newStatePart(context, deviceId))
@@ -668,7 +673,7 @@ function StateMatchFields({
                 value={part.deviceId}
             />
             {part.deviceId ? (
-                <Select
+                <SelectField
                     label="Field"
                     onChange={(name) => {
                         const next = fields.find((f) => f.name === name)
@@ -690,7 +695,7 @@ function StateMatchFields({
             ) : null}
             {chosen ? (
                 <>
-                    <Select
+                    <SelectField
                         label="Match"
                         onChange={(kind) => {
                             // A number carries over; anything else starts afresh.
@@ -808,10 +813,14 @@ function ValueControl({
             />
         )
     }
+    // A Select can't offer an empty value, so a Device's empty enum value is
+    // left out rather than crashing the editor.
     const values: (string | boolean)[] =
-        kind.kind === 'boolean' ? [true, false] : kind.values
+        kind.kind === 'boolean'
+            ? [true, false]
+            : kind.values.filter((option) => option !== '')
     return (
-        <Select
+        <SelectField
             label={label}
             onChange={(next) =>
                 onChange(kind.kind === 'boolean' ? next === 'true' : next)
@@ -851,7 +860,7 @@ function ConditionEditor({
             removeLabel="Remove"
         >
             <div className="grid gap-3 sm:grid-cols-2">
-                <Select
+                <SelectField
                     label="Kind"
                     onChange={(kind) => {
                         if (kind === condition.kind) return
@@ -927,7 +936,7 @@ function PointEditor({
     const choice = point.kind === 'time' ? 'time' : point.event
     return (
         <div className="space-y-3">
-            <Select
+            <SelectField
                 label={end ? 'Ends at' : 'Starts at'}
                 onChange={(next) =>
                     onChange(
@@ -1001,7 +1010,7 @@ function ActionEditor({
             removeLabel="Remove"
         >
             <div className="grid gap-3 sm:grid-cols-2">
-                <Select
+                <SelectField
                     label="Device"
                     onChange={(deviceId) =>
                         onChange(newAction(context, deviceId))
