@@ -196,6 +196,40 @@ for (const via of ['lan', 'relay'] as const) {
             assert.ok(await connection.createAutomation(atSunset))
         })
 
+        it('refuses to turn on an Automation whose only one-off has passed (story 14)', async () => {
+            const { connection } = await withTimezone(via, 'owner')
+            const passed = porchAtSeven({
+                triggers: [
+                    { kind: 'oneOff', date: '2020-01-01', time: '07:00' },
+                ],
+            })
+            await assert.rejects(
+                connection.createAutomation(passed),
+                refusedWith(AUTOMATION_ERROR_CODES.oneOffPassed)
+            )
+            const kept = await connection.createAutomation({
+                ...passed,
+                enabled: false,
+            })
+            await assert.rejects(
+                connection.setAutomationEnabled(kept.id, true),
+                refusedWith(AUTOMATION_ERROR_CODES.oneOffPassed)
+            )
+            assert.ok(
+                await connection.createAutomation(
+                    porchAtSeven({
+                        triggers: [
+                            {
+                                kind: 'oneOff',
+                                date: '2999-01-01',
+                                time: '07:00',
+                            },
+                        ],
+                    })
+                )
+            )
+        })
+
         it('runs one now, sends its Commands, and pages its runs', async () => {
             const { controller, connection } = await withTimezone(via, 'member')
             const seen = events(connection)
