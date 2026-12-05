@@ -577,3 +577,42 @@ pub async fn clear_home_timezone_and_location(pool: &DbPool) {
     })
     .await;
 }
+
+/// Deletes every Automation, with its runs, as on a Home that has none.
+pub async fn clear_automations(pool: &DbPool) {
+    use crate::db::schema::{automation_runs, automations};
+    use diesel::prelude::*;
+
+    on_test_database(pool, |conn| {
+        diesel::delete(automation_runs::table).execute(conn)?;
+        diesel::delete(automations::table).execute(conn)?;
+        Ok(())
+    })
+    .await;
+}
+
+/// Records a run of the Automation, skipped as missed, so the Automation has
+/// a last run.
+pub async fn record_skipped_automation_run(pool: &DbPool, automation_id: uuid::Uuid) {
+    use crate::db::schema::automation_runs as runs;
+    use diesel::prelude::*;
+
+    on_test_database(pool, move |conn| {
+        diesel::insert_into(runs::table)
+            .values((
+                runs::id.eq(uuid::Uuid::new_v4()),
+                runs::automation_id.eq(automation_id),
+                runs::started_by.eq(serde_json::json!({
+                    "kind": "trigger",
+                    "triggerId": uuid::Uuid::new_v4(),
+                    "triggerKind": "time",
+                })),
+                runs::due_at.eq(chrono::Utc::now()),
+                runs::result.eq("skipped"),
+                runs::skip_reason.eq("missed"),
+            ))
+            .execute(conn)?;
+        Ok(())
+    })
+    .await;
+}

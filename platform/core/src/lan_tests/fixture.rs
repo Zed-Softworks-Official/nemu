@@ -60,6 +60,7 @@ pub(super) async fn empty_home() -> DbPool {
     .unwrap();
     nemu_home::test_support::clear_health_trend(&pool).await;
     nemu_home::test_support::clear_home_timezone_and_location(&pool).await;
+    nemu_home::test_support::clear_automations(&pool).await;
     nemu_home::identity::write_setting(&pool, REGISTERED_CONTROLLER_ID_SETTING, CONTROLLER_ID)
         .await
         .unwrap();
