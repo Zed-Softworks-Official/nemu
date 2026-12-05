@@ -195,6 +195,7 @@ pub fn spawn(home: Home) {
 /// without ticking: [`spawn`] does this first, and tests call it to start
 /// the engine on a clock they move.
 pub async fn start(home: &Home) {
+    runs::follow_late_failures(home.clone());
     if let Err(error) = runs::resume_unfinished(home).await {
         warn!(?error, "could not pick up unfinished Automation runs");
     }
