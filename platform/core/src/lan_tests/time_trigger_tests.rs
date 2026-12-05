@@ -582,6 +582,34 @@ async fn one_offs_that_pass_while_the_clock_is_untrustworthy_are_caught_up_then_
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_one_off_that_had_passed_when_saved_never_runs_in_the_catch_up() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let schedules = schedules("2026-06-05T11:00:00Z").await;
+    schedules.tick_at("2026-06-05T11:00:00Z").await;
+    schedules.trust(false);
+    schedules.tick_at("2026-06-05T12:35:00Z").await;
+    // 08:35 Home time: 08:32 had passed when saved, 08:38 hadn't.
+    let both = schedules
+        .automation(json!([
+            { "kind": "oneOff", "date": "2026-06-05", "time": "08:32" },
+            { "kind": "oneOff", "date": "2026-06-05", "time": "08:38" },
+        ]))
+        .await;
+    schedules.tick_at("2026-06-05T12:40:00Z").await;
+
+    schedules.trust(true);
+    schedules.tick_at("2026-06-05T12:45:00Z").await;
+    schedules.tick_at("2026-06-05T12:46:00Z").await;
+
+    assert_eq!(
+        schedules.runs(&both).await,
+        vec![ran("2026-06-05T12:38:00Z", "late")]
+    );
+    assert_eq!(schedules.get(&both).await["enabled"], false);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn clearing_the_home_location_flags_sun_automations_and_skips_their_runs() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let schedules = schedules("2026-06-01T10:50:00Z").await;

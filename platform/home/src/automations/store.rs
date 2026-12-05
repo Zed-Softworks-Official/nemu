@@ -112,6 +112,8 @@ pub async fn create_for_client(
     let input = validated(home, input).await?;
     let actor = account_ref(&member);
     let audit_actor = auth.user_id.clone();
+    // The engine's clock, so Time triggers can tell what passed before a save.
+    let now = home.automations.now();
     let row = interact(&home.db, move |conn| {
         conn.transaction(|conn| {
             // One create at a time, so two can't both take the last place.
@@ -121,7 +123,6 @@ pub async fn create_for_client(
             if count >= MAX_AUTOMATIONS as i64 {
                 return Ok(None);
             }
-            let now = Utc::now();
             let row = diesel::insert_into(automations::table)
                 .values(AutomationRow {
                     id: Uuid::new_v4(),
@@ -170,6 +171,7 @@ pub async fn update_for_client(
     let input = validated(home, input).await?;
     let actor = account_ref(&member);
     let audit_actor = auth.user_id.clone();
+    let saved_at = home.automations.now();
     let row = interact(&home.db, move |conn| {
         conn.transaction(|conn| {
             let row = diesel::update(automations::table.find(automation_id))
@@ -181,7 +183,7 @@ pub async fn update_for_client(
                         .eq(actor.as_ref().map(|a| a.account_id.clone())),
                     automations::last_edited_by_name
                         .eq(actor.as_ref().and_then(|a| a.name.clone())),
-                    automations::updated_at.eq(Utc::now()),
+                    automations::updated_at.eq(saved_at),
                     automations::triggers.eq(to_json(&input.triggers)?),
                     automations::conditions.eq(to_json(&input.conditions)?),
                     automations::actions.eq(to_json(&input.actions)?),
@@ -215,6 +217,7 @@ pub async fn set_enabled_for_client(
     }
     let actor = account_ref(&member);
     let audit_actor = auth.user_id.clone();
+    let saved_at = home.automations.now();
     let row = interact(&home.db, move |conn| {
         conn.transaction(|conn| {
             let row = diesel::update(automations::table.find(automation_id))
@@ -224,7 +227,7 @@ pub async fn set_enabled_for_client(
                         .eq(actor.as_ref().map(|a| a.account_id.clone())),
                     automations::last_edited_by_name
                         .eq(actor.as_ref().and_then(|a| a.name.clone())),
-                    automations::updated_at.eq(Utc::now()),
+                    automations::updated_at.eq(saved_at),
                 ))
                 .returning(AutomationRow::as_returning())
                 .get_result(conn)

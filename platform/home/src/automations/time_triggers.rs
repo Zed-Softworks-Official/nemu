@@ -12,6 +12,9 @@
 //! While the clock isn't trustworthy (ADR-0048) nothing here runs and no
 //! mark moves. A trigger Core hasn't seen before, or one edited since, counts
 //! from the pass that first sees it, so saving never runs an earlier due time.
+//! The one exception is an Automation made only of one-offs that all passed
+//! before a pass saw it (the clock wasn't trustworthy): it counts from its
+//! save instead, so those one-offs still run late or are recorded as missed.
 //! The pass after the last one-off of an Automation made only of one-offs
 //! disables it.
 
@@ -173,14 +176,16 @@ async fn pass(home: &Home, now: DateTime<Utc>) -> Result<Option<DateTime<Utc>>> 
             let handled_until = match snapshot.marks.get(&(row.id, trigger_id)) {
                 Some(mark) if mark.fingerprint == fingerprint => mark.handled_until,
                 // New, or edited since: counts from now. A stranded one-off
-                // counts from just before its time instead, so it still runs
-                // late or is recorded as missed, and the Automation is
-                // disabled.
+                // counts from just before its time instead, but never from
+                // before the save, so it still runs late or is recorded as
+                // missed, and a one-off that had passed when saved never runs.
                 _ => {
                     let from = stranded
                         .then(|| first_due(&time_trigger, &snapshot))
                         .flatten()
-                        .map_or(now, |at| at - Duration::seconds(1));
+                        .map_or(now, |at| {
+                            (at - Duration::seconds(1)).max(row.updated_at).min(now)
+                        });
                     save_mark(home, key, fingerprint.clone(), from).await?;
                     from
                 }
@@ -199,7 +204,9 @@ async fn pass(home: &Home, now: DateTime<Utc>) -> Result<Option<DateTime<Utc>>> 
         let only_one_offs = triggers
             .iter()
             .all(|trigger| trigger.kind() == TriggerKind::OneOff);
-        if handled_any && only_one_offs && !due_again {
+        // A stranded Automation has nothing left to run once its one-offs
+        // are handled or past, even if this pass handled none of them.
+        if only_one_offs && ((handled_any && !due_again) || stranded) {
             disable(home, row.id).await?;
         }
     }
