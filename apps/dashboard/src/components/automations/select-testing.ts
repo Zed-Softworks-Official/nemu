@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import type { UserEvent } from '@testing-library/user-event'
 
 /** Opens a Select from its trigger and picks the option shown as `name`. */
@@ -18,10 +18,9 @@ export async function optionNames(
 ): Promise<string[]> {
     await user.click(trigger)
     const listbox = await screen.findByRole('listbox')
-    const names = Array.from(
-        listbox.querySelectorAll('[role="option"]'),
-        (option) => option.textContent ?? ''
-    )
+    const names = within(listbox)
+        .getAllByRole('option')
+        .map((option) => option.textContent ?? '')
     await user.keyboard('{Escape}')
     return names
 }

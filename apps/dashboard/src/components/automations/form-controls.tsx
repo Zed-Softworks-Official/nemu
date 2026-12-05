@@ -54,7 +54,16 @@ export function Select({
     return (
         <LabeledField label={label}>
             {(id) => (
-                <SelectRoot onValueChange={onChange} value={value}>
+                <SelectRoot
+                    // Inside a form, Radix mirrors the value into a hidden
+                    // select. When the value and options change together, that
+                    // select reports '' before its new options arrive. No
+                    // option is '', so that report is never a choice.
+                    onValueChange={(next) => {
+                        if (next !== '') onChange(next)
+                    }}
+                    value={value}
+                >
                     <SelectTrigger className="w-full" id={id}>
                         <SelectValue placeholder={placeholder} />
                     </SelectTrigger>
