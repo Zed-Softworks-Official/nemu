@@ -9,3 +9,5 @@ The Recovery Key wraps the Home backup encryption key through a derivation separ
 To create a consistent Home backup, the Controller enters a short maintenance mode, stops new Commands, quiesces adapters, snapshots every store, writes and verifies the release manifest, then resumes operation. A failed backup leaves the running Home unchanged.
 
 Restoring a Home transfers it to a new Controller instance. The restored Controller increments the identity epoch and registers it with Convex, which rejects the retired instance. The Owner must confirm that the previous Controller instance is retired.
+
+Amended by ADR-0049 and ADR-0050: the Archiver takes Home backups live, without Maintenance mode, which now covers only restores and Updates. Cloud backup in Convex is a real feature for Homes with an Owner on the Supporter Plan or above. The Backup key is a key pair held by the Controller and every Owner Access Client as well as wrapped under the Recovery Key, and it rotates when an Owner leaves.
