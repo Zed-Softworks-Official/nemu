@@ -69,6 +69,9 @@ struct Hold {
     chain_depth: u8,
     device_id: Uuid,
     field: String,
+    /// The trigger as it was when the hold started: an edit since ends it.
+    state_match: StateMatch,
+    hold_minutes: i64,
 }
 
 /// A Device state field taking a new value. `None` is no value: the field
@@ -220,6 +223,8 @@ impl Epoch {
                             chain_depth,
                             device_id: observed.device_id,
                             field: observed.field.clone(),
+                            state_match: trigger.state_match.clone(),
+                            hold_minutes: minutes,
                         },
                     );
                 }
@@ -242,14 +247,17 @@ impl Epoch {
         }
         for (key, hold) in due {
             self.holds.remove(&key);
-            // The trigger may have been edited away while it held.
+            // The trigger may have been edited while it held: editors keep
+            // its id, so its match and hold length must be unchanged too.
             let still_watching = self
                 .watching(home, hold.device_id, &hold.field)
                 .await
                 .is_some_and(|watching| {
-                    watching
-                        .iter()
-                        .any(|trigger| (trigger.automation_id, trigger.trigger_id) == key)
+                    watching.iter().any(|trigger| {
+                        (trigger.automation_id, trigger.trigger_id) == key
+                            && trigger.state_match == hold.state_match
+                            && trigger.hold_minutes == Some(hold.hold_minutes)
+                    })
                 });
             if still_watching {
                 run(home, key, hold.due_at, hold.chain_depth).await;
