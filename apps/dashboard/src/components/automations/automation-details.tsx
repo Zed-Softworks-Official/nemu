@@ -376,15 +376,12 @@ function AutomationParts({ automation }: { automation: Automation }) {
                         <li className="text-muted-foreground">No conditions</li>
                     ) : (
                         automation.conditions.map((condition, index) => (
-                            // Conditions have no id; their order is fixed here.
-                            // biome-ignore lint/suspicious/noArrayIndexKey: see above
                             <li key={index}>{conditionText(condition)}</li>
                         ))
                     )}
                 </Part>
                 <Part title="Do this">
                     {automation.actions.map((action, index) => (
-                        // biome-ignore lint/suspicious/noArrayIndexKey: actions are positional
                         <li key={index}>{actionText(action)}</li>
                     ))}
                 </Part>
