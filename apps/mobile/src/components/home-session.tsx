@@ -382,6 +382,9 @@ export function HomeSessionProvider({
         (controllerId: string) => {
             activeHomeStore.set(controllerId)
             setSelectedId(controllerId)
+            setJoin((join) =>
+                join?.home.controllerId === controllerId ? join : null
+            )
         },
         [activeHomeStore]
     )
