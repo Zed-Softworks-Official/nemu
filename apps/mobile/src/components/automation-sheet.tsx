@@ -92,6 +92,11 @@ function useAutomation(automationId: string) {
     useEffect(() => {
         void refresh()
         return connection.subscribeEvents((event) => {
+            // Core dropped some pushes (NEM-440): read it again.
+            if (event.type === 'homeEventsMissed') {
+                void refresh()
+                return
+            }
             if (
                 event.type !== 'automationChanged' ||
                 event.automationId !== automationId
@@ -402,8 +407,9 @@ function RunHistory({
         () =>
             connection.subscribeEvents((event) => {
                 if (
-                    event.type === 'automationRunFinished' &&
-                    event.automationId === automationId
+                    event.type === 'homeEventsMissed' ||
+                    (event.type === 'automationRunFinished' &&
+                        event.automationId === automationId)
                 ) {
                     void reload()
                 }

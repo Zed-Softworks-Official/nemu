@@ -83,6 +83,12 @@ pub enum DeviceEvent {
     /// (NEM-418), so the Automation attention summary did. Carries nothing:
     /// clients read the summary again, which filters by role.
     AutomationAttentionChanged,
+    /// The Relay's watch loop fell behind the Home events and dropped some
+    /// (NEM-440). Never emitted on the Home events channel: the watches send
+    /// it in place of what they missed. Carries nothing: clients read the
+    /// Automations, their runs, the attention summary and the Home timezone
+    /// and location again.
+    HomeEventsMissed,
 }
 
 impl DeviceEvent {

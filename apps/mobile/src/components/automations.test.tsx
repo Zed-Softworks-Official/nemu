@@ -340,6 +340,48 @@ describe.each([
         expect(screen.getByLabelText('Enabled').props.value).toBe(true)
     })
 
+    it('reads the list, the open Automation and its runs again when Core says it missed pushes (NEM-440)', async () => {
+        const controller = home()
+        const morning = controller.automations.create(MORNING)
+        const [trigger] = controller.automations.get(morning.id).triggers
+        await openAutomation(controller, 'Morning lights')
+
+        await act(async () => {
+            controller.automations.losePushes(() => {
+                controller.automations.update(morning.id, {
+                    ...MORNING,
+                    name: 'Wake up',
+                })
+                controller.automations.create({ ...MORNING, name: 'Away mode' })
+                controller.automations.recordRun({
+                    id: '00000000-0000-4000-8000-000000000440',
+                    automationId: morning.id,
+                    startedBy: {
+                        kind: 'trigger',
+                        triggerId: trigger?.id ?? '',
+                        triggerKind: 'time',
+                    },
+                    chainDepth: 0,
+                    dueAt: '2026-11-12T07:00:00Z',
+                    ranAt: null,
+                    result: 'skipped',
+                    skipReason: 'missed',
+                    outcome: null,
+                    actions: [],
+                    finishedAt: '2026-11-12T07:00:00Z',
+                })
+            })
+        })
+
+        expect(await screen.findByText('Wake up')).toBeTruthy()
+        expect(
+            await within(screen.getByLabelText('Run history')).findByText(
+                'Skipped: it was due too long ago'
+            )
+        ).toBeTruthy()
+        expect(await screen.findByLabelText('Away mode', behind)).toBeTruthy()
+    })
+
     it('runs an Automation now and lists each action’s Command outcome', async () => {
         const controller = home()
         const morning = controller.automations.create({
