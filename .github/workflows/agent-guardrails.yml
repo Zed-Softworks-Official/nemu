@@ -1,0 +1,55 @@
+# Rules that used to live as prose in AGENTS.md and are now checked here.
+# scripts/agent-guardrails.mjs prints how to fix each failure.
+
+name: Agent guardrails
+
+on:
+  pull_request:
+  push:
+    branches:
+      - canary
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  pr-base:
+    if: github.event_name == 'pull_request' && github.base_ref == 'master'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    steps:
+      - name: Only canary (or a hotfix branch) merges into master
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          if [[ "$HEAD_REF" != canary && "$HEAD_REF" != hotfix/* ]]; then
+            echo "::error::PRs into master come from canary (promotion) or hotfix/* only. Retarget this PR to canary."
+            exit 1
+          fi
+
+  guardrails:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install Biome and its config
+        run: pnpm install --frozen-lockfile --filter nemu --filter @nemu/biome-config
+
+      - name: Agent text guardrails
+        run: pnpm agent:check
+
+      - name: Biome
+        run: pnpm exec biome ci .
