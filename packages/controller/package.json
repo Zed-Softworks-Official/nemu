@@ -5,6 +5,8 @@
     "type": "module",
     "exports": {
         ".": "./src/index.ts",
+        "./automation-checks": "./src/automation-checks.ts",
+        "./automation-text": "./src/automation-text.ts",
         "./energy": "./src/energy.ts",
         "./system": "./src/system.ts",
         "./testing": "./src/testing.ts",

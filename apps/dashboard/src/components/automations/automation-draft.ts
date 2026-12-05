@@ -1,25 +1,29 @@
 /**
  * The editor's working copy of an Automation. Number fields stay text while
- * someone types, so the draft can hold what isn't valid yet; `draftProblems`
- * says what is wrong in words, and `draftInput` turns a valid draft into the
- * `AutomationInput` the Controller takes.
+ * someone types, so the draft can hold what isn't valid yet. `checkDraft`
+ * turns it into the `AutomationInput` the Controller takes and lists what is
+ * wrong in words, with the checks the mobile app shares.
  */
 import {
-    ApiError,
-    AUTOMATION_ERROR_CODES,
-    AUTOMATION_LIMITS,
-    type Automation,
-    type AutomationInput,
-    type Condition,
-    type ConditionInput,
-    type StateField,
-    type StateMatch,
-    type StateValue,
-    type SunEvent,
-    type TimePoint,
-    type Trigger,
-    type TriggerInput,
-    type Weekday,
+    type AutomationContext,
+    automationProblems,
+    observableFields,
+    settableFields,
+} from '@nemu/controller/automation-checks'
+import type {
+    ActionInput,
+    Automation,
+    AutomationInput,
+    Condition,
+    ConditionInput,
+    StateField,
+    StateMatch,
+    StateValue,
+    SunEvent,
+    TimePoint,
+    Trigger,
+    TriggerInput,
+    Weekday,
 } from '@nemu/protocol'
 
 export type MatchDraft = { kind: StateMatch['kind']; value: string }
@@ -72,15 +76,6 @@ export type AutomationDraft = {
     triggers: TriggerDraft[]
     conditions: ConditionDraft[]
     actions: ActionDraft[]
-}
-
-/** What the Home offers the editor. */
-export type DraftContext = {
-    /** Each Device's state fields, by Device id. */
-    fields: Map<string, StateField[]>
-    deviceName: (deviceId: string) => string
-    timezoneSet: boolean
-    locationSet: boolean
 }
 
 export const ALL_WEEKDAYS: Weekday[] = [
@@ -259,301 +254,149 @@ function conditionDraft(condition: Condition): ConditionDraft {
     }
 }
 
-/** Fields a State trigger or condition can watch. */
-export function observableFields(
-    context: DraftContext,
-    deviceId: string
-): StateField[] {
-    return (context.fields.get(deviceId) ?? []).filter(
-        (field) => field.observable
-    )
+function numberFrom(text: string): number {
+    return text.trim() === '' ? Number.NaN : Number(text)
 }
 
-/** Fields an action can set. */
-export function settableFields(
-    context: DraftContext,
-    deviceId: string
-): StateField[] {
-    return (context.fields.get(deviceId) ?? []).filter(
-        (field) => field.settable
-    )
-}
-
-function isWholeNumber(text: string): boolean {
-    return /^-?\d+$/.test(text.trim())
-}
-
-function numberIn(text: string): number | null {
-    if (text.trim() === '') return null
-    const value = Number(text)
-    return Number.isFinite(value) ? value : null
-}
-
-/** A typed value as the field's kind, or an explanation. */
-function fieldValue(
-    field: StateField,
-    text: string
-): { value: StateValue } | { problem: string } {
-    const value = field.value
-    switch (value.kind) {
+/** A typed value as its field's kind; what can't be stays text, to be refused. */
+function valueFrom(field: StateField | undefined, text: string): StateValue {
+    switch (field?.value.kind) {
         case 'boolean':
-            if (text === 'true') return { value: true }
-            if (text === 'false') return { value: false }
-            return { problem: `choose a value for ${field.name}.` }
-        case 'enum':
-            return value.values.includes(text)
-                ? { value: text }
-                : { problem: `choose a value for ${field.name}.` }
-        case 'numeric': {
-            const number = numberIn(text)
-            if (number === null) {
-                return { problem: `enter a number for ${field.name}.` }
-            }
-            if (
-                value.range &&
-                (number < value.range.min || number > value.range.max)
-            ) {
-                return {
-                    problem: `${field.name} must be from ${value.range.min} to ${value.range.max}.`,
-                }
-            }
-            return { value: number }
-        }
+            if (text === 'true') return true
+            if (text === 'false') return false
+            return text
+        case 'numeric':
+            return numberFrom(text)
+        default:
+            return text
     }
 }
 
-function stateMatch(
-    context: DraftContext,
-    deviceId: string,
-    fieldName: string,
-    match: MatchDraft
-): { match: StateMatch } | { problem: string } {
-    if (!deviceId) return { problem: 'choose a Device.' }
-    const field = observableFields(context, deviceId).find(
-        (candidate) => candidate.name === fieldName
+function matchFrom(
+    context: AutomationContext,
+    part: { deviceId: string; field: string; match: MatchDraft }
+): StateMatch {
+    const field = observableFields(context, part.deviceId).find(
+        (candidate) => candidate.name === part.field
     )
-    if (!field) return { problem: 'choose a field to watch.' }
-    if (match.kind === 'equals') {
-        const parsed = fieldValue(
-            // A State trigger may watch any value, not just a settable range.
-            field.value.kind === 'numeric'
-                ? { ...field, value: { kind: 'numeric' } }
-                : field,
-            match.value
-        )
-        return 'problem' in parsed
-            ? parsed
-            : { match: { kind: 'equals', value: parsed.value } }
-    }
-    if (field.value.kind !== 'numeric') {
-        return { problem: `${field.name} is not a number.` }
-    }
-    const threshold = numberIn(match.value)
-    if (threshold === null) {
-        return { problem: `enter a number for ${field.name}.` }
-    }
-    return { match: { kind: match.kind, threshold } }
+    return part.match.kind === 'equals'
+        ? { kind: 'equals', value: valueFrom(field, part.match.value) }
+        : { kind: part.match.kind, threshold: numberFrom(part.match.value) }
 }
 
-function offsetMinutes(text: string): number | null {
-    if (!isWholeNumber(text)) return null
-    const value = Number(text)
-    return value >= -180 && value <= 180 ? value : null
+function pointFrom(point: PointDraft): TimePoint {
+    return point.kind === 'time'
+        ? point
+        : {
+              kind: 'sun',
+              event: point.event,
+              offsetMinutes: numberFrom(point.offset),
+          }
 }
 
-const OFFSET_PROBLEM = 'the offset is whole minutes from -180 to 180.'
-
-function timePoint(point: PointDraft): TimePoint | null {
-    if (point.kind === 'time') return point.time ? point : null
-    const offset = offsetMinutes(point.offset)
-    return offset === null
-        ? null
-        : { kind: 'sun', event: point.event, offsetMinutes: offset }
+function weekdaysFrom(days: Weekday[]): Weekday[] {
+    return ALL_WEEKDAYS.filter((day) => days.includes(day))
 }
 
-type Built<T> = { value: T } | { problem: string }
-
-function buildTrigger(
+function triggerFrom(
     trigger: TriggerDraft,
-    context: DraftContext
-): Built<TriggerInput> {
+    context: AutomationContext
+): TriggerInput {
     const id = trigger.id ? { id: trigger.id } : {}
     switch (trigger.kind) {
         case 'time':
-            if (!trigger.time) return { problem: 'enter a time.' }
-            if (trigger.weekdays.length === 0) {
-                return { problem: 'choose at least one weekday.' }
-            }
             return {
-                value: {
-                    ...id,
-                    kind: 'time',
-                    time: trigger.time,
-                    weekdays: ALL_WEEKDAYS.filter((day) =>
-                        trigger.weekdays.includes(day)
-                    ),
-                },
+                ...id,
+                kind: 'time',
+                time: trigger.time,
+                weekdays: weekdaysFrom(trigger.weekdays),
             }
         case 'oneOff':
-            if (!trigger.date || !trigger.time) {
-                return { problem: 'enter a date and a time.' }
-            }
             return {
-                value: {
-                    ...id,
-                    kind: 'oneOff',
-                    date: trigger.date,
-                    time: trigger.time,
-                },
+                ...id,
+                kind: 'oneOff',
+                date: trigger.date,
+                time: trigger.time,
             }
-        case 'sun': {
-            if (!context.locationSet) {
-                return {
-                    problem:
-                        'sunrise and sunset need the Home location. Set it in Home settings.',
-                }
-            }
-            const offset = offsetMinutes(trigger.offset)
-            if (offset === null) return { problem: OFFSET_PROBLEM }
+        case 'sun':
             return {
-                value: {
-                    ...id,
-                    kind: 'sun',
-                    event: trigger.event,
-                    offsetMinutes: offset,
-                },
+                ...id,
+                kind: 'sun',
+                event: trigger.event,
+                offsetMinutes: numberFrom(trigger.offset),
             }
-        }
-        case 'state': {
-            const match = stateMatch(
-                context,
-                trigger.deviceId,
-                trigger.field,
-                trigger.match
-            )
-            if ('problem' in match) return match
-            let holdMinutes: number | null = null
-            if (trigger.hold.trim() !== '') {
-                const hold = Number(trigger.hold)
-                if (!isWholeNumber(trigger.hold) || hold < 1 || hold > 1440) {
-                    return {
-                        problem: 'the hold is whole minutes from 1 to 1440.',
-                    }
-                }
-                holdMinutes = hold
-            }
+        case 'state':
             return {
-                value: {
-                    ...id,
-                    kind: 'state',
-                    deviceId: trigger.deviceId,
-                    field: trigger.field,
-                    match: match.match,
-                    holdMinutes,
-                },
+                ...id,
+                kind: 'state',
+                deviceId: trigger.deviceId,
+                field: trigger.field,
+                match: matchFrom(context, trigger),
+                holdMinutes:
+                    trigger.hold.trim() === ''
+                        ? null
+                        : numberFrom(trigger.hold),
             }
-        }
     }
 }
 
-function buildCondition(
+function conditionFrom(
     condition: ConditionDraft,
-    context: DraftContext
-): Built<ConditionInput> {
+    context: AutomationContext
+): ConditionInput {
     switch (condition.kind) {
-        case 'timeWindow': {
-            const usesSun =
-                condition.start.kind === 'sun' || condition.end.kind === 'sun'
-            if (usesSun && !context.locationSet) {
-                return {
-                    problem:
-                        'sunrise and sunset need the Home location. Set it in Home settings.',
-                }
+        case 'timeWindow':
+            return {
+                kind: 'timeWindow',
+                start: pointFrom(condition.start),
+                end: pointFrom(condition.end),
             }
-            const start = timePoint(condition.start)
-            const end = timePoint(condition.end)
-            if (!start || !end) {
-                return {
-                    problem: usesSun ? OFFSET_PROBLEM : 'enter both times.',
-                }
-            }
-            if (
-                start.kind === 'time' &&
-                end.kind === 'time' &&
-                start.time === end.time
-            ) {
-                return { problem: 'a time window needs two different times.' }
-            }
-            return { value: { kind: 'timeWindow', start, end } }
-        }
         case 'weekdays':
-            if (condition.weekdays.length === 0) {
-                return { problem: 'choose at least one weekday.' }
-            }
             return {
-                value: {
-                    kind: 'weekdays',
-                    weekdays: ALL_WEEKDAYS.filter((day) =>
-                        condition.weekdays.includes(day)
-                    ),
-                },
+                kind: 'weekdays',
+                weekdays: weekdaysFrom(condition.weekdays),
             }
-        case 'state': {
-            const match = stateMatch(
-                context,
-                condition.deviceId,
-                condition.field,
-                condition.match
-            )
-            if ('problem' in match) return match
+        case 'state':
             return {
-                value: {
-                    kind: 'state',
-                    deviceId: condition.deviceId,
-                    field: condition.field,
-                    match: match.match,
-                },
+                kind: 'state',
+                deviceId: condition.deviceId,
+                field: condition.field,
+                match: matchFrom(context, condition),
             }
-        }
     }
 }
 
-function buildAction(
+function actionFrom(
     action: ActionDraft,
-    context: DraftContext
-): Built<AutomationInput['actions'][number]> {
-    if (!action.deviceId) return { problem: 'choose a Device.' }
+    context: AutomationContext
+): ActionInput {
     const settable = settableFields(context, action.deviceId)
-    if (settable.length === 0) {
-        return {
-            problem: `${context.deviceName(action.deviceId)} can't be set.`,
-        }
+    return {
+        deviceId: action.deviceId,
+        payload: Object.fromEntries(
+            Object.entries(action.values).map(([name, text]) => [
+                name,
+                valueFrom(
+                    settable.find((field) => field.name === name),
+                    text
+                ),
+            ])
+        ),
     }
-    const names = Object.keys(action.values)
-    if (names.length === 0) return { problem: 'choose something to set.' }
-    if (names.length > 1 && names.some((name) => name.startsWith('outlet_'))) {
-        return {
-            problem:
-                'an action that sets an outlet sets only that outlet. Add another action for the rest.',
-        }
-    }
-    const payload: Record<string, StateValue> = {}
-    for (const name of names) {
-        const field = settable.find((candidate) => candidate.name === name)
-        if (!field) return { problem: `${name} can't be set on this Device.` }
-        const parsed = fieldValue(field, action.values[name] ?? '')
-        if ('problem' in parsed) return parsed
-        payload[name] = parsed.value
-    }
-    return { value: { deviceId: action.deviceId, payload } }
 }
 
-/** Whether anything in the draft runs on the Home clock. */
-export function usesClock(draft: AutomationDraft): boolean {
-    return (
-        draft.triggers.some((trigger) => trigger.kind !== 'state') ||
-        draft.conditions.some((condition) => condition.kind !== 'state')
-    )
+/** The draft as the Controller takes it, typed values and all. */
+function draftInput(
+    draft: AutomationDraft,
+    context: AutomationContext
+): AutomationInput {
+    return {
+        name: draft.name.trim(),
+        enabled: draft.enabled,
+        triggers: draft.triggers.map((t) => triggerFrom(t, context)),
+        conditions: draft.conditions.map((c) => conditionFrom(c, context)),
+        actions: draft.actions.map((a) => actionFrom(a, context)),
+    }
 }
 
 export type DraftCheck =
@@ -563,104 +406,11 @@ export type DraftCheck =
 /** The draft as the Controller takes it, or every reason it can't be saved yet. */
 export function checkDraft(
     draft: AutomationDraft,
-    context: DraftContext
+    context: AutomationContext
 ): DraftCheck {
-    const problems: string[] = []
-    const name = draft.name.trim()
-    if (name === '') problems.push('Give it a name.')
-    else if (name.length > 100) {
-        problems.push('Names are at most 100 characters.')
-    }
-
-    const collect = <T, D>(
-        parts: D[],
-        label: string,
-        build: (part: D) => Built<T>
-    ): T[] =>
-        parts.flatMap((part, index) => {
-            const built = build(part)
-            if ('problem' in built) {
-                problems.push(`${label} ${index + 1}: ${built.problem}`)
-                return []
-            }
-            return [built.value]
-        })
-
-    if (draft.triggers.length === 0) problems.push('Add at least one trigger.')
-    const triggers = collect(draft.triggers, 'Trigger', (trigger) =>
-        buildTrigger(trigger, context)
-    )
-    const conditions = collect(draft.conditions, 'Condition', (condition) =>
-        buildCondition(condition, context)
-    )
-    if (draft.actions.length === 0) problems.push('Add at least one action.')
-    const actions = collect(draft.actions, 'Action', (action) =>
-        buildAction(action, context)
-    )
-    if (usesClock(draft) && !context.timezoneSet) {
-        problems.push(
-            'Set the Home timezone before saving a time, one-off or sun trigger, or a time window or weekday condition.'
-        )
-    }
-    if (problems.length > 0) return { input: null, problems }
-    return {
-        input: { name, enabled: draft.enabled, triggers, conditions, actions },
-        problems: [],
-    }
-}
-
-function detailsField(
-    error: ApiError
-): { deviceId: string; field: string } | null {
-    const details = error.details
-    if (
-        typeof details === 'object' &&
-        details !== null &&
-        'deviceId' in details &&
-        'field' in details
-    ) {
-        return {
-            deviceId: String(details.deviceId),
-            field: String(details.field),
-        }
-    }
-    return null
-}
-
-/** Why the Controller refused a save, in words. */
-export function refusalText(error: unknown, context: DraftContext): string {
-    if (!(error instanceof ApiError)) {
-        return error instanceof Error ? error.message : String(error)
-    }
-    const codes = AUTOMATION_ERROR_CODES
-    const at = detailsField(error)
-    const device = at ? context.deviceName(at.deviceId) : 'A Device'
-    switch (error.code) {
-        case codes.tooManyAutomations:
-            return `This Home has ${AUTOMATION_LIMITS.automations} Automations, the most it can have. Delete one to add another.`
-        case codes.tooManyTriggers:
-            return `An Automation can have at most ${AUTOMATION_LIMITS.triggers} triggers.`
-        case codes.tooManyConditions:
-            return `An Automation can have at most ${AUTOMATION_LIMITS.conditions} conditions.`
-        case codes.tooManyActions:
-            return `An Automation can have at most ${AUTOMATION_LIMITS.actions} actions.`
-        case codes.homeTimezoneRequired:
-            return 'Set the Home timezone in Home settings first.'
-        case codes.homeLocationRequired:
-            return 'Set the Home location in Home settings to use sunrise or sunset.'
-        case codes.deviceNotFound:
-            return 'A Device it uses is no longer in this Home. Choose another.'
-        case codes.fieldNotObservable:
-            return `${device} doesn't report ${at?.field ?? 'that field'}.`
-        case codes.fieldNotNumeric:
-            return `${device} ${at?.field ?? 'field'} is not a number, so it has no above or below.`
-        case codes.fieldNotSettable:
-            return `${device} can't set ${at?.field ?? 'that field'}.`
-        case codes.valueNotAllowed:
-            return `${device} doesn't accept that value for ${at?.field ?? 'that field'}.`
-        case codes.notFound:
-            return 'This Automation was deleted.'
-        default:
-            return error.message
-    }
+    const input = draftInput(draft, context)
+    const problems = automationProblems(input, context)
+    return problems.length > 0
+        ? { input: null, problems }
+        : { input, problems: [] }
 }

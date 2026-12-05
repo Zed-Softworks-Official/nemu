@@ -97,6 +97,8 @@ pub trait TriggerSource: Send + Sync {
 pub struct AutomationEngine {
     clock: Arc<dyn Clock>,
     sources: Vec<Arc<dyn TriggerSource>>,
+    /// The State trigger source, also in `sources`.
+    state_triggers: Arc<state_triggers::StateTriggers>,
     /// When each Automation ran in the last [`RATE_WINDOW`], oldest first.
     recent_runs: Mutex<HashMap<Uuid, VecDeque<DateTime<Utc>>>>,
 }
@@ -118,12 +120,14 @@ impl Default for AutomationEngine {
 
 impl AutomationEngine {
     pub fn new(clock: Arc<dyn Clock>) -> Self {
+        let state_triggers = Arc::new(state_triggers::StateTriggers::default());
         Self {
             clock,
             sources: vec![
                 Arc::new(time_triggers::TimeTriggers::default()),
-                Arc::new(state_triggers::StateTriggers::default()),
+                state_triggers.clone(),
             ],
+            state_triggers,
             recent_runs: Mutex::default(),
         }
     }
@@ -153,6 +157,13 @@ impl AutomationEngine {
     /// reads back as it was sent.
     pub fn now(&self) -> DateTime<Utc> {
         self.clock.now().trunc_subsecs(6)
+    }
+
+    /// How many times the State trigger source read the State triggers
+    /// from the database: once, then once after each Automation change.
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn state_trigger_loads(&self) -> usize {
+        self.state_triggers.loads().await
     }
 
     /// One pass of every trigger source at the clock's time.
