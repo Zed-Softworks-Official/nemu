@@ -9,7 +9,7 @@ import { colors } from '~/constants/colors'
  * active tab's Stack, so the native tab bar stays visible under them.
  *
  * Sheet routes (Device, Room, create Room, add Device, update confirmation,
- * Service log)
+ * Service log, Automation, new Automation)
  * belong in this Stack as `Stack.Screen`s with
  * `presentation: 'formSheet'` and `sheetAllowedDetents`: they open above
  * the tab bar and hand it back when dismissed.
@@ -33,6 +33,12 @@ const sheetOptions: ComponentProps<typeof Stack.Screen>['options'] = {
     contentStyle: { backgroundColor: colors.background },
 }
 
+/** The Automation editor needs the whole height for its lists. */
+const fullSheetOptions: ComponentProps<typeof Stack.Screen>['options'] = {
+    ...sheetOptions,
+    sheetAllowedDetents: [1],
+}
+
 export default function TabStackLayout() {
     return (
         <Stack
@@ -47,6 +53,11 @@ export default function TabStackLayout() {
             <Stack.Screen name="room/[roomId]" options={sheetOptions} />
             <Stack.Screen name="room/new" options={sheetOptions} />
             <Stack.Screen name="service-log/[service]" options={sheetOptions} />
+            <Stack.Screen
+                name="automation/[automationId]"
+                options={sheetOptions}
+            />
+            <Stack.Screen name="automation/new" options={fullSheetOptions} />
         </Stack>
     )
 }

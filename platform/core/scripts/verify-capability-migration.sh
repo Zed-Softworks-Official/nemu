@@ -84,6 +84,10 @@ cargo test --locked -p nemu-home \
     capabilities::history::tests::stores_one_row_per_observation_and_keeps_recording_since \
     -- --ignored --exact
 cargo test --locked -p nemu-home -- --ignored command_audit_diagnostic_
+# Those tests leave Diagnostic partitions behind; regenerating must ignore them.
+diesel print-schema | diff -u src/schema.rs -
+cargo test --locked -p nemu-home -- --ignored commands::outcome_tests::
+cargo test --locked -p nemu-home -- --ignored devices::state_report::tests::
 cargo test --locked -p nemu-home -- --ignored devices::setup_store::tests::
 cargo test --locked -p nemu-home -- --ignored devices::registry::tests::
 cargo test --locked -p nemu-home access::tests -- --ignored
@@ -99,3 +103,10 @@ cargo test --locked -p nemu lan_tests::system_status_tests -- --ignored
 cargo test --locked -p nemu lan_tests::updates_tests -- --ignored
 cargo test --locked -p nemu lan_tests::service_log_tests -- --ignored
 cargo test --locked -p nemu-home identity::tests -- --ignored
+cargo test --locked -p nemu-home home_timezone::tests -- --ignored
+cargo test --locked -p nemu lan_tests::home_timezone_location_tests -- --ignored
+cargo test --locked -p nemu lan_tests::automation_tests -- --ignored
+cargo test --locked -p nemu lan_tests::automation_run_tests -- --ignored
+cargo test --locked -p nemu lan_tests::state_trigger_tests -- --ignored
+cargo test --locked -p nemu lan_tests::time_trigger_tests -- --ignored
+cargo test --locked -p nemu lan_tests::automation_attention_tests -- --ignored

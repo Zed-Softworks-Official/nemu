@@ -12,6 +12,7 @@ import {
     type CommissionRequest,
     type CommissionResponse,
     type ConnectionStatus,
+    type ControllerFeature,
     type CreateRoomRequest,
     type Device,
     type DeviceCommand,
@@ -51,6 +52,7 @@ import {
     useMemo,
     useRef,
     useState,
+    useSyncExternalStore,
 } from 'react'
 import {
     applyAccessClientApproval,
@@ -72,6 +74,7 @@ import {
     type ControllerUnreachable,
     type PairingLoss,
 } from './connection.ts'
+import { SharedSession } from './shared-session.ts'
 import type { LocalLinkSetupApi } from './transports/local-link-open.ts'
 import type { RelayApi } from './transports/relay.ts'
 import type { FollowedUpdate, UpdateMemoryStore } from './update-follower.ts'
@@ -162,9 +165,31 @@ type ControllerContextValue = {
     approveChannelHandoff: (
         offer: ChannelHandoffOffer
     ) => Promise<ChannelHandoffGrant>
+    /**
+     * Automations, the Home timezone and the Home location (NEM-410), on a
+     * Local link or over Relay. Gate the UI on
+     * `useControllerFeature('automations')`; an older Controller answers
+     * `unsupported_action`.
+     */
+    listAutomations: ControllerConnection['listAutomations']
+    listDeviceStateFields: ControllerConnection['listDeviceStateFields']
+    getAutomation: ControllerConnection['getAutomation']
+    createAutomation: ControllerConnection['createAutomation']
+    updateAutomation: ControllerConnection['updateAutomation']
+    deleteAutomation: ControllerConnection['deleteAutomation']
+    setAutomationEnabled: ControllerConnection['setAutomationEnabled']
+    runAutomationNow: ControllerConnection['runAutomationNow']
+    listAutomationRuns: ControllerConnection['listAutomationRuns']
+    getAutomationAttention: ControllerConnection['getAutomationAttention']
+    getHomeTimezone: ControllerConnection['getHomeTimezone']
+    setHomeTimezone: ControllerConnection['setHomeTimezone']
+    getHomeLocation: ControllerConnection['getHomeLocation']
+    setHomeLocation: ControllerConnection['setHomeLocation']
+    clearHomeLocation: ControllerConnection['clearHomeLocation']
 }
 
 const ControllerContext = createContext<ControllerContextValue | null>(null)
+const SharedSessionContext = createContext<SharedSession | null>(null)
 
 export type ControllerProviderProps = {
     children: ReactNode
@@ -243,6 +268,14 @@ export function ControllerProvider({
     const [status, setStatus] = useState<ConnectionStatus>(
         statusFromMode('probing')
     )
+
+    const sharedSession = useMemo(
+        () => new SharedSession(() => connection.getSession()),
+        [connection]
+    )
+    useEffect(() => {
+        sharedSession.connect(status.mode)
+    }, [sharedSession, status.mode])
 
     const [followedUpdate, setFollowedUpdate] = useState<FollowedUpdate>(() =>
         connection.getFollowedUpdate()
@@ -428,6 +461,53 @@ export function ControllerProvider({
         [connection]
     )
 
+    const listAutomations = useCallback<
+        ControllerConnection['listAutomations']
+    >((...args) => connection.listAutomations(...args), [connection])
+    const listDeviceStateFields = useCallback<
+        ControllerConnection['listDeviceStateFields']
+    >((...args) => connection.listDeviceStateFields(...args), [connection])
+    const getAutomation = useCallback<ControllerConnection['getAutomation']>(
+        (...args) => connection.getAutomation(...args),
+        [connection]
+    )
+    const createAutomation = useCallback<
+        ControllerConnection['createAutomation']
+    >((...args) => connection.createAutomation(...args), [connection])
+    const updateAutomation = useCallback<
+        ControllerConnection['updateAutomation']
+    >((...args) => connection.updateAutomation(...args), [connection])
+    const deleteAutomation = useCallback<
+        ControllerConnection['deleteAutomation']
+    >((...args) => connection.deleteAutomation(...args), [connection])
+    const setAutomationEnabled = useCallback<
+        ControllerConnection['setAutomationEnabled']
+    >((...args) => connection.setAutomationEnabled(...args), [connection])
+    const runAutomationNow = useCallback<
+        ControllerConnection['runAutomationNow']
+    >((...args) => connection.runAutomationNow(...args), [connection])
+    const listAutomationRuns = useCallback<
+        ControllerConnection['listAutomationRuns']
+    >((...args) => connection.listAutomationRuns(...args), [connection])
+    const getAutomationAttention = useCallback<
+        ControllerConnection['getAutomationAttention']
+    >((...args) => connection.getAutomationAttention(...args), [connection])
+    const getHomeTimezone = useCallback<
+        ControllerConnection['getHomeTimezone']
+    >((...args) => connection.getHomeTimezone(...args), [connection])
+    const setHomeTimezone = useCallback<
+        ControllerConnection['setHomeTimezone']
+    >((...args) => connection.setHomeTimezone(...args), [connection])
+    const getHomeLocation = useCallback<
+        ControllerConnection['getHomeLocation']
+    >((...args) => connection.getHomeLocation(...args), [connection])
+    const setHomeLocation = useCallback<
+        ControllerConnection['setHomeLocation']
+    >((...args) => connection.setHomeLocation(...args), [connection])
+    const clearHomeLocation = useCallback<
+        ControllerConnection['clearHomeLocation']
+    >((...args) => connection.clearHomeLocation(...args), [connection])
+
     const value = useMemo(
         () => ({
             connection,
@@ -473,6 +553,21 @@ export function ControllerProvider({
             followedUpdate,
             switchReleaseChannel,
             approveChannelHandoff,
+            listAutomations,
+            listDeviceStateFields,
+            getAutomation,
+            createAutomation,
+            updateAutomation,
+            deleteAutomation,
+            setAutomationEnabled,
+            runAutomationNow,
+            listAutomationRuns,
+            getAutomationAttention,
+            getHomeTimezone,
+            setHomeTimezone,
+            getHomeLocation,
+            setHomeLocation,
+            clearHomeLocation,
         }),
         [
             connection,
@@ -518,12 +613,29 @@ export function ControllerProvider({
             followedUpdate,
             switchReleaseChannel,
             approveChannelHandoff,
+            listAutomations,
+            listDeviceStateFields,
+            getAutomation,
+            createAutomation,
+            updateAutomation,
+            deleteAutomation,
+            setAutomationEnabled,
+            runAutomationNow,
+            listAutomationRuns,
+            getAutomationAttention,
+            getHomeTimezone,
+            setHomeTimezone,
+            getHomeLocation,
+            setHomeLocation,
+            clearHomeLocation,
         ]
     )
 
     return (
         <ControllerContext.Provider value={value}>
-            {children}
+            <SharedSessionContext.Provider value={sharedSession}>
+                {children}
+            </SharedSessionContext.Provider>
         </ControllerContext.Provider>
     )
 }
@@ -536,6 +648,38 @@ export function useController(): ControllerContextValue {
         )
     }
     return ctx
+}
+
+/**
+ * This session (role and features) as the connected Controller reports it,
+ * or `null` while unknown: offline, still reading, or refused. Every caller
+ * shares one read per connection (NEM-430), made again whenever the transport
+ * changes, so a Controller updated or a role changed while away is picked up.
+ */
+export function useControllerSession(): SessionResponse | null {
+    const shared = useContext(SharedSessionContext)
+    if (!shared) {
+        throw new Error(
+            'useControllerSession must be used within a ControllerProvider'
+        )
+    }
+    return useSyncExternalStore(
+        useCallback((listener) => shared.subscribe(listener), [shared]),
+        () => shared.current(),
+        () => null
+    )
+}
+
+/**
+ * Whether the connected Controller announces `feature` in its session:
+ * `null` while unknown (offline, still reading, or refused), so a surface
+ * the Controller may not serve stays hidden.
+ */
+export function useControllerFeature(
+    feature: ControllerFeature
+): boolean | null {
+    const session = useControllerSession()
+    return session === null ? null : session.features.includes(feature)
 }
 
 /** Relay pushes no Device state, so Devices are read again this often. */

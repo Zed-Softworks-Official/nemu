@@ -8,6 +8,7 @@ import { clientWsMessageSchema } from './events.ts'
 import {
     designateHomeMeterMessageSchema,
     getHomeMeterDesignationMessageSchema,
+    historyBackupRestoredSchema,
     historyQueryMessageSchema,
     historyQueryRestartSchema,
     historyQueryResultSchema,
@@ -373,5 +374,36 @@ describe('history query messages', () => {
                 ),
             })
         )
+    })
+})
+
+describe('History backup restore (NEM-436)', () => {
+    const automationId = '0b7e6a30-11f1-4b8f-a3a1-5d6a3c2b9e10'
+
+    it('reports the Automations a restore left out at the limit', () => {
+        const reply = historyBackupRestoredSchema.parse({
+            type: 'historyBackupRestored',
+            requestId: 'restore-1',
+            automationsNotRestored: [{ automationId, name: 'Hall' }],
+        })
+        assert.deepEqual(reply.automationsNotRestored, [
+            { automationId, name: 'Hall' },
+        ])
+        assert.equal(
+            controllerReplySchema.safeParse({
+                type: 'historyBackupRestored',
+                requestId: 'restore-1',
+                automationsNotRestored: [{ automationId: 'nope', name: '' }],
+            }).success,
+            false
+        )
+    })
+
+    it('reads an older Controller that reports none as none', () => {
+        const reply = historyBackupRestoredSchema.parse({
+            type: 'historyBackupRestored',
+            requestId: 'restore-1',
+        })
+        assert.deepEqual(reply.automationsNotRestored, [])
     })
 })

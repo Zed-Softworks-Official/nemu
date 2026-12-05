@@ -175,7 +175,7 @@ async fn a_member_hands_off_to_the_canary_dashboard_over_relay() {
     assert_eq!(
         home.ask_over_relay(&handed_off, json!({ "type": "getSession" }))
             .await,
-        json!({ "type": "session", "role": "member" })
+        json!({ "type": "session", "role": "member", "features": ["automations"] })
     );
 
     let listed = home

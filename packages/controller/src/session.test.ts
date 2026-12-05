@@ -42,13 +42,17 @@ for (const via of ['lan', 'relay'] as const) {
     describe(`Role in the session over ${via}`, () => {
         it('reports an Owner', async () => {
             const connection = await connected(via, home('owner'))
-            assert.deepEqual(await connection.getSession(), { role: 'owner' })
+            assert.deepEqual(await connection.getSession(), {
+                role: 'owner',
+                features: ['automations'],
+            })
         })
 
         it('reports a Member', async () => {
             const connection = await connected(via, home('member'))
             assert.deepEqual(await connection.getSession(), {
                 role: 'member',
+                features: ['automations'],
             })
         })
 
@@ -56,6 +60,7 @@ for (const via of ['lan', 'relay'] as const) {
             const connection = await connected(via, home())
             assert.deepEqual(await connection.getSession(), {
                 role: 'member',
+                features: ['automations'],
             })
         })
 
@@ -63,7 +68,20 @@ for (const via of ['lan', 'relay'] as const) {
             const controller = home('member')
             const connection = await connected(via, controller)
             controller.role = 'owner'
-            assert.deepEqual(await connection.getSession(), { role: 'owner' })
+            assert.deepEqual(await connection.getSession(), {
+                role: 'owner',
+                features: ['automations'],
+            })
+        })
+
+        it('reports a Controller without Automations as having no features', async () => {
+            const controller = home('owner')
+            controller.features = []
+            const connection = await connected(via, controller)
+            assert.deepEqual(await connection.getSession(), {
+                role: 'owner',
+                features: [],
+            })
         })
 
         it('refuses an inactive Membership', async () => {

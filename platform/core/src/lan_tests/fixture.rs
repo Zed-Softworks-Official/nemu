@@ -59,6 +59,8 @@ pub(super) async fn empty_home() -> DbPool {
     .unwrap()
     .unwrap();
     nemu_home::test_support::clear_health_trend(&pool).await;
+    nemu_home::test_support::clear_home_timezone_and_location(&pool).await;
+    nemu_home::test_support::clear_automations(&pool).await;
     nemu_home::identity::write_setting(&pool, REGISTERED_CONTROLLER_ID_SETTING, CONTROLLER_ID)
         .await
         .unwrap();
@@ -207,7 +209,20 @@ impl Home {
 
     /// `action` sealed by `client` with its next counter and sent on `path`.
     pub(super) async fn ask_on(&self, path: RequestPath, client: &Client, action: Value) -> Value {
-        let (sealed, keys) = self.seal(client, action).await;
+        let request_id = uuid::Uuid::new_v4().to_string();
+        self.ask_as(path, client, &request_id, action).await
+    }
+
+    /// `action` under `request_id`, sealed with `client`'s next counter: a
+    /// retry when the same `request_id` was sent before.
+    pub(super) async fn ask_as(
+        &self,
+        path: RequestPath,
+        client: &Client,
+        request_id: &str,
+        action: Value,
+    ) -> Value {
+        let (sealed, keys) = self.seal_as(client, request_id, action).await;
         let reply = handle_sealed_request(&self.relay(), path, &sealed)
             .await
             .expect("Core answers");
@@ -220,12 +235,22 @@ impl Home {
         client: &Client,
         action: Value,
     ) -> (SealedRequest, RequestKeys) {
+        let request_id = uuid::Uuid::new_v4().to_string();
+        self.seal_as(client, &request_id, action).await
+    }
+
+    async fn seal_as(
+        &self,
+        client: &Client,
+        request_id: &str,
+        action: Value,
+    ) -> (SealedRequest, RequestKeys) {
         let counter = self.next_counter(client).await;
         let header = RequestHeader {
             controller_id: CONTROLLER_ID.into(),
             identity_epoch: INITIAL_IDENTITY_EPOCH,
             access_client_id: client.access_client_id.clone(),
-            request_id: uuid::Uuid::new_v4().to_string(),
+            request_id: request_id.to_owned(),
             counter,
             expires_at: u64::try_from(Utc::now().timestamp_millis()).unwrap() + 20_000,
         };

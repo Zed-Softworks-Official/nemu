@@ -6,6 +6,13 @@ import {
     type ApplyUpdateResponse,
     type ApprovedChannelHandoff,
     type AssignRoomRequest,
+    AUTOMATION_READ_REQUESTS,
+    type Automation,
+    type AutomationAttention,
+    type AutomationInput,
+    type AutomationRun,
+    type AutomationRunsPage,
+    type AutomationSummary,
     accessClientApprovalSchema,
     accessClientSchema,
     applyUpdateResponseSchema,
@@ -26,11 +33,14 @@ import {
     type Device,
     type DeviceCommand,
     type DeviceEvent,
+    type DeviceStateFields,
     type HealthTrendPage,
     type HistoryQuery,
     type HistoryQueryRead,
+    type HomeLocation,
     type HomeMeterDesignation,
     type HomeMeterDesignationSelection,
+    type HomeTimezone,
     type HouseholdMember,
     healthTrendPageSchema,
     historyQueryReadSchema,
@@ -54,6 +64,7 @@ import {
     type Room,
     renameDeviceRequestSchema,
     renameRoomRequestSchema,
+    roundCoordinate,
     type SaveMatterWifiRequest,
     type ServiceLogRequest,
     type ServiceLogSnapshot,
@@ -185,6 +196,7 @@ const RELAY_READS: ReadonlySet<ControllerRequest['type']> = new Set<
     'getHealthTrend',
     'getServiceLog',
     'openUpdaterLink',
+    ...AUTOMATION_READ_REQUESTS,
 ])
 
 /**
@@ -430,7 +442,8 @@ export class EnvelopeClient implements ControllerTransport {
     async getSession(): Promise<SessionResponse> {
         const parsed = await this.request({ type: 'getSession' })
         if (parsed.message.type === 'session') {
-            return sessionResponseSchema.parse({ role: parsed.message.role })
+            const { type: _, ...session } = parsed.message
+            return sessionResponseSchema.parse(session)
         }
         this.throwIfCommandError(parsed, "read this session's role")
         throw new Error('Unexpected relay response for getSession')
@@ -882,6 +895,175 @@ export class EnvelopeClient implements ControllerTransport {
         }
         this.throwIfCommandError(parsed, 'leave the Home')
         throw new Error('Unexpected relay response for leaveHome')
+    }
+
+    async listAutomations(): Promise<AutomationSummary[]> {
+        return (
+            await this.expect(
+                { type: 'listAutomations' },
+                'automations',
+                'list Automations'
+            )
+        ).automations
+    }
+
+    async listDeviceStateFields(): Promise<DeviceStateFields[]> {
+        return (
+            await this.expect(
+                { type: 'listDeviceStateFields' },
+                'deviceStateFields',
+                "read the Devices' state fields"
+            )
+        ).devices
+    }
+
+    async getAutomation(automationId: string): Promise<Automation> {
+        return (
+            await this.expect(
+                { type: 'getAutomation', automationId },
+                'automation',
+                'read the Automation'
+            )
+        ).automation
+    }
+
+    async createAutomation(automation: AutomationInput): Promise<Automation> {
+        return (
+            await this.expect(
+                { type: 'createAutomation', automation },
+                'automation',
+                'create the Automation'
+            )
+        ).automation
+    }
+
+    async updateAutomation(
+        automationId: string,
+        automation: AutomationInput
+    ): Promise<Automation> {
+        return (
+            await this.expect(
+                { type: 'updateAutomation', automationId, automation },
+                'automation',
+                'save the Automation'
+            )
+        ).automation
+    }
+
+    async deleteAutomation(automationId: string): Promise<void> {
+        await this.expect(
+            { type: 'deleteAutomation', automationId },
+            'automationDeleted',
+            'delete the Automation'
+        )
+    }
+
+    async setAutomationEnabled(
+        automationId: string,
+        enabled: boolean
+    ): Promise<Automation> {
+        return (
+            await this.expect(
+                { type: 'setAutomationEnabled', automationId, enabled },
+                'automation',
+                enabled ? 'enable the Automation' : 'disable the Automation'
+            )
+        ).automation
+    }
+
+    async runAutomationNow(automationId: string): Promise<AutomationRun> {
+        return (
+            await this.expect(
+                { type: 'runAutomationNow', automationId },
+                'automationRun',
+                'run the Automation'
+            )
+        ).run
+    }
+
+    async listAutomationRuns(
+        automationId: string,
+        page: { cursor?: string; limit?: number } = {}
+    ): Promise<AutomationRunsPage> {
+        const { runs, nextCursor } = await this.expect(
+            { type: 'listAutomationRuns', automationId, ...page },
+            'automationRuns',
+            "list the Automation's runs"
+        )
+        return { runs, nextCursor }
+    }
+
+    async getAutomationAttention(): Promise<AutomationAttention> {
+        const { items, timezone } = await this.expect(
+            { type: 'getAutomationAttention' },
+            'automationAttention',
+            'read what needs attention'
+        )
+        return { items, timezone }
+    }
+
+    async getHomeTimezone(): Promise<HomeTimezone> {
+        const { type: _, ...timezone } = await this.expect(
+            { type: 'getHomeTimezone' },
+            'homeTimezone',
+            'read the Home timezone'
+        )
+        return timezone
+    }
+
+    async setHomeTimezone(timezone: string): Promise<HomeTimezone> {
+        const { type: _, ...reply } = await this.expect(
+            { type: 'setHomeTimezone', timezone },
+            'homeTimezone',
+            'set the Home timezone'
+        )
+        return reply
+    }
+
+    async getHomeLocation(): Promise<HomeLocation | null> {
+        return (
+            await this.expect(
+                { type: 'getHomeLocation' },
+                'homeLocation',
+                'read the Home location'
+            )
+        ).location
+    }
+
+    async setHomeLocation(location: HomeLocation): Promise<HomeLocation> {
+        const { location: saved } = await this.expect(
+            {
+                type: 'setHomeLocation',
+                latitude: roundCoordinate(location.latitude),
+                longitude: roundCoordinate(location.longitude),
+            },
+            'homeLocation',
+            'set the Home location'
+        )
+        if (!saved) throw new Error('The Home location was not saved')
+        return saved
+    }
+
+    async clearHomeLocation(): Promise<void> {
+        await this.expect(
+            { type: 'clearHomeLocation' },
+            'homeLocation',
+            'clear the Home location'
+        )
+    }
+
+    /** Sends `message` and returns its reply of `type`, or throws the refusal. */
+    private async expect<T extends ControllerReply['type']>(
+        message: ControllerRequest,
+        type: T,
+        action: string
+    ): Promise<Extract<ControllerReply, { type: T }>> {
+        const parsed = await this.request(message)
+        if (parsed.message.type === type) {
+            return parsed.message as Extract<ControllerReply, { type: T }>
+        }
+        this.throwIfCommandError(parsed, action)
+        throw new Error(`Unexpected relay response for ${message.type}`)
     }
 
     private throwIfCommandError(parsed: RelayReply, action: string): void {

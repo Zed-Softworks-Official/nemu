@@ -9,6 +9,7 @@ import {
     levelLabel,
     serviceLabel,
     serviceStatusLabel,
+    trustworthyTimeFact,
 } from './system.ts'
 
 const gib = 1024 ** 3
@@ -104,5 +105,27 @@ describe('System reading formatting', () => {
         )
         assert.equal(formatReadingAge(now - 3 * 60_000, now), '3 min ago')
         assert.equal(formatReadingAge(now - 125 * 60_000, now), '2 h 5 min ago')
+    })
+})
+
+describe('Trustworthy time', () => {
+    it('says the clock is synchronized while it is trustworthy', () => {
+        assert.deepEqual(trustworthyTimeFact(true), {
+            value: 'Synchronized',
+            level: 'ok',
+            note: null,
+        })
+    })
+
+    it('warns that time-based Automations are paused while it is not', () => {
+        assert.deepEqual(trustworthyTimeFact(false), {
+            value: 'Not synchronized',
+            level: 'warning',
+            note: 'Time-based Automations are paused until the Controller clock synchronizes.',
+        })
+    })
+
+    it('shows nothing for a Controller that predates it', () => {
+        assert.equal(trustworthyTimeFact(undefined), null)
     })
 })

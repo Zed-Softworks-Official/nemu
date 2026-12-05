@@ -210,6 +210,9 @@ pub struct SystemStatus {
     pub host: HostStatus,
     pub storage: Storage,
     pub services: Vec<ServiceReport>,
+    /// Whether the Controller clock is trustworthy (ADR-0048). Time
+    /// triggers pause while it isn't.
+    pub trustworthy_time: bool,
 }
 
 /// The CPU busy share between the last two samples, and since when it has
@@ -556,6 +559,7 @@ pub async fn read_system_status(home: &Home, auth: &AuthenticatedClient) -> Resu
             history.map(|view| view.budget_bytes),
         ),
         services,
+        trustworthy_time: home.trustworthy_time.is_trustworthy(),
     })
 }
 

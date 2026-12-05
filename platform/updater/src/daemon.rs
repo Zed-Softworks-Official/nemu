@@ -23,6 +23,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::clock_sync::{ClockSync, ClockSyncSource, KernelClockSync};
 use crate::link::{LinkAnswer, UpdaterLinks};
 use crate::{ReleaseChannel, ReleaseStatus};
 
@@ -65,6 +66,9 @@ pub enum Request {
     CanaryConvexSiteUrl {
         channel: ReleaseChannel,
     },
+    /// Whether the host's NTP has synchronized the clock (ADR-0048). It only
+    /// reads; nothing sets the clock.
+    ClockSync,
 }
 
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -102,6 +106,13 @@ pub enum Response {
         ok: bool,
         error: String,
     },
+    /// Before [`Response::CanaryConvex`]: untagged, that variant's optional
+    /// field would read any `{"ok": true}` answer as its own.
+    ClockSync {
+        ok: bool,
+        #[serde(rename = "clockSync")]
+        clock_sync: ClockSync,
+    },
     CanaryConvex {
         ok: bool,
         #[serde(rename = "canaryConvexSiteUrl")]
@@ -129,6 +140,7 @@ pub trait UpdaterOps: Send + Sync {
     fn switch_channel(&self, channel: ReleaseChannel) -> Result<SwitchOutcome, String>;
     fn open_link(&self, client: &str, offer: &str) -> Result<LinkAnswer, String>;
     fn canary_convex_site_url(&self, channel: ReleaseChannel) -> Result<Option<String>, String>;
+    fn clock_sync(&self) -> ClockSync;
 }
 
 /// Answers one request line.
@@ -171,6 +183,10 @@ pub fn handle_line(line: &str, ops: &dyn UpdaterOps) -> Response {
                     canary_convex_site_url,
                 })
         }
+        Request::ClockSync => Ok(Response::ClockSync {
+            ok: true,
+            clock_sync: ops.clock_sync(),
+        }),
     };
     result.unwrap_or_else(Response::error)
 }
@@ -393,6 +409,10 @@ impl UpdaterOps for HostOps {
         })
         .map_err(|error| error.to_string())
     }
+
+    fn clock_sync(&self) -> ClockSync {
+        KernelClockSync.clock_sync()
+    }
 }
 
 #[cfg(test)]
@@ -499,6 +519,11 @@ mod tests {
             Ok((channel == ReleaseChannel::Canary)
                 .then(|| "https://canary-convex.example.site".to_string()))
         }
+
+        fn clock_sync(&self) -> crate::ClockSync {
+            self.calls.lock().unwrap().push("clockSync".into());
+            crate::ClockSync::Synchronized
+        }
     }
 
     #[test]
@@ -557,6 +582,10 @@ mod tests {
             Response::CanaryConvex {
                 ok: true,
                 canary_convex_site_url: Some("https://canary-convex.example.site".into()),
+            },
+            Response::ClockSync {
+                ok: true,
+                clock_sync: crate::ClockSync::NotSynchronized,
             },
         ];
         for answer in answers {
@@ -639,6 +668,13 @@ mod tests {
             }
         );
         assert_eq!(
+            handle_line(r#"{"op":"clockSync"}"#, &fake),
+            Response::ClockSync {
+                ok: true,
+                clock_sync: crate::ClockSync::Synchronized
+            }
+        );
+        assert_eq!(
             *fake.calls.lock().unwrap(),
             [
                 "status",
@@ -648,7 +684,8 @@ mod tests {
                 "install:0.1.2",
                 "rollback",
                 "switch:canary",
-                "openLink:access-client-1"
+                "openLink:access-client-1",
+                "clockSync"
             ]
         );
     }
@@ -729,6 +766,33 @@ mod tests {
             0o600
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    mod clock {
+        use serde_json::json;
+
+        use super::super::handle_line;
+        use crate::ClockSync;
+        use crate::test_support::*;
+
+        /// Core asks whether the host's NTP has synchronized the clock
+        /// (ADR-0048); the fake host stands in for the kernel's answer.
+        #[test]
+        fn the_clock_sync_request_answers_the_hosts_ntp_status() {
+            let home = TempHome::new();
+            let daemon = FakeDaemon::reader(home.path());
+            let answer =
+                || serde_json::to_value(handle_line(r#"{"op":"clockSync"}"#, &daemon)).unwrap();
+
+            for (host, wire) in [
+                (ClockSync::Synchronized, "synchronized"),
+                (ClockSync::NotSynchronized, "notSynchronized"),
+                (ClockSync::Unknown, "unknown"),
+            ] {
+                *daemon.world.clock_sync.lock().unwrap() = host;
+                assert_eq!(answer(), json!({"ok": true, "clockSync": wire}));
+            }
+        }
     }
 
     mod updates {

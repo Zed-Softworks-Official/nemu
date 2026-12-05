@@ -385,10 +385,12 @@ impl CapabilityPushes {
                 event = self.events.recv(), if events_open => match event {
                     Ok(event) if relay_pushes(&event) => self.seal(&event).await,
                     Ok(_) => continue,
-                    // Progress is transient: a skipped step is followed by the next.
+                    // Commissioning progress is transient: a skipped step is
+                    // followed by the next. The others are not, so clients
+                    // read them again.
                     Err(RecvError::Lagged(skipped)) => {
-                        debug!(skipped, "commissioning pushes lagged");
-                        continue;
+                        warn!(skipped, "Home event pushes lagged; telling clients to read again");
+                        self.seal(&DeviceEvent::HomeEventsMissed).await
                     }
                     Err(RecvError::Closed) => {
                         events_open = false;
@@ -403,10 +405,19 @@ impl CapabilityPushes {
     }
 }
 
-/// Whether a Home event goes to the watches. Only the Protocol-neutral
-/// commissioning step does: capability changes come from their own
-/// subscription, and the older commissioning and interview events carry free
-/// text, so they stay on the LAN WebSocket.
+/// Whether a Home event goes to the watches. The Protocol-neutral
+/// commissioning step, Automation changes and finished runs (ids only), and
+/// the Home setting and Automation attention changes do: capability changes
+/// come from their own subscription, and the older commissioning and
+/// interview events carry free text, so they stay on the LAN WebSocket.
 fn relay_pushes(event: &DeviceEvent) -> bool {
-    matches!(event, DeviceEvent::CommissioningStep(_))
+    matches!(
+        event,
+        DeviceEvent::CommissioningStep(_)
+            | DeviceEvent::AutomationChanged { .. }
+            | DeviceEvent::AutomationRunFinished { .. }
+            | DeviceEvent::HomeTimezoneChanged
+            | DeviceEvent::HomeLocationChanged
+            | DeviceEvent::AutomationAttentionChanged
+    )
 }

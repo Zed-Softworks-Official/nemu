@@ -17,6 +17,12 @@ import {
     type ApplyUpdateResponse,
     type ApprovedChannelHandoff,
     type AssignRoomRequest,
+    type Automation,
+    type AutomationAttention,
+    type AutomationInput,
+    type AutomationRun,
+    type AutomationRunsPage,
+    type AutomationSummary,
     type ChannelHandoffRequest,
     type CommandResult,
     type CommissioningProgress,
@@ -27,11 +33,14 @@ import {
     type Device,
     type DeviceCommand,
     type DeviceEvent,
+    type DeviceStateFields,
     type HealthTrend,
     type HealthTrendPage,
     type HistoryQuery,
     type HistoryQueryRead,
+    type HomeLocation,
     type HomeMeterDesignation,
+    type HomeTimezone,
     type HouseholdMember,
     type IdentifyResponse,
     type LanUpdateStatus,
@@ -74,6 +83,7 @@ import {
 } from './access-client-keys.ts'
 import type { ChannelHandoffGrant } from './channel-handoff.ts'
 import type { ControllerConnectors } from './connection.ts'
+import { FakeAutomations } from './fake-automations.ts'
 import type {
     ControllerTransport,
     ServiceLogTail,
@@ -98,6 +108,11 @@ export type FakeControllerOptions = {
     homeMeter?: HomeMeterDesignation | null
     /** This Membership's role. Defaults to `member`. */
     role?: SessionRole
+    /**
+     * Features announced in the session. Defaults to `['automations']`;
+     * `[]` acts as an older Controller.
+     */
+    features?: string[]
 }
 
 type TransportMode = 'lan' | 'relay'
@@ -227,6 +242,17 @@ export class FakeController {
 
     /** This Membership's role, reported by `getSession` over LAN and Relay. */
     role: SessionRole
+    /**
+     * Features announced in the session. Without `automations`, every
+     * Automation, Home timezone and Home location request answers
+     * `unsupported_action`, as an older Controller does.
+     */
+    features: string[]
+    /**
+     * Automations, runs, the attention summary, the Home timezone and the
+     * Home location this Controller keeps (NEM-410).
+     */
+    readonly automations: FakeAutomations
     /** The System status Core returns, the same for every Membership. */
     systemStatus: SystemStatus = healthySystemStatus()
     /** Transports that carried a System status read. */
@@ -337,6 +363,12 @@ export class FakeController {
         this.rooms = options.rooms ?? []
         this.homeMeter = options.homeMeter ?? null
         this.role = options.role ?? 'member'
+        this.features = options.features ?? ['automations']
+        this.automations = new FakeAutomations({
+            devices: () => this.devices,
+            role: () => this.role,
+            emit: (event) => this.emit(event),
+        })
     }
 
     /** The session's Membership role; an inactive Membership is refused. */
@@ -348,7 +380,7 @@ export class FakeController {
                 403
             )
         }
-        return { role: this.role }
+        return { role: this.role, features: [...this.features] }
     }
 
     identity(): IdentifyResponse {
@@ -1369,6 +1401,108 @@ export class FakeTransport implements ControllerTransport {
         return this.controller.setup(type, this.mode, apply)
     }
 
+    async listAutomations(): Promise<AutomationSummary[]> {
+        return this.automation('listAutomations', (a) => a.list())
+    }
+
+    async listDeviceStateFields(): Promise<DeviceStateFields[]> {
+        return this.automation('listDeviceStateFields', (a) =>
+            a.deviceStateFields()
+        )
+    }
+
+    async getAutomation(automationId: string): Promise<Automation> {
+        return this.automation('getAutomation', (a) => a.get(automationId))
+    }
+
+    async createAutomation(automation: AutomationInput): Promise<Automation> {
+        return this.automation('createAutomation', (a) => a.create(automation))
+    }
+
+    async updateAutomation(
+        automationId: string,
+        automation: AutomationInput
+    ): Promise<Automation> {
+        return this.automation('updateAutomation', (a) =>
+            a.update(automationId, automation)
+        )
+    }
+
+    async deleteAutomation(automationId: string): Promise<void> {
+        this.automation('deleteAutomation', (a) => a.delete(automationId))
+    }
+
+    async setAutomationEnabled(
+        automationId: string,
+        enabled: boolean
+    ): Promise<Automation> {
+        return this.automation('setAutomationEnabled', (a) =>
+            a.setEnabled(automationId, enabled)
+        )
+    }
+
+    async runAutomationNow(automationId: string): Promise<AutomationRun> {
+        return this.automation('runAutomationNow', (a) =>
+            a.runNow(automationId)
+        )
+    }
+
+    async listAutomationRuns(
+        automationId: string,
+        page?: { cursor?: string; limit?: number }
+    ): Promise<AutomationRunsPage> {
+        return this.automation('listAutomationRuns', (a) =>
+            a.listRuns(automationId, page)
+        )
+    }
+
+    async getAutomationAttention(): Promise<AutomationAttention> {
+        return this.automation('getAutomationAttention', (a) => a.attention())
+    }
+
+    async getHomeTimezone(): Promise<HomeTimezone> {
+        return this.automation('getHomeTimezone', (a) => a.homeTimezone())
+    }
+
+    async setHomeTimezone(timezone: string): Promise<HomeTimezone> {
+        return this.automation('setHomeTimezone', (a) =>
+            a.setTimezone(timezone)
+        )
+    }
+
+    async getHomeLocation(): Promise<HomeLocation | null> {
+        return this.automation('getHomeLocation', (a) =>
+            a.location ? { ...a.location } : null
+        )
+    }
+
+    async setHomeLocation(location: HomeLocation): Promise<HomeLocation> {
+        return this.automation('setHomeLocation', (a) =>
+            a.setLocation(location)
+        )
+    }
+
+    async clearHomeLocation(): Promise<void> {
+        this.automation('clearHomeLocation', (a) => a.clearLocation())
+    }
+
+    /**
+     * As Core answers an Automation, Home timezone or Home location request:
+     * `unsupported_action` from a Controller without the feature.
+     */
+    private automation<T>(type: string, apply: (a: FakeAutomations) => T): T {
+        this.authorize()
+        if (!this.controller.features.includes('automations')) {
+            throw new SignedRefusal(
+                'unsupported_action',
+                `This Controller does not support ${JSON.stringify(type)}. Update the Controller.`
+            )
+        }
+        this.controller.requireActiveMembership()
+        this.controller.automations.requests.push({ type, via: this.mode })
+        return apply(this.controller.automations)
+    }
+
     async getSession(): Promise<SessionResponse> {
         this.authorize()
         this.controller.sessionRequests.push(this.mode)
@@ -1603,6 +1737,7 @@ export function healthySystemStatus(): SystemStatus {
                 since,
             })
         ),
+        trustworthyTime: true,
     }
 }
 
@@ -1765,5 +1900,6 @@ export function fakeAccessClientKeyStore(
 }
 
 export { createMemoryAccessClientKeyStore } from './access-client-keys.ts'
+export { FakeAutomations } from './fake-automations.ts'
 export type { FakePairingControllerOptions } from './fake-pairing-controller.ts'
 export { FakePairingController } from './fake-pairing-controller.ts'

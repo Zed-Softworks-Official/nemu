@@ -57,6 +57,7 @@ import {
 } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { HomeTimeAndPlace } from '~/components/dashboard/home-time-and-place'
 import { PageHeader } from '~/components/dashboard/page-header'
 import { env } from '~/env'
 import { dashboardKeyStore } from '~/lib/access-client-keys'
@@ -640,6 +641,8 @@ export default function SettingsPage() {
                             </Button>
                         </CardContent>
                     </Card>
+
+                    <HomeTimeAndPlace />
                 </div>
 
                 <div className="space-y-5">

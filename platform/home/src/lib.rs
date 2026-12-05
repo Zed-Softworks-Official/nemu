@@ -10,6 +10,7 @@ pub mod access;
 pub mod access_clients;
 pub mod account_proof;
 pub mod audit;
+pub mod automations;
 pub mod caller;
 pub mod canary_convex;
 pub mod capabilities;
@@ -25,6 +26,8 @@ mod error;
 pub mod events;
 pub mod health;
 pub mod health_trend;
+pub mod home_location;
+pub mod home_timezone;
 pub mod identity;
 pub mod ledger;
 pub mod members;
@@ -38,6 +41,7 @@ mod state;
 pub mod system;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
+pub mod trustworthy_time;
 pub mod updater_control;
 pub mod updates;
 

@@ -34,6 +34,16 @@ export type {
     PairingMethod,
 } from './access-client-pairing.ts'
 export { createAccessClientPairing } from './access-client-pairing.ts'
+export {
+    type AttentionDismissalStore,
+    attentionBannerText,
+    attentionItemKey,
+    createMemoryAttentionDismissalStore,
+    keptDismissals,
+    MAX_ATTENTION_DISMISSALS,
+    textAttentionDismissalStore,
+} from './attention-banners.ts'
+export { useAutomationAttention } from './automation-attention.ts'
 export type {
     ChannelHandoffGrant,
     ChannelHandoffOffer,
@@ -99,6 +109,8 @@ export {
     useAccessClientApprovals,
     useCapabilityState,
     useController,
+    useControllerFeature,
+    useControllerSession,
     useDevicePairing,
     useDevices,
 } from './provider.tsx'
@@ -113,6 +125,7 @@ export {
     discardLegacyClientTokens,
     getRememberedControllerId,
     setRememberedControllerId,
+    webAttentionDismissalStore,
     webUpdateMemoryStore,
 } from './storage.ts'
 export type { LocalLinkOptions } from './transports/local-link.ts'

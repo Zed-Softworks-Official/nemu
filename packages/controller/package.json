@@ -5,14 +5,22 @@
     "type": "module",
     "exports": {
         ".": "./src/index.ts",
+        "./automation-checks": "./src/automation-checks.ts",
+        "./automation-draft": "./src/automation-draft.ts",
+        "./automation-hooks": "./src/automation-hooks.ts",
+        "./automation-pushes": "./src/automation-pushes.ts",
+        "./automation-text": "./src/automation-text.ts",
         "./energy": "./src/energy.ts",
+        "./home-time-and-place": "./src/home-time-and-place.ts",
         "./system": "./src/system.ts",
         "./testing": "./src/testing.ts",
+        "./timezones": "./src/timezones.ts",
         "./update-copy": "./src/update-copy.ts"
     },
     "scripts": {
         "check-types": "tsc --noEmit",
-        "test": "node --experimental-strip-types --test \"src/**/*.test.ts\""
+        "generate-timezones": "node --experimental-strip-types scripts/generate-timezones.ts",
+        "test": "node --experimental-strip-types --test \"src/**/*.test.ts\" \"scripts/**/*.test.ts\""
     },
     "dependencies": {
         "@nemu/protocol": "workspace:*",

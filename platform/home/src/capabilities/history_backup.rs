@@ -27,7 +27,10 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::audit::{self, AuditKind, AuditWrite};
+use crate::automations::store::{self as automations, AutomationRow, RestoredAutomations};
 use crate::caller::AuthenticatedClient;
+use crate::events::DeviceEvent;
+use crate::home_location::{self, ArchivedHomeLocation};
 use crate::identity::ControllerIdentity;
 use crate::pairing::members::find_member_by_user_id;
 use crate::pairing::tombstones::{
@@ -343,6 +346,14 @@ pub(crate) struct HistorySnapshot {
     /// are never filtered by retention. Absent in older archives.
     #[serde(default)]
     pub(crate) access_client_tombstones: Vec<ArchivedAccessClientTombstone>,
+    /// The Home location (NEM-415), so a restored Home keeps its sunrise and
+    /// sunset. Absent in older archives.
+    #[serde(default)]
+    pub(crate) home_location: Option<ArchivedHomeLocation>,
+    /// The Home's Automations (NEM-416), without their runs. Absent in
+    /// older archives.
+    #[serde(default)]
+    pub(crate) automations: Vec<AutomationRow>,
 }
 
 impl Default for HistorySnapshot {
@@ -363,6 +374,8 @@ impl Default for HistorySnapshot {
             designation_periods: Vec::new(),
             budget: None,
             access_client_tombstones: Vec::new(),
+            home_location: None,
+            automations: Vec::new(),
         }
     }
 }
@@ -722,15 +735,8 @@ fn merge_snapshot(
         }
     }
 
-    let mut timezone_periods = current.timezone_periods.clone();
-    for period in &archive.timezone_periods {
-        if !timezone_periods
-            .iter()
-            .any(|existing| existing.effective_from == period.effective_from)
-        {
-            timezone_periods.push(period.clone());
-        }
-    }
+    let timezone_periods =
+        merge_timezone_periods(&current.timezone_periods, &archive.timezone_periods);
 
     let mut designation_periods = current.designation_periods.clone();
     for period in &archive.designation_periods {
@@ -778,7 +784,35 @@ fn merge_snapshot(
         designation_periods,
         budget: archive.budget.clone().or(current.budget.clone()),
         access_client_tombstones,
+        // A location the Home already has was set on purpose; keep it.
+        home_location: current.home_location.or(archive.home_location),
+        automations: automations::merge_archived(&current.automations, &archive.automations),
     }
+}
+
+/// The Home's own timezone periods, with the backup's from before them. A
+/// timezone the Home has was set on purpose, so from its first period on the
+/// Home's timeline wins; a backup period that runs past that start ends
+/// there. The periods never overlap, so at most one is open.
+fn merge_timezone_periods(
+    current: &[ArchivedTimezonePeriod],
+    archive: &[ArchivedTimezonePeriod],
+) -> Vec<ArchivedTimezonePeriod> {
+    let Some(first) = current.iter().map(|period| period.effective_from).min() else {
+        return archive.to_vec();
+    };
+    let earlier = archive
+        .iter()
+        .filter(|period| period.effective_from < first)
+        .map(|period| ArchivedTimezonePeriod {
+            effective_until: Some(
+                period
+                    .effective_until
+                    .map_or(first, |until| until.min(first)),
+            ),
+            ..period.clone()
+        });
+    current.iter().cloned().chain(earlier).collect()
 }
 
 fn remap(ids: &HashMap<Uuid, Uuid>, id: Uuid) -> Uuid {
@@ -1161,7 +1195,7 @@ pub async fn import_for_client(
     state: &Home,
     auth: &AuthenticatedClient,
     archive_b64: &str,
-) -> Result<(), BackupClientError> {
+) -> Result<RestoredAutomations, BackupClientError> {
     let (role, status) = caller_membership(state, auth).await?;
     authorize_history_backup(&role, &status)?;
     let bytes = BASE64
@@ -1189,15 +1223,27 @@ pub async fn import_for_client(
         resumed_at,
         actor.as_deref(),
     )?;
+    let timezone_changed = restored.snapshot.timezone_periods != current.timezone_periods;
+    let location_changed = restored.snapshot.home_location != current.home_location;
     let conn = state
         .db
         .get()
         .await
         .map_err(|_| BackupClientError::Failed)?;
-    conn.interact(move |conn| apply_history_restore(conn, &restored.snapshot, &restored.audit))
+    let automations = conn
+        .interact(move |conn| apply_history_restore(conn, &restored.snapshot, &restored.audit))
         .await
         .map_err(|_| BackupClientError::Failed)?
-        .map_err(|_| BackupClientError::Failed)
+        .map_err(|_| BackupClientError::Failed)?;
+    automations::announce_restored(state, &automations);
+    // Open clients read the Home timezone and location again.
+    if timezone_changed {
+        state.emit(DeviceEvent::HomeTimezoneChanged);
+    }
+    if location_changed {
+        state.emit(DeviceEvent::HomeLocationChanged);
+    }
+    Ok(automations)
 }
 
 async fn caller_membership(
@@ -1239,6 +1285,8 @@ fn load_history_snapshot(
         designation_periods: load_designations(conn)?,
         budget: load_budget(conn)?,
         access_client_tombstones: load_tombstones_on(conn)?,
+        home_location: home_location::load_archived(conn)?,
+        automations: automations::load_archived(conn)?,
         capabilities,
     })
 }
@@ -1247,7 +1295,7 @@ fn apply_history_restore(
     conn: &mut PgConnection,
     snapshot: &HistorySnapshot,
     audit: &AuditWrite,
-) -> Result<(), diesel::result::Error> {
+) -> Result<RestoredAutomations, diesel::result::Error> {
     conn.transaction(|conn| {
         for capability in &snapshot.capabilities {
             insert_capability(conn, capability)?;
@@ -1289,8 +1337,12 @@ fn apply_history_restore(
             insert_budget(conn, budget)?;
         }
         restore_tombstones_on(conn, &snapshot.access_client_tombstones)?;
+        if let Some(location) = &snapshot.home_location {
+            home_location::restore_on(conn, location)?;
+        }
+        let restored = automations::restore_on(conn, &snapshot.automations)?;
         audit::insert_on(conn, audit)?;
-        Ok(())
+        Ok(restored)
     })
 }
 
@@ -2429,7 +2481,69 @@ mod tests {
             }),
             // Revoked years ago: tombstones never age out.
             access_client_tombstones: vec![tombstone(80, backup - Duration::days(3650))],
+            home_location: Some(home_location(51.51, -0.13, backup)),
+            automations: Vec::new(),
         }
+    }
+
+    fn home_location(
+        latitude: f64,
+        longitude: f64,
+        updated_at: DateTime<Utc>,
+    ) -> ArchivedHomeLocation {
+        ArchivedHomeLocation {
+            latitude,
+            longitude,
+            updated_at,
+        }
+    }
+
+    #[test]
+    fn a_restore_brings_back_the_home_location_unless_the_home_has_one() {
+        let backup = at_backup();
+        let source = rich_history();
+        let bytes = export_history("owner", "active", &source, &key(), backup).unwrap();
+        let restore_onto = |current: &HistorySnapshot| {
+            import_history(
+                "owner",
+                "active",
+                current,
+                &bytes,
+                &key(),
+                backup + Duration::hours(1),
+                Some("owner-1"),
+            )
+            .unwrap()
+            .snapshot
+            .home_location
+        };
+
+        assert_eq!(
+            restore_onto(&HistorySnapshot::default()),
+            source.home_location
+        );
+        let elsewhere = home_location(48.86, 2.35, backup + Duration::minutes(5));
+        let current = HistorySnapshot {
+            home_location: Some(elsewhere),
+            ..HistorySnapshot::default()
+        };
+        assert_eq!(restore_onto(&current), Some(elsewhere));
+    }
+
+    #[test]
+    fn archives_from_before_the_home_location_still_open() {
+        let mut document = serde_json::to_value(HistorySnapshot::default()).unwrap();
+        document.as_object_mut().unwrap().remove("home_location");
+        let snapshot: HistorySnapshot = serde_json::from_value(document).unwrap();
+        assert_eq!(snapshot.home_location, None);
+    }
+
+    #[test]
+    fn archives_from_before_automations_still_open() {
+        let mut document = serde_json::to_value(HistorySnapshot::default()).unwrap();
+        document.as_object_mut().unwrap().remove("automations");
+        let snapshot: HistorySnapshot = serde_json::from_value(document).unwrap();
+        assert!(snapshot.automations.is_empty());
     }
 
     fn tombstone(id: u128, revoked_at: DateTime<Utc>) -> ArchivedAccessClientTombstone {

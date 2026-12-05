@@ -1,8 +1,10 @@
 import {
     type AccessClientKeyStore,
+    type AttentionDismissalStore,
     createSecretAccessClientKeyStore,
     type LastSeenUpdate,
     lastSeenUpdateSchema,
+    textAttentionDismissalStore,
     type UpdateMemoryStore,
 } from '@nemu/controller'
 import { isControllerId } from '@nemu/protocol/relay-crypto'
@@ -246,4 +248,15 @@ export async function forgetOldControllerIds(accountId: string): Promise<void> {
     for (const controllerId of oldIds) {
         await keyStore.clear(controllerId)
     }
+}
+
+/** The Automation banners this Account dismissed on this phone (NEM-422). */
+export function createSecureAttentionDismissalStore(
+    accountId: string
+): AttentionDismissalStore {
+    const key = accountKey(accountId, 'dismissed-automation-banners')
+    return textAttentionDismissalStore(
+        () => SecureStore.getItem(key),
+        (text) => SecureStore.setItem(key, text)
+    )
 }

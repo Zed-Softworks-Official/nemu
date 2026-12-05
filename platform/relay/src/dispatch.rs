@@ -12,6 +12,7 @@ use uuid::Uuid;
 use nemu_home::Error;
 use nemu_home::access::{leave_home, revoke_current};
 use nemu_home::access_clients::{list_household_access_clients, revoke_household_access_client};
+use nemu_home::automations;
 use nemu_home::caller::AuthenticatedClient;
 use nemu_home::commands::execute_set;
 use nemu_home::events::DeviceEvent;
@@ -250,6 +251,65 @@ pub(crate) enum ControllerRequest {
     /// [`LocalLinkOnly`]: a browser's offer for a link to the Updater.
     #[serde(rename = "openUpdaterLink")]
     OpenUpdaterLink { offer: String },
+    #[serde(rename = "getHomeTimezone")]
+    GetHomeTimezone,
+    /// Owner-only.
+    #[serde(rename = "setHomeTimezone")]
+    SetHomeTimezone { timezone: String },
+    #[serde(rename = "getHomeLocation")]
+    GetHomeLocation,
+    /// Owner-only. Core rounds the coordinates before storing them.
+    #[serde(rename = "setHomeLocation")]
+    SetHomeLocation { latitude: f64, longitude: f64 },
+    /// Owner-only.
+    #[serde(rename = "clearHomeLocation")]
+    ClearHomeLocation,
+    #[serde(rename = "listDeviceStateFields")]
+    ListDeviceStateFields,
+    #[serde(rename = "listAutomations")]
+    ListAutomations,
+    #[serde(rename = "getAutomation")]
+    GetAutomation {
+        #[serde(rename = "automationId")]
+        automation_id: Uuid,
+    },
+    #[serde(rename = "createAutomation")]
+    CreateAutomation {
+        automation: nemu_home::automations::model::AutomationInput,
+    },
+    #[serde(rename = "updateAutomation")]
+    UpdateAutomation {
+        #[serde(rename = "automationId")]
+        automation_id: Uuid,
+        automation: nemu_home::automations::model::AutomationInput,
+    },
+    #[serde(rename = "deleteAutomation")]
+    DeleteAutomation {
+        #[serde(rename = "automationId")]
+        automation_id: Uuid,
+    },
+    #[serde(rename = "setAutomationEnabled")]
+    SetAutomationEnabled {
+        #[serde(rename = "automationId")]
+        automation_id: Uuid,
+        enabled: bool,
+    },
+    #[serde(rename = "runAutomationNow")]
+    RunAutomationNow {
+        #[serde(rename = "automationId")]
+        automation_id: Uuid,
+    },
+    #[serde(rename = "listAutomationRuns")]
+    ListAutomationRuns {
+        #[serde(rename = "automationId")]
+        automation_id: Uuid,
+        #[serde(default)]
+        cursor: Option<String>,
+        #[serde(default)]
+        limit: Option<automations::runs::RunsPageLimit>,
+    },
+    #[serde(rename = "getAutomationAttention")]
+    GetAutomationAttention,
 }
 
 impl ControllerRequest {
@@ -279,6 +339,13 @@ impl ControllerRequest {
                 | ControllerRequest::TailServiceLog { .. }
                 | ControllerRequest::EndServiceLogTail { .. }
                 | ControllerRequest::OpenUpdaterLink { .. }
+                | ControllerRequest::GetHomeTimezone
+                | ControllerRequest::GetHomeLocation
+                | ControllerRequest::ListDeviceStateFields
+                | ControllerRequest::ListAutomations
+                | ControllerRequest::GetAutomation { .. }
+                | ControllerRequest::ListAutomationRuns { .. }
+                | ControllerRequest::GetAutomationAttention
         )
     }
 
@@ -439,7 +506,7 @@ pub(crate) async fn dispatch(
             ref payload,
         } => {
             let result = match Uuid::parse_str(device_id) {
-                Ok(id) => execute_set(&state.home, command_ledger_id, id, payload.clone()).await,
+                Ok(id) => execute_set(&state.home, command_ledger_id, id, payload.clone(), 0).await,
                 Err(_) => Err(nemu_home::commands::CommandError::DeviceNotFound),
             };
             match result {
@@ -526,6 +593,80 @@ pub(crate) async fn dispatch(
                 Err(error) => error_message(error.code(), error.message()),
             }
         }
+        ControllerRequest::GetHomeTimezone => body_outcome(
+            "homeTimezone",
+            nemu_home::home_timezone::read_for_client(&state.home, auth).await,
+        ),
+        ControllerRequest::SetHomeTimezone { timezone } => body_outcome(
+            "homeTimezone",
+            nemu_home::home_timezone::set_for_client(&state.home, auth, &timezone).await,
+        ),
+        ControllerRequest::GetHomeLocation => body_outcome(
+            "homeLocation",
+            nemu_home::home_location::read_for_client(&state.home, auth).await,
+        ),
+        ControllerRequest::SetHomeLocation {
+            latitude,
+            longitude,
+        } => body_outcome(
+            "homeLocation",
+            nemu_home::home_location::set_for_client(&state.home, auth, latitude, longitude).await,
+        ),
+        ControllerRequest::ClearHomeLocation => body_outcome(
+            "homeLocation",
+            nemu_home::home_location::clear_for_client(&state.home, auth).await,
+        ),
+        ControllerRequest::ListDeviceStateFields => body_outcome(
+            "deviceStateFields",
+            nemu_home::devices::list_state_fields_for_client(&state.home, auth).await,
+        ),
+        ControllerRequest::ListAutomations => body_outcome(
+            "automations",
+            automations::list_for_client(&state.home, auth).await,
+        ),
+        ControllerRequest::GetAutomation { automation_id } => body_outcome(
+            "automation",
+            automations::get_for_client(&state.home, auth, automation_id).await,
+        ),
+        ControllerRequest::CreateAutomation { automation } => body_outcome(
+            "automation",
+            automations::create_for_client(&state.home, auth, automation).await,
+        ),
+        ControllerRequest::UpdateAutomation {
+            automation_id,
+            automation,
+        } => body_outcome(
+            "automation",
+            automations::update_for_client(&state.home, auth, automation_id, automation).await,
+        ),
+        ControllerRequest::DeleteAutomation { automation_id } => body_outcome(
+            "automationDeleted",
+            automations::delete_for_client(&state.home, auth, automation_id).await,
+        ),
+        ControllerRequest::SetAutomationEnabled {
+            automation_id,
+            enabled,
+        } => body_outcome(
+            "automation",
+            automations::set_enabled_for_client(&state.home, auth, automation_id, enabled).await,
+        ),
+        ControllerRequest::RunAutomationNow { automation_id } => body_outcome(
+            "automationRun",
+            automations::run_now_for_client(&state.home, auth, automation_id).await,
+        ),
+        ControllerRequest::ListAutomationRuns {
+            automation_id,
+            cursor,
+            limit,
+        } => body_outcome(
+            "automationRuns",
+            automations::list_runs_for_client(&state.home, auth, automation_id, cursor, limit)
+                .await,
+        ),
+        ControllerRequest::GetAutomationAttention => body_outcome(
+            "automationAttention",
+            automations::attention_for_client(&state.home, auth).await,
+        ),
         ControllerRequest::GetHomeMeterDesignation => {
             match nemu_home::capabilities::home_meter::read_designation_for_client(
                 &state.home,
@@ -577,9 +718,10 @@ pub(crate) async fn dispatch(
             )
             .await
             {
-                Ok(()) => json!({
+                Ok(restored) => json!({
                     "type": "historyBackupRestored",
                     "requestId": request_id,
+                    "automationsNotRestored": restored.not_restored,
                 }),
                 Err(error) => error_message(error.code(), error.message()),
             }

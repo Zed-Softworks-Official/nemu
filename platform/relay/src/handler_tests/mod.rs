@@ -34,6 +34,7 @@ async fn empty_home() -> DbPool {
     test_support::clear_memberships(&pool).await;
     test_support::clear_rooms(&pool).await;
     test_support::clear_health_trend(&pool).await;
+    test_support::clear_automations(&pool).await;
     pool
 }
 
@@ -249,7 +250,10 @@ async fn a_sealed_request_is_answered_as_its_access_client() {
     assert!(!on_the_wire.contains("getSession"), "{on_the_wire}");
 
     let reply = home.exchange(&client, &sent).await;
-    assert_eq!(reply, json!({ "type": "session", "role": "owner" }));
+    assert_eq!(
+        reply,
+        json!({ "type": "session", "role": "owner", "features": ["automations"] })
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -272,7 +276,7 @@ async fn requests_sent_together_on_one_local_link_are_each_answered_once() {
     for (sent, reply) in sent.iter().zip(replies) {
         assert_eq!(
             client.open(sent, reply),
-            json!({ "type": "session", "role": "owner" })
+            json!({ "type": "session", "role": "owner", "features": ["automations"] })
         );
     }
     // A true replay is still refused.
@@ -1366,6 +1370,53 @@ async fn a_push_goes_down_an_open_local_link_and_never_also_over_the_relay() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_home_timezone_or_location_change_is_pushed_to_every_watcher() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    test_support::clear_home_timezone_and_location(&home.state().home.db).await;
+    let mut owner = home.client("user_owner", "owner", 1).await;
+    let mut member = home.client("user_member", "member", 2).await;
+    let mut relay = push_loop(&home);
+    let mut owner_watch = owner.watch(&home, "owner-relay", None).await;
+    let mut member_watch = member.watch(&home, "member-relay", None).await;
+
+    for (n, (action, pushed)) in [
+        (
+            json!({ "type": "setHomeTimezone", "timezone": "Europe/London" }),
+            "homeTimezoneChanged",
+        ),
+        (
+            json!({ "type": "setHomeLocation", "latitude": 51.5, "longitude": -0.1 }),
+            "homeLocationChanged",
+        ),
+        (
+            json!({ "type": "clearHomeLocation" }),
+            "homeLocationChanged",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let sent = owner.seal(&format!("change-{n}"), action);
+        home.exchange(&owner, &sent).await;
+        let mut by_watch = std::collections::HashMap::new();
+        for _ in 0..2 {
+            let push = next_push(&mut relay).await;
+            by_watch.insert(push.header.request_id.clone(), push);
+        }
+        assert_eq!(
+            owner.open_push(&mut owner_watch, &by_watch["owner-relay"]),
+            json!({ "type": pushed })
+        );
+        assert_eq!(
+            member.open_push(&mut member_watch, &by_watch["member-relay"]),
+            json!({ "type": pushed })
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_watch_started_through_the_canary_convex_pushes_through_it() {
     let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
@@ -1657,4 +1708,157 @@ async fn local_link_pushes_keep_flowing_while_convex_is_unreachable() {
         let push = next_link_push(&mut link_pushes).await;
         assert_eq!(phone.open_push(&mut phone_on_link, &push)["step"], name);
     }
+}
+
+// Automation changes (NEM-416)
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn each_automation_change_is_pushed_to_every_watch_with_its_id_only() {
+    use nemu_home::devices::{DeviceType, Protocol};
+
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut phone = home.client("user_owner", "owner", 1).await;
+    let mut laptop = home.client("user_member", "member", 2).await;
+    let mut relay = push_loop(&home);
+    let mut laptop_on_relay = laptop.watch(&home, "laptop-relay", None).await;
+    let (link, mut link_pushes) = home.state().open_links.open();
+    let mut phone_on_link = phone
+        .watch_on(&home, RequestPath::LocalLink(link), "phone-link", None)
+        .await;
+    let state = &home.state().home;
+    let light = state
+        .registry
+        .upsert_from_join(
+            state,
+            Protocol::Zigbee,
+            "0xa416000000000011",
+            "Hall light",
+            Some(DeviceType::Light),
+            None,
+        )
+        .await
+        .unwrap()
+        .id;
+    let door = state
+        .registry
+        .upsert_from_join(
+            state,
+            Protocol::Zigbee,
+            "0xa416000000000012",
+            "Hall door",
+            Some(DeviceType::Contact),
+            None,
+        )
+        .await
+        .unwrap()
+        .id;
+    let automation = json!({
+        "name": "Hall",
+        "enabled": true,
+        "triggers": [{ "kind": "state", "deviceId": door, "field": "contact",
+            "match": { "kind": "equals", "value": false } }],
+        "conditions": [],
+        "actions": [{ "deviceId": light, "payload": { "state": "ON" } }],
+    });
+
+    let sent = laptop.seal(
+        "create",
+        json!({ "type": "createAutomation", "automation": automation }),
+    );
+    let created = home.exchange(&laptop, &sent).await;
+    let id = created["automation"]["id"].clone();
+    assert!(id.is_string(), "{created}");
+
+    let writes = [
+        (None, "created"),
+        (
+            Some(
+                json!({ "type": "updateAutomation", "automationId": id, "automation": automation }),
+            ),
+            "updated",
+        ),
+        (
+            Some(json!({ "type": "setAutomationEnabled", "automationId": id, "enabled": false })),
+            "updated",
+        ),
+        (
+            Some(json!({ "type": "deleteAutomation", "automationId": id })),
+            "deleted",
+        ),
+    ];
+    for (n, (action, change)) in writes.into_iter().enumerate() {
+        if let Some(action) = action {
+            let sent = phone.seal(&format!("write-{n}"), action);
+            let reply = home
+                .exchange_on(RequestPath::LocalLink(link), &phone, &sent)
+                .await;
+            assert_ne!(reply["ok"], false, "{reply}");
+        }
+        let expected = json!({ "type": "automationChanged", "automationId": id, "change": change });
+        let on_link = next_link_push(&mut link_pushes).await;
+        assert_eq!(phone.open_push(&mut phone_on_link, &on_link), expected);
+        let on_relay = next_push(&mut relay).await;
+        assert_eq!(laptop.open_push(&mut laptop_on_relay, &on_relay), expected);
+    }
+}
+
+// Schedules pausing or resuming (NEM-418)
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn schedules_pausing_or_resuming_is_pushed_to_every_watch() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut phone = home.client("user_owner", "owner", 1).await;
+    let mut laptop = home.client("user_member", "member", 2).await;
+    let mut relay = push_loop(&home);
+    let mut laptop_on_relay = laptop.watch(&home, "laptop-relay", None).await;
+    let (link, mut link_pushes) = home.state().open_links.open();
+    let mut phone_on_link = phone
+        .watch_on(&home, RequestPath::LocalLink(link), "phone-link", None)
+        .await;
+
+    home.state()
+        .home
+        .emit(nemu_home::events::DeviceEvent::AutomationAttentionChanged);
+
+    let expected = json!({ "type": "automationAttentionChanged" });
+    let on_link = next_link_push(&mut link_pushes).await;
+    assert_eq!(phone.open_push(&mut phone_on_link, &on_link), expected);
+    let on_relay = next_push(&mut relay).await;
+    assert_eq!(laptop.open_push(&mut laptop_on_relay, &on_relay), expected);
+}
+
+// A lagged event stream (NEM-440)
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_lagged_event_stream_tells_every_watch_to_read_again() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut phone = home.client("user_owner", "owner", 1).await;
+    let mut laptop = home.client("user_member", "member", 2).await;
+    let mut laptop_on_relay = laptop.watch(&home, "laptop-relay", None).await;
+    let (link, mut link_pushes) = home.state().open_links.open();
+    let mut phone_on_link = phone
+        .watch_on(&home, RequestPath::LocalLink(link), "phone-link", None)
+        .await;
+    // Subscribed, but not reading yet: the Home sends more than the events
+    // channel holds, so the oldest are dropped.
+    let pushes = CapabilityPushes::new(home.state().clone());
+    for _ in 0..1_024 {
+        home.state()
+            .home
+            .emit(nemu_home::events::DeviceEvent::HomeLocationChanged);
+    }
+    let (out, mut relay) = tokio::sync::mpsc::channel(16);
+    tokio::spawn(pushes.run(out));
+
+    let expected = json!({ "type": "homeEventsMissed" });
+    let on_link = next_link_push(&mut link_pushes).await;
+    assert_eq!(phone.open_push(&mut phone_on_link, &on_link), expected);
+    let on_relay = next_push(&mut relay).await;
+    assert_eq!(laptop.open_push(&mut laptop_on_relay, &on_relay), expected);
 }

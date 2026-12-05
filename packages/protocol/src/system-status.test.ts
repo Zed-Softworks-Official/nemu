@@ -47,11 +47,17 @@ const status = {
             since: '2026-11-30T12:05:00Z',
         },
     ],
+    trustworthyTime: false,
 }
 
 describe('System status', () => {
     it('reads the shape Core sends', () => {
         assert.deepEqual(systemStatusSchema.parse(status), status)
+    })
+
+    it('reads a status from a Controller that predates Trustworthy time', () => {
+        const { trustworthyTime: _, ...older } = status
+        assert.equal(systemStatusSchema.parse(older).trustworthyTime, undefined)
     })
 
     it('refuses a reading that is unavailable yet carries a value', () => {

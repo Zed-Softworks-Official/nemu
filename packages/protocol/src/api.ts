@@ -293,8 +293,22 @@ export type InviteMemberRequest = z.infer<typeof inviteMemberRequestSchema>
 export const sessionRoleSchema = z.enum(['owner', 'member'])
 export type SessionRole = z.infer<typeof sessionRoleSchema>
 
-/** The body of the `session` reply to a `getSession` request. */
-export const sessionResponseSchema = z.object({ role: sessionRoleSchema })
+/**
+ * What a Controller supports beyond the baseline protocol, announced in the
+ * session. `automations` covers Automations, the Home timezone and the Home
+ * location (NEM-410). A client ignores names it doesn't know.
+ */
+export const CONTROLLER_FEATURES = ['automations'] as const
+export type ControllerFeature = (typeof CONTROLLER_FEATURES)[number]
+
+/**
+ * The body of the `session` reply to a `getSession` request. An older
+ * Controller sends no `features`, which reads as none.
+ */
+export const sessionResponseSchema = z.object({
+    role: sessionRoleSchema,
+    features: z.array(z.string()).default([]),
+})
 export type SessionResponse = z.infer<typeof sessionResponseSchema>
 
 export const releaseChannelSchema = z.enum(['stable', 'canary'])
