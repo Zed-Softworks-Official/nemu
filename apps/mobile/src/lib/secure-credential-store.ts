@@ -1,5 +1,6 @@
 import {
     type AccessClientKeyStore,
+    type AttentionDismissalStore,
     createSecretAccessClientKeyStore,
     type LastSeenUpdate,
     lastSeenUpdateSchema,
@@ -245,5 +246,29 @@ export async function forgetOldControllerIds(accountId: string): Promise<void> {
     const keyStore = createSecureAccessClientKeyStore(accountId)
     for (const controllerId of oldIds) {
         await keyStore.clear(controllerId)
+    }
+}
+
+/** The Automation banners this Account dismissed on this phone (NEM-422). */
+export function createSecureAttentionDismissalStore(
+    accountId: string
+): AttentionDismissalStore {
+    const key = accountKey(accountId, 'dismissed-automation-banners')
+    return {
+        load() {
+            try {
+                const parsed: unknown = JSON.parse(
+                    SecureStore.getItem(key) ?? '[]'
+                )
+                return Array.isArray(parsed)
+                    ? parsed.filter((item) => typeof item === 'string')
+                    : []
+            } catch {
+                return []
+            }
+        },
+        save(keys) {
+            SecureStore.setItem(key, JSON.stringify(keys))
+        },
     }
 }
