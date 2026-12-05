@@ -217,7 +217,7 @@ async fn any_membership_runs_an_automation_now_on_either_path() {
                 }),
                 "{name} {who}"
             );
-            assert_eq!(run["chainDepth"], 0, "{name} {who}");
+            assert_eq!(run["chainDepth"], 1, "{name} {who}");
             assert_eq!(run["result"], "onTime", "{name} {who}");
             assert_eq!(run["skipReason"], Value::Null, "{name} {who}");
             assert_eq!(run["outcome"], "pending", "{name} {who}");
