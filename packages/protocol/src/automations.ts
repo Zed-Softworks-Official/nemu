@@ -377,6 +377,13 @@ export const automationRunSchema = z.object({
 })
 export type AutomationRun = z.infer<typeof automationRunSchema>
 
+/** One page of an Automation's runs, newest first. */
+export type AutomationRunsPage = {
+    runs: AutomationRun[]
+    /** Pass back as `cursor` for older runs; null when there are none. */
+    nextCursor: string | null
+}
+
 /** One list entry. `getAutomation` has the rest. */
 export const automationSummarySchema = z.object({
     id: z.string().uuid(),

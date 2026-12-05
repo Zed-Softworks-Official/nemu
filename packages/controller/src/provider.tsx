@@ -163,6 +163,26 @@ type ControllerContextValue = {
     approveChannelHandoff: (
         offer: ChannelHandoffOffer
     ) => Promise<ChannelHandoffGrant>
+    /**
+     * Automations, the Home timezone and the Home location (NEM-410), on a
+     * Local link or over Relay. Gate the UI on
+     * `useControllerFeature('automations')`; an older Controller answers
+     * `unsupported_action`.
+     */
+    listAutomations: ControllerConnection['listAutomations']
+    getAutomation: ControllerConnection['getAutomation']
+    createAutomation: ControllerConnection['createAutomation']
+    updateAutomation: ControllerConnection['updateAutomation']
+    deleteAutomation: ControllerConnection['deleteAutomation']
+    setAutomationEnabled: ControllerConnection['setAutomationEnabled']
+    runAutomationNow: ControllerConnection['runAutomationNow']
+    listAutomationRuns: ControllerConnection['listAutomationRuns']
+    getAutomationAttention: ControllerConnection['getAutomationAttention']
+    getHomeTimezone: ControllerConnection['getHomeTimezone']
+    setHomeTimezone: ControllerConnection['setHomeTimezone']
+    getHomeLocation: ControllerConnection['getHomeLocation']
+    setHomeLocation: ControllerConnection['setHomeLocation']
+    clearHomeLocation: ControllerConnection['clearHomeLocation']
 }
 
 const ControllerContext = createContext<ControllerContextValue | null>(null)
@@ -429,6 +449,50 @@ export function ControllerProvider({
         [connection]
     )
 
+    const listAutomations = useCallback<
+        ControllerConnection['listAutomations']
+    >((...args) => connection.listAutomations(...args), [connection])
+    const getAutomation = useCallback<ControllerConnection['getAutomation']>(
+        (...args) => connection.getAutomation(...args),
+        [connection]
+    )
+    const createAutomation = useCallback<
+        ControllerConnection['createAutomation']
+    >((...args) => connection.createAutomation(...args), [connection])
+    const updateAutomation = useCallback<
+        ControllerConnection['updateAutomation']
+    >((...args) => connection.updateAutomation(...args), [connection])
+    const deleteAutomation = useCallback<
+        ControllerConnection['deleteAutomation']
+    >((...args) => connection.deleteAutomation(...args), [connection])
+    const setAutomationEnabled = useCallback<
+        ControllerConnection['setAutomationEnabled']
+    >((...args) => connection.setAutomationEnabled(...args), [connection])
+    const runAutomationNow = useCallback<
+        ControllerConnection['runAutomationNow']
+    >((...args) => connection.runAutomationNow(...args), [connection])
+    const listAutomationRuns = useCallback<
+        ControllerConnection['listAutomationRuns']
+    >((...args) => connection.listAutomationRuns(...args), [connection])
+    const getAutomationAttention = useCallback<
+        ControllerConnection['getAutomationAttention']
+    >((...args) => connection.getAutomationAttention(...args), [connection])
+    const getHomeTimezone = useCallback<
+        ControllerConnection['getHomeTimezone']
+    >((...args) => connection.getHomeTimezone(...args), [connection])
+    const setHomeTimezone = useCallback<
+        ControllerConnection['setHomeTimezone']
+    >((...args) => connection.setHomeTimezone(...args), [connection])
+    const getHomeLocation = useCallback<
+        ControllerConnection['getHomeLocation']
+    >((...args) => connection.getHomeLocation(...args), [connection])
+    const setHomeLocation = useCallback<
+        ControllerConnection['setHomeLocation']
+    >((...args) => connection.setHomeLocation(...args), [connection])
+    const clearHomeLocation = useCallback<
+        ControllerConnection['clearHomeLocation']
+    >((...args) => connection.clearHomeLocation(...args), [connection])
+
     const value = useMemo(
         () => ({
             connection,
@@ -474,6 +538,20 @@ export function ControllerProvider({
             followedUpdate,
             switchReleaseChannel,
             approveChannelHandoff,
+            listAutomations,
+            getAutomation,
+            createAutomation,
+            updateAutomation,
+            deleteAutomation,
+            setAutomationEnabled,
+            runAutomationNow,
+            listAutomationRuns,
+            getAutomationAttention,
+            getHomeTimezone,
+            setHomeTimezone,
+            getHomeLocation,
+            setHomeLocation,
+            clearHomeLocation,
         }),
         [
             connection,
@@ -519,6 +597,20 @@ export function ControllerProvider({
             followedUpdate,
             switchReleaseChannel,
             approveChannelHandoff,
+            listAutomations,
+            getAutomation,
+            createAutomation,
+            updateAutomation,
+            deleteAutomation,
+            setAutomationEnabled,
+            runAutomationNow,
+            listAutomationRuns,
+            getAutomationAttention,
+            getHomeTimezone,
+            setHomeTimezone,
+            getHomeLocation,
+            setHomeLocation,
+            clearHomeLocation,
         ]
     )
 

@@ -5,6 +5,12 @@ import type {
     ApplyUpdateResponse,
     ApprovedChannelHandoff,
     AssignRoomRequest,
+    AttentionItem,
+    Automation,
+    AutomationInput,
+    AutomationRun,
+    AutomationRunsPage,
+    AutomationSummary,
     ChannelHandoffRequest,
     CommandResult,
     CommissionRequest,
@@ -16,8 +22,10 @@ import type {
     HealthTrendPage,
     HistoryQuery,
     HistoryQueryRead,
+    HomeLocation,
     HomeMeterDesignation,
     HomeMeterDesignationSelection,
+    HomeTimezone,
     HouseholdMember,
     LocalReleaseStatus,
     MatterWifiResponse,
@@ -144,6 +152,39 @@ export interface ControllerTransport {
         request: ServiceLogRequest,
         listener: ServiceLogTailListener
     ): Promise<ServiceLogTail>
+    /**
+     * Automations (NEM-410), for every Membership, on a Local link or over
+     * Relay. Only on a Controller whose session announces `automations`.
+     */
+    listAutomations?(): Promise<AutomationSummary[]>
+    getAutomation?(automationId: string): Promise<Automation>
+    createAutomation?(automation: AutomationInput): Promise<Automation>
+    updateAutomation?(
+        automationId: string,
+        automation: AutomationInput
+    ): Promise<Automation>
+    deleteAutomation?(automationId: string): Promise<void>
+    setAutomationEnabled?(
+        automationId: string,
+        enabled: boolean
+    ): Promise<Automation>
+    /** Answers once the run starts; the run-finished push follows. */
+    runAutomationNow?(automationId: string): Promise<AutomationRun>
+    /** Newest first. Pass `nextCursor` back as `cursor` for older runs. */
+    listAutomationRuns?(
+        automationId: string,
+        page?: { cursor?: string; limit?: number }
+    ): Promise<AutomationRunsPage>
+    /** What needs attention for the caller's role. */
+    getAutomationAttention?(): Promise<AttentionItem[]>
+    getHomeTimezone?(): Promise<HomeTimezone>
+    /** Owners only. */
+    setHomeTimezone?(timezone: string): Promise<HomeTimezone>
+    getHomeLocation?(): Promise<HomeLocation | null>
+    /** Owners only. Rounded to about 1 km before it is sent. */
+    setHomeLocation?(location: HomeLocation): Promise<HomeLocation>
+    /** Owners only. */
+    clearHomeLocation?(): Promise<void>
 }
 
 /** Hears a Service log tail's appended lines, then its one end. */
