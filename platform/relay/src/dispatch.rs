@@ -439,7 +439,7 @@ pub(crate) async fn dispatch(
             ref payload,
         } => {
             let result = match Uuid::parse_str(device_id) {
-                Ok(id) => execute_set(&state.home, command_ledger_id, id, payload.clone()).await,
+                Ok(id) => execute_set(&state.home, command_ledger_id, id, payload.clone(), 0).await,
                 Err(_) => Err(nemu_home::commands::CommandError::DeviceNotFound),
             };
             match result {

@@ -84,7 +84,7 @@ async fn the_ledger_broadcasts_each_final_command_outcome() {
 
     // Confirmed by the Device's next state report.
     let confirmed = command_id("confirmed");
-    let accepted = execute_set(&home, &confirmed, lamp.id, json!({ "state": "ON" }))
+    let accepted = execute_set(&home, &confirmed, lamp.id, json!({ "state": "ON" }), 0)
         .await
         .unwrap();
     assert_eq!(accepted, CommandOutcome::Accepted);
@@ -98,7 +98,7 @@ async fn the_ledger_broadcasts_each_final_command_outcome() {
 
     // Failed by the adapter.
     let failed = command_id("failed");
-    execute_set(&home, &failed, lamp.id, json!({ "state": "OFF" }))
+    execute_set(&home, &failed, lamp.id, json!({ "state": "OFF" }), 0)
         .await
         .unwrap();
     fail_device_command(&home, lamp.id, &failed).await;
@@ -114,7 +114,7 @@ async fn the_ledger_broadcasts_each_final_command_outcome() {
 
     // Never confirmed before the deadline.
     let unconfirmed = command_id("unconfirmed");
-    execute_set(&home, &unconfirmed, lamp.id, json!({ "state": "ON" }))
+    execute_set(&home, &unconfirmed, lamp.id, json!({ "state": "ON" }), 0)
         .await
         .unwrap();
     sweep(&home, Utc::now() + Duration::seconds(31))
@@ -133,7 +133,7 @@ async fn the_ledger_broadcasts_each_final_command_outcome() {
     // Never published.
     let refused = command_id("refused");
     publisher.refuse(&refused);
-    let error = execute_set(&home, &refused, lamp.id, json!({ "state": "ON" }))
+    let error = execute_set(&home, &refused, lamp.id, json!({ "state": "ON" }), 0)
         .await
         .unwrap_err();
     assert!(matches!(error, CommandError::Mqtt(_)));

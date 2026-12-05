@@ -62,6 +62,7 @@ struct Admission {
     device_id: Option<Uuid>,
     payload: JsonValue,
     available: bool,
+    chain_depth: u8,
     now: DateTime<Utc>,
 }
 
@@ -80,6 +81,8 @@ pub struct CommandRow {
     pub(crate) claimed_at: Option<DateTime<Utc>>,
     pub(crate) created_at: DateTime<Utc>,
     pub(crate) updated_at: DateTime<Utc>,
+    /// How many Automation runs led to the Command (ADR-0047).
+    pub(crate) chain_depth: i16,
 }
 
 impl CommandRow {
@@ -99,6 +102,7 @@ struct NewCommand {
     dispatch_expires_at: DateTime<Utc>,
     retain_until: DateTime<Utc>,
     claimed_at: Option<DateTime<Utc>>,
+    chain_depth: i16,
 }
 
 #[derive(Debug, Clone)]
@@ -120,6 +124,7 @@ pub(crate) async fn admit(
     device_id: Option<Uuid>,
     payload: JsonValue,
     available: bool,
+    chain_depth: u8,
     now: DateTime<Utc>,
 ) -> Result<AdmitDecision, String> {
     let admission = Admission {
@@ -127,6 +132,7 @@ pub(crate) async fn admit(
         device_id,
         payload,
         available,
+        chain_depth,
         now,
     };
     if !valid_command_id(&admission.command_id) {
@@ -214,6 +220,7 @@ fn insert_new(
             dispatch_expires_at: admission.now + dispatch_ttl(),
             retain_until: admission.now + outcome_retention(),
             claimed_at: dispatch.then_some(admission.now),
+            chain_depth: i16::from(admission.chain_depth),
         })
         .on_conflict(command_outcomes::command_id)
         .do_nothing()
@@ -551,6 +558,7 @@ mod tests {
             Some(device_id),
             payload.clone(),
             true,
+            0,
             now,
         )
         .await
@@ -576,6 +584,7 @@ mod tests {
             Some(device_id),
             payload.clone(),
             true,
+            0,
             now,
         )
         .await
@@ -600,6 +609,7 @@ mod tests {
             Some(device_id),
             payload,
             true,
+            0,
             accepted_at,
         )
         .await
@@ -639,6 +649,7 @@ mod tests {
             Some(device_id),
             refused_payload.clone(),
             true,
+            0,
             accepted_at,
         )
         .await
@@ -675,6 +686,7 @@ mod tests {
             Some(device_id),
             refused_payload,
             true,
+            0,
             accepted_at,
         )
         .await

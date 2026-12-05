@@ -126,3 +126,58 @@ async fn a_state_report_publishes_each_changed_field_with_its_previous_value() {
     assert_eq!(fields(&third), [("state", None, &json!("OFF"))]);
     assert_ne!(third[0].epoch, first[0].epoch);
 }
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_report_that_confirms_a_command_carries_its_chain_depth() {
+    let _ledger = test_support::COMMAND_LEDGER.lock().await;
+    let mut home = test_support::home(test_support::test_pool(), CONTROLLER_ID);
+    home.commands = std::sync::Arc::new(test_support::RecordingPublisher::default());
+    let lamp = joined(&home, DeviceType::Light).await;
+    record_state(&home, &lamp, json!({ "state": "OFF" }), true).await;
+    let mut changes = home.state_cache.subscribe();
+
+    let command_id = format!("test:chained:{}", uuid::Uuid::new_v4());
+    crate::commands::execute_set(&home, &command_id, lamp.id, json!({ "state": "ON" }), 2)
+        .await
+        .unwrap();
+    // The broker replaying old state confirms nothing.
+    record_state(
+        &home,
+        &lamp,
+        json!({ "state": "OFF", "linkquality": 90 }),
+        true,
+    )
+    .await;
+    assert_eq!(
+        received(&mut changes)
+            .iter()
+            .map(|change| (change.field.as_str(), change.chain_depth))
+            .collect::<Vec<_>>(),
+        [("linkquality", 0)]
+    );
+
+    record_state(
+        &home,
+        &lamp,
+        json!({ "state": "ON", "linkquality": 90 }),
+        false,
+    )
+    .await;
+    let confirmed = received(&mut changes);
+    assert_eq!(
+        fields(&confirmed),
+        [("state", Some(&json!("OFF")), &json!("ON"))]
+    );
+    assert_eq!(confirmed[0].chain_depth, 2);
+
+    // Later reports are not tied to the Command.
+    record_state(
+        &home,
+        &lamp,
+        json!({ "state": "OFF", "linkquality": 90 }),
+        false,
+    )
+    .await;
+    assert_eq!(received(&mut changes)[0].chain_depth, 0);
+}
