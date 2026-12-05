@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 mod bootstrap;
 mod build_identity;
 mod channel;
+mod clock_sync;
 mod daemon;
 mod host;
 mod install;
@@ -28,6 +29,7 @@ pub use bootstrap::{BootstrapError, BootstrapOutcome, bootstrap};
 pub use channel::{
     ChannelError, ChannelSwitch, canary_convex_site_url_of, save_channel, switch_channel,
 };
+pub use clock_sync::{ClockSync, ClockSyncSource, KernelClockSync};
 pub use daemon::{
     DEFAULT_CLIENT_UID, EXIT_RESTART_FOR_BINARY, HostOps, Request, Response, SOCKET_PATH,
     SwitchOutcome, UpdaterOps, bind as bind_control_socket, handle_line,
