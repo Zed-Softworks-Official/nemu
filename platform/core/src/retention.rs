@@ -13,7 +13,7 @@ pub fn spawn(home: Home) {
         loop {
             interval.tick().await;
             let now = Utc::now();
-            if let Err(error) = nemu_home::ledger::sweep(pool, now).await {
+            if let Err(error) = nemu_home::commands::sweep(&home, now).await {
                 warn!(%error, "command ledger sweep failed");
             }
             if let Err(error) = nemu_home::relay_requests::sweep(pool, now).await {

@@ -181,6 +181,7 @@ async fn main() {
         capabilities,
         commands: Arc::new(mqtt_handle.clone()),
         events,
+        command_outcomes: broadcast::channel(256).0,
         health: Arc::new(HealthFlags::default()),
         system,
         identity,
