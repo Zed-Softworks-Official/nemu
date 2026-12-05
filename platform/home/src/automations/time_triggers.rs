@@ -153,6 +153,9 @@ async fn pass(home: &Home, now: DateTime<Utc>) -> Result<Option<DateTime<Utc>>> 
                 continue;
             }
         };
+        // Only one-offs, all passed: saving refuses this, so their times
+        // passed before any pass saw them (the clock wasn't trustworthy).
+        let stranded = one_offs_passed(&triggers, &snapshot.periods, now);
         let mut handled_any = false;
         let mut due_again = false;
         for trigger in &triggers {
@@ -169,10 +172,17 @@ async fn pass(home: &Home, now: DateTime<Utc>) -> Result<Option<DateTime<Utc>>> 
             let fingerprint = fingerprint(trigger, snapshot.location);
             let handled_until = match snapshot.marks.get(&(row.id, trigger_id)) {
                 Some(mark) if mark.fingerprint == fingerprint => mark.handled_until,
-                // New, or edited since: counts from now.
+                // New, or edited since: counts from now. A stranded one-off
+                // counts from just before its time instead, so it still runs
+                // late or is recorded as missed, and the Automation is
+                // disabled.
                 _ => {
-                    save_mark(home, key, fingerprint.clone(), now).await?;
-                    now
+                    let from = stranded
+                        .then(|| first_due(&time_trigger, &snapshot))
+                        .flatten()
+                        .map_or(now, |at| at - Duration::seconds(1));
+                    save_mark(home, key, fingerprint.clone(), from).await?;
+                    from
                 }
             };
             let due = due_times(&time_trigger, &snapshot, handled_until, now);
@@ -276,6 +286,11 @@ fn due_times(
         }
     }
     due
+}
+
+/// The first due time ever: a one-off's time.
+fn first_due(trigger: &TimeTrigger, snapshot: &Snapshot) -> Option<DateTime<Utc>> {
+    following(trigger, snapshot, DateTime::<Utc>::MIN_UTC)
 }
 
 /// The first due time after `now`.
