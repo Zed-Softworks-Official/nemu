@@ -172,7 +172,22 @@ An isolated Controller process that integrates one IoT protocol or device API an
 A first-party driver for a specific local device API or device family within the Wi-Fi Protocol adapter. The initial compatibility list contains Elgato Key Light and Key Light Air. Nemu does not support third-party or user-installed adapter plugins.
 
 **Automation**:
-A Controller-local rule with triggers, conditions, and actions over canonical Capabilities. Core persists and evaluates Automations and executes their actions through the same Command path used for direct control.
+A Controller-local rule with triggers, conditions, and actions over canonical Capabilities. Core persists and evaluates Automations and executes their actions through the same Command path used for direct control. Each action is a Command to one Device.
+
+**Time trigger**:
+An Automation trigger that fires at a time of day on chosen weekdays, once at a set date and time, or at sunrise or sunset with an offset. Times are read in the Home timezone.
+
+**State trigger**:
+An Automation trigger that fires when a Capability's value changes into a matching value or crosses a threshold, optionally only after it has stayed that way for a set time. It fires once on the transition into the matching state, not again while the state stays matched.
+
+**Automation condition**:
+A check that must hold when a trigger fires for the Automation to run: a time window, a weekday, or a Capability state. Every condition of an Automation must hold. A condition on an unavailable Capability is not met.
+
+**Home location**:
+Coarse coordinates, set by an Owner, that the Controller uses to compute sunrise and sunset for the Home. It stays on the Controller and in the encrypted Home backup.
+
+**Automation run**:
+One firing of an Automation, with whether it ran on time, ran late, or was skipped, and the Command outcome of each action. The Controller keeps a bounded record of Automation runs.
 
 **History**:
 Normalized Capability observations and derived rollups stored on the Controller under retention, downsampling, and disk-budget rules.
