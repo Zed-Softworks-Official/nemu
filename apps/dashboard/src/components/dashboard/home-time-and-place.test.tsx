@@ -74,6 +74,20 @@ describe.each([
         )
     })
 
+    it("pre-fills the current name for a browser's old timezone name (NEM-441)", async () => {
+        browserIn('Asia/Calcutta')
+        const controller = home({ lanReachable })
+        renderWithController(<HomeTimeAndPlace />, controller)
+
+        const timezone = await screen.findByLabelText('Home timezone')
+        expect((timezone as HTMLInputElement).value).toBe('Asia/Kolkata')
+
+        fireEvent.click(screen.getByRole('button', { name: 'Save timezone' }))
+        await waitFor(() =>
+            expect(controller.automations.timezone).toBe('Asia/Kolkata')
+        )
+    })
+
     it('lets an Owner search the timezone list and pick one', async () => {
         const controller = home({ lanReachable })
         controller.automations.timezone = 'Europe/London'

@@ -135,36 +135,63 @@ fn limits_from_exposes(exposes: &[JsonValue]) -> DeviceLimits {
         brightness: exposed_range(exposes, "brightness").filter(|range| range.min >= 0),
         color_temp: exposed_range(exposes, "color_temp")
             .filter(|range| range.min > 0 && range.max <= MAX_PLAUSIBLE_MIREDS),
+        occupied_heating_setpoint: exposed_range(exposes, "occupied_heating_setpoint"),
+        occupied_cooling_setpoint: exposed_range(exposes, "occupied_cooling_setpoint"),
+        current_heating_setpoint: exposed_range(exposes, "current_heating_setpoint"),
+        system_modes: exposed(exposes, "system_mode", enum_values),
     }
 }
 
-/// The range of a settable numeric property, at the top level or among the
-/// features of a light or switch.
-fn exposed_range(exposes: &[JsonValue], property: &str) -> Option<ValueRange> {
+/// What `read` finds in a settable property, at the top level or among the
+/// features of a light, switch or climate expose.
+fn exposed<T>(
+    exposes: &[JsonValue],
+    property: &str,
+    read: fn(&JsonValue) -> Option<T>,
+) -> Option<T> {
     exposes.iter().find_map(|expose| {
-        value_range(expose, property).or_else(|| {
+        settable(expose, property).and_then(read).or_else(|| {
             let features = expose.get("features")?.as_array()?;
             features
                 .iter()
-                .find_map(|feature| value_range(feature, property))
+                .find_map(|feature| settable(feature, property).and_then(read))
         })
     })
 }
 
-fn value_range(expose: &JsonValue, property: &str) -> Option<ValueRange> {
+/// `expose` when it is `property` and a Command can set it.
+fn settable<'a>(expose: &'a JsonValue, property: &str) -> Option<&'a JsonValue> {
     if expose.get("property")?.as_str()? != property {
         return None;
     }
-    let settable = expose
+    expose
         .get("access")
         .and_then(JsonValue::as_u64)
-        .is_none_or(|access| access & ACCESS_SET != 0);
-    if !settable {
-        return None;
-    }
+        .is_none_or(|access| access & ACCESS_SET != 0)
+        .then_some(expose)
+}
+
+/// The range of a settable numeric property.
+fn exposed_range(exposes: &[JsonValue], property: &str) -> Option<ValueRange> {
+    exposed(exposes, property, value_range)
+}
+
+/// The whole values within the numeric expose's `value_min`..`value_max`.
+fn value_range(expose: &JsonValue) -> Option<ValueRange> {
     let min = expose.get("value_min")?.as_f64()?.ceil() as i64;
     let max = expose.get("value_max")?.as_f64()?.floor() as i64;
     (min < max).then_some(ValueRange { min, max })
+}
+
+/// An enum expose's `values`, when it names at least one.
+fn enum_values(expose: &JsonValue) -> Option<Vec<String>> {
+    let values: Vec<String> = expose
+        .get("values")?
+        .as_array()?
+        .iter()
+        .filter_map(|value| value.as_str().map(str::to_owned))
+        .collect();
+    (!values.is_empty()).then_some(values)
 }
 
 #[cfg(test)]
@@ -355,6 +382,61 @@ mod tests {
                 "brightness": { "min": 0, "max": 254 },
                 "colorTemp": { "min": 250, "max": 454 }
             })
+        );
+    }
+
+    #[test]
+    fn reads_a_thermostats_setpoint_limits_and_modes() {
+        let found = limits(json!([{ "type": "climate", "features": [
+            {
+                "type": "numeric", "property": "occupied_heating_setpoint", "access": 7,
+                "value_min": 5, "value_max": 30, "value_step": 0.5, "unit": "°C"
+            },
+            {
+                "type": "numeric", "property": "occupied_cooling_setpoint", "access": 7,
+                "value_min": 10.5, "value_max": 35, "unit": "°C"
+            },
+            { "type": "numeric", "property": "local_temperature", "access": 5, "unit": "°C" },
+            {
+                "type": "enum", "property": "system_mode", "access": 7,
+                "values": ["off", "heat", "cool"]
+            },
+            { "type": "enum", "property": "running_state", "access": 5, "values": ["idle", "heat"] },
+        ]}]));
+        assert_eq!(
+            serde_json::to_value(found).unwrap(),
+            json!({
+                "occupiedHeatingSetpoint": { "min": 5, "max": 30 },
+                // Only whole degrees the Device accepts.
+                "occupiedCoolingSetpoint": { "min": 11, "max": 35 },
+                "systemModes": ["off", "heat", "cool"],
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(limits(json!([numeric(
+                "current_heating_setpoint",
+                json!(4),
+                json!(29.5)
+            )])))
+            .unwrap(),
+            json!({ "currentHeatingSetpoint": { "min": 4, "max": 29 } })
+        );
+    }
+
+    #[test]
+    fn modes_a_thermostat_only_reports_are_not_limits() {
+        assert!(
+            limits(json!([{
+                "type": "enum", "property": "system_mode", "access": 1,
+                "values": ["off", "heat"]
+            }]))
+            .is_empty()
+        );
+        assert!(
+            limits(json!([{
+                "type": "enum", "property": "system_mode", "access": 7, "values": []
+            }]))
+            .is_empty()
         );
     }
 
