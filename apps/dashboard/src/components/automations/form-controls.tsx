@@ -1,11 +1,11 @@
 'use client'
 
+import { ALL_WEEKDAYS } from '@nemu/controller/automation-draft'
 import { WEEKDAYS } from '@nemu/controller/automation-text'
 import type { Weekday } from '@nemu/protocol'
 import { Input } from '@nemu/ui/components/input'
 import { cn } from '@nemu/ui/lib/utils'
 import { type ComponentProps, type ReactNode, useId } from 'react'
-import { ALL_WEEKDAYS } from './automation-draft'
 
 const SELECT_CLASS =
     'h-9 w-full rounded-sm border border-input bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50'

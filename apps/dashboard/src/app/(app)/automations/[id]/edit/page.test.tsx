@@ -105,7 +105,7 @@ describe('Editing an Automation', () => {
         await user.selectOptions(within(action).getByLabelText('Device'), [
             PORCH_LIGHT_ID,
         ])
-        await user.click(within(action).getByLabelText('Set On/off'))
+        expect(within(action).getByLabelText('Set On/off')).toBeChecked()
         await user.click(
             screen.getByRole('button', { name: 'Save Automation' })
         )
@@ -141,6 +141,51 @@ describe('Editing an Automation', () => {
         expect(controller.automations.get(created.id).name).toBe(
             'Morning light'
         )
+    })
+
+    it('loads the other person’s version instead of replacing it', async () => {
+        const controller = automationHome()
+        const created = controller.automations.create(MORNING_LIGHT)
+        const user = await renderEdit(controller, created.id)
+        await user.type(screen.getByLabelText('Name'), ' (mine)')
+
+        act(() => {
+            controller.automations.update(created.id, {
+                ...MORNING_LIGHT,
+                name: 'Their light',
+                actions: [
+                    { deviceId: PORCH_LIGHT_ID, payload: { state: 'OFF' } },
+                ],
+            })
+        })
+        await user.click(
+            await screen.findByRole('button', { name: 'Load their version' })
+        )
+
+        expect(screen.getByLabelText('Name')).toHaveValue('Their light')
+        expect(screen.queryByText(/since you opened it/)).toBeNull()
+        await user.click(
+            screen.getByRole('button', { name: 'Save Automation' })
+        )
+        await waitFor(() => expect(push).toHaveBeenCalled())
+        expect(controller.automations.get(created.id)).toMatchObject({
+            name: 'Their light',
+            actions: [{ deviceId: PORCH_LIGHT_ID, payload: { state: 'OFF' } }],
+        })
+    })
+
+    it('waits for the Home timezone before saving a time trigger', async () => {
+        const controller = automationHome()
+        const created = controller.automations.create(MORNING_LIGHT)
+        controller.automations.timezone = null
+        await renderEdit(controller, created.id)
+
+        expect(
+            screen.getByText(/Set the Home timezone before saving/)
+        ).toBeInTheDocument()
+        expect(
+            screen.getByRole('button', { name: 'Save Automation' })
+        ).toBeDisabled()
     })
 
     it('warns when it is deleted while open, and keeps it from being saved', async () => {

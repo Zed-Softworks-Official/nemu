@@ -3,16 +3,42 @@
 import { useController, useDevices } from '@nemu/controller'
 import {
     type AutomationContext,
+    automationProblems,
     observableFields,
     refusalText,
     settableFields,
 } from '@nemu/controller/automation-checks'
-import { fieldLabel } from '@nemu/controller/automation-text'
 import {
+    conditionKinds,
+    draftFrom,
+    firstValue,
+    newAction,
+    newCondition,
+    newStatePart,
+    newTrigger,
+    triggerKinds,
+    withActionField,
+} from '@nemu/controller/automation-draft'
+import {
+    useEditConflict,
+    useStateFields,
+} from '@nemu/controller/automation-hooks'
+import {
+    fieldLabel,
+    stateValueLabel,
+    withUnit,
+} from '@nemu/controller/automation-text'
+import {
+    type ActionInput,
     AUTOMATION_LIMITS,
     type Automation,
-    type DeviceStateFields,
+    type AutomationInput,
+    type ConditionInput,
     type StateField,
+    type StateMatch,
+    type StateValue,
+    type TimePoint,
+    type TriggerInput,
 } from '@nemu/protocol'
 import { Button } from '@nemu/ui/components/button'
 import {
@@ -28,92 +54,54 @@ import { Switch } from '@nemu/ui/components/switch'
 import { LoaderCircleIcon, PlusIcon } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import {
-    type ActionDraft,
-    type AutomationDraft,
-    automationDraft,
-    type ConditionDraft,
-    checkDraft,
-    emptyDraft,
-    type MatchDraft,
-    newAction,
-    newCondition,
-    newTrigger,
-    type PointDraft,
-    type TriggerDraft,
-} from './automation-draft'
-import {
-    failureText,
-    useAutomationEvents,
-    useHomeClock,
-} from './automations-gate'
+import { useEffect, useId, useMemo, useState } from 'react'
+import { failureText, useHomeClock } from './automations-gate'
 import { PartFieldset, Select, TextInput, WeekdayPicker } from './form-controls'
 
-/** Today's date in the Home timezone, `YYYY-MM-DD`. */
-function homeToday(timezone: string | null): string {
-    return new Intl.DateTimeFormat('en-CA', {
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-        ...(timezone ? { timeZone: timezone } : {}),
-    }).format(new Date())
-}
-
-/** The value a field starts with when someone picks it. */
-function startingValue(field: StateField | undefined): string {
-    if (!field) return ''
-    switch (field.value.kind) {
-        case 'boolean':
-            return 'true'
-        case 'enum':
-            return field.value.values[0] ?? ''
-        case 'numeric':
-            return ''
-    }
-}
-
-type DeviceOption = { value: string; label: string }
+type Option = { value: string; label: string; disabled?: boolean }
 
 /**
  * Creates an Automation, or edits `automation`. Offers only what the Home
  * can run: Devices and fields that report or accept state, their allowed
- * values, and sunrise and sunset once the Home location is set. Times are
- * wall-clock times in the Home timezone.
+ * values, times once the Home timezone is set, and sunrise and sunset once
+ * the Home location is. Times are wall-clock times in the Home timezone.
  */
 export function AutomationEditor({ automation }: { automation?: Automation }) {
-    const { listDeviceStateFields } = useController()
+    const read = useStateFields()
     const { devices } = useDevices()
-    const [fields, setFields] = useState<DeviceStateFields[] | null>(null)
-    const [error, setError] = useState<string | null>(null)
+    const { timezone, location } = useHomeClock()
 
-    useEffect(() => {
-        let current = true
-        listDeviceStateFields().then(
-            (next) => {
-                if (current) setFields(next)
-            },
-            (cause) => {
-                if (current) setError(failureText(cause))
+    const context = useMemo<AutomationContext | null>(() => {
+        if (read.state !== 'loaded' || devices === undefined) return null
+        const names = new Map(devices.map((device) => [device.id, device.name]))
+        const removed = new Map<string, string>()
+        for (const part of [
+            ...(automation?.triggers ?? []),
+            ...(automation?.conditions ?? []),
+            ...(automation?.actions ?? []),
+        ]) {
+            if ('deviceId' in part && 'deviceName' in part) {
+                removed.set(part.deviceId, part.deviceName)
             }
-        )
-        return () => {
-            current = false
         }
-    }, [listDeviceStateFields])
+        return {
+            fields: read.fields,
+            deviceName: (deviceId) =>
+                names.get(deviceId) ?? removed.get(deviceId) ?? 'A Device',
+            timezone: timezone.timezone,
+            hasLocation: location !== null,
+        }
+    }, [automation, read, devices, timezone.timezone, location])
 
-    if (error) {
+    if (read.state === 'failed') {
         return (
             <p className="text-destructive text-sm" role="alert">
-                {error}
+                {failureText(read.error)}
             </p>
         )
     }
-    if (fields === null || devices === undefined) {
-        return <Skeleton className="h-64 w-full" />
-    }
-    const names = new Map(devices.map((device) => [device.id, device.name]))
-    return <EditorForm automation={automation} fields={fields} names={names} />
+    if (context === null) return <Skeleton className="h-64 w-full" />
+    return <EditorForm automation={automation} context={context} />
 }
 
 /** Loads an Automation, then edits it. */
@@ -148,76 +136,62 @@ export function EditAutomation({ automationId }: { automationId: string }) {
     return <AutomationEditor automation={automation} />
 }
 
+function replaceAt<T>(list: readonly T[], index: number, item: T): T[] {
+    return list.map((other, at) => (at === index ? item : other))
+}
+
+function removeAt<T>(list: readonly T[], index: number): T[] {
+    return list.filter((_, at) => at !== index)
+}
+
+function HomeSettingsLink() {
+    return (
+        <Link
+            className="text-primary underline-offset-4 hover:underline"
+            href="/settings"
+        >
+            Home settings
+        </Link>
+    )
+}
+
 function EditorForm({
     automation,
-    fields,
-    names,
+    context,
 }: {
     automation?: Automation
-    fields: DeviceStateFields[]
-    names: Map<string, string>
+    context: AutomationContext
 }) {
     const { createAutomation, updateAutomation } = useController()
-    const { timezone, location } = useHomeClock()
     const router = useRouter()
     const nameId = useId()
     const enabledId = useId()
-    const today = homeToday(timezone.timezone)
-    const [draft, setDraft] = useState<AutomationDraft>(() =>
-        automation ? automationDraft(automation) : emptyDraft(today)
+    const [draft, setDraft] = useState<AutomationInput>(() =>
+        draftFrom(automation, context)
     )
     const [saving, setSaving] = useState(false)
     const [refusal, setRefusal] = useState<string | null>(null)
-    const { conflict, ownSave } = useEditConflict(automation?.id)
+    const { conflict, ownSave, loadTheirs } = useEditConflict(automation?.id)
+    const problems = useMemo(
+        () => automationProblems(draft, context),
+        [draft, context]
+    )
 
-    const context = useMemo<AutomationContext>(() => {
-        const removed = new Map<string, string>()
-        for (const part of [
-            ...(automation?.triggers ?? []),
-            ...(automation?.conditions ?? []),
-            ...(automation?.actions ?? []),
-        ]) {
-            if ('deviceId' in part && 'deviceName' in part) {
-                removed.set(part.deviceId, part.deviceName)
-            }
-        }
-        return {
-            fields: new Map(
-                fields.map((device) => [device.deviceId, device.fields])
-            ),
-            deviceName: (deviceId) =>
-                names.get(deviceId) ?? removed.get(deviceId) ?? 'A Device',
-            timezone: timezone.timezone,
-            hasLocation: location !== null,
-        }
-    }, [automation, fields, names, timezone.timezone, location])
-
-    const deviceOptions = (pick: 'observable' | 'settable'): DeviceOption[] =>
-        fields
-            .filter((device) => device.fields.some((field) => field[pick]))
-            .map((device) => ({
-                value: device.deviceId,
-                label: context.deviceName(device.deviceId),
-            }))
-            .sort((a, b) => a.label.localeCompare(b.label))
-
-    const checked = checkDraft(draft, context)
-    const update = (change: Partial<AutomationDraft>) => {
+    const update = (change: Partial<AutomationInput>) => {
         setRefusal(null)
         setDraft((was) => ({ ...was, ...change }))
     }
-    const replaceAt = <T,>(list: T[], index: number, item: T): T[] =>
-        list.map((other, at) => (at === index ? item : other))
 
     const save = async () => {
-        if (!checked.input || conflict === 'deleted') return
+        if (problems.length > 0 || conflict === 'deleted') return
         setSaving(true)
         setRefusal(null)
         ownSave.current = true
         try {
+            const input = { ...draft, name: draft.name.trim() }
             const saved = automation
-                ? await updateAutomation(automation.id, checked.input)
-                : await createAutomation(checked.input)
+                ? await updateAutomation(automation.id, input)
+                : await createAutomation(input)
             router.push(`/automations/${saved.id}`)
         } catch (cause) {
             ownSave.current = false
@@ -225,6 +199,17 @@ function EditorForm({
             setSaving(false)
         }
     }
+
+    const startFromTheirs = async () => {
+        setRefusal(null)
+        try {
+            setDraft(draftFrom(await loadTheirs(), context))
+        } catch (cause) {
+            setRefusal(failureText(cause))
+        }
+    }
+
+    const { triggers, conditions, actions } = draft
 
     return (
         <form
@@ -249,9 +234,14 @@ function EditorForm({
                         value={draft.name}
                     />
                     <p className="text-muted-foreground text-xs">
-                        {timezone.timezone
-                            ? `Times are in the Home timezone, ${timezone.timezone}.`
-                            : "Times are in the Home timezone, which isn't set yet."}
+                        {context.timezone ? (
+                            `Times are in the Home timezone, ${context.timezone}.`
+                        ) : (
+                            <>
+                                Set the Home timezone in <HomeSettingsLink /> to
+                                use times and days.
+                            </>
+                        )}
                     </p>
                     <div className="flex items-center gap-2 pt-2">
                         <Switch
@@ -268,46 +258,42 @@ function EditorForm({
 
             <PartsCard
                 addLabel="Add trigger"
-                count={draft.triggers.length}
+                count={triggers.length}
                 description="Any one of these starts it."
                 limit={AUTOMATION_LIMITS.triggers}
                 limitText={`An Automation can have at most ${AUTOMATION_LIMITS.triggers} triggers.`}
                 onAdd={() =>
                     update({
                         triggers: [
-                            ...draft.triggers,
-                            newTrigger('time', today),
+                            ...triggers,
+                            newTrigger(
+                                triggerKinds(context)[0] ?? 'state',
+                                context
+                            ),
                         ],
                     })
                 }
                 title="Triggers"
             >
-                {draft.triggers.map((trigger, index) => (
+                {triggers.map((trigger, index) => (
                     <TriggerEditor
                         context={context}
-                        deviceOptions={deviceOptions('observable')}
                         index={index}
-                        key={trigger.key}
+                        // Triggers keep their ids; new ones go by position.
+                        key={trigger.id ?? `new-${index}`}
                         onChange={(next) =>
                             update({
-                                triggers: replaceAt(
-                                    draft.triggers,
-                                    index,
-                                    next
-                                ),
+                                triggers: replaceAt(triggers, index, next),
                             })
                         }
                         onRemove={
-                            draft.triggers.length > 1
+                            triggers.length > 1
                                 ? () =>
                                       update({
-                                          triggers: draft.triggers.filter(
-                                              (_, at) => at !== index
-                                          ),
+                                          triggers: removeAt(triggers, index),
                                       })
                                 : undefined
                         }
-                        today={today}
                         trigger={trigger}
                     />
                 ))}
@@ -315,42 +301,37 @@ function EditorForm({
 
             <PartsCard
                 addLabel="Add condition"
-                count={draft.conditions.length}
+                count={conditions.length}
                 description="Optional. Every one must hold when a trigger fires."
                 limit={AUTOMATION_LIMITS.conditions}
                 limitText={`An Automation can have at most ${AUTOMATION_LIMITS.conditions} conditions.`}
                 onAdd={() =>
                     update({
                         conditions: [
-                            ...draft.conditions,
-                            newCondition('timeWindow'),
+                            ...conditions,
+                            newCondition(
+                                conditionKinds(context)[0] ?? 'state',
+                                context
+                            ),
                         ],
                     })
                 }
                 title="Conditions"
             >
-                {draft.conditions.map((condition, index) => (
+                {conditions.map((condition, index) => (
                     <ConditionEditor
                         condition={condition}
                         context={context}
-                        deviceOptions={deviceOptions('observable')}
                         index={index}
-                        key={condition.key}
+                        // Conditions have no ids; their order is fixed.
+                        key={index}
                         onChange={(next) =>
                             update({
-                                conditions: replaceAt(
-                                    draft.conditions,
-                                    index,
-                                    next
-                                ),
+                                conditions: replaceAt(conditions, index, next),
                             })
                         }
                         onRemove={() =>
-                            update({
-                                conditions: draft.conditions.filter(
-                                    (_, at) => at !== index
-                                ),
-                            })
+                            update({ conditions: removeAt(conditions, index) })
                         }
                     />
                 ))}
@@ -358,34 +339,29 @@ function EditorForm({
 
             <PartsCard
                 addLabel="Add action"
-                count={draft.actions.length}
+                count={actions.length}
                 description="Sent together when it runs. Each sets absolute values on one Device."
                 limit={AUTOMATION_LIMITS.actions}
                 limitText={`An Automation can have at most ${AUTOMATION_LIMITS.actions} actions.`}
                 onAdd={() =>
-                    update({ actions: [...draft.actions, newAction()] })
+                    update({ actions: [...actions, newAction(context)] })
                 }
                 title="Actions"
             >
-                {draft.actions.map((action, index) => (
+                {actions.map((action, index) => (
                     <ActionEditor
                         action={action}
                         context={context}
-                        deviceOptions={deviceOptions('settable')}
                         index={index}
-                        key={action.key}
+                        key={index}
                         onChange={(next) =>
-                            update({
-                                actions: replaceAt(draft.actions, index, next),
-                            })
+                            update({ actions: replaceAt(actions, index, next) })
                         }
                         onRemove={
-                            draft.actions.length > 1
+                            actions.length > 1
                                 ? () =>
                                       update({
-                                          actions: draft.actions.filter(
-                                              (_, at) => at !== index
-                                          ),
+                                          actions: removeAt(actions, index),
                                       })
                                 : undefined
                         }
@@ -393,22 +369,17 @@ function EditorForm({
                 ))}
             </PartsCard>
 
-            {checked.problems.length > 0 ? (
+            {problems.length > 0 ? (
                 <div className="space-y-1.5 rounded-sm border border-dashed p-3">
                     <p className="font-medium text-sm">Before saving</p>
                     <ul className="list-disc space-y-1 pl-5 text-muted-foreground text-sm">
-                        {checked.problems.map((problem) => (
+                        {problems.map((problem) => (
                             <li key={problem}>
                                 {problem}
                                 {problem.startsWith('Set the Home timezone') ? (
                                     <>
                                         {' '}
-                                        <Link
-                                            className="text-primary underline-offset-4 hover:underline"
-                                            href="/settings"
-                                        >
-                                            Home settings
-                                        </Link>
+                                        <HomeSettingsLink />
                                     </>
                                 ) : null}
                             </li>
@@ -416,12 +387,26 @@ function EditorForm({
                     </ul>
                 </div>
             ) : null}
-            {conflict ? (
+            {conflict === 'deleted' ? (
                 <p className="text-sm text-warning" role="alert">
-                    {conflict === 'deleted'
-                        ? 'Someone deleted this Automation since you opened it, so it can’t be saved.'
-                        : 'Someone changed this Automation since you opened it. Saving replaces their changes.'}
+                    Someone deleted this Automation since you opened it, so it
+                    can’t be saved.
                 </p>
+            ) : conflict === 'changed' ? (
+                <div className="flex flex-wrap items-center gap-3">
+                    <p className="text-sm text-warning" role="alert">
+                        Someone changed this Automation since you opened it.
+                        Saving replaces their changes.
+                    </p>
+                    <Button
+                        onClick={() => void startFromTheirs()}
+                        size="sm"
+                        type="button"
+                        variant="outline"
+                    >
+                        Load their version
+                    </Button>
+                </div>
             ) : null}
             {refusal ? (
                 <p className="text-destructive text-sm" role="alert">
@@ -431,9 +416,7 @@ function EditorForm({
             <div className="flex gap-2">
                 <Button
                     disabled={
-                        saving ||
-                        checked.problems.length > 0 ||
-                        conflict === 'deleted'
+                        saving || problems.length > 0 || conflict === 'deleted'
                     }
                     type="submit"
                 >
@@ -459,27 +442,6 @@ function EditorForm({
             </div>
         </form>
     )
-}
-
-/**
- * Whether the Automation being edited was changed or deleted by someone
- * else since the editor opened. Set `ownSave` before saving: pushes after
- * that are this editor's own.
- */
-function useEditConflict(automationId: string | undefined) {
-    const [conflict, setConflict] = useState<'changed' | 'deleted' | null>(null)
-    const ownSave = useRef(false)
-    useAutomationEvents((event) => {
-        if (
-            event.type !== 'automationChanged' ||
-            event.automationId !== automationId ||
-            ownSave.current
-        ) {
-            return
-        }
-        setConflict(event.change === 'deleted' ? 'deleted' : 'changed')
-    })
-    return { conflict, ownSave }
 }
 
 function PartsCard({
@@ -532,39 +494,87 @@ function PartsCard({
     )
 }
 
-const TRIGGER_KINDS: { value: TriggerDraft['kind']; label: string }[] = [
-    { value: 'time', label: 'Time of day' },
-    { value: 'oneOff', label: 'One-off date and time' },
-    { value: 'sun', label: 'Sunrise or sunset' },
-    { value: 'state', label: 'Device state' },
-]
+/** With the current kind kept on offer, so an old one still shows. */
+function kindOptions<K extends string>(
+    allowed: readonly K[],
+    current: K,
+    labels: Record<K, string>
+): Option[] {
+    const kinds = allowed.includes(current) ? allowed : [...allowed, current]
+    return kinds.map((kind) => ({ value: kind, label: labels[kind] }))
+}
+
+const TRIGGER_KINDS: Record<TriggerInput['kind'], string> = {
+    time: 'Time of day',
+    oneOff: 'One-off date and time',
+    sun: 'Sunrise or sunset',
+    state: 'Device state',
+}
 
 const SUN_EVENTS = [
     { value: 'sunrise', label: 'Sunrise' },
     { value: 'sunset', label: 'Sunset' },
 ]
 
+/**
+ * A number typed as text. What isn't a number yet is passed on as `NaN`
+ * (or `null` when `optional` and empty) for the checks to point out.
+ */
+function NumberInput({
+    label,
+    hint,
+    value,
+    optional,
+    onChange,
+}: {
+    label: string
+    hint?: string
+    value: number | null
+    optional?: boolean
+    onChange: (value: number | null) => void
+}) {
+    const shown = value === null || Number.isNaN(value) ? '' : String(value)
+    const [text, setText] = useState(shown)
+    // A value set from elsewhere (a new field, say) replaces what was typed.
+    useEffect(() => {
+        setText((was) =>
+            Number(was) === value || (was === '' && shown === '') ? was : shown
+        )
+    }, [value, shown])
+    return (
+        <TextInput
+            hint={hint}
+            inputMode="decimal"
+            label={label}
+            onChange={(next) => {
+                setText(next)
+                const trimmed = next.trim()
+                onChange(
+                    trimmed === ''
+                        ? optional
+                            ? null
+                            : Number.NaN
+                        : Number(trimmed)
+                )
+            }}
+            value={text}
+        />
+    )
+}
+
 function TriggerEditor({
     trigger,
     index,
     context,
-    deviceOptions,
-    today,
     onChange,
     onRemove,
 }: {
-    trigger: TriggerDraft
+    trigger: TriggerInput
     index: number
     context: AutomationContext
-    deviceOptions: DeviceOption[]
-    today: string
-    onChange: (trigger: TriggerDraft) => void
+    onChange: (trigger: TriggerInput) => void
     onRemove?: () => void
 }) {
-    const kinds = TRIGGER_KINDS.filter(
-        ({ value }) =>
-            value !== 'sun' || context.hasLocation || trigger.kind === 'sun'
-    )
     return (
         <PartFieldset
             legend={`Trigger ${index + 1}`}
@@ -578,12 +588,15 @@ function TriggerEditor({
                         if (kind === trigger.kind) return
                         // A trigger of another kind is a new trigger, with its
                         // own run history.
-                        onChange({
-                            ...newTrigger(kind as TriggerDraft['kind'], today),
-                            key: trigger.key,
-                        })
+                        onChange(
+                            newTrigger(kind as TriggerInput['kind'], context)
+                        )
                     }}
-                    options={kinds}
+                    options={kindOptions(
+                        triggerKinds(context),
+                        trigger.kind,
+                        TRIGGER_KINDS
+                    )}
                     value={trigger.kind}
                 />
                 {trigger.kind === 'time' || trigger.kind === 'oneOff' ? (
@@ -619,14 +632,16 @@ function TriggerEditor({
                             options={SUN_EVENTS}
                             value={trigger.event}
                         />
-                        <TextInput
+                        <NumberInput
                             hint="Negative is before, from -180 to 180."
-                            inputMode="numeric"
                             label="Offset (minutes)"
                             onChange={(offset) =>
-                                onChange({ ...trigger, offset })
+                                onChange({
+                                    ...trigger,
+                                    offsetMinutes: offset ?? Number.NaN,
+                                })
                             }
-                            value={trigger.offset}
+                            value={trigger.offsetMinutes}
                         />
                     </>
                 ) : null}
@@ -641,26 +656,23 @@ function TriggerEditor({
                 <>
                     <StateMatchFields
                         context={context}
-                        deviceId={trigger.deviceId}
-                        deviceOptions={deviceOptions}
-                        field={trigger.field}
-                        match={trigger.match}
                         matchLabels={{
                             equals: 'is',
                             above: 'goes above',
                             below: 'goes below',
                         }}
-                        onChange={(change) =>
-                            onChange({ ...trigger, ...change })
-                        }
+                        onChange={(part) => onChange({ ...trigger, ...part })}
+                        part={trigger}
                     />
                     <div className="grid gap-3 sm:grid-cols-2">
-                        <TextInput
+                        <NumberInput
                             hint="Leave empty to run at once."
-                            inputMode="numeric"
                             label="Only after it holds for (minutes)"
-                            onChange={(hold) => onChange({ ...trigger, hold })}
-                            value={trigger.hold}
+                            onChange={(holdMinutes) =>
+                                onChange({ ...trigger, holdMinutes })
+                            }
+                            optional
+                            value={trigger.holdMinutes ?? null}
                         />
                     </div>
                 </>
@@ -669,88 +681,86 @@ function TriggerEditor({
     )
 }
 
-function valueLabel(field: StateField | undefined): string {
-    if (field?.value.kind === 'numeric' && field.value.unit) {
-        return `Value (${field.value.unit})`
-    }
-    return 'Value'
-}
+type Watched = { deviceId: string; field: string; match: StateMatch }
 
 /** Device, field, match and value for a State trigger or condition. */
 function StateMatchFields({
     context,
-    deviceOptions,
-    deviceId,
-    field,
-    match,
+    part,
     matchLabels,
     onChange,
 }: {
     context: AutomationContext
-    deviceOptions: DeviceOption[]
-    deviceId: string
-    field: string
-    match: MatchDraft
-    matchLabels: Record<MatchDraft['kind'], string>
-    onChange: (change: {
-        deviceId?: string
-        field?: string
-        match?: MatchDraft
-    }) => void
+    part: Watched
+    matchLabels: Record<StateMatch['kind'], string>
+    onChange: (part: Watched) => void
 }) {
-    const fields = observableFields(context, deviceId)
-    const chosen = fields.find((candidate) => candidate.name === field)
+    const devices = [...context.fields.keys()].filter(
+        (id) => observableFields(context, id).length > 0
+    )
+    const fields = observableFields(context, part.deviceId)
+    const chosen = fields.find((candidate) => candidate.name === part.field)
     const numeric = chosen?.value.kind === 'numeric'
-    const pickField = (name: string, fromDevice: string) => {
-        const next = observableFields(context, fromDevice).find(
-            (candidate) => candidate.name === name
-        )
-        return {
-            field: name,
-            match: { kind: 'equals' as const, value: startingValue(next) },
-        }
-    }
+    const { match } = part
     return (
         <div className="grid gap-3 sm:grid-cols-2">
             <Select
                 label="Device"
-                onChange={(next) => {
-                    const first = observableFields(context, next)[0]
-                    onChange({
-                        deviceId: next,
-                        ...pickField(first?.name ?? '', next),
-                    })
-                }}
-                options={withMissing(deviceOptions, deviceId, context)}
+                onChange={(deviceId) =>
+                    onChange(newStatePart(context, deviceId))
+                }
+                options={withMissing(
+                    deviceOptions(devices, context),
+                    part.deviceId,
+                    context
+                )}
                 placeholder="Choose a Device"
-                value={deviceId}
+                value={part.deviceId}
             />
-            {deviceId ? (
+            {part.deviceId ? (
                 <Select
                     label="Field"
-                    onChange={(next) => onChange(pickField(next, deviceId))}
+                    onChange={(name) => {
+                        const next = fields.find((f) => f.name === name)
+                        onChange({
+                            ...part,
+                            field: name,
+                            match: {
+                                kind: 'equals',
+                                value: next ? firstValue(next) : '',
+                            },
+                        })
+                    }}
                     options={fields.map((candidate) => ({
                         value: candidate.name,
                         label: fieldLabel(candidate.name),
                     }))}
-                    value={field}
+                    value={part.field}
                 />
             ) : null}
             {chosen ? (
                 <>
                     <Select
                         label="Match"
-                        onChange={(kind) =>
+                        onChange={(kind) => {
+                            // A number carries over; anything else starts afresh.
+                            const number =
+                                match.kind === 'equals'
+                                    ? typeof match.value === 'number'
+                                        ? match.value
+                                        : firstValue(chosen)
+                                    : match.threshold
                             onChange({
-                                match: {
-                                    kind: kind as MatchDraft['kind'],
-                                    value:
-                                        kind === 'equals'
-                                            ? startingValue(chosen)
-                                            : '',
-                                },
+                                ...part,
+                                match:
+                                    kind === 'equals'
+                                        ? { kind: 'equals', value: number }
+                                        : {
+                                              kind: kind as 'above' | 'below',
+                                              threshold: Number(number),
+                                          },
                             })
-                        }
+                        }}
                         options={(numeric
                             ? (['equals', 'above', 'below'] as const)
                             : (['equals'] as const)
@@ -760,26 +770,54 @@ function StateMatchFields({
                         }))}
                         value={match.kind}
                     />
-                    <ValueControl
-                        field={match.kind === 'equals' ? chosen : undefined}
-                        label={valueLabel(chosen)}
-                        onChange={(value) =>
-                            onChange({ match: { ...match, value } })
-                        }
-                        value={match.value}
-                    />
+                    {match.kind === 'equals' ? (
+                        <ValueControl
+                            field={chosen}
+                            label="Value"
+                            onChange={(value) =>
+                                onChange({
+                                    ...part,
+                                    match: { kind: 'equals', value },
+                                })
+                            }
+                            value={match.value}
+                        />
+                    ) : (
+                        <NumberInput
+                            label={withUnit('Value', chosen)}
+                            onChange={(threshold) =>
+                                onChange({
+                                    ...part,
+                                    match: {
+                                        kind: match.kind,
+                                        threshold: threshold ?? Number.NaN,
+                                    },
+                                })
+                            }
+                            value={match.threshold}
+                        />
+                    )}
                 </>
             ) : null}
         </div>
     )
 }
 
+function deviceOptions(
+    deviceIds: readonly string[],
+    context: AutomationContext
+): Option[] {
+    return deviceIds
+        .map((id) => ({ value: id, label: context.deviceName(id) }))
+        .sort((a, b) => a.label.localeCompare(b.label))
+}
+
 /** Keeps a removed Device visible in a picker so the gap is clear. */
 function withMissing(
-    options: DeviceOption[],
+    options: Option[],
     deviceId: string,
     context: AutomationContext
-): { value: string; label: string; disabled?: boolean }[] {
+): Option[] {
     if (!deviceId || options.some((option) => option.value === deviceId)) {
         return options
     }
@@ -794,9 +832,8 @@ function withMissing(
 }
 
 /**
- * A value for `field`: a choice for on/off, yes/no and enum fields, else a
- * number, within the field's range when it has one. Without a field, a plain
- * number (a threshold).
+ * A value for `field`: a choice for on/off, yes/no and listed values, in
+ * words, else a number, with its unit and within its range when it has one.
  */
 function ValueControl({
     field,
@@ -804,69 +841,57 @@ function ValueControl({
     value,
     onChange,
 }: {
-    field: StateField | undefined
+    field: StateField
     label: string
-    value: string
-    onChange: (value: string) => void
+    value: unknown
+    onChange: (value: StateValue) => void
 }) {
-    const kind = field?.value
-    if (kind?.kind === 'boolean') {
+    const kind = field.value
+    if (kind.kind === 'numeric') {
+        const range = kind.range
         return (
-            <Select
-                label={label}
-                onChange={onChange}
-                options={[
-                    { value: 'true', label: 'true' },
-                    { value: 'false', label: 'false' },
-                ]}
-                value={value}
+            <NumberInput
+                hint={range ? `From ${range.min} to ${range.max}.` : undefined}
+                label={withUnit(label, field)}
+                onChange={(next) => onChange(next ?? Number.NaN)}
+                value={typeof value === 'number' ? value : Number.NaN}
             />
         )
     }
-    if (kind?.kind === 'enum') {
-        return (
-            <Select
-                label={label}
-                onChange={onChange}
-                options={kind.values.map((option) => ({
-                    value: option,
-                    label: option,
-                }))}
-                value={value}
-            />
-        )
-    }
-    const range = kind?.kind === 'numeric' ? kind.range : undefined
+    const values: (string | boolean)[] =
+        kind.kind === 'boolean' ? [true, false] : kind.values
     return (
-        <TextInput
-            hint={range ? `From ${range.min} to ${range.max}.` : undefined}
-            inputMode="decimal"
+        <Select
             label={label}
-            onChange={onChange}
-            value={value}
+            onChange={(next) =>
+                onChange(kind.kind === 'boolean' ? next === 'true' : next)
+            }
+            options={values.map((option) => ({
+                value: String(option),
+                label: stateValueLabel(field.name, option),
+            }))}
+            value={String(value)}
         />
     )
 }
 
-const CONDITION_KINDS: { value: ConditionDraft['kind']; label: string }[] = [
-    { value: 'timeWindow', label: 'Time window' },
-    { value: 'weekdays', label: 'Weekdays' },
-    { value: 'state', label: 'Device state' },
-]
+const CONDITION_KINDS: Record<ConditionInput['kind'], string> = {
+    timeWindow: 'Time window',
+    weekdays: 'Weekdays',
+    state: 'Device state',
+}
 
 function ConditionEditor({
     condition,
     index,
     context,
-    deviceOptions,
     onChange,
     onRemove,
 }: {
-    condition: ConditionDraft
+    condition: ConditionInput
     index: number
     context: AutomationContext
-    deviceOptions: DeviceOption[]
-    onChange: (condition: ConditionDraft) => void
+    onChange: (condition: ConditionInput) => void
     onRemove: () => void
 }) {
     return (
@@ -880,12 +905,18 @@ function ConditionEditor({
                     label="Kind"
                     onChange={(kind) => {
                         if (kind === condition.kind) return
-                        onChange({
-                            ...newCondition(kind as ConditionDraft['kind']),
-                            key: condition.key,
-                        })
+                        onChange(
+                            newCondition(
+                                kind as ConditionInput['kind'],
+                                context
+                            )
+                        )
                     }}
-                    options={CONDITION_KINDS}
+                    options={kindOptions(
+                        conditionKinds(context),
+                        condition.kind,
+                        CONDITION_KINDS
+                    )}
                     value={condition.kind}
                 />
             </div>
@@ -916,16 +947,13 @@ function ConditionEditor({
             {condition.kind === 'state' ? (
                 <StateMatchFields
                     context={context}
-                    deviceId={condition.deviceId}
-                    deviceOptions={deviceOptions}
-                    field={condition.field}
-                    match={condition.match}
                     matchLabels={{
                         equals: 'is',
                         above: 'is above',
                         below: 'is below',
                     }}
-                    onChange={(change) => onChange({ ...condition, ...change })}
+                    onChange={(part) => onChange({ ...condition, ...part })}
+                    part={condition}
                 />
             ) : null}
         </PartFieldset>
@@ -939,10 +967,10 @@ function PointEditor({
     context,
     onChange,
 }: {
-    point: PointDraft
+    point: TimePoint
     end: boolean
     context: AutomationContext
-    onChange: (point: PointDraft) => void
+    onChange: (point: TimePoint) => void
 }) {
     const which = end ? 'End' : 'Start'
     const sunAllowed = context.hasLocation || point.kind === 'sun'
@@ -958,8 +986,10 @@ function PointEditor({
                             : {
                                   kind: 'sun',
                                   event: next as 'sunrise' | 'sunset',
-                                  offset:
-                                      point.kind === 'sun' ? point.offset : '0',
+                                  offsetMinutes:
+                                      point.kind === 'sun'
+                                          ? point.offsetMinutes
+                                          : 0,
                               }
                     )
                 }
@@ -977,12 +1007,16 @@ function PointEditor({
                     value={point.time}
                 />
             ) : (
-                <TextInput
+                <NumberInput
                     hint="Negative is before."
-                    inputMode="numeric"
                     label={`${which} offset (minutes)`}
-                    onChange={(offset) => onChange({ ...point, offset })}
-                    value={point.offset}
+                    onChange={(offset) =>
+                        onChange({
+                            ...point,
+                            offsetMinutes: offset ?? Number.NaN,
+                        })
+                    }
+                    value={point.offsetMinutes}
                 />
             )}
         </div>
@@ -993,18 +1027,23 @@ function ActionEditor({
     action,
     index,
     context,
-    deviceOptions,
     onChange,
     onRemove,
 }: {
-    action: ActionDraft
+    action: ActionInput
     index: number
     context: AutomationContext
-    deviceOptions: DeviceOption[]
-    onChange: (action: ActionDraft) => void
+    onChange: (action: ActionInput) => void
     onRemove?: () => void
 }) {
-    const fields = settableFields(context, action.deviceId)
+    const devices = [...context.fields.keys()].filter(
+        (id) => settableFields(context, id).length > 0
+    )
+    const setField = (field: string, value: unknown) =>
+        onChange({
+            ...action,
+            payload: withActionField(action.payload, field, value),
+        })
     return (
         <PartFieldset
             legend={`Action ${index + 1}`}
@@ -1015,10 +1054,10 @@ function ActionEditor({
                 <Select
                     label="Device"
                     onChange={(deviceId) =>
-                        onChange({ ...action, deviceId, values: {} })
+                        onChange(newAction(context, deviceId))
                     }
                     options={withMissing(
-                        deviceOptions,
+                        deviceOptions(devices, context),
                         action.deviceId,
                         context
                     )}
@@ -1026,24 +1065,14 @@ function ActionEditor({
                     value={action.deviceId}
                 />
             </div>
-            {fields.length > 0 ? (
-                <div className="space-y-2">
-                    {fields.map((field) => (
-                        <SettableField
-                            field={field}
-                            key={field.name}
-                            onChange={(value) => {
-                                const values = { ...action.values }
-                                if (value === undefined)
-                                    delete values[field.name]
-                                else values[field.name] = value
-                                onChange({ ...action, values })
-                            }}
-                            value={action.values[field.name]}
-                        />
-                    ))}
-                </div>
-            ) : null}
+            {settableFields(context, action.deviceId).map((field) => (
+                <SettableField
+                    field={field}
+                    key={field.name}
+                    onChange={(value) => setField(field.name, value)}
+                    value={action.payload[field.name]}
+                />
+            ))}
         </PartFieldset>
     )
 }
@@ -1054,29 +1083,28 @@ function SettableField({
     onChange,
 }: {
     field: StateField
-    value: string | undefined
-    onChange: (value: string | undefined) => void
+    value: unknown
+    onChange: (value: StateValue | undefined) => void
 }) {
     const id = useId()
+    const set = value !== undefined
     return (
         <div className="grid items-end gap-3 sm:grid-cols-2">
             <label className="flex h-9 items-center gap-2 text-sm" htmlFor={id}>
                 <input
-                    checked={value !== undefined}
+                    checked={set}
                     className="accent-primary"
                     id={id}
                     onChange={(event) =>
                         onChange(
-                            event.target.checked
-                                ? startingValue(field)
-                                : undefined
+                            event.target.checked ? firstValue(field) : undefined
                         )
                     }
                     type="checkbox"
                 />
                 Set {fieldLabel(field.name)}
             </label>
-            {value !== undefined ? (
+            {set ? (
                 <ValueControl
                     field={field}
                     label={`${fieldLabel(field.name)} value`}

@@ -1,9 +1,9 @@
-import {
-    type AutomationContext,
-    isOutletField,
-    observableFields,
-    settableFields,
-} from '@nemu/controller/automation-checks'
+/**
+ * The Automation editor's model, shared by the dashboard and the mobile app:
+ * the draft is the `AutomationInput` itself, and this is what each part
+ * starts as. Number fields someone is typing may hold `NaN` until they are
+ * numbers; `automationProblems` says so.
+ */
 import type {
     ActionInput,
     Automation,
@@ -15,12 +15,12 @@ import type {
     TriggerInput,
     Weekday,
 } from '@nemu/protocol'
-
-/**
- * The Automation editor's model (NEM-421): what each part starts as. Number
- * fields the person is typing may hold `NaN` until they are numbers; the
- * checks shared with the dashboard (`automationProblems`) say so.
- */
+import {
+    type AutomationContext,
+    isOutletField,
+    observableFields,
+    settableFields,
+} from './automation-checks.ts'
 
 export const ALL_WEEKDAYS: Weekday[] = [
     'mon',
@@ -92,7 +92,7 @@ export function conditionKinds(
 }
 
 /** Today in the Home timezone, as `YYYY-MM-DD`. */
-function today(timezone: string | null): string {
+export function homeToday(timezone: string | null): string {
     return new Intl.DateTimeFormat('en-CA', {
         ...(timezone ? { timeZone: timezone } : {}),
     }).format(new Date())
@@ -106,7 +106,7 @@ export function newTrigger(
         case 'time':
             return { kind, time: '07:00', weekdays: [...ALL_WEEKDAYS] }
         case 'oneOff':
-            return { kind, date: today(context.timezone), time: '07:00' }
+            return { kind, date: homeToday(context.timezone), time: '07:00' }
         case 'sun':
             return { kind, event: 'sunset', offsetMinutes: 0 }
         case 'state':
@@ -116,7 +116,8 @@ export function newTrigger(
 
 export function newCondition(
     kind: ConditionInput['kind'],
-    context: AutomationContext
+    context: AutomationContext,
+    deviceId?: string
 ): ConditionInput {
     switch (kind) {
         case 'timeWindow':
@@ -128,7 +129,7 @@ export function newCondition(
         case 'weekdays':
             return { kind, weekdays: ['mon', 'tue', 'wed', 'thu', 'fri'] }
         case 'state':
-            return { kind, ...newStatePart(context) }
+            return { kind, ...newStatePart(context, deviceId) }
     }
 }
 
@@ -207,4 +208,13 @@ export function draftFrom(
             payload,
         })),
     }
+}
+
+/** Newer runs first, each run once, the fresher copy winning. */
+export function mergeRuns<Run extends { id: string }>(
+    fresh: readonly Run[],
+    older: readonly Run[]
+): Run[] {
+    const seen = new Set(fresh.map((run) => run.id))
+    return [...fresh, ...older.filter((run) => !seen.has(run.id))]
 }
