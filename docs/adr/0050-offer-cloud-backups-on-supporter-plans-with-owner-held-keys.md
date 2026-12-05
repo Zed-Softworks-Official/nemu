@@ -1,0 +1,20 @@
+# Offer Cloud backups on Supporter Plans, with Owner-held keys
+
+Status: proposed.
+
+Storing backups costs us money, so Cloud backup is a paid feature. A Home qualifies while at least one of its Owners has an Account on the Supporter or Whale Plan (Clerk subscription tiers). Members' Plans don't count. Any Owner can switch Cloud backup on or off for a Home, and switching it off deletes the Home's Cloud backups. Once on, the Controller takes a Cloud backup every night at a time Owners set (03:30 in the Home timezone by default). Convex keeps the latest 2 for a Supporter Home and the latest 7 for a Whale Home. When the best Plan among the Owners drops, retention shrinks at the next successful backup. When no Owner qualifies any more, nightly backups stop and the existing Cloud backups stay restorable for 30 days before Convex deletes them. Deleting a Home deletes its Cloud backups at once, after offering to download the latest one. A Cloud backup over 4 GiB fails with a message telling the Owner to lower the History budget or save a local backup. History stays in Cloud backups.
+
+The Backup key is held by the Controller, by every Owner Access Client, and in a wrap under the Recovery Key. That gives two rules for restoring. A Controller with its identity intact restores its own backups without asking for a key. New or wiped hardware needs the Backup key from an Owner's Access Client, or the Recovery Key when no Owner device is left. Restoring from the cloud onto new hardware starts from a signed-in Owner's Access Client on a Local link. Convex gives the new Controller a one-time grant to download the archive directly, and the Access Client passes the Backup key over the Local link. Convex never receives the key.
+
+An Access Client receives the Backup key when it pairs as an Owner or when its Account becomes an Owner. When an Owner Membership ends or an Owner Access Client is revoked, the Controller generates a new Backup key, takes a Cloud backup with it straight away, and then deletes the Cloud backups under the old key. Local backup files already saved stay readable with the old key, and the dashboard says so. An Owner can replace the Recovery Key over a Local link. New backups then open only with the new key, and old files still open with the old one.
+
+## Considered options
+
+- **A separate backup password.** Rejected. Owners would have one more secret to lose next to the Recovery Key.
+- **Recovery Key only, no Owner-held key.** Rejected. Replacing hardware is the most common restore, and typing the Recovery Key every time would make it painful.
+- **Cloud backup for every Plan.** Rejected because of storage cost.
+
+## Consequences
+
+- Convex can read four fields of each Cloud backup: creation time, size, Release and Backup key generation (amends ADR-0011).
+- Restoring a Cloud backup needs a signed-in Owner Account of that Home to list and fetch it. The Recovery Key decrypts the archive but doesn't stand in for the Account.
