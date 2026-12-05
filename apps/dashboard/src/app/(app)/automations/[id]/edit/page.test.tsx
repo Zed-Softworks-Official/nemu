@@ -10,6 +10,7 @@ import {
     PORCH_LIGHT_ID,
 } from '~/components/automations/test-home'
 import { renderWithController } from '~/test/render-with-controller'
+import { chooseOption } from '~/test/select-testing'
 import EditAutomationPage from './page'
 
 vi.mock('@clerk/nextjs/server', () => ({
@@ -93,18 +94,18 @@ describe('Editing an Automation', () => {
         const user = await renderEdit(controller, created.id)
 
         const action = screen.getByRole('group', { name: 'Action 1' })
-        expect(
-            within(action).getByRole('option', {
-                name: 'Heater Plug (removed)',
-            })
-        ).toBeInTheDocument()
+        expect(within(action).getByLabelText('Device')).toHaveTextContent(
+            'Heater Plug (removed)'
+        )
         expect(
             screen.getByText("Action 1: Heater Plug can't be set.")
         ).toBeInTheDocument()
 
-        await user.selectOptions(within(action).getByLabelText('Device'), [
-            PORCH_LIGHT_ID,
-        ])
+        await chooseOption(
+            user,
+            within(action).getByLabelText('Device'),
+            'Porch Light'
+        )
         expect(within(action).getByLabelText('Set On/off')).toBeChecked()
         await user.click(
             screen.getByRole('button', { name: 'Save Automation' })

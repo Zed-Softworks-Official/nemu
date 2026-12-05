@@ -12,3 +12,8 @@ globalThis.ResizeObserver ??= class {
     unobserve() {}
     disconnect() {}
 }
+
+// jsdom lacks the pointer capture and scrolling a Radix Select calls on open.
+Element.prototype.hasPointerCapture ??= () => false
+Element.prototype.releasePointerCapture ??= () => {}
+Element.prototype.scrollIntoView ??= () => {}

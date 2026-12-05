@@ -37,6 +37,13 @@ import {
     EmptyMedia,
     EmptyTitle,
 } from '@nemu/ui/components/empty'
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from '@nemu/ui/components/select'
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import {
     ArrowUpRightIcon,
@@ -935,34 +942,45 @@ function OwnerSetup({
                 </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-                <label className="block space-y-2 text-sm">
-                    <span className="text-muted-foreground">Meter</span>
-                    <select
-                        aria-label="Home meter"
-                        className="h-9 w-full max-w-md rounded-sm border border-input bg-background px-2 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                        onChange={(event) => {
-                            const next = scopes.find(
-                                (item) => item.key === event.currentTarget.value
-                            )
-                            setScopeKey(event.currentTarget.value)
+                <div className="block space-y-2 text-sm">
+                    <label
+                        className="text-muted-foreground"
+                        htmlFor="home-meter"
+                    >
+                        Meter
+                    </label>
+                    <Select
+                        onValueChange={(key) => {
+                            const next = scopes.find((item) => item.key === key)
+                            if (!next) return
+                            setScopeKey(key)
                             setSelectedIds(
-                                next?.choices.map(
+                                next.choices.map(
                                     (choice) => choice.capabilityId
-                                ) ?? []
+                                )
                             )
                         }}
                         value={scope.key}
                     >
-                        {scopes.map((item) => (
-                            <option key={item.key} value={item.key}>
-                                {item.label}
-                                {item.detail === 'Device'
-                                    ? ''
-                                    : ` · ${item.detail}`}
-                            </option>
-                        ))}
-                    </select>
-                </label>
+                        <SelectTrigger
+                            aria-label="Home meter"
+                            className="w-full max-w-md"
+                            id="home-meter"
+                        >
+                            <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent position="popper">
+                            {scopes.map((item) => (
+                                <SelectItem key={item.key} value={item.key}>
+                                    {item.label}
+                                    {item.detail === 'Device'
+                                        ? ''
+                                        : ` · ${item.detail}`}
+                                </SelectItem>
+                            ))}
+                        </SelectContent>
+                    </Select>
+                </div>
                 <fieldset className="space-y-2">
                     <legend className="text-muted-foreground text-sm">
                         Quantities
