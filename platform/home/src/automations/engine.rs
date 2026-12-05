@@ -7,10 +7,11 @@
 //! needs attention and the Automation conditions, then sends the actions;
 //! Run now ([`super::runs::run_now_for_client`]) skips the conditions.
 
+use std::collections::{HashMap, VecDeque};
 use std::fmt::Debug;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, SubsecRound, Utc};
@@ -26,6 +27,12 @@ use crate::state::Home;
 
 /// How often the running engine ticks.
 const TICK_EVERY: Duration = Duration::from_secs(1);
+
+/// The deepest chain of Automation runs that still runs (ADR-0047).
+pub const MAX_CHAIN_DEPTH: u8 = 5;
+/// The most runs one Automation makes in [`RATE_WINDOW`] (ADR-0047).
+pub const MAX_RUNS_PER_MINUTE: usize = 10;
+const RATE_WINDOW: chrono::TimeDelta = chrono::TimeDelta::minutes(1);
 
 /// Where the engine reads the time.
 pub trait Clock: Send + Sync + Debug {
@@ -90,6 +97,8 @@ pub trait TriggerSource: Send + Sync {
 pub struct AutomationEngine {
     clock: Arc<dyn Clock>,
     sources: Vec<Arc<dyn TriggerSource>>,
+    /// When each Automation ran in the last [`RATE_WINDOW`], oldest first.
+    recent_runs: Mutex<HashMap<Uuid, VecDeque<DateTime<Utc>>>>,
 }
 
 impl Debug for AutomationEngine {
@@ -115,7 +124,29 @@ impl AutomationEngine {
                 Arc::new(time_triggers::TimeTriggers::default()),
                 Arc::new(state_triggers::StateTriggers::default()),
             ],
+            recent_runs: Mutex::default(),
         }
+    }
+
+    /// Counts a run of the Automation at `now`, unless it already ran
+    /// [`MAX_RUNS_PER_MINUTE`] times in the minute before.
+    fn admit_run(&self, automation_id: Uuid, now: DateTime<Utc>) -> bool {
+        let mut recent = self
+            .recent_runs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        recent.retain(|_, runs| {
+            while runs.front().is_some_and(|ran| *ran <= now - RATE_WINDOW) {
+                runs.pop_front();
+            }
+            !runs.is_empty()
+        });
+        let runs = recent.entry(automation_id).or_default();
+        if runs.len() >= MAX_RUNS_PER_MINUTE {
+            return false;
+        }
+        runs.push_back(now);
+        true
     }
 
     /// The clock's time, to the microsecond PostgreSQL keeps, so a run
@@ -137,18 +168,25 @@ impl AutomationEngine {
 /// each trigger source, then ticks every second.
 pub fn spawn(home: Home) {
     tokio::spawn(async move {
-        if let Err(error) = runs::resume_unfinished(&home).await {
-            warn!(?error, "could not pick up unfinished Automation runs");
-        }
-        for source in &home.automations.sources {
-            Arc::clone(source).start(home.clone()).await;
-        }
+        start(&home).await;
         let mut interval = tokio::time::interval(TICK_EVERY);
         loop {
             interval.tick().await;
             home.automations.tick(&home).await;
         }
     });
+}
+
+/// Picks up runs a restart interrupted and starts each trigger source,
+/// without ticking: [`spawn`] does this first, and tests call it to start
+/// the engine on a clock they move.
+pub async fn start(home: &Home) {
+    if let Err(error) = runs::resume_unfinished(home).await {
+        warn!(?error, "could not pick up unfinished Automation runs");
+    }
+    for source in &home.automations.sources {
+        Arc::clone(source).start(home.clone()).await;
+    }
 }
 
 /// Whether a trigger's run is on time or within the grace window.
@@ -173,9 +211,10 @@ pub struct Firing {
 }
 
 /// Runs the Automation for a trigger that fired. A disabled or deleted
-/// Automation does nothing (`None`). One that needs attention, or whose
-/// conditions don't hold, records a skipped run. Otherwise its actions are
-/// sent and the run is recorded.
+/// Automation does nothing (`None`). A firing past [`MAX_CHAIN_DEPTH`], an
+/// Automation that needs attention or whose conditions don't hold, and one
+/// that already ran [`MAX_RUNS_PER_MINUTE`] times in the last minute record
+/// a skipped run. Otherwise its actions are sent and the run is recorded.
 pub async fn fire(home: &Home, firing: Firing) -> Result<Option<AutomationRun>> {
     let Some(automation) = runs::load(home, firing.automation_id).await? else {
         return Ok(None);
@@ -197,15 +236,22 @@ pub async fn fire(home: &Home, firing: Firing) -> Result<Option<AutomationRun>> 
             reason,
         )
     };
+    if firing.chain_depth > MAX_CHAIN_DEPTH {
+        return skip(SkipReason::ChainDepthCap).await.map(Some);
+    }
     if let Some(reason) = &automation.needs_attention {
         return skip(SkipReason::from(reason)).await.map(Some);
     }
-    match conditions::evaluate(home, &automation, home.automations.now()).await {
+    let now = home.automations.now();
+    match conditions::evaluate(home, &automation, now).await {
         ConditionCheck::Met => {}
         ConditionCheck::NotMet => return skip(SkipReason::ConditionNotMet).await.map(Some),
         ConditionCheck::Unavailable => {
             return skip(SkipReason::ConditionUnavailable).await.map(Some);
         }
+    }
+    if !home.automations.admit_run(automation.id, now) {
+        return skip(SkipReason::RateCap).await.map(Some);
     }
     let result = match firing.timing {
         Timing::OnTime => RunResult::OnTime,
@@ -216,7 +262,7 @@ pub async fn fire(home: &Home, firing: Firing) -> Result<Option<AutomationRun>> 
         &automation,
         started_by,
         firing.due_at,
-        home.automations.now(),
+        now,
         firing.chain_depth,
         result,
     )
