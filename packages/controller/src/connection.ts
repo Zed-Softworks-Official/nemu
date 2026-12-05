@@ -5,8 +5,8 @@ import {
     ApiError,
     type ApplyUpdateResponse,
     type AssignRoomRequest,
-    type AttentionItem,
     type Automation,
+    type AutomationAttention,
     type AutomationInput,
     type AutomationRun,
     type AutomationRunsPage,
@@ -1192,7 +1192,7 @@ export class ControllerConnection {
     }
 
     /** What needs attention for the caller's role. */
-    async getAutomationAttention(): Promise<AttentionItem[]> {
+    async getAutomationAttention(): Promise<AutomationAttention> {
         return await this.automationRequest('getAutomationAttention')()
     }
 

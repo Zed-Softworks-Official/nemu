@@ -1,9 +1,10 @@
 /**
  * The Automation attention summary for in-app banners (NEM-422): read when
- * the session announces Automations, read again on every Automation push and
- * on each new connection, with the banners this viewer dismissed left out.
+ * the session announces Automations, read again on every Automation push,
+ * Home timezone change and new connection, with the banners this viewer
+ * dismissed left out.
  */
-import type { AttentionItem } from '@nemu/protocol'
+import type { AttentionItem, AutomationAttention } from '@nemu/protocol'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
     type AttentionDismissalStore,
@@ -16,21 +17,26 @@ const REFRESHING_PUSHES = new Set([
     'automationChanged',
     'automationRunFinished',
     'automationAttentionChanged',
+    'homeTimezoneChanged',
 ])
 
+const EMPTY: AutomationAttention = { items: [], timezone: null }
+
 /**
- * The attention items to show as banners: empty while the Controller is
- * unknown or doesn't announce Automations, and while the first read is out.
- * A failed read keeps what was shown.
+ * The attention items to show as banners, and the Home timezone to show
+ * their times in: empty while the Controller is unknown or doesn't announce
+ * Automations, and while the first read is out. A failed read keeps what
+ * was shown.
  */
 export function useAutomationAttention(store: AttentionDismissalStore): {
     items: AttentionItem[]
+    timezone: string | null
     dismiss: (item: AttentionItem) => void
 } {
     const { connection, getAutomationAttention } = useController()
     const session = useControllerSession()
     const supported = session?.features.includes('automations') === true
-    const [items, setItems] = useState<AttentionItem[]>([])
+    const [attention, setAttention] = useState<AutomationAttention>(EMPTY)
     const [dismissed, setDismissed] = useState<string[]>(() => store.load())
 
     useEffect(() => setDismissed(store.load()), [store])
@@ -39,14 +45,14 @@ export function useAutomationAttention(store: AttentionDismissalStore): {
         // `session` changes with each connection, so a reconnect reads again
         // and catches pushes lost while away.
         if (!session || !supported) {
-            setItems([])
+            setAttention(EMPTY)
             return
         }
         let current = true
         const read = () => {
             getAutomationAttention().then(
                 (next) => {
-                    if (current) setItems(next)
+                    if (current) setAttention(next)
                 },
                 () => {}
             )
@@ -77,11 +83,11 @@ export function useAutomationAttention(store: AttentionDismissalStore): {
 
     const visible = useMemo(
         () =>
-            items.filter((item) => {
+            attention.items.filter((item) => {
                 const key = attentionItemKey(item)
                 return key === null || !dismissed.includes(key)
             }),
-        [items, dismissed]
+        [attention, dismissed]
     )
-    return { items: visible, dismiss }
+    return { items: visible, timezone: attention.timezone, dismiss }
 }

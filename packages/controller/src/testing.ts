@@ -17,8 +17,8 @@ import {
     type ApplyUpdateResponse,
     type ApprovedChannelHandoff,
     type AssignRoomRequest,
-    type AttentionItem,
     type Automation,
+    type AutomationAttention,
     type AutomationInput,
     type AutomationRun,
     type AutomationRunsPage,
@@ -1456,7 +1456,7 @@ export class FakeTransport implements ControllerTransport {
         )
     }
 
-    async getAutomationAttention(): Promise<AttentionItem[]> {
+    async getAutomationAttention(): Promise<AutomationAttention> {
         return this.automation('getAutomationAttention', (a) => a.attention())
     }
 

@@ -424,13 +424,23 @@ export const attentionItemSchema = z.discriminatedUnion('kind', [
         automationName: z.string(),
         needsAttention: needsAttentionSchema,
     }),
-    /** Owners only: Time triggers are paused while the clock isn't trustworthy. */
+    /**
+     * Owners only: schedules are paused while the clock isn't trustworthy and
+     * an enabled Automation reads it.
+     */
     z.object({
         kind: z.literal('schedulesPaused'),
         since: instantSchema.nullable(),
     }),
 ])
 export type AttentionItem = z.infer<typeof attentionItemSchema>
+
+export const automationAttentionSchema = z.object({
+    items: z.array(attentionItemSchema),
+    /** The Home timezone now, to show the items' times in; null when never set. */
+    timezone: z.string().nullable(),
+})
+export type AutomationAttention = z.infer<typeof automationAttentionSchema>
 
 export const homeTimezoneSchema = z.object({
     /** The timezone now, or null when never set. */
@@ -561,9 +571,8 @@ export const automationReplySchemas = [
         runs: z.array(automationRunSchema),
         nextCursor: z.string().nullable(),
     }),
-    z.object({
+    automationAttentionSchema.extend({
         type: z.literal('automationAttention'),
-        items: z.array(attentionItemSchema),
     }),
     homeTimezoneSchema.extend({ type: z.literal('homeTimezone') }),
     z.object({
