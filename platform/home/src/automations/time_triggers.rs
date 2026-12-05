@@ -27,7 +27,7 @@ use uuid::Uuid;
 
 use super::engine::{self, Firing, SourceFuture, Timing, TriggerSource};
 use super::model::{Trigger, TriggerKind};
-use super::runs::{RunStartedBy, SkipReason};
+use super::runs::{self, RunStartedBy, SkipReason};
 use super::schedule::{self, TimeTrigger};
 use super::store::{self, AutomationRow, interact};
 use crate::capabilities::home_calendar::TimezonePeriod;
@@ -300,7 +300,7 @@ async fn handle(
 ) -> Result<()> {
     let (in_grace, missed): (Vec<_>, Vec<_>) = due.iter().partition(|at| now - **at <= GRACE);
     if let Some(&&missed) = missed.last() {
-        engine::skip(
+        runs::skip(
             home,
             key.automation_id,
             RunStartedBy::Trigger {
@@ -308,7 +308,7 @@ async fn handle(
                 trigger_kind: key.kind,
             },
             missed,
-            0,
+            engine::FIRST_RUN_DEPTH,
             SkipReason::Missed,
         )
         .await?;
@@ -327,7 +327,7 @@ async fn handle(
                 trigger_kind: key.kind,
                 due_at,
                 timing,
-                chain_depth: 0,
+                chain_depth: engine::FIRST_RUN_DEPTH,
             },
         )
         .await?;

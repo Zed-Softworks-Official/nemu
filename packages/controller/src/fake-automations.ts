@@ -260,7 +260,7 @@ export class FakeAutomations {
                 membershipId: this.membershipId,
                 by: this.caller,
             },
-            chainDepth: 0,
+            chainDepth: 1,
             dueAt: at,
             finishedAt: at,
         }

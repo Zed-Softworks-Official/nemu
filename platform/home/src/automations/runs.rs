@@ -15,6 +15,7 @@ use tokio::sync::broadcast::{self, error::RecvError};
 use tracing::warn;
 use uuid::Uuid;
 
+use super::engine::FIRST_RUN_DEPTH;
 use super::model::{AccountRef, Automation, NeedsAttention, TriggerKind};
 use super::store::{self, account_ref, interact};
 use crate::caller::AuthenticatedClient;
@@ -278,7 +279,17 @@ pub async fn run_now_for_client(
     };
     let now = home.automations.now();
     let run = match &automation.needs_attention {
-        Some(reason) => skip(home, automation_id, started_by, now, 0, reason.into()).await?,
+        Some(reason) => {
+            skip(
+                home,
+                automation_id,
+                started_by,
+                now,
+                FIRST_RUN_DEPTH,
+                reason.into(),
+            )
+            .await?
+        }
         None => {
             run(
                 home,
@@ -286,7 +297,7 @@ pub async fn run_now_for_client(
                 started_by,
                 now,
                 now,
-                0,
+                FIRST_RUN_DEPTH,
                 RunResult::OnTime,
             )
             .await?
