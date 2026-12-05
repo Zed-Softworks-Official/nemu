@@ -23,8 +23,8 @@
         "expo:cli": "pnpm expo login"
     },
     "dependencies": {
-        "@clerk/expo": "^4.14.1",
-        "@clerk/expo-native-components": "^0.4.2",
+        "@clerk/expo": "~4.17.9",
+        "@clerk/expo-native-components": "^0.5.0",
         "@expo-google-fonts/manrope": "^0.4.3",
         "@expo/ui": "~58.1.0",
         "@inthepocket/react-native-service-discovery": "^0.3.0",
