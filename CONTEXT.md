@@ -92,10 +92,24 @@ _Avoid_: Canary pairing, origin transfer
 An Owner's request to add an Account to a Home. An Invitation identifies the Account but grants no access until the Account accepts it from the Home network.
 
 **Recovery Key**:
-An offline secret that can authorize a new Owner Access Client when used from the Home network. It also protects the encryption key for Home backups through a separate cryptographic derivation.
+An offline secret that can authorize a new Owner Access Client when used from the Home network. It also unlocks the Backup key through a separate cryptographic derivation. It is the only secret an Owner keeps for a Home.
+_Avoid_: Backup password, backup passphrase
 
 **Home backup**:
-An encrypted archive containing the local identity, local data including retained History, adapter state, configuration, and release information needed to recreate the same Home. Initial releases store or export Home backups locally; later releases may store the opaque encrypted archive in Convex after an Owner opts in.
+An encrypted archive containing the local identity, local data including retained History, adapter state, configuration, and release information needed to recreate the same Home. The same archive is either saved as a file by an Owner or kept as a Cloud backup.
+_Avoid_: Snapshot, export
+
+**Backup key**:
+The key that encrypts a Home's backups. The Controller and every Owner Access Client hold it, and the Recovery Key can unlock it when none of them is left.
+_Avoid_: Recovery Key, backup password
+
+**Cloud backup**:
+A Home backup that the Controller stores in Convex on a schedule, for a Home with at least one Owner on the Supporter Plan or above. Convex cannot read it.
+_Avoid_: Remote backup, sync
+
+**Plan**:
+The subscription tier of an Account: Community, Supporter or Whale. A Plan belongs to an Account, not a Home.
+_Avoid_: Tier, subscription level
 
 **Room**:
 A named physical area in a Home. A Device belongs to one Room, and its Components inherit that Room unless assigned to another Room.
@@ -305,12 +319,16 @@ _Avoid_: Watchtower, update service
 The part of a Controller installation that reads and redacts Service logs for Core. It only reads logs and has no other duties.
 _Avoid_: log daemon, log agent, log monitor
 
+**Archiver**:
+The part of a Controller installation that takes, encrypts and restores Home backups. It can make backups but cannot read them without a key given for one restore.
+_Avoid_: Backup daemon, backup service
+
 **Updater wrapper**:
 The small host supervisor that starts the installed Updater and falls back to the previous Updater binary when the installed one fails. It also holds the pinned release-signing key.
 _Avoid_: Watchdog, launcher
 
 **Maintenance mode**:
-A short Controller state in which the Home stops admitting Commands and quiesces adapters. It covers a consistent snapshot and lasts until the installed Release passes its health gate.
+A short Controller state in which the Home stops admitting Commands and quiesces adapters, while an Update or a Home restore replaces its data. It lasts until the Home passes its health gate. Taking a Home backup does not need it.
 _Avoid_: Downtime, update window
 
 **Rollback snapshot**:
