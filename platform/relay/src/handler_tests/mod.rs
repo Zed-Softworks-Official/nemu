@@ -34,6 +34,7 @@ async fn empty_home() -> DbPool {
     test_support::clear_memberships(&pool).await;
     test_support::clear_rooms(&pool).await;
     test_support::clear_health_trend(&pool).await;
+    test_support::clear_automations(&pool).await;
     pool
 }
 
@@ -1659,5 +1660,99 @@ async fn local_link_pushes_keep_flowing_while_convex_is_unreachable() {
         adapter_step(&home, step(n % STEPS.len()));
         let push = next_link_push(&mut link_pushes).await;
         assert_eq!(phone.open_push(&mut phone_on_link, &push)["step"], name);
+    }
+}
+
+// Automation changes (NEM-416)
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn each_automation_change_is_pushed_to_every_watch_with_its_id_only() {
+    use nemu_home::devices::{DeviceType, Protocol};
+
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut phone = home.client("user_owner", "owner", 1).await;
+    let mut laptop = home.client("user_member", "member", 2).await;
+    let mut relay = push_loop(&home);
+    let mut laptop_on_relay = laptop.watch(&home, "laptop-relay", None).await;
+    let (link, mut link_pushes) = home.state().open_links.open();
+    let mut phone_on_link = phone
+        .watch_on(&home, RequestPath::LocalLink(link), "phone-link", None)
+        .await;
+    let state = &home.state().home;
+    let light = state
+        .registry
+        .upsert_from_join(
+            state,
+            Protocol::Zigbee,
+            "0xa416000000000011",
+            "Hall light",
+            Some(DeviceType::Light),
+            None,
+        )
+        .await
+        .unwrap()
+        .id;
+    let door = state
+        .registry
+        .upsert_from_join(
+            state,
+            Protocol::Zigbee,
+            "0xa416000000000012",
+            "Hall door",
+            Some(DeviceType::Contact),
+            None,
+        )
+        .await
+        .unwrap()
+        .id;
+    let automation = json!({
+        "name": "Hall",
+        "enabled": true,
+        "triggers": [{ "kind": "state", "deviceId": door, "field": "contact",
+            "match": { "kind": "equals", "value": false } }],
+        "conditions": [],
+        "actions": [{ "deviceId": light, "payload": { "state": "ON" } }],
+    });
+
+    let sent = laptop.seal(
+        "create",
+        json!({ "type": "createAutomation", "automation": automation }),
+    );
+    let created = home.exchange(&laptop, &sent).await;
+    let id = created["automation"]["id"].clone();
+    assert!(id.is_string(), "{created}");
+
+    let writes = [
+        (None, "created"),
+        (
+            Some(
+                json!({ "type": "updateAutomation", "automationId": id, "automation": automation }),
+            ),
+            "updated",
+        ),
+        (
+            Some(json!({ "type": "setAutomationEnabled", "automationId": id, "enabled": false })),
+            "updated",
+        ),
+        (
+            Some(json!({ "type": "deleteAutomation", "automationId": id })),
+            "deleted",
+        ),
+    ];
+    for (n, (action, change)) in writes.into_iter().enumerate() {
+        if let Some(action) = action {
+            let sent = phone.seal(&format!("write-{n}"), action);
+            let reply = home
+                .exchange_on(RequestPath::LocalLink(link), &phone, &sent)
+                .await;
+            assert_ne!(reply["ok"], false, "{reply}");
+        }
+        let expected = json!({ "type": "automationChanged", "automationId": id, "change": change });
+        let on_link = next_link_push(&mut link_pushes).await;
+        assert_eq!(phone.open_push(&mut phone_on_link, &on_link), expected);
+        let on_relay = next_push(&mut relay).await;
+        assert_eq!(laptop.open_push(&mut laptop_on_relay, &on_relay), expected);
     }
 }

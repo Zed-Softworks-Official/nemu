@@ -19,8 +19,8 @@ pub enum AuditKind {
     #[allow(dead_code)]
     Restore,
     DeviceRemoval,
-    /// Automations are not implemented yet. The store accepts the record when they are.
-    #[allow(dead_code)]
+    /// An Automation was created, edited, enabled, disabled or deleted
+    /// (NEM-416). The `action` detail says which.
     AutomationChange,
     HistoryBudgetChange,
     HomeMeterDesignation,

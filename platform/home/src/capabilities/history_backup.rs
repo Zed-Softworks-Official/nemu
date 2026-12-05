@@ -27,6 +27,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::audit::{self, AuditKind, AuditWrite};
+use crate::automations::store::{self as automations, AutomationRow};
 use crate::caller::AuthenticatedClient;
 use crate::home_location::{self, ArchivedHomeLocation};
 use crate::identity::ControllerIdentity;
@@ -348,6 +349,10 @@ pub(crate) struct HistorySnapshot {
     /// sunset. Absent in older archives.
     #[serde(default)]
     pub(crate) home_location: Option<ArchivedHomeLocation>,
+    /// The Home's Automations (NEM-416), without their runs. Absent in
+    /// older archives.
+    #[serde(default)]
+    pub(crate) automations: Vec<AutomationRow>,
 }
 
 impl Default for HistorySnapshot {
@@ -369,6 +374,7 @@ impl Default for HistorySnapshot {
             budget: None,
             access_client_tombstones: Vec::new(),
             home_location: None,
+            automations: Vec::new(),
         }
     }
 }
@@ -786,6 +792,7 @@ fn merge_snapshot(
         access_client_tombstones,
         // A location the Home already has was set on purpose; keep it.
         home_location: current.home_location.or(archive.home_location),
+        automations: automations::merge_archived(&current.automations, &archive.automations),
     }
 }
 
@@ -1248,6 +1255,7 @@ fn load_history_snapshot(
         budget: load_budget(conn)?,
         access_client_tombstones: load_tombstones_on(conn)?,
         home_location: home_location::load_archived(conn)?,
+        automations: automations::load_archived(conn)?,
         capabilities,
     })
 }
@@ -1301,6 +1309,7 @@ fn apply_history_restore(
         if let Some(location) = &snapshot.home_location {
             home_location::restore_on(conn, location)?;
         }
+        automations::restore_on(conn, &snapshot.automations)?;
         audit::insert_on(conn, audit)?;
         Ok(())
     })
@@ -2442,6 +2451,7 @@ mod tests {
             // Revoked years ago: tombstones never age out.
             access_client_tombstones: vec![tombstone(80, backup - Duration::days(3650))],
             home_location: Some(home_location(51.51, -0.13, backup)),
+            automations: Vec::new(),
         }
     }
 
@@ -2495,6 +2505,14 @@ mod tests {
         document.as_object_mut().unwrap().remove("home_location");
         let snapshot: HistorySnapshot = serde_json::from_value(document).unwrap();
         assert_eq!(snapshot.home_location, None);
+    }
+
+    #[test]
+    fn archives_from_before_automations_still_open() {
+        let mut document = serde_json::to_value(HistorySnapshot::default()).unwrap();
+        document.as_object_mut().unwrap().remove("automations");
+        let snapshot: HistorySnapshot = serde_json::from_value(document).unwrap();
+        assert!(snapshot.automations.is_empty());
     }
 
     fn tombstone(id: u128, revoked_at: DateTime<Utc>) -> ArchivedAccessClientTombstone {
