@@ -1,6 +1,7 @@
 'use client'
 
 import { useController, useControllerFeature } from '@nemu/controller'
+import { isListedTimezone, searchTimezones } from '@nemu/controller/timezones'
 import {
     type HomeLocation,
     type HomeTimezone,
@@ -193,6 +194,8 @@ function OwnerForm({
     const ids = useId()
     const pending = current.timezone
     const [timezone, setTimezone] = useState(() => formTimezone(pending))
+    // Typing searches the list; picking a match ends the search.
+    const [searching, setSearching] = useState(false)
     const [latitude, setLatitude] = useState(
         coordinateText(current.location?.latitude)
     )
@@ -205,7 +208,13 @@ function OwnerForm({
     // A saved or pushed change replaces what the form shows.
     useEffect(() => {
         setTimezone(formTimezone(pending))
+        setSearching(false)
     }, [pending])
+    const matches = searching ? searchTimezones(timezone) : []
+    // The prefilled timezone stays saveable even when the browser names it
+    // by an older alias the list leaves out.
+    const choosable =
+        isListedTimezone(timezone) || timezone === formTimezone(pending)
 
     const run = useCallback(
         async (what: 'timezone' | 'location', work: () => Promise<void>) => {
@@ -287,19 +296,49 @@ function OwnerForm({
                 </label>
                 <div className="flex gap-2">
                     <Input
+                        autoComplete="off"
                         id={`${ids}-timezone`}
-                        onChange={(event) => setTimezone(event.target.value)}
-                        placeholder="Europe/London"
+                        onChange={(event) => {
+                            setTimezone(event.target.value)
+                            setSearching(true)
+                        }}
+                        placeholder="Search, e.g. London"
                         value={timezone}
                     />
                     <Button
-                        disabled={busy !== null || !timezone.trim()}
+                        disabled={busy !== null || !choosable}
                         onClick={() => void saveTimezone()}
                         size="sm"
                     >
                         Save timezone
                     </Button>
                 </div>
+                {matches.length > 0 ? (
+                    <ul
+                        aria-label="Matching timezones"
+                        className="max-h-64 overflow-y-auto rounded-sm border"
+                    >
+                        {matches.map((match) => (
+                            <li key={match}>
+                                <button
+                                    className="w-full px-3 py-2 text-left text-sm hover:bg-muted focus-visible:bg-muted focus-visible:outline-none"
+                                    onClick={() => {
+                                        setTimezone(match)
+                                        setSearching(false)
+                                    }}
+                                    type="button"
+                                >
+                                    {match}
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                ) : null}
+                {choosable ? null : (
+                    <p className="text-muted-foreground text-xs">
+                        Pick a timezone from the list.
+                    </p>
+                )}
                 {pending.timezone === null ? (
                     <p className="text-muted-foreground text-xs">
                         Not set yet. The first timezone applies at once.

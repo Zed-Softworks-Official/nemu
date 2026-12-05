@@ -99,6 +99,51 @@ describe.each([
         )
     })
 
+    it('lets an Owner search the timezone list and pick one', async () => {
+        const controller = lake('owner')
+        controller.automations.timezone = 'Europe/London'
+        await renderSettings(controller)
+        const timezone = await screen.findByLabelText('Home timezone')
+        await waitFor(() => expect(timezone.props.value).toBe('Europe/London'))
+
+        await fireEvent.changeText(timezone, 'new york')
+        expect(
+            screen.getByRole('button', { name: 'Save timezone' })
+        ).toBeDisabled()
+        await fireEvent.press(
+            screen.getByRole('button', { name: 'America/New_York' })
+        )
+
+        expect(screen.getByLabelText('Home timezone').props.value).toBe(
+            'America/New_York'
+        )
+        expect(
+            screen.queryByRole('button', { name: 'America/New_York' })
+        ).toBeNull()
+        await fireEvent.press(
+            screen.getByRole('button', { name: 'Save timezone' })
+        )
+        await waitFor(() =>
+            expect(controller.automations.nextTimezone?.timezone).toBe(
+                'America/New_York'
+            )
+        )
+    })
+
+    it('only saves a timezone from the list', async () => {
+        await renderSettings(lake('owner'))
+
+        await fireEvent.changeText(
+            await screen.findByLabelText('Home timezone'),
+            'Mars/Olympus_Mons'
+        )
+
+        expect(
+            screen.getByRole('button', { name: 'Save timezone' })
+        ).toBeDisabled()
+        expect(screen.getByText('Pick a timezone from the list.')).toBeTruthy()
+    })
+
     it('tells an Owner when a timezone change takes effect', async () => {
         const controller = lake('owner')
         controller.automations.timezone = 'Europe/London'
