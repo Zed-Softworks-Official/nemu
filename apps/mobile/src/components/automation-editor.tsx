@@ -1,5 +1,14 @@
 import { useController } from '@nemu/controller'
 import {
+    type AutomationContext,
+    automationProblems,
+    fieldsByDevice,
+    observableFields,
+    refusalText,
+    settableFields,
+} from '@nemu/controller/automation-checks'
+import { fieldLabel, WEEKDAYS } from '@nemu/controller/automation-text'
+import {
     type ActionInput,
     AUTOMATION_LIMITS,
     type Automation,
@@ -14,7 +23,7 @@ import {
     type Weekday,
 } from '@nemu/protocol'
 import { cn } from '@nemu/ui/lib/utils'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, TextInput, View } from 'react-native'
 
 import {
@@ -33,20 +42,14 @@ import { colors } from '~/constants/colors'
 import {
     conditionKinds,
     draftFrom,
-    draftProblems,
-    type EditorContext,
-    fieldsByDevice,
     firstValue,
     newAction,
     newCondition,
     newStatePart,
     newTrigger,
-    observableFields,
-    settableFields,
     triggerKinds,
     withActionField,
 } from '~/lib/automation-draft'
-import { WEEKDAYS } from '~/lib/automation-text'
 import { errorMessage } from '~/lib/connection'
 
 const TRIGGER_KIND_LABELS: Record<TriggerInput['kind'], string> = {
@@ -96,6 +99,7 @@ function EditorLoader({
 }) {
     const { listDeviceStateFields } = useController()
     const { loaded: home, error: homeError } = useHomeTimeAndPlace()
+    const deviceName = useDeviceName(automation)
     const [fields, setFields] = useState<Map<string, StateField[]> | null>(null)
     const [error, setError] = useState<string | null>(null)
 
@@ -134,10 +138,37 @@ function EditorLoader({
                 timezone: home.timezone.timezone,
                 hasLocation: home.location !== null,
                 fields,
+                deviceName,
             }}
             onSaved={onSaved}
         />
     )
+}
+
+/**
+ * Whether the Automation being edited was changed or deleted by someone
+ * else since the editor opened. Set `ownSave` before saving: pushes after
+ * that are this editor's own.
+ */
+function useEditConflict(automationId: string | undefined) {
+    const { connection } = useController()
+    const [conflict, setConflict] = useState<'changed' | 'deleted' | null>(null)
+    const ownSave = useRef(false)
+    useEffect(
+        () =>
+            connection.subscribeEvents((event) => {
+                if (
+                    event.type !== 'automationChanged' ||
+                    event.automationId !== automationId ||
+                    ownSave.current
+                ) {
+                    return
+                }
+                setConflict(event.change === 'deleted' ? 'deleted' : 'changed')
+            }),
+        [automationId, connection]
+    )
+    return { conflict, ownSave }
 }
 
 function replaceAt<T>(list: readonly T[], index: number, value: T): T[] {
@@ -154,7 +185,7 @@ function EditorForm({
     onSaved,
 }: {
     automation?: Automation
-    context: EditorContext
+    context: AutomationContext
     onSaved: (automation: Automation) => void
 }) {
     const { createAutomation, updateAutomation } = useController()
@@ -164,16 +195,19 @@ function EditorForm({
     )
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState<string | null>(null)
+    const { conflict, ownSave } = useEditConflict(automation?.id)
     const problems = useMemo(
-        () => draftProblems(draft, context),
+        () => automationProblems(draft, context),
         [draft, context]
     )
     const change = (next: Partial<AutomationInput>) =>
         setDraft((was) => ({ ...was, ...next }))
 
     async function save() {
+        if (conflict === 'deleted') return
         setBusy(true)
         setError(null)
+        ownSave.current = true
         try {
             const input = { ...draft, name: draft.name.trim() }
             onSaved(
@@ -182,7 +216,8 @@ function EditorForm({
                     : await createAutomation(input)
             )
         } catch (cause) {
-            setError(errorMessage(cause, 'Could not save the Automation.'))
+            ownSave.current = false
+            setError(refusalText(cause, context))
         } finally {
             setBusy(false)
         }
@@ -366,6 +401,13 @@ function EditorForm({
                     </View>
                 </View>
             ) : null}
+            {conflict ? (
+                <Text accessibilityRole="alert" className="text-foreground">
+                    {conflict === 'deleted'
+                        ? 'Someone deleted this Automation since you opened it, so it can’t be saved.'
+                        : 'Someone changed this Automation since you opened it. Saving replaces their changes.'}
+                </Text>
+            ) : null}
             {error ? (
                 <Text accessibilityRole="alert" className="text-destructive">
                     {error}
@@ -373,7 +415,11 @@ function EditorForm({
             ) : null}
             <View className="flex-row">
                 <Button
-                    disabled={disabled || problems.length > 0}
+                    disabled={
+                        disabled ||
+                        problems.length > 0 ||
+                        conflict === 'deleted'
+                    }
                     onPress={() => void save()}
                     title={automation ? 'Save Automation' : 'Create Automation'}
                 />
@@ -470,7 +516,7 @@ function TriggerCard({
 }: {
     trigger: TriggerInput
     number: number
-    context: EditorContext
+    context: AutomationContext
     disabled: boolean
     onChange: (trigger: TriggerInput) => void
     onRemove: () => void
@@ -575,7 +621,7 @@ function ConditionCard({
 }: {
     condition: ConditionInput
     number: number
-    context: EditorContext
+    context: AutomationContext
     disabled: boolean
     onChange: (condition: ConditionInput) => void
     onRemove: () => void
@@ -654,7 +700,7 @@ function TimePointFields({
     point: TimePoint
     title: string
     prefix: string
-    context: EditorContext
+    context: AutomationContext
     disabled: boolean
     onChange: (point: TimePoint) => void
 }) {
@@ -906,10 +952,19 @@ function NumberField({
     )
 }
 
-function useDeviceName(): (deviceId: string) => string {
+/** A Device's name; one since removed keeps the name the Automation has. */
+function useDeviceName(automation?: Automation): (deviceId: string) => string {
     const { devices } = useHomeControl()
-    return (deviceId) =>
-        devices?.find((device) => device.id === deviceId)?.name ?? deviceId
+    return (deviceId) => {
+        const named = devices?.find((device) => device.id === deviceId)?.name
+        if (named) return named
+        const part = [
+            ...(automation?.triggers ?? []),
+            ...(automation?.conditions ?? []),
+            ...(automation?.actions ?? []),
+        ].find((part) => 'deviceId' in part && part.deviceId === deviceId)
+        return part && 'deviceName' in part ? part.deviceName : 'A Device'
+    }
 }
 
 const MATCH_LABELS = { equals: 'Equal to', above: 'Above', below: 'Below' }
@@ -922,7 +977,7 @@ function StatePartFields({
     onChange,
 }: {
     part: { deviceId: string; field: string; match: StateMatch }
-    context: EditorContext
+    context: AutomationContext
     disabled: boolean
     onChange: (part: {
         deviceId: string
@@ -930,7 +985,7 @@ function StatePartFields({
         match: StateMatch
     }) => void
 }) {
-    const name = useDeviceName()
+    const name = context.deviceName
     const devices = [...context.fields.keys()].filter(
         (id) => observableFields(context, id).length > 0
     )
@@ -967,7 +1022,10 @@ function StatePartFields({
                         },
                     })
                 }}
-                options={fields.map((f) => ({ value: f.name, label: f.name }))}
+                options={fields.map((f) => ({
+                    value: f.name,
+                    label: fieldLabel(f.name),
+                }))}
                 selected={part.field}
             />
             <NativePicker
@@ -1094,12 +1152,12 @@ function ActionCard({
 }: {
     action: ActionInput
     number: number
-    context: EditorContext
+    context: AutomationContext
     disabled: boolean
     onChange: (action: ActionInput) => void
     onRemove: () => void
 }) {
-    const name = useDeviceName()
+    const name = context.deviceName
     const devices = [...context.fields.keys()].filter(
         (id) => settableFields(context, id).length > 0
     )
@@ -1128,11 +1186,11 @@ function ActionCard({
                     <View className="gap-2" key={field.name}>
                         <View className="min-h-11 flex-row items-center justify-between gap-3">
                             <Text className="text-foreground">
-                                Set {field.name}
+                                Set {fieldLabel(field.name)}
                             </Text>
                             <NativeToggle
                                 disabled={disabled}
-                                label={`Set ${field.name}`}
+                                label={`Set ${fieldLabel(field.name)}`}
                                 onValueChange={(on) =>
                                     setField(
                                         field.name,
@@ -1146,7 +1204,7 @@ function ActionCard({
                             <ValueField
                                 disabled={disabled}
                                 field={field}
-                                label={field.name}
+                                label={fieldLabel(field.name)}
                                 onChange={(value) =>
                                     setField(field.name, value)
                                 }

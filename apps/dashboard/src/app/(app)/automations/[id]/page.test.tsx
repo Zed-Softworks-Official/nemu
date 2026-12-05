@@ -88,10 +88,10 @@ describe.each([
         ).toBeInTheDocument()
         expect(screen.getByText('On Mon, Tue')).toBeInTheDocument()
         expect(
-            screen.getByText('Set Porch Light state to ON')
+            screen.getByText('Set Porch Light on/off to ON')
         ).toBeInTheDocument()
         expect(
-            screen.getByText('Set Heater Plug state to OFF')
+            screen.getByText('Set Heater Plug on/off to OFF')
         ).toBeInTheDocument()
         expect(screen.getByText('Created by Fake Account')).toBeInTheDocument()
         expect(
@@ -214,7 +214,9 @@ describe('An Automation’s run history', () => {
             within(late as HTMLElement).getByText('Ran late, succeeded')
         ).toBeInTheDocument()
         expect(
-            within(skipped as HTMLElement).getByText(/7:00.*Time trigger/)
+            within(skipped as HTMLElement).getByText(
+                /7:00.*Started by a time trigger/
+            )
         ).toBeInTheDocument()
         expect(
             within(skipped as HTMLElement).getByText(
