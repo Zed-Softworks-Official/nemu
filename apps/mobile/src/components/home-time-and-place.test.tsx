@@ -110,6 +110,22 @@ describe.each([
         )
     })
 
+    it("pre-fills the current name for a phone's old timezone name (NEM-441)", async () => {
+        phoneIn('Asia/Calcutta')
+        const controller = lake('owner')
+        await renderSettings(controller)
+
+        const timezone = await screen.findByLabelText('Home timezone')
+        expect(timezone.props.value).toBe('Asia/Kolkata')
+
+        await fireEvent.press(
+            screen.getByRole('button', { name: 'Save timezone' })
+        )
+        await waitFor(() =>
+            expect(controller.automations.timezone).toBe('Asia/Kolkata')
+        )
+    })
+
     it('lets an Owner search the timezone list and pick one', async () => {
         const controller = lake('owner')
         controller.automations.timezone = 'Europe/London'

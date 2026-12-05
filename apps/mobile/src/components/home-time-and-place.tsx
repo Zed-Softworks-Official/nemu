@@ -1,5 +1,9 @@
 import { useController, useControllerFeature } from '@nemu/controller'
-import { isListedTimezone, searchTimezones } from '@nemu/controller/timezones'
+import {
+    currentTimezoneName,
+    isListedTimezone,
+    searchTimezones,
+} from '@nemu/controller/timezones'
 import {
     type HomeLocation,
     type HomeTimezone,
@@ -21,7 +25,7 @@ import { colors } from '~/constants/colors'
 import { errorMessage, isConnected } from '~/lib/connection'
 
 function phoneTimezone(): string {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone
+    return currentTimezoneName(Intl.DateTimeFormat().resolvedOptions().timeZone)
 }
 
 function coordinateText(value: number | undefined): string {
@@ -189,7 +193,7 @@ function OwnerForm({
     }, [saved])
     const matches = searching ? searchTimezones(timezone) : []
     // The prefilled timezone stays saveable even when the phone names it by
-    // an older alias the list leaves out.
+    // a name neither the list nor its old names know.
     const choosable =
         isListedTimezone(timezone) || timezone === formTimezone(saved)
     useEffect(() => {
