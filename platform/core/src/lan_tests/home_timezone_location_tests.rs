@@ -281,7 +281,6 @@ async fn a_retried_write_returns_its_stored_reply_and_changes_nothing_again() {
 async fn each_change_to_the_home_timezone_or_location_is_audited_with_its_owner() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let Household { home, owner, .. } = household().await;
-    let before = home.audit_records().await.len();
 
     let sets = [
         json!({ "type": "setHomeTimezone", "timezone": "Europe/London" }),
@@ -296,9 +295,11 @@ async fn each_change_to_the_home_timezone_or_location_is_audited_with_its_owner(
         home.ask(&owner, action).await;
     }
 
+    // Newest first: this household's changes, then its pairings.
     let records = home.audit_records().await;
-    let ours: Vec<(&str, &str)> = records[..records.len() - before]
+    let ours: Vec<(&str, &str)> = records
         .iter()
+        .take_while(|record| record["kind"] != "access_client_paired")
         .map(|record| {
             (
                 record["kind"].as_str().unwrap(),
