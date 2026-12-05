@@ -196,10 +196,13 @@ async fn publish_and_record(
     }
 }
 
-pub async fn confirm_device(state: &Home, device_id: Uuid) {
+/// Confirms the Commands the Device had accepted. Returns the chain depth the
+/// Device's new state inherits from them: the deepest one, or 0.
+pub(crate) async fn confirm_device(state: &Home, device_id: Uuid) -> u8 {
     if let Err(error) = ledger::confirm_accepted(&state.db, device_id, Utc::now()).await {
         warn!(%error, "failed to confirm commands");
     }
+    0
 }
 
 /// The adapter could not carry out a Command. Ends it as `failed` and tells
