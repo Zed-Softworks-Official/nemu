@@ -1,7 +1,11 @@
 'use client'
 
 import { useController, useControllerSession } from '@nemu/controller'
-import { isListedTimezone, searchTimezones } from '@nemu/controller/timezones'
+import {
+    currentTimezoneName,
+    isListedTimezone,
+    searchTimezones,
+} from '@nemu/controller/timezones'
 import {
     type HomeLocation,
     type HomeTimezone,
@@ -27,7 +31,7 @@ type Loaded = {
 }
 
 function browserTimezone(): string {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone
+    return currentTimezoneName(Intl.DateTimeFormat().resolvedOptions().timeZone)
 }
 
 function failure(error: unknown): string {
@@ -213,7 +217,7 @@ function OwnerForm({
     }, [pending])
     const matches = searching ? searchTimezones(timezone) : []
     // The prefilled timezone stays saveable even when the browser names it
-    // by an older alias the list leaves out.
+    // by a name neither the list nor its old names know.
     const choosable =
         isListedTimezone(timezone) || timezone === formTimezone(pending)
 
