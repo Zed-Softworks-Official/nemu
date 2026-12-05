@@ -12,6 +12,7 @@ import {
     type CommissionRequest,
     type CommissionResponse,
     type ConnectionStatus,
+    type ControllerFeature,
     type CreateRoomRequest,
     type Device,
     type DeviceCommand,
@@ -536,6 +537,39 @@ export function useController(): ControllerContextValue {
         )
     }
     return ctx
+}
+
+/**
+ * Whether the connected Controller announces `feature` in its session:
+ * `null` while unknown (offline, still reading, or refused), so a surface
+ * the Controller may not serve stays hidden. Read again whenever the
+ * transport changes, so a Controller updated while away is picked up.
+ */
+export function useControllerFeature(
+    feature: ControllerFeature
+): boolean | null {
+    const { status, getSession } = useController()
+    const live = status.mode === 'lan' || status.mode === 'relay'
+    const [features, setFeatures] = useState<string[] | null>(null)
+
+    useEffect(() => {
+        setFeatures(null)
+        if (!live) return
+        let current = true
+        getSession().then(
+            (session) => {
+                if (current) setFeatures(session.features)
+            },
+            () => {
+                if (current) setFeatures(null)
+            }
+        )
+        return () => {
+            current = false
+        }
+    }, [live, getSession, status.mode])
+
+    return features === null ? null : features.includes(feature)
 }
 
 /** Relay pushes no Device state, so Devices are read again this often. */

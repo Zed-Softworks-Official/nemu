@@ -99,6 +99,7 @@ export {
     useAccessClientApprovals,
     useCapabilityState,
     useController,
+    useControllerFeature,
     useDevicePairing,
     useDevices,
 } from './provider.tsx'

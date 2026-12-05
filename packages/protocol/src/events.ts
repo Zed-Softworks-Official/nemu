@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { automationPushSchemas } from './automations.ts'
 import {
     capabilityChangeEventSchema,
     capabilitySnapshotEventSchema,
@@ -74,6 +75,7 @@ export const deviceEventSchema = z.discriminatedUnion('type', [
     capabilityChangeEventSchema,
     commissioningStepEventSchema,
     accessClientApprovalEventSchema,
+    ...automationPushSchemas,
 ])
 export type DeviceEvent = z.infer<typeof deviceEventSchema>
 

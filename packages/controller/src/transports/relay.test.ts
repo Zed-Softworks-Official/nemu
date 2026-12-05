@@ -1714,3 +1714,35 @@ describe('RelayTransport Access Client approvals', () => {
         )
     })
 })
+
+describe('Controller features in the session over Relay (NEM-412)', () => {
+    it('reads the features the Controller announces', async () => {
+        await withRelay(
+            {
+                answer: answering({
+                    type: 'session',
+                    role: 'owner',
+                    features: ['automations'],
+                }),
+            },
+            async ({ relay }) => {
+                assert.deepEqual(await relay.getSession(), {
+                    role: 'owner',
+                    features: ['automations'],
+                })
+            }
+        )
+    })
+
+    it('reads an older Controller that sends no features as none', async () => {
+        await withRelay(
+            { answer: answering({ type: 'session', role: 'member' }) },
+            async ({ relay }) => {
+                assert.deepEqual(await relay.getSession(), {
+                    role: 'member',
+                    features: [],
+                })
+            }
+        )
+    })
+})
