@@ -51,6 +51,29 @@ pub enum SunEvent {
     Sunset,
 }
 
+impl From<Weekday> for chrono::Weekday {
+    fn from(weekday: Weekday) -> Self {
+        match weekday {
+            Weekday::Mon => Self::Mon,
+            Weekday::Tue => Self::Tue,
+            Weekday::Wed => Self::Wed,
+            Weekday::Thu => Self::Thu,
+            Weekday::Fri => Self::Fri,
+            Weekday::Sat => Self::Sat,
+            Weekday::Sun => Self::Sun,
+        }
+    }
+}
+
+impl From<SunEvent> for super::schedule::SunEvent {
+    fn from(event: SunEvent) -> Self {
+        match event {
+            SunEvent::Sunrise => Self::Sunrise,
+            SunEvent::Sunset => Self::Sunset,
+        }
+    }
+}
+
 /// How a State trigger or condition compares a Device state field.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]

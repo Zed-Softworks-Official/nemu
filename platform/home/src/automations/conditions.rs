@@ -9,7 +9,7 @@ use serde_json::Value as JsonValue;
 use tracing::warn;
 use uuid::Uuid;
 
-use super::model::{self, Automation, Condition, StateMatch, TimePoint};
+use super::model::{Automation, Condition, StateMatch, TimePoint};
 use super::schedule::{self, HomeLocation, SunTime, TimeWindow, WindowEdge};
 use super::store::interact;
 use crate::capabilities::Availability;
@@ -105,7 +105,7 @@ async fn condition_check(
         }
         Condition::Weekdays { weekdays } => schedule::weekday_at(&calendar.periods, now)
             .ok()
-            .map(|today| weekdays.iter().any(|day| weekday(*day) == today)),
+            .map(|today| weekdays.iter().any(|day| today == (*day).into())),
         Condition::State {
             device_id,
             field,
@@ -158,23 +158,8 @@ fn window_edge(point: &TimePoint) -> WindowEdge {
             event,
             offset_minutes,
         } => WindowEdge::Sun(SunTime {
-            event: match event {
-                model::SunEvent::Sunrise => schedule::SunEvent::Sunrise,
-                model::SunEvent::Sunset => schedule::SunEvent::Sunset,
-            },
+            event: (*event).into(),
             offset_minutes: i32::try_from(*offset_minutes).unwrap_or(0),
         }),
-    }
-}
-
-fn weekday(day: model::Weekday) -> chrono::Weekday {
-    match day {
-        model::Weekday::Mon => chrono::Weekday::Mon,
-        model::Weekday::Tue => chrono::Weekday::Tue,
-        model::Weekday::Wed => chrono::Weekday::Wed,
-        model::Weekday::Thu => chrono::Weekday::Thu,
-        model::Weekday::Fri => chrono::Weekday::Fri,
-        model::Weekday::Sat => chrono::Weekday::Sat,
-        model::Weekday::Sun => chrono::Weekday::Sun,
     }
 }
