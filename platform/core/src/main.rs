@@ -192,6 +192,7 @@ async fn main() {
         updater: Arc::new(SocketUpdater::new(config.updater_socket.clone())),
         canary_convex: Arc::default(),
         trustworthy_time: Arc::default(),
+        automations: Arc::default(),
         service_log: Arc::new(log_reader::SocketLogReader::new(
             config.log_reader_socket.clone(),
         )),
@@ -207,6 +208,8 @@ async fn main() {
     retention::spawn(home.clone());
     nemu_home::system::spawn_sampler(home.clone());
     nemu_home::trustworthy_time::spawn(home.clone());
+    // Before the MQTT loop, so State triggers see the first state report.
+    nemu_home::automations::spawn(home.clone());
     let relay = RelayState::new(home.clone(), convex);
 
     spawn_mqtt_loop(home.clone(), mqtt_handle, eventloop);

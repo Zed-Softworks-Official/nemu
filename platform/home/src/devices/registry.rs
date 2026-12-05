@@ -394,6 +394,13 @@ impl DeviceRegistry {
         {
             warn!(%protocol, %external_id, %error, "failed to tombstone Device Capabilities");
         }
+        // Automations naming the Device need attention (NEM-417).
+        if let Err(error) =
+            crate::automations::needs_attention::device_removed(state, id, &device.friendly_name)
+                .await
+        {
+            warn!(?error, %id, "failed to mark Automations that name a removed Device");
+        }
         state.emit(DeviceEvent::DeviceLeft {
             device_id: id.to_string(),
         });
