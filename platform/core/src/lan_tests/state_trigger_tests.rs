@@ -15,10 +15,12 @@ use serde_json::{Value, json};
 
 use super::fixture::{Client, Home, body_of};
 use super::system_status_tests::{Household, household};
+use super::time_trigger_tests::ClockUpdater;
 use nemu_home::automations::AutomationEngine;
 use nemu_home::automations::engine::ManualClock;
 use nemu_home::devices::{Device, DeviceType, Protocol};
 use nemu_home::test_support::RecordingPublisher;
+use nemu_home::updater_control::ClockSync;
 
 /// A Household whose Commands a [`RecordingPublisher`] takes, with its
 /// Automation engine started on a clock the test moves.
@@ -86,6 +88,19 @@ impl Engine {
 
     fn advance(&self, by: Duration) {
         self.clock.advance(by);
+    }
+
+    /// The fake Updater answers whether the host clock is synchronized.
+    fn trust(&self, synchronized: bool) {
+        let sync = if synchronized {
+            ClockSync::Synchronized
+        } else {
+            ClockSync::NotSynchronized
+        };
+        self.home
+            .state
+            .trustworthy_time
+            .check_at(&ClockUpdater(sync), self.clock_now());
     }
 
     fn clock_now(&self) -> DateTime<Utc> {
@@ -388,10 +403,11 @@ async fn state_triggers_fire_while_the_clock_is_untrustworthy() {
     assert_eq!(engine.sent_to(&lamp), vec![json!({ "state": "ON" })]);
 }
 
-/// A Household with its Home timezone and location set (London), a door
-/// whose opening triggers, and a lamp it turns on.
+/// A Household with its Home timezone and location set (London) and a
+/// trustworthy clock, a door whose opening triggers, and a lamp it turns on.
 async fn in_london() -> (Engine, Device, Device) {
     let engine = engine().await;
+    engine.trust(true);
     for request in [
         json!({ "type": "setHomeTimezone", "timezone": "Europe/London" }),
         json!({ "type": "setHomeLocation", "latitude": 51.51, "longitude": -0.13 }),
@@ -492,6 +508,38 @@ async fn each_condition_kind_holds_or_skips_the_run() {
     let automation_id = engine.automation(opens, lamp_off, &lamp).await;
     let run = door_opens_at(&engine, &door, &automation_id, june(12, 0)).await;
     assert_eq!(run["skipReason"], "conditionNotMet", "{run}");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_time_condition_is_unavailable_while_the_clock_is_untrustworthy() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (engine, door, lamp) = in_london().await;
+    let opens = json!([state_trigger(&door, "contact", equals(json!(false)))]);
+    let night = json!([{
+        "kind": "timeWindow",
+        "start": { "kind": "time", "time": "22:00" },
+        "end": { "kind": "time", "time": "06:00" },
+    }]);
+    let weekdays = json!([{ "kind": "weekdays", "weekdays": ["wed"] }]);
+    let at_night = engine.automation(opens.clone(), night, &lamp).await;
+    let on_wednesdays = engine.automation(opens.clone(), weekdays, &lamp).await;
+    let always = engine.automation(opens, json!([]), &lamp).await;
+
+    engine.trust(false);
+    for automation_id in [&at_night, &on_wednesdays] {
+        let run = door_opens_at(&engine, &door, automation_id, june(22, 30)).await;
+        assert_eq!(run["result"], "skipped", "{run}");
+        assert_eq!(run["skipReason"], "conditionUnavailable", "{run}");
+    }
+    // A State trigger without a time condition keeps running.
+    assert_eq!(engine.runs(&always).await[0]["result"], "onTime");
+
+    engine.trust(true);
+    for automation_id in [&at_night, &on_wednesdays] {
+        let run = door_opens_at(&engine, &door, automation_id, june(22, 35)).await;
+        assert_eq!(run["result"], "onTime", "{run}");
+    }
 }
 
 #[tokio::test]
