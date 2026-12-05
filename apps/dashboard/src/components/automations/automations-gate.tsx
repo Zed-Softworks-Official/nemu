@@ -36,14 +36,20 @@ export function useHomeClock(): HomeClock {
 }
 
 /**
- * Calls `onEvent` for every Automation push (changed, run finished).
- * Pushes carry ids only, so handlers read again.
+ * Calls `onEvent` for every Automation push (changed, run finished), and
+ * when Core says it dropped some (`homeEventsMissed`, NEM-440). Pushes
+ * carry ids only, so handlers read again.
  */
 export function useAutomationEvents(
     onEvent: (
         event: Extract<
             DeviceEvent,
-            { type: 'automationChanged' | 'automationRunFinished' }
+            {
+                type:
+                    | 'automationChanged'
+                    | 'automationRunFinished'
+                    | 'homeEventsMissed'
+            }
         >
     ) => void
 ) {
@@ -55,7 +61,8 @@ export function useAutomationEvents(
             connection.subscribeEvents((event) => {
                 if (
                     event.type === 'automationChanged' ||
-                    event.type === 'automationRunFinished'
+                    event.type === 'automationRunFinished' ||
+                    event.type === 'homeEventsMissed'
                 ) {
                     handler.current(event)
                 }
@@ -116,12 +123,15 @@ function HomeClockProvider({ children }: { children: ReactNode }) {
             if (current) setClock((was) => (was ? { ...was, ...change } : was))
         }
         const unsubscribe = connection.subscribeEvents((event) => {
-            if (event.type === 'homeTimezoneChanged') {
+            // Core says when it dropped pushes: read both again (NEM-440).
+            const missed = event.type === 'homeEventsMissed'
+            if (missed || event.type === 'homeTimezoneChanged') {
                 getHomeTimezone().then(
                     (timezone) => update({ timezone }),
                     () => {}
                 )
-            } else if (event.type === 'homeLocationChanged') {
+            }
+            if (missed || event.type === 'homeLocationChanged') {
                 getHomeLocation().then(
                     (location) => update({ location }),
                     () => {}

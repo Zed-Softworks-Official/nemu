@@ -1,6 +1,8 @@
 'use client'
 
 import { useController } from '@nemu/controller'
+import { mergeRuns } from '@nemu/controller/automation-draft'
+import { useStateFieldsIfAny } from '@nemu/controller/automation-hooks'
 import {
     accountText,
     actionText,
@@ -58,12 +60,6 @@ import {
 
 type Runs = { runs: AutomationRun[]; nextCursor: string | null }
 
-/** Newer runs first, each run once, the fresher copy winning. */
-function mergeRuns(fresh: AutomationRun[], older: AutomationRun[]) {
-    const seen = new Set(fresh.map((run) => run.id))
-    return [...fresh, ...older.filter((run) => !seen.has(run.id))]
-}
-
 /**
  * One Automation: what it does, who made it, its recent runs, and Run now,
  * enable or disable, edit and delete. Kept current by Automation pushes.
@@ -109,6 +105,11 @@ export function AutomationDetails({ automationId }: { automationId: string }) {
     }, [load, loadNewestRuns])
 
     useAutomationEvents((event) => {
+        if (event.type === 'homeEventsMissed') {
+            void load()
+            void loadNewestRuns()
+            return
+        }
         if (event.automationId !== automationId) return
         if (event.type === 'automationRunFinished') {
             void loadNewestRuns()
@@ -360,6 +361,7 @@ function AutomationHeader({
 
 function AutomationParts({ automation }: { automation: Automation }) {
     const { timezone } = useHomeClock()
+    const lookup = { fields: useStateFieldsIfAny() }
     return (
         <Card>
             <CardHeader>
@@ -372,7 +374,7 @@ function AutomationParts({ automation }: { automation: Automation }) {
             <CardContent className="space-y-4 text-sm">
                 <Part title="When any of these happens">
                     {automation.triggers.map((trigger) => (
-                        <li key={trigger.id}>{triggerText(trigger)}</li>
+                        <li key={trigger.id}>{triggerText(trigger, lookup)}</li>
                     ))}
                 </Part>
                 <Part title="Only if all of these hold">
@@ -380,13 +382,15 @@ function AutomationParts({ automation }: { automation: Automation }) {
                         <li className="text-muted-foreground">No conditions</li>
                     ) : (
                         automation.conditions.map((condition, index) => (
-                            <li key={index}>{conditionText(condition)}</li>
+                            <li key={index}>
+                                {conditionText(condition, lookup)}
+                            </li>
                         ))
                     )}
                 </Part>
                 <Part title="Do this">
                     {automation.actions.map((action, index) => (
-                        <li key={index}>{actionText(action)}</li>
+                        <li key={index}>{actionText(action, lookup)}</li>
                     ))}
                 </Part>
             </CardContent>

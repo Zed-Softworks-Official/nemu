@@ -51,7 +51,7 @@ describe.each([
         const doorRow = row('Door opens')
         expect(
             within(doorRow).getByText(
-                'When Front Door contact is false for 10 minutes'
+                'When Front Door contact is open for 10 minutes'
             )
         ).toBeInTheDocument()
         expect(within(doorRow).getByText('Off')).toBeInTheDocument()
@@ -91,6 +91,24 @@ describe('Automations list', () => {
 
         act(() => {
             controller.automations.create(MORNING_LIGHT)
+        })
+
+        expect(
+            await screen.findByRole('link', { name: /Morning light/ })
+        ).toBeInTheDocument()
+    })
+
+    it('reads the list again when Core says it missed pushes (NEM-440)', async () => {
+        const controller = automationHome()
+        await renderList(controller)
+        expect(
+            await screen.findByText('No Automations yet')
+        ).toBeInTheDocument()
+
+        act(() => {
+            controller.automations.losePushes(() =>
+                controller.automations.create(MORNING_LIGHT)
+            )
         })
 
         expect(

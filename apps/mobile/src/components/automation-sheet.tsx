@@ -1,4 +1,6 @@
 import { useController, useControllerFeature } from '@nemu/controller'
+import { mergeRuns } from '@nemu/controller/automation-draft'
+import { useStateFieldsIfAny } from '@nemu/controller/automation-hooks'
 import {
     actionText,
     commandOutcomeText,
@@ -92,6 +94,11 @@ function useAutomation(automationId: string) {
     useEffect(() => {
         void refresh()
         return connection.subscribeEvents((event) => {
+            // Core dropped some pushes (NEM-440): read it again.
+            if (event.type === 'homeEventsMissed') {
+                void refresh()
+                return
+            }
             if (
                 event.type !== 'automationChanged' ||
                 event.automationId !== automationId
@@ -192,6 +199,7 @@ function Overview({
     const [error, setError] = useState<string | null>(null)
     const [confirmDelete, setConfirmDelete] = useState(false)
     const [ranNow, setRanNow] = useState(0)
+    const fields = useStateFieldsIfAny()
 
     async function run(work: () => Promise<void>) {
         setBusy(true)
@@ -297,7 +305,7 @@ function Overview({
             <SheetSection title="When">
                 {automation.triggers.map((trigger) => (
                     <Text className="text-foreground" key={trigger.id}>
-                        {triggerText(trigger)}
+                        {triggerText(trigger, { fields })}
                     </Text>
                 ))}
             </SheetSection>
@@ -309,7 +317,7 @@ function Overview({
                             // Conditions have no ids; their order is fixed.
                             key={`${condition.kind}-${index}`}
                         >
-                            {conditionText(condition)}
+                            {conditionText(condition, { fields })}
                         </Text>
                     ))}
                 </SheetSection>
@@ -320,7 +328,7 @@ function Overview({
                         className="text-foreground"
                         key={`${action.deviceId}-${index}`}
                     >
-                        {actionText(action)}
+                        {actionText(action, { fields })}
                     </Text>
                 ))}
             </SheetSection>
@@ -344,15 +352,6 @@ function Overview({
             />
         </>
     )
-}
-
-/** Newer runs first, each run once, the fresher copy winning. */
-function mergeRuns(
-    fresh: readonly AutomationRun[],
-    older: readonly AutomationRun[]
-): AutomationRun[] {
-    const seen = new Set(fresh.map((run) => run.id))
-    return [...fresh, ...older.filter((run) => !seen.has(run.id))]
 }
 
 type Runs = { runs: AutomationRun[]; cursor: string | null }
@@ -402,8 +401,9 @@ function RunHistory({
         () =>
             connection.subscribeEvents((event) => {
                 if (
-                    event.type === 'automationRunFinished' &&
-                    event.automationId === automationId
+                    event.type === 'homeEventsMissed' ||
+                    (event.type === 'automationRunFinished' &&
+                        event.automationId === automationId)
                 ) {
                     void reload()
                 }

@@ -606,10 +606,20 @@ export const homeLocationChangedEventSchema = z.object({
     type: z.literal('homeLocationChanged'),
 })
 
+/**
+ * The Controller fell behind and dropped some of the pushes above (NEM-440):
+ * read the Automations, their runs, the attention summary and the Home
+ * timezone and location again.
+ */
+export const homeEventsMissedEventSchema = z.object({
+    type: z.literal('homeEventsMissed'),
+})
+
 export const automationPushSchemas = [
     automationChangedEventSchema,
     automationRunFinishedEventSchema,
     automationAttentionChangedEventSchema,
     homeTimezoneChangedEventSchema,
     homeLocationChangedEventSchema,
+    homeEventsMissedEventSchema,
 ] as const

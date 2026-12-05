@@ -1,8 +1,10 @@
 import { useController, useControllerFeature } from '@nemu/controller'
+import { useStateFieldsIfAny } from '@nemu/controller/automation-hooks'
 import {
     instantText,
     needsAttentionText,
     runResultText,
+    type TextLookup,
     triggersSummary,
 } from '@nemu/controller/automation-text'
 import type { AutomationSummary } from '@nemu/protocol'
@@ -58,7 +60,9 @@ function useAutomationList() {
         return connection.subscribeEvents((event) => {
             if (
                 event.type === 'automationChanged' ||
-                event.type === 'automationRunFinished'
+                event.type === 'automationRunFinished' ||
+                // Core dropped some pushes (NEM-440).
+                event.type === 'homeEventsMissed'
             ) {
                 void refresh()
             }
@@ -74,6 +78,13 @@ function AutomationList() {
     const { automations, error } = useAutomationList()
     const { loaded } = useHomeTimeAndPlace()
     const timezone = loaded?.timezone.timezone ?? null
+    const { devices } = useHomeControl()
+    const lookup: TextLookup = {
+        deviceName: (deviceId) =>
+            devices?.find((device) => device.id === deviceId)?.name ??
+            'A Device',
+        fields: useStateFieldsIfAny(),
+    }
 
     return (
         <View className="gap-4">
@@ -102,6 +113,7 @@ function AutomationList() {
                 <AutomationRow
                     automation={automation}
                     key={automation.id}
+                    lookup={lookup}
                     onPress={() =>
                         router.push(
                             automationSheetHref(segments, automation.id)
@@ -117,15 +129,14 @@ function AutomationList() {
 function AutomationRow({
     automation,
     timezone,
+    lookup,
     onPress,
 }: {
     automation: AutomationSummary
     timezone: string | null
+    lookup: TextLookup
     onPress: () => void
 }) {
-    const { devices } = useHomeControl()
-    const names = (deviceId: string) =>
-        devices?.find((device) => device.id === deviceId)?.name ?? 'A Device'
     const last = automation.lastRun
     return (
         <Pressable
@@ -153,7 +164,7 @@ function AutomationRow({
                 {triggersSummary(
                     automation.firstTrigger,
                     automation.triggerKinds.length,
-                    names
+                    lookup
                 )}
             </Text>
             <Text className="text-muted-foreground text-sm">

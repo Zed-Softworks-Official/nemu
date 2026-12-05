@@ -235,7 +235,7 @@ describe.each([
 
         const second = within(screen.getByLabelText('Away mode'))
         expect(
-            second.getByText('When Hall Sensor contact is false for 5 minutes')
+            second.getByText('When Hall Sensor contact is open for 5 minutes')
         ).toBeTruthy()
         expect(second.getByText('Off')).toBeTruthy()
         expect(second.getByText('Not run yet')).toBeTruthy()
@@ -251,7 +251,7 @@ describe.each([
     }
 
     it('shows what an Automation does and who made and changed it', async () => {
-        const controller = home()
+        const controller = withFields(home())
         controller.automations.location = { latitude: 51.51, longitude: -0.13 }
         controller.automations.caller = { accountId: 'a-1', name: 'Ana' }
         const created = controller.automations.create({
@@ -299,11 +299,11 @@ describe.each([
         expect(onlyIf.getByText('Between 22:00 and sunrise')).toBeTruthy()
         expect(onlyIf.getByText('On Sat, Sun')).toBeTruthy()
         expect(
-            onlyIf.getByText('Hall Sensor temperature is below 18')
+            onlyIf.getByText('Hall Sensor temperature is below 18 °C')
         ).toBeTruthy()
         expect(
             within(screen.getByLabelText('Then')).getByText(
-                'Set Reading Lamp on/off to ON, brightness to 200'
+                'Set Reading Lamp on/off to on, brightness to 200'
             )
         ).toBeTruthy()
         expect(screen.getByText('Created by Ana')).toBeTruthy()
@@ -338,6 +338,48 @@ describe.each([
         })
         expect(await screen.findByText('Wake up')).toBeTruthy()
         expect(screen.getByLabelText('Enabled').props.value).toBe(true)
+    })
+
+    it('reads the list, the open Automation and its runs again when Core says it missed pushes (NEM-440)', async () => {
+        const controller = home()
+        const morning = controller.automations.create(MORNING)
+        const [trigger] = controller.automations.get(morning.id).triggers
+        await openAutomation(controller, 'Morning lights')
+
+        await act(async () => {
+            controller.automations.losePushes(() => {
+                controller.automations.update(morning.id, {
+                    ...MORNING,
+                    name: 'Wake up',
+                })
+                controller.automations.create({ ...MORNING, name: 'Away mode' })
+                controller.automations.recordRun({
+                    id: '00000000-0000-4000-8000-000000000440',
+                    automationId: morning.id,
+                    startedBy: {
+                        kind: 'trigger',
+                        triggerId: trigger?.id ?? '',
+                        triggerKind: 'time',
+                    },
+                    chainDepth: 0,
+                    dueAt: '2026-11-12T07:00:00Z',
+                    ranAt: null,
+                    result: 'skipped',
+                    skipReason: 'missed',
+                    outcome: null,
+                    actions: [],
+                    finishedAt: '2026-11-12T07:00:00Z',
+                })
+            })
+        })
+
+        expect(await screen.findByText('Wake up')).toBeTruthy()
+        expect(
+            await within(screen.getByLabelText('Run history')).findByText(
+                'Skipped: it was due more than 15 minutes before the Controller could run it'
+            )
+        ).toBeTruthy()
+        expect(await screen.findByLabelText('Away mode', behind)).toBeTruthy()
     })
 
     it('runs an Automation now and lists each action’s Command outcome', async () => {
@@ -538,7 +580,7 @@ describe.each([
         await typeIn('Trigger 1', 'Time', '06:45')
         for (const day of ['Sat', 'Sun']) await pressIn('Trigger 1', day)
         await pick('Action 1', 'Device', 'Reading Lamp')
-        await pick('Action 1', 'On/off', 'ON')
+        await pick('Action 1', 'On/off', 'On')
         await press('Create Automation')
 
         await waitFor(() =>
@@ -652,6 +694,7 @@ describe.each([
         ])
         await pick('Trigger 1', 'Field', 'Contact')
         expect(options('Trigger 1', 'Is')).toEqual(['Equal to'])
+        expect(options('Trigger 1', 'Value')).toEqual(['Closed', 'Open'])
         await pick('Trigger 1', 'Field', 'Temperature')
         expect(options('Trigger 1', 'Is')).toEqual([
             'Equal to',
@@ -659,7 +702,7 @@ describe.each([
             'Below',
         ])
         await pick('Trigger 1', 'Is', 'Above')
-        await typeIn('Trigger 1', 'Value', '24.5')
+        await typeIn('Trigger 1', 'Value (°C)', '24.5')
         await typeIn('Trigger 1', 'For minutes', '10')
         await type('Name', 'Too warm')
         await press('Create Automation')
@@ -719,7 +762,7 @@ describe.each([
         expect(card('Action 2').getByLabelText('Set On/off').props.value).toBe(
             false
         )
-        await pick('Action 2', 'Outlet 2', 'OFF')
+        await pick('Action 2', 'Outlet 2', 'Off')
         await type('Name', 'Lights')
         await press('Create Automation')
 
@@ -792,6 +835,35 @@ describe.each([
             )
         ).toBeTruthy()
         expect(isDisabled('Save Automation')).toBe(true)
+    })
+
+    it('loads the other person’s version, and follows a rename in its title', async () => {
+        const controller = withFields(home())
+        const morning = controller.automations.create(MORNING)
+        await openAutomation(controller, 'Morning lights')
+        await press('Edit')
+        expect(screen.getByText('Edit Morning lights')).toBeTruthy()
+        await type('Name', 'My lights')
+
+        await act(async () => {
+            controller.automations.update(morning.id, {
+                ...MORNING,
+                name: 'Their lights',
+                actions: [{ deviceId: LAMP_ID, payload: { state: 'OFF' } }],
+            })
+        })
+        expect(await screen.findByText('Edit Their lights')).toBeTruthy()
+        expect(screen.getByLabelText('Name').props.value).toBe('My lights')
+
+        await press('Load their version')
+        expect(screen.getByLabelText('Name').props.value).toBe('Their lights')
+        expect(screen.queryByText(/since you opened it/)).toBeNull()
+        await press('Save Automation')
+        await waitFor(() =>
+            expect(
+                controller.automations.get(morning.id).actions[0]?.payload
+            ).toEqual({ state: 'OFF' })
+        )
     })
 
     it('edits an Automation, keeping its triggers, and shows refusals', async () => {
