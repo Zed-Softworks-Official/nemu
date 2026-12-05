@@ -88,6 +88,7 @@ pub(crate) struct World {
     pub(crate) during: Mutex<Vec<(u64, HealthView)>>,
     pub(crate) during_hook: Mutex<Option<DuringGateHook>>,
     pub(crate) observer: Mutex<Option<Observer>>,
+    pub(crate) clock_sync: Mutex<crate::ClockSync>,
 }
 
 impl World {
@@ -110,6 +111,7 @@ impl World {
             during: Mutex::new(vec![(0, healthy())]),
             during_hook: Mutex::new(None),
             observer: Mutex::new(None),
+            clock_sync: Mutex::new(crate::ClockSync::Synchronized),
         }
     }
 
@@ -157,6 +159,12 @@ impl World {
             .iter()
             .map(|(service, _)| service.clone())
             .collect()
+    }
+}
+
+impl crate::ClockSyncSource for World {
+    fn clock_sync(&self) -> crate::ClockSync {
+        *self.clock_sync.lock().expect("clock sync")
     }
 }
 
@@ -685,6 +693,10 @@ impl crate::UpdaterOps for FakeDaemon {
 
     fn open_link(&self, _client: &str, _offer: &str) -> Result<crate::LinkAnswer, String> {
         Err("the fake host has no Updater link endpoint".to_string())
+    }
+
+    fn clock_sync(&self) -> crate::ClockSync {
+        crate::ClockSyncSource::clock_sync(self.world.as_ref())
     }
 
     fn canary_convex_site_url(&self, channel: ReleaseChannel) -> Result<Option<String>, String> {

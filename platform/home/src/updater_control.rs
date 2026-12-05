@@ -231,6 +231,18 @@ pub struct UpdaterLinkAnswer {
     pub fingerprint: String,
 }
 
+/// Whether the host's NTP has synchronized the clock, as the Updater reads
+/// it (ADR-0048).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ClockSync {
+    Synchronized,
+    NotSynchronized,
+    /// The host would not say, the Updater predates the request, or it
+    /// can't be reached.
+    Unknown,
+}
+
 pub trait UpdaterControl: Send + Sync {
     fn status(&self) -> Result<ReleaseStatus, String>;
     /// [`Self::status`] for the System status, which waits only briefly.
@@ -252,6 +264,11 @@ pub trait UpdaterControl: Send + Sync {
     fn canary_convex_site_url(&self, channel: ReleaseChannel) -> Result<Option<String>, String> {
         let _ = channel;
         Ok(None)
+    }
+    /// The host clock's NTP synchronization. It only reads. An Updater that
+    /// can't say answers [`ClockSync::Unknown`].
+    fn clock_sync(&self) -> ClockSync {
+        ClockSync::Unknown
     }
 }
 
