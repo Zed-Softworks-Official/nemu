@@ -5,7 +5,7 @@ mod protocol;
 pub(crate) mod registry;
 pub(crate) mod setup_store;
 pub(crate) mod state_cache;
-mod state_fields;
+pub(crate) mod state_fields;
 mod state_report;
 
 pub use descriptor::DeviceDescriptor;
@@ -15,8 +15,8 @@ pub use protocol::Protocol;
 pub use registry::DeviceRegistry;
 pub use state_cache::{DeviceStateChange, StateCache};
 pub use state_fields::{
-    DeviceStateFields, DeviceStateFieldsList, FieldValue, StateField, describe,
-    list_state_fields_for_client, state_fields,
+    DeviceStateFields, DeviceStateFieldsList, FieldValue, StateField, command_payload, describe,
+    field_values, list_state_fields_for_client, state_fields,
 };
 pub use state_report::record_state;
 
