@@ -77,6 +77,15 @@ diesel::table! {
 }
 
 diesel::table! {
+    automation_trigger_marks (automation_id, trigger_id) {
+        automation_id -> Uuid,
+        trigger_id -> Uuid,
+        fingerprint -> Jsonb,
+        handled_until -> Timestamptz,
+    }
+}
+
+diesel::table! {
     automations (id) {
         id -> Uuid,
         #[max_length = 100]
@@ -512,6 +521,7 @@ diesel::table! {
 diesel::joinable!(access_client_approvals -> members (member_id));
 diesel::joinable!(access_clients -> members (member_id));
 diesel::joinable!(automation_runs -> automations (automation_id));
+diesel::joinable!(automation_trigger_marks -> automations (automation_id));
 diesel::joinable!(capability_constraint_revisions -> capability_identities (capability_id));
 diesel::joinable!(capability_observation_keys -> capability_identities (capability_id));
 diesel::joinable!(capability_observations -> capability_identities (capability_id));
@@ -536,6 +546,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     access_clients,
     audit_records,
     automation_runs,
+    automation_trigger_marks,
     automations,
     capability_constraint_revisions,
     capability_identities,
