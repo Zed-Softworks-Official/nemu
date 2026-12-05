@@ -61,6 +61,48 @@ describe.each([
         )
     })
 
+    it('lets an Owner search the timezone list and pick one', async () => {
+        const controller = home({ lanReachable })
+        controller.automations.timezone = 'Europe/London'
+        renderWithController(<HomeTimeAndPlace />, controller)
+        const timezone = await screen.findByLabelText('Home timezone')
+        await waitFor(() =>
+            expect((timezone as HTMLInputElement).value).toBe('Europe/London')
+        )
+
+        fireEvent.change(timezone, { target: { value: 'new york' } })
+        const save = screen.getByRole('button', { name: 'Save timezone' })
+        expect(save).toBeDisabled()
+        fireEvent.click(
+            screen.getByRole('button', { name: 'America/New_York' })
+        )
+
+        expect((timezone as HTMLInputElement).value).toBe('America/New_York')
+        expect(
+            screen.queryByRole('list', { name: 'Matching timezones' })
+        ).toBeNull()
+        fireEvent.click(save)
+        await waitFor(() =>
+            expect(controller.automations.nextTimezone?.timezone).toBe(
+                'America/New_York'
+            )
+        )
+    })
+
+    it('only saves a timezone from the list', async () => {
+        const controller = home({ lanReachable })
+        renderWithController(<HomeTimeAndPlace />, controller)
+
+        fireEvent.change(await screen.findByLabelText('Home timezone'), {
+            target: { value: 'Mars/Olympus_Mons' },
+        })
+
+        expect(
+            screen.getByRole('button', { name: 'Save timezone' })
+        ).toBeDisabled()
+        expect(screen.getByText('Pick a timezone from the list.')).toBeTruthy()
+    })
+
     it('shows when a timezone change takes effect', async () => {
         const controller = home({ lanReachable })
         controller.automations.timezone = 'Europe/London'

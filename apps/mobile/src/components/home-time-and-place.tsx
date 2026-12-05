@@ -1,4 +1,5 @@
 import { useController, useControllerFeature } from '@nemu/controller'
+import { isListedTimezone, searchTimezones } from '@nemu/controller/timezones'
 import {
     type HomeLocation,
     type HomeTimezone,
@@ -7,7 +8,7 @@ import {
 import { cn } from '@nemu/ui/lib/utils'
 import * as Location from 'expo-location'
 import { useEffect, useState } from 'react'
-import { TextInput, View } from 'react-native'
+import { Pressable, TextInput, View } from 'react-native'
 
 import { useMembershipRole } from '~/components/membership-role'
 import { Button } from '~/components/ui/button'
@@ -209,6 +210,8 @@ function OwnerForm({
     const live = isConnected(status)
     const saved = current.timezone
     const [timezone, setTimezone] = useState(() => formTimezone(saved))
+    // Typing searches the list; picking a match ends the search.
+    const [searching, setSearching] = useState(false)
     const [latitude, setLatitude] = useState(
         coordinateText(current.location?.latitude)
     )
@@ -221,7 +224,13 @@ function OwnerForm({
     // A saved or pushed change replaces what the form shows.
     useEffect(() => {
         setTimezone(formTimezone(saved))
+        setSearching(false)
     }, [saved])
+    const matches = searching ? searchTimezones(timezone) : []
+    // The prefilled timezone stays saveable even when the phone names it by
+    // an older alias the list leaves out.
+    const choosable =
+        isListedTimezone(timezone) || timezone === formTimezone(saved)
     useEffect(() => {
         setLatitude(coordinateText(current.location?.latitude))
         setLongitude(coordinateText(current.location?.longitude))
@@ -295,10 +304,36 @@ function OwnerForm({
             <Field
                 editable={!busy}
                 label="Home timezone"
-                onChangeText={setTimezone}
-                placeholder="Europe/London"
+                onChangeText={(text) => {
+                    setTimezone(text)
+                    setSearching(true)
+                }}
+                placeholder="Search, e.g. London"
                 value={timezone}
             />
+            {matches.length > 0 ? (
+                <View className="rounded-sm border border-border">
+                    {matches.map((match) => (
+                        <Pressable
+                            accessibilityLabel={match}
+                            accessibilityRole="button"
+                            className="px-3 py-2 active:bg-muted"
+                            key={match}
+                            onPress={() => {
+                                setTimezone(match)
+                                setSearching(false)
+                            }}
+                        >
+                            <Text>{match}</Text>
+                        </Pressable>
+                    ))}
+                </View>
+            ) : null}
+            {choosable ? null : (
+                <Text className="text-muted-foreground text-sm">
+                    Pick a timezone from the list.
+                </Text>
+            )}
             {saved.timezone === null ? (
                 <Text className="text-muted-foreground text-sm">
                     Not set yet. The first timezone applies at once.
@@ -308,7 +343,7 @@ function OwnerForm({
             )}
             <View className="flex-row">
                 <Button
-                    disabled={disabled || !timezone.trim()}
+                    disabled={disabled || !choosable}
                     onPress={() => void saveTimezone()}
                     title="Save timezone"
                 />
