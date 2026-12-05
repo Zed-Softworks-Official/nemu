@@ -66,15 +66,17 @@ fn numeric(range: Option<ValueRange>, unit: Option<&str>) -> FieldValue {
 }
 
 /// Readings a Device may report, observed only.
-const READINGS: [(&str, Option<ValueRange>, Option<&str>); 4] = [
+const READINGS: [(&str, Option<ValueRange>, Option<&str>); 5] = [
     ("temperature", None, Some("°C")),
+    ("local_temperature", None, Some("°C")),
     ("humidity", Some(PERCENT), Some("%")),
     ("illuminance", None, Some("lx")),
     ("battery", Some(PERCENT), Some("%")),
 ];
 
-/// The setpoints a thermostat reports and takes, in °C. Core doesn't know
-/// their limits yet, so the Device keeps any value within its own.
+/// The setpoints a thermostat reports and takes, in °C, within the limits
+/// its bridge reports. Without them the Device keeps any value within its
+/// own.
 const SETPOINTS: [&str; 3] = [
     "occupied_heating_setpoint",
     "occupied_cooling_setpoint",
@@ -134,6 +136,11 @@ pub fn describe(
 ) -> Vec<StateField> {
     let reported = reported.and_then(JsonValue::as_object);
     let reports = |key: &str| reported.is_some_and(|state| state.contains_key(key));
+    let reported_str = |key: &str| {
+        reported
+            .and_then(|state| state.get(key))
+            .and_then(JsonValue::as_str)
+    };
     let gangs: Vec<&String> = reported
         .map(|state| {
             state
@@ -181,9 +188,22 @@ pub fn describe(
     }
     if device_type == DeviceType::Climate {
         for setpoint in SETPOINTS {
-            if reports(setpoint) {
-                fields.add(setpoint, true, numeric(None, Some("°C")));
+            let range = limits.setpoint(setpoint);
+            if range.is_some() || reports(setpoint) {
+                fields.add(setpoint, true, numeric(range, Some("°C")));
             }
+        }
+        // A thermostat that names no modes is watched in the one it reports.
+        match (&limits.system_modes, reported_str("system_mode")) {
+            (Some(modes), _) => fields.add(
+                "system_mode",
+                true,
+                FieldValue::Enum {
+                    values: modes.clone(),
+                },
+            ),
+            (None, Some(mode)) => fields.add("system_mode", false, values(&[mode])),
+            (None, None) => {}
         }
     }
 
