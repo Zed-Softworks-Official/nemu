@@ -1,6 +1,6 @@
 'use client'
 
-import { useController, useControllerFeature } from '@nemu/controller'
+import { useController, useControllerSession } from '@nemu/controller'
 import { isListedTimezone, searchTimezones } from '@nemu/controller/timezones'
 import {
     type HomeLocation,
@@ -22,7 +22,6 @@ import { LocateFixedIcon } from 'lucide-react'
 import { useCallback, useEffect, useId, useState } from 'react'
 
 type Loaded = {
-    role: SessionRole
     timezone: HomeTimezone
     location: HomeLocation | null
 }
@@ -53,14 +52,13 @@ function coordinateText(value: number | undefined): string {
  * Automations, which are what use them.
  */
 export function HomeTimeAndPlace() {
-    const supported = useControllerFeature('automations')
-    if (supported !== true) return null
-    return <HomeTimeAndPlaceCard />
+    const session = useControllerSession()
+    if (!session?.features.includes('automations')) return null
+    return <HomeTimeAndPlaceCard role={session.role} />
 }
 
-function HomeTimeAndPlaceCard() {
-    const { connection, getSession, getHomeTimezone, getHomeLocation } =
-        useController()
+function HomeTimeAndPlaceCard({ role }: { role: SessionRole }) {
+    const { connection, getHomeTimezone, getHomeLocation } = useController()
     const [loaded, setLoaded] = useState<Loaded | null>(null)
     const [error, setError] = useState<string | null>(null)
 
@@ -91,10 +89,9 @@ function HomeTimeAndPlaceCard() {
 
     useEffect(() => {
         let current = true
-        Promise.all([getSession(), getHomeTimezone(), getHomeLocation()]).then(
-            ([session, timezone, location]) => {
-                if (current)
-                    setLoaded({ role: session.role, timezone, location })
+        Promise.all([getHomeTimezone(), getHomeLocation()]).then(
+            ([timezone, location]) => {
+                if (current) setLoaded({ timezone, location })
             },
             (cause) => {
                 if (current) setError(failure(cause))
@@ -103,7 +100,7 @@ function HomeTimeAndPlaceCard() {
         return () => {
             current = false
         }
-    }, [getSession, getHomeTimezone, getHomeLocation])
+    }, [getHomeTimezone, getHomeLocation])
 
     return (
         <Card>
@@ -121,7 +118,7 @@ function HomeTimeAndPlaceCard() {
                         {error}
                     </p>
                 ) : null}
-                {loaded === null ? null : loaded.role === 'owner' ? (
+                {loaded === null ? null : role === 'owner' ? (
                     <OwnerForm
                         current={loaded}
                         onLocation={(location) =>
