@@ -121,11 +121,15 @@ pub(crate) fn admit_new_command(
     }
 }
 
+/// `chain_depth` is how many Automation runs led to this Command (ADR-0047):
+/// 0 for a person's direct control. The state report that confirms the
+/// Command carries it on to the Device state changes.
 pub async fn execute_set(
     state: &Home,
     command_id: &str,
     device_id: Uuid,
     payload: JsonValue,
+    chain_depth: u8,
 ) -> Result<CommandOutcome, CommandError> {
     if !ledger::valid_command_id(command_id) {
         return Err(CommandError::InvalidId);
@@ -148,6 +152,7 @@ pub async fn execute_set(
         device.as_ref().map(|row| row.id),
         payload.clone(),
         available,
+        chain_depth,
         now,
     )
     .await
@@ -222,7 +227,11 @@ pub(crate) async fn confirm_device(state: &Home, device_id: Uuid) -> u8 {
             for row in &confirmed {
                 announce(state, row);
             }
-            0
+            confirmed
+                .iter()
+                .map(|row| u8::try_from(row.chain_depth).unwrap_or(u8::MAX))
+                .max()
+                .unwrap_or(0)
         }
         Err(error) => {
             warn!(%error, "failed to confirm commands");
@@ -350,6 +359,7 @@ mod tests {
             claimed_at: None,
             created_at: now,
             updated_at: now,
+            chain_depth: 0,
         }
     }
 }
