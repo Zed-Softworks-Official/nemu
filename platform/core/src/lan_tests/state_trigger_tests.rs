@@ -371,6 +371,86 @@ async fn a_hold_runs_once_the_match_has_held_and_cancels_if_it_ends_first() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn editing_a_holding_trigger_ends_its_hold() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let engine = engine().await;
+    let door = engine
+        .device(
+            "0xa419000000000020",
+            DeviceType::Contact,
+            json!({ "contact": true }),
+        )
+        .await;
+    let lamp = engine
+        .device(
+            "0xa419000000000021",
+            DeviceType::Light,
+            json!({ "state": "OFF" }),
+        )
+        .await;
+    let mut trigger = state_trigger(&door, "contact", equals(json!(false)));
+    trigger["holdMinutes"] = json!(10);
+    let automation_id = engine.automation(json!([trigger]), json!([]), &lamp).await;
+    let stored = engine
+        .home
+        .ask(
+            &engine.owner,
+            json!({ "type": "getAutomation", "automationId": automation_id }),
+        )
+        .await;
+    let mut triggers = body_of(stored, "automation")["automation"]["triggers"].clone();
+
+    // The door opens, and while it holds the Owner makes the hold 30
+    // minutes; the editor keeps the trigger's id.
+    engine.report(&door, json!({ "contact": false })).await;
+    engine.advance(Duration::minutes(5));
+    engine.tick().await;
+    triggers[0]["holdMinutes"] = json!(30);
+    let edited = engine
+        .home
+        .ask(
+            &engine.owner,
+            json!({ "type": "updateAutomation", "automationId": automation_id,
+            "automation": {
+                "name": "Rule",
+                "enabled": true,
+                "triggers": triggers,
+                "conditions": [],
+                "actions": [{ "deviceId": lamp.id, "payload": { "state": "ON" } }],
+            }}),
+        )
+        .await;
+    body_of(edited, "automation");
+    engine.advance(Duration::minutes(5));
+    engine.tick().await;
+    assert!(
+        engine.runs(&automation_id).await.is_empty(),
+        "not at 10 minutes"
+    );
+    engine.advance(Duration::minutes(30));
+    engine.tick().await;
+    assert!(
+        engine.runs(&automation_id).await.is_empty(),
+        "the hold ended"
+    );
+
+    // The next opening starts a 30-minute hold.
+    engine.report(&door, json!({ "contact": true })).await;
+    engine.report(&door, json!({ "contact": false })).await;
+    let opened = engine.clock_now();
+    engine.advance(Duration::minutes(30));
+    engine.tick().await;
+    let runs = engine.runs(&automation_id).await;
+    assert_eq!(runs.len(), 1, "{runs:?}");
+    assert_eq!(
+        runs[0]["dueAt"],
+        json!(opened + Duration::minutes(30)),
+        "{runs:?}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn state_triggers_fire_while_the_clock_is_untrustworthy() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let engine = engine().await;
