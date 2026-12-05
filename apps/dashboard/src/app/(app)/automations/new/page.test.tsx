@@ -4,10 +4,6 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-    chooseOption,
-    optionNames,
-} from '~/components/automations/select-testing'
-import {
     automationHome,
     FRONT_DOOR_ID,
     HEATER_PLUG_ID,
@@ -16,6 +12,7 @@ import {
     STRIP_ID,
 } from '~/components/automations/test-home'
 import { renderWithController } from '~/test/render-with-controller'
+import { chooseOption, optionNames } from '~/test/select-testing'
 import NewAutomationPage from './page'
 
 vi.mock('@clerk/nextjs/server', () => ({
@@ -484,6 +481,22 @@ describe('The action editor', () => {
         await chooseOption(user, devices, 'Heater Plug')
         expect(within(action).getByLabelText('Set On/off')).toBeInTheDocument()
         expect(within(action).queryByLabelText('Set Power')).toBeNull()
+    })
+
+    it('leaves out an empty value a Device reports', async () => {
+        const controller = automationHome()
+        controller.automations.stateFields.set(PORCH_LIGHT_ID, [
+            {
+                name: 'state',
+                observable: true,
+                settable: true,
+                value: { kind: 'enum', values: ['', 'ON', 'OFF'] },
+            },
+        ])
+        const user = await renderEditor(controller)
+
+        const value = within(part('Action 1')).getByLabelText('On/off value')
+        expect(await optionNames(user, value)).toEqual(['On', 'Off'])
     })
 
     it('saves several values and refuses one out of range', async () => {
