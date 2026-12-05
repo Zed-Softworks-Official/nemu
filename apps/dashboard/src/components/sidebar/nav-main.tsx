@@ -1,5 +1,6 @@
 'use client'
 
+import { useControllerSession } from '@nemu/controller'
 import {
     SidebarGroup,
     SidebarGroupContent,
@@ -13,12 +14,16 @@ import { navigation } from '~/lib/navigation'
 
 export function NavMain() {
     const pathname = usePathname()
+    const session = useControllerSession()
+    const items = navigation.filter(
+        (item) => !item.feature || session?.features.includes(item.feature)
+    )
 
     return (
         <SidebarGroup>
             <SidebarGroupContent className="flex flex-col gap-2">
                 <SidebarMenu>
-                    {navigation.map((item) => (
+                    {items.map((item) => (
                         <SidebarMenuItem key={item.href}>
                             <SidebarMenuButton
                                 asChild

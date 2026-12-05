@@ -224,7 +224,7 @@ impl DeviceRegistry {
                 .map_err(|e| e.to_string())?
                 .map_err(|e| e.to_string())?;
 
-            upserted.push((device, desc.limits));
+            upserted.push((device, desc.limits.clone()));
         }
 
         for (device, limits) in upserted {
@@ -472,7 +472,7 @@ impl DeviceRegistry {
             .read()
             .await
             .get(&id)
-            .copied()
+            .cloned()
             .unwrap_or_default()
     }
 

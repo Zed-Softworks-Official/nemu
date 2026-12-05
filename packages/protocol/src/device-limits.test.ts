@@ -47,6 +47,43 @@ describe('Device limits', () => {
     })
 })
 
+describe('Thermostat limits (NEM-442)', () => {
+    const thermostat = {
+        id: 'hall',
+        name: 'Hall',
+        type: 'climate',
+        online: true,
+    }
+
+    it('carry its setpoint ranges and modes', () => {
+        const limits = {
+            occupiedHeatingSetpoint: { min: 5, max: 30 },
+            occupiedCoolingSetpoint: { min: 10, max: 35 },
+            currentHeatingSetpoint: { min: 4, max: 29 },
+            systemModes: ['off', 'heat', 'cool'],
+        }
+        const device = deviceSchema.parse({ ...thermostat, limits })
+        assert.deepEqual(device.limits, limits)
+    })
+
+    it('that make no sense are dropped without losing the others', () => {
+        const device = deviceSchema.parse({
+            ...thermostat,
+            limits: {
+                occupiedHeatingSetpoint: { min: 30, max: 5 },
+                currentHeatingSetpoint: { min: 4, max: 29 },
+                systemModes: [],
+            },
+        })
+        assert.equal(device.limits?.occupiedHeatingSetpoint, undefined)
+        assert.equal(device.limits?.systemModes, undefined)
+        assert.deepEqual(device.limits?.currentHeatingSetpoint, {
+            min: 4,
+            max: 29,
+        })
+    })
+})
+
 describe('Kelvin and mireds', () => {
     const range = { min: 200, max: 400 }
 
