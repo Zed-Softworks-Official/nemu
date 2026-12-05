@@ -99,6 +99,15 @@ pub async fn set_at(
     Ok(apply(db, actor, timezone, now).await?.0)
 }
 
+/// Whether `set_at` takes `timezone`: an IANA name this Controller's tz
+/// database knows, short enough to store. The clients' timezone list is
+/// checked against it (NEM-439).
+pub fn accepts(timezone: &str) -> bool {
+    !timezone.is_empty()
+        && timezone.len() <= MAX_TIMEZONE_LEN
+        && home_calendar::parse_timezone(timezone).is_ok()
+}
+
 /// [`set_at`], and whether it changed what the Home timezone reads.
 async fn apply(
     db: &DbPool,
@@ -106,10 +115,7 @@ async fn apply(
     timezone: &str,
     now: DateTime<Utc>,
 ) -> Result<(HomeTimezone, bool)> {
-    if timezone.is_empty()
-        || timezone.len() > MAX_TIMEZONE_LEN
-        || home_calendar::parse_timezone(timezone).is_err()
-    {
+    if !accepts(timezone) {
         return Err(Error::bad_request(
             "invalid_timezone",
             "That is not a timezone this Controller knows",

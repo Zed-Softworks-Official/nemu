@@ -1,4 +1,4 @@
-import { useControllerFeature } from '@nemu/controller'
+import { useController, useControllerFeature } from '@nemu/controller'
 import { FakeController } from '@nemu/controller/testing'
 import type { SessionRole } from '@nemu/protocol'
 import {
@@ -9,7 +9,7 @@ import {
     waitFor,
 } from '@testing-library/react-native'
 import * as Location from 'expo-location'
-import { Text } from 'react-native'
+import { Pressable, Text } from 'react-native'
 
 import { HomeSessionProvider, type MobileHome } from '~/components/home-session'
 import { pairedServices } from '~/test/home-session-services'
@@ -47,6 +47,7 @@ async function renderSettings(controller: FakeController) {
     await render(
         <HomeSessionProvider homes={[LAKE]} services={services}>
             <FeaturesRead />
+            <Reconnect />
             <SettingsScreen />
         </HomeSessionProvider>
     )
@@ -56,6 +57,16 @@ afterEach(() => {
     jest.restoreAllMocks()
     jest.clearAllMocks()
 })
+
+/** Shows the transport in use and probes again on press. */
+function Reconnect() {
+    const { status, reprobe } = useController()
+    return (
+        <Pressable accessibilityRole="button" onPress={() => void reprobe()}>
+            <Text>Reconnect via {status.mode}</Text>
+        </Pressable>
+    )
+}
 
 /** Shows once the session has been read, whatever it announced. */
 function FeaturesRead() {
@@ -127,6 +138,26 @@ describe.each([
             expect(controller.automations.nextTimezone?.timezone).toBe(
                 'America/New_York'
             )
+        )
+    })
+
+    it('finds a timezone by its old name and saves the current one (NEM-439)', async () => {
+        const controller = lake('owner')
+        await renderSettings(controller)
+
+        await fireEvent.changeText(
+            await screen.findByLabelText('Home timezone'),
+            'Kiev'
+        )
+        await fireEvent.press(
+            screen.getByRole('button', { name: 'Europe/Kyiv' })
+        )
+        await fireEvent.press(
+            screen.getByRole('button', { name: 'Save timezone' })
+        )
+
+        await waitFor(() =>
+            expect(controller.automations.timezone).toBe('Europe/Kyiv')
         )
     })
 
@@ -284,6 +315,40 @@ describe.each([
             controller.emit({ type: 'homeLocationChanged' })
         })
         expect(await screen.findByText('Location not set')).toBeTruthy()
+    })
+
+    it('reads both again after the connection comes back, catching changes it missed (NEM-438)', async () => {
+        const controller = lake('member')
+        controller.automations.timezone = 'Europe/London'
+        await renderSettings(controller)
+        expect(await screen.findByText('Europe/London')).toBeTruthy()
+
+        controller.goOffline()
+        await fireEvent.press(screen.getByRole('button', { name: /Reconnect/ }))
+        await screen.findByText('Reconnect via offline')
+
+        // Changed while away: the push is lost with the connection.
+        controller.automations.timezone = 'Asia/Tokyo'
+        controller.automations.location = { latitude: 35.68, longitude: 139.69 }
+        controller.lanReachable = lanReachable
+        controller.relayReachable = true
+        await fireEvent.press(screen.getByRole('button', { name: /Reconnect/ }))
+
+        expect(await screen.findByText('Asia/Tokyo')).toBeTruthy()
+        expect(await screen.findByText('35.68, 139.69')).toBeTruthy()
+    })
+
+    it('reads both again when the link reopens on the same path (NEM-438)', async () => {
+        const controller = lake('member')
+        controller.automations.timezone = 'Europe/London'
+        await renderSettings(controller)
+        expect(await screen.findByText('Europe/London')).toBeTruthy()
+
+        // Changed while the link was down: the push never arrived.
+        controller.automations.timezone = 'Asia/Tokyo'
+        await fireEvent.press(screen.getByRole('button', { name: /Reconnect/ }))
+
+        expect(await screen.findByText('Asia/Tokyo')).toBeTruthy()
     })
 
     it("refills an Owner's form with another Owner's changes", async () => {
