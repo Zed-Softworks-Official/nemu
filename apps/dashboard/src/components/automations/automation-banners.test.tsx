@@ -194,6 +194,28 @@ describe('Automation banners', () => {
         expect(await banner('Door opens was skipped')).toBeInTheDocument()
     })
 
+    it('reads the summary again when Home events were missed', async () => {
+        const { controller, morning } = troubledHome()
+        renderBanners(controller)
+        await banner('Morning light failed')
+
+        controller.automations.actionOutcome = () => ({
+            outcome: 'confirmed',
+            errorCode: null,
+        })
+        act(() => {
+            controller.automations.losePushes(() =>
+                controller.automations.runNow(morning.id)
+            )
+        })
+
+        await waitFor(() =>
+            expect(
+                screen.queryByRole('alert', { name: 'Morning light failed' })
+            ).toBeNull()
+        )
+    })
+
     it('keeps a dismissed banner hidden for this viewer', async () => {
         const { controller } = troubledHome()
         const first = renderBanners(controller)

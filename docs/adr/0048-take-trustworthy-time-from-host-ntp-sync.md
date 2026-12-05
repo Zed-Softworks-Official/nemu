@@ -2,7 +2,7 @@
 
 Status: proposed.
 
-ADR-0021 pauses scheduled Automations when the Controller can't establish Trustworthy time, but it doesn't say how the Controller knows. The Controller clock is trustworthy only while the host reports that NTP has synchronized it. Core runs in a container and can't read that directly, so the Updater reads the host's sync status and reports it to Core over its existing Unix socket (ADR-0033). While the Updater can't be reached, or the host reports that the clock isn't synchronized, Core treats the clock as untrustworthy: Time triggers pause and Owners see a banner. State triggers keep running.
+ADR-0021 pauses scheduled Automations when the Controller can't establish Trustworthy time, but it doesn't say how the Controller knows. The Controller clock is trustworthy only while the host reports that NTP has synchronized it. Core runs in a container and can't read that directly, so the Updater reads the host's sync status and reports it to Core over its existing Unix socket (ADR-0033). While the Updater can't be reached, or the host reports that the clock isn't synchronized, Core treats the clock as untrustworthy: Time triggers pause and Owners see a banner. State triggers keep running, but a time window or weekday condition can't be checked without Trustworthy time, so a run whose conditions include one is skipped as condition unavailable.
 
 ## Considered options
 

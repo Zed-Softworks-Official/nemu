@@ -160,7 +160,7 @@ function EditorForm({
     )
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState<string | null>(null)
-    const { conflict, ownSave, loadTheirs } = useEditConflict(automation?.id)
+    const { conflict, ownSave, loadTheirs } = useEditConflict(automation)
     const problems = useMemo(
         () => automationProblems(draft, context),
         [draft, context]

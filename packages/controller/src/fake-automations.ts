@@ -51,6 +51,17 @@ function now(): string {
     return new Date().toISOString()
 }
 
+/**
+ * Now, or just after `previous` when that is not earlier: each change gets
+ * a new `updatedAt`, as Core's microsecond clock gives it, so a client can
+ * compare versions by it.
+ */
+function changedAfter(previous: string): string {
+    const at = Date.now()
+    const before = Date.parse(previous)
+    return new Date(at > before ? at : before + 1).toISOString()
+}
+
 function knownTimezone(timezone: string): boolean {
     try {
         new Intl.DateTimeFormat('en', { timeZone: timezone })
@@ -215,6 +226,7 @@ export class FakeAutomations {
     update(automationId: string, input: AutomationInput): Automation {
         const current = this.require(automationId)
         const automation = this.build(automationId, input, current)
+        automation.updatedAt = changedAfter(current.updatedAt)
         this.automations.set(automationId, automation)
         this.changed(automationId, 'updated')
         return structuredClone(automation)
@@ -231,7 +243,7 @@ export class FakeAutomations {
         const automation = this.require(automationId)
         automation.enabled = enabled
         automation.lastEditedBy = this.caller
-        automation.updatedAt = now()
+        automation.updatedAt = changedAfter(automation.updatedAt)
         this.changed(automationId, 'updated')
         return structuredClone(automation)
     }

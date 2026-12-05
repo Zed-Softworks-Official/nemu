@@ -19,8 +19,9 @@ function titleCase(segment: string) {
 
 /**
  * The name of the Automation at `/automations/<id>`, read once the
- * Controller is connected and kept current by Automation pushes;
- * "Automation" until it is read, or if it can't be.
+ * Controller is connected and kept current by Automation pushes, read
+ * again when Core dropped some (`homeEventsMissed`); "Automation" until it
+ * is read, or if it can't be.
  */
 function useAutomationName(automationId: string | undefined): string {
     const { connection, getAutomation } = useController()
@@ -41,9 +42,10 @@ function useAutomationName(automationId: string | undefined): string {
         void read()
         const unsubscribe = connection.subscribeEvents((event) => {
             if (
-                event.type === 'automationChanged' &&
-                event.automationId === automationId &&
-                event.change === 'updated'
+                event.type === 'homeEventsMissed' ||
+                (event.type === 'automationChanged' &&
+                    event.automationId === automationId &&
+                    event.change === 'updated')
             ) {
                 void read()
             }
