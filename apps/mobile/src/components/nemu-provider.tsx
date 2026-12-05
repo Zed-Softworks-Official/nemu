@@ -8,7 +8,7 @@ import {
 } from '@nemu/cloud'
 import { pairOverLocalLink, type RelayApi } from '@nemu/controller'
 import { useEffect, useMemo, useRef } from 'react'
-
+import { AttentionDismissalsContext } from '~/components/automation-banners'
 import {
     HomeSessionProvider,
     type HomeSessionServices,
@@ -20,6 +20,7 @@ import { browseMdns } from '~/lib/mdns-browser'
 import {
     createSecureAccessClientKeyStore,
     createSecureActiveHomeStore,
+    createSecureAttentionDismissalStore,
     createSecureHomeListStore,
     createSecureHomeSubnetStore,
     createSecureLastHostStore,
@@ -119,16 +120,22 @@ function AccountHomes(props: { accountId: string; children: React.ReactNode }) {
         }),
         [accountId]
     )
+    const dismissals = useMemo(
+        () => createSecureAttentionDismissalStore(accountId),
+        [accountId]
+    )
 
     return (
-        <HomeSessionProvider
-            convex={convex}
-            homes={homes}
-            relayAllowed={isAuthenticated}
-            relayApi={relayApi}
-            services={services}
-        >
-            {props.children}
-        </HomeSessionProvider>
+        <AttentionDismissalsContext.Provider value={dismissals}>
+            <HomeSessionProvider
+                convex={convex}
+                homes={homes}
+                relayAllowed={isAuthenticated}
+                relayApi={relayApi}
+                services={services}
+            >
+                {props.children}
+            </HomeSessionProvider>
+        </AttentionDismissalsContext.Provider>
     )
 }

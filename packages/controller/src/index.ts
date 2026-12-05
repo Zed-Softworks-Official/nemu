@@ -34,6 +34,13 @@ export type {
     PairingMethod,
 } from './access-client-pairing.ts'
 export { createAccessClientPairing } from './access-client-pairing.ts'
+export {
+    type AttentionDismissalStore,
+    attentionItemKey,
+    createMemoryAttentionDismissalStore,
+    MAX_ATTENTION_DISMISSALS,
+} from './attention-dismissals.ts'
+export { useAutomationAttention } from './automation-attention.ts'
 export type {
     ChannelHandoffGrant,
     ChannelHandoffOffer,
@@ -115,6 +122,7 @@ export {
     discardLegacyClientTokens,
     getRememberedControllerId,
     setRememberedControllerId,
+    webAttentionDismissalStore,
     webUpdateMemoryStore,
 } from './storage.ts'
 export type { LocalLinkOptions } from './transports/local-link.ts'
