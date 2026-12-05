@@ -97,7 +97,12 @@ pub async fn set_for_client(
                         location::updated_at.eq(Utc::now()),
                     ))
                     .execute(conn)?;
-                audit::insert_on(conn, &audit_record(actor, Some(coordinates)))?;
+                let what = if previous.is_some() {
+                    LocationAudit::Changed
+                } else {
+                    LocationAudit::Set
+                };
+                audit::insert_on(conn, &audit_record(actor, what))?;
             }
             Ok(changed)
         })
@@ -120,7 +125,7 @@ pub async fn clear_for_client(home: &Home, auth: &AuthenticatedClient) -> Result
             let cleared = diesel::delete(location::table).execute(conn)? > 0;
             let mut flagged = Vec::new();
             if cleared {
-                audit::insert_on(conn, &audit_record(actor, None))?;
+                audit::insert_on(conn, &audit_record(actor, LocationAudit::Cleared))?;
                 flagged = needs_attention::home_location_missing_on(conn)?;
             }
             Ok((cleared, flagged))
@@ -205,21 +210,28 @@ pub(crate) fn load_archived(conn: &mut PgConnection) -> QueryResult<Option<Archi
         })
 }
 
-fn audit_record(actor: Option<String>, coordinates: Option<Coordinates>) -> AuditWrite {
-    // The audit log stays on the Controller, Owner-only, so it may say what
-    // the rounded location is.
-    let summary = match coordinates {
-        Some(_) => "Home location set",
-        None => "Home location cleared",
+/// What happened to the Home location, for the audit log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LocationAudit {
+    Set,
+    Changed,
+    Cleared,
+}
+
+/// The audit log keeps its records for a year, so it says only what
+/// happened, never where the Home is: an Owner who clears the location
+/// withdraws it (story 54).
+fn audit_record(actor: Option<String>, what: LocationAudit) -> AuditWrite {
+    let (summary, action) = match what {
+        LocationAudit::Set => ("Home location set", "set"),
+        LocationAudit::Changed => ("Home location changed", "changed"),
+        LocationAudit::Cleared => ("Home location cleared", "cleared"),
     };
     AuditWrite {
         kind: AuditKind::HomeLocationChange,
         actor_user_id: actor,
         summary: summary.to_owned(),
-        detail: json!({
-            "action": if coordinates.is_some() { "set" } else { "cleared" },
-            "location": coordinates,
-        }),
+        detail: json!({ "action": action }),
     }
 }
 
