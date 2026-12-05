@@ -17,10 +17,12 @@ import { Pressable, TextInput, View } from 'react-native'
 import { useMembershipRole } from '~/components/membership-role'
 import { Button } from '~/components/ui/button'
 import { Text } from '~/components/ui/text'
+import {
+    type HomeTimeAndPlaceValues,
+    useHomeTimeAndPlace,
+} from '~/components/use-home-time-and-place'
 import { colors } from '~/constants/colors'
 import { errorMessage, isConnected } from '~/lib/connection'
-
-type Loaded = { timezone: HomeTimezone; location: HomeLocation | null }
 
 function phoneTimezone(): string {
     return currentTimezoneName(Intl.DateTimeFormat().resolvedOptions().timeZone)
@@ -55,52 +57,7 @@ export function HomeTimeAndPlace() {
 }
 
 function HomeTimeAndPlaceSection({ owner }: { owner: boolean }) {
-    const { connection, getHomeTimezone, getHomeLocation } = useController()
-    const [loaded, setLoaded] = useState<Loaded | null>(null)
-    const [error, setError] = useState<string | null>(null)
-
-    // Another Owner's change arrives as a push; read the setting again.
-    useEffect(() => {
-        let current = true
-        const update = (change: Partial<Loaded>) => {
-            if (current) setLoaded((was) => (was ? { ...was, ...change } : was))
-        }
-        const unsubscribe = connection.subscribeEvents((event) => {
-            if (event.type === 'homeTimezoneChanged') {
-                getHomeTimezone().then(
-                    (timezone) => update({ timezone }),
-                    () => {}
-                )
-            } else if (event.type === 'homeLocationChanged') {
-                getHomeLocation().then(
-                    (location) => update({ location }),
-                    () => {}
-                )
-            }
-        })
-        return () => {
-            current = false
-            unsubscribe()
-        }
-    }, [connection, getHomeTimezone, getHomeLocation])
-
-    useEffect(() => {
-        let current = true
-        Promise.all([getHomeTimezone(), getHomeLocation()]).then(
-            ([timezone, location]) => {
-                if (current) setLoaded({ timezone, location })
-            },
-            (cause) => {
-                if (current)
-                    setError(
-                        errorMessage(cause, 'Could not read the Home settings.')
-                    )
-            }
-        )
-        return () => {
-            current = false
-        }
-    }, [getHomeTimezone, getHomeLocation])
+    const { loaded, error, setLoaded } = useHomeTimeAndPlace()
 
     return (
         <View className="gap-3">
@@ -142,7 +99,7 @@ function PendingChange({ timezone }: { timezone: HomeTimezone }) {
     )
 }
 
-function MemberView({ loaded }: { loaded: Loaded }) {
+function MemberView({ loaded }: { loaded: HomeTimeAndPlaceValues }) {
     const { timezone, location } = loaded
     return (
         <View className="gap-2">
@@ -209,7 +166,7 @@ function OwnerForm({
     onTimezone,
     onLocation,
 }: {
-    current: Loaded
+    current: HomeTimeAndPlaceValues
     onTimezone: (timezone: HomeTimezone) => void
     onLocation: (location: HomeLocation | null) => void
 }) {
