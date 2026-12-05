@@ -1,3 +1,4 @@
+import { useControllerFeature } from '@nemu/controller'
 import { cn } from '@nemu/ui/lib/utils'
 import { router, useSegments } from 'expo-router'
 import type { DrawerContentComponentProps } from 'expo-router/drawer'
@@ -9,6 +10,7 @@ import {
     LayoutGrid,
     Settings,
     User,
+    Workflow,
     X,
 } from 'lucide-react-native'
 import type { ComponentType } from 'react'
@@ -28,7 +30,7 @@ type DrawerLink = {
 }
 
 /** Screens opened on the active tab's Stack, so the tab bar stays. */
-type StackScreen = 'rooms' | 'system' | 'settings' | 'account'
+type StackScreen = 'rooms' | 'automations' | 'system' | 'settings' | 'account'
 function openLink(name: DrawerLink['name'], tab: Tab) {
     if (name === 'home') {
         router.navigate('/')
@@ -49,6 +51,12 @@ const links: DrawerLink[] = [
         label: 'Rooms',
         description: 'Devices by Room',
         icon: LayoutGrid,
+    },
+    {
+        name: 'automations',
+        label: 'Automations',
+        description: 'Schedules and triggers',
+        icon: Workflow,
     },
     {
         name: 'system',
@@ -75,6 +83,11 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
     const segments = useSegments() as string[]
     const leaf = segments.at(-1)
     const focused = links.some((link) => link.name === leaf) ? leaf : 'home'
+    // Shown only once the Controller announces Automations (NEM-410).
+    const automations = useControllerFeature('automations') === true
+    const shown = links.filter(
+        (link) => link.name !== 'automations' || automations
+    )
     const closeDrawer = () =>
         props.navigation.dispatch({ type: 'CLOSE_DRAWER' })
 
@@ -124,7 +137,7 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
                 </View>
 
                 <View className="gap-1 p-3">
-                    {links.map((link) => {
+                    {shown.map((link) => {
                         const active = focused === link.name
                         const Icon = link.icon
 
