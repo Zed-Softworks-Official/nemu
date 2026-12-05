@@ -261,10 +261,6 @@ impl DeviceRegistry {
                     .map_err(|e| e.to_string())?
                     .map_err(|e| e.to_string())?;
 
-                self.remove_id(id).await;
-                self.component_rooms.write().await.remove(&id);
-                self.limits.write().await.remove(&id);
-                state.state_cache.remove(id);
                 let capability_device = crate::capabilities::DeviceIdentity {
                     protocol: protocol.as_str().into(),
                     external_id: device.external_id.clone(),
@@ -274,9 +270,7 @@ impl DeviceRegistry {
                     crate::capabilities::UnavailableReason::MissingInventory,
                     now,
                 );
-                state.emit(DeviceEvent::DeviceLeft {
-                    device_id: id.to_string(),
-                });
+                self.forget_tombstoned(state, &device).await;
                 info!(protocol = %protocol, external_id = %device.external_id, "removed device missing from bridge/devices");
             }
         }
@@ -379,10 +373,6 @@ impl DeviceRegistry {
             .map_err(|error| format!("failed to tombstone Device {id}: {error}"))?
             .map_err(|error| format!("failed to tombstone Device {id}: {error}"))?;
 
-        let removed = self.remove_id(id).await;
-        self.component_rooms.write().await.remove(&id);
-        self.limits.write().await.remove(&id);
-        state.state_cache.remove(id);
         let capability_device = crate::capabilities::DeviceIdentity {
             protocol: protocol.as_str().into(),
             external_id: external_id.into(),
@@ -394,16 +384,7 @@ impl DeviceRegistry {
         {
             warn!(%protocol, %external_id, %error, "failed to tombstone Device Capabilities");
         }
-        // Automations naming the Device need attention (NEM-417).
-        if let Err(error) =
-            crate::automations::needs_attention::device_removed(state, id, &device.friendly_name)
-                .await
-        {
-            warn!(?error, %id, "failed to mark Automations that name a removed Device");
-        }
-        state.emit(DeviceEvent::DeviceLeft {
-            device_id: id.to_string(),
-        });
+        let removed = self.forget_tombstoned(state, &device).await;
         if let Err(error) = diagnostics::record(
             pool,
             DiagnosticWrite {
@@ -422,6 +403,27 @@ impl DeviceRegistry {
             warn!(%error, "failed to record device leave diagnostic");
         }
         Ok(removed)
+    }
+
+    /// After a Device became a tombstone (ADR-0017), however it left: drops
+    /// it from memory, flags the Automations that name it (story 46) and
+    /// announces that it left. Returns what the registry held.
+    async fn forget_tombstoned(&self, state: &Home, device: &Device) -> Option<Device> {
+        let id = device.id;
+        let removed = self.remove_id(id).await;
+        self.component_rooms.write().await.remove(&id);
+        self.limits.write().await.remove(&id);
+        state.state_cache.remove(id);
+        if let Err(error) =
+            crate::automations::needs_attention::device_removed(state, id, &device.friendly_name)
+                .await
+        {
+            warn!(?error, %id, "failed to mark Automations that name a removed Device");
+        }
+        state.emit(DeviceEvent::DeviceLeft {
+            device_id: id.to_string(),
+        });
+        removed
     }
 
     pub(crate) async fn update_device(
