@@ -3,24 +3,24 @@
 import { useController, useDevices } from '@nemu/controller'
 import {
     type AutomationContext,
-    automationProblems,
     observableFields,
-    refusalText,
     settableFields,
 } from '@nemu/controller/automation-checks'
 import {
     conditionKinds,
-    draftFrom,
     firstValue,
+    kindOptions,
     newAction,
     newCondition,
     newStatePart,
     newTrigger,
+    removeAt,
+    replaceAt,
     triggerKinds,
     withActionField,
 } from '@nemu/controller/automation-draft'
 import {
-    useEditConflict,
+    useAutomationDraft,
     useStateFields,
 } from '@nemu/controller/automation-hooks'
 import {
@@ -32,7 +32,6 @@ import {
     type ActionInput,
     AUTOMATION_LIMITS,
     type Automation,
-    type AutomationInput,
     type ConditionInput,
     type StateField,
     type StateMatch,
@@ -136,14 +135,6 @@ export function EditAutomation({ automationId }: { automationId: string }) {
     return <AutomationEditor automation={automation} />
 }
 
-function replaceAt<T>(list: readonly T[], index: number, item: T): T[] {
-    return list.map((other, at) => (at === index ? item : other))
-}
-
-function removeAt<T>(list: readonly T[], index: number): T[] {
-    return list.filter((_, at) => at !== index)
-}
-
 function HomeSettingsLink() {
     return (
         <Link
@@ -162,52 +153,21 @@ function EditorForm({
     automation?: Automation
     context: AutomationContext
 }) {
-    const { createAutomation, updateAutomation } = useController()
     const router = useRouter()
     const nameId = useId()
     const enabledId = useId()
-    const [draft, setDraft] = useState<AutomationInput>(() =>
-        draftFrom(automation, context)
+    const {
+        draft,
+        change: update,
+        problems,
+        conflict,
+        saving,
+        refusal,
+        save,
+        startFromTheirs,
+    } = useAutomationDraft(automation, context, (saved) =>
+        router.push(`/automations/${saved.id}`)
     )
-    const [saving, setSaving] = useState(false)
-    const [refusal, setRefusal] = useState<string | null>(null)
-    const { conflict, ownSave, loadTheirs } = useEditConflict(automation)
-    const problems = useMemo(
-        () => automationProblems(draft, context),
-        [draft, context]
-    )
-
-    const update = (change: Partial<AutomationInput>) => {
-        setRefusal(null)
-        setDraft((was) => ({ ...was, ...change }))
-    }
-
-    const save = async () => {
-        if (problems.length > 0 || conflict === 'deleted') return
-        setSaving(true)
-        setRefusal(null)
-        ownSave.current = true
-        try {
-            const input = { ...draft, name: draft.name.trim() }
-            const saved = automation
-                ? await updateAutomation(automation.id, input)
-                : await createAutomation(input)
-            router.push(`/automations/${saved.id}`)
-        } catch (cause) {
-            ownSave.current = false
-            setRefusal(refusalText(cause, context))
-            setSaving(false)
-        }
-    }
-
-    const startFromTheirs = async () => {
-        setRefusal(null)
-        try {
-            setDraft(draftFrom(await loadTheirs(), context))
-        } catch (cause) {
-            setRefusal(failureText(cause))
-        }
-    }
 
     const { triggers, conditions, actions } = draft
 
@@ -492,16 +452,6 @@ function PartsCard({
             </CardContent>
         </Card>
     )
-}
-
-/** With the current kind kept on offer, so an old one still shows. */
-function kindOptions<K extends string>(
-    allowed: readonly K[],
-    current: K,
-    labels: Record<K, string>
-): Option[] {
-    const kinds = allowed.includes(current) ? allowed : [...allowed, current]
-    return kinds.map((kind) => ({ value: kind, label: labels[kind] }))
 }
 
 const TRIGGER_KINDS: Record<TriggerInput['kind'], string> = {

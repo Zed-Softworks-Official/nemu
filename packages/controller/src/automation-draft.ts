@@ -218,3 +218,26 @@ export function mergeRuns<Run extends { id: string }>(
     const seen = new Set(fresh.map((run) => run.id))
     return [...fresh, ...older.filter((run) => !seen.has(run.id))]
 }
+
+/** `list` with the item at `index` replaced. */
+export function replaceAt<T>(list: readonly T[], index: number, item: T): T[] {
+    return list.map((other, at) => (at === index ? item : other))
+}
+
+/** `list` without the item at `index`. */
+export function removeAt<T>(list: readonly T[], index: number): T[] {
+    return list.filter((_, at) => at !== index)
+}
+
+/**
+ * A kind picker's options, with the current kind kept on offer so an old
+ * one still shows.
+ */
+export function kindOptions<K extends string>(
+    allowed: readonly K[],
+    current: K,
+    labels: Record<K, string>
+): { value: K; label: string }[] {
+    const kinds = allowed.includes(current) ? allowed : [...allowed, current]
+    return kinds.map((kind) => ({ value: kind, label: labels[kind] }))
+}

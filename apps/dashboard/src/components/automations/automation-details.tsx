@@ -4,6 +4,10 @@ import { useController } from '@nemu/controller'
 import { mergeRuns } from '@nemu/controller/automation-draft'
 import { useStateFieldsIfAny } from '@nemu/controller/automation-hooks'
 import {
+    rereadsAutomation,
+    rereadsAutomationRuns,
+} from '@nemu/controller/automation-pushes'
+import {
     accountText,
     actionText,
     commandOutcomeText,
@@ -105,19 +109,16 @@ export function AutomationDetails({ automationId }: { automationId: string }) {
     }, [load, loadNewestRuns])
 
     useAutomationEvents((event) => {
-        if (event.type === 'homeEventsMissed') {
-            void load()
-            void loadNewestRuns()
+        if (
+            event.type === 'automationChanged' &&
+            event.automationId === automationId &&
+            event.change === 'deleted'
+        ) {
+            setGone(true)
             return
         }
-        if (event.automationId !== automationId) return
-        if (event.type === 'automationRunFinished') {
-            void loadNewestRuns()
-        } else if (event.change === 'deleted') {
-            setGone(true)
-        } else {
-            void load()
-        }
+        if (rereadsAutomation(event, automationId)) void load()
+        if (rereadsAutomationRuns(event, automationId)) void loadNewestRuns()
     })
 
     if (gone) {
