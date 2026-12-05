@@ -81,6 +81,15 @@ pub enum DeviceEvent {
         automation_id: uuid::Uuid,
         change: AutomationChange,
     },
+    /// An Automation run became final, including a skipped run (NEM-417).
+    /// Carries ids only; clients read the runs again.
+    #[serde(rename = "automationRunFinished")]
+    AutomationRunFinished {
+        #[serde(rename = "automationId")]
+        automation_id: uuid::Uuid,
+        #[serde(rename = "runId")]
+        run_id: uuid::Uuid,
+    },
 }
 
 /// What happened to an Automation, as `automationChanged` says.

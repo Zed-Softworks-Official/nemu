@@ -43,6 +43,8 @@ pub struct Home {
     /// Whether the Controller clock can be trusted (ADR-0048), from the
     /// Updater's answers.
     pub trustworthy_time: Arc<crate::trustworthy_time::TrustworthyTime>,
+    /// The Automation engine (NEM-417): its clock and trigger sources.
+    pub automations: Arc<crate::automations::AutomationEngine>,
     /// The Canary Convex registration a channel switch joins and leaves
     /// (ADR-0045). Core hands it over once it has built its cloud link.
     pub canary_convex: Arc<crate::canary_convex::CanaryConvex>,

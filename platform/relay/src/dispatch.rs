@@ -294,6 +294,20 @@ pub(crate) enum ControllerRequest {
         automation_id: Uuid,
         enabled: bool,
     },
+    #[serde(rename = "runAutomationNow")]
+    RunAutomationNow {
+        #[serde(rename = "automationId")]
+        automation_id: Uuid,
+    },
+    #[serde(rename = "listAutomationRuns")]
+    ListAutomationRuns {
+        #[serde(rename = "automationId")]
+        automation_id: Uuid,
+        #[serde(default)]
+        cursor: Option<String>,
+        #[serde(default)]
+        limit: Option<automations::runs::RunsPageLimit>,
+    },
 }
 
 impl ControllerRequest {
@@ -328,6 +342,7 @@ impl ControllerRequest {
                 | ControllerRequest::ListDeviceStateFields
                 | ControllerRequest::ListAutomations
                 | ControllerRequest::GetAutomation { .. }
+                | ControllerRequest::ListAutomationRuns { .. }
         )
     }
 
@@ -631,6 +646,19 @@ pub(crate) async fn dispatch(
         } => body_outcome(
             "automation",
             automations::set_enabled_for_client(&state.home, auth, automation_id, enabled).await,
+        ),
+        ControllerRequest::RunAutomationNow { automation_id } => body_outcome(
+            "automationRun",
+            automations::run_now_for_client(&state.home, auth, automation_id).await,
+        ),
+        ControllerRequest::ListAutomationRuns {
+            automation_id,
+            cursor,
+            limit,
+        } => body_outcome(
+            "automationRuns",
+            automations::list_runs_for_client(&state.home, auth, automation_id, cursor, limit)
+                .await,
         ),
         ControllerRequest::GetHomeMeterDesignation => {
             match nemu_home::capabilities::home_meter::read_designation_for_client(

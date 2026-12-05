@@ -343,6 +343,7 @@ pub fn home_on_host(pool: DbPool, controller_id: &str, host: Arc<dyn nemu_system
         updater: Arc::new(MissingUpdater),
         canary_convex: Arc::default(),
         trustworthy_time: Arc::default(),
+        automations: Arc::default(),
         service_log: Arc::new(MissingLogReader),
         service_log_tail_slots: Arc::new(tokio::sync::Semaphore::new(
             crate::service_log::MAX_TAILS,
@@ -594,6 +595,15 @@ pub async fn clear_automations(pool: &DbPool) {
 /// Records a run of the Automation, skipped as missed, so the Automation has
 /// a last run.
 pub async fn record_skipped_automation_run(pool: &DbPool, automation_id: uuid::Uuid) {
+    record_skipped_automation_run_at(pool, automation_id, chrono::Utc::now()).await;
+}
+
+/// Records a run of the Automation due at `due_at`, skipped as missed.
+pub async fn record_skipped_automation_run_at(
+    pool: &DbPool,
+    automation_id: uuid::Uuid,
+    due_at: chrono::DateTime<chrono::Utc>,
+) {
     use crate::db::schema::automation_runs as runs;
     use diesel::prelude::*;
 
@@ -607,7 +617,7 @@ pub async fn record_skipped_automation_run(pool: &DbPool, automation_id: uuid::U
                     "triggerId": uuid::Uuid::new_v4(),
                     "triggerKind": "time",
                 })),
-                runs::due_at.eq(chrono::Utc::now()),
+                runs::due_at.eq(due_at),
                 runs::result.eq("skipped"),
                 runs::skip_reason.eq("missed"),
             ))
