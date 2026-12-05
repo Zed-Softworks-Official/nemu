@@ -31,7 +31,9 @@ export const AttentionDismissalsContext =
 export function AutomationBanners() {
     const provided = useContext(AttentionDismissalsContext)
     const [fallback] = useState(createMemoryAttentionDismissalStore)
-    const { items, dismiss } = useAutomationAttention(provided ?? fallback)
+    const { items, timezone, dismiss } = useAutomationAttention(
+        provided ?? fallback
+    )
     if (items.length === 0) return null
     return (
         <View className="gap-3">
@@ -40,6 +42,7 @@ export function AutomationBanners() {
                     item={item}
                     key={attentionItemKey(item) ?? item.kind}
                     onDismiss={() => dismiss(item)}
+                    timezone={timezone}
                 />
             ))}
         </View>
@@ -48,14 +51,16 @@ export function AutomationBanners() {
 
 function Banner({
     item,
+    timezone,
     onDismiss,
 }: {
     item: AttentionItem
+    timezone: string | null
     onDismiss: () => void
 }) {
     const router = useRouter()
     const segments = useSegments()
-    const { title, detail } = attentionBannerText(item)
+    const { title, detail } = attentionBannerText(item, timezone)
     const automationId = 'automationId' in item ? item.automationId : null
     return (
         <View

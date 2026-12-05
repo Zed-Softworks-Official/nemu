@@ -6,9 +6,9 @@ import {
     type ApplyUpdateResponse,
     type ApprovedChannelHandoff,
     type AssignRoomRequest,
-    type AttentionItem,
     AUTOMATION_READ_REQUESTS,
     type Automation,
+    type AutomationAttention,
     type AutomationInput,
     type AutomationRun,
     type AutomationRunsPage,
@@ -993,14 +993,13 @@ export class EnvelopeClient implements ControllerTransport {
         return { runs, nextCursor }
     }
 
-    async getAutomationAttention(): Promise<AttentionItem[]> {
-        return (
-            await this.expect(
-                { type: 'getAutomationAttention' },
-                'automationAttention',
-                'read what needs attention'
-            )
-        ).items
+    async getAutomationAttention(): Promise<AutomationAttention> {
+        const { items, timezone } = await this.expect(
+            { type: 'getAutomationAttention' },
+            'automationAttention',
+            'read what needs attention'
+        )
+        return { items, timezone }
     }
 
     async getHomeTimezone(): Promise<HomeTimezone> {

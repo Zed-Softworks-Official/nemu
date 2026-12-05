@@ -62,6 +62,41 @@ impl Attention {
         body_of(reply, "automationAttention")["items"].clone()
     }
 
+    async fn timezone(&self, client: &Client) -> Value {
+        let reply = self
+            .home
+            .ask(client, json!({ "type": "getAutomationAttention" }))
+            .await;
+        body_of(reply, "automationAttention")["timezone"].clone()
+    }
+
+    /// Time triggers need a Home timezone.
+    async fn set_timezone(&self, timezone: &str) {
+        let reply = self
+            .home
+            .ask(
+                &self.owner,
+                json!({ "type": "setHomeTimezone", "timezone": timezone }),
+            )
+            .await;
+        body_of(reply, "homeTimezone");
+    }
+
+    async fn set_enabled(&self, automation_id: &str, enabled: bool) {
+        let reply = self
+            .home
+            .ask(
+                &self.owner,
+                json!({
+                    "type": "setAutomationEnabled",
+                    "automationId": automation_id,
+                    "enabled": enabled,
+                }),
+            )
+            .await;
+        body_of(reply, "automation");
+    }
+
     /// A Device that joined the Home and reported `state`.
     async fn device(
         &self,
@@ -164,6 +199,14 @@ impl Attention {
             .trustworthy_time
             .check_at(&ClockUpdater(sync), self.now());
     }
+}
+
+/// A Time trigger every morning.
+fn morning() -> Value {
+    json!([{
+        "kind": "time", "time": "07:00",
+        "weekdays": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+    }])
 }
 
 fn instant(at: DateTime<Utc>) -> Value {
@@ -316,16 +359,9 @@ async fn only_owners_see_that_schedules_are_paused_and_since_when() {
             json!({ "state": "OFF" }),
         )
         .await;
+    home.set_timezone("Europe/Amsterdam").await;
     let hall = home
-        .automation(
-            "Hall light",
-            json!([{
-                "kind": "state", "deviceId": lamp.id, "field": "state",
-                "match": { "kind": "equals", "value": "ON" },
-            }]),
-            json!([]),
-            &lamp,
-        )
+        .automation("Hall light", morning(), json!([]), &lamp)
         .await;
     home.home
         .state
@@ -357,4 +393,143 @@ async fn only_owners_see_that_schedules_are_paused_and_since_when() {
         json!({ "kind": "schedulesPaused", "since": instant(stopped) })
     );
     assert_eq!(home.summary(&home.member).await, member);
+}
+
+/// NEM-451: an untrustworthy clock only pauses Automations that read it, so
+/// the banner shows only while an enabled Automation has a Time, one-off or
+/// sun trigger, or a time window or weekday condition.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn schedules_are_paused_only_while_an_enabled_automation_reads_the_clock() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = attention().await;
+    let lamp = home
+        .device(
+            "0xa451000000000001",
+            "Lamp",
+            DeviceType::Light,
+            json!({ "state": "OFF" }),
+        )
+        .await;
+    let paused = json!({ "kind": "schedulesPaused", "since": null });
+    let lamp_on = json!([{
+        "kind": "state", "deviceId": lamp.id, "field": "state",
+        "match": { "kind": "equals", "value": "ON" },
+    }]);
+
+    // No Automations, then only a State-triggered one: nothing is paused.
+    assert_eq!(home.summary(&home.owner).await, json!([]));
+    let state_only = home
+        .automation("Lamp follows", lamp_on.clone(), json!([]), &lamp)
+        .await;
+    assert_eq!(home.summary(&home.owner).await, json!([]));
+
+    // A disabled Time-triggered Automation doesn't run anyway.
+    home.set_timezone("Europe/Amsterdam").await;
+    let morning_light = home
+        .automation("Morning light", morning(), json!([]), &lamp)
+        .await;
+    home.set_enabled(&morning_light, false).await;
+    assert_eq!(home.summary(&home.owner).await, json!([]));
+
+    // Enabled, it waits for the clock.
+    home.set_enabled(&morning_light, true).await;
+    assert_eq!(home.summary(&home.owner).await, json!([paused]));
+    home.set_enabled(&morning_light, false).await;
+
+    // So does a State-triggered one with a weekday condition.
+    let reply = home
+        .home
+        .ask(
+            &home.owner,
+            json!({ "type": "updateAutomation", "automationId": state_only, "automation": {
+                "name": "Lamp follows",
+                "enabled": true,
+                "triggers": lamp_on,
+                "conditions": [{ "kind": "weekdays", "weekdays": ["sat", "sun"] }],
+                "actions": [{ "deviceId": lamp.id, "payload": { "state": "ON" } }],
+            }}),
+        )
+        .await;
+    body_of(reply, "automation");
+    assert_eq!(home.summary(&home.owner).await, json!([paused]));
+}
+
+/// NEM-451: the reply carries the Home timezone so banners show times in
+/// it, not in the viewer's timezone.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn the_summary_carries_the_home_timezone() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = attention().await;
+    assert_eq!(home.timezone(&home.member).await, Value::Null);
+    home.set_timezone("Europe/Amsterdam").await;
+    assert_eq!(home.timezone(&home.member).await, json!("Europe/Amsterdam"));
+}
+
+/// NEM-451: runs are listed newest first, and runs at the same instant by
+/// Automation name, so every Membership sees one order.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn runs_at_the_same_instant_are_ordered_by_automation_name() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    // The clock stays untrustworthy so the Time triggers never fire.
+    let mut home = attention().await;
+    home.set_timezone("Europe/Amsterdam").await;
+    let lamp = home
+        .device(
+            "0xa451000000000002",
+            "Lamp",
+            DeviceType::Light,
+            json!({ "state": "OFF" }),
+        )
+        .await;
+    let names = ["Delta", "bravo", "Echo", "alpha", "Charlie"];
+    let mut ids = Vec::new();
+    for name in names {
+        ids.push(home.automation(name, morning(), json!([]), &lamp).await);
+    }
+    // Every run fails at the same instant.
+    for id in &ids {
+        let run = home.run_now(id).await;
+        nemu_home::commands::fail_device_command(
+            &home.home.state,
+            lamp.id,
+            run["actions"][0]["commandId"].as_str().unwrap(),
+        )
+        .await;
+        home.finished(&run).await;
+    }
+    // One more fails a minute later: newest first.
+    home.clock.advance(Duration::minutes(1));
+    let late = home.automation("Zulu", morning(), json!([]), &lamp).await;
+    let run = home.run_now(&late).await;
+    nemu_home::commands::fail_device_command(
+        &home.home.state,
+        lamp.id,
+        run["actions"][0]["commandId"].as_str().unwrap(),
+    )
+    .await;
+    home.finished(&run).await;
+
+    // The Owner also sees that schedules are paused.
+    let order = |items: Value| -> Vec<Value> {
+        items
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["kind"] == "runFailed")
+            .map(|item| item["automationName"].clone())
+            .collect()
+    };
+    let expected = vec![
+        json!("Zulu"),
+        json!("alpha"),
+        json!("bravo"),
+        json!("Charlie"),
+        json!("Delta"),
+        json!("Echo"),
+    ];
+    assert_eq!(order(home.summary(&home.member).await), expected);
+    assert_eq!(order(home.summary(&home.owner).await), expected);
 }

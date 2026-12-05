@@ -659,8 +659,16 @@ describe('Automation replies (NEM-410)', () => {
                     needsAttention: { reason: 'homeLocationMissing' },
                 },
             ],
+            timezone: 'Europe/London',
         }
         assert.deepEqual(reply(body), body)
+        assert.deepEqual(reply({ ...body, timezone: null }), {
+            ...body,
+            timezone: null,
+        })
+        // NEM-451: the Home timezone the banners show times in.
+        const { timezone: _, ...without } = body
+        assert.equal(controllerReplySchema.safeParse(without).success, false)
     })
 })
 

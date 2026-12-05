@@ -20,7 +20,7 @@ import { useId, useState } from 'react'
  */
 export function AutomationBanners() {
     const [store] = useState(webAttentionDismissalStore)
-    const { items, dismiss } = useAutomationAttention(store)
+    const { items, timezone, dismiss } = useAutomationAttention(store)
     if (items.length === 0) return null
     return (
         <div className="mb-5 flex flex-col gap-3">
@@ -29,6 +29,7 @@ export function AutomationBanners() {
                     item={item}
                     key={attentionItemKey(item) ?? item.kind}
                     onDismiss={() => dismiss(item)}
+                    timezone={timezone}
                 />
             ))}
         </div>
@@ -37,13 +38,15 @@ export function AutomationBanners() {
 
 function Banner({
     item,
+    timezone,
     onDismiss,
 }: {
     item: AttentionItem
+    timezone: string | null
     onDismiss: () => void
 }) {
     const titleId = useId()
-    const { title, detail } = attentionBannerText(item)
+    const { title, detail } = attentionBannerText(item, timezone)
     const automationId = 'automationId' in item ? item.automationId : null
     const Icon =
         item.kind === 'schedulesPaused' ? ClockAlertIcon : TriangleAlertIcon

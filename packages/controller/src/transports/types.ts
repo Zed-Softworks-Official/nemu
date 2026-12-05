@@ -5,8 +5,8 @@ import type {
     ApplyUpdateResponse,
     ApprovedChannelHandoff,
     AssignRoomRequest,
-    AttentionItem,
     Automation,
+    AutomationAttention,
     AutomationInput,
     AutomationRun,
     AutomationRunsPage,
@@ -179,7 +179,7 @@ export interface ControllerTransport {
         page?: { cursor?: string; limit?: number }
     ): Promise<AutomationRunsPage>
     /** What needs attention for the caller's role. */
-    getAutomationAttention?(): Promise<AttentionItem[]>
+    getAutomationAttention?(): Promise<AutomationAttention>
     getHomeTimezone?(): Promise<HomeTimezone>
     /** Owners only. */
     setHomeTimezone?(timezone: string): Promise<HomeTimezone>
