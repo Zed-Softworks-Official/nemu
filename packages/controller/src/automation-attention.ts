@@ -1,8 +1,8 @@
 /**
  * The Automation attention summary for in-app banners (NEM-422): read when
  * the session announces Automations, read again on every Automation push,
- * Home timezone change and new connection, with the banners this viewer
- * dismissed left out.
+ * Home timezone change, missed Home events (`homeEventsMissed`) and new
+ * connection, with the banners this viewer dismissed left out.
  */
 import type { AttentionItem, AutomationAttention } from '@nemu/protocol'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -18,6 +18,7 @@ const REFRESHING_PUSHES = new Set([
     'automationRunFinished',
     'automationAttentionChanged',
     'homeTimezoneChanged',
+    'homeEventsMissed',
 ])
 
 const EMPTY: AutomationAttention = { items: [], timezone: null }

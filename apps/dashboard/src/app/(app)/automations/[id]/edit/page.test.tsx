@@ -207,6 +207,53 @@ describe('Editing an Automation', () => {
         ).toBeDisabled()
     })
 
+    it('re-reads it when Home events were missed', async () => {
+        const controller = automationHome()
+        const created = controller.automations.create(MORNING_LIGHT)
+        const other = controller.automations.create({
+            ...MORNING_LIGHT,
+            name: 'Hall light',
+        })
+        await renderEdit(controller, created.id)
+
+        // A missed change to another Automation is not a conflict.
+        act(() => {
+            controller.automations.losePushes(() =>
+                controller.automations.update(other.id, {
+                    ...MORNING_LIGHT,
+                    name: 'Landing light',
+                })
+            )
+        })
+        await act(async () => {})
+        expect(screen.queryByText(/since you opened it/)).toBeNull()
+
+        act(() => {
+            controller.automations.losePushes(() =>
+                controller.automations.update(created.id, {
+                    ...MORNING_LIGHT,
+                    name: 'Their light',
+                })
+            )
+        })
+        expect(
+            await screen.findByText(
+                'Someone changed this Automation since you opened it. Saving replaces their changes.'
+            )
+        ).toBeInTheDocument()
+
+        act(() => {
+            controller.automations.losePushes(() =>
+                controller.automations.delete(created.id)
+            )
+        })
+        expect(
+            await screen.findByText(
+                'Someone deleted this Automation since you opened it, so it can’t be saved.'
+            )
+        ).toBeInTheDocument()
+    })
+
     it('does not warn about its own save', async () => {
         const controller = automationHome()
         const created = controller.automations.create(MORNING_LIGHT)
