@@ -255,7 +255,7 @@ async fn a_member_approves_their_new_access_client_over_lan() {
     let paired = collect(home, &waiting, household.member).await;
     assert_eq!(
         home.ask(&paired, json!({ "type": "getSession" })).await,
-        json!({ "type": "session", "role": "member" })
+        json!({ "type": "session", "role": "member", "features": ["automations"] })
     );
     // A decided request can't be decided again.
     assert_eq!(
