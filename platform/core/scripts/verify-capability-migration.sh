@@ -109,3 +109,4 @@ cargo test --locked -p nemu lan_tests::automation_tests -- --ignored
 cargo test --locked -p nemu lan_tests::automation_run_tests -- --ignored
 cargo test --locked -p nemu lan_tests::state_trigger_tests -- --ignored
 cargo test --locked -p nemu lan_tests::time_trigger_tests -- --ignored
+cargo test --locked -p nemu lan_tests::automation_attention_tests -- --ignored
