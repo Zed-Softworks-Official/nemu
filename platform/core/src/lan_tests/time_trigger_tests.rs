@@ -215,7 +215,7 @@ fn skipped(due: &str, reason: &str) -> (DateTime<Utc>, String, Value) {
 }
 
 /// An Updater that only answers the host clock's NTP synchronization.
-struct ClockUpdater(ClockSync);
+pub(super) struct ClockUpdater(pub(super) ClockSync);
 
 impl UpdaterControl for ClockUpdater {
     fn status(&self) -> Result<ReleaseStatus, String> {
