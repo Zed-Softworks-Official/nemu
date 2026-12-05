@@ -1746,3 +1746,264 @@ describe('Controller features in the session over Relay (NEM-412)', () => {
         )
     })
 })
+
+describe('Automation requests over Relay (NEM-412)', () => {
+    const AUTOMATION = '0b7e6a30-11f1-4b8f-a3a1-5d6a3c2b9e10'
+    const RUN = '0b7e6a30-11f1-4b8f-a3a1-5d6a3c2b9e12'
+    const LAMP = '6f1c0a52-4a7e-4f0e-9d0f-2f4c1d1e8a01'
+    const AT = '2026-12-04T07:00:00Z'
+    const input = {
+        name: 'Lamp at seven',
+        enabled: true,
+        triggers: [
+            {
+                kind: 'time' as const,
+                time: '07:00',
+                weekdays: ['mon' as const],
+            },
+        ],
+        conditions: [],
+        actions: [{ deviceId: LAMP, payload: { state: 'ON' } }],
+    }
+    const automation = {
+        id: AUTOMATION,
+        name: input.name,
+        enabled: true,
+        needsAttention: null,
+        createdBy: { accountId: 'user_1', name: 'Ada' },
+        lastEditedBy: null,
+        createdAt: AT,
+        updatedAt: AT,
+        triggers: [{ ...input.triggers[0], id: RUN }],
+        conditions: [],
+        actions: [{ ...input.actions[0], deviceName: 'Lamp' }],
+    }
+    const summary = {
+        id: AUTOMATION,
+        name: input.name,
+        enabled: true,
+        needsAttention: null,
+        triggerKinds: ['time'],
+        firstTrigger: automation.triggers[0],
+        conditionCount: 0,
+        actionCount: 1,
+        lastRun: null,
+        updatedAt: AT,
+    }
+    const run = {
+        id: RUN,
+        automationId: AUTOMATION,
+        startedBy: {
+            kind: 'runNow',
+            membershipId: 'mem-1',
+            by: { accountId: 'user_1', name: 'Ada' },
+        },
+        chainDepth: 0,
+        dueAt: AT,
+        ranAt: AT,
+        result: 'onTime',
+        skipReason: null,
+        outcome: 'pending',
+        actions: [],
+        finishedAt: null,
+    }
+    const attention = [{ kind: 'schedulesPaused', since: null }]
+    const timezone = { timezone: 'Europe/London', next: null }
+    const location = { latitude: 51.51, longitude: -0.13 }
+
+    type Case = {
+        call: (relay: RelayTransport) => Promise<unknown>
+        sent: Record<string, unknown>
+        reply: Record<string, unknown>
+        result: unknown
+    }
+    const cases: Record<string, Case> = {
+        listAutomations: {
+            call: (relay) => relay.listAutomations(),
+            sent: { type: 'listAutomations' },
+            reply: { type: 'automations', automations: [summary] },
+            result: [summary],
+        },
+        getAutomation: {
+            call: (relay) => relay.getAutomation(AUTOMATION),
+            sent: { type: 'getAutomation', automationId: AUTOMATION },
+            reply: { type: 'automation', automation },
+            result: automation,
+        },
+        createAutomation: {
+            call: (relay) => relay.createAutomation(input),
+            sent: { type: 'createAutomation', automation: input },
+            reply: { type: 'automation', automation },
+            result: automation,
+        },
+        updateAutomation: {
+            call: (relay) => relay.updateAutomation(AUTOMATION, input),
+            sent: {
+                type: 'updateAutomation',
+                automationId: AUTOMATION,
+                automation: input,
+            },
+            reply: { type: 'automation', automation },
+            result: automation,
+        },
+        deleteAutomation: {
+            call: (relay) => relay.deleteAutomation(AUTOMATION),
+            sent: { type: 'deleteAutomation', automationId: AUTOMATION },
+            reply: { type: 'automationDeleted', automationId: AUTOMATION },
+            result: undefined,
+        },
+        setAutomationEnabled: {
+            call: (relay) => relay.setAutomationEnabled(AUTOMATION, false),
+            sent: {
+                type: 'setAutomationEnabled',
+                automationId: AUTOMATION,
+                enabled: false,
+            },
+            reply: { type: 'automation', automation },
+            result: automation,
+        },
+        runAutomationNow: {
+            call: (relay) => relay.runAutomationNow(AUTOMATION),
+            sent: { type: 'runAutomationNow', automationId: AUTOMATION },
+            reply: { type: 'automationRun', run },
+            result: run,
+        },
+        listAutomationRuns: {
+            call: (relay) =>
+                relay.listAutomationRuns(AUTOMATION, {
+                    cursor: 'c1',
+                    limit: 5,
+                }),
+            sent: {
+                type: 'listAutomationRuns',
+                automationId: AUTOMATION,
+                cursor: 'c1',
+                limit: 5,
+            },
+            reply: {
+                type: 'automationRuns',
+                automationId: AUTOMATION,
+                runs: [run],
+                nextCursor: 'c2',
+            },
+            result: { runs: [run], nextCursor: 'c2' },
+        },
+        getAutomationAttention: {
+            call: (relay) => relay.getAutomationAttention(),
+            sent: { type: 'getAutomationAttention' },
+            reply: { type: 'automationAttention', items: attention },
+            result: attention,
+        },
+        getHomeTimezone: {
+            call: (relay) => relay.getHomeTimezone(),
+            sent: { type: 'getHomeTimezone' },
+            reply: { type: 'homeTimezone', ...timezone },
+            result: timezone,
+        },
+        setHomeTimezone: {
+            call: (relay) => relay.setHomeTimezone('Europe/London'),
+            sent: { type: 'setHomeTimezone', timezone: 'Europe/London' },
+            reply: { type: 'homeTimezone', ...timezone },
+            result: timezone,
+        },
+        getHomeLocation: {
+            call: (relay) => relay.getHomeLocation(),
+            sent: { type: 'getHomeLocation' },
+            reply: { type: 'homeLocation', location },
+            result: location,
+        },
+        setHomeLocation: {
+            // Rounded to about 1 km before it leaves this device.
+            call: (relay) =>
+                relay.setHomeLocation({
+                    latitude: 51.50735,
+                    longitude: -0.12776,
+                }),
+            sent: {
+                type: 'setHomeLocation',
+                latitude: 51.51,
+                longitude: -0.13,
+            },
+            reply: { type: 'homeLocation', location },
+            result: location,
+        },
+        clearHomeLocation: {
+            call: (relay) => relay.clearHomeLocation(),
+            sent: { type: 'clearHomeLocation' },
+            reply: { type: 'homeLocation', location: null },
+            result: undefined,
+        },
+    }
+
+    for (const [name, { call, sent, reply, result }] of Object.entries(cases)) {
+        it(`seals ${name} and reads its reply`, async () => {
+            await withRelay(
+                { answer: answering(reply) },
+                async ({ mailbox, relay }) => {
+                    assert.deepEqual(await call(relay), result)
+                    assert.deepEqual(actions(mailbox), [sent])
+                }
+            )
+        })
+    }
+
+    it('passes on a Controller refusal with its code and details', async () => {
+        await withRelay(
+            {
+                answer: answering({
+                    type: 'commandResult',
+                    ok: false,
+                    error: {
+                        code: 'too_many_automations',
+                        message: 'This Home has 200 Automations',
+                        details: { limit: 200 },
+                    },
+                }),
+            },
+            async ({ relay }) => {
+                await assert.rejects(relay.createAutomation(input), {
+                    code: 'too_many_automations',
+                    details: { limit: 200 },
+                })
+            }
+        )
+    })
+
+    const writes = [
+        'createAutomation',
+        'updateAutomation',
+        'deleteAutomation',
+        'setAutomationEnabled',
+        'runAutomationNow',
+        'setHomeTimezone',
+        'setHomeLocation',
+        'clearHomeLocation',
+    ]
+    const reads = Object.keys(cases).filter((name) => !writes.includes(name))
+
+    for (const name of writes) {
+        it(`refuses ${name} while disconnected, so it never runs late`, async () => {
+            const { mailbox, relay } = await relayWith({ connected: false })
+            await assert.rejects(cases[name]?.call(relay) ?? Promise.reject(), {
+                code: 'relay_disconnected',
+            })
+            assert.deepEqual(mailbox.wire, [])
+        })
+    }
+
+    for (const name of reads) {
+        it(`hands ${name} to Convex while disconnected, as a read`, async () => {
+            const { relay } = await relayWith({
+                connected: false,
+                commandTimeoutMs: 20,
+            })
+            await assert.rejects(
+                cases[name]?.call(relay) ?? Promise.reject(),
+                (error: unknown) =>
+                    error instanceof Error &&
+                    /timed out/.test(error.message) &&
+                    (error as { code?: string }).code !== 'relay_disconnected'
+            )
+        })
+    }
+})

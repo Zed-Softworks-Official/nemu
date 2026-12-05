@@ -5,6 +5,12 @@ import {
     ApiError,
     type ApplyUpdateResponse,
     type AssignRoomRequest,
+    type AttentionItem,
+    type Automation,
+    type AutomationInput,
+    type AutomationRun,
+    type AutomationRunsPage,
+    type AutomationSummary,
     CapabilitySession,
     type CapabilityView,
     type CommandResult,
@@ -18,8 +24,10 @@ import {
     type HealthTrend,
     type HistoryQuery,
     type HistoryQueryRead,
+    type HomeLocation,
     type HomeMeterDesignation,
     type HomeMeterDesignationSelection,
+    type HomeTimezone,
     type HouseholdMember,
     type LanUpdateStatus,
     type LocalReleaseStatus,
@@ -81,6 +89,23 @@ import {
     UpdateFollower,
     type UpdateMemoryStore,
 } from './update-follower.ts'
+
+/** Transport methods behind the `automations` feature. */
+type AutomationRequest =
+    | 'listAutomations'
+    | 'getAutomation'
+    | 'createAutomation'
+    | 'updateAutomation'
+    | 'deleteAutomation'
+    | 'setAutomationEnabled'
+    | 'runAutomationNow'
+    | 'listAutomationRuns'
+    | 'getAutomationAttention'
+    | 'getHomeTimezone'
+    | 'setHomeTimezone'
+    | 'getHomeLocation'
+    | 'setHomeLocation'
+    | 'clearHomeLocation'
 
 function unsupported(operation: string): ApiError {
     return new ApiError(
@@ -1095,6 +1120,104 @@ export class ControllerConnection {
     }
 
     /** Setup never queues: it needs a live Local link or Relay connection now. */
+    /**
+     * Automations (NEM-410) work the same on a Local link and over Relay,
+     * for every Membership. Only a Controller whose session announces
+     * `automations` serves them; others answer `unsupported_action`.
+     */
+    async listAutomations(): Promise<AutomationSummary[]> {
+        return await this.automationRequest('listAutomations')()
+    }
+
+    async getAutomation(automationId: string): Promise<Automation> {
+        return await this.automationRequest('getAutomation')(automationId)
+    }
+
+    async createAutomation(automation: AutomationInput): Promise<Automation> {
+        return await this.automationRequest('createAutomation')(automation)
+    }
+
+    /** Replaces the whole Automation. Keep trigger ids to keep their history. */
+    async updateAutomation(
+        automationId: string,
+        automation: AutomationInput
+    ): Promise<Automation> {
+        return await this.automationRequest('updateAutomation')(
+            automationId,
+            automation
+        )
+    }
+
+    async deleteAutomation(automationId: string): Promise<void> {
+        await this.automationRequest('deleteAutomation')(automationId)
+    }
+
+    async setAutomationEnabled(
+        automationId: string,
+        enabled: boolean
+    ): Promise<Automation> {
+        return await this.automationRequest('setAutomationEnabled')(
+            automationId,
+            enabled
+        )
+    }
+
+    /**
+     * Runs the actions now, skipping conditions. Answers once the run
+     * starts; an `automationRunFinished` event follows.
+     */
+    async runAutomationNow(automationId: string): Promise<AutomationRun> {
+        return await this.automationRequest('runAutomationNow')(automationId)
+    }
+
+    /** Newest first. Pass `nextCursor` back as `cursor` for older runs. */
+    async listAutomationRuns(
+        automationId: string,
+        page?: { cursor?: string; limit?: number }
+    ): Promise<AutomationRunsPage> {
+        return await this.automationRequest('listAutomationRuns')(
+            automationId,
+            page
+        )
+    }
+
+    /** What needs attention for the caller's role. */
+    async getAutomationAttention(): Promise<AttentionItem[]> {
+        return await this.automationRequest('getAutomationAttention')()
+    }
+
+    async getHomeTimezone(): Promise<HomeTimezone> {
+        return await this.automationRequest('getHomeTimezone')()
+    }
+
+    /** Owners only. Applies from the next local midnight once one is set. */
+    async setHomeTimezone(timezone: string): Promise<HomeTimezone> {
+        return await this.automationRequest('setHomeTimezone')(timezone)
+    }
+
+    async getHomeLocation(): Promise<HomeLocation | null> {
+        return await this.automationRequest('getHomeLocation')()
+    }
+
+    /** Owners only. Rounded to about 1 km before it leaves this device. */
+    async setHomeLocation(location: HomeLocation): Promise<HomeLocation> {
+        return await this.automationRequest('setHomeLocation')(location)
+    }
+
+    /** Owners only. Sun Automations then need attention. */
+    async clearHomeLocation(): Promise<void> {
+        await this.automationRequest('clearHomeLocation')()
+    }
+
+    private automationRequest<K extends AutomationRequest>(
+        name: K
+    ): NonNullable<ControllerTransport[K]> {
+        const transport = this.requireConnectedTransport('Automations')
+        const method = transport[name]
+        if (!method) throw unsupported('Automations')
+        return method.bind(transport) as NonNullable<ControllerTransport[K]>
+    }
+
     private requireSetupTransport(): ControllerTransport {
         return this.requireConnectedTransport('Device and Room setup')
     }
