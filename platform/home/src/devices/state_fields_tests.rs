@@ -39,7 +39,7 @@ fn numeric(min: i64, max: i64, unit: Option<&str>) -> FieldValue {
 fn a_light_is_switched_and_dimmed_within_its_own_brightness_range() {
     let limits = DeviceLimits {
         brightness: Some(ValueRange { min: 1, max: 254 }),
-        color_temp: None,
+        ..DeviceLimits::default()
     };
     assert_eq!(
         describe(DeviceType::Light, limits, None, &[]),
@@ -235,7 +235,6 @@ fn a_thermostat_is_set_to_heat_or_cool_to_a_temperature() {
             DeviceType::Climate,
             DeviceLimits::default(),
             Some(&json!({
-                "local_temperature": 19.5,
                 "occupied_heating_setpoint": 21,
                 "occupied_cooling_setpoint": 25,
             })),
@@ -254,5 +253,72 @@ fn a_thermostat_is_set_to_heat_or_cool_to_a_temperature() {
             &[],
         ),
         [settable("current_heating_setpoint", degrees())]
+    );
+}
+
+#[test]
+fn a_thermostat_is_set_within_its_own_setpoint_limits_and_modes() {
+    let limits = DeviceLimits {
+        occupied_heating_setpoint: Some(ValueRange { min: 5, max: 30 }),
+        occupied_cooling_setpoint: Some(ValueRange { min: 10, max: 35 }),
+        system_modes: Some(vec!["off".into(), "heat".into(), "cool".into()]),
+        ..DeviceLimits::default()
+    };
+    assert_eq!(
+        describe(
+            DeviceType::Climate,
+            limits,
+            Some(&json!({
+                "local_temperature": 19.5,
+                "occupied_heating_setpoint": 21,
+                "system_mode": "heat",
+            })),
+            &[],
+        ),
+        [
+            // Limits name a setpoint before the thermostat first reports it.
+            settable("occupied_heating_setpoint", numeric(5, 30, Some("°C"))),
+            settable("occupied_cooling_setpoint", numeric(10, 35, Some("°C"))),
+            settable(
+                "system_mode",
+                FieldValue::Enum {
+                    values: vec!["off".into(), "heat".into(), "cool".into()]
+                }
+            ),
+            observed(
+                "local_temperature",
+                FieldValue::Numeric {
+                    range: None,
+                    unit: Some("°C".into())
+                }
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_thermostat_that_names_no_modes_has_its_mode_watched_but_not_set() {
+    assert_eq!(
+        describe(
+            DeviceType::Climate,
+            DeviceLimits::default(),
+            Some(&json!({ "local_temperature": 19.5, "system_mode": "heat" })),
+            &[],
+        ),
+        [
+            observed(
+                "system_mode",
+                FieldValue::Enum {
+                    values: vec!["heat".into()]
+                }
+            ),
+            observed(
+                "local_temperature",
+                FieldValue::Numeric {
+                    range: None,
+                    unit: Some("°C".into())
+                }
+            ),
+        ]
     );
 }
