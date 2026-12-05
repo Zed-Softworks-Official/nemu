@@ -98,6 +98,13 @@ export function homeToday(timezone: string | null): string {
     }).format(new Date())
 }
 
+/** Tomorrow in the Home timezone, as `YYYY-MM-DD`. */
+export function homeTomorrow(timezone: string | null): string {
+    const today = new Date(`${homeToday(timezone)}T00:00:00Z`)
+    today.setUTCDate(today.getUTCDate() + 1)
+    return today.toISOString().slice(0, 10)
+}
+
 export function newTrigger(
     kind: TriggerKindChoice,
     context: AutomationContext
@@ -106,7 +113,8 @@ export function newTrigger(
         case 'time':
             return { kind, time: '07:00', weekdays: [...ALL_WEEKDAYS] }
         case 'oneOff':
-            return { kind, date: homeToday(context.timezone), time: '07:00' }
+            // Tomorrow, so a new one-off's time hasn't passed yet.
+            return { kind, date: homeTomorrow(context.timezone), time: '07:00' }
         case 'sun':
             return { kind, event: 'sunset', offsetMinutes: 0 }
         case 'state':
