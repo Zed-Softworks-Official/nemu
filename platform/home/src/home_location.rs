@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::audit::{self, AuditKind, AuditWrite};
+use crate::automations::needs_attention;
 use crate::caller::AuthenticatedClient;
 use crate::db::schema::home_location as location;
 use crate::error::{Error, Result};
@@ -109,21 +110,26 @@ pub async fn set_for_client(
 }
 
 /// An Owner clears the Home location. Clearing when none is set changes
-/// nothing and still answers.
+/// nothing and still answers. Every Automation with a sun event then needs
+/// attention (`homeLocationMissing`).
 pub async fn clear_for_client(home: &Home, auth: &AuthenticatedClient) -> Result<HomeLocation> {
     require_owner(home, auth).await?;
     let actor = auth.user_id.clone();
     let changed = interact(&home.db, move |conn| {
         conn.transaction(|conn| {
             let cleared = diesel::delete(location::table).execute(conn)? > 0;
+            let mut flagged = Vec::new();
             if cleared {
                 audit::insert_on(conn, &audit_record(actor, None))?;
+                flagged = needs_attention::home_location_missing_on(conn)?;
             }
-            Ok(cleared)
+            Ok((cleared, flagged))
         })
     })
     .await?;
+    let (changed, flagged) = changed;
     announce(home, changed);
+    needs_attention::announce(home, flagged);
     Ok(HomeLocation { location: None })
 }
 

@@ -79,6 +79,10 @@ pub enum DeviceEvent {
     /// The Home location was set or cleared. Carries nothing: clients read
     /// it again.
     HomeLocationChanged,
+    /// Schedules paused or resumed because Trustworthy time changed
+    /// (NEM-418), so the Automation attention summary did. Carries nothing:
+    /// clients read the summary again, which filters by role.
+    AutomationAttentionChanged,
 }
 
 impl DeviceEvent {
