@@ -98,6 +98,11 @@ export type FakeControllerOptions = {
     homeMeter?: HomeMeterDesignation | null
     /** This Membership's role. Defaults to `member`. */
     role?: SessionRole
+    /**
+     * Features announced in the session. Defaults to `['automations']`;
+     * `[]` acts as an older Controller.
+     */
+    features?: string[]
 }
 
 type TransportMode = 'lan' | 'relay'
@@ -227,6 +232,12 @@ export class FakeController {
 
     /** This Membership's role, reported by `getSession` over LAN and Relay. */
     role: SessionRole
+    /**
+     * Features announced in the session. Without `automations`, every
+     * Automation, Home timezone and Home location request answers
+     * `unsupported_action`, as an older Controller does.
+     */
+    features: string[]
     /** The System status Core returns, the same for every Membership. */
     systemStatus: SystemStatus = healthySystemStatus()
     /** Transports that carried a System status read. */
@@ -337,6 +348,7 @@ export class FakeController {
         this.rooms = options.rooms ?? []
         this.homeMeter = options.homeMeter ?? null
         this.role = options.role ?? 'member'
+        this.features = options.features ?? ['automations']
     }
 
     /** The session's Membership role; an inactive Membership is refused. */
@@ -348,7 +360,7 @@ export class FakeController {
                 403
             )
         }
-        return { role: this.role }
+        return { role: this.role, features: [...this.features] }
     }
 
     identity(): IdentifyResponse {

@@ -430,7 +430,8 @@ export class EnvelopeClient implements ControllerTransport {
     async getSession(): Promise<SessionResponse> {
         const parsed = await this.request({ type: 'getSession' })
         if (parsed.message.type === 'session') {
-            return sessionResponseSchema.parse({ role: parsed.message.role })
+            const { type: _, ...session } = parsed.message
+            return sessionResponseSchema.parse(session)
         }
         this.throwIfCommandError(parsed, "read this session's role")
         throw new Error('Unexpected relay response for getSession')

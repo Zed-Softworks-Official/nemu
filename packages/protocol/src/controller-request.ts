@@ -23,6 +23,11 @@ import {
     switchReleaseChannelResponseSchema,
 } from './api.ts'
 import {
+    automationPushSchemas,
+    automationReplySchemas,
+    automationRequestSchemas,
+} from './automations.ts'
+import {
     capabilityChangeEventSchema,
     capabilitySnapshotEventSchema,
 } from './capability.ts'
@@ -199,6 +204,8 @@ export const controllerRequestSchema = z.union([
     }),
     serviceLogRequestSchema.extend({ type: z.literal('getServiceLog') }),
     ...serviceLogTailRequestSchemas,
+    /** Automations, Home timezone and Home location (NEM-410). */
+    ...automationRequestSchemas,
 ])
 
 export type ControllerRequest = z.infer<typeof controllerRequestSchema>
@@ -280,18 +287,21 @@ export const controllerReplySchema = z.union([
         type: z.literal('serviceLogSnapshot'),
     }),
     ...serviceLogTailReplySchemas,
+    ...automationReplySchemas,
 ])
 export type ControllerReply = z.infer<typeof controllerReplySchema>
 
 /**
  * One push on a capability watch: its changes and snapshots, commissioning
- * progress, and the approval requests its Access Client may decide.
+ * progress, the approval requests its Access Client may decide, and
+ * Automation changes and finished runs.
  */
 export const capabilityWatchPushSchema = z.union([
     capabilityChangeEventSchema,
     capabilitySnapshotEventSchema,
     commissioningStepEventSchema,
     accessClientApprovalEventSchema,
+    ...automationPushSchemas,
 ])
 export type CapabilityWatchPush = z.infer<typeof capabilityWatchPushSchema>
 
