@@ -374,3 +374,53 @@ async fn a_backup_restored_on_new_hardware_keeps_the_home_timezone_and_location(
         location
     );
 }
+
+/// NEM-427: the backup and the Home both have an open timezone period, and
+/// the database allows only one. The Home's own timezone was set on purpose,
+/// so it stays.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_backup_restored_into_a_home_with_its_own_timezone_keeps_the_home_timezone() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let Household { home, owner, .. } = household().await;
+    home.ask(
+        &owner,
+        json!({ "type": "setHomeTimezone", "timezone": "Australia/Sydney" }),
+    )
+    .await;
+    let backup = home
+        .ask_over_relay(&owner, json!({ "type": "exportHistoryBackup" }))
+        .await;
+    assert_eq!(backup["type"], "historyBackup", "{backup}");
+
+    // The Home starts over with another timezone, opened after the backup.
+    nemu_home::test_support::clear_home_timezone_and_location(&home.state.db).await;
+    home.ask(
+        &owner,
+        json!({ "type": "setHomeTimezone", "timezone": "Europe/Paris" }),
+    )
+    .await;
+    let timezone = home.ask(&owner, json!({ "type": "getHomeTimezone" })).await;
+    assert_eq!(
+        body_of(timezone.clone(), "homeTimezone"),
+        json!({ "timezone": "Europe/Paris", "next": null })
+    );
+
+    for attempt in ["first", "again"] {
+        let restored = home
+            .ask_over_relay(
+                &owner,
+                json!({ "type": "importHistoryBackup", "archive": backup["archive"] }),
+            )
+            .await;
+        assert_eq!(
+            restored["type"], "historyBackupRestored",
+            "{attempt}: {restored}"
+        );
+        assert_eq!(
+            home.ask(&owner, json!({ "type": "getHomeTimezone" })).await,
+            timezone,
+            "{attempt}"
+        );
+    }
+}

@@ -734,15 +734,8 @@ fn merge_snapshot(
         }
     }
 
-    let mut timezone_periods = current.timezone_periods.clone();
-    for period in &archive.timezone_periods {
-        if !timezone_periods
-            .iter()
-            .any(|existing| existing.effective_from == period.effective_from)
-        {
-            timezone_periods.push(period.clone());
-        }
-    }
+    let timezone_periods =
+        merge_timezone_periods(&current.timezone_periods, &archive.timezone_periods);
 
     let mut designation_periods = current.designation_periods.clone();
     for period in &archive.designation_periods {
@@ -794,6 +787,31 @@ fn merge_snapshot(
         home_location: current.home_location.or(archive.home_location),
         automations: automations::merge_archived(&current.automations, &archive.automations),
     }
+}
+
+/// The Home's own timezone periods, with the backup's from before them. A
+/// timezone the Home has was set on purpose, so from its first period on the
+/// Home's timeline wins; a backup period that runs past that start ends
+/// there. The periods never overlap, so at most one is open.
+fn merge_timezone_periods(
+    current: &[ArchivedTimezonePeriod],
+    archive: &[ArchivedTimezonePeriod],
+) -> Vec<ArchivedTimezonePeriod> {
+    let Some(first) = current.iter().map(|period| period.effective_from).min() else {
+        return archive.to_vec();
+    };
+    let earlier = archive
+        .iter()
+        .filter(|period| period.effective_from < first)
+        .map(|period| ArchivedTimezonePeriod {
+            effective_until: Some(
+                period
+                    .effective_until
+                    .map_or(first, |until| until.min(first)),
+            ),
+            ..period.clone()
+        });
+    current.iter().cloned().chain(earlier).collect()
 }
 
 fn remap(ids: &HashMap<Uuid, Uuid>, id: Uuid) -> Uuid {
