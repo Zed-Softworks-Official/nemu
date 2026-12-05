@@ -376,7 +376,7 @@ describe.each([
         expect(await screen.findByText('Wake up')).toBeTruthy()
         expect(
             await within(screen.getByLabelText('Run history')).findByText(
-                'Skipped: it was due too long ago'
+                'Skipped: it was due more than 15 minutes before the Controller could run it'
             )
         ).toBeTruthy()
         expect(await screen.findByLabelText('Away mode', behind)).toBeTruthy()
