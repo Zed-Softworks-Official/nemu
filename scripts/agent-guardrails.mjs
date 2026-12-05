@@ -21,6 +21,7 @@ export const REPO_OWNED_SKILLS = [
 
 export const ROOT_AGENTS_MAX_BYTES = 4096
 export const NESTED_AGENTS_MAX_BYTES = 2048
+export const CODING_STANDARDS_MAX_BYTES = 1024
 
 const SKILL_ROOTS = ['.', 'packages/cloud']
 const FOREIGN_LOCKFILES = /(^|\/)(package-lock\.json|yarn\.lock|bun\.lockb?)$/
@@ -117,6 +118,14 @@ export function checkInstructionFiles(root, tracked) {
         if (text !== '@AGENTS.md' || !tracked.includes(agents)) {
             errors.push(
                 `${file} must contain only \`@AGENTS.md\`, with ${agents} beside it, so the two never drift`
+            )
+        }
+    }
+    if (tracked.includes('CODING_STANDARDS.md')) {
+        const bytes = readFileSync(join(root, 'CODING_STANDARDS.md')).length
+        if (bytes > CODING_STANDARDS_MAX_BYTES) {
+            errors.push(
+                `CODING_STANDARDS.md is ${bytes} bytes, over its ${CODING_STANDARDS_MAX_BYTES}-byte budget: keep only judgment calls; move checkable rules into a lint or test`
             )
         }
     }
