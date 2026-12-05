@@ -249,7 +249,10 @@ async fn a_sealed_request_is_answered_as_its_access_client() {
     assert!(!on_the_wire.contains("getSession"), "{on_the_wire}");
 
     let reply = home.exchange(&client, &sent).await;
-    assert_eq!(reply, json!({ "type": "session", "role": "owner" }));
+    assert_eq!(
+        reply,
+        json!({ "type": "session", "role": "owner", "features": ["automations"] })
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -272,7 +275,7 @@ async fn requests_sent_together_on_one_local_link_are_each_answered_once() {
     for (sent, reply) in sent.iter().zip(replies) {
         assert_eq!(
             client.open(sent, reply),
-            json!({ "type": "session", "role": "owner" })
+            json!({ "type": "session", "role": "owner", "features": ["automations"] })
         );
     }
     // A true replay is still refused.
