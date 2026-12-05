@@ -5,7 +5,7 @@
 //! the host's NTP has synchronized it. An Updater that can't be reached,
 //! predates the request, or doesn't know, leaves the clock untrustworthy.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -87,7 +87,14 @@ pub fn spawn(home: Home) {
         loop {
             interval.tick().await;
             let now = home.automations.now();
-            home.trustworthy_time.check_at(home.updater.as_ref(), now);
+            // The Updater call is a blocking socket call, so it stays off
+            // the async workers.
+            let updater = Arc::clone(&home.updater);
+            let trustworthy_time = Arc::clone(&home.trustworthy_time);
+            let _ = tokio::task::spawn_blocking(move || {
+                trustworthy_time.check_at(updater.as_ref(), now);
+            })
+            .await;
         }
     });
 }

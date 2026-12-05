@@ -96,17 +96,21 @@ describe('A new part', () => {
         })
     })
 
-    it('starts a one-off on today in the Home timezone', () => {
+    it('starts a one-off on tomorrow in the Home timezone, so its time has not passed', () => {
         const trigger = newTrigger(
             'oneOff',
             home({ timezone: 'Pacific/Kiritimati' })
         )
         assert.equal(trigger.kind, 'oneOff')
+        const today = new Date(
+            `${new Intl.DateTimeFormat('en-CA', {
+                timeZone: 'Pacific/Kiritimati',
+            }).format(new Date())}T00:00:00Z`
+        )
+        today.setUTCDate(today.getUTCDate() + 1)
         assert.equal(
             trigger.kind === 'oneOff' && trigger.date,
-            new Intl.DateTimeFormat('en-CA', {
-                timeZone: 'Pacific/Kiritimati',
-            }).format(new Date())
+            today.toISOString().slice(0, 10)
         )
     })
 
