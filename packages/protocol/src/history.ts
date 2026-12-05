@@ -259,6 +259,18 @@ export type HistoryBackupResult = z.infer<typeof historyBackupResultSchema>
 export const historyBackupRestoredSchema = z.object({
     type: z.literal('historyBackupRestored'),
     requestId: z.string(),
+    /**
+     * Backed-up Automations the restore left out because the Home already
+     * had 200 (NEM-436), oldest first. An older Controller sends none.
+     */
+    automationsNotRestored: z
+        .array(
+            z.object({
+                automationId: z.string().uuid(),
+                name: z.string().min(1).max(100),
+            })
+        )
+        .default([]),
 })
 export type HistoryBackupRestored = z.infer<typeof historyBackupRestoredSchema>
 

@@ -946,6 +946,94 @@ async fn a_backup_keeps_the_automations_but_not_their_runs_and_flags_missing_dev
     );
 }
 
+/// The `automationChanged` pushes waiting on `events`, as (id, change).
+fn automation_pushes(
+    events: &mut tokio::sync::broadcast::Receiver<nemu_home::events::DeviceEvent>,
+) -> Vec<(String, String)> {
+    let mut pushes = Vec::new();
+    while let Ok(event) = events.try_recv() {
+        let event = serde_json::to_value(event).unwrap();
+        if event["type"] == "automationChanged" {
+            pushes.push((
+                event["automationId"].as_str().unwrap().to_owned(),
+                event["change"].as_str().unwrap().to_owned(),
+            ));
+        }
+    }
+    pushes
+}
+
+/// NEM-436: open clients hear about each Automation a restore adds, and a
+/// restore never takes the Home past 200 Automations.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_restore_announces_each_automation_it_adds_and_stops_at_the_limit() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let Household { home, owner, .. } = household().await;
+    let devices = devices(&home).await;
+    let porch = create(
+        &home,
+        "relay",
+        &owner,
+        door_opens_light_on(&devices, "Porch"),
+    )
+    .await;
+    let hall = create(
+        &home,
+        "relay",
+        &owner,
+        door_opens_light_on(&devices, "Hall"),
+    )
+    .await;
+    let backup = home
+        .ask_over_relay(&owner, json!({ "type": "exportHistoryBackup" }))
+        .await;
+    assert_eq!(backup["type"], "historyBackup", "{backup}");
+    let import = json!({ "type": "importHistoryBackup", "archive": backup["archive"] });
+
+    // With room for both, each is announced once.
+    nemu_home::test_support::clear_automations(&home.state.db).await;
+    let mut events = home.state.events.subscribe();
+    let restored = home.ask_over_relay(&owner, import.clone()).await;
+    assert_eq!(restored["type"], "historyBackupRestored", "{restored}");
+    assert_eq!(restored["automationsNotRestored"], json!([]), "{restored}");
+    let mut pushes = automation_pushes(&mut events);
+    pushes.sort();
+    let mut expected = vec![
+        (id_of(&porch), "created".to_owned()),
+        (id_of(&hall), "created".to_owned()),
+    ];
+    expected.sort();
+    assert_eq!(pushes, expected);
+
+    // A restore that adds nothing announces nothing.
+    let again = home.ask_over_relay(&owner, import.clone()).await;
+    assert_eq!(again["type"], "historyBackupRestored", "{again}");
+    assert_eq!(automation_pushes(&mut events), []);
+
+    // With room for one, the older one is restored and the other reported.
+    nemu_home::test_support::clear_automations(&home.state.db).await;
+    for n in 0..199 {
+        let filler = door_opens_light_on(&devices, &format!("Filler {n}"));
+        create(&home, "local link", &owner, filler).await;
+    }
+    let mut events = home.state.events.subscribe();
+    let restored = home.ask_over_relay(&owner, import).await;
+    assert_eq!(restored["type"], "historyBackupRestored", "{restored}");
+    assert_eq!(
+        restored["automationsNotRestored"],
+        json!([{ "automationId": hall["id"], "name": "Hall" }]),
+        "{restored}"
+    );
+    assert_eq!(
+        automation_pushes(&mut events),
+        [(id_of(&porch), "created".to_owned())]
+    );
+    let after = summaries(&home, &owner).await;
+    assert_eq!(after.len(), 200);
+    named(&after, "Porch");
+}
+
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn every_membership_reads_what_each_device_reports_and_accepts_on_either_path() {

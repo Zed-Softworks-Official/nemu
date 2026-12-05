@@ -27,7 +27,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::audit::{self, AuditKind, AuditWrite};
-use crate::automations::store::{self as automations, AutomationRow};
+use crate::automations::store::{self as automations, AutomationRow, RestoredAutomations};
 use crate::caller::AuthenticatedClient;
 use crate::home_location::{self, ArchivedHomeLocation};
 use crate::identity::ControllerIdentity;
@@ -1194,7 +1194,7 @@ pub async fn import_for_client(
     state: &Home,
     auth: &AuthenticatedClient,
     archive_b64: &str,
-) -> Result<(), BackupClientError> {
+) -> Result<RestoredAutomations, BackupClientError> {
     let (role, status) = caller_membership(state, auth).await?;
     authorize_history_backup(&role, &status)?;
     let bytes = BASE64
@@ -1227,10 +1227,13 @@ pub async fn import_for_client(
         .get()
         .await
         .map_err(|_| BackupClientError::Failed)?;
-    conn.interact(move |conn| apply_history_restore(conn, &restored.snapshot, &restored.audit))
+    let automations = conn
+        .interact(move |conn| apply_history_restore(conn, &restored.snapshot, &restored.audit))
         .await
         .map_err(|_| BackupClientError::Failed)?
-        .map_err(|_| BackupClientError::Failed)
+        .map_err(|_| BackupClientError::Failed)?;
+    automations::announce_restored(state, &automations);
+    Ok(automations)
 }
 
 async fn caller_membership(
@@ -1282,7 +1285,7 @@ fn apply_history_restore(
     conn: &mut PgConnection,
     snapshot: &HistorySnapshot,
     audit: &AuditWrite,
-) -> Result<(), diesel::result::Error> {
+) -> Result<RestoredAutomations, diesel::result::Error> {
     conn.transaction(|conn| {
         for capability in &snapshot.capabilities {
             insert_capability(conn, capability)?;
@@ -1327,9 +1330,9 @@ fn apply_history_restore(
         if let Some(location) = &snapshot.home_location {
             home_location::restore_on(conn, location)?;
         }
-        automations::restore_on(conn, &snapshot.automations)?;
+        let restored = automations::restore_on(conn, &snapshot.automations)?;
         audit::insert_on(conn, audit)?;
-        Ok(())
+        Ok(restored)
     })
 }
 

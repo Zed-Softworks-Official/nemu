@@ -445,21 +445,61 @@ pub(crate) fn merge_archived(
     merged
 }
 
-/// Restores backed-up Automations the Home doesn't have. One that names a
-/// Device this Home doesn't have needs attention until someone edits it.
-pub(crate) fn restore_on(conn: &mut PgConnection, restored: &[AutomationRow]) -> QueryResult<()> {
-    for row in restored {
-        let inserted = diesel::insert_into(automations::table)
-            .values(row)
-            .on_conflict_do_nothing()
-            .execute(conn)?;
-        if inserted == 0 {
+/// An Automation a restore left out because the Home was full.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotRestored {
+    pub automation_id: Uuid,
+    pub name: String,
+}
+
+/// What a restore did to the Home's Automations.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RestoredAutomations {
+    /// The Automations it added, which open clients must hear about.
+    pub added: Vec<Uuid>,
+    /// Backed-up Automations past the 200-Automation limit, oldest first.
+    pub not_restored: Vec<NotRestored>,
+}
+
+/// Restores backed-up Automations the Home doesn't have, oldest first, while
+/// the Home has room for them. One that names a Device this Home doesn't
+/// have needs attention until someone edits it.
+pub(crate) fn restore_on(
+    conn: &mut PgConnection,
+    restored: &[AutomationRow],
+) -> QueryResult<RestoredAutomations> {
+    // Counted under the lock creates take, so neither can pass the limit.
+    diesel::sql_query("LOCK TABLE automations IN SHARE ROW EXCLUSIVE MODE").execute(conn)?;
+    let ids: Vec<Uuid> = restored.iter().map(|row| row.id).collect();
+    let present: Vec<Uuid> = automations::table
+        .filter(automations::id.eq_any(&ids))
+        .select(automations::id)
+        .load(conn)?;
+    let mut missing: Vec<&AutomationRow> = restored
+        .iter()
+        .filter(|row| !present.contains(&row.id))
+        .collect();
+    missing.sort_by_key(|row| (row.created_at, row.id));
+    let count: i64 = automations::table.count().get_result(conn)?;
+    let room = MAX_AUTOMATIONS.saturating_sub(usize::try_from(count).unwrap_or(usize::MAX));
+    let mut outcome = RestoredAutomations::default();
+    for (index, row) in missing.into_iter().enumerate() {
+        if index >= room {
+            outcome.not_restored.push(NotRestored {
+                automation_id: row.id,
+                name: row.name.clone(),
+            });
             continue;
         }
+        diesel::insert_into(automations::table)
+            .values(row)
+            .execute(conn)?;
+        outcome.added.push(row.id);
         let named = named_devices(row);
-        let ids: Vec<Uuid> = named.iter().map(|device| device.device_id).collect();
+        let device_ids: Vec<Uuid> = named.iter().map(|device| device.device_id).collect();
         let present: Vec<Uuid> = devices::table
-            .filter(devices::id.eq_any(&ids))
+            .filter(devices::id.eq_any(&device_ids))
             .select(devices::id)
             .load(conn)?;
         let missing: Vec<RemovedDevice> = named
@@ -474,7 +514,14 @@ pub(crate) fn restore_on(conn: &mut PgConnection, restored: &[AutomationRow]) ->
             .set(automations::needs_attention.eq(Some(reason)))
             .execute(conn)?;
     }
-    Ok(())
+    Ok(outcome)
+}
+
+/// Tells open clients about each Automation a committed restore added.
+pub(crate) fn announce_restored(home: &Home, restored: &RestoredAutomations) {
+    for automation_id in &restored.added {
+        announce(home, *automation_id, AutomationChange::Created);
+    }
 }
 
 /// Each Device a stored Automation names, once, with the name it kept.
