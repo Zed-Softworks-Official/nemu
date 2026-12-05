@@ -13,6 +13,38 @@ use crate::error::Result;
 use crate::events::{AutomationChange, DeviceEvent};
 use crate::state::Home;
 
+/// The Home location was cleared: every Automation with a sun trigger or a
+/// sun time point that needs nothing else needs attention. Runs in the
+/// clearing transaction; returns the Automations to announce.
+pub(crate) fn home_location_missing_on(conn: &mut PgConnection) -> QueryResult<Vec<Uuid>> {
+    let sun = json!({ "kind": "sun" });
+    let reason = serde_json::to_value(NeedsAttention::HomeLocationMissing)
+        .map_err(|error| diesel::result::Error::SerializationError(Box::new(error)))?;
+    diesel::update(
+        automations::table
+            .filter(automations::needs_attention.is_null())
+            .filter(
+                automations::triggers
+                    .contains(json!([sun]))
+                    .or(automations::conditions.contains(json!([{ "start": sun }])))
+                    .or(automations::conditions.contains(json!([{ "end": sun }]))),
+            ),
+    )
+    .set(automations::needs_attention.eq(Some(reason)))
+    .returning(automations::id)
+    .get_results(conn)
+}
+
+/// Pushes `automationChanged` for each Automation whose reason changed.
+pub(crate) fn announce(home: &Home, changed: Vec<Uuid>) {
+    for automation_id in changed {
+        home.emit(DeviceEvent::AutomationChanged {
+            automation_id,
+            change: AutomationChange::Updated,
+        });
+    }
+}
+
 /// A Device became a tombstone: every Automation naming it in a trigger,
 /// condition or action needs attention, keeping `device_name` visible. One
 /// already missing other Devices lists this one too.
@@ -59,11 +91,6 @@ pub(crate) async fn device_removed(home: &Home, device_id: Uuid, device_name: &s
         })
     })
     .await?;
-    for automation_id in changed {
-        home.emit(DeviceEvent::AutomationChanged {
-            automation_id,
-            change: AutomationChange::Updated,
-        });
-    }
+    announce(home, changed);
     Ok(())
 }

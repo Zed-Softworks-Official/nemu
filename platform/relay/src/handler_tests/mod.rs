@@ -1803,3 +1803,30 @@ async fn each_automation_change_is_pushed_to_every_watch_with_its_id_only() {
         assert_eq!(laptop.open_push(&mut laptop_on_relay, &on_relay), expected);
     }
 }
+
+// Schedules pausing or resuming (NEM-418)
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn schedules_pausing_or_resuming_is_pushed_to_every_watch() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut phone = home.client("user_owner", "owner", 1).await;
+    let mut laptop = home.client("user_member", "member", 2).await;
+    let mut relay = push_loop(&home);
+    let mut laptop_on_relay = laptop.watch(&home, "laptop-relay", None).await;
+    let (link, mut link_pushes) = home.state().open_links.open();
+    let mut phone_on_link = phone
+        .watch_on(&home, RequestPath::LocalLink(link), "phone-link", None)
+        .await;
+
+    home.state()
+        .home
+        .emit(nemu_home::events::DeviceEvent::AutomationAttentionChanged);
+
+    let expected = json!({ "type": "automationAttentionChanged" });
+    let on_link = next_link_push(&mut link_pushes).await;
+    assert_eq!(phone.open_push(&mut phone_on_link, &on_link), expected);
+    let on_relay = next_push(&mut relay).await;
+    assert_eq!(laptop.open_push(&mut laptop_on_relay, &on_relay), expected);
+}
