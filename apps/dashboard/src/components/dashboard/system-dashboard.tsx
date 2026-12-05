@@ -1,6 +1,10 @@
 'use client'
 
-import { type HomeNetworkReach, useController } from '@nemu/controller'
+import {
+    type HomeNetworkReach,
+    useController,
+    useControllerSession,
+} from '@nemu/controller'
 import {
     formatReading,
     formatSince,
@@ -10,6 +14,7 @@ import {
     releaseChannelLabel,
     serviceLabel,
     serviceStatusLabel,
+    trustworthyTimeFact,
 } from '@nemu/controller/system'
 import type {
     Reading,
@@ -48,7 +53,7 @@ type Snapshot = { status: SystemStatus; readAt: number }
 export function SystemDashboard() {
     const { status, unreachable, getSystemStatus, reprobe } = useController()
     const connected = status.mode === 'lan' || status.mode === 'relay'
-    const isOwner = useIsOwner(connected)
+    const isOwner = useIsOwner()
     const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
     const [readFailed, setReadFailed] = useState(false)
     const [attempt, setAttempt] = useState(0)
@@ -134,22 +139,13 @@ export function SystemDashboard() {
     )
 }
 
-function useIsOwner(connected: boolean): boolean {
-    const { getSession } = useController()
+/** Whether this session is an Owner's, as last reported while connected. */
+function useIsOwner(): boolean {
+    const role = useControllerSession()?.role
     const [isOwner, setIsOwner] = useState(false)
     useEffect(() => {
-        if (!connected) return
-        let cancelled = false
-        getSession().then(
-            ({ role }) => {
-                if (!cancelled) setIsOwner(role === 'owner')
-            },
-            () => {}
-        )
-        return () => {
-            cancelled = true
-        }
-    }, [connected, getSession])
+        if (role) setIsOwner(role === 'owner')
+    }, [role])
     return isOwner
 }
 
@@ -163,6 +159,7 @@ function SystemReadings({
     isOwner: boolean
 }) {
     const { identity, host, storage } = status
+    const clock = trustworthyTimeFact(status.trustworthyTime)
     return (
         <section
             aria-label="System readings"
@@ -263,7 +260,21 @@ function SystemReadings({
                                 mono
                                 value={identity.controllerId}
                             />
+                            {clock ? (
+                                <Fact
+                                    badge={<ToneBadge tone={clock.level} />}
+                                    label="Clock"
+                                    level={clock.level}
+                                    tone={clock.level}
+                                    value={clock.value}
+                                />
+                            ) : null}
                         </dl>
+                        {clock?.note ? (
+                            <p className="mt-4 text-sm text-warning">
+                                {clock.note}
+                            </p>
+                        ) : null}
                     </CardContent>
                 </Card>
             </div>

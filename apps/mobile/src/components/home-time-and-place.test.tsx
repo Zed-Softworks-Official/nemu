@@ -2,6 +2,7 @@ import { useControllerFeature } from '@nemu/controller'
 import { FakeController } from '@nemu/controller/testing'
 import type { SessionRole } from '@nemu/protocol'
 import {
+    act,
     fireEvent,
     render,
     screen,
@@ -96,6 +97,51 @@ describe.each([
         await waitFor(() =>
             expect(controller.automations.timezone).toBe('Pacific/Auckland')
         )
+    })
+
+    it('lets an Owner search the timezone list and pick one', async () => {
+        const controller = lake('owner')
+        controller.automations.timezone = 'Europe/London'
+        await renderSettings(controller)
+        const timezone = await screen.findByLabelText('Home timezone')
+        await waitFor(() => expect(timezone.props.value).toBe('Europe/London'))
+
+        await fireEvent.changeText(timezone, 'new york')
+        expect(
+            screen.getByRole('button', { name: 'Save timezone' })
+        ).toBeDisabled()
+        await fireEvent.press(
+            screen.getByRole('button', { name: 'America/New_York' })
+        )
+
+        expect(screen.getByLabelText('Home timezone').props.value).toBe(
+            'America/New_York'
+        )
+        expect(
+            screen.queryByRole('button', { name: 'America/New_York' })
+        ).toBeNull()
+        await fireEvent.press(
+            screen.getByRole('button', { name: 'Save timezone' })
+        )
+        await waitFor(() =>
+            expect(controller.automations.nextTimezone?.timezone).toBe(
+                'America/New_York'
+            )
+        )
+    })
+
+    it('only saves a timezone from the list', async () => {
+        await renderSettings(lake('owner'))
+
+        await fireEvent.changeText(
+            await screen.findByLabelText('Home timezone'),
+            'Mars/Olympus_Mons'
+        )
+
+        expect(
+            screen.getByRole('button', { name: 'Save timezone' })
+        ).toBeDisabled()
+        expect(screen.getByText('Pick a timezone from the list.')).toBeTruthy()
     })
 
     it('tells an Owner when a timezone change takes effect', async () => {
@@ -211,6 +257,71 @@ describe.each([
         expect(screen.queryByLabelText('Home timezone')).toBeNull()
         expect(screen.queryByRole('button', { name: /^Save/ })).toBeNull()
         expect(screen.queryByText('Pacific/Auckland')).toBeNull()
+    })
+
+    it("shows a Member another Owner's changes as Core announces them", async () => {
+        const controller = lake('member')
+        await renderSettings(controller)
+        expect(await screen.findByText('Timezone not set')).toBeTruthy()
+
+        await act(async () => {
+            controller.automations.timezone = 'Asia/Tokyo'
+            controller.emit({ type: 'homeTimezoneChanged' })
+        })
+        expect(await screen.findByText('Asia/Tokyo')).toBeTruthy()
+
+        await act(async () => {
+            controller.automations.location = {
+                latitude: 35.68,
+                longitude: 139.69,
+            }
+            controller.emit({ type: 'homeLocationChanged' })
+        })
+        expect(await screen.findByText('35.68, 139.69')).toBeTruthy()
+
+        await act(async () => {
+            controller.automations.location = null
+            controller.emit({ type: 'homeLocationChanged' })
+        })
+        expect(await screen.findByText('Location not set')).toBeTruthy()
+    })
+
+    it("refills an Owner's form with another Owner's changes", async () => {
+        const controller = lake('owner')
+        controller.automations.timezone = 'Europe/London'
+        await renderSettings(controller)
+        const timezone = await screen.findByLabelText('Home timezone')
+        await waitFor(() => expect(timezone.props.value).toBe('Europe/London'))
+
+        await act(async () => {
+            controller.automations.timezone = 'Asia/Tokyo'
+            controller.automations.location = {
+                latitude: 35.68,
+                longitude: 139.69,
+            }
+            controller.emit({ type: 'homeTimezoneChanged' })
+            controller.emit({ type: 'homeLocationChanged' })
+        })
+
+        await waitFor(() =>
+            expect(screen.getByLabelText('Home timezone').props.value).toBe(
+                'Asia/Tokyo'
+            )
+        )
+        await waitFor(() =>
+            expect(screen.getByLabelText('Latitude').props.value).toBe('35.68')
+        )
+    })
+
+    it('shares one session read between the Membership role and every feature check (NEM-430)', async () => {
+        const controller = lake('owner')
+        await renderSettings(controller)
+
+        expect(await screen.findByLabelText('Home timezone')).toBeTruthy()
+        expect(screen.getByText('Features read')).toBeTruthy()
+        expect(controller.sessionRequests).toEqual([
+            lanReachable ? 'lan' : 'relay',
+        ])
     })
 
     it('is hidden when the Controller does not announce Automations', async () => {

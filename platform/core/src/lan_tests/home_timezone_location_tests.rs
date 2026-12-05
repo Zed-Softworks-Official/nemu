@@ -11,6 +11,8 @@ use chrono::{DateTime, Timelike, Utc};
 use chrono_tz::Tz;
 use serde_json::{Value, json};
 
+use nemu_home::events::DeviceEvent;
+
 use super::fixture::{Client, Home, body_of, code};
 use super::system_status_tests::{Household, household};
 use nemu_relay::handler::RequestPath;
@@ -373,4 +375,57 @@ async fn a_backup_restored_on_new_hardware_keeps_the_home_timezone_and_location(
             .await,
         location
     );
+}
+
+/// The `type` of each Home event sent since `events` subscribed.
+fn sent_events(events: &mut tokio::sync::broadcast::Receiver<DeviceEvent>) -> Vec<String> {
+    std::iter::from_fn(|| events.try_recv().ok())
+        .map(|event| {
+            serde_json::to_value(event).unwrap()["type"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect()
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn each_home_timezone_or_location_change_is_announced_to_open_clients() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    for name in PATHS {
+        let Household {
+            home,
+            owner,
+            member,
+            ..
+        } = household().await;
+        let mut events = home.state.events.subscribe();
+        let timezone = json!({ "type": "setHomeTimezone", "timezone": "Europe/London" });
+        let location = json!({ "type": "setHomeLocation", "latitude": 51.5, "longitude": -0.1 });
+        let clear = json!({ "type": "clearHomeLocation" });
+
+        for refused in [&timezone, &location, &clear] {
+            ask(&home, name, &member, refused.clone()).await;
+        }
+        assert_eq!(sent_events(&mut events), Vec::<String>::new(), "{name}");
+
+        ask(&home, name, &owner, timezone.clone()).await;
+        ask(&home, name, &owner, location.clone()).await;
+        ask(&home, name, &owner, clear.clone()).await;
+        assert_eq!(
+            sent_events(&mut events),
+            [
+                "homeTimezoneChanged",
+                "homeLocationChanged",
+                "homeLocationChanged"
+            ],
+            "{name}"
+        );
+
+        // A write that changes nothing has nothing to announce.
+        ask(&home, name, &owner, timezone).await;
+        ask(&home, name, &owner, clear).await;
+        assert_eq!(sent_events(&mut events), Vec::<String>::new(), "{name}");
+    }
 }

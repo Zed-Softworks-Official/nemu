@@ -377,6 +377,7 @@ export class FakeAutomations {
                 `${timezone} is not a timezone`
             )
         }
+        const before = JSON.stringify(this.homeTimezone())
         if (this.timezone === null) {
             this.timezone = timezone
         } else {
@@ -385,7 +386,11 @@ export class FakeAutomations {
                     ? null
                     : { timezone, effectiveFrom: this.nextLocalMidnight() }
         }
-        return this.homeTimezone()
+        const after = this.homeTimezone()
+        if (JSON.stringify(after) !== before) {
+            this.host.emit({ type: 'homeTimezoneChanged' })
+        }
+        return after
     }
 
     setLocation(location: HomeLocation): HomeLocation {
@@ -405,14 +410,20 @@ export class FakeAutomations {
                 'That is not a place on Earth'
             )
         }
+        const changed =
+            this.location?.latitude !== rounded.latitude ||
+            this.location?.longitude !== rounded.longitude
         this.location = rounded
+        if (changed) this.host.emit({ type: 'homeLocationChanged' })
         return { ...rounded }
     }
 
     /** Clears the location; sun Automations then need attention. */
     clearLocation(): void {
         this.requireOwner()
+        if (this.location === null) return
         this.location = null
+        this.host.emit({ type: 'homeLocationChanged' })
         for (const automation of this.automations.values()) {
             if (!usesSun(automation.triggers, automation.conditions)) continue
             automation.needsAttention = { reason: 'homeLocationMissing' }

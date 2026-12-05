@@ -9,6 +9,7 @@ import {
     releaseChannelLabel,
     serviceLabel,
     serviceStatusLabel,
+    trustworthyTimeFact,
 } from '@nemu/controller/system'
 import type {
     LoggedService,
@@ -152,6 +153,7 @@ function Readings({
     onOpenServiceLog?: (service: LoggedService) => void
 }) {
     const { identity, host, storage, services } = last.status
+    const clock = trustworthyTimeFact(last.status.trustworthyTime)
     return (
         <View className={cn('gap-6', stale && 'opacity-60')}>
             {stale ? (
@@ -242,6 +244,17 @@ function Readings({
                     label="Hardware"
                     value={identity.hardware?.name ?? 'Unavailable'}
                 />
+                {clock ? (
+                    <Row
+                        label="Clock"
+                        stale={stale}
+                        tone={clock.level}
+                        value={clock.value}
+                    />
+                ) : null}
+                {clock?.note ? (
+                    <Text className="text-sm text-warning">{clock.note}</Text>
+                ) : null}
             </Section>
         </View>
     )

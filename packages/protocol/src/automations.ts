@@ -586,8 +586,19 @@ export const automationAttentionChangedEventSchema = z.object({
     type: z.literal('automationAttentionChanged'),
 })
 
+/** An Owner changed the Home timezone or its waiting change; read it again. */
+export const homeTimezoneChangedEventSchema = z.object({
+    type: z.literal('homeTimezoneChanged'),
+})
+/** An Owner set or cleared the Home location; read it again. */
+export const homeLocationChangedEventSchema = z.object({
+    type: z.literal('homeLocationChanged'),
+})
+
 export const automationPushSchemas = [
     automationChangedEventSchema,
     automationRunFinishedEventSchema,
     automationAttentionChangedEventSchema,
+    homeTimezoneChangedEventSchema,
+    homeLocationChangedEventSchema,
 ] as const
