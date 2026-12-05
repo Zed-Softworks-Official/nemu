@@ -15,6 +15,8 @@ filter = { except_tables = [
     "capability_observations_y2034",
     "capability_observations_y2035",
     "capability_observations_y2036",
+    # Hourly Diagnostic log partitions, created at runtime (diagnostics.rs).
+    '^diagnostic_events_[0-9]{10}$',
 ] }
 
 [migrations_directory]
