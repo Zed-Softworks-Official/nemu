@@ -58,9 +58,35 @@ export function HomeTimeAndPlace() {
 }
 
 function HomeTimeAndPlaceCard() {
-    const { getSession, getHomeTimezone, getHomeLocation } = useController()
+    const { connection, getSession, getHomeTimezone, getHomeLocation } =
+        useController()
     const [loaded, setLoaded] = useState<Loaded | null>(null)
     const [error, setError] = useState<string | null>(null)
+
+    // Another Owner's change arrives as a push; read the setting again.
+    useEffect(() => {
+        let current = true
+        const update = (change: Partial<Loaded>) => {
+            if (current) setLoaded((was) => (was ? { ...was, ...change } : was))
+        }
+        const unsubscribe = connection.subscribeEvents((event) => {
+            if (event.type === 'homeTimezoneChanged') {
+                getHomeTimezone().then(
+                    (timezone) => update({ timezone }),
+                    () => {}
+                )
+            } else if (event.type === 'homeLocationChanged') {
+                getHomeLocation().then(
+                    (location) => update({ location }),
+                    () => {}
+                )
+            }
+        })
+        return () => {
+            current = false
+            unsubscribe()
+        }
+    }, [connection, getHomeTimezone, getHomeLocation])
 
     useEffect(() => {
         let current = true
@@ -96,7 +122,7 @@ function HomeTimeAndPlaceCard() {
                 ) : null}
                 {loaded === null ? null : loaded.role === 'owner' ? (
                     <OwnerForm
-                        initial={loaded}
+                        current={loaded}
                         onLocation={(location) =>
                             setLoaded({ ...loaded, location })
                         }
@@ -148,31 +174,38 @@ function MemberView({ loaded }: { loaded: Loaded }) {
     )
 }
 
+/** The timezone the Home is heading to; the first time, the browser's own. */
+function formTimezone(timezone: HomeTimezone): string {
+    return timezone.next?.timezone ?? timezone.timezone ?? browserTimezone()
+}
+
 function OwnerForm({
-    initial,
+    current,
     onTimezone,
     onLocation,
 }: {
-    initial: Loaded
+    current: Loaded
     onTimezone: (timezone: HomeTimezone) => void
     onLocation: (location: HomeLocation | null) => void
 }) {
     const { setHomeTimezone, setHomeLocation, clearHomeLocation } =
         useController()
     const ids = useId()
-    // The first time, the browser's own timezone is the likely answer.
-    const [timezone, setTimezone] = useState(
-        initial.timezone.timezone ?? browserTimezone()
-    )
-    const [pending, setPending] = useState(initial.timezone)
+    const pending = current.timezone
+    const [timezone, setTimezone] = useState(() => formTimezone(pending))
     const [latitude, setLatitude] = useState(
-        coordinateText(initial.location?.latitude)
+        coordinateText(current.location?.latitude)
     )
     const [longitude, setLongitude] = useState(
-        coordinateText(initial.location?.longitude)
+        coordinateText(current.location?.longitude)
     )
     const [busy, setBusy] = useState<'timezone' | 'location' | null>(null)
     const [error, setError] = useState<string | null>(null)
+
+    // A saved or pushed change replaces what the form shows.
+    useEffect(() => {
+        setTimezone(formTimezone(pending))
+    }, [pending])
 
     const run = useCallback(
         async (what: 'timezone' | 'location', work: () => Promise<void>) => {
@@ -191,15 +224,18 @@ function OwnerForm({
 
     const saveTimezone = () =>
         run('timezone', async () => {
-            const saved = await setHomeTimezone(timezone.trim())
-            setPending(saved)
-            onTimezone(saved)
+            onTimezone(await setHomeTimezone(timezone.trim()))
         })
 
     const showLocation = (location: HomeLocation | null) => {
         setLatitude(coordinateText(location?.latitude))
         setLongitude(coordinateText(location?.longitude))
     }
+
+    useEffect(() => {
+        setLatitude(coordinateText(current.location?.latitude))
+        setLongitude(coordinateText(current.location?.longitude))
+    }, [current.location])
 
     const saveLocation = () =>
         run('location', async () => {

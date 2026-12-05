@@ -1370,6 +1370,53 @@ async fn a_push_goes_down_an_open_local_link_and_never_also_over_the_relay() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_home_timezone_or_location_change_is_pushed_to_every_watcher() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    test_support::clear_home_timezone_and_location(&home.state().home.db).await;
+    let mut owner = home.client("user_owner", "owner", 1).await;
+    let mut member = home.client("user_member", "member", 2).await;
+    let mut relay = push_loop(&home);
+    let mut owner_watch = owner.watch(&home, "owner-relay", None).await;
+    let mut member_watch = member.watch(&home, "member-relay", None).await;
+
+    for (n, (action, pushed)) in [
+        (
+            json!({ "type": "setHomeTimezone", "timezone": "Europe/London" }),
+            "homeTimezoneChanged",
+        ),
+        (
+            json!({ "type": "setHomeLocation", "latitude": 51.5, "longitude": -0.1 }),
+            "homeLocationChanged",
+        ),
+        (
+            json!({ "type": "clearHomeLocation" }),
+            "homeLocationChanged",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let sent = owner.seal(&format!("change-{n}"), action);
+        home.exchange(&owner, &sent).await;
+        let mut by_watch = std::collections::HashMap::new();
+        for _ in 0..2 {
+            let push = next_push(&mut relay).await;
+            by_watch.insert(push.header.request_id.clone(), push);
+        }
+        assert_eq!(
+            owner.open_push(&mut owner_watch, &by_watch["owner-relay"]),
+            json!({ "type": pushed })
+        );
+        assert_eq!(
+            member.open_push(&mut member_watch, &by_watch["member-relay"]),
+            json!({ "type": pushed })
+        );
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_watch_started_through_the_canary_convex_pushes_through_it() {
     let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;

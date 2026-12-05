@@ -358,6 +358,33 @@ for (const via of ['lan', 'relay'] as const) {
             )
         })
 
+        it('announces each Home timezone and location change, as Core does', async () => {
+            const controller = home('owner')
+            const connection = await connected(via, controller)
+            const seen = events(connection)
+            const announced = () =>
+                seen.flatMap((event) =>
+                    event.type === 'homeTimezoneChanged' ||
+                    event.type === 'homeLocationChanged'
+                        ? [event.type]
+                        : []
+                )
+
+            await connection.setHomeTimezone('Europe/London')
+            await connection.setHomeLocation({ latitude: 51.5, longitude: 0 })
+            await connection.clearHomeLocation()
+            assert.deepEqual(announced(), [
+                'homeTimezoneChanged',
+                'homeLocationChanged',
+                'homeLocationChanged',
+            ])
+
+            // A write that changes nothing has nothing to announce.
+            await connection.setHomeTimezone('Europe/London')
+            await connection.clearHomeLocation()
+            assert.equal(announced().length, 3)
+        })
+
         it('lets a Member read the Home timezone and location but not change them', async () => {
             const controller = home('member')
             controller.automations.timezone = 'Europe/London'
