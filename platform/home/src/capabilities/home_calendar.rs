@@ -18,7 +18,7 @@ pub(super) struct CalendarBucket {
 
 /// One prospective Home timezone. Bounds are UTC instants, half-open.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TimezonePeriod {
+pub struct TimezonePeriod {
     pub(crate) timezone: String,
     pub(crate) effective_from: DateTime<Utc>,
     pub(crate) effective_until: Option<DateTime<Utc>>,
