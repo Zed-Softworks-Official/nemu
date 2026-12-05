@@ -104,3 +104,4 @@ cargo test --locked -p nemu-home identity::tests -- --ignored
 cargo test --locked -p nemu-home home_timezone::tests -- --ignored
 cargo test --locked -p nemu lan_tests::home_timezone_location_tests -- --ignored
 cargo test --locked -p nemu lan_tests::automation_tests -- --ignored
+cargo test --locked -p nemu lan_tests::automation_run_tests -- --ignored

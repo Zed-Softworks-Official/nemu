@@ -1,0 +1,238 @@
+//! The Automation engine (NEM-417): what runs an Automation, on Core's own.
+//!
+//! The engine reads time only from its injected [`Clock`], so tests move
+//! time instead of sleeping. Each kind of trigger is a [`TriggerSource`]:
+//! it watches for its own events, and on each [`AutomationEngine::tick`]
+//! handles what is due. A source starts a run with [`fire`], which checks
+//! needs attention and the Automation conditions, then sends the actions;
+//! Run now ([`super::runs::run_now_for_client`]) skips the conditions.
+
+use std::fmt::Debug;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
+
+use chrono::{DateTime, SubsecRound, Utc};
+use tracing::warn;
+use uuid::Uuid;
+
+use super::conditions::{self, ConditionCheck};
+use super::model::TriggerKind;
+use super::runs::{self, AutomationRun, RunResult, RunStartedBy, SkipReason};
+use super::{state_triggers, time_triggers};
+use crate::error::Result;
+use crate::state::Home;
+
+/// How often the running engine ticks.
+const TICK_EVERY: Duration = Duration::from_secs(1);
+
+/// Where the engine reads the time.
+pub trait Clock: Send + Sync + Debug {
+    fn now(&self) -> DateTime<Utc>;
+}
+
+/// The Controller clock.
+#[derive(Debug, Default)]
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> DateTime<Utc> {
+        Utc::now()
+    }
+}
+
+/// A clock a test sets and moves.
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Debug)]
+pub struct ManualClock(std::sync::Mutex<DateTime<Utc>>);
+
+#[cfg(any(test, feature = "test-support"))]
+impl ManualClock {
+    pub fn new(at: DateTime<Utc>) -> Self {
+        Self(std::sync::Mutex::new(at))
+    }
+
+    pub fn set(&self, at: DateTime<Utc>) {
+        *self.0.lock().unwrap() = at;
+    }
+
+    pub fn advance(&self, by: chrono::Duration) {
+        *self.0.lock().unwrap() += by;
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Clock for ManualClock {
+    fn now(&self) -> DateTime<Utc> {
+        *self.0.lock().unwrap()
+    }
+}
+
+pub type SourceFuture<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
+
+/// One kind of trigger. The engine holds one of each for the life of the
+/// Core process (one State epoch), so a source keeps what it remembers in
+/// memory in itself, and a restart starts it over.
+pub trait TriggerSource: Send + Sync {
+    /// Called once when the engine starts, before the first tick and after
+    /// unfinished runs are picked up again. A source subscribes to what it
+    /// watches here, before it catches up on anything it missed, and may
+    /// spawn its own task.
+    fn start(self: Arc<Self>, home: Home) -> SourceFuture<'static>;
+
+    /// Handles whatever is due at `now`: the engine calls it every second,
+    /// and tests after moving the clock.
+    fn tick<'a>(&'a self, home: &'a Home, now: DateTime<Utc>) -> SourceFuture<'a>;
+}
+
+/// The engine: the clock and one source per trigger kind.
+pub struct AutomationEngine {
+    clock: Arc<dyn Clock>,
+    sources: Vec<Arc<dyn TriggerSource>>,
+}
+
+impl Debug for AutomationEngine {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("AutomationEngine")
+            .field("clock", &self.clock)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Default for AutomationEngine {
+    fn default() -> Self {
+        Self::new(Arc::new(SystemClock))
+    }
+}
+
+impl AutomationEngine {
+    pub fn new(clock: Arc<dyn Clock>) -> Self {
+        Self {
+            clock,
+            sources: vec![
+                Arc::new(time_triggers::TimeTriggers::default()),
+                Arc::new(state_triggers::StateTriggers::default()),
+            ],
+        }
+    }
+
+    /// The clock's time, to the microsecond PostgreSQL keeps, so a run
+    /// reads back as it was sent.
+    pub fn now(&self) -> DateTime<Utc> {
+        self.clock.now().trunc_subsecs(6)
+    }
+
+    /// One pass of every trigger source at the clock's time.
+    pub async fn tick(&self, home: &Home) {
+        let now = self.now();
+        for source in &self.sources {
+            source.tick(home, now).await;
+        }
+    }
+}
+
+/// Starts the engine with Core: picks up runs a restart interrupted, starts
+/// each trigger source, then ticks every second.
+pub fn spawn(home: Home) {
+    tokio::spawn(async move {
+        if let Err(error) = runs::resume_unfinished(&home).await {
+            warn!(?error, "could not pick up unfinished Automation runs");
+        }
+        for source in &home.automations.sources {
+            Arc::clone(source).start(home.clone()).await;
+        }
+        let mut interval = tokio::time::interval(TICK_EVERY);
+        loop {
+            interval.tick().await;
+            home.automations.tick(&home).await;
+        }
+    });
+}
+
+/// Whether a trigger's run is on time or within the grace window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Timing {
+    OnTime,
+    Late,
+}
+
+/// A trigger that fired: what a [`TriggerSource`] hands [`fire`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Firing {
+    pub automation_id: Uuid,
+    pub trigger_id: Uuid,
+    pub trigger_kind: TriggerKind,
+    /// The trigger's due time, or when its hold ended.
+    pub due_at: DateTime<Utc>,
+    pub timing: Timing,
+    /// How many Automation runs led here (ADR-0047): 0 for a Time trigger,
+    /// the state change's depth + 1 for a State trigger.
+    pub chain_depth: u8,
+}
+
+/// Runs the Automation for a trigger that fired. A disabled or deleted
+/// Automation does nothing (`None`). One that needs attention, or whose
+/// conditions don't hold, records a skipped run. Otherwise its actions are
+/// sent and the run is recorded.
+pub async fn fire(home: &Home, firing: Firing) -> Result<Option<AutomationRun>> {
+    let Some(automation) = runs::load(home, firing.automation_id).await? else {
+        return Ok(None);
+    };
+    if !automation.enabled {
+        return Ok(None);
+    }
+    let started_by = RunStartedBy::Trigger {
+        trigger_id: firing.trigger_id,
+        trigger_kind: firing.trigger_kind,
+    };
+    let skip = |reason| {
+        runs::skip(
+            home,
+            firing.automation_id,
+            started_by.clone(),
+            firing.due_at,
+            firing.chain_depth,
+            reason,
+        )
+    };
+    if let Some(reason) = &automation.needs_attention {
+        return skip(SkipReason::from(reason)).await.map(Some);
+    }
+    match conditions::evaluate(home, &automation, home.automations.now()).await {
+        ConditionCheck::Met => {}
+        ConditionCheck::NotMet => return skip(SkipReason::ConditionNotMet).await.map(Some),
+        ConditionCheck::Unavailable => {
+            return skip(SkipReason::ConditionUnavailable).await.map(Some);
+        }
+    }
+    let result = match firing.timing {
+        Timing::OnTime => RunResult::OnTime,
+        Timing::Late => RunResult::Late,
+    };
+    runs::run(
+        home,
+        &automation,
+        started_by,
+        firing.due_at,
+        home.automations.now(),
+        firing.chain_depth,
+        result,
+    )
+    .await
+    .map(Some)
+}
+
+/// Records a run skipped for `reason` without looking at the Automation,
+/// such as a Time trigger missed by more than the grace window.
+pub async fn skip(
+    home: &Home,
+    automation_id: Uuid,
+    started_by: RunStartedBy,
+    due_at: DateTime<Utc>,
+    chain_depth: u8,
+    reason: SkipReason,
+) -> Result<AutomationRun> {
+    runs::skip(home, automation_id, started_by, due_at, chain_depth, reason).await
+}
