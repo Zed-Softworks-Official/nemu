@@ -10,6 +10,7 @@ import {
     releaseChannelLabel,
     serviceLabel,
     serviceStatusLabel,
+    trustworthyTimeFact,
 } from '@nemu/controller/system'
 import type {
     Reading,
@@ -163,6 +164,7 @@ function SystemReadings({
     isOwner: boolean
 }) {
     const { identity, host, storage } = status
+    const clock = trustworthyTimeFact(status.trustworthyTime)
     return (
         <section
             aria-label="System readings"
@@ -263,7 +265,21 @@ function SystemReadings({
                                 mono
                                 value={identity.controllerId}
                             />
+                            {clock ? (
+                                <Fact
+                                    badge={<ToneBadge tone={clock.level} />}
+                                    label="Clock"
+                                    level={clock.level}
+                                    tone={clock.level}
+                                    value={clock.value}
+                                />
+                            ) : null}
                         </dl>
+                        {clock?.note ? (
+                            <p className="mt-4 text-sm text-warning">
+                                {clock.note}
+                            </p>
+                        ) : null}
                     </CardContent>
                 </Card>
             </div>
