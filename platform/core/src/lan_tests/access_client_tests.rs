@@ -57,7 +57,7 @@ async fn the_first_owners_grant_binds_its_keys_and_its_requests_answer_as_the_ow
     );
     assert_eq!(
         home.ask(&owner, get_session()).await,
-        json!({ "type": "session", "role": "owner" })
+        json!({ "type": "session", "role": "owner", "features": ["automations"] })
     );
     let members = home.ask(&owner, json!({ "type": "listMembers" })).await;
     assert_eq!(members["members"][0]["role"], "owner", "{members}");
@@ -76,7 +76,7 @@ async fn the_role_is_looked_up_on_every_request() {
 
     assert_eq!(
         home.ask(&client, get_session()).await,
-        json!({ "type": "session", "role": "member" })
+        json!({ "type": "session", "role": "member", "features": ["automations"] })
     );
     let invite = json!({ "type": "inviteMember", "email": "friend@example.com" });
     let refused = home.ask(&client, invite.clone()).await;
@@ -95,7 +95,7 @@ async fn the_role_is_looked_up_on_every_request() {
     // Same keys, same grant: the promotion applies at once.
     assert_eq!(
         home.ask(&client, get_session()).await,
-        json!({ "type": "session", "role": "owner" })
+        json!({ "type": "session", "role": "owner", "features": ["automations"] })
     );
     let invited = home.ask(&client, invite).await;
     assert_eq!(invited["type"], "member", "{invited}");
@@ -145,7 +145,7 @@ async fn a_revoked_access_client_is_refused_at_once() {
     assert_eq!(code(&refused), "tombstoned_access_client", "{refused}");
     assert_eq!(
         home.ask(&owner, get_session()).await,
-        json!({ "type": "session", "role": "owner" })
+        json!({ "type": "session", "role": "owner", "features": ["automations"] })
     );
 }
 

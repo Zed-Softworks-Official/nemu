@@ -190,7 +190,10 @@ async fn an_invited_account_pairs_on_a_local_link_and_another_accounts_token_can
         json!({ "type": "getSession" }),
     )
     .await;
-    assert_eq!(session, json!({ "type": "session", "role": "member" }));
+    assert_eq!(
+        session,
+        json!({ "type": "session", "role": "member", "features": ["automations"] })
+    );
 }
 
 #[tokio::test]
