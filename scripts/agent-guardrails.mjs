@@ -216,8 +216,72 @@ export function runAll(root) {
     ]
 }
 
+const TICKET_LINE = /^(Closes|Refs) NEM-\d+\s*$/m
+const PROMOTION_HEAD = /^(canary|promote\/.+)$/
+const NO_TICKET_HEAD = /^(sync\/|dependabot\/)/
+
+function tickets(text, verbs = 'Closes|Refs') {
+    const line = new RegExp(`^(?:${verbs}) (NEM-\\d+)\\s*$`, 'gm')
+    return new Set([...text.matchAll(line)].map(([, id]) => id))
+}
+
+/**
+ * Checks a pull request's base, head and description. `commits` holds the
+ * messages of the commits a promotion carries; tickets they reference but
+ * the description does not close come back as warnings, since only Linear
+ * knows which of them are finished.
+ */
+export function checkPullRequest({ base, head, body, commits = [] }) {
+    const errors = []
+    const warnings = []
+    if (base === 'master' && !PROMOTION_HEAD.test(head)) {
+        errors.push(
+            `${head} -> master: only canary or a promote/* branch merges into master. Retarget this PR to canary.`
+        )
+    }
+    if (!NO_TICKET_HEAD.test(head) && !TICKET_LINE.test(body ?? '')) {
+        errors.push(
+            'the description has no `Closes NEM-123` or `Refs NEM-123` line of its own: add one for each ticket this PR completes or touches.'
+        )
+    }
+    if (base === 'master') {
+        const closed = tickets(body ?? '', 'Closes')
+        const carried = new Set(commits.flatMap((m) => [...tickets(m)]))
+        for (const id of [...carried].filter((t) => !closed.has(t)).sort()) {
+            warnings.push(
+                `${id} is referenced by a promoted commit but not closed here: add \`Closes ${id}\` if its work is In Review.`
+            )
+        }
+    }
+    return { errors, warnings }
+}
+
+function pullRequestFromEvent(root) {
+    const event = JSON.parse(
+        readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8')
+    )
+    const { base, head, body } = event.pull_request
+    const commits =
+        base.ref === 'master'
+            ? execFileSync(
+                  'git',
+                  ['log', '--format=%B%x00', `${base.sha}..${head.sha}`],
+                  { cwd: root, encoding: 'utf8' }
+              ).split('\0')
+            : []
+    return { base: base.ref, head: head.ref, body, commits }
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+    if (process.argv.includes('--pr')) {
+        const { errors, warnings } = checkPullRequest(
+            pullRequestFromEvent(root)
+        )
+        for (const warning of warnings) console.log(`::warning::${warning}`)
+        for (const error of errors) console.log(`::error::${error}`)
+        process.exit(errors.length ? 1 : 0)
+    }
     const errors = runAll(root)
     for (const error of errors) console.error(`agent-guardrails: ${error}`)
     process.exit(errors.length ? 1 : 0)
