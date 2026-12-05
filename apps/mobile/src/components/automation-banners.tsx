@@ -1,5 +1,6 @@
 import {
     type AttentionDismissalStore,
+    attentionBannerText,
     attentionItemKey,
     createMemoryAttentionDismissalStore,
     useAutomationAttention,
@@ -11,7 +12,6 @@ import { View } from 'react-native'
 
 import { Button } from '~/components/ui/button'
 import { Text } from '~/components/ui/text'
-import { needsAttentionText, runResultText } from '~/lib/automation-text'
 import { automationSheetHref } from '~/lib/tab-routes'
 
 /**
@@ -55,7 +55,7 @@ function Banner({
 }) {
     const router = useRouter()
     const segments = useSegments()
-    const { title, detail } = bannerText(item)
+    const { title, detail } = attentionBannerText(item)
     const automationId = 'automationId' in item ? item.automationId : null
     return (
         <View
@@ -93,51 +93,4 @@ function Banner({
             ) : null}
         </View>
     )
-}
-
-function bannerText(item: AttentionItem): { title: string; detail: string } {
-    switch (item.kind) {
-        case 'schedulesPaused':
-            return {
-                title: 'Schedules are paused',
-                detail: `The Controller’s clock isn’t synchronized, so Automations won’t run on their schedules until it is. Check that the Controller is online.${
-                    item.since ? ` Paused since ${sinceText(item.since)}.` : ''
-                }`,
-            }
-        case 'runFailed':
-            return item.outcome === 'failed'
-                ? {
-                      title: `${item.automationName} failed`,
-                      detail: 'Its last run failed: none of its Devices did what it asked.',
-                  }
-                : {
-                      title: `${item.automationName} partly failed`,
-                      detail: 'Its last run partly failed: some of its Devices didn’t do what it asked.',
-                  }
-        case 'runSkipped':
-            return {
-                title: `${item.automationName} was skipped`,
-                detail: `${runResultText({
-                    id: item.runId,
-                    dueAt: item.at,
-                    ranAt: null,
-                    result: 'skipped',
-                    skipReason: item.skipReason,
-                    outcome: null,
-                })}.`,
-            }
-        case 'needsAttention':
-            return {
-                title: `${item.automationName} needs attention`,
-                detail: `${needsAttentionText(item.needsAttention)}. Edit it to fix.`,
-            }
-    }
-}
-
-/** When the pause began, in this phone's time. */
-function sinceText(instant: string): string {
-    return new Intl.DateTimeFormat(undefined, {
-        dateStyle: 'medium',
-        timeStyle: 'short',
-    }).format(new Date(instant))
 }

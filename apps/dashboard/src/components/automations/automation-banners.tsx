@@ -1,6 +1,7 @@
 'use client'
 
 import {
+    attentionBannerText,
     attentionItemKey,
     useAutomationAttention,
     webAttentionDismissalStore,
@@ -10,7 +11,6 @@ import { Button } from '@nemu/ui/components/button'
 import { ClockAlertIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import Link from 'next/link'
 import { useId, useState } from 'react'
-import { needsAttentionText, skipReasonText } from './automation-text'
 
 /**
  * Home-wide banners for Automations that went wrong (NEM-422): failed or
@@ -43,7 +43,7 @@ function Banner({
     onDismiss: () => void
 }) {
     const titleId = useId()
-    const { title, detail } = bannerText(item)
+    const { title, detail } = attentionBannerText(item)
     const automationId = 'automationId' in item ? item.automationId : null
     const Icon =
         item.kind === 'schedulesPaused' ? ClockAlertIcon : TriangleAlertIcon
@@ -79,47 +79,4 @@ function Banner({
             ) : null}
         </div>
     )
-}
-
-function bannerText(item: AttentionItem): { title: string; detail: string } {
-    switch (item.kind) {
-        case 'schedulesPaused':
-            return {
-                title: 'Schedules are paused',
-                detail: `The Controller's clock isn't synchronized, so Automations won't run on their schedules until it is. Check that the Controller is online.${
-                    item.since ? ` Paused since ${sinceText(item.since)}.` : ''
-                }`,
-            }
-        case 'runFailed':
-            return item.outcome === 'failed'
-                ? {
-                      title: `${item.automationName} failed`,
-                      detail: 'Its last run failed: none of its Devices did what it asked.',
-                  }
-                : {
-                      title: `${item.automationName} partly failed`,
-                      detail: 'Its last run partly failed: some of its Devices did not do what it asked.',
-                  }
-        case 'runSkipped':
-            return {
-                title: `${item.automationName} was skipped`,
-                detail: `Its last run was skipped because ${skipReasonText(item.skipReason)}.`,
-            }
-        case 'needsAttention':
-            return {
-                title: `${item.automationName} needs attention`,
-                detail: needsAttentionText(item.needsAttention).replace(
-                    /^Needs attention: /,
-                    ''
-                ),
-            }
-    }
-}
-
-/** When the pause began, in this browser's time. */
-function sinceText(instant: string): string {
-    return new Intl.DateTimeFormat(undefined, {
-        dateStyle: 'medium',
-        timeStyle: 'short',
-    }).format(new Date(instant))
 }

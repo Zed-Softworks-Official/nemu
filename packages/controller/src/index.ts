@@ -36,10 +36,11 @@ export type {
 export { createAccessClientPairing } from './access-client-pairing.ts'
 export {
     type AttentionDismissalStore,
+    attentionBannerText,
     attentionItemKey,
     createMemoryAttentionDismissalStore,
     MAX_ATTENTION_DISMISSALS,
-} from './attention-dismissals.ts'
+} from './attention-banners.ts'
 export { useAutomationAttention } from './automation-attention.ts'
 export type {
     ChannelHandoffGrant,

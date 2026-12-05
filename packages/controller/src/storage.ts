@@ -2,7 +2,7 @@ import { isControllerId } from '@nemu/protocol/relay-crypto'
 import {
     type AttentionDismissalStore,
     createMemoryAttentionDismissalStore,
-} from './attention-dismissals.ts'
+} from './attention-banners.ts'
 import {
     createMemoryUpdateMemoryStore,
     lastSeenUpdateSchema,
