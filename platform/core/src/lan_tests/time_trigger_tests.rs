@@ -549,6 +549,39 @@ async fn time_triggers_pause_while_the_clock_is_untrustworthy_and_catch_up_after
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn one_offs_that_pass_while_the_clock_is_untrustworthy_are_caught_up_then_disabled() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let schedules = schedules("2026-06-05T11:00:00Z").await;
+    schedules.tick_at("2026-06-05T11:00:00Z").await;
+    schedules.trust(false);
+    schedules.tick_at("2026-06-05T11:01:00Z").await;
+    // Saved while untrustworthy, so no pass sees them before they pass.
+    let long_ago = schedules
+        .automation(json!([{ "kind": "oneOff", "date": "2026-06-05", "time": "08:00" }]))
+        .await;
+    let just_now = schedules
+        .automation(json!([{ "kind": "oneOff", "date": "2026-06-05", "time": "08:30" }]))
+        .await;
+    schedules.tick_at("2026-06-05T12:35:00Z").await;
+
+    schedules.trust(true);
+    schedules.tick_at("2026-06-05T12:40:00Z").await;
+    schedules.tick_at("2026-06-05T12:41:00Z").await;
+
+    assert_eq!(
+        schedules.runs(&long_ago).await,
+        vec![skipped("2026-06-05T12:00:00Z", "missed")]
+    );
+    assert_eq!(
+        schedules.runs(&just_now).await,
+        vec![ran("2026-06-05T12:30:00Z", "late")]
+    );
+    assert_eq!(schedules.get(&long_ago).await["enabled"], false);
+    assert_eq!(schedules.get(&just_now).await["enabled"], false);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn clearing_the_home_location_flags_sun_automations_and_skips_their_runs() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let schedules = schedules("2026-06-01T10:50:00Z").await;
