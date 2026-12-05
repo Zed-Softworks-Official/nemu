@@ -404,10 +404,10 @@ impl CapabilityPushes {
 }
 
 /// Whether a Home event goes to the watches. The Protocol-neutral
-/// commissioning step, Automation changes and finished runs (ids only) and
-/// the Home setting changes do: capability changes come from their own
-/// subscription, and the older commissioning and interview events carry free
-/// text, so they stay on the LAN WebSocket.
+/// commissioning step, Automation changes and finished runs (ids only), and
+/// the Home setting and Automation attention changes do: capability changes
+/// come from their own subscription, and the older commissioning and
+/// interview events carry free text, so they stay on the LAN WebSocket.
 fn relay_pushes(event: &DeviceEvent) -> bool {
     matches!(
         event,
@@ -416,5 +416,6 @@ fn relay_pushes(event: &DeviceEvent) -> bool {
             | DeviceEvent::AutomationRunFinished { .. }
             | DeviceEvent::HomeTimezoneChanged
             | DeviceEvent::HomeLocationChanged
+            | DeviceEvent::AutomationAttentionChanged
     )
 }
