@@ -287,6 +287,7 @@ async fn each_change_to_the_home_timezone_or_location_is_audited_with_its_owner(
         // Unchanged: nothing to audit.
         json!({ "type": "setHomeTimezone", "timezone": "Europe/London" }),
         json!({ "type": "setHomeLocation", "latitude": 51.5, "longitude": -0.1 }),
+        json!({ "type": "setHomeLocation", "latitude": 51.6, "longitude": -0.1 }),
         json!({ "type": "clearHomeLocation" }),
         // Already clear: nothing to audit.
         json!({ "type": "clearHomeLocation" }),
@@ -312,7 +313,31 @@ async fn each_change_to_the_home_timezone_or_location_is_audited_with_its_owner(
         [
             ("home_location_change", "owner-1"),
             ("home_location_change", "owner-1"),
+            ("home_location_change", "owner-1"),
             ("home_timezone_change", "owner-1"),
+        ],
+        "{records:#?}"
+    );
+    // The audit log keeps a year of records, so it never says where the
+    // Home is: clearing the location withdraws it (story 54).
+    let locations: Vec<(&Value, &Value)> = records
+        .iter()
+        .filter(|record| record["kind"] == "home_location_change")
+        .take(3)
+        .map(|record| (&record["summary"], &record["detail"]))
+        .collect();
+    assert_eq!(
+        locations,
+        [
+            (
+                &json!("Home location cleared"),
+                &json!({ "action": "cleared" })
+            ),
+            (
+                &json!("Home location changed"),
+                &json!({ "action": "changed" })
+            ),
+            (&json!("Home location set"), &json!({ "action": "set" })),
         ],
         "{records:#?}"
     );
