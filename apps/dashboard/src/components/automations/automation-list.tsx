@@ -1,10 +1,12 @@
 'use client'
 
 import { useController } from '@nemu/controller'
+import { useStateFieldsIfAny } from '@nemu/controller/automation-hooks'
 import {
     instantText,
     needsAttentionText,
     runResultText,
+    type TextLookup,
     triggersSummary,
 } from '@nemu/controller/automation-text'
 import { AUTOMATION_LIMITS, type AutomationSummary } from '@nemu/protocol'
@@ -31,6 +33,7 @@ import {
 /** Every Automation in the Home, kept current by Automation pushes. */
 export function AutomationList() {
     const { listAutomations } = useController()
+    const lookup: TextLookup = { fields: useStateFieldsIfAny() }
     const [automations, setAutomations] = useState<AutomationSummary[] | null>(
         null
     )
@@ -119,6 +122,7 @@ export function AutomationList() {
                     <AutomationRow
                         automation={automation}
                         key={automation.id}
+                        lookup={lookup}
                     />
                 ))}
             </ul>
@@ -126,7 +130,13 @@ export function AutomationList() {
     )
 }
 
-function AutomationRow({ automation }: { automation: AutomationSummary }) {
+function AutomationRow({
+    automation,
+    lookup,
+}: {
+    automation: AutomationSummary
+    lookup: TextLookup
+}) {
     const { timezone } = useHomeClock()
     const { lastRun, needsAttention } = automation
     return (
@@ -145,7 +155,8 @@ function AutomationRow({ automation }: { automation: AutomationSummary }) {
             <p className="text-sm">
                 {triggersSummary(
                     automation.firstTrigger,
-                    automation.triggerKinds.length
+                    automation.triggerKinds.length,
+                    lookup
                 )}
             </p>
             <p className="text-muted-foreground text-xs">

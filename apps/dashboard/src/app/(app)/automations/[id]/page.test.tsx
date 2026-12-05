@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
     automationHome,
+    DOOR_OPEN,
     HEATER_PLUG_ID,
     MORNING_LIGHT,
     PORCH_LIGHT_ID,
@@ -88,14 +89,38 @@ describe.each([
         ).toBeInTheDocument()
         expect(screen.getByText('On Mon, Tue')).toBeInTheDocument()
         expect(
-            screen.getByText('Set Porch Light on/off to ON')
+            screen.getByText('Set Porch Light on/off to on')
         ).toBeInTheDocument()
         expect(
-            screen.getByText('Set Heater Plug on/off to OFF')
+            screen.getByText('Set Heater Plug on/off to off')
         ).toBeInTheDocument()
         expect(screen.getByText('Created by Fake Account')).toBeInTheDocument()
         expect(
             screen.getByText('Last edited by Fake Account')
+        ).toBeInTheDocument()
+    })
+
+    it('shows values in words, and numbers with their units', async () => {
+        const controller = automationHome({ lanReachable })
+        const automation = controller.automations.create({
+            ...DOOR_OPEN,
+            name: 'Morning light',
+            conditions: [
+                {
+                    kind: 'state',
+                    deviceId: HEATER_PLUG_ID,
+                    field: 'power',
+                    match: { kind: 'below', threshold: 100 },
+                },
+            ],
+        })
+        await renderDetails(controller, automation.id)
+
+        expect(
+            screen.getByText('When Front Door contact is open for 10 minutes')
+        ).toBeInTheDocument()
+        expect(
+            await screen.findByText('Heater Plug power is below 100 W')
         ).toBeInTheDocument()
     })
 

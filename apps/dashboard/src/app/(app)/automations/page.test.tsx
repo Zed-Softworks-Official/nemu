@@ -51,7 +51,7 @@ describe.each([
         const doorRow = row('Door opens')
         expect(
             within(doorRow).getByText(
-                'When Front Door contact is false for 10 minutes'
+                'When Front Door contact is open for 10 minutes'
             )
         ).toBeInTheDocument()
         expect(within(doorRow).getByText('Off')).toBeInTheDocument()

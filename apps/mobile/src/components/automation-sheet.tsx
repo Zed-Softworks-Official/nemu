@@ -1,4 +1,6 @@
 import { useController, useControllerFeature } from '@nemu/controller'
+import { mergeRuns } from '@nemu/controller/automation-draft'
+import { useStateFieldsIfAny } from '@nemu/controller/automation-hooks'
 import {
     actionText,
     commandOutcomeText,
@@ -192,6 +194,7 @@ function Overview({
     const [error, setError] = useState<string | null>(null)
     const [confirmDelete, setConfirmDelete] = useState(false)
     const [ranNow, setRanNow] = useState(0)
+    const fields = useStateFieldsIfAny()
 
     async function run(work: () => Promise<void>) {
         setBusy(true)
@@ -297,7 +300,7 @@ function Overview({
             <SheetSection title="When">
                 {automation.triggers.map((trigger) => (
                     <Text className="text-foreground" key={trigger.id}>
-                        {triggerText(trigger)}
+                        {triggerText(trigger, { fields })}
                     </Text>
                 ))}
             </SheetSection>
@@ -309,7 +312,7 @@ function Overview({
                             // Conditions have no ids; their order is fixed.
                             key={`${condition.kind}-${index}`}
                         >
-                            {conditionText(condition)}
+                            {conditionText(condition, { fields })}
                         </Text>
                     ))}
                 </SheetSection>
@@ -320,7 +323,7 @@ function Overview({
                         className="text-foreground"
                         key={`${action.deviceId}-${index}`}
                     >
-                        {actionText(action)}
+                        {actionText(action, { fields })}
                     </Text>
                 ))}
             </SheetSection>
@@ -344,15 +347,6 @@ function Overview({
             />
         </>
     )
-}
-
-/** Newer runs first, each run once, the fresher copy winning. */
-function mergeRuns(
-    fresh: readonly AutomationRun[],
-    older: readonly AutomationRun[]
-): AutomationRun[] {
-    const seen = new Set(fresh.map((run) => run.id))
-    return [...fresh, ...older.filter((run) => !seen.has(run.id))]
 }
 
 type Runs = { runs: AutomationRun[]; cursor: string | null }
