@@ -405,6 +405,23 @@ fn fingerprint(trigger: &Trigger, location: Option<schedule::HomeLocation>) -> J
 }
 
 /// The schedule of a Time trigger; `None` for a State trigger.
+/// Whether the triggers are all one-offs whose times have passed at `now`,
+/// so the Automation could never run again (story 14). With no Home
+/// timezone nothing is due, and saving says so instead.
+pub(crate) fn one_offs_passed(
+    triggers: &[Trigger],
+    periods: &[TimezonePeriod],
+    now: DateTime<Utc>,
+) -> bool {
+    !triggers.is_empty()
+        && triggers.iter().all(|trigger| {
+            trigger.kind() == TriggerKind::OneOff
+                && time_trigger(trigger).is_some_and(|once| {
+                    matches!(schedule::next_due(&once, periods, None, now), Ok(None))
+                })
+        })
+}
+
 fn time_trigger(trigger: &Trigger) -> Option<TimeTrigger> {
     match trigger {
         Trigger::Time { time, weekdays, .. } => Some(TimeTrigger::Weekly {

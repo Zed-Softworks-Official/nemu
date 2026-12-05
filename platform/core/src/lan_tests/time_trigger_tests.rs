@@ -12,7 +12,7 @@ use std::sync::Arc;
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{Value, json};
 
-use super::fixture::{Client, Home, body_of};
+use super::fixture::{Client, Home, body_of, code};
 use super::system_status_tests::{Household, household};
 use nemu_home::automations::AutomationEngine;
 use nemu_home::automations::engine::ManualClock;
@@ -310,6 +310,52 @@ async fn a_one_off_runs_once_then_disables_its_automation_which_keeps_its_runs()
     let listed = &body_of(list, "automations")["automations"][0];
     assert_eq!(listed["id"], automation_id.as_str(), "{listed}");
     assert_eq!(listed["lastRun"]["result"], "onTime", "{listed}");
+
+    // Story 14: it would never run again, so turning it back on is refused
+    // until it has a later time; saving it disabled still works.
+    let enable = json!({ "type": "setAutomationEnabled", "automationId": automation_id,
+        "enabled": true });
+    let refused = schedules.home.ask(&schedules.owner, enable.clone()).await;
+    assert_eq!(code(&refused), "one_off_passed", "{refused}");
+    assert_eq!(schedules.get(&automation_id).await["enabled"], false);
+    let stored = schedules.get(&automation_id).await;
+    let mut edited = json!({
+        "name": stored["name"],
+        "enabled": false,
+        "triggers": stored["triggers"],
+        "conditions": [],
+        "actions": [{ "deviceId": schedules.lamp.id, "payload": { "state": "ON" } }],
+    });
+    let save = |automation: &Value| {
+        json!({ "type": "updateAutomation", "automationId": automation_id,
+            "automation": automation })
+    };
+    edited["enabled"] = json!(true);
+    let refused = schedules.home.ask(&schedules.owner, save(&edited)).await;
+    assert_eq!(code(&refused), "one_off_passed", "{refused}");
+    edited["triggers"][0]["date"] = json!("2026-06-07");
+    let saved = schedules.home.ask(&schedules.owner, save(&edited)).await;
+    assert_eq!(body_of(saved, "automation")["automation"]["enabled"], true);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_one_off_whose_time_has_passed_is_refused_unless_saved_disabled() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let schedules = schedules("2026-06-05T13:00:00Z").await;
+    let create = |enabled: bool| {
+        json!({ "type": "createAutomation", "automation": {
+            "name": "Lamp on",
+            "enabled": enabled,
+            "triggers": [{ "kind": "oneOff", "date": "2026-06-05", "time": "08:00" }],
+            "conditions": [],
+            "actions": [{ "deviceId": schedules.lamp.id, "payload": { "state": "ON" } }],
+        }})
+    };
+    let refused = schedules.home.ask(&schedules.owner, create(true)).await;
+    assert_eq!(code(&refused), "one_off_passed", "{refused}");
+    let saved = schedules.home.ask(&schedules.owner, create(false)).await;
+    assert_eq!(body_of(saved, "automation")["automation"]["enabled"], false);
 }
 
 #[tokio::test]
