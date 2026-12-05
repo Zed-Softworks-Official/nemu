@@ -97,7 +97,9 @@ pub trait TriggerSource: Send + Sync {
 pub struct AutomationEngine {
     clock: Arc<dyn Clock>,
     sources: Vec<Arc<dyn TriggerSource>>,
-    /// The State trigger source, also in `sources`.
+    /// The State trigger source, also in `sources`, kept for tests that
+    /// count its database reads.
+    #[cfg(any(test, feature = "test-support"))]
     state_triggers: Arc<state_triggers::StateTriggers>,
     /// When each Automation ran in the last [`RATE_WINDOW`], oldest first.
     recent_runs: Mutex<HashMap<Uuid, VecDeque<DateTime<Utc>>>>,
@@ -127,6 +129,7 @@ impl AutomationEngine {
                 Arc::new(time_triggers::TimeTriggers::default()),
                 state_triggers.clone(),
             ],
+            #[cfg(any(test, feature = "test-support"))]
             state_triggers,
             recent_runs: Mutex::default(),
         }
