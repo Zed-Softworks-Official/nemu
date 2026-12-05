@@ -452,9 +452,44 @@ export function roundCoordinate(value: number): number {
     return (Math.sign(value) * Math.round(Math.abs(value) * 100)) / 100
 }
 
+/**
+ * What one Device state field holds: a boolean, one of a set of values, or a
+ * number (within `range` when the Device has one).
+ */
+export const stateFieldValueSchema = z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('boolean') }),
+    z.object({ kind: z.literal('enum'), values: z.array(z.string()) }),
+    z.object({
+        kind: z.literal('numeric'),
+        range: z.object({ min: z.number(), max: z.number() }).optional(),
+        unit: z.string().optional(),
+    }),
+])
+export type StateFieldValue = z.infer<typeof stateFieldValueSchema>
+
+/**
+ * One Device state field. An `observable` field can drive a State trigger or
+ * condition; a `settable` one can be set by an action, to absolute values
+ * only.
+ */
+export const stateFieldSchema = z.object({
+    name: z.string(),
+    observable: z.boolean(),
+    settable: z.boolean(),
+    value: stateFieldValueSchema,
+})
+export type StateField = z.infer<typeof stateFieldSchema>
+
+export const deviceStateFieldsSchema = z.object({
+    deviceId: z.string().uuid(),
+    fields: z.array(stateFieldSchema),
+})
+export type DeviceStateFields = z.infer<typeof deviceStateFieldsSchema>
+
 const automationIdField = { automationId: z.string().uuid() }
 
 export const automationRequestSchemas = [
+    z.object({ type: z.literal('listDeviceStateFields') }),
     z.object({ type: z.literal('listAutomations') }),
     z.object({ type: z.literal('getAutomation'), ...automationIdField }),
     z.object({
@@ -497,6 +532,7 @@ export const automationRequestSchemas = [
 
 /** Requests that only read: they go in the client's Relay read list. */
 export const AUTOMATION_READ_REQUESTS = [
+    'listDeviceStateFields',
     'listAutomations',
     'getAutomation',
     'listAutomationRuns',
@@ -506,6 +542,10 @@ export const AUTOMATION_READ_REQUESTS = [
 ] as const
 
 export const automationReplySchemas = [
+    z.object({
+        type: z.literal('deviceStateFields'),
+        devices: z.array(deviceStateFieldsSchema),
+    }),
     z.object({
         type: z.literal('automations'),
         automations: z.array(automationSummarySchema),

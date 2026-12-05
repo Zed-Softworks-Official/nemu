@@ -19,6 +19,7 @@ import type {
     Device,
     DeviceCommand,
     DeviceEvent,
+    DeviceStateFields,
     HealthTrendPage,
     HistoryQuery,
     HistoryQueryRead,
@@ -157,6 +158,8 @@ export interface ControllerTransport {
      * Relay. Only on a Controller whose session announces `automations`.
      */
     listAutomations?(): Promise<AutomationSummary[]>
+    /** What each Device reports and accepts. */
+    listDeviceStateFields?(): Promise<DeviceStateFields[]>
     getAutomation?(automationId: string): Promise<Automation>
     createAutomation?(automation: AutomationInput): Promise<Automation>
     updateAutomation?(
