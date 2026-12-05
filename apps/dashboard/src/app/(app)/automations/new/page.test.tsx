@@ -4,6 +4,10 @@ import { screen, waitFor, within } from '@testing-library/react'
 import userEvent, { type UserEvent } from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+    chooseOption,
+    optionNames,
+} from '~/components/automations/select-testing'
+import {
     automationHome,
     FRONT_DOOR_ID,
     HEATER_PLUG_ID,
@@ -46,8 +50,12 @@ function saveButton(): HTMLElement {
 async function nameAndAction(user: UserEvent, name = 'Porch on') {
     await user.type(screen.getByLabelText('Name'), name)
     const action = part('Action 1')
-    expect(within(action).getByLabelText('Device')).toHaveValue(PORCH_LIGHT_ID)
-    expect(within(action).getByLabelText('On/off value')).toHaveValue('ON')
+    expect(within(action).getByLabelText('Device')).toHaveTextContent(
+        'Porch Light'
+    )
+    expect(within(action).getByLabelText('On/off value')).toHaveTextContent(
+        'On'
+    )
 }
 
 /** Saves and returns what reached the Controller. */
@@ -66,22 +74,22 @@ async function save(
 }
 
 async function chooseTrigger(user: UserEvent, kind: string) {
-    await user.selectOptions(within(part('Trigger 1')).getByLabelText('Kind'), [
-        kind,
-    ])
+    await chooseOption(
+        user,
+        within(part('Trigger 1')).getByLabelText('Kind'),
+        kind
+    )
 }
 
 async function chooseStateTrigger(
     user: UserEvent,
-    deviceId: string,
+    device: string,
     field: string
 ) {
-    await chooseTrigger(user, 'state')
+    await chooseTrigger(user, 'Device state')
     const trigger = part('Trigger 1')
-    await user.selectOptions(within(trigger).getByLabelText('Device'), [
-        deviceId,
-    ])
-    await user.selectOptions(within(trigger).getByLabelText('Field'), [field])
+    await chooseOption(user, within(trigger).getByLabelText('Device'), device)
+    await chooseOption(user, within(trigger).getByLabelText('Field'), field)
 }
 
 describe.each([
@@ -137,7 +145,7 @@ describe('The trigger editor', () => {
         const controller = automationHome()
         const user = await renderEditor(controller)
         await nameAndAction(user)
-        await chooseTrigger(user, 'oneOff')
+        await chooseTrigger(user, 'One-off date and time')
 
         const trigger = part('Trigger 1')
         const date = within(trigger).getByLabelText('Date')
@@ -153,11 +161,11 @@ describe('The trigger editor', () => {
     })
 
     it('offers sunrise and sunset only once the Home location is set', async () => {
-        await renderEditor(automationHome())
+        const user = await renderEditor(automationHome())
         const kinds = within(part('Trigger 1')).getByLabelText('Kind')
-        expect(
-            within(kinds).queryByRole('option', { name: 'Sunrise or sunset' })
-        ).toBeNull()
+        expect(await optionNames(user, kinds)).not.toContain(
+            'Sunrise or sunset'
+        )
     })
 
     it('saves sunset with an offset', async () => {
@@ -165,12 +173,14 @@ describe('The trigger editor', () => {
         controller.automations.location = { latitude: 51.51, longitude: -0.13 }
         const user = await renderEditor(controller)
         await nameAndAction(user)
-        await chooseTrigger(user, 'sun')
+        await chooseTrigger(user, 'Sunrise or sunset')
 
         const trigger = part('Trigger 1')
-        await user.selectOptions(within(trigger).getByLabelText('Event'), [
-            'sunset',
-        ])
+        await chooseOption(
+            user,
+            within(trigger).getByLabelText('Event'),
+            'Sunset'
+        )
         const offset = within(trigger).getByLabelText('Offset (minutes)')
         await user.clear(offset)
         await user.type(offset, '-30')
@@ -185,7 +195,7 @@ describe('The trigger editor', () => {
         controller.automations.location = { latitude: 51.51, longitude: -0.13 }
         const user = await renderEditor(controller)
         await nameAndAction(user)
-        await chooseTrigger(user, 'sun')
+        await chooseTrigger(user, 'Sunrise or sunset')
         const offset = within(part('Trigger 1')).getByLabelText(
             'Offset (minutes)'
         )
@@ -204,23 +214,14 @@ describe('The trigger editor', () => {
         const controller = automationHome()
         const user = await renderEditor(controller)
         await nameAndAction(user)
-        await chooseStateTrigger(user, FRONT_DOOR_ID, 'contact')
+        await chooseStateTrigger(user, 'Front Door', 'Contact')
 
         const trigger = part('Trigger 1')
         const match = within(trigger).getByLabelText('Match')
-        expect(
-            within(match)
-                .getAllByRole('option')
-                .map((option) => option.textContent)
-        ).toEqual(['is'])
-        expect(
-            within(within(trigger).getByLabelText('Value'))
-                .getAllByRole('option')
-                .map((option) => option.textContent)
-        ).toEqual(['Closed', 'Open'])
-        await user.selectOptions(within(trigger).getByLabelText('Value'), [
-            'false',
-        ])
+        expect(await optionNames(user, match)).toEqual(['is'])
+        const value = within(trigger).getByLabelText('Value')
+        expect(await optionNames(user, value)).toEqual(['Closed', 'Open'])
+        await chooseOption(user, value, 'Open')
         await user.type(
             within(trigger).getByLabelText('Only after it holds for (minutes)'),
             '10'
@@ -241,12 +242,14 @@ describe('The trigger editor', () => {
         const controller = automationHome()
         const user = await renderEditor(controller)
         await nameAndAction(user)
-        await chooseStateTrigger(user, HEATER_PLUG_ID, 'power')
+        await chooseStateTrigger(user, 'Heater Plug', 'Power')
 
         const trigger = part('Trigger 1')
-        await user.selectOptions(within(trigger).getByLabelText('Match'), [
-            'above',
-        ])
+        await chooseOption(
+            user,
+            within(trigger).getByLabelText('Match'),
+            'goes above'
+        )
         const threshold = within(trigger).getByLabelText('Value (W)')
         await user.clear(threshold)
         await user.type(threshold, '100')
@@ -264,18 +267,19 @@ describe('The trigger editor', () => {
 
     it('offers only Devices and fields that report state', async () => {
         const user = await renderEditor(automationHome())
-        await chooseTrigger(user, 'state')
+        await chooseTrigger(user, 'Device state')
         const trigger = part('Trigger 1')
 
-        await user.selectOptions(within(trigger).getByLabelText('Device'), [
-            STRIP_ID,
-        ])
+        await chooseOption(
+            user,
+            within(trigger).getByLabelText('Device'),
+            'Desk Strip'
+        )
         const fields = within(trigger).getByLabelText('Field')
-        expect(
-            within(fields)
-                .getAllByRole('option')
-                .map((option) => option.textContent)
-        ).toEqual(['Outlet 1', 'Outlet 2'])
+        expect(await optionNames(user, fields)).toEqual([
+            'Outlet 1',
+            'Outlet 2',
+        ])
     })
 
     it('explains the trigger limit', async () => {
@@ -299,9 +303,10 @@ describe('The trigger editor', () => {
 describe('The condition editor', () => {
     async function addCondition(user: UserEvent, kind: string) {
         await user.click(screen.getByRole('button', { name: 'Add condition' }))
-        await user.selectOptions(
+        await chooseOption(
+            user,
             within(part('Condition 1')).getByLabelText('Kind'),
-            [kind]
+            kind
         )
         return part('Condition 1')
     }
@@ -310,7 +315,7 @@ describe('The condition editor', () => {
         const controller = automationHome()
         const user = await renderEditor(controller)
         await nameAndAction(user)
-        const condition = await addCondition(user, 'timeWindow')
+        const condition = await addCondition(user, 'Time window')
 
         const start = within(condition).getByLabelText('Start time')
         await user.clear(start)
@@ -333,15 +338,18 @@ describe('The condition editor', () => {
         controller.automations.location = { latitude: 51.51, longitude: -0.13 }
         const user = await renderEditor(controller)
         await nameAndAction(user)
-        const condition = await addCondition(user, 'timeWindow')
+        const condition = await addCondition(user, 'Time window')
 
-        await user.selectOptions(
+        await chooseOption(
+            user,
             within(condition).getByLabelText('Starts at'),
-            ['sunset']
+            'Sunset'
         )
-        await user.selectOptions(within(condition).getByLabelText('Ends at'), [
-            'sunrise',
-        ])
+        await chooseOption(
+            user,
+            within(condition).getByLabelText('Ends at'),
+            'Sunrise'
+        )
 
         expect((await save(user, controller)).conditions).toEqual([
             {
@@ -355,7 +363,7 @@ describe('The condition editor', () => {
     it('refuses a window that starts and ends at the same time', async () => {
         const user = await renderEditor(automationHome())
         await nameAndAction(user)
-        const condition = await addCondition(user, 'timeWindow')
+        const condition = await addCondition(user, 'Time window')
         const end = within(condition).getByLabelText('End time')
         await user.clear(end)
         await user.type(end, '22:00')
@@ -375,7 +383,7 @@ describe('The condition editor', () => {
         const controller = automationHome()
         const user = await renderEditor(controller)
         await nameAndAction(user)
-        const condition = await addCondition(user, 'weekdays')
+        const condition = await addCondition(user, 'Weekdays')
         for (const day of ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']) {
             await user.click(within(condition).getByLabelText(day))
         }
@@ -389,20 +397,20 @@ describe('The condition editor', () => {
         const controller = automationHome()
         const user = await renderEditor(controller)
         await nameAndAction(user)
-        const condition = await addCondition(user, 'state')
-        await user.selectOptions(within(condition).getByLabelText('Device'), [
-            PORCH_LIGHT_ID,
-        ])
-        await user.selectOptions(within(condition).getByLabelText('Field'), [
-            'state',
-        ])
+        const condition = await addCondition(user, 'Device state')
+        await chooseOption(
+            user,
+            within(condition).getByLabelText('Device'),
+            'Porch Light'
+        )
+        await chooseOption(
+            user,
+            within(condition).getByLabelText('Field'),
+            'On/off'
+        )
         const value = within(condition).getByLabelText('Value')
-        expect(
-            within(value)
-                .getAllByRole('option')
-                .map((option) => option.textContent)
-        ).toEqual(['On', 'Off'])
-        await user.selectOptions(value, ['OFF'])
+        expect(await optionNames(user, value)).toEqual(['On', 'Off'])
+        await chooseOption(user, value, 'Off')
 
         expect((await save(user, controller)).conditions).toMatchObject([
             {
@@ -420,18 +428,13 @@ describe('The action editor', () => {
         const user = await renderEditor(automationHome())
         const action = part('Action 1')
         const devices = within(action).getByLabelText('Device')
-        expect(
-            within(devices)
-                .getAllByRole('option')
-                .map((option) => option.textContent)
-        ).toEqual([
-            'Choose a Device',
+        expect(await optionNames(user, devices)).toEqual([
             'Desk Strip',
             'Heater Plug',
             'Porch Light',
         ])
 
-        await user.selectOptions(devices, [HEATER_PLUG_ID])
+        await chooseOption(user, devices, 'Heater Plug')
         expect(within(action).getByLabelText('Set On/off')).toBeInTheDocument()
         expect(within(action).queryByLabelText('Set Power')).toBeNull()
     })
@@ -466,18 +469,21 @@ describe('The action editor', () => {
         const user = await renderEditor(controller)
         await user.type(screen.getByLabelText('Name'), 'Desk off')
         const action = part('Action 1')
-        await user.selectOptions(within(action).getByLabelText('Device'), [
-            STRIP_ID,
-        ])
+        await chooseOption(
+            user,
+            within(action).getByLabelText('Device'),
+            'Desk Strip'
+        )
         await user.click(within(action).getByLabelText('Set Outlet 1'))
         expect(within(action).getByLabelText('Set On/off')).not.toBeChecked()
         await user.click(within(action).getByLabelText('Set Outlet 2'))
 
         // Setting an outlet sets only that outlet.
         expect(within(action).getByLabelText('Set Outlet 1')).not.toBeChecked()
-        await user.selectOptions(
+        await chooseOption(
+            user,
             within(action).getByLabelText('Outlet 2 value'),
-            ['OFF']
+            'Off'
         )
         expect((await save(user, controller)).actions).toMatchObject([
             { deviceId: STRIP_ID, payload: { outlet_2: 'OFF' } },
@@ -522,11 +528,7 @@ describe('Saving an Automation', () => {
         await nameAndAction(user)
 
         const kinds = within(part('Trigger 1')).getByLabelText('Kind')
-        expect(
-            within(kinds)
-                .getAllByRole('option')
-                .map((option) => option.textContent)
-        ).toEqual(['Device state'])
+        expect(await optionNames(user, kinds)).toEqual(['Device state'])
         expect(
             screen.getByRole('link', { name: 'Home settings' })
         ).toHaveAttribute('href', '/settings')
@@ -536,11 +538,9 @@ describe('Saving an Automation', () => {
         const conditionKinds = within(part('Condition 1')).getByLabelText(
             'Kind'
         )
-        expect(
-            within(conditionKinds)
-                .getAllByRole('option')
-                .map((option) => option.textContent)
-        ).toEqual(['Device state'])
+        expect(await optionNames(user, conditionKinds)).toEqual([
+            'Device state',
+        ])
     })
 
     it('reads times in the Home timezone', async () => {
