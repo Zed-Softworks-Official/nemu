@@ -136,7 +136,7 @@ impl TestHome {
             RestoreRequest {
                 key: BackupPrivateKey::new(key_bytes(key), key.generation()),
             },
-            &mut &archive[..],
+            &mut std::io::Cursor::new(archive),
         )
         .map(|summary| summary.migrated)
     }
@@ -319,7 +319,7 @@ fn a_restore_that_fails_partway_leaves_the_previous_home_running() {
     let (archive, _) = source.back_up(&key, &mut FakeCore::default());
 
     type Failure = fn(&TestHome, &[u8]) -> Vec<u8>;
-    let failures: [(&str, Failure); 3] = [
+    let failures: [(&str, Failure); 2] = [
         ("start", |home, archive| {
             home.runtime.fail_next("start");
             archive.to_vec()
@@ -327,9 +327,6 @@ fn a_restore_that_fails_partway_leaves_the_previous_home_running() {
         ("gate", |home, archive| {
             home.health.set_healthy(false);
             archive.to_vec()
-        }),
-        ("truncated", |_, archive| {
-            archive[..archive.len() - 20_000].to_vec()
         }),
     ];
     for (label, fail) in failures {
@@ -358,6 +355,54 @@ fn a_restore_that_fails_partway_leaves_the_previous_home_running() {
                 .restore_from(&archive_ok(&source, &key), &key)
                 .is_err()
         );
+    }
+}
+
+/// NEM-477: every chunk is authenticated, and the end checked, before the
+/// Home stops, so a damaged or cut-off archive leaves it running untouched.
+#[test]
+#[ignore = "needs CAPABILITY_TEST_DATABASE_URL"]
+fn a_damaged_archive_is_refused_before_the_home_stops() {
+    let source = TestHome::populated("damaged_source", 1);
+    let key = owner_key();
+    let (archive, _) = source.back_up(&key, &mut FakeCore::default());
+
+    type Damage = fn(&[u8]) -> Vec<u8>;
+    let damages: [(&str, Damage, ArchiveError); 3] = [
+        (
+            "flipped tail",
+            |archive| {
+                let mut damaged = archive.to_vec();
+                let at = damaged.len() - 100;
+                damaged[at] ^= 0x01;
+                damaged
+            },
+            ArchiveError::Corrupt,
+        ),
+        (
+            "truncated",
+            |archive| archive[..archive.len() - 20_000].to_vec(),
+            ArchiveError::Truncated,
+        ),
+        (
+            "trailing data",
+            |archive| [archive, b"more"].concat(),
+            ArchiveError::Corrupt,
+        ),
+    ];
+    for (label, damage, expected) in damages {
+        let target = TestHome::populated(&format!("damaged_target_{}", label.replace(' ', "_")), 2);
+        let previous = target.contents();
+
+        let result = target.restore_from(&damage(&archive), &key);
+
+        assert_eq!(result, Err(RestoreError::Archive(expected)), "{label}");
+        assert!(
+            target.runtime.log().is_empty(),
+            "{label}: nothing was stopped"
+        );
+        assert!(!updater::maintenance_mode(&target.dir), "{label}");
+        assert_same(&target.contents(), &previous, label);
     }
 }
 
@@ -454,7 +499,7 @@ fn a_wrong_key_is_refused_before_the_home_stops() {
         RestoreRequest {
             key: BackupPrivateKey::new([7; 32], 3),
         },
-        &mut archive.as_slice(),
+        &mut std::io::Cursor::new(archive),
     );
 
     assert_eq!(result, Err(RestoreError::Archive(ArchiveError::WrongKey)));
