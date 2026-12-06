@@ -1,6 +1,7 @@
 import { auth } from '@clerk/nextjs/server'
 import { SidebarInset, SidebarProvider } from '@nemu/ui/components/sidebar'
 import { AutomationBanners } from '~/components/automations/automation-banners'
+import { CloudBackupBanner } from '~/components/backups/cloud-backup-banner'
 import { ChannelRedirect } from '~/components/channel-redirect'
 import { Header } from '~/components/header/header'
 import { PairingGate } from '~/components/pairing-gate'
@@ -32,6 +33,7 @@ export default async function AppLayout({
                             <SidebarInset className="md:peer-data-[variant=inset]:peer-data-[state=collapsed]:ml-3 md:peer-data-[variant=inset]:m-3 md:peer-data-[variant=inset]:ml-0 md:peer-data-[variant=inset]:rounded-sm md:peer-data-[variant=inset]:border md:peer-data-[variant=inset]:border-border md:peer-data-[variant=inset]:shadow-lg">
                                 <Header />
                                 <div className="flex flex-1 flex-col p-5">
+                                    <CloudBackupBanner />
                                     <AutomationBanners />
                                     {children}
                                 </div>

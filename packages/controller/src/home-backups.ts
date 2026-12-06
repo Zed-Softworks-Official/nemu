@@ -335,6 +335,21 @@ export function keyFields(key: RestoreKey | null | undefined) {
 
 export const signedRefusal = (error: unknown) => error instanceof SignedRefusal
 
+/**
+ * Throws once the connection learned it must pair again, as when a restored
+ * Home doesn't know this Access Client because it paired after the backup
+ * was taken: no outcome read will ever be answered.
+ */
+export function refuseIfUnpaired(connection: ControllerConnection): void {
+    const loss = connection.getPairingLoss()
+    if (loss) {
+        throw new SignedRefusal(
+            loss.reason,
+            'The Controller no longer knows this device. Pair it again at home.'
+        )
+    }
+}
+
 export type RestoreBackupFileInput = WaitForOutcomeOptions & {
     file: Uint8Array
     /**
@@ -382,7 +397,10 @@ export async function restoreBackupFile(
     )
     input.onStarted?.()
     return await waitForOutcome(
-        () => connection.getRestoreOutcome(),
+        async () => {
+            refuseIfUnpaired(connection)
+            return await connection.getRestoreOutcome()
+        },
         (outcome): outcome is FinishedRestore => differs(outcome, previous),
         // Core restarted, so the link it answered on is gone.
         { ...input, reconnect: () => connection.reprobe() },

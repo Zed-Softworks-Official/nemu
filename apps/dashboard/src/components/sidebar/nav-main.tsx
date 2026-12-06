@@ -16,7 +16,9 @@ export function NavMain() {
     const pathname = usePathname()
     const session = useControllerSession()
     const items = navigation.filter(
-        (item) => !item.feature || session?.features.includes(item.feature)
+        (item) =>
+            (!item.feature || session?.features.includes(item.feature)) &&
+            (!item.ownersOnly || session?.role === 'owner')
     )
 
     return (

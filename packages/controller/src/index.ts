@@ -52,6 +52,25 @@ export {
     createSecretBackupKeyStore,
     syncBackupKey,
 } from './backup-key.ts'
+export {
+    type BackupActions,
+    type BackupEntry,
+    type BackupsOverview,
+    backupActionsOver,
+    type CloudBackupPlanState,
+    type CloudBackupSource,
+    cloudBackupPlanState,
+    deleteCloudBackup,
+    downloadCloudBackup,
+    isLastCloudBackup,
+    LOCAL_LINK_ONLY_BACKUP_ACTIONS,
+    lastBackupSummary,
+    loadBackups,
+    OLD_FILES_KEEP_OLD_KEY,
+    PAIR_AGAIN_AFTER_RESTORE,
+    restoreDroppedThisClient,
+    retentionLabel,
+} from './backups.ts'
 export type {
     ChannelHandoffGrant,
     ChannelHandoffOffer,

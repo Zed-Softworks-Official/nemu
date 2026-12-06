@@ -22,7 +22,7 @@ function FeaturesRead() {
     )
 }
 
-function renderNav(features?: string[]) {
+function renderNav(features?: string[], role?: 'owner' | 'member') {
     renderWithController(
         <SidebarProvider>
             <NavMain />
@@ -32,6 +32,7 @@ function renderNav(features?: string[]) {
             controllerId: 'lake',
             acceptedAccessClients: [DASHBOARD_ACCESS_CLIENT_ID],
             ...(features ? { features } : {}),
+            ...(role ? { role } : {}),
         })
     )
 }
@@ -73,6 +74,23 @@ describe('Main navigation', () => {
         const system = screen.getByRole('link', { name: 'System' })
         expect(system).toHaveAttribute('href', '/system')
         expect(activeLinks()).toEqual(['System'])
+    })
+
+    it('links Owners to the Backups page and hides it from Members', async () => {
+        pathname = '/backups'
+        renderNav(undefined, 'owner')
+
+        const backups = await screen.findByRole('link', { name: 'Backups' })
+        expect(backups).toHaveAttribute('href', '/backups')
+        expect(activeLinks()).toEqual(['Backups'])
+    })
+
+    it('shows a Member no Backups link', async () => {
+        pathname = '/system'
+        renderNav(undefined, 'member')
+
+        await screen.findByText('Features read')
+        expect(screen.queryByRole('link', { name: 'Backups' })).toBeNull()
     })
 
     it.each([
