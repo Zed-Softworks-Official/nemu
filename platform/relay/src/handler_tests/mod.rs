@@ -50,6 +50,7 @@ fn controller_identity() -> Arc<ControllerIdentity> {
         name: "Test Home".to_string(),
         keypair: ControllerKeypair::generate(),
         encryption_key: ControllerEncryptionKey::generate(),
+        identity_epoch: nemu_home::identity::INITIAL_IDENTITY_EPOCH,
     })
 }
 

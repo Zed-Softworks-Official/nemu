@@ -65,6 +65,10 @@ enum Handshake {
         run_id: String,
         #[serde(default)]
         sealed_key: Option<SealedRestoreKey>,
+        /// The Owner confirms the Controller the backup came from is
+        /// retired (NEM-147).
+        #[serde(default)]
+        previous_controller_retired: bool,
     },
     /// One piece of the backup file. The upload ID is the credential.
     #[serde(rename_all = "camelCase")]
@@ -204,11 +208,13 @@ async fn run(state: &RelayState, handshake: Handshake) -> Result<JsonValue, Erro
         Handshake::BeginHomeRestore {
             run_id: raw,
             sealed_key,
+            previous_controller_retired,
         } => {
             let supplied = signed::restore_key_from_run(home, run_id(&raw)?, sealed_key.as_ref())?;
             Ok(typed(
                 "restoreUpload",
-                home_backups::begin_home_restore(home, supplied).await?,
+                home_backups::begin_home_restore(home, supplied, previous_controller_retired)
+                    .await?,
             ))
         }
         Handshake::UploadHomeRestorePiece {

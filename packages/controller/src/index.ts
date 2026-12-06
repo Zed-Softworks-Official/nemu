@@ -90,6 +90,8 @@ export {
     type BackupTransferProgress,
     backupKeyFor,
     type HomeRestoreResult,
+    isAnotherControllersBackup,
+    needsRetirementConfirmation,
     newerReleaseToInstall,
     type RestoreBackupFileInput,
     type RestoreHomeInput,

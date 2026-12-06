@@ -53,7 +53,8 @@ enum RespondVia<'a> {
     Http(&'a ConvexLink),
 }
 
-/// Starts push delivery, then runs the Relay loop on the production link.
+/// Starts push delivery, then runs the Relay loop on the production link,
+/// registering first, once a restore that started this Core is kept.
 /// Pushes reach open Local links whether or not Convex is configured or
 /// reachable (ADR-0003); the Relay is only one of their paths. `offers`
 /// answers browsers' Local link offers; with `None` they are left to expire.
@@ -67,14 +68,22 @@ pub fn spawn_relay_loop(state: RelayState, offers: Option<Arc<dyn LinkOffers>>) 
         return;
     };
     state.home.health.set_relay(false);
-    spawn_registration_recorder(state.clone(), link.sessions.clone());
-    crate::claim_window::spawn_claim_window_reports(
-        state.home.db.clone(),
-        &link.site_url,
-        link.sessions.clone(),
-    );
-    spawn_publishers(&state, &link, ConvexDeployment::Production);
-    tokio::spawn(run_link(state, link, ConvexDeployment::Production, offers));
+    tokio::spawn(async move {
+        // A restored Home tells Convex of its new identity epoch only once
+        // the Archiver keeps it (NEM-147).
+        nemu_home::home_backups::until_restore_commits(&state.home).await;
+        if let Err(error) = link.sessions.register(&state.home.db).await {
+            warn!(%error, "initial Convex registration failed; will retry from relay loop");
+        }
+        spawn_registration_recorder(state.clone(), link.sessions.clone());
+        crate::claim_window::spawn_claim_window_reports(
+            state.home.db.clone(),
+            &link.site_url,
+            link.sessions.clone(),
+        );
+        spawn_publishers(&state, &link, ConvexDeployment::Production);
+        run_link(state, link, ConvexDeployment::Production, offers).await;
+    });
 }
 
 /// Publishes the Membership routing and Invitation outboxes to `link`.
