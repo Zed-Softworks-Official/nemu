@@ -44,6 +44,14 @@ export {
     textAttentionDismissalStore,
 } from './attention-banners.ts'
 export { useAutomationAttention } from './automation-attention.ts'
+export {
+    type BackupKey,
+    type BackupKeyStore,
+    type BackupKeySync,
+    createMemoryBackupKeyStore,
+    createSecretBackupKeyStore,
+    syncBackupKey,
+} from './backup-key.ts'
 export type {
     ChannelHandoffGrant,
     ChannelHandoffOffer,

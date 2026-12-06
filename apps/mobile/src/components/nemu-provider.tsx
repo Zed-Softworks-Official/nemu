@@ -21,6 +21,7 @@ import {
     createSecureAccessClientKeyStore,
     createSecureActiveHomeStore,
     createSecureAttentionDismissalStore,
+    createSecureBackupKeyStore,
     createSecureHomeListStore,
     createSecureHomeSubnetStore,
     createSecureLastHostStore,
@@ -96,6 +97,7 @@ function AccountHomes(props: { accountId: string; children: React.ReactNode }) {
     const services = useMemo<HomeSessionServices>(
         () => ({
             accessClientKeyStore: createSecureAccessClientKeyStore(accountId),
+            backupKeyStore: createSecureBackupKeyStore(accountId),
             activeHomeStore: createSecureActiveHomeStore(accountId),
             homeSubnetStore: createSecureHomeSubnetStore(accountId),
             typedAddressStore: createSecureTypedAddressStore(accountId),

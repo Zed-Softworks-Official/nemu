@@ -3,6 +3,7 @@ import {
     type AccessClientKeyStore,
     type AccessClientPairing,
     type AccessClientPairingState,
+    type BackupKeyStore,
     type ControllerConnectors,
     ControllerProvider,
     createAccessClientPairing,
@@ -97,6 +98,8 @@ export type FoundControllers = {
 export type HomeSessionServices = {
     /** This phone's Access Client keys, one record per Home. */
     accessClientKeyStore: AccessClientKeyStore
+    /** This phone's copy of each Home's Backup key, while an Owner there. */
+    backupKeyStore?: BackupKeyStore
     activeHomeStore: ActiveHomeStore
     homeSubnetStore: HomeSubnetStore
     /** The IP address typed for each Home, kept only on this phone. */
@@ -280,6 +283,7 @@ export function HomeSessionProvider({
 }: HomeSessionProviderProps) {
     const {
         accessClientKeyStore,
+        backupKeyStore,
         activeHomeStore,
         homeSubnetStore,
         typedAddressStore,
@@ -428,6 +432,7 @@ export function HomeSessionProvider({
         (notice?: string) => {
             if (!selectedId) return
             void accessClientKeyStore.clear(selectedId).catch(() => {})
+            void backupKeyStore?.clear(selectedId).catch(() => {})
             homeSubnetStore.clear(selectedId)
             setPairingChange({
                 controllerId: selectedId,
@@ -435,7 +440,7 @@ export function HomeSessionProvider({
                 notice,
             })
         },
-        [accessClientKeyStore, homeSubnetStore, selectedId]
+        [accessClientKeyStore, backupKeyStore, homeSubnetStore, selectedId]
     )
 
     const identify = useCallback(
@@ -639,8 +644,9 @@ export function HomeSessionProvider({
         <HomeSessionContext.Provider value={value}>
             <ControllerProvider
                 accessClientKeyStore={accessClientKeyStore}
-                // A new Home gets a new connection; nothing carries over.
                 autoStart={paired}
+                // A new Home gets a new connection; nothing carries over.
+                backupKeyStore={backupKeyStore}
                 connectors={controllerConnectors}
                 controllerId={activeHome?.controllerId ?? null}
                 convex={convex}

@@ -1,7 +1,9 @@
 import {
     type AccessClientKeyStore,
     type AttentionDismissalStore,
+    type BackupKeyStore,
     createSecretAccessClientKeyStore,
+    createSecretBackupKeyStore,
     type LastSeenUpdate,
     lastSeenUpdateSchema,
     textAttentionDismissalStore,
@@ -73,6 +75,24 @@ export function createSecureAccessClientKeyStore(
             return record
         },
     }
+}
+
+/**
+ * This phone's copy of each Home's Backup key (ADR-0050), kept only while
+ * this Account is an Owner there, in the Keychain or Keystore beside the
+ * Access Client keys and never in a device backup.
+ */
+export function createSecureBackupKeyStore(accountId: string): BackupKeyStore {
+    const key = (controllerId: string) =>
+        accountKey(accountId, `backup-key.${secureSegment(controllerId)}`)
+    return createSecretBackupKeyStore({
+        get: (controllerId) =>
+            SecureStore.getItem(key(controllerId), KEY_OPTIONS),
+        set: (controllerId, value) =>
+            SecureStore.setItem(key(controllerId), value, KEY_OPTIONS),
+        delete: (controllerId) =>
+            SecureStore.deleteItemAsync(key(controllerId), KEY_OPTIONS),
+    })
 }
 
 /** The selected Home is an identity reference, kept beside credentials. */

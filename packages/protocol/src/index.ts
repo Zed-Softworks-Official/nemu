@@ -1,5 +1,6 @@
 export * from './api.ts'
 export * from './automations.ts'
+export * from './backup-key.ts'
 export * from './bridge.ts'
 export * from './capability.ts'
 export * from './capability-state.ts'
