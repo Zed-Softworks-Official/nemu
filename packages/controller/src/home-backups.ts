@@ -151,6 +151,23 @@ export function needsRetirementConfirmation(error: unknown): boolean {
     )
 }
 
+/** Core's refusals of a restore for want of a key that opens the backup. */
+const RESTORE_KEY_REFUSALS = new Set([
+    'backup_key_required',
+    'wrong_backup_key',
+    'wrong_recovery_key',
+    'invalid_recovery_key',
+])
+
+/**
+ * Whether a restore was refused because Core doesn't hold the key the
+ * backup was made under, and the key given (if any) didn't open it: ask for
+ * the Recovery Key from then, or restore from an Owner device that holds it.
+ */
+export function needsRestoreKey(error: unknown): boolean {
+    return error instanceof ApiError && RESTORE_KEY_REFUSALS.has(error.code)
+}
+
 /**
  * The newer Release a restore was refused for, to offer to install it and
  * then try again; null for any other error.

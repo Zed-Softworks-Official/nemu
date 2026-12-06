@@ -55,11 +55,14 @@ export {
 export {
     type BackupActions,
     type BackupEntry,
+    type BackupKeySeenStore,
     type BackupsOverview,
     backupActionsOver,
+    backupKeyChangedSinceSeen,
     type CloudBackupPlanState,
     type CloudBackupSource,
     cloudBackupPlanState,
+    createMemoryBackupKeySeenStore,
     deleteCloudBackup,
     downloadCloudBackup,
     isLastCloudBackup,
@@ -131,6 +134,7 @@ export {
     backupKeyFor,
     type HomeRestoreResult,
     isAnotherControllersBackup,
+    needsRestoreKey,
     needsRetirementConfirmation,
     newerReleaseToInstall,
     type RestoreBackupFileInput,
@@ -192,6 +196,7 @@ export {
     getRememberedControllerId,
     setRememberedControllerId,
     webAttentionDismissalStore,
+    webBackupKeySeenStore,
     webUpdateMemoryStore,
 } from './storage.ts'
 export type { LocalLinkOptions } from './transports/local-link.ts'

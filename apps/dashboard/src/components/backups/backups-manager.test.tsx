@@ -1,6 +1,12 @@
 import { FakeCloud, FakeController } from '@nemu/controller/testing'
 import type { LocalBackupRecord } from '@nemu/protocol'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import {
+    fireEvent,
+    isInaccessible,
+    screen,
+    waitFor,
+    within,
+} from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
     DASHBOARD_ACCESS_CLIENT_ID,
@@ -270,6 +276,16 @@ describe('Backups page', () => {
         ).toBeInTheDocument()
     }, 15_000)
 
+    it('offers restoring from a file as one control to assistive tech', async () => {
+        const { controller, cloud } = home()
+        show(controller, cloud)
+
+        await screen.findByRole('button', { name: 'Restore from a file' })
+        expect(
+            isInaccessible(screen.getByLabelText('Backup file to restore'))
+        ).toBe(true)
+    })
+
     it('asks the Owner to confirm another Controller is retired before restoring its backup', async () => {
         const { controller, cloud } = home()
         show(controller, cloud)
@@ -331,6 +347,75 @@ describe('Backups page', () => {
             )
         ).toBeInTheDocument()
     }, 15_000)
+})
+
+describe('Restoring under an older Backup key', () => {
+    function oldCloudBackup() {
+        const { controller, cloud } = home()
+        cloud.store(HOME, controller.homeBackupFile, 1)
+        controller.rotateBackupKey()
+        return { controller, cloud }
+    }
+
+    async function openRestore() {
+        await backupRows()
+        fireEvent.click(
+            screen.getByRole('button', { name: /Restore onto this controller/ })
+        )
+        return await screen.findByRole('alertdialog')
+    }
+
+    it('asks for the Recovery Key from then and sends it with the restore', async () => {
+        const { controller, cloud } = oldCloudBackup()
+        show(controller, cloud)
+
+        const dialog = await openRestore()
+        expect(dialog).toHaveTextContent(/Owner’s phone/)
+        fireEvent.change(within(dialog).getByLabelText(/Recovery Key/), {
+            target: { value: 'OLD0-KEY0' },
+        })
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Restore' }))
+
+        await waitFor(() => expect(controller.restores).toHaveLength(1))
+        expect(controller.restores[0]?.key).toEqual({
+            recoveryKey: 'OLD0-KEY0',
+        })
+    })
+
+    it(
+        'asks again, with the Recovery Key required, when the Controller doesn’t hold that key',
+        { timeout: 15_000 },
+        async () => {
+            const { controller, cloud } = oldCloudBackup()
+            controller.restoreAnswer = { refuse: 'backup_key_required' }
+            show(controller, cloud)
+
+            let dialog = await openRestore()
+            fireEvent.click(
+                within(dialog).getByRole('button', { name: 'Restore' })
+            )
+
+            dialog = await screen.findByRole('alertdialog', undefined, RESTORED)
+            expect(within(dialog).getByRole('alert')).toHaveTextContent(
+                /backup_key_required/
+            )
+            expect(dialog).toHaveTextContent(/neither does the Controller/)
+            const restore = within(dialog).getByRole('button', {
+                name: 'Restore',
+            })
+            expect(restore).toBeDisabled()
+            controller.restoreAnswer = 'started'
+            fireEvent.change(within(dialog).getByLabelText(/Recovery Key/), {
+                target: { value: 'OLD0-KEY0' },
+            })
+            fireEvent.click(restore)
+
+            await waitFor(() => expect(controller.restores).toHaveLength(1))
+            expect(controller.restores[0]?.key).toEqual({
+                recoveryKey: 'OLD0-KEY0',
+            })
+        }
+    )
 })
 
 describe('Cloud backup settings', () => {

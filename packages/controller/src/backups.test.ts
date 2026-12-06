@@ -8,7 +8,9 @@ import { afterEach, describe, it } from 'node:test'
 import { ApiError } from '@nemu/protocol'
 import {
     backupActionsOver,
+    backupKeyChangedSinceSeen,
     cloudBackupPlanState,
+    createMemoryBackupKeySeenStore,
     deleteCloudBackup,
     downloadCloudBackup,
     isLastCloudBackup,
@@ -172,6 +174,41 @@ describe('loadBackups', () => {
             }),
             (error: unknown) =>
                 error instanceof ApiError && error.code === 'owner_required'
+        )
+    })
+})
+
+describe('backupKeyChangedSinceSeen', () => {
+    it('says the Backup key changed once its generation is newer than this client last saw', async () => {
+        const controller = home(undefined)
+        const connection = await connected('relay', controller)
+        const store = createMemoryBackupKeySeenStore()
+        const changed = () =>
+            backupKeyChangedSinceSeen({ connection, controllerId: HOME, store })
+
+        // A client that never looked has nothing to compare against.
+        assert.equal(await changed(), false)
+        assert.equal(await changed(), false)
+        controller.rotateBackupKey()
+        assert.equal(await changed(), true)
+        // Seen now: it says so once.
+        assert.equal(await changed(), false)
+    })
+
+    it('says nothing to a Member, who never sees the Backup key', async () => {
+        const controller = home(undefined, 'member')
+        const connection = await connected('lan', controller)
+        const store = createMemoryBackupKeySeenStore()
+        store.save(HOME, 1)
+        controller.rotateBackupKey()
+
+        assert.equal(
+            await backupKeyChangedSinceSeen({
+                connection,
+                controllerId: HOME,
+                store,
+            }),
+            false
         )
     })
 })
