@@ -312,12 +312,18 @@ pub async fn last_restore(home: &Home) -> Result<Option<LastRestore>, ArchiverEr
     last_restore_from(&home.archiver).await
 }
 
+/// The longest a System status read waits for the Archiver's ping, even
+/// when its socket never lets the connection through.
+const ANSWER_DEADLINE: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// Whether the Archiver answers its ping, asked off the runtime.
 pub async fn answers(archiver: &Arc<dyn ArchiverControl>) -> bool {
     let archiver = Arc::clone(archiver);
-    tokio::task::spawn_blocking(move || archiver.answers())
-        .await
-        .unwrap_or(false)
+    let ping = tokio::task::spawn_blocking(move || archiver.answers());
+    matches!(
+        tokio::time::timeout(ANSWER_DEADLINE, ping).await,
+        Ok(Ok(true))
+    )
 }
 
 /// [`last_restore`], from `archiver`.
@@ -358,5 +364,53 @@ impl BackupEvents for HomeBackupEvents {
         self.identity
             .sign(&nemu_backup_format::signed_message(digest))
             .to_bytes()
+    }
+}
+
+#[cfg(test)]
+mod answer_tests {
+    use std::sync::{Arc, Mutex, mpsc};
+
+    use super::*;
+
+    /// An Archiver whose ping never returns, as when its socket stops
+    /// accepting connections.
+    struct StuckArchiver(Mutex<mpsc::Receiver<()>>);
+
+    impl ArchiverControl for StuckArchiver {
+        fn backup(
+            &self,
+            _: &BackupKeyHeader,
+            _: &BackupDestination,
+            _: &mut dyn BackupEvents,
+        ) -> Result<BackupSummary, ArchiverError> {
+            unreachable!()
+        }
+        fn restore(
+            &self,
+            _: BackupPrivateKey,
+            _: RestoreArchive,
+            _: &[u8],
+            _: &mut dyn RestoreEvents,
+        ) -> Result<RestoreSummary, ArchiverError> {
+            unreachable!()
+        }
+        fn last_restore(&self) -> Result<Option<LastRestore>, ArchiverError> {
+            unreachable!()
+        }
+        fn answers(&self) -> bool {
+            let _ = self.0.lock().unwrap().recv();
+            true
+        }
+    }
+
+    /// Real time: a paused clock waits for the blocking ping.
+    #[tokio::test]
+    async fn an_archiver_whose_ping_never_returns_does_not_answer() {
+        let (release, stuck) = mpsc::channel();
+        let archiver: Arc<dyn ArchiverControl> = Arc::new(StuckArchiver(Mutex::new(stuck)));
+
+        assert!(!answers(&archiver).await);
+        release.send(()).unwrap();
     }
 }
