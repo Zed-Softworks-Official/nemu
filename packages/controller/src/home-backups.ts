@@ -46,7 +46,10 @@ export type BackupFileHeader = {
     createdAt: number
 }
 
+// The format as platform/backup-format writes it; the vectors in
+// packages/protocol/testdata/home-backup keep the two readers in step.
 const MAGIC = 'NEMUHOME'
+const FORMAT_VERSION = 1
 const MAX_HEADER_BYTES = 1024 * 1024
 
 /** Standard base64, as the Archiver writes the header's keys. */
@@ -81,11 +84,12 @@ export function readBackupHeader(file: Uint8Array): BackupFileHeader | null {
         return null
     }
     const release = header.release as { platformVersion?: unknown } | undefined
-    const publicKey =
-        typeof header.publicKey === 'string'
-            ? base64Decode(header.publicKey)
-            : null
+    const key = (text: unknown) =>
+        typeof text === 'string' ? base64Decode(text) : null
+    const publicKey = key(header.publicKey)
     if (
+        header.formatVersion !== FORMAT_VERSION ||
+        key(header.identityKey)?.length !== 32 ||
         typeof header.controllerId !== 'string' ||
         typeof header.keyGeneration !== 'number' ||
         typeof header.createdAt !== 'number' ||

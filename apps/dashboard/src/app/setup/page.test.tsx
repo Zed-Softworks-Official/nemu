@@ -9,6 +9,7 @@ import {
     type PairLocallyInput,
     type RestoreHomeInput,
 } from '@nemu/controller'
+import { fakeBackupFile } from '@nemu/controller/testing'
 import { ApiError } from '@nemu/protocol'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -124,20 +125,7 @@ vi.mock('~/lib/access-client-keys', () => ({
 
 /** A backup file whose clear header names `controllerId`'s Home. */
 function backupFile(controllerId: string): File {
-    const header = new TextEncoder().encode(
-        JSON.stringify({
-            controllerId,
-            keyGeneration: 1,
-            createdAt: 1_700_000_000,
-            release: { platformVersion: '0.4.0' },
-            publicKey: btoa(String.fromCharCode(...new Uint8Array(32))),
-        })
-    )
-    const bytes = new Uint8Array(12 + header.length + 8)
-    bytes.set(new TextEncoder().encode('NEMUHOME'))
-    new DataView(bytes.buffer).setUint32(8, header.length)
-    bytes.set(header, 12)
-    return new File([bytes], 'old-home.nemubackup')
+    return new File([fakeBackupFile({ controllerId })], 'old-home.nemubackup')
 }
 
 /** A Local link to `controllerId`, as far as these tests need one. */

@@ -1,5 +1,9 @@
 import { createMemoryBackupKeyStore } from '@nemu/controller'
-import { FakeCloud, FakeController } from '@nemu/controller/testing'
+import {
+    FakeCloud,
+    FakeController,
+    fakeBackupFile,
+} from '@nemu/controller/testing'
 import type { LocalBackupRecord } from '@nemu/protocol'
 import {
     fireEvent,
@@ -85,20 +89,7 @@ async function backupRows() {
 }
 
 function backupFile(controllerId: string): File {
-    const header = new TextEncoder().encode(
-        JSON.stringify({
-            controllerId,
-            keyGeneration: 1,
-            createdAt: 1_700_000_000,
-            release: { platformVersion: '0.4.0' },
-            publicKey: btoa(String.fromCharCode(...new Uint8Array(32))),
-        })
-    )
-    const bytes = new Uint8Array(12 + header.length + 8)
-    bytes.set(new TextEncoder().encode('NEMUHOME'))
-    new DataView(bytes.buffer).setUint32(8, header.length)
-    bytes.set(header, 12)
-    return new File([bytes], 'lake.nemubackup')
+    return new File([fakeBackupFile({ controllerId })], 'lake.nemubackup')
 }
 
 describe('Backups page', () => {
