@@ -11,11 +11,9 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use ed25519_dalek::SigningKey;
 use serde::{Deserialize, Serialize};
 
+use crate::HostBinary;
 use crate::install::UpdaterArch;
-use crate::manifest::{
-    CANARY_CONVEX_STACK_PATH, STACK_FILES, image_names_a_tag, is_sha256_digest,
-    log_reader_stack_path,
-};
+use crate::manifest::{CANARY_CONVEX_STACK_PATH, STACK_FILES, image_names_a_tag, is_sha256_digest};
 use crate::version::PlatformVersion;
 use crate::{
     ManifestError, RELEASE_SERVICES, ReleaseChannel, ReleaseManifest, ServiceImage,
@@ -139,16 +137,19 @@ pub struct BuildInputs {
     pub stack_files: Vec<StackFile>,
     pub migrations: Vec<SettingMigration>,
     pub updater: UpdaterBinaries,
-    pub log_reader: LogReaderBinaries,
+    pub log_reader: HostBinaries,
+    /// The Archiver (ADR-0049). A Release carries it like the Log reader.
+    pub archiver: HostBinaries,
     /// Next wrapper pin. A promotion keeps the candidate's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_pin: Option<String>,
 }
 
-/// Log reader binaries for the two supported architectures, base64-encoded.
+/// A host daemon's binaries for the two supported architectures,
+/// base64-encoded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct LogReaderBinaries {
+pub struct HostBinaries {
     pub amd64: String,
     pub arm64: String,
 }
@@ -737,18 +738,25 @@ fn new_manifest(
         &build.updater.arm64,
         &build.log_reader.amd64,
         &build.log_reader.arm64,
+        &build.archiver.amd64,
+        &build.archiver.arm64,
     ];
     if binaries.iter().any(|binary| binary.is_empty()) {
         return Err(PublishError::Incomplete);
     }
-    for (arch, binary) in [
-        (UpdaterArch::Amd64, &build.log_reader.amd64),
-        (UpdaterArch::Arm64, &build.log_reader.arm64),
+    for (host_binary, binaries) in [
+        (HostBinary::LogReader, &build.log_reader),
+        (HostBinary::Archiver, &build.archiver),
     ] {
-        stack_files.push(StackFile {
-            path: log_reader_stack_path(arch).to_string(),
-            contents: binary.clone(),
-        });
+        for (arch, binary) in [
+            (UpdaterArch::Amd64, &binaries.amd64),
+            (UpdaterArch::Arm64, &binaries.arm64),
+        ] {
+            stack_files.push(StackFile {
+                path: host_binary.stack_path(arch).to_string(),
+                contents: binary.clone(),
+            });
+        }
     }
     for migration in &build.migrations {
         if !MIGRATION_KEYS.contains(&migration.key.as_str()) || migration.value.is_empty() {
@@ -933,9 +941,8 @@ mod tests {
     };
     use crate::ReleaseChannel::{Canary, Stable};
     use crate::host::service_block;
-    use crate::manifest::log_reader_stack_path;
     use crate::{
-        LogReaderBinaries, ReleaseManifest, StackFile, UpdaterArch, UpdaterBinaries,
+        HostBinaries, HostBinary, ReleaseManifest, StackFile, UpdaterArch, UpdaterBinaries,
         verify_manifest,
     };
 
@@ -1069,9 +1076,13 @@ mod tests {
                 amd64: BASE64.encode(b"updater-amd64"),
                 arm64: BASE64.encode(b"updater-arm64"),
             },
-            log_reader: LogReaderBinaries {
+            log_reader: HostBinaries {
                 amd64: BASE64.encode(b"log-reader-amd64"),
                 arm64: BASE64.encode(b"log-reader-arm64"),
+            },
+            archiver: HostBinaries {
+                amd64: BASE64.encode(b"archiver-amd64"),
+                arm64: BASE64.encode(b"archiver-arm64"),
             },
             next_pin: None,
         }
@@ -1182,7 +1193,7 @@ mod tests {
             let carried = manifest
                 .stack_files
                 .iter()
-                .find(|file| file.path == log_reader_stack_path(arch))
+                .find(|file| file.path == HostBinary::LogReader.stack_path(arch))
                 .expect("log reader");
             assert_eq!(BASE64.decode(&carried.contents).unwrap(), expected);
         }
@@ -1193,6 +1204,37 @@ mod tests {
         for blank in [
             |build: &mut BuildInputs| build.log_reader.amd64.clear(),
             |build: &mut BuildInputs| build.log_reader.arm64.clear(),
+        ] {
+            let mut request = publish(canary("c1", &OLD_SCHEME));
+            blank(request.build.as_mut().expect("build"));
+            assert_eq!(
+                plan_publish(&request, &key()).expect_err("refused"),
+                PublishError::Incomplete
+            );
+        }
+    }
+
+    #[test]
+    fn a_cut_carries_the_archiver_for_each_architecture() {
+        let (_, manifest) = planned(&publish(canary("c1", &OLD_SCHEME)));
+        for (arch, expected) in [
+            (UpdaterArch::Amd64, b"archiver-amd64".as_slice()),
+            (UpdaterArch::Arm64, b"archiver-arm64".as_slice()),
+        ] {
+            let carried = manifest
+                .stack_files
+                .iter()
+                .find(|file| file.path == HostBinary::Archiver.stack_path(arch))
+                .expect("archiver");
+            assert_eq!(BASE64.decode(&carried.contents).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn a_build_without_an_archiver_is_refused() {
+        for blank in [
+            |build: &mut BuildInputs| build.archiver.amd64.clear(),
+            |build: &mut BuildInputs| build.archiver.arm64.clear(),
         ] {
             let mut request = publish(canary("c1", &OLD_SCHEME));
             blank(request.build.as_mut().expect("build"));

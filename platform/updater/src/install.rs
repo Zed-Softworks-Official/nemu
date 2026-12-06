@@ -4,9 +4,8 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use ed25519_dalek::VerifyingKey;
 
-use crate::manifest::{
-    ManifestHost, ReleaseManifest, ServiceImage, SettingMigration, log_reader_stack_path,
-};
+use crate::HostBinary;
+use crate::manifest::{ManifestHost, ReleaseManifest, ServiceImage, SettingMigration};
 use crate::update::{self, Meter, RollbackReason, UpdateStep};
 use crate::{
     ReleaseChannel, StatusError, StoredRelease, read_stored_release, release_is_eligible,
@@ -18,8 +17,8 @@ pub(crate) const SNAPSHOT_DIR: &str = "updater/rollback-snapshot";
 pub(crate) const GENERATION_FILE: &str = "updater/wrapper-generation";
 pub(crate) const BINARY_DIR: &str = "updater/bin";
 /// The binary `nemu-logs.service` runs (ADR-0042).
-pub(crate) const LOG_READER_BINARY: &str = "log-reader/nemu-logs";
-pub(crate) const PREVIOUS_LOG_READER: &str = "previous-log-reader";
+#[cfg(test)]
+pub(crate) const LOG_READER_BINARY: &str = HostBinary::LogReader.path();
 pub(crate) const HOURLY_CHECK_DEFAULT_SECS: u64 = 60 * 60;
 pub(crate) const HEALTH_GATE_SECS: u64 = 60;
 const HEALTH_GATE_LIMIT_SECS: u64 = 600;
@@ -124,7 +123,9 @@ pub trait ContainerRuntime {
     fn rerun_matter_trust_roots(&self, script: &Path) -> Result<(), String>;
     /// Installs and enables `nemu-logs.service` as the installer does, then
     /// restarts it.
-    fn restart_log_reader(&self) -> Result<(), String>;
+    /// Installs and enables a host daemon's unit as the installer does, then
+    /// restarts it.
+    fn restart_host_binary(&self, binary: HostBinary) -> Result<(), String>;
     /// Freezes one service in place, so a Home backup can copy its data
     /// directory (ADR-0049).
     fn pause(&self, service: &str) -> Result<(), String>;
@@ -217,7 +218,7 @@ pub fn install(
         return Err(InstallError::MigrationRefused);
     }
     let binary = decode_binary(&manifest, env.arch)?;
-    let log_reader = decode_log_reader(&manifest, env.arch)?;
+    let host_binaries = decode_host_binaries(&manifest, env.arch)?;
     let next_pin = decode_next_pin(&manifest)?;
     let space = env.space.report().map_err(InstallError::Unavailable)?;
     let snapshot_bytes = snapshot_size(controller_dir);
@@ -285,7 +286,7 @@ pub fn install(
     if let Err(error) = apply_release(
         controller_dir,
         &manifest,
-        log_reader.as_deref(),
+        &host_binaries,
         before.log_reader_answers,
         &running,
         &changed_stacks,
@@ -296,7 +297,9 @@ pub fn install(
     let gate = GateRequirements {
         zigbee: zigbee_required,
         matter: matter_required,
-        log_reader: log_reader.is_some(),
+        log_reader: host_binaries
+            .iter()
+            .any(|(binary, _)| *binary == HostBinary::LogReader),
     };
     if let Err(error) = wait_for_health(controller_dir, env, gate) {
         return restore(RollbackReason::HealthCheckFailed, error);
@@ -475,46 +478,28 @@ pub(crate) fn decode_binary(
         .map_err(|_| InstallError::Rejected)
 }
 
-/// The Log reader binary the Release carries for `arch`. `None` for a Release
-/// published before the Log reader existed.
-fn decode_log_reader(
+/// The host daemons the Release carries for `arch`. A Release published
+/// before one existed leaves it out.
+fn decode_host_binaries(
     manifest: &ReleaseManifest,
     arch: UpdaterArch,
-) -> Result<Option<Vec<u8>>, InstallError> {
-    let path = log_reader_stack_path(arch);
-    let Some(file) = manifest.stack_files.iter().find(|file| file.path == path) else {
-        return Ok(None);
-    };
-    BASE64
-        .decode(file.contents.trim())
-        .map(Some)
-        .map_err(|_| InstallError::Rejected)
-}
-
-/// Writes the Log reader binary in place of the running one. `false` when it
-/// already has these bytes, so the service need not restart.
-pub(crate) fn place_log_reader(controller_dir: &Path, bytes: &[u8]) -> std::io::Result<bool> {
-    use std::os::unix::fs::PermissionsExt;
-
-    let path = controller_dir.join(LOG_READER_BINARY);
-    if std::fs::read(&path).is_ok_and(|current| current == bytes) {
-        return Ok(false);
+) -> Result<Vec<(HostBinary, Vec<u8>)>, InstallError> {
+    let mut carried = Vec::new();
+    for binary in HostBinary::ALL {
+        if let Some(bytes) = binary
+            .decode(manifest, arch)
+            .map_err(|_| InstallError::Rejected)?
+        {
+            carried.push((binary, bytes));
+        }
     }
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    // Renamed over the running binary, which a write in place would fail on.
-    let staged = path.with_extension("next");
-    std::fs::write(&staged, bytes)?;
-    std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))?;
-    std::fs::rename(&staged, &path)?;
-    Ok(true)
+    Ok(carried)
 }
 
 fn apply_release(
     controller_dir: &Path,
     manifest: &ReleaseManifest,
-    log_reader: Option<&[u8]>,
+    host_binaries: &[(HostBinary, Vec<u8>)],
     log_reader_answered: bool,
     running: &[RunningService],
     changed_stacks: &[String],
@@ -547,12 +532,17 @@ fn apply_release(
             .rerun_matter_trust_roots(&controller_dir.join(MATTER_TRUST_ROOT_SCRIPT))
             .map_err(InstallError::Unavailable)?;
     }
-    if let Some(bytes) = log_reader {
-        let replaced = place_log_reader(controller_dir, bytes)
+    for (binary, bytes) in host_binaries {
+        let replaced = binary
+            .place(controller_dir, bytes)
             .map_err(|error| InstallError::Unavailable(error.to_string()))?;
-        if replaced || !log_reader_answered {
+        // A Log reader in place that does not answer is started too. The
+        // Archiver has no answer to wait for: a broken one shows up as failed
+        // backups (ADR-0049).
+        let silent = *binary == HostBinary::LogReader && !log_reader_answered;
+        if replaced || silent {
             env.runtime
-                .restart_log_reader()
+                .restart_host_binary(*binary)
                 .map_err(InstallError::Unavailable)?;
         }
     }
@@ -781,7 +771,9 @@ fn snapshot_size(controller_dir: &Path) -> u64 {
         total = total.saturating_add(file_size(&controller_dir.join(path)));
     }
     total = total.saturating_add(file_size(&controller_dir.join(MATTER_TRUST_ROOT_SCRIPT)));
-    total = total.saturating_add(file_size(&controller_dir.join(LOG_READER_BINARY)));
+    for binary in HostBinary::ALL {
+        total = total.saturating_add(file_size(&controller_dir.join(binary.path())));
+    }
     let generation = current_generation(controller_dir);
     if generation > 0 {
         total = total.saturating_add(file_size(
@@ -818,11 +810,13 @@ fn write_snapshot(
         &root.join("stack").join(MATTER_TRUST_ROOT_SCRIPT),
         meter,
     )?;
-    copy_tree(
-        &controller_dir.join(LOG_READER_BINARY),
-        &root.join(PREVIOUS_LOG_READER),
-        meter,
-    )?;
+    for binary in HostBinary::ALL {
+        copy_tree(
+            &controller_dir.join(binary.path()),
+            &root.join(binary.previous()),
+            meter,
+        )?;
+    }
     let generation = current_generation(controller_dir);
     if generation > 0 {
         copy_tree(
@@ -971,7 +965,7 @@ mod tests {
         BINARY_DIR, HEALTH_GATE_LIMIT_SECS, HealthView, InstallError, LOG_READER_BINARY,
         MAINTENANCE_FILE, SNAPSHOT_DIR, UpdaterArch,
     };
-    use crate::manifest::{ReleaseManifest, StackFile, log_reader_stack_path};
+    use crate::manifest::{ReleaseManifest, StackFile};
     use crate::test_support::*;
     use crate::{ReleaseChannel, installed_release_path, load_release_key, status};
 
@@ -1436,7 +1430,7 @@ mod tests {
             (UpdaterArch::Arm64, b"arm64-log-reader-2".as_slice()),
         ] {
             manifest.stack_files.push(StackFile {
-                path: log_reader_stack_path(arch).to_string(),
+                path: crate::HostBinary::LogReader.stack_path(arch).to_string(),
                 contents: BASE64.encode(bytes),
             });
         }
@@ -1588,7 +1582,9 @@ mod tests {
         let world = World::new(home.path());
         let mut manifest = release_manifest(pinned_services(9), false);
         manifest.stack_files.push(StackFile {
-            path: log_reader_stack_path(UpdaterArch::Amd64).to_string(),
+            path: crate::HostBinary::LogReader
+                .stack_path(UpdaterArch::Amd64)
+                .to_string(),
             contents: "not base64!".to_string(),
         });
         let host = host_for(signed_with(&manifest, &release_signing_key()));
@@ -1601,6 +1597,166 @@ mod tests {
             fs::read(home.path().join(LOG_READER_BINARY)).unwrap(),
             PREVIOUS_LOG_READER
         );
+    }
+
+    const ARCHIVER_BINARY: &str = crate::HostBinary::Archiver.path();
+
+    fn with_archiver(mut manifest: ReleaseManifest) -> ReleaseManifest {
+        for (arch, bytes) in [
+            (UpdaterArch::Amd64, AMD64_ARCHIVER),
+            (UpdaterArch::Arm64, b"arm64-archiver-2".as_slice()),
+        ] {
+            manifest.stack_files.push(StackFile {
+                path: crate::HostBinary::Archiver.stack_path(arch).to_string(),
+                contents: BASE64.encode(bytes),
+            });
+        }
+        manifest
+    }
+
+    fn seed_archiver(home: &Path) {
+        fs::create_dir_all(home.join(ARCHIVER_BINARY).parent().unwrap()).unwrap();
+        fs::write(home.join(ARCHIVER_BINARY), PREVIOUS_ARCHIVER).unwrap();
+    }
+
+    fn archiver_restarts(world: &World) -> usize {
+        world
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|line| line.starts_with("restart-archiver"))
+            .count()
+    }
+
+    #[test]
+    fn a_release_installs_the_archiver_and_restarts_it_before_the_gate() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        let world = World::new(home.path());
+        *world.services.lock().unwrap() = running_like_release(3);
+        let manifest = with_archiver(release_manifest(pinned_services(9), false));
+        let host = host_for(signed_with(&manifest, &release_signing_key()));
+
+        run_install(home.path(), &world, &host).expect("install");
+
+        assert_eq!(
+            fs::read(home.path().join(ARCHIVER_BINARY)).unwrap(),
+            AMD64_ARCHIVER
+        );
+        let log = world.log.lock().unwrap().clone();
+        let restart = log
+            .iter()
+            .position(|line| line.starts_with("restart-archiver"))
+            .expect("restarted");
+        let health = log
+            .iter()
+            .position(|line| line.starts_with("health"))
+            .unwrap();
+        assert!(restart < health);
+        assert!(!home.path().join("archiver/amd64.base64").exists());
+    }
+
+    #[test]
+    fn an_unchanged_archiver_is_not_restarted() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        fs::create_dir_all(home.path().join("archiver")).unwrap();
+        fs::write(home.path().join(ARCHIVER_BINARY), AMD64_ARCHIVER).unwrap();
+        let world = World::new(home.path());
+        *world.services.lock().unwrap() = running_like_release(3);
+        let manifest = with_archiver(release_manifest(pinned_services(9), false));
+        let host = host_for(signed_with(&manifest, &release_signing_key()));
+
+        run_install(home.path(), &world, &host).expect("install");
+
+        assert_eq!(archiver_restarts(&world), 0);
+    }
+
+    #[test]
+    fn a_release_without_an_archiver_leaves_it_alone() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        seed_archiver(home.path());
+        let world = World::new(home.path());
+        *world.services.lock().unwrap() = running_like_release(3);
+        let manifest = release_manifest(pinned_services(9), false);
+        let host = host_for(signed_with(&manifest, &release_signing_key()));
+
+        run_install(home.path(), &world, &host).expect("install");
+
+        assert_eq!(
+            fs::read(home.path().join(ARCHIVER_BINARY)).unwrap(),
+            PREVIOUS_ARCHIVER
+        );
+        assert_eq!(archiver_restarts(&world), 0);
+    }
+
+    #[test]
+    fn a_failed_gate_brings_back_the_previous_archiver() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        seed_archiver(home.path());
+        let world = World::new(home.path());
+        world
+            .horizon
+            .store(HEALTH_GATE_LIMIT_SECS * 3, Ordering::SeqCst);
+        *world.services.lock().unwrap() = running_like_release(3);
+        let mut down = healthy();
+        down.postgres_ok = false;
+        *world.during.lock().unwrap() = vec![(0, down)];
+        let manifest = with_archiver(release_manifest(pinned_services(9), false));
+        let host = host_for(signed_with(&manifest, &release_signing_key()));
+
+        let error = run_install(home.path(), &world, &host).expect_err("gate");
+
+        assert_eq!(error, InstallError::HealthGate);
+        assert_eq!(
+            fs::read(home.path().join(ARCHIVER_BINARY)).unwrap(),
+            PREVIOUS_ARCHIVER
+        );
+        assert_eq!(archiver_restarts(&world), 2);
+    }
+
+    #[test]
+    fn an_owner_rollback_brings_back_the_previous_archiver() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        seed_archiver(home.path());
+        let world = World::new(home.path());
+        *world.services.lock().unwrap() = running_like_release(3);
+        let manifest = with_archiver(release_manifest(pinned_services(9), false));
+        let host = host_for(signed_with(&manifest, &release_signing_key()));
+        run_install(home.path(), &world, &host).expect("install");
+
+        run_rollback(home.path(), &world, &host).expect("rollback");
+
+        assert_eq!(
+            fs::read(home.path().join(ARCHIVER_BINARY)).unwrap(),
+            PREVIOUS_ARCHIVER
+        );
+        assert_eq!(archiver_restarts(&world), 2);
+    }
+
+    #[test]
+    fn an_archiver_that_is_not_base64_is_rejected_before_anything_changes() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        seed_archiver(home.path());
+        let world = World::new(home.path());
+        let mut manifest = release_manifest(pinned_services(9), false);
+        manifest.stack_files.push(StackFile {
+            path: crate::HostBinary::Archiver
+                .stack_path(UpdaterArch::Amd64)
+                .to_string(),
+            contents: "not base64!".to_string(),
+        });
+        let host = host_for(signed_with(&manifest, &release_signing_key()));
+
+        let error = run_install(home.path(), &world, &host).expect_err("rejected");
+
+        assert_eq!(error, InstallError::Rejected);
+        assert!(!home.path().join(SNAPSHOT_DIR).exists());
     }
 
     #[test]

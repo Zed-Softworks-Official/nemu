@@ -92,8 +92,8 @@ impl ContainerRuntime for FakeRuntime {
         self.call("rerun-matter-trust-roots".to_string())
     }
 
-    fn restart_log_reader(&self) -> Result<(), String> {
-        self.call("restart-log-reader".to_string())
+    fn restart_host_binary(&self, binary: crate::HostBinary) -> Result<(), String> {
+        self.call(format!("restart-{}", restart_name(binary)))
     }
 
     fn pause(&self, service: &str) -> Result<(), String> {
@@ -202,5 +202,12 @@ impl Clock for FakeClock {
     fn wait_until(&self, deadline: u64) -> bool {
         self.now.fetch_max(deadline, Ordering::SeqCst);
         true
+    }
+}
+
+fn restart_name(binary: crate::HostBinary) -> &'static str {
+    match binary {
+        crate::HostBinary::LogReader => "log-reader",
+        crate::HostBinary::Archiver => "archiver",
     }
 }
