@@ -343,8 +343,10 @@ pub async fn answers(archiver: &Arc<dyn ArchiverControl>) -> bool {
     let mut answer = {
         let mut in_flight = IN_FLIGHT.lock().unwrap_or_else(PoisonError::into_inner);
         match in_flight.as_ref() {
-            Some(answer) => answer.clone(),
-            None => {
+            // A ping whose task ended without answering (runtime shutdown)
+            // is replaced.
+            Some(answer) if answer.has_changed().is_ok() => answer.clone(),
+            _ => {
                 let (send, answer) = watch::channel(None);
                 *in_flight = Some(answer.clone());
                 // Spawned, so a reader that goes away doesn't end the ping.
