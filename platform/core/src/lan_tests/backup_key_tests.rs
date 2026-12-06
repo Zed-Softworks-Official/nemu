@@ -478,6 +478,35 @@ async fn a_backup_opens_with_cores_own_key_or_else_an_owners_key_or_the_recovery
     );
 }
 
+/// P2 (NEM-461): after the Recovery Key is replaced, the old one never
+/// unwraps the current Backup key, even from a header made before the
+/// replacement: the replacement starts a new generation.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn the_old_recovery_key_never_unwraps_the_current_backup_key() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let Household { home, owner, .. } = household().await;
+    let old = keep_recovery_key(&home).await;
+    let before = backup_key::header_for_new_backup(&home.state)
+        .await
+        .unwrap()
+        .unwrap();
+
+    replace(&home, &owner).await;
+
+    let current = backup_key(&home, &owner).await;
+    assert_eq!(
+        u64::from(before.generation) + 1,
+        current.generation,
+        "replacing the Recovery Key starts a generation"
+    );
+    wipe_backup_keys(&home).await;
+    let unwrapped = restore_key(&home, &before, Some(SuppliedBackupKey::RecoveryKey(old)))
+        .await
+        .expect("the old Recovery Key opens backups made before");
+    assert_ne!(unwrapped, current.private_key);
+}
+
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn convex_never_receives_the_backup_key_or_anything_from_the_recovery_key() {

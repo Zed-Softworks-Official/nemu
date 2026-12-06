@@ -41,8 +41,8 @@ pub(crate) fn create_on(
 }
 
 /// Keeps `key`'s Owner-recovery derivation as the Recovery Key check, and
-/// wraps the current Backup key generation (making the first if there is
-/// none) to its Backup-wrap derivation.
+/// starts a Backup key generation wrapped to its Backup-wrap derivation
+/// (the first, if there is none).
 pub(crate) fn keep_on(
     conn: &mut PgConnection,
     controller_id: &str,
@@ -53,7 +53,7 @@ pub(crate) fn keep_on(
         OWNER_RECOVERY_SECRET_SETTING,
         &b64url_encode(key.owner_recovery_secret().as_bytes()),
     )?;
-    crate::backup_key::rewrap_on(conn, controller_id, key)
+    crate::backup_key::wrap_new_generations_to_on(conn, controller_id, key)
 }
 
 /// What the Controller checks a Recovery Key against, if the Home has one.
@@ -79,8 +79,10 @@ pub struct ReplacedRecoveryKey {
 
 /// Makes a new Recovery Key for an Owner on a Local link (the request is
 /// Local-link-only). From then on only it authorizes Owner recovery and
-/// unwraps the current Backup key. Backup files made before still carry
-/// the old wrap, so they open with the old Recovery Key or an Owner device.
+/// unwraps the current Backup key, a new generation. Backup files made
+/// before still carry the old wrap, so they open with the old Recovery Key
+/// or an Owner device, and Cloud backup replaces its own under the new
+/// generation.
 pub async fn replace_recovery_key(
     state: &Home,
     auth: &AuthenticatedClient,
