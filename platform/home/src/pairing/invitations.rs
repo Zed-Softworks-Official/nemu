@@ -147,7 +147,7 @@ impl Outbox for InvitationOutbox {
 }
 
 /// Signs and publishes up to one batch of pending Invitation changes.
-/// The tests' entry point; Core publishes through [`outbox::spawn_publisher`].
+/// The tests' entry point; Core publishes through [`outbox::run_publisher`].
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn publish_pending(state: &Home, sink: &impl InvitationSink) -> Result<usize, String> {
     outbox::publish_pending::<InvitationOutbox>(state, ConvexDeployment::Production, sink).await
