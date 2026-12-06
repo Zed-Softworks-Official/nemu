@@ -18,6 +18,7 @@ import {
     applyUpdateResponseSchema,
     approvedChannelHandoffSchema,
     assignRoomRequestSchema,
+    type BackupKeyReply,
     type ChannelHandoffRequest,
     type CommandResult,
     type CommissionRequest,
@@ -50,6 +51,7 @@ import {
     type LocalReleaseStatus,
     localReleaseStatusSchema,
     type MatterWifiResponse,
+    type MembershipRole,
     type PatchDeviceRequest,
     type PatchRoomRequest,
     type PermitJoinResponse,
@@ -196,6 +198,7 @@ const RELAY_READS: ReadonlySet<ControllerRequest['type']> = new Set<
     'getHealthTrend',
     'getServiceLog',
     'openUpdaterLink',
+    'getBackupKey',
     ...AUTOMATION_READ_REQUESTS,
 ])
 
@@ -800,6 +803,37 @@ export class EnvelopeClient implements ControllerTransport {
         }
         this.throwIfCommandError(parsed, 'invite member')
         throw new Error('Unexpected relay response for inviteMember')
+    }
+
+    async setMemberRole(
+        memberId: string,
+        role: MembershipRole
+    ): Promise<HouseholdMember> {
+        return (
+            await this.expect(
+                { type: 'setMemberRole', memberId, role },
+                'member',
+                'change their role'
+            )
+        ).member
+    }
+
+    async getBackupKey(): Promise<BackupKeyReply> {
+        return await this.expect(
+            { type: 'getBackupKey' },
+            'backupKey',
+            'read the Backup key'
+        )
+    }
+
+    async replaceRecoveryKey(): Promise<string> {
+        return (
+            await this.expect(
+                { type: 'replaceRecoveryKey' },
+                'recoveryKey',
+                'replace the Recovery Key'
+            )
+        ).recoveryKey
     }
 
     async removeMember(memberId: string): Promise<void> {

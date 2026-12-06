@@ -10,7 +10,10 @@ import {
 import { ControllerProvider, type RelayApi } from '@nemu/controller'
 
 import { env } from '~/env'
-import { dashboardKeyStore } from '~/lib/access-client-keys'
+import {
+    dashboardBackupKeyStore,
+    dashboardKeyStore,
+} from '~/lib/access-client-keys'
 import { localLinkSetupApi } from '~/lib/local-link'
 
 const convex = new ConvexReactClient(
@@ -42,6 +45,7 @@ function PairedControllerProvider(props: { children: React.ReactNode }) {
     return (
         <ControllerProvider
             accessClientKeyStore={dashboardKeyStore}
+            backupKeyStore={dashboardBackupKeyStore}
             convex={convex}
             localLinkSetupApi={localLinkSetupApi}
             relayAllowed={isAuthenticated}

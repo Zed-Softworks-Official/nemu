@@ -11,6 +11,7 @@ import type {
     AutomationRun,
     AutomationRunsPage,
     AutomationSummary,
+    BackupKeyReply,
     ChannelHandoffRequest,
     CommandResult,
     CommissionRequest,
@@ -30,6 +31,7 @@ import type {
     HouseholdMember,
     LocalReleaseStatus,
     MatterWifiResponse,
+    MembershipRole,
     PatchDeviceRequest,
     PatchOutletRequest,
     PatchRoomRequest,
@@ -103,6 +105,15 @@ export interface ControllerTransport {
     getMembers?(): Promise<HouseholdMember[]>
     inviteMember?(email: string): Promise<HouseholdMember>
     removeMember?(memberId: string): Promise<void>
+    /** Owners only. Demoting an Owner makes the next Backup key generation. */
+    setMemberRole?(
+        memberId: string,
+        role: MembershipRole
+    ): Promise<HouseholdMember>
+    /** Owners only, on a Local link (ADR-0050). */
+    getBackupKey?(): Promise<BackupKeyReply>
+    /** Owners only, on a Local link: the new Recovery Key, shown once. */
+    replaceRecoveryKey?(): Promise<string>
     /** The Home's Access Clients, by Access Client ID. */
     listAccessClients?(): Promise<AccessClient[]>
     revokeAccessClient?(accessClientId: string): Promise<void>
