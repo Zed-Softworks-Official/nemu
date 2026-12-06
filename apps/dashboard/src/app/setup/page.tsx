@@ -35,7 +35,7 @@ type Target = {
     name: string
 }
 
-type Phase = 'discover' | 'pairing' | 'finish' | 'saving'
+type Phase = 'discover' | 'pairing' | 'recoveryKey' | 'finish' | 'saving'
 
 /** The Controller a claim link names (`/setup?controller=<Controller ID>`). */
 type Claim =
@@ -169,6 +169,40 @@ function PairingProgress(props: {
     }
 }
 
+/**
+ * The Home's Recovery Key, shown once after a First-Owner claim (ADR-0012).
+ * It is never kept here, and the Controller never sends it again.
+ */
+function RecoveryKeyNotice(props: {
+    recoveryKey: string
+    onStored: () => void
+}) {
+    return (
+        <div className="space-y-4">
+            <div className="space-y-2 rounded-sm border border-border/80 bg-muted/30 p-4 text-sm">
+                <p className="font-medium">Your Recovery Key</p>
+                <p className="select-all break-all font-mono text-base tracking-wide">
+                    {props.recoveryKey}
+                </p>
+                <p className="text-muted-foreground text-xs leading-relaxed">
+                    If you lose every device paired with this Home, this key
+                    lets you pair a new one as its Owner from the Home network,
+                    and it unlocks your Home's backups. Write it down or print
+                    it now: Nemu shows it only this once and can't show it
+                    again.
+                </p>
+                <p className="text-muted-foreground text-xs leading-relaxed">
+                    Store it apart from your backups and your devices, so one
+                    loss can't take both.
+                </p>
+            </div>
+            <Button className="w-full" onClick={props.onStored} type="button">
+                I’ve stored my Recovery Key
+            </Button>
+        </div>
+    )
+}
+
 /** A claim link names a Controller by ID only; it has no name until it pairs. */
 const NEW_CONTROLLER_NAME = 'your new controller'
 
@@ -271,6 +305,10 @@ export default function SetupPage() {
         phase: 'idle',
     })
     const [finishId, setFinishId] = useState<string | null>(null)
+    const [recoveryKey, setRecoveryKey] = useState<{
+        controllerId: string
+        key: string
+    } | null>(null)
     const [openHomeName, setOpenHomeName] = useState<string | null>(null)
     const [error, setError] = useState<string | null>(null)
     const [pairAgain, setPairAgain] = useState<string | null>(null)
@@ -418,6 +456,14 @@ export default function SetupPage() {
                 setRememberedControllerId(state.controllerId)
                 // A bearer token from before Access Client keys is dead.
                 discardLegacyClientTokens()
+                if (state.recoveryKey) {
+                    setRecoveryKey({
+                        controllerId: state.controllerId,
+                        key: state.recoveryKey,
+                    })
+                    setPhase('recoveryKey')
+                    return
+                }
                 void finish(state.controllerId)
             })
             void run.start()
@@ -649,6 +695,17 @@ export default function SetupPage() {
                         ) : null}
                     </div>
                 </div>
+            ) : null}
+
+            {browserSupported && phase === 'recoveryKey' && recoveryKey ? (
+                <RecoveryKeyNotice
+                    onStored={() => {
+                        const { controllerId } = recoveryKey
+                        setRecoveryKey(null)
+                        void finish(controllerId)
+                    }}
+                    recoveryKey={recoveryKey.key}
+                />
             ) : null}
 
             {browserSupported && (phase === 'finish' || phase === 'saving') ? (
