@@ -3,11 +3,15 @@
 //! Archiver's Unix socket, and tests fake it.
 //!
 //! The Backup key (ADR-0050) comes from `backup_key`: a backup takes its
-//! public half and generation, a restore its private half for that one job.
+//! public half, generation and Recovery Key wrap, which the archive header
+//! records; a restore takes its private half for that one job.
 
 use std::io::Read;
 use std::sync::Arc;
 
+use serde::Serialize;
+
+use crate::backup_key::BackupKeyHeader;
 use crate::devices::Protocol;
 use crate::state::Home;
 
@@ -82,6 +86,42 @@ pub struct BackupSummary {
     pub created_at: u64,
     pub key_generation: u32,
     pub platform_version: String,
+}
+
+/// The last restore the Archiver ran, which Core reads after it restarts:
+/// a restore stops Core, so it never hears how the restore ended.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum RestoreOutcome {
+    #[serde(rename_all = "camelCase")]
+    Running { started_at: u64 },
+    #[serde(rename_all = "camelCase")]
+    Restored {
+        started_at: u64,
+        finished_at: u64,
+        /// The Release the backup was taken on.
+        platform_version: String,
+        migrated: bool,
+    },
+    #[serde(rename_all = "camelCase")]
+    Failed {
+        started_at: u64,
+        finished_at: u64,
+        /// An [`ArchiverError::code`].
+        code: String,
+        message: String,
+        /// The newer Release to install first, for `backup_newer_release`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        platform_version: Option<String>,
+    },
+}
+
+/// The last restore, and what the Home it replaced handed over: the bytes
+/// Core passed as the restore's carry-over.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LastRestore {
+    pub outcome: RestoreOutcome,
+    pub carry_over: Vec<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -159,21 +199,35 @@ pub trait BackupEvents: Send {
     fn data(&mut self, bytes: &[u8]) -> Result<(), String>;
 }
 
+/// What the Archiver tells Core while a restore runs.
+pub trait RestoreEvents: Send {
+    /// The header, the Release and the key passed, and the Archiver holds
+    /// the whole archive. It stops Core next.
+    fn accepted(&mut self);
+}
+
 /// The host Archiver. Calls block; the domain runs them off the runtime.
 pub trait ArchiverControl: Send + Sync {
+    /// `key` is the Backup key generation to encrypt to, as the header
+    /// records it.
     fn backup(
         &self,
-        key: &BackupPublicKey,
-        controller_id: &str,
+        key: &BackupKeyHeader,
         destination: &BackupDestination,
         events: &mut dyn BackupEvents,
     ) -> Result<BackupSummary, ArchiverError>;
 
+    /// `carry_over` is kept with the outcome for the restored Core to read.
     fn restore(
         &self,
         key: BackupPrivateKey,
         source: RestoreSource,
+        carry_over: &[u8],
+        events: &mut dyn RestoreEvents,
     ) -> Result<RestoreSummary, ArchiverError>;
+
+    /// The last restore, or `None` if it never ran one.
+    fn last_restore(&self) -> Result<Option<LastRestore>, ArchiverError>;
 }
 
 pub const ARCHIVER_UNAVAILABLE: &str = "the Archiver is not available";
@@ -185,8 +239,7 @@ pub struct MissingArchiver;
 impl ArchiverControl for MissingArchiver {
     fn backup(
         &self,
-        _key: &BackupPublicKey,
-        _controller_id: &str,
+        _key: &BackupKeyHeader,
         _destination: &BackupDestination,
         _events: &mut dyn BackupEvents,
     ) -> Result<BackupSummary, ArchiverError> {
@@ -197,7 +250,13 @@ impl ArchiverControl for MissingArchiver {
         &self,
         _key: BackupPrivateKey,
         _source: RestoreSource,
+        _carry_over: &[u8],
+        _events: &mut dyn RestoreEvents,
     ) -> Result<RestoreSummary, ArchiverError> {
+        Err(ArchiverError::Unavailable(ARCHIVER_UNAVAILABLE.to_string()))
+    }
+
+    fn last_restore(&self) -> Result<Option<LastRestore>, ArchiverError> {
         Err(ArchiverError::Unavailable(ARCHIVER_UNAVAILABLE.to_string()))
     }
 }
@@ -211,7 +270,7 @@ pub type BackupSink = Box<dyn FnMut(&[u8]) -> Result<(), String> + Send>;
 /// streamed archive.
 pub async fn take_backup(
     home: &Home,
-    key: BackupPublicKey,
+    key: BackupKeyHeader,
     destination: BackupDestination,
     sink: BackupSink,
 ) -> Result<BackupSummary, ArchiverError> {
@@ -220,29 +279,59 @@ pub async fn take_backup(
         return Err(ArchiverError::Busy);
     }
     let archiver = Arc::clone(&home.archiver);
-    let controller_id = home.identity.controller_id.clone();
     let held = Arc::clone(&activity);
     let result = tokio::task::spawn_blocking(move || {
         let mut events = HomeBackupEvents {
             activity: held,
             sink,
         };
-        archiver.backup(&key, &controller_id, &destination, &mut events)
+        archiver.backup(&key, &destination, &mut events)
     })
     .await;
     activity.end();
     result.unwrap_or_else(|error| Err(ArchiverError::Failed(error.to_string())))
 }
 
-/// Restores a Home backup. The Archiver stops Core to replace its stores,
-/// so a successful restore ends with this Core replaced.
+/// Starts restoring a Home backup, and returns once the Archiver has
+/// accepted it (or, if it never says so, finished it). The Archiver then
+/// stops Core to replace its stores, so a restore that goes on ends with
+/// this Core replaced; its outcome is [`ArchiverControl::last_restore`].
 pub async fn restore_backup(
     home: &Home,
     key: BackupPrivateKey,
     source: RestoreSource,
-) -> Result<RestoreSummary, ArchiverError> {
+    carry_over: Vec<u8>,
+) -> Result<(), ArchiverError> {
     let archiver = Arc::clone(&home.archiver);
-    tokio::task::spawn_blocking(move || archiver.restore(key, source))
+    let (accepted, on_accepted) = tokio::sync::oneshot::channel();
+    let job = tokio::task::spawn_blocking(move || {
+        let mut events = AcceptedEvent(Some(accepted));
+        archiver.restore(key, source, &carry_over, &mut events)
+    });
+    tokio::pin!(job);
+    tokio::select! {
+        biased;
+        Ok(()) = on_accepted => Ok(()),
+        finished = &mut job => finished
+            .unwrap_or_else(|error| Err(ArchiverError::Failed(error.to_string())))
+            .map(|_| ()),
+    }
+}
+
+struct AcceptedEvent(Option<tokio::sync::oneshot::Sender<()>>);
+
+impl RestoreEvents for AcceptedEvent {
+    fn accepted(&mut self) {
+        if let Some(accepted) = self.0.take() {
+            let _ = accepted.send(());
+        }
+    }
+}
+
+/// The last restore. `None` when there was none.
+pub async fn last_restore(home: &Home) -> Result<Option<LastRestore>, ArchiverError> {
+    let archiver = Arc::clone(&home.archiver);
+    tokio::task::spawn_blocking(move || archiver.last_restore())
         .await
         .unwrap_or_else(|error| Err(ArchiverError::Failed(error.to_string())))
 }

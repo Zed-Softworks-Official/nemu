@@ -15,8 +15,9 @@ use std::time::Duration;
 
 use nemu_home::archiver_control::{
     ArchiverControl, ArchiverError, BackupDestination, BackupEvents, BackupPrivateKey,
-    BackupPublicKey, BackupSummary, RestoreSource, RestoreSummary, take_backup,
+    BackupSummary, LastRestore, RestoreEvents, RestoreSource, RestoreSummary, take_backup,
 };
+use nemu_home::backup_key::BackupKeyHeader;
 use nemu_home::devices::{Device, DeviceType, Protocol};
 use nemu_home::test_support::RecordingPublisher;
 use serde_json::{Value, json};
@@ -59,8 +60,7 @@ impl ScriptedArchiver {
 impl ArchiverControl for ScriptedArchiver {
     fn backup(
         &self,
-        key: &BackupPublicKey,
-        _controller_id: &str,
+        key: &BackupKeyHeader,
         _destination: &BackupDestination,
         events: &mut dyn BackupEvents,
     ) -> Result<BackupSummary, ArchiverError> {
@@ -89,8 +89,14 @@ impl ArchiverControl for ScriptedArchiver {
         &self,
         _key: BackupPrivateKey,
         _source: RestoreSource,
+        _carry_over: &[u8],
+        _events: &mut dyn RestoreEvents,
     ) -> Result<RestoreSummary, ArchiverError> {
         Err(ArchiverError::Failed("not in these tests".into()))
+    }
+
+    fn last_restore(&self) -> Result<Option<LastRestore>, ArchiverError> {
+        Ok(None)
     }
 }
 
@@ -150,9 +156,11 @@ async fn device(home: &Home, protocol: Protocol, kind: DeviceType) -> Device {
 
 impl Backing {
     async fn backup(&self) -> Result<BackupSummary, ArchiverError> {
-        let key = BackupPublicKey {
-            key: [9; 32],
+        let key = BackupKeyHeader {
+            controller_id: super::fixture::CONTROLLER_ID.into(),
             generation: 2,
+            public_key: [9; 32],
+            recovery_wrap: None,
         };
         take_backup(
             &self.home.state,

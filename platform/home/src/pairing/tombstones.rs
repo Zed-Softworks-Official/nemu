@@ -22,7 +22,8 @@ use crate::db::schema::{access_client_tombstones, access_clients};
 use crate::relay_crypto::envelope::AccessClientStatus;
 use crate::state::DbPool;
 
-/// A tombstone as the Home backup carries it.
+/// A tombstone as a restore hands it from the Home it replaces to the
+/// restored one (`home_backups::keep_after_restore`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Queryable, Selectable)]
 #[diesel(table_name = access_client_tombstones)]
 #[diesel(check_for_backend(diesel::pg::Pg))]
