@@ -68,6 +68,19 @@ export {
     controllersOnYourNetwork,
 } from './claim-discovery.ts'
 export {
+    type CloudBackup,
+    type CloudBackupApi,
+    type CloudBackupConvex,
+    type CloudBackupGrant,
+    cloudBackupKeyFor,
+    type HomeCloudBackups,
+    type OwnedHomeCloudBackups,
+    type RestoreCloudBackupInput,
+    type RestoreHomeFromCloudInput,
+    restoreCloudBackup,
+    restoreHomeFromCloudBackup,
+} from './cloud-backups.ts'
+export {
     COMMISSIONING_STEP_LABELS,
     commissioningFailedStepLabel,
     commissioningFailureGuidance,

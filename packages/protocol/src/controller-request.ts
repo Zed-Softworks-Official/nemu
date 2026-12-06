@@ -245,6 +245,7 @@ export const LOCAL_LINK_ONLY_REQUESTS: ReadonlySet<ControllerRequest['type']> =
         'readLocalBackup',
         'beginRestore',
         'uploadRestorePiece',
+        'restoreCloudBackup',
     ])
 
 /** One reply, as a sealed response's plaintext. */

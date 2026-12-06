@@ -15,6 +15,8 @@ import type {
     BackupList,
     BeginRestoreRequest,
     ChannelHandoffRequest,
+    CloudBackupStatus,
+    CloudRestoreProgress,
     CommandResult,
     CommissionRequest,
     CommissionResponse,
@@ -42,6 +44,7 @@ import type {
     ReleaseChannel,
     RenameDeviceRequest,
     RenameRoomRequest,
+    RestoreCloudBackupRequest,
     RestoreOutcome,
     RestorePiece,
     RestorePieceAnswer,
@@ -135,6 +138,16 @@ export interface ControllerTransport {
     uploadRestorePiece?(piece: RestorePiece): Promise<RestorePieceAnswer>
     /** Owners only: how the last restore ended, or null. */
     getRestoreOutcome?(): Promise<RestoreOutcome | null>
+    /** Owners only: Cloud backup's settings and Last backup (NEM-462). */
+    getCloudBackupStatus?(): Promise<CloudBackupStatus>
+    setCloudBackup?(on: boolean): Promise<CloudBackupStatus>
+    setCloudBackupTime?(time: string): Promise<CloudBackupStatus>
+    backUpNow?(): Promise<CloudBackupStatus>
+    /** Owners only, on a Local link, once the Owner confirms. */
+    restoreCloudBackup?(
+        request: RestoreCloudBackupRequest
+    ): Promise<CloudRestoreProgress | null>
+    getCloudRestoreProgress?(): Promise<CloudRestoreProgress | null>
     /** The Home's Access Clients, by Access Client ID. */
     listAccessClients?(): Promise<AccessClient[]>
     revokeAccessClient?(accessClientId: string): Promise<void>
