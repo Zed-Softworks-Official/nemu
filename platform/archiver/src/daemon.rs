@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! {"op":"backup","publicKey":B64,"keyGeneration":N,"controllerId":S,
-//!  "recoveryWrap":B64?,
+//!  "identityKey":B64,"recoveryWrap":B64?,
 //!  "output":{"kind":"stream"} | {"kind":"upload","url":S}}
 //! {"op":"restore","privateKey":B64,"keyGeneration":N,"carryOver":B64?,
 //!  "input":{"kind":"stream"}}
@@ -13,12 +13,15 @@
 //! ```
 //!
 //! During a backup the Archiver sends events. Core answers each of the
-//! first three with `{"ack":true}` before the Archiver goes on:
+//! first four with `{"ack":true}` before the Archiver goes on, and
+//! `signArchive` with the identity key's signature of
+//! `"nemu home backup signature v1" | digest` as `"signature":B64`:
 //!
 //! ```text
 //! {"event":"blockDeviceManagement"}
 //! {"event":"pausingAdapter","adapter":"zigbee"|"matter"}
 //! {"event":"resumedAdapter","adapter":"zigbee"|"matter"}
+//! {"event":"signArchive","digest":B64}
 //! {"event":"data","bytes":B64}          (stream output only)
 //! {"event":"done","ok":true,"backup":{...}} | {"event":"done","ok":false,"error":{...}}
 //! ```
@@ -84,6 +87,7 @@ enum Request {
         public_key: String,
         key_generation: u32,
         controller_id: String,
+        identity_key: String,
         #[serde(default)]
         recovery_wrap: Option<String>,
         output: Output,
@@ -159,11 +163,15 @@ pub fn handle(stream: UnixStream, host: &Host<'_>) -> io::Result<()> {
             public_key,
             key_generation,
             controller_id,
+            identity_key,
             recovery_wrap,
             output,
         } => {
             let Some(key) = decode_key(&public_key) else {
                 return send(&mut writer, &failure("badRequest", "invalid public key"));
+            };
+            let Some(identity_key) = decode_key(&identity_key) else {
+                return send(&mut writer, &failure("badRequest", "invalid identity key"));
             };
             let recovery_wrap = match recovery_wrap.map(|wrap| BASE64.decode(wrap)).transpose() {
                 Ok(wrap) => wrap,
@@ -180,6 +188,7 @@ pub fn handle(stream: UnixStream, host: &Host<'_>) -> io::Result<()> {
                     generation: key_generation,
                 },
                 controller_id,
+                identity_key,
                 recovery_wrap,
             };
             crate::priority::lower_this_thread();
@@ -352,6 +361,11 @@ struct SocketCore<'a> {
 
 impl SocketCore<'_> {
     fn tell(&mut self, event: Value) -> Result<(), String> {
+        self.ask(event).map(|_| ())
+    }
+
+    /// Sends `event` and waits for Core's acknowledgement.
+    fn ask(&mut self, event: Value) -> Result<Value, String> {
         send(&mut self.writer, &event).map_err(|error| format!("Core is gone: {error}"))?;
         let mut line = String::new();
         self.reader
@@ -359,7 +373,7 @@ impl SocketCore<'_> {
             .map_err(|error| format!("Core is gone: {error}"))?;
         let answer: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
         if answer.get("ack").and_then(Value::as_bool) == Some(true) {
-            Ok(())
+            Ok(answer)
         } else {
             Err(answer
                 .get("error")
@@ -380,6 +394,17 @@ impl CoreLink for SocketCore<'_> {
 
     fn resumed_adapter(&mut self, adapter: Adapter) -> Result<(), String> {
         self.tell(json!({ "event": "resumedAdapter", "adapter": adapter }))
+    }
+
+    fn sign_archive(&mut self, digest: &[u8; 32]) -> Result<[u8; 64], String> {
+        let answer =
+            self.ask(json!({ "event": "signArchive", "digest": BASE64.encode(digest) }))?;
+        answer
+            .get("signature")
+            .and_then(Value::as_str)
+            .and_then(|text| BASE64.decode(text).ok())
+            .and_then(|bytes| <[u8; 64]>::try_from(bytes).ok())
+            .ok_or_else(|| "Core sent no signature".to_string())
     }
 }
 

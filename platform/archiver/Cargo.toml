@@ -26,6 +26,7 @@ subtle.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+ed25519-dalek.workspace = true
 updater = { path = "../updater", features = ["test-support"] }
 
 [lints.rust]

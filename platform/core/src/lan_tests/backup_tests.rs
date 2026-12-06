@@ -161,6 +161,7 @@ impl Backing {
     async fn backup(&self) -> Result<BackupSummary, ArchiverError> {
         let key = BackupKeyHeader {
             controller_id: super::fixture::CONTROLLER_ID.into(),
+            identity_key: [3; 32],
             generation: 2,
             public_key: [9; 32],
             recovery_wrap: None,

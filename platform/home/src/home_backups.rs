@@ -713,6 +713,7 @@ async fn take_piece(
             return Ok(RestoreProgress::Received { received });
         };
         refuse_newer_release(home, release).await?;
+        refuse_unknown_signer(home, &header)?;
         if header.controller_id != home.identity.controller_id
             && !upload.previous_controller_retired
         {
@@ -811,6 +812,26 @@ pub(crate) async fn require_unclaimed(home: &Home) -> Result<()> {
         ));
     }
     Ok(())
+}
+
+/// Refuses a backup whose header names an identity key that isn't its
+/// Controller's (S5). The Archiver refuses the archive unless its signature
+/// verifies under that key, before the Home stops; this makes sure the key
+/// is the Controller's own. A backup of this Controller must name this
+/// Controller's identity key. Another Controller's must name the key its
+/// Controller ID derives from (ADR-0041), which no other key can.
+fn refuse_unknown_signer(home: &Home, header: &BackupKeyHeader) -> Result<()> {
+    let own = home.identity.controller_id == header.controller_id;
+    let signer_is_its_controller = if own {
+        header.identity_key == home.identity.keypair.signing_key.verifying_key().to_bytes()
+    } else {
+        crate::crypto::derive_controller_id(&header.identity_key) == header.controller_id
+    };
+    if signer_is_its_controller {
+        Ok(())
+    } else {
+        Err(archiver_error(&ArchiverError::Damaged))
+    }
 }
 
 /// Refuses a backup from a Release newer than the installed one, from its
@@ -1167,11 +1188,14 @@ fn read_header(prefix: &[u8]) -> Result<Option<(BackupKeyHeader, String)>> {
         }
         Err(_) => return Err(not_a_backup()),
     };
-    let public_key = BASE64
-        .decode(&header.public_key)
-        .ok()
-        .and_then(|key| <[u8; 32]>::try_from(key).ok())
-        .ok_or_else(not_a_backup)?;
+    let decode_32 = |text: &str| {
+        BASE64
+            .decode(text)
+            .ok()
+            .and_then(|key| <[u8; 32]>::try_from(key).ok())
+    };
+    let public_key = decode_32(&header.public_key).ok_or_else(not_a_backup)?;
+    let identity_key = decode_32(&header.identity_key).ok_or_else(not_a_backup)?;
     let recovery_wrap = header
         .recovery_wrap
         .map(|wrap| BASE64.decode(wrap).map_err(|_| not_a_backup()))
@@ -1179,6 +1203,7 @@ fn read_header(prefix: &[u8]) -> Result<Option<(BackupKeyHeader, String)>> {
     Ok(Some((
         BackupKeyHeader {
             controller_id: header.controller_id,
+            identity_key,
             generation: header.key_generation,
             public_key,
             recovery_wrap,

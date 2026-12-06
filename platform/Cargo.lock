@@ -61,6 +61,7 @@ dependencies = [
  "chacha20poly1305",
  "curve25519-dalek",
  "diesel",
+ "ed25519-dalek",
  "hkdf",
  "libc",
  "nemu-backup-format",

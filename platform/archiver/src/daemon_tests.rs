@@ -110,6 +110,9 @@ impl Drop for World {
     }
 }
 
+/// The test Controller's identity secret.
+const IDENTITY: [u8; 32] = [21; 32];
+
 fn key() -> BackupPrivateKey {
     BackupPrivateKey::new([42; 32], 3)
 }
@@ -138,6 +141,15 @@ fn take_backup(world: &World, request: Value) -> (Vec<String>, Vec<u8>, Value) {
             match event["event"].as_str().unwrap_or_default() {
                 "data" => data.extend(BASE64.decode(event["bytes"].as_str().unwrap()).unwrap()),
                 "done" => return (events, data, event),
+                "signArchive" => {
+                    let digest = BASE64.decode(event["digest"].as_str().unwrap()).unwrap();
+                    let signature =
+                        crate::archive::signer(&IDENTITY)(&digest.try_into().unwrap()).unwrap();
+                    send(
+                        &mut core,
+                        json!({ "ack": true, "signature": BASE64.encode(signature) }),
+                    );
+                }
                 name => {
                     events.push(match event["adapter"].as_str() {
                         Some(adapter) => format!("{name} {adapter}"),
@@ -156,6 +168,9 @@ fn backup_request(private: &BackupPrivateKey) -> Value {
         "publicKey": BASE64.encode(private.public_key().key),
         "keyGeneration": private.generation(),
         "controllerId": "controller-1",
+        "identityKey": BASE64.encode(
+            ed25519_dalek::SigningKey::from_bytes(&IDENTITY).verifying_key().to_bytes()
+        ),
         "output": { "kind": "stream" },
     })
 }

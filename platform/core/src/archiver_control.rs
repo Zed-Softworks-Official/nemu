@@ -136,6 +136,7 @@ impl ArchiverControl for SocketArchiver {
             "publicKey": BASE64.encode(key.public_key),
             "keyGeneration": key.generation,
             "controllerId": key.controller_id,
+            "identityKey": BASE64.encode(key.identity_key),
             "output": output,
         });
         if let Some(wrap) = &key.recovery_wrap {
@@ -164,6 +165,20 @@ impl ArchiverControl for SocketArchiver {
                         .ok_or_else(|| ArchiverError::Failed("unreadable backup data".into()))?;
                     // Hanging up makes the Archiver resume its adapters and stop.
                     events.data(&bytes).map_err(ArchiverError::Failed)?;
+                    continue;
+                }
+                Some("signArchive") => {
+                    let digest = event
+                        .get("digest")
+                        .and_then(Value::as_str)
+                        .and_then(|text| BASE64.decode(text).ok())
+                        .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
+                        .ok_or_else(|| ArchiverError::Failed("unreadable archive digest".into()))?;
+                    let signature = events.sign_archive(&digest);
+                    send(
+                        &mut stream,
+                        &json!({ "ack": true, "signature": BASE64.encode(signature) }),
+                    )?;
                     continue;
                 }
                 Some("done") => return summary_of(&event),
@@ -388,6 +403,7 @@ mod tests {
     fn key(generation: u32) -> BackupKeyHeader {
         BackupKeyHeader {
             controller_id: "controller-1".into(),
+            identity_key: [3; 32],
             generation,
             public_key: [9; 32],
             recovery_wrap: Some(b"wrap".to_vec()),
@@ -420,6 +436,10 @@ mod tests {
 
         fn resumed_adapter(&mut self, adapter: Protocol) {
             self.events.push(format!("resumed {adapter}"));
+        }
+
+        fn sign_archive(&mut self, _digest: &[u8; 32]) -> [u8; 64] {
+            [5; 64]
         }
 
         fn data(&mut self, bytes: &[u8]) -> Result<(), String> {

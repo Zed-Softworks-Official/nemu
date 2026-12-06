@@ -370,6 +370,9 @@ pub async fn get_backup_key(state: &Home, auth: &AuthenticatedClient) -> Result<
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupKeyHeader {
     pub controller_id: String,
+    /// The Controller's Ed25519 identity public key, which signs the
+    /// archive and derives `controller_id` (ADR-0041).
+    pub identity_key: [u8; 32],
     pub generation: u32,
     pub public_key: [u8; 32],
     /// The generation's private key wrapped to the Recovery Key, if the
@@ -381,11 +384,18 @@ pub struct BackupKeyHeader {
 /// before the Home is claimed.
 pub async fn header_for_new_backup(state: &Home) -> Result<Option<BackupKeyHeader>, String> {
     let controller_id = state.identity.controller_id.clone();
+    let identity_key = state
+        .identity
+        .keypair
+        .signing_key
+        .verifying_key()
+        .to_bytes();
     with_conn(&state.db, move |conn| {
         let row = current_on(conn).map_err(|e| format!("reading the Backup key failed: {e}"))?;
         Ok(row.and_then(|row| {
             Some(BackupKeyHeader {
                 controller_id,
+                identity_key,
                 generation: row.generation(),
                 public_key: row.public_key.as_slice().try_into().ok()?,
                 recovery_wrap: row.recovery_wrap,
