@@ -213,6 +213,16 @@ jobs:
           path: platform/target/release/log-reader
           if-no-files-found: error
 
+      - name: Build the Archiver binary
+        run: cargo build --release --locked --bin archiver --manifest-path platform/archiver/Cargo.toml
+
+      - name: Upload the Archiver binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: archiver-${{ matrix.arch }}
+          path: platform/target/release/archiver
+          if-no-files-found: error
+
   merge-images:
     needs: [prepare, build]
     if: needs.prepare.outputs.action == 'build'
@@ -304,6 +314,13 @@ jobs:
           pattern: log-reader-*
           path: log-reader-bins
 
+      - name: Download Archiver binaries
+        if: needs.prepare.outputs.action == 'build'
+        uses: actions/download-artifact@v4
+        with:
+          pattern: archiver-*
+          path: archiver-bins
+
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@master
         with:
@@ -390,6 +407,8 @@ jobs:
             base64 -w0 updater-bins/updater-arm64/updater > "$work/arm64.b64"
             base64 -w0 log-reader-bins/log-reader-amd64/log-reader > "$work/log-reader-amd64.b64"
             base64 -w0 log-reader-bins/log-reader-arm64/log-reader > "$work/log-reader-arm64.b64"
+            base64 -w0 archiver-bins/archiver-amd64/archiver > "$work/archiver-amd64.b64"
+            base64 -w0 archiver-bins/archiver-arm64/archiver > "$work/archiver-arm64.b64"
             jq -n \
               --arg mosquitto "$mosquitto" \
               --arg zigbee "$zigbee" \
@@ -402,6 +421,8 @@ jobs:
               --rawfile arm64 "$work/arm64.b64" \
               --rawfile logReaderAmd64 "$work/log-reader-amd64.b64" \
               --rawfile logReaderArm64 "$work/log-reader-arm64.b64" \
+              --rawfile archiverAmd64 "$work/archiver-amd64.b64" \
+              --rawfile archiverArm64 "$work/archiver-arm64.b64" \
               '{
                 resolved: [
                   {service: "mosquitto", image: "eclipse-mosquitto:2", digest: $mosquitto},
@@ -416,7 +437,8 @@ jobs:
                 ],
                 migrations: [],
                 updater: {amd64: $amd64, arm64: $arm64},
-                logReader: {amd64: $logReaderAmd64, arm64: $logReaderArm64}
+                logReader: {amd64: $logReaderAmd64, arm64: $logReaderArm64},
+                archiver: {amd64: $archiverAmd64, arm64: $archiverArm64}
               }' > "$work/build.json"
           fi
 

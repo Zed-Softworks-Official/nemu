@@ -24,6 +24,7 @@ use rand::Rng;
 use serde::Serialize;
 use tokio::sync::watch;
 
+use crate::archiver_control::{BackupPrivateKey, BackupPublicKey};
 use crate::caller::AuthenticatedClient;
 use crate::db::schema::backup_keys;
 use crate::error::{Error, Result};
@@ -40,52 +41,11 @@ pub const RECOVERY_WRAP_PUBLIC_KEY_SETTING: &str = "recovery_wrap_public_key";
 
 const WRAP_CONTEXT_LABEL: &[u8] = b"nemu-backup-key-v1";
 
-/// A Backup key generation's public half: what a backup is encrypted to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BackupPublicKey {
-    pub generation: u32,
-    pub key: [u8; 32],
-}
-
-/// A Backup key generation's private half: what opens a backup made with
-/// that generation. Debug output does not reveal it, and it is zeroed on
-/// drop.
-#[derive(Clone)]
-pub struct BackupPrivateKey {
-    pub generation: u32,
-    secret: [u8; 32],
-}
-
-impl BackupPrivateKey {
-    pub fn new(generation: u32, secret: [u8; 32]) -> Self {
-        Self { generation, secret }
-    }
-
-    pub fn as_bytes(&self) -> &[u8; 32] {
-        &self.secret
-    }
-
-    pub fn public_key(&self) -> BackupPublicKey {
-        BackupPublicKey {
-            generation: self.generation,
-            key: hpke::public_key(&self.secret),
-        }
-    }
-}
-
-impl std::fmt::Debug for BackupPrivateKey {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "BackupPrivateKey(generation {}, redacted)",
-            self.generation
-        )
-    }
-}
-
-impl Drop for BackupPrivateKey {
-    fn drop(&mut self) {
-        self.secret.fill(0);
+/// The public half of a Backup key generation.
+pub fn public_half(key: &BackupPrivateKey) -> BackupPublicKey {
+    BackupPublicKey {
+        key: hpke::public_key(key.secret()),
+        generation: key.generation(),
     }
 }
 
@@ -138,7 +98,7 @@ impl Row {
 
     fn private_key(&self) -> Option<BackupPrivateKey> {
         let secret: [u8; 32] = self.private_key.as_slice().try_into().ok()?;
-        Some(BackupPrivateKey::new(self.generation(), secret))
+        Some(BackupPrivateKey::new(secret, self.generation()))
     }
 }
 
@@ -184,8 +144,8 @@ fn wrap_on(
         .map(|public| {
             wrap_to_recovery_key(
                 &public,
-                &wrap_context(controller_id, key.generation),
-                key.as_bytes(),
+                &wrap_context(controller_id, key.generation()),
+                key.secret(),
             )
             .map_err(|error| format!("wrapping the Backup key failed: {error}"))
         })
@@ -203,14 +163,14 @@ fn create_next_on(conn: &mut PgConnection, controller_id: &str) -> Result<u32, S
         .map_or(1, |row| row.generation() + 1);
     let mut secret = [0u8; 32];
     rand::rng().fill_bytes(&mut secret);
-    let key = BackupPrivateKey::new(generation, secret);
+    let key = BackupPrivateKey::new(secret, generation);
     secret.fill(0);
     let recovery_wrap = wrap_on(conn, controller_id, &key)?;
     diesel::insert_into(backup_keys::table)
         .values((
             backup_keys::generation.eq(i32::try_from(generation).map_err(|e| e.to_string())?),
-            backup_keys::public_key.eq(key.public_key().key.to_vec()),
-            backup_keys::private_key.eq(key.as_bytes().to_vec()),
+            backup_keys::public_key.eq(public_half(&key).key.to_vec()),
+            backup_keys::private_key.eq(key.secret().to_vec()),
             backup_keys::recovery_wrap.eq(recovery_wrap),
         ))
         .execute(conn)
@@ -256,7 +216,7 @@ pub(crate) fn rewrap_on(
         .ok_or_else(|| "the Home has no readable Backup key".to_string())?;
     let wrap = wrap_on(conn, controller_id, &current)?;
     diesel::update(
-        backup_keys::table.find(i32::try_from(current.generation).map_err(|e| e.to_string())?),
+        backup_keys::table.find(i32::try_from(current.generation()).map_err(|e| e.to_string())?),
     )
     .set(backup_keys::recovery_wrap.eq(wrap))
     .execute(conn)
@@ -332,7 +292,7 @@ pub async fn current_public_key(pool: &DbPool) -> Result<Option<BackupPublicKey>
             .map_err(|e| format!("reading the Backup key failed: {e}"))
             .map(|row| {
                 row.and_then(|row| row.private_key())
-                    .map(|key| key.public_key())
+                    .map(|key| public_half(&key))
             })
     })
     .await
@@ -364,9 +324,9 @@ pub async fn get_backup_key(state: &Home, auth: &AuthenticatedClient) -> Result<
     .await
     .map_err(Error::internal)?;
     Ok(BackupKeyResource {
-        generation: key.generation,
-        public_key: b64url_encode(&key.public_key().key),
-        private_key: b64url_encode(key.as_bytes()),
+        generation: key.generation(),
+        public_key: b64url_encode(&public_half(&key).key),
+        private_key: b64url_encode(key.secret()),
     })
 }
 
@@ -447,7 +407,7 @@ pub async fn restore_key(
         let held = with_conn(&state.db, move |conn| held_on(conn, generation))
             .await
             .map_err(Error::internal)?;
-        if let Some(held) = held.filter(|held| held.public_key().key == header.public_key) {
+        if let Some(held) = held.filter(|held| public_half(held).key == header.public_key) {
             return Ok(held);
         }
     }
@@ -465,7 +425,7 @@ pub async fn restore_key(
             ));
         }
         Some(SuppliedBackupKey::FromAccessClient(secret)) => {
-            BackupPrivateKey::new(header.generation, secret)
+            BackupPrivateKey::new(secret, header.generation)
         }
         Some(SuppliedBackupKey::RecoveryKey(typed)) => {
             let recovery_key = RecoveryKey::parse(&typed).map_err(|_| {
@@ -490,10 +450,10 @@ pub async fn restore_key(
                 .ok()
                 .and_then(|secret| secret.as_slice().try_into().ok())
                 .ok_or_else(wrong_recovery_key)?;
-            BackupPrivateKey::new(header.generation, secret)
+            BackupPrivateKey::new(secret, header.generation)
         }
     };
-    if key.public_key().key != header.public_key {
+    if public_half(&key).key != header.public_key {
         return Err(wrong_key());
     }
     Ok(key)

@@ -27,7 +27,7 @@ pub enum CommandError {
     InvalidId,
     #[error("command ledger failed: {0}")]
     Store(String),
-    #[error("the home is in maintenance")]
+    #[error("the Home is in Maintenance mode for an Update or a restore")]
     Maintenance,
 }
 
@@ -108,7 +108,8 @@ fn stored_result(row: CommandRow) -> Result<CommandOutcome, CommandError> {
 ///
 /// The Command id is admitted to the ledger before MQTT publication. A retry
 /// returns the stored outcome and does not publish again.
-/// New Commands are not admitted while the Updater holds maintenance.
+/// New Commands are not admitted in Maintenance mode, which only an Update
+/// or a Home restore holds. A Home backup does not.
 /// A Command still inside its retention window is a retry, not a new admission.
 pub(crate) fn admit_new_command(
     maintenance_mode: bool,
@@ -178,6 +179,15 @@ async fn publish_and_record(
     device: &Device,
     row: &CommandRow,
 ) -> Result<CommandOutcome, CommandError> {
+    // A backup pauses an adapter while it copies its store (ADR-0049).
+    let protocol = device_protocol(device);
+    state
+        .backup_activity
+        .until_running(protocol, row.dispatch_expires_at)
+        .await;
+    if state.backup_activity.paused(protocol) {
+        return expire(state, device, row).await;
+    }
     let now = Utc::now();
     ledger::mark_accepted(&state.db, &row.command_id, now)
         .await
@@ -185,7 +195,7 @@ async fn publish_and_record(
     match state
         .commands
         .publish_set(
-            device_protocol(device),
+            protocol,
             device_topic_id(device),
             &row.payload,
             &row.command_id,
@@ -217,6 +227,29 @@ async fn publish_and_record(
             Err(CommandError::Mqtt(error))
         }
     }
+}
+
+/// The adapter stayed paused past the Command's dispatch window.
+async fn expire(
+    state: &Home,
+    device: &Device,
+    row: &CommandRow,
+) -> Result<CommandOutcome, CommandError> {
+    const EXPIRED: &str = "dispatch_expired";
+    match ledger::mark_failed(&state.db, &row.command_id, EXPIRED, Utc::now()).await {
+        Ok(()) => {
+            let _ = state.command_outcomes.send(FinalCommandOutcome {
+                command_id: row.command_id.clone(),
+                device_id: Some(device.id),
+                outcome: CommandOutcome::Failed,
+                error_code: Some(EXPIRED.to_string()),
+            });
+        }
+        Err(store) => {
+            warn!(%store, command_id = %row.command_id, "failed to record command expiry")
+        }
+    }
+    Err(CommandError::Failed(EXPIRED.to_string()))
 }
 
 /// Confirms the Commands the Device had accepted. Returns the chain depth the

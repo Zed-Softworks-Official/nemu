@@ -24,6 +24,8 @@ pub(crate) const PREVIOUS_WRAPPER: &str = "updater/previous-wrapper";
 pub(crate) const AMD64_UPDATER: &[u8] = b"amd64-generation-2";
 pub(crate) const ARM64_UPDATER: &[u8] = b"arm64-generation-2";
 pub(crate) const PREVIOUS_LOG_READER: &[u8] = b"previous-log-reader";
+pub(crate) const PREVIOUS_ARCHIVER: &[u8] = b"previous-archiver";
+pub(crate) const AMD64_ARCHIVER: &[u8] = b"amd64-archiver-2";
 pub(crate) const AMD64_LOG_READER: &[u8] = b"amd64-log-reader-2";
 pub(crate) const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -252,8 +254,31 @@ impl crate::install::ContainerRuntime for World {
         Ok(())
     }
 
-    fn restart_log_reader(&self) -> Result<(), String> {
-        self.note("restart-log-reader");
+    fn pause(&self, service: &str) -> Result<(), String> {
+        self.note(&format!("pause {service}"));
+        Ok(())
+    }
+
+    fn unpause(&self, service: &str) -> Result<(), String> {
+        self.note(&format!("unpause {service}"));
+        Ok(())
+    }
+
+    fn stop(&self, services: &[&str]) -> Result<(), String> {
+        self.note(&format!("stop {}", services.join(" ")));
+        Ok(())
+    }
+
+    fn start(&self, services: &[&str]) -> Result<(), String> {
+        self.note(&format!("start {}", services.join(" ")));
+        Ok(())
+    }
+
+    fn restart_host_binary(&self, binary: crate::HostBinary) -> Result<(), String> {
+        self.note(match binary {
+            crate::HostBinary::LogReader => "restart-log-reader",
+            crate::HostBinary::Archiver => "restart-archiver",
+        });
         Ok(())
     }
 }
