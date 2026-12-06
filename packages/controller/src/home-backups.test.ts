@@ -190,6 +190,38 @@ describe('Restoring a backup file', () => {
         })
     })
 
+    it('reads the outcome once Core is back after its Local link closed as it stopped', async () => {
+        const controller = home()
+        controller.restoreAnswer = 'unanswered'
+        const connection = new ControllerConnection({
+            controllerId: HOME,
+            // Long enough that only the closed link takes the connection
+            // off the Local link while Core is away.
+            reprobeIntervalMs: 60_000,
+            accessClientKeyStore: fakeAccessClientKeyStore({
+                [HOME]: 'client-a',
+            }),
+            connectors: fakeControllerConnectors(controller),
+        })
+        connections.push(connection)
+        await connection.start()
+        const modes: string[] = []
+        connection.subscribeStatus((status) => modes.push(status.mode))
+        let closedWhileAway = false
+        const outcome = await restoreBackupFile(connection, {
+            file: new Uint8Array(12).fill(7),
+            onStarted: () => {
+                closedWhileAway = connection.getStatus().mode !== 'lan'
+                setTimeout(() => controller.finishRestart(), 20)
+            },
+            ...fast,
+        })
+
+        assert.equal(outcome.state, 'restored')
+        assert.ok(closedWhileAway, `the closed link was noticed: ${modes}`)
+        assert.equal(connection.getStatus().mode, 'lan')
+    })
+
     it('a backup from a newer Release names the Release to install first', async () => {
         const controller = home()
         controller.restoreAnswer = {

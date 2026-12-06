@@ -842,13 +842,19 @@ export class FakeController {
             : { updating: false, kind: null, step: null, stepProgress: null }
     }
 
-    /** The Controller restarts: nothing answers over LAN or Relay. */
+    /**
+     * The Controller restarts: nothing answers over LAN or Relay, and Core's
+     * Local links close as it stops.
+     */
     restart(): void {
         this.reachableBeforeRestart ??= {
             lan: this.lanReachable,
             relay: this.relayReachable,
         }
         this.goOffline()
+        for (const transport of this.transports) {
+            if (transport.mode === 'lan') transport.close()
+        }
     }
 
     /** The Controller is back, on the transports it answered before. */
@@ -1278,6 +1284,7 @@ export class FakeTransport implements ControllerTransport {
     /** The Access Client this transport acts for, or null without keys. */
     readonly accessClientId: string | null
     private readonly listeners = new Set<(event: DeviceEvent) => void>()
+    private readonly closedListeners = new Set<() => void>()
     private failed = false
 
     constructor(
@@ -1319,6 +1326,19 @@ export class FakeTransport implements ControllerTransport {
     fail(): void {
         this.failed = true
         this.controller.endServiceLogTails(this, 'lanLost')
+    }
+
+    /** Core went away, so the link fails and says it closed. */
+    close(): void {
+        this.fail()
+        for (const listener of [...this.closedListeners]) listener()
+    }
+
+    onClosed(cb: () => void): () => void {
+        this.closedListeners.add(cb)
+        return () => {
+            this.closedListeners.delete(cb)
+        }
     }
 
     async getDevices(): Promise<Device[]> {
