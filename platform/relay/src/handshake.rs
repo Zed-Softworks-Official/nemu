@@ -77,6 +77,19 @@ enum Handshake {
     },
     /// How the last restore ended, while the Controller has no Home.
     GetHomeRestoreOutcome,
+    /// Restore a Home from a Cloud backup (NEM-462): as
+    /// [`Handshake::BeginHomeRestore`], but Core downloads the archive
+    /// itself from a grant Convex made for this Controller.
+    #[serde(rename_all = "camelCase")]
+    BeginHomeCloudRestore {
+        run_id: String,
+        #[serde(default)]
+        sealed_key: Option<SealedRestoreKey>,
+        download_url: String,
+    },
+    /// A Cloud backup restore before the Archiver takes it, while the
+    /// Controller has no Home.
+    GetHomeCloudRestoreProgress,
 }
 
 /// Handles one handshake message that arrived on `path`, and returns the
@@ -223,6 +236,26 @@ async fn run(state: &RelayState, handshake: Handshake) -> Result<JsonValue, Erro
         Handshake::GetHomeRestoreOutcome => Ok(json!({
             "type": "restoreOutcome",
             "restore": home_backups::home_restore_outcome(home).await?,
+        })),
+        Handshake::BeginHomeCloudRestore {
+            run_id: raw,
+            sealed_key,
+            download_url,
+        } => {
+            let supplied = signed::restore_key_from_run(home, run_id(&raw)?, sealed_key.as_ref())?;
+            Ok(json!({
+                "type": "cloudRestoreProgress",
+                "progress": nemu_home::cloud_backups::begin_home_cloud_restore(
+                    home,
+                    supplied,
+                    &download_url,
+                )
+                .await?,
+            }))
+        }
+        Handshake::GetHomeCloudRestoreProgress => Ok(json!({
+            "type": "cloudRestoreProgress",
+            "progress": nemu_home::cloud_backups::home_restore_progress(home).await?,
         })),
     }
 }

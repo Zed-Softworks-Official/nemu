@@ -206,6 +206,24 @@ diesel::table! {
 }
 
 diesel::table! {
+    cloud_backup_schedule (id) {
+        id -> Bool,
+        enabled -> Bool,
+        backup_minute -> Int4,
+        #[max_length = 16]
+        last_status -> Nullable<Varchar>,
+        #[max_length = 64]
+        last_status_code -> Nullable<Varchar>,
+        last_status_reason -> Nullable<Text>,
+        last_status_at -> Nullable<Timestamptz>,
+        last_success_at -> Nullable<Timestamptz>,
+        nights_without_success -> Int4,
+        last_night -> Nullable<Date>,
+        retry_at -> Nullable<Timestamptz>,
+    }
+}
+
+diesel::table! {
     command_outcomes (command_id) {
         #[max_length = 255]
         command_id -> Varchar,
@@ -577,6 +595,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     capability_observations,
     capability_recording_bounds,
     claim_window,
+    cloud_backup_schedule,
     command_outcomes,
     component_rooms,
     device_tombstones,

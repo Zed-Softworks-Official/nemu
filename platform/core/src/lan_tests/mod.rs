@@ -13,6 +13,7 @@ mod backup_tests;
 mod canary_registration_tests;
 mod channel_handoff_tests;
 mod claim_window_tests;
+mod cloud_backup_tests;
 mod fake_convex;
 mod fixture;
 mod health_trend_tests;
