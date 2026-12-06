@@ -312,7 +312,6 @@ pub async fn last_restore(home: &Home) -> Result<Option<LastRestore>, ArchiverEr
     last_restore_from(&home.archiver).await
 }
 
-/// [`last_restore`], from `archiver`.
 /// Whether the Archiver answers its ping, asked off the runtime.
 pub async fn answers(archiver: &Arc<dyn ArchiverControl>) -> bool {
     let archiver = Arc::clone(archiver);
@@ -321,6 +320,7 @@ pub async fn answers(archiver: &Arc<dyn ArchiverControl>) -> bool {
         .unwrap_or(false)
 }
 
+/// [`last_restore`], from `archiver`.
 pub async fn last_restore_from(
     archiver: &Arc<dyn ArchiverControl>,
 ) -> Result<Option<LastRestore>, ArchiverError> {
