@@ -55,6 +55,7 @@ import {
     type LocalReleaseStatus,
     MAINTENANCE_ERROR_CODE,
     type MatterWifiResponse,
+    type MembershipRole,
     type PatchDeviceRequest,
     type PatchRoomRequest,
     type PermitJoinResponse,
@@ -103,7 +104,11 @@ import type { ChannelHandoffGrant } from './channel-handoff.ts'
 import type { ControllerConnectors } from './connection.ts'
 import { FakeAutomations } from './fake-automations.ts'
 import type { FakeCloud } from './fake-cloud.ts'
+import type { FakePairingController } from './fake-pairing-controller.ts'
 import { isAnotherControllersBackup } from './home-backups.ts'
+import { FakeLinkController } from './transports/fake-local-link.ts'
+import { dataChannelPipe } from './transports/link-pipes.ts'
+import { LocalLink } from './transports/local-link.ts'
 import type {
     ControllerTransport,
     ServiceLogTail,
@@ -274,6 +279,8 @@ export class FakeController {
     /** Rewrites the `getBackupKey` reply, to fake a Controller sending a bad one. */
     backupKeyReply: (reply: BackupKeyReply) => BackupKeyReply = (reply) => reply
 
+    /** How many Recovery Keys `replaceRecoveryKey` made. */
+    recoveryKeysIssued = 0
     /** Records of local Home backups, newest first (NEM-146). */
     localBackups: LocalBackupRecord[] = []
     /** The file a local backup saves. */
@@ -329,7 +336,10 @@ export class FakeController {
         runs: 0,
     }
 
-    /** Makes the next Backup key generation, as Core does when an Owner goes. */
+    /**
+     * Makes the next Backup key generation, as Core does when an Owner is
+     * demoted, removed or leaves, or an Owner's Access Client is revoked.
+     */
     rotateBackupKey(): void {
         this.backupKey = newBackupKey(this.backupKey.generation + 1)
     }
@@ -497,6 +507,15 @@ export class FakeController {
         this.active.delete(accessClientId)
     }
 
+    /**
+     * Forgets an Access Client without a tombstone, as a restored Home does
+     * one paired after its backup was taken.
+     */
+    forgetAccessClient(accessClientId: string): void {
+        this.active.delete(accessClientId)
+        this.paired.delete(accessClientId)
+    }
+
     private nextAccessClientId(): string {
         this.issued += 1
         return `${this.controllerId}-access-client-${this.issued}`
@@ -525,7 +544,10 @@ export class FakeController {
         )
     }
 
-    /** `leaveHome`: ends this Membership and revokes all of its Access Clients. */
+    /**
+     * `leaveHome`: ends this Membership and revokes all of its Access
+     * Clients; an Owner leaving rotates the Backup key, as Core does.
+     */
     leaveHome(via: TransportMode): void {
         if (!this.membershipActive) {
             throw new ApiError(
@@ -545,12 +567,17 @@ export class FakeController {
             if (!this.otherMembership.has(id)) this.active.delete(id)
         }
         this.leftVia.push(via)
+        if (this.role === 'owner') this.rotateBackupKey()
     }
 
-    /** `revokeCurrent`: revokes only the presenting Access Client. */
+    /**
+     * `revokeCurrent`: revokes only the presenting Access Client; an
+     * Owner's rotates the Backup key, as Core does.
+     */
     revokeCurrent(accessClientId: string, via: TransportMode): void {
         this.active.delete(accessClientId)
         this.revokedVia.push(via)
+        if (this.role === 'owner') this.rotateBackupKey()
     }
 
     /**
@@ -2009,15 +2036,100 @@ export class FakeTransport implements ControllerTransport {
         return structuredClone(this.controller.members)
     }
 
+    /** Owners only; demoting an Owner rotates the Backup key, as Core does. */
+    async setMemberRole(
+        memberId: string,
+        role: MembershipRole
+    ): Promise<HouseholdMember> {
+        this.authorize()
+        this.controller.requireOwner()
+        const members = this.controller.members
+        const member = members.find((m) => m.id === memberId)
+        if (!member) {
+            throw new SignedRefusal('member_not_found', 'No such member', 404)
+        }
+        const owners = members.filter((m) => m.role === 'owner')
+        if (
+            member.role === 'owner' &&
+            role === 'member' &&
+            owners.length === 1
+        ) {
+            throw new SignedRefusal(
+                'last_owner',
+                'The Home needs at least one Owner',
+                409
+            )
+        }
+        const changed = { ...member, role }
+        this.controller.members = members.map((m) =>
+            m.id === memberId ? changed : m
+        )
+        if (member.role === 'owner' && role === 'member') {
+            this.controller.rotateBackupKey()
+        }
+        return structuredClone(changed)
+    }
+
+    /**
+     * Ends a Membership, or a pending one's Invitation. The fake doesn't
+     * know which Member is calling, so it lets anyone remove anyone; Core
+     * lets a Member remove only themselves. Removing an active Owner
+     * rotates the Backup key, as Core does.
+     */
+    async removeMember(memberId: string): Promise<void> {
+        this.authorize()
+        const members = this.controller.members
+        const member = members.find((m) => m.id === memberId)
+        if (!member) {
+            throw new SignedRefusal('member_not_found', 'No such member', 404)
+        }
+        const activeOwner =
+            member.role === 'owner' && member.status === 'active'
+        const activeOwners = members.filter(
+            (m) => m.role === 'owner' && m.status === 'active'
+        )
+        if (activeOwner && activeOwners.length === 1) {
+            throw new SignedRefusal(
+                'last_owner',
+                'The Home needs at least one Owner',
+                409
+            )
+        }
+        this.controller.members = members.filter((m) => m.id !== memberId)
+        if (activeOwner) this.controller.rotateBackupKey()
+    }
+
+    /** Owners only, on a Local link: a new Recovery Key, shown once. */
+    async replaceRecoveryKey(): Promise<string> {
+        this.authorize()
+        this.controller.refuseOffLocalLink('replaceRecoveryKey', this.mode)
+        this.controller.requireOwner()
+        this.controller.recoveryKeysIssued += 1
+        return `NEW0-KEY0-${String(this.controller.recoveryKeysIssued).padStart(4, '0')}-AAAA-BBBB-CCCC-DDDD-EEEE`
+    }
+
     async listAccessClients(): Promise<AccessClient[]> {
         this.authorize()
         return structuredClone(this.controller.accessClients)
     }
 
+    /** Revoking an active Owner's Access Client rotates the Backup key, as Core does. */
     async revokeAccessClient(accessClientId: string): Promise<void> {
         this.authorize()
+        const { accessClients, members } = this.controller
+        const userId = accessClients.find(
+            (client) => client.id === accessClientId
+        )?.userId
+        const ownersDevice = members.some(
+            (member) =>
+                member.role === 'owner' &&
+                member.status === 'active' &&
+                member.userId !== null &&
+                member.userId === userId
+        )
         this.controller.revokeAccessClient(accessClientId)
         this.controller.revokedAccessClients.push(accessClientId)
+        if (ownersDevice) this.controller.rotateBackupKey()
     }
 
     async listAccessClientApprovals(): Promise<AccessClientApproval[]> {
@@ -2356,3 +2468,14 @@ export { FakeAutomations } from './fake-automations.ts'
 export { FakeCloud, type FakeCloudGrant } from './fake-cloud.ts'
 export type { FakePairingControllerOptions } from './fake-pairing-controller.ts'
 export { FakePairingController } from './fake-pairing-controller.ts'
+
+/**
+ * Opens a Local link to an unclaimed fake Controller, as Restore a Home
+ * does: each call is a new link, since Core restarts during the restore.
+ */
+export function fakeLocalLinkTo(
+    pairing: FakePairingController
+): (signal?: AbortSignal) => Promise<LocalLink> {
+    const core = new FakeLinkController({ pairing })
+    return async () => new LocalLink(dataChannelPipe(core.connect()))
+}

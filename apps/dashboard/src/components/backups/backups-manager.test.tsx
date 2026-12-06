@@ -1,3 +1,4 @@
+import { createMemoryBackupKeyStore } from '@nemu/controller'
 import { FakeCloud, FakeController } from '@nemu/controller/testing'
 import type { LocalBackupRecord } from '@nemu/protocol'
 import {
@@ -379,6 +380,31 @@ describe('Restoring under an older Backup key', () => {
         await waitFor(() => expect(controller.restores).toHaveLength(1))
         expect(controller.restores[0]?.key).toEqual({
             recoveryKey: 'OLD0-KEY0',
+        })
+    })
+
+    it('restores with the older key this browser still holds, without asking', async () => {
+        const { controller, cloud } = home()
+        cloud.store(HOME, controller.homeBackupFile, 1)
+        const older = controller.backupKey
+        const held = createMemoryBackupKeyStore()
+        await held.save(HOME, older)
+        controller.rotateBackupKey()
+        renderWithController(
+            <BackupsManager
+                backupKeyStore={held}
+                cloud={{ convex: cloud.convex, api: cloud.api }}
+            />,
+            controller
+        )
+
+        const dialog = await openRestore()
+        expect(within(dialog).queryByLabelText(/Recovery Key/)).toBeNull()
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Restore' }))
+
+        await waitFor(() => expect(controller.restores).toHaveLength(1))
+        expect(controller.restores[0]?.key).toEqual({
+            backupKey: Buffer.from(older.privateKey).toString('base64url'),
         })
     })
 

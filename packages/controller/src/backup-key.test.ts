@@ -185,3 +185,103 @@ describe('The Backup key on an Access Client', () => {
         assert.equal(kept.size, 0)
     })
 })
+
+// Core makes the next generation in the same transaction that ends an
+// Owner's access (platform/home/src/backup_key.rs, `rotate_on`).
+describe('The fake rotates the Backup key when an Owner goes, as Core does', () => {
+    const OWNER = {
+        id: 'member-ada',
+        userId: 'user_ada',
+        email: 'ada@example.com',
+        displayName: 'Ada',
+        role: 'owner' as const,
+        status: 'active' as const,
+        createdAt: '2026-01-01T00:00:00.000Z',
+    }
+    const OTHER_OWNER = {
+        ...OWNER,
+        id: 'member-cleo',
+        userId: 'user_cleo',
+        email: 'cleo@example.com',
+    }
+    const MEMBER = {
+        ...OWNER,
+        id: 'member-ben',
+        userId: 'user_ben',
+        email: 'ben@example.com',
+        role: 'member' as const,
+    }
+    const PENDING_OWNER = {
+        ...OTHER_OWNER,
+        id: 'member-dee',
+        userId: null,
+        email: 'dee@example.com',
+        status: 'pending' as const,
+    }
+
+    function household() {
+        const controller = home('owner')
+        controller.members = [OWNER, OTHER_OWNER, MEMBER, PENDING_OWNER]
+        controller.accessClients = [
+            {
+                id: 'cleo-phone',
+                label: 'Cleo’s phone',
+                createdAt: '2026-01-01T00:00:00.000Z',
+                lastSeenAt: null,
+                userId: 'user_cleo',
+            },
+            {
+                id: 'ben-phone',
+                label: 'Ben’s phone',
+                createdAt: '2026-01-01T00:00:00.000Z',
+                lastSeenAt: null,
+                userId: 'user_ben',
+            },
+        ]
+        return controller
+    }
+
+    it('when an Owner is removed, but not a Member or a pending Owner', async () => {
+        const controller = household()
+        const connection = await connected('lan', controller)
+
+        await connection.removeMember(MEMBER.id)
+        await connection.removeMember(PENDING_OWNER.id)
+        assert.equal(controller.backupKey.generation, 1)
+
+        await connection.removeMember(OTHER_OWNER.id)
+        assert.equal(controller.backupKey.generation, 2)
+        assert.deepEqual(
+            controller.members.map((member) => member.id),
+            [OWNER.id]
+        )
+    })
+
+    it('when an Owner’s device is revoked, but not a Member’s', async () => {
+        const controller = household()
+        const connection = await connected('lan', controller)
+
+        await connection.revokeAccessClient('ben-phone')
+        assert.equal(controller.backupKey.generation, 1)
+
+        await connection.revokeAccessClient('cleo-phone')
+        assert.equal(controller.backupKey.generation, 2)
+    })
+
+    it('when an Owner leaves or revokes their own device, but not a Member', async () => {
+        for (const leave of [
+            (connection: ControllerConnection) => connection.leaveHome(),
+            (connection: ControllerConnection) =>
+                connection.revokeCurrentAccessClient(),
+        ]) {
+            const member = household()
+            member.role = 'member'
+            await leave(await connected('lan', member))
+            assert.equal(member.backupKey.generation, 1)
+
+            const owner = household()
+            await leave(await connected('lan', owner))
+            assert.equal(owner.backupKey.generation, 2)
+        }
+    })
+})
