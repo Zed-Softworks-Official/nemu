@@ -8,7 +8,10 @@ mod build_identity;
 mod channel;
 mod clock_sync;
 mod daemon;
+#[cfg(any(test, feature = "test-support"))]
+pub mod fakes;
 mod host;
+mod host_lock;
 mod install;
 mod lan_status;
 mod link;
@@ -36,10 +39,15 @@ pub use daemon::{
     serve as serve_control_socket,
 };
 pub use host::{
-    DEFAULT_RELEASE_BASE_URL, DirectoryManifestHost, RemoteManifestHost, load_release_key,
-    run_install, run_rollback, run_switch_channel, with_host_env,
+    DEFAULT_RELEASE_BASE_URL, DirectoryManifestHost, DockerComposeRuntime, HttpCoreHealth,
+    RemoteManifestHost, SystemClock, load_release_key, run_install, run_rollback,
+    run_switch_channel, with_host_env,
 };
-pub use install::{UpdaterArch, hourly_check, maintenance_mode};
+pub use host_lock::{HOST_LOCK_FILE, HostJob, HostLock, HostLockError};
+pub use install::{
+    Clock, ContainerRuntime, CoreHealth, HealthView, ImagePull, RunningService, UpdaterArch,
+    hourly_check, maintenance_mode, set_maintenance_flag,
+};
 pub use lan_status::{LAN_STATUS_PORT, LanStatus, lan_status, spawn as spawn_lan_status};
 pub use link::{LinkAnswer, UpdaterLinks, endpoint_config as link_endpoint_config};
 pub use retired_lan_tls::delete as delete_retired_lan_tls;

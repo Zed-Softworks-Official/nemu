@@ -252,6 +252,26 @@ impl crate::install::ContainerRuntime for World {
         Ok(())
     }
 
+    fn pause(&self, service: &str) -> Result<(), String> {
+        self.note(&format!("pause {service}"));
+        Ok(())
+    }
+
+    fn unpause(&self, service: &str) -> Result<(), String> {
+        self.note(&format!("unpause {service}"));
+        Ok(())
+    }
+
+    fn stop(&self, services: &[&str]) -> Result<(), String> {
+        self.note(&format!("stop {}", services.join(" ")));
+        Ok(())
+    }
+
+    fn start(&self, services: &[&str]) -> Result<(), String> {
+        self.note(&format!("start {}", services.join(" ")));
+        Ok(())
+    }
+
     fn restart_log_reader(&self) -> Result<(), String> {
         self.note("restart-log-reader");
         Ok(())
