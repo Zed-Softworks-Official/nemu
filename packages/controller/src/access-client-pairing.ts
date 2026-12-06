@@ -65,7 +65,16 @@ export type AccessClientPairingState =
     | { phase: 'pairing'; method: PairingMethod }
     /** Waiting for another Access Client of this Membership, or an Owner. */
     | { phase: 'awaitingApproval'; approvalId: string; expiresAt: string }
-    | { phase: 'paired'; controllerId: string; method: PairingMethod }
+    | {
+          phase: 'paired'
+          controllerId: string
+          method: PairingMethod
+          /**
+           * The Home's new Recovery Key, when this pairing claimed the Home
+           * as its first Owner. Show it once; it is never sent again.
+           */
+          recoveryKey?: string
+      }
     | { phase: 'cancelled' }
     | {
           phase: 'failed'
@@ -247,9 +256,13 @@ export function createAccessClientPairing(
     ): Promise<void> {
         const method: PairingMethod = 'lan'
         const staging = stageAccessClientKeys(options.keyStore)
+        let recoveryKey: string | undefined
         try {
             await run(staging.store, {
                 signal,
+                onRecoveryKey(key) {
+                    recoveryKey = key
+                },
                 onStep(step) {
                     if (!current(id)) return
                     if (step.step === 'pairing')
@@ -281,7 +294,12 @@ export function createAccessClientPairing(
             return
         }
         if (!current(id)) return
-        set({ phase: 'paired', controllerId: home.controllerId, method })
+        set({
+            phase: 'paired',
+            controllerId: home.controllerId,
+            method,
+            ...(recoveryKey ? { recoveryKey } : {}),
+        })
     }
 
     async function start(): Promise<void> {

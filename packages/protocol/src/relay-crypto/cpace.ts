@@ -158,8 +158,11 @@ export function confirmationTag(
 // Nemu pairing binding.
 
 export type PairingContext = {
-    /** The Pairing code, as the digits the Owner sees. */
-    code: string
+    /**
+     * The password: the Recovery Key's Owner-recovery derivation
+     * (`ownerRecoverySecret`), never the Recovery Key itself.
+     */
+    prs: Uint8Array
     controllerId: string
     /** A fresh per-attempt nonce, chosen by the Controller. */
     sid: Uint8Array
@@ -175,7 +178,7 @@ export type PartyKeys = {
 
 function generator(ctx: PairingContext): RistrettoPoint {
     return calculateGenerator(
-        utf8Encode(ctx.code),
+        ctx.prs,
         lvCat(PAIRING_LABEL, utf8Encode(ctx.controllerId)),
         ctx.sid
     )

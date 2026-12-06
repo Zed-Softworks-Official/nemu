@@ -626,3 +626,21 @@ pub async fn record_skipped_automation_run_at(
     })
     .await;
 }
+
+/// Has the Home keep `key` as its Recovery Key, as a First-Owner claim does.
+pub async fn keep_recovery_key(
+    pool: &DbPool,
+    key: &crate::relay_crypto::recovery_key::RecoveryKey,
+) {
+    let bytes = *key.as_bytes();
+    let conn = pool.get().await.unwrap();
+    conn.interact(move |conn| {
+        crate::pairing::recovery_key::keep_on(
+            conn,
+            &crate::relay_crypto::recovery_key::RecoveryKey::from_bytes(bytes),
+        )
+    })
+    .await
+    .unwrap()
+    .unwrap();
+}

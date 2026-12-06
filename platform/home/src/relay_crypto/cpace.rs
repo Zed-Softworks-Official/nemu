@@ -7,7 +7,7 @@
 //! 2. B -> A: `Yb`, `ADb` (the Controller's keys) and B's confirmation tag `Tb`
 //! 3. A -> B: A's confirmation tag `Ta`
 //!
-//! The PRS is the Recovery Key. The channel identifier binds the run to the
+//! The PRS is the Recovery Key's Owner-recovery derivation. The channel identifier binds the run to the
 //! Controller ID and the protocol version; `sid` is a fresh nonce both sides
 //! know before the run. Key confirmation follows the draft's section 10.4.
 
@@ -130,8 +130,10 @@ pub(crate) fn confirmation_tag(sid: &[u8], isk: &[u8; 64], y: &[u8], ad: &[u8]) 
 /// Inputs both sides know before pairing starts.
 #[derive(Debug, Clone, Copy)]
 pub struct PairingContext<'a> {
-    /// The shared secret: the Recovery Key as the Owner types it.
-    pub code: &'a str,
+    /// The password: the Recovery Key's Owner-recovery derivation
+    /// (`recovery_key::RecoveryKey::owner_recovery_secret`), never the
+    /// Recovery Key itself.
+    pub prs: &'a [u8],
     pub controller_id: &'a str,
     /// A fresh per-attempt nonce, chosen by the Controller.
     pub sid: &'a [u8],
@@ -143,7 +145,7 @@ impl PairingContext<'_> {
     }
 
     fn generator(&self) -> RistrettoPoint {
-        calculate_generator(self.code.as_bytes(), &self.channel_identifier(), self.sid)
+        calculate_generator(self.prs, &self.channel_identifier(), self.sid)
     }
 }
 
@@ -328,7 +330,7 @@ mod tests {
 
     fn ctx<'a>(code: &'a str, sid: &'a [u8]) -> PairingContext<'a> {
         PairingContext {
-            code,
+            prs: code.as_bytes(),
             controller_id: "nemu_0123456789abcdef",
             sid,
         }

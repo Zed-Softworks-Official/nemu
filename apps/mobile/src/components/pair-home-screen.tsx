@@ -95,7 +95,11 @@ export function PairHomeScreen() {
                         <Button
                             onPress={completePairing}
                             size="lg"
-                            title="Continue"
+                            title={
+                                state.recoveryKey
+                                    ? 'I’ve stored my Recovery Key'
+                                    : 'Continue'
+                            }
                         />
                     ) : null}
                     {state.phase === 'failed' || state.phase === 'cancelled' ? (
@@ -228,11 +232,16 @@ function PairingBody({
             )
         case 'paired':
             return (
-                <Message>
-                    {joining === 'claim'
-                        ? `You are the Owner of ${homeName}. This phone can now control it, at home and away.`
-                        : `This phone can now control ${homeName}, at home and away.`}
-                </Message>
+                <View className="gap-4">
+                    <Message>
+                        {joining === 'claim'
+                            ? `You are the Owner of ${homeName}. This phone can now control it, at home and away.`
+                            : `This phone can now control ${homeName}, at home and away.`}
+                    </Message>
+                    {state.recoveryKey ? (
+                        <RecoveryKeyNotice recoveryKey={state.recoveryKey} />
+                    ) : null}
+                </View>
             )
         case 'cancelled':
             return (
@@ -244,6 +253,36 @@ function PairingBody({
         case 'failed':
             return <Message role="alert">{state.message}</Message>
     }
+}
+
+/**
+ * The Home's Recovery Key, shown once after a First-Owner claim (ADR-0012).
+ * The phone never keeps it, and the Controller never sends it again.
+ */
+function RecoveryKeyNotice({ recoveryKey }: { recoveryKey: string }) {
+    return (
+        <View className="gap-2 rounded-sm border border-border p-4">
+            <Text className="font-medium text-foreground">
+                Your Recovery Key
+            </Text>
+            <Text
+                className="font-mono text-foreground text-lg tracking-wide"
+                selectable
+            >
+                {recoveryKey}
+            </Text>
+            <Text className="text-muted-foreground text-sm leading-relaxed">
+                If you lose every device paired with this Home, this key lets
+                you pair a new one as its Owner from the Home network, and it
+                unlocks your Home’s backups. Write it down now: Nemu shows it
+                only this once and can’t show it again.
+            </Text>
+            <Text className="text-muted-foreground text-sm leading-relaxed">
+                Store it apart from your backups and your devices, so one loss
+                can’t take both.
+            </Text>
+        </View>
+    )
 }
 
 function formatTime(iso: string): string {

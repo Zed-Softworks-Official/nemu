@@ -80,6 +80,25 @@ const paths = (lan: FakePairingController) =>
     lan.handshakes.map((message) => message.type)
 
 describe('Local pairing on a Local link', () => {
+    it('shows the Recovery Key a First-Owner claim carries once, and only that claim', async () => {
+        const lan = await home({ firstOwnerClaim: true })
+        const shown: string[] = []
+        const { value } = input(lan, {
+            onRecoveryKey: (recoveryKey) => shown.push(recoveryKey),
+        })
+
+        await pairLocally(lan, value)
+
+        assert.deepEqual(shown, [lan.recoveryKey])
+        // The Owner's next Access Client is no claim, and gets none.
+        lan.firstOwnerClaim = false
+        await pairLocally(
+            lan,
+            input(lan, { onRecoveryKey: (key) => shown.push(key) }).value
+        )
+        assert.deepEqual(shown, [lan.recoveryKey])
+    })
+
     it('pairs with a nemu-pairing token, pinning the keys of the start it verified', async () => {
         const lan = await home()
         const { value, calls, steps, keyStore } = input(lan)

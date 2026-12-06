@@ -106,6 +106,29 @@ describe('Access Client pairing for the selected Home', () => {
         )
     })
 
+    it('ends a First-Owner claim paired with the Recovery Key to show once', async () => {
+        const claimed = await lanController({ firstOwnerClaim: true })
+        const first = setup(claimed)
+        await first.pairing.start()
+        const paired = first.pairing.getState()
+        assert.equal(paired.phase, 'paired')
+        assert.equal(
+            paired.phase === 'paired' ? paired.recoveryKey : null,
+            claimed.recoveryKey
+        )
+
+        // Any other pairing ends without one.
+        const owned = await lanController()
+        const next = setup(owned)
+        await next.pairing.start()
+        const again = next.pairing.getState()
+        assert.equal(again.phase, 'paired')
+        assert.equal(
+            again.phase === 'paired' ? again.recoveryKey : 'missing',
+            undefined
+        )
+    })
+
     it('refuses a Controller whose key does not derive its ID before any secret is sent', async () => {
         const home = await lanController({
             controllerId: deriveControllerId(

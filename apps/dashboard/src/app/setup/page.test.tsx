@@ -351,6 +351,36 @@ describe('SetupPage', () => {
             expect(cloud.onYourNetwork).not.toHaveBeenCalled()
         })
 
+        it('shows the new Recovery Key once before it opens the Home', async () => {
+            openClaimLink(HOME)
+            const recoveryKey = '765C-3ERV-BDBS-J98F-43XC-4NJB-JYVR-8GV1' // gitleaks:allow (a fixed test Recovery Key)
+            network.pair.mockImplementation(async (_link, input) => {
+                await grant(input.keyStore, input.controllerId)
+                input.onRecoveryKey?.(recoveryKey)
+            })
+
+            render(<SetupPage />)
+            fireEvent.click(
+                await screen.findByRole('button', { name: 'Claim controller' })
+            )
+
+            expect(await screen.findByText(recoveryKey)).toBeInTheDocument()
+            expect(
+                screen.getByText(/Store it apart from your backups/)
+            ).toBeInTheDocument()
+            expect(router.replace).not.toHaveBeenCalledWith('/')
+
+            fireEvent.click(
+                screen.getByRole('button', {
+                    name: 'I’ve stored my Recovery Key',
+                })
+            )
+            await waitFor(() =>
+                expect(router.replace).toHaveBeenCalledWith('/')
+            )
+            expect(screen.queryByText(recoveryKey)).not.toBeInTheDocument()
+        })
+
         it('refuses a claim from a browser that is not on the Home network', async () => {
             openClaimLink(HOME)
             linksRefused('network_error')
