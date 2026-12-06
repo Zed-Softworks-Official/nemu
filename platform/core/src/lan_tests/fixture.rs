@@ -53,6 +53,9 @@ pub(super) async fn empty_home() -> DbPool {
         // Tests that restore a Home raise the epoch; every Home starts at 1.
         diesel::delete(settings::table.find(nemu_relay::handler::IDENTITY_EPOCH_SETTING))
             .execute(conn)?;
+        // Tests that retire this Controller keep that; every Home starts live.
+        diesel::delete(settings::table.find(nemu_relay::registration::RETIRED_INSTANCE_SETTING))
+            .execute(conn)?;
         diesel::delete(settings::table.find(OWNER_RECOVERY_SECRET_SETTING)).execute(conn)?;
         diesel::delete(settings::table.find(RECOVERY_WRAP_PUBLIC_KEY_SETTING)).execute(conn)?;
         diesel::delete(nemu_db::schema::local_backups::table).execute(conn)?;

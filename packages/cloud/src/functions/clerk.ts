@@ -100,6 +100,41 @@ export const forgetAccountPlan = internalMutation({
 })
 
 /**
+ * How long a deletion is kept: past Svix's retry schedule, which gives up
+ * about 28 hours after the first attempt, with room for a manual replay
+ * from the Clerk dashboard (NEM-497).
+ */
+export const DELETION_KEPT_MS = 3 * 24 * 60 * 60 * 1000
+const PRUNE_BATCH = 500
+
+/**
+ * Forgets deletions older than `DELETION_KEPT_MS`: no Plan event from
+ * before them can still arrive. Runs daily, rescheduling itself while more
+ * remain.
+ */
+export const pruneDeletedAccounts = internalMutation({
+    args: {},
+    returns: v.null(),
+    handler: async (ctx) => {
+        const expired = await ctx.db
+            .query('deletedAccounts')
+            .withIndex('by_deleted_at', (q) =>
+                q.lt('deletedAt', Date.now() - DELETION_KEPT_MS)
+            )
+            .take(PRUNE_BATCH)
+        for (const row of expired) await ctx.db.delete(row._id)
+        if (expired.length === PRUNE_BATCH) {
+            await ctx.scheduler.runAfter(
+                0,
+                internal.clerk.pruneDeletedAccounts,
+                {}
+            )
+        }
+        return null
+    },
+})
+
+/**
  * `POST /clerk/webhook`, from Clerk through Svix. 200 for every verified
  * event, handled or not; 401 `bad_signature`; 503 `not_configured` while
  * `CLERK_WEBHOOK_SECRET` is unset, so Svix retries once it is.

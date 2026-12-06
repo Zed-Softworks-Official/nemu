@@ -192,14 +192,17 @@ export default defineSchema({
     /**
      * When Clerk deleted an Account (NEM-493), so a Plan event it created
      * before the deletion, delivered late, can't bring the Plan back.
-     * Nothing else about the Account.
+     * Nothing else about the Account, and only for three days
+     * (`clerk.pruneDeletedAccounts`).
      */
     deletedAccounts: defineTable({
         /** The deleted Account's identity reference (its Clerk subject). */
         accountId: v.string(),
         /** When Clerk created the `user.deleted` event, Unix ms. */
         deletedAt: v.number(),
-    }).index('by_account', ['accountId']),
+    })
+        .index('by_account', ['accountId'])
+        .index('by_deleted_at', ['deletedAt']),
 
     /**
      * A Home's Cloud backup setting (ADR-0050, NEM-462): whether an Owner
