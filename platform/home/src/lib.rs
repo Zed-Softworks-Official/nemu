@@ -16,6 +16,7 @@ pub mod backup_activity;
 pub mod caller;
 pub mod canary_convex;
 pub mod capabilities;
+pub mod cloud_backups;
 pub mod command_publisher;
 pub mod commands;
 pub mod commissioning;

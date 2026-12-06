@@ -327,6 +327,10 @@ fn summary_of(done: &Value) -> Result<BackupSummary, ArchiverError> {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string(),
+        storage_id: backup
+            .pointer("/upload/storageId")
+            .and_then(Value::as_str)
+            .map(str::to_string),
     })
 }
 
@@ -472,6 +476,34 @@ mod tests {
         assert_eq!(seen[0]["recoveryWrap"], "d3JhcA==");
         assert!(seen[0].get("privateKey").is_none());
         assert_eq!(seen[1..], vec![json!({ "ack": true }); 3]);
+    }
+
+    #[test]
+    fn an_uploaded_backup_names_the_stored_upload() {
+        let (socket, archiver) = fake_archiver(vec![(
+            json!({ "event": "done", "ok": true, "backup": {
+                "bytes": 8, "createdAt": 1_700_000_000u64, "keyGeneration": 3,
+                "platformVersion": "0.4.10", "upload": { "storageId": "kg2storage" },
+            }}),
+            false,
+        )]);
+
+        let summary = SocketArchiver::new(&socket)
+            .backup(
+                &key(3),
+                &BackupDestination::Upload {
+                    url: "https://convex.test/api/storage/upload?token=t".into(),
+                },
+                &mut Recorder::default(),
+            )
+            .expect("backup");
+
+        assert_eq!(summary.storage_id.as_deref(), Some("kg2storage"));
+        let seen = archiver.join().unwrap();
+        assert_eq!(
+            seen[0]["output"],
+            json!({ "kind": "upload", "url": "https://convex.test/api/storage/upload?token=t" })
+        );
     }
 
     #[test]

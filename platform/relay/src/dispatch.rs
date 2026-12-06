@@ -14,6 +14,7 @@ use nemu_home::access::{leave_home, revoke_current};
 use nemu_home::access_clients::{list_household_access_clients, revoke_household_access_client};
 use nemu_home::automations;
 use nemu_home::caller::AuthenticatedClient;
+use nemu_home::cloud_backups;
 use nemu_home::commands::execute_set;
 use nemu_home::events::DeviceEvent;
 use nemu_home::home_backups;
@@ -368,6 +369,33 @@ pub(crate) enum ControllerRequest {
     /// Owner-only: how the last restore ended, read once Core is back.
     #[serde(rename = "getRestoreOutcome")]
     GetRestoreOutcome,
+    /// Owner-only: Cloud backup's settings, Last backup status and what
+    /// Convex says of the Home's Plan and backups (NEM-462).
+    #[serde(rename = "getCloudBackupStatus")]
+    GetCloudBackupStatus,
+    /// Owner-only. Off deletes the Home's Cloud backups.
+    #[serde(rename = "setCloudBackup")]
+    SetCloudBackup { on: bool },
+    /// Owner-only: `HH:MM` in the Home timezone.
+    #[serde(rename = "setCloudBackupTime")]
+    SetCloudBackupTime { time: String },
+    /// Owner-only: takes a Cloud backup now.
+    #[serde(rename = "backUpNow")]
+    BackUpNow,
+    /// [`LocalLinkOnly`], Owner-only, confirmed: restores a Cloud backup
+    /// onto this Controller from a download grant Convex made for it.
+    #[serde(rename = "restoreCloudBackup")]
+    RestoreCloudBackup {
+        #[serde(default)]
+        confirm: bool,
+        #[serde(rename = "downloadUrl")]
+        download_url: String,
+        #[serde(flatten)]
+        key: nemu_home::home_backups::RestoreKey,
+    },
+    /// Owner-only: a Cloud backup restore before the Archiver takes it.
+    #[serde(rename = "getCloudRestoreProgress")]
+    GetCloudRestoreProgress,
 }
 
 impl ControllerRequest {
@@ -407,6 +435,8 @@ impl ControllerRequest {
                 | ControllerRequest::GetBackupKey
                 | ControllerRequest::ListBackups
                 | ControllerRequest::GetRestoreOutcome
+                | ControllerRequest::GetCloudBackupStatus
+                | ControllerRequest::GetCloudRestoreProgress
                 // Pieces are megabytes and answer to their offset: a retry
                 // of one gets the same piece, or changes nothing, so no
                 // outcome is stored for them.
@@ -474,6 +504,7 @@ pub(crate) enum LocalLinkOnly {
     ReadLocalBackup,
     BeginRestore,
     UploadRestorePiece,
+    RestoreCloudBackup,
 }
 
 impl LocalLinkOnly {
@@ -514,10 +545,12 @@ impl LocalLinkOnly {
                 relay_error::UNSUPPORTED_ACTION,
                 "Saving a local backup needs this device on the Home network.",
             ),
-            Self::BeginRestore | Self::UploadRestorePiece => error_message(
-                relay_error::UNSUPPORTED_ACTION,
-                "Restoring a Home needs this device on the Home network.",
-            ),
+            Self::BeginRestore | Self::UploadRestorePiece | Self::RestoreCloudBackup => {
+                error_message(
+                    relay_error::UNSUPPORTED_ACTION,
+                    "Restoring a Home needs this device on the Home network.",
+                )
+            }
             Self::CommissionMatter | Self::GetMatterWifi | Self::SaveMatterWifi => error_message(
                 relay_error::UNSUPPORTED_ACTION,
                 &format!(
@@ -836,6 +869,38 @@ pub(crate) async fn dispatch(
             home_backups::restore_outcome(&state.home, auth)
                 .await
                 .map(|restore| json!({ "restore": restore })),
+        ),
+        ControllerRequest::GetCloudBackupStatus => body_outcome(
+            "cloudBackupStatus",
+            cloud_backups::status(&state.home, auth).await,
+        ),
+        ControllerRequest::SetCloudBackup { on } => body_outcome(
+            "cloudBackupStatus",
+            cloud_backups::set_enabled(&state.home, auth, on).await,
+        ),
+        ControllerRequest::SetCloudBackupTime { time } => body_outcome(
+            "cloudBackupStatus",
+            cloud_backups::set_time(&state.home, auth, &time).await,
+        ),
+        ControllerRequest::BackUpNow => body_outcome(
+            "cloudBackupStatus",
+            cloud_backups::back_up_now(&state.home, auth).await,
+        ),
+        ControllerRequest::RestoreCloudBackup {
+            confirm,
+            download_url,
+            key,
+        } => body_outcome(
+            "cloudRestoreProgress",
+            cloud_backups::restore_cloud_backup(&state.home, auth, confirm, &download_url, key)
+                .await
+                .map(|progress| json!({ "progress": progress })),
+        ),
+        ControllerRequest::GetCloudRestoreProgress => body_outcome(
+            "cloudRestoreProgress",
+            cloud_backups::restore_progress(&state.home, auth)
+                .await
+                .map(|progress| json!({ "progress": progress })),
         ),
         ControllerRequest::GetHomeMeterDesignation => {
             match nemu_home::capabilities::home_meter::read_designation_for_client(

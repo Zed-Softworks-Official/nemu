@@ -351,6 +351,29 @@ impl ControllerSessions {
             .await
     }
 
+    /// GETs a large download from a Convex endpoint with the Controller
+    /// session, following its redirect to storage (which drops the session
+    /// on the way, being another host). No total timeout: a Cloud backup
+    /// takes as long as it takes, so only a stalled read gives up.
+    pub async fn download(&self, url: &str) -> Result<reqwest::Response, String> {
+        let token = self.token().await?;
+        let client = reqwest::Client::builder()
+            .connect_timeout(CONNECT_TIMEOUT)
+            .read_timeout(REQUEST_TIMEOUT)
+            .build()
+            .map_err(|e| format!("download client failed: {e}"))?;
+        let response = client
+            .get(url)
+            .bearer_auth(token)
+            .send()
+            .await
+            .map_err(|e| format!("download failed: {e}"))?;
+        if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+            self.invalidate().await;
+        }
+        Ok(response)
+    }
+
     /// POSTs `body` to a Convex endpoint with the Controller session. A 401
     /// drops the session, so the next call signs a new challenge.
     pub async fn post(
