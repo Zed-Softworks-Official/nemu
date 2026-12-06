@@ -6,6 +6,7 @@ import {
     formatReadingAge,
     formatSince,
     formatUsage,
+    hasServiceLog,
     levelLabel,
     replacedNotice,
     serviceLabel,
@@ -78,9 +79,15 @@ describe('System reading formatting', () => {
         )
     })
 
+    it('gives the Archiver a Service log, and the links none', () => {
+        assert.equal(hasServiceLog('archiver'), true)
+        assert.equal(hasServiceLog('relayLink'), false)
+    })
+
     it('names the known services and spells out ones it does not know', () => {
         assert.equal(serviceLabel('mqttBroker'), 'MQTT broker')
         assert.equal(serviceLabel('convexLink'), 'Convex link')
+        assert.equal(serviceLabel('archiver'), 'Archiver')
         assert.equal(serviceLabel('threadBorderRouter'), 'Thread border router')
         assert.deepEqual(serviceStatusLabel, {
             up: 'Up',

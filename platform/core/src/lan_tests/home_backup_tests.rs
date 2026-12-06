@@ -244,6 +244,9 @@ impl ArchiverControl for FakeArchiver {
     fn last_restore(&self) -> Result<Option<LastRestore>, ArchiverError> {
         Ok(self.last.lock().unwrap().clone())
     }
+    fn answers(&self) -> bool {
+        true
+    }
 }
 
 /// What an archive holds, opened with `key`.

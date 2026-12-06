@@ -128,6 +128,7 @@ pub enum Service {
     Wifi,
     Updater,
     LogReader,
+    Archiver,
     RelayLink,
     ConvexLink,
 }
@@ -461,6 +462,7 @@ async fn service_statuses(
             Service::LogReader,
             Some(flag(home.service_log.answers().await)),
         ),
+        (Service::Archiver, Some(flag(archiver_answers(home).await))),
         (Service::RelayLink, health.relay_link().map(flag)),
         (
             Service::ConvexLink,
@@ -470,6 +472,14 @@ async fn service_statuses(
     .into_iter()
     .filter_map(|(service, status)| Some((service, status?)))
     .collect()
+}
+
+/// The Archiver's calls block, so its ping runs off the runtime.
+async fn archiver_answers(home: &Home) -> bool {
+    let archiver = std::sync::Arc::clone(&home.archiver);
+    tokio::task::spawn_blocking(move || archiver.answers())
+        .await
+        .unwrap_or(false)
 }
 
 /// One pass of Core's sampler: the only CPU sample, so the sustained-CPU
