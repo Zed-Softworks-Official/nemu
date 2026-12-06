@@ -103,7 +103,11 @@ export const setOptIn = internalMutation({
     },
 })
 
-export const status = internalMutation({
+/**
+ * Re-evaluates the Home's entitlement, recording a lapse or its end, then
+ * reports its Cloud backup status. A mutation because of that write.
+ */
+export const reevaluateAndReport = internalMutation({
     args: { controllerId: v.string() },
     returns: v.object({
         optedIn: v.boolean(),
@@ -418,7 +422,9 @@ export const optInHttp = backupEndpoint(async (ctx, controllerId, body) => {
 /** Body: `{}`. */
 export const statusHttp = backupEndpoint(
     async (ctx, controllerId) =>
-        await ctx.runMutation(internal.cloudBackups.status, { controllerId })
+        await ctx.runMutation(internal.cloudBackups.reevaluateAndReport, {
+            controllerId,
+        })
 )
 
 /** Body: `{}`. 200 `{ uploadUrl }`, a URL the archive is POSTed to. */

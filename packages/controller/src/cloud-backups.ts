@@ -25,12 +25,12 @@ import type { BackupKeyStore } from './backup-key.ts'
 import type { ControllerConnection } from './connection.ts'
 import {
     askHandshake,
-    differs,
     type FinishedRestore,
     HandshakeRefusal,
     type HomeRestoreResult,
-    keyFields,
+    isNewFinishedRestore,
     refuseIfUnpaired,
+    restoreKeyFields,
     signedRefusal,
     type WaitForOutcomeOptions,
     waitForOutcome,
@@ -139,6 +139,12 @@ export type RestoreCloudBackupInput = CloudSource &
          * it: see `cloudBackupKeyFor`, or the Recovery Key the Owner typed.
          */
         key?: RestoreKey | null
+        /**
+         * The Owner confirmed the Controller the backup came from is
+         * retired: needed for a Cloud backup of another Home's Controller,
+         * or Core refuses the restore (`needsRetirementConfirmation`).
+         */
+        previousControllerRetired?: boolean
         /** Called once Core is downloading the backup. */
         onStarted?: () => void
     }
@@ -170,7 +176,10 @@ export async function restoreCloudBackup(
         await connection.restoreCloudBackup({
             confirm: true,
             downloadUrl: grant.url,
-            ...keyFields(input.key),
+            ...(input.previousControllerRetired
+                ? { previousControllerRetired: true }
+                : {}),
+            ...restoreKeyFields(input.key),
         })
     )
     input.onStarted?.()
@@ -180,7 +189,8 @@ export async function restoreCloudBackup(
             refusedDownload(await connection.getCloudRestoreProgress())
             return await connection.getRestoreOutcome()
         },
-        (outcome): outcome is FinishedRestore => differs(outcome, previous),
+        (outcome): outcome is FinishedRestore =>
+            isNewFinishedRestore(outcome, previous),
         // Core restarts once the Archiver has the backup.
         { ...input, reconnect: () => connection.reprobe() },
         cloudRefusal
@@ -202,6 +212,12 @@ export type RestoreHomeFromCloudInput = CloudSource &
          * signed start.
          */
         key: RestoreKey | null
+        /**
+         * The Owner confirmed that the Controller the backup came from is
+         * retired, turned off for good: the restored one takes over its
+         * Home and identity (NEM-147). Ask before calling.
+         */
+        previousControllerRetired: true
         onStarted?: () => void
     }
 
@@ -250,6 +266,7 @@ export async function restoreHomeFromCloudBackup(
             {
                 type: 'beginHomeCloudRestore',
                 runId: start.runId,
+                previousControllerRetired: input.previousControllerRetired,
                 downloadUrl: grant.url,
                 ...(input.key
                     ? { sealedKey: sealRestoreKey(start, input.key) }
@@ -280,7 +297,7 @@ export async function restoreHomeFromCloudBackup(
                     { type: 'getHomeRestoreOutcome' },
                     'restoreOutcome'
                 )
-                if (!differs(restore, previous)) return null
+                if (!isNewFinishedRestore(restore, previous)) return null
                 return restore.state === 'failed'
                     ? restore
                     : { state: 'restored' }

@@ -16,7 +16,7 @@ import {
     type RestoreHomeFromCloudInput,
     restoreHomeFromCloudBackup,
 } from './cloud-backups.ts'
-import type { HomeRestoreResult } from './home-backups.ts'
+import { type HomeRestoreResult, restoreKeyRefusal } from './home-backups.ts'
 
 /** A Cloud backup of a Home the signed-in Account owns. */
 export type RestorableCloudBackup = CloudBackup & {
@@ -74,13 +74,6 @@ export type RestoreOwnedCloudBackupInput = Omit<
     recoveryKey?: string
 }
 
-/** Refusals that mean the key given doesn't open the backup. */
-const WRONG_KEY_CODES = new Set([
-    'wrong_backup_key',
-    'wrong_recovery_key',
-    'backup_key_required',
-])
-
 /**
  * Restores `backup` onto the unclaimed Controller `controllerId`, with the
  * Recovery Key when one is given, or else this device's Backup key of the
@@ -112,20 +105,13 @@ export async function restoreHomeFromOwnedCloudBackup(
         if (result.state === 'restored') {
             return { state: 'restored', controllerId: backup.controllerId }
         }
-        if (WRONG_KEY_CODES.has(result.code)) {
-            return { state: 'recovery_key_needed', reason: 'wrong' }
-        }
+        const refused = restoreKeyRefusal(result.code)
+        if (refused) return { state: 'recovery_key_needed', reason: refused }
         return result
     } catch (error) {
-        if (error instanceof ApiError && WRONG_KEY_CODES.has(error.code)) {
-            return { state: 'recovery_key_needed', reason: 'wrong' }
-        }
-        if (
-            error instanceof ApiError &&
-            error.code === 'invalid_recovery_key'
-        ) {
-            return { state: 'recovery_key_needed', reason: 'invalid' }
-        }
+        const refused =
+            error instanceof ApiError ? restoreKeyRefusal(error.code) : null
+        if (refused) return { state: 'recovery_key_needed', reason: refused }
         throw error
     }
 }
