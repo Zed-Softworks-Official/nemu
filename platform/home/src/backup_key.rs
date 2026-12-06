@@ -283,13 +283,7 @@ async fn with_conn<T: Send + 'static>(
     pool: &DbPool,
     run: impl FnOnce(&mut PgConnection) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    let conn = pool
-        .get()
-        .await
-        .map_err(|e| format!("db pool error: {e}"))?;
-    conn.interact(run)
-        .await
-        .map_err(|e| format!("db interact error: {e}"))?
+    crate::db_conn::interact(pool, run).await?
 }
 
 /// Makes the Home's first Backup key if it is claimed and has none: for a

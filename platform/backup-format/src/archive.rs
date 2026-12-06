@@ -42,7 +42,17 @@ pub struct ArchiveRelease {
     pub platform_version: String,
     /// The service image digests of that Release's manifest.
     #[serde(default)]
-    pub services: Vec<updater::ServiceImage>,
+    pub services: Vec<ServiceImage>,
+}
+
+/// One service image of a Release, pinned by digest, as the Updater's
+/// manifest names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceImage {
+    pub service: String,
+    pub image: String,
+    pub digest: String,
 }
 
 /// Everything needed to list a backup without decrypting it.
@@ -247,21 +257,47 @@ impl<W: Write> Write for ArchiveWriter<W> {
 pub fn read_header<R: Read + ?Sized>(
     inner: &mut R,
 ) -> Result<(ArchiveHeader, Vec<u8>), ArchiveError> {
-    let mut magic = [0u8; 8];
-    read_exact(inner, &mut magic).map_err(|_| ArchiveError::NotAnArchive)?;
-    if &magic != MAGIC {
+    let mut prefix = [0u8; 12];
+    read_exact(inner, &mut prefix[..MAGIC.len()]).map_err(|_| ArchiveError::NotAnArchive)?;
+    if &prefix[..MAGIC.len()] != MAGIC {
         return Err(ArchiveError::NotAnArchive);
     }
-    let mut length = [0u8; 4];
-    read_exact(inner, &mut length)?;
-    let length = u32::from_be_bytes(length);
+    read_exact(inner, &mut prefix[MAGIC.len()..])?;
+    let length = header_length(&prefix)?;
+    let mut bytes = vec![0u8; length];
+    read_exact(inner, &mut bytes)?;
+    Ok((parse_header(&bytes)?, bytes))
+}
+
+/// The header at the start of `prefix`, for a reader that gets an archive
+/// in pieces: `None` until the whole header has arrived. Fails as soon as
+/// what arrived can't be an archive.
+pub fn header_in(prefix: &[u8]) -> Result<Option<(ArchiveHeader, Vec<u8>)>, ArchiveError> {
+    let magic = &prefix[..prefix.len().min(MAGIC.len())];
+    if !MAGIC.starts_with(magic) {
+        return Err(ArchiveError::NotAnArchive);
+    }
+    let Some(start) = prefix.get(..12) else {
+        return Ok(None);
+    };
+    let length = header_length(start)?;
+    let Some(bytes) = prefix.get(12..12 + length) else {
+        return Ok(None);
+    };
+    Ok(Some((parse_header(bytes)?, bytes.to_vec())))
+}
+
+fn header_length(start: &[u8]) -> Result<usize, ArchiveError> {
+    let length = u32::from_be_bytes(start[8..12].try_into().expect("four bytes"));
     if length > MAX_HEADER {
         return Err(ArchiveError::NotAnArchive);
     }
-    let mut bytes = vec![0u8; length as usize];
-    read_exact(inner, &mut bytes)?;
+    Ok(length as usize)
+}
+
+fn parse_header(bytes: &[u8]) -> Result<ArchiveHeader, ArchiveError> {
     let version: serde_json::Value =
-        serde_json::from_slice(&bytes).map_err(|_| ArchiveError::NotAnArchive)?;
+        serde_json::from_slice(bytes).map_err(|_| ArchiveError::NotAnArchive)?;
     let format = version
         .get("formatVersion")
         .and_then(serde_json::Value::as_u64)
@@ -271,8 +307,7 @@ pub fn read_header<R: Read + ?Sized>(
             u32::try_from(format).unwrap_or(u32::MAX),
         ));
     }
-    let header = serde_json::from_slice(&bytes).map_err(|_| ArchiveError::NotAnArchive)?;
-    Ok((header, bytes))
+    serde_json::from_value(version).map_err(|_| ArchiveError::NotAnArchive)
 }
 
 /// Decrypts as it reads. Fails on a chunk that does not authenticate, and

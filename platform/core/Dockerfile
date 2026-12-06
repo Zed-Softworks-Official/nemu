@@ -39,6 +39,8 @@ COPY platform/local-link/Cargo.toml platform/local-link/
 COPY platform/local-link/src platform/local-link/src
 COPY platform/archiver/Cargo.toml platform/archiver/
 COPY platform/archiver/src platform/archiver/src
+COPY platform/backup-format/Cargo.toml platform/backup-format/
+COPY platform/backup-format/src platform/backup-format/src
 
 WORKDIR /src/platform
 
