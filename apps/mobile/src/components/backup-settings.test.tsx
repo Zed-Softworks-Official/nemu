@@ -1,3 +1,4 @@
+import { OLD_FILES_KEEP_OLD_KEY } from '@nemu/controller'
 import { FakeCloud, FakeController } from '@nemu/controller/testing'
 import type { SessionRole } from '@nemu/protocol'
 import { fireEvent, render, screen } from '@testing-library/react-native'
@@ -95,6 +96,24 @@ describe('Backups in Settings', () => {
                 'Lake House has gone 3 nights without a Cloud backup.'
             )
         ).toBeTruthy()
+    })
+
+    it('tells an Owner once that the Backup key changed since they last looked', async () => {
+        const controller = lake('owner')
+        await renderSettings(controller)
+        expect(await screen.findByText('No Cloud backup yet.')).toBeTruthy()
+        expect(screen.queryByText(OLD_FILES_KEEP_OLD_KEY)).toBeNull()
+        screen.unmount()
+
+        // Someone stopped being an Owner, so Core made a new Backup key.
+        controller.rotateBackupKey()
+        await renderSettings(controller)
+        expect(await screen.findByText(OLD_FILES_KEEP_OLD_KEY)).toBeTruthy()
+        screen.unmount()
+
+        await renderSettings(controller)
+        expect(await screen.findByText('No Cloud backup yet.')).toBeTruthy()
+        expect(screen.queryByText(OLD_FILES_KEEP_OLD_KEY)).toBeNull()
     })
 
     it('says Cloud backup is off and offers no Back up now', async () => {
