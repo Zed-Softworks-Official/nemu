@@ -81,6 +81,14 @@ export {
     restoreHomeFromCloudBackup,
 } from './cloud-backups.ts'
 export {
+    listRestorableCloudBackups,
+    type OwnedHomeRestoreResult,
+    type RecoveryKeyNeed,
+    type RestorableCloudBackup,
+    type RestoreOwnedCloudBackupInput,
+    restoreHomeFromOwnedCloudBackup,
+} from './cloud-home-restore.ts'
+export {
     COMMISSIONING_STEP_LABELS,
     commissioningFailedStepLabel,
     commissioningFailureGuidance,
