@@ -2,7 +2,8 @@
 //! number. Every Home backup is encrypted to the newest generation's public
 //! half ([`current_public_key`], the Archiver's backup input). Core keeps
 //! every generation's private half; Owner Access Clients fetch the current
-//! one on a Local link ([`get_backup_key`]); and each generation is wrapped
+//! one on a Local link or over the Relay, in envelopes sealed end to end
+//! ([`get_backup_key`]); and each generation is wrapped
 //! to the Recovery Key's Backup-wrap derivation, whose public half is all
 //! the Controller keeps of it (`relay_crypto::recovery_key`).
 //!
@@ -298,8 +299,9 @@ pub struct BackupKeyResource {
     private_key: String,
 }
 
-/// The current Backup key, for an Owner's Access Client to keep. The
-/// request is Local-link-only, so the key never travels through Convex.
+/// The current Backup key, for an Owner's Access Client to keep. Over the
+/// Relay it travels in an envelope sealed end to end, so Convex never sees
+/// it (ADR-0050).
 pub async fn get_backup_key(state: &Home, auth: &AuthenticatedClient) -> Result<BackupKeyResource> {
     require_owner(state, auth).await?;
     let controller_id = state.identity.controller_id.clone();
