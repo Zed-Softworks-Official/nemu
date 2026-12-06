@@ -15,6 +15,7 @@ use crate::backup_key::BackupKeyHeader;
 use crate::devices::Protocol;
 use crate::state::Home;
 
+pub use nemu_backup_format::keys::wipe;
 pub use nemu_backup_format::{BackupPrivateKey, BackupPublicKey};
 
 /// Where the encrypted archive goes.

@@ -6,6 +6,7 @@
 
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
+import { ApiError } from '@nemu/protocol'
 import {
     type BackupKeyStore,
     createMemoryBackupKeyStore,
@@ -71,7 +72,12 @@ function oldHome() {
 function newController(cloud: FakeCloud) {
     const pairing = new FakePairingController({ cloud })
     const core = new FakeLinkController({ pairing })
-    const openLink = async () => {
+    // As on a real Local link, a link opens only to the Controller asked
+    // for: the restored Home answers as the backup's.
+    const openLink = async (controllerId: string) => {
+        if (controllerId !== pairing.answersAs) {
+            throw new ApiError('not_on_home_network', 'Not on this network')
+        }
         const link = new LocalLink(dataChannelPipe(core.connect()), {
             handshakeTimeoutMs: 50,
         })
@@ -232,6 +238,29 @@ describe('Restore a Home onto new hardware from an Owner’s device', () => {
             result.state === 'failed' && result.code,
             'health_gate_failed'
         )
+    })
+
+    it('reports a restored Home that failed its health gate and brought the unclaimed Controller back', async () => {
+        const home = oldHome()
+        const store = await ownerPhoneOf(home)
+        const cloud = new FakeCloud({ plan: 'supporter' })
+        cloud.store(HOME, new Uint8Array(4), home.backupKey.generation)
+        const target = newController(cloud)
+        target.pairing.homeRestoreAnswer = { gateFails: 'health_gate_failed' }
+        target.pairing.healthGateReads = 2
+
+        const result = await restore(
+            cloud,
+            target,
+            await onlyBackup(cloud),
+            store
+        )
+
+        assert.equal(
+            result.state === 'failed' && result.code,
+            'health_gate_failed'
+        )
+        assert.equal(target.pairing.answersAs, target.pairing.controllerId)
     })
 })
 

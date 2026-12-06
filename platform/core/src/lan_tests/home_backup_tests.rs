@@ -1134,6 +1134,75 @@ async fn restore_a_home_needs_an_open_claim_window_on_an_unclaimed_controller() 
     assert!(archiver.restored.lock().unwrap().is_empty());
 }
 
+/// A Controller fresh from a Restore a Home has the restored Home, so it is
+/// claimed, yet the Owner's client still reads how the restore went before
+/// anyone signs in: the restored Core runs during the Archiver's health
+/// gate, and a gate that fails brings the unclaimed Controller back. A Home
+/// an Owner restored in place keeps its outcome to its Owners.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_controller_just_restored_by_restore_a_home_tells_how_it_went() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (home, archiver) = unclaimed().await;
+    online(&home);
+    let foreign = foreign_backup();
+    let started = restore_home(
+        &home,
+        &foreign.archive,
+        Some(RestoreKeyPayload::BackupKey(foreign.key)),
+    )
+    .await;
+    assert_eq!(started["state"], "started", "{started}");
+    let last = archiver.last.lock().unwrap().clone().unwrap();
+
+    // The restored Core: the backup's Home, claimed, during the gate.
+    let restored = backups().await;
+    *restored.archiver.last.lock().unwrap() = Some(LastRestore {
+        outcome: RestoreOutcome::Running { started_at: 1 },
+        ..last.clone()
+    });
+    let outcome = restored
+        .home
+        .handshake(json!({ "type": "getHomeRestoreOutcome" }))
+        .await;
+    assert_eq!(
+        body_of(outcome, "restoreOutcome")["restore"]["state"],
+        "running"
+    );
+    let progress = restored
+        .home
+        .handshake(json!({ "type": "getHomeCloudRestoreProgress" }))
+        .await;
+    assert_eq!(
+        body_of(progress, "cloudRestoreProgress")["progress"],
+        Value::Null
+    );
+    *restored.archiver.last.lock().unwrap() = Some(last);
+    let outcome = restored
+        .home
+        .handshake(json!({ "type": "getHomeRestoreOutcome" }))
+        .await;
+    assert_eq!(
+        body_of(outcome, "restoreOutcome")["restore"]["state"],
+        "restored"
+    );
+
+    // An Owner's restore in place.
+    let (file, _) = restored.save().await;
+    let started = restore_with(&restored, &file, json!({})).await;
+    assert_eq!(started["state"], "started", "{started}");
+    let outcome = restored
+        .home
+        .handshake(json!({ "type": "getHomeRestoreOutcome" }))
+        .await;
+    assert_eq!(code(&outcome), "home_claimed", "{outcome}");
+    let progress = restored
+        .home
+        .handshake(json!({ "type": "getHomeCloudRestoreProgress" }))
+        .await;
+    assert_eq!(code(&progress), "home_claimed", "{progress}");
+}
+
 /// NEM-478: a Member's Access Client in the backup is accepted by the
 /// restored Home, on a Local link and over the Relay, still as a Member:
 /// the carry-over the restored Core applies takes away only what was

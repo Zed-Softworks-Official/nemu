@@ -61,6 +61,38 @@ fn send(stream: &mut UnixStream, value: &Value) -> Result<(), ArchiverError> {
         .map_err(|error| ArchiverError::Unavailable(format!("the Archiver went away: {error}")))
 }
 
+/// Sends the restore request. The private key goes straight into one
+/// buffer, sized up front so it never moves, which is wiped once sent, as
+/// the Archiver wipes the line it reads.
+fn send_restore_request(
+    stream: &mut UnixStream,
+    key: &BackupPrivateKey,
+    carry_over: &[u8],
+) -> Result<(), ArchiverError> {
+    let rest = json!({
+        "op": "restore",
+        "keyGeneration": key.generation(),
+        "carryOver": BASE64.encode(carry_over),
+        "input": { "kind": "stream" },
+    })
+    .to_string();
+    const PREFIX: &str = "{\"privateKey\":\"";
+    let key_len = base64::encoded_len(key.secret().len(), true).unwrap_or(64);
+    let mut line = String::with_capacity(PREFIX.len() + key_len + 2 + rest.len());
+    line.push_str(PREFIX);
+    BASE64.encode_string(key.secret(), &mut line);
+    line.push_str("\",");
+    // `rest` without its opening brace, then the newline.
+    line.push_str(&rest[1..]);
+    line.push('\n');
+    let sent = stream
+        .write_all(line.as_bytes())
+        .map_err(|error| ArchiverError::Unavailable(format!("the Archiver went away: {error}")));
+    // SAFETY: zero bytes are valid UTF-8.
+    nemu_home::archiver_control::wipe(unsafe { line.as_bytes_mut() });
+    sent
+}
+
 fn read_line(reader: &mut BufReader<UnixStream>) -> Result<Value, ArchiverError> {
     let mut line = String::new();
     match reader.read_line(&mut line) {
@@ -196,16 +228,7 @@ impl ArchiverControl for SocketArchiver {
         events: &mut dyn RestoreEvents,
     ) -> Result<RestoreSummary, ArchiverError> {
         let mut stream = self.connect(RESTORE_TIMEOUT)?;
-        send(
-            &mut stream,
-            &json!({
-                "op": "restore",
-                "privateKey": BASE64.encode(key.secret()),
-                "keyGeneration": key.generation(),
-                "carryOver": BASE64.encode(carry_over),
-                "input": { "kind": "stream" },
-            }),
-        )?;
+        send_restore_request(&mut stream, &key, carry_over)?;
         drop(key);
         let mut writer = stream.try_clone().map_err(|_| unavailable())?;
         // The Archiver may answer before it has read everything, so the
@@ -598,6 +621,10 @@ mod tests {
         );
         let (request, data) = archiver.join().unwrap();
         assert_eq!(request["op"], "restore");
+        assert_eq!(
+            request["privateKey"],
+            "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc="
+        );
         assert_eq!(request["keyGeneration"], 4);
         assert_eq!(request["carryOver"], "a2VwdA==");
         assert_eq!(request["input"]["kind"], "stream");

@@ -5,8 +5,8 @@ import {
     backupKeyFor,
     type CloudBackupSource,
     cloudBackupKeyFor,
-    type LocalLink,
     newerReleaseToInstall,
+    type OpenHomeRestoreLink,
     type OwnedHomeCloudBackups,
     type RestoreKey,
     readBackupHeader,
@@ -40,8 +40,11 @@ type Choice =
 export type RestoreHomeProps = {
     /** The unclaimed Controller whose Claim window is open. */
     controllerId: string
-    /** Opens a Local link to it. */
-    openLink: (signal?: AbortSignal) => Promise<LocalLink>
+    /**
+     * Opens a Local link to the Controller `controllerId`: the unclaimed
+     * one, then the restored Home, which answers as the backup's.
+     */
+    openLink: OpenHomeRestoreLink
     /** Convex's Cloud backup, to list the Owner's Cloud backups. */
     cloud: CloudBackupSource | null
     /** This browser's Backup keys. */
@@ -160,6 +163,7 @@ export function RestoreHome(props: RestoreHomeProps) {
                             controllerId: props.controllerId,
                             openLink: props.openLink,
                             backupId: choice.backupId,
+                            homeControllerId: choice.homeControllerId,
                             key,
                             previousControllerRetired: true,
                             onStarted,

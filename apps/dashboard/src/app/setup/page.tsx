@@ -724,9 +724,9 @@ export default function SetupPage() {
                     onRestored={(homeControllerId) =>
                         void finishRestore(homeControllerId)
                     }
-                    openLink={(signal) =>
+                    openLink={(controllerId, signal) =>
                         openWebRtcLink({
-                            controllerId: target.controllerId,
+                            controllerId,
                             setup: convexLocalLinkSetup(
                                 convex,
                                 localLinkSetupApi
