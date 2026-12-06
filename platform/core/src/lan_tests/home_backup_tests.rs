@@ -68,7 +68,7 @@ pub(super) struct FakeArchiver {
     slow_start: Mutex<Option<std::time::Duration>>,
     /// The next restore waits this long before it reads its archive.
     slow_read: Mutex<Option<std::time::Duration>>,
-    last: Mutex<Option<LastRestore>>,
+    pub(super) last: Mutex<Option<LastRestore>>,
     /// Each uploaded archive, by the URL it went to (Cloud backup).
     pub(super) uploads: Mutex<Vec<(String, Vec<u8>)>>,
     /// The next backups fail with these, in order.

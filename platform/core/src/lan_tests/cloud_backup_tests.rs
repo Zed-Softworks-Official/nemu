@@ -21,7 +21,7 @@ use chrono::{DateTime, TimeZone, Utc};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use nemu_home::archiver_control::ArchiverError;
+use nemu_home::archiver_control::{ArchiverError, LastRestore, RestoreOutcome};
 use nemu_home::cloud_backups::{
     self, Attempt, CloudBackupLink, CloudError, CloudStatus, Download, RecordedUpload,
 };
@@ -61,6 +61,8 @@ struct CloudState {
     archive: Option<Vec<u8>>,
     /// Download grants Core redeemed.
     downloads: Vec<String>,
+    /// Upload URLs Core asked for.
+    upload_urls: usize,
 }
 
 impl FakeCloud {
@@ -112,7 +114,8 @@ impl CloudBackupLink for FakeCloud {
 
     fn upload_url(&self) -> Pending<'_, Result<String, CloudError>> {
         Box::pin(async move {
-            let state = self.state.lock().unwrap();
+            let mut state = self.state.lock().unwrap();
+            state.upload_urls += 1;
             if !state.opted_in {
                 Err(CloudError::NotOptedIn)
             } else if !state.entitled {
@@ -520,6 +523,66 @@ async fn a_replaced_controller_takes_no_more_cloud_backups() {
     assert_eq!(cloud.run_at(berlin(5, 3, 30)).await, None);
     assert!(cloud.archiver().uploads.lock().unwrap().is_empty());
     assert!(cloud.status().await["lastBackup"].is_null());
+}
+
+/// The Home a restore brought runs during the Archiver's health gate, while
+/// the Archiver still holds its lock. The Cloud backup it owes waits until
+/// the restore is kept: no upload URL from Convex, no `backup_busy`.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_restored_home_takes_its_cloud_backup_only_once_its_restore_is_kept() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let cloud = cloud_home(FakeCloud::entitled()).await;
+    cloud.switch_on().await;
+    assert_eq!(
+        cloud.run_at(berlin(5, 3, 30)).await,
+        Some(Attempt::Succeeded)
+    );
+    // A backup is owed whatever the time: the Backup key rotated.
+    let after = rotate(&cloud).await;
+    let asked_before = cloud.cloud.state.lock().unwrap().upload_urls;
+    *cloud.archiver().last.lock().unwrap() = Some(LastRestore {
+        outcome: RestoreOutcome::Running { started_at: 1 },
+        carry_over: Vec::new(),
+    });
+    cloud.fail_next([ArchiverError::Busy]);
+
+    cloud_backups::spawn(cloud.home().state.clone());
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        cloud.cloud.state.lock().unwrap().upload_urls,
+        asked_before,
+        "no upload URL while the restore runs"
+    );
+    assert_eq!(
+        cloud.status().await["lastBackup"]["state"],
+        "succeeded",
+        "nothing recorded while the restore runs"
+    );
+
+    // The Archiver keeps the restore and lets go of its lock.
+    cloud.archiver().failures.lock().unwrap().clear();
+    *cloud.archiver().last.lock().unwrap() = Some(LastRestore {
+        outcome: RestoreOutcome::Restored {
+            started_at: 1,
+            finished_at: 2,
+            platform_version: "0.4.0".into(),
+            migrated: false,
+        },
+        carry_over: Vec::new(),
+    });
+    wait_for(|| {
+        cloud
+            .cloud
+            .recorded()
+            .iter()
+            .any(|u| u.key_generation == after)
+    })
+    .await;
+    wait_for_status(&cloud, |status| {
+        status["lastBackup"]["state"] == "succeeded"
+    })
+    .await;
 }
 
 /// Demotes a second Owner, which rotates the Backup key. Returns the new

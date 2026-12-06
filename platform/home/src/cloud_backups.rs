@@ -752,17 +752,20 @@ async fn run_owed_rotation(
 
 /// Runs the schedule every minute, and a Cloud backup for each new Backup
 /// key generation. The first generation Core announces isn't a rotation.
+/// A restored Home starts once its restore is kept: until then the
+/// Archiver holds its lock for the health gate, and a backup would only find
+/// it busy.
 pub fn spawn(home: Home) {
-    let nightly = home.clone();
     tokio::spawn(async move {
+        crate::home_backups::until_restore_commits(&home).await;
+        spawn_rotation_watch(home.clone());
         loop {
-            if let Err(error) = run_due(&nightly, Utc::now()).await {
+            if let Err(error) = run_due(&home, Utc::now()).await {
                 tracing::warn!(error = %error.message, "the nightly Cloud backup didn't run");
             }
             tokio::time::sleep(CHECK_INTERVAL).await;
         }
     });
-    spawn_rotation_watch(home);
 }
 
 /// Takes the Cloud backup a new Backup key generation owes straight away,
