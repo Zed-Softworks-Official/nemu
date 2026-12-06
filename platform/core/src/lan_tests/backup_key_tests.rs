@@ -69,15 +69,17 @@ async fn an_owner_access_client_holds_the_backup_key_and_a_member_one_never_does
     let refused = try_backup_key(&home, &member).await.unwrap_err();
     assert_eq!(code(&refused), "owner_required", "{refused}");
 
-    // The Relay goes through Convex, so the key never travels over it.
+    // Relay envelopes are sealed end to end (NEM-63): Convex carries only
+    // ciphertext, so an Owner away from home gets the key over the Relay
+    // too, and a Member doesn't.
     let over_relay = home
         .ask_over_relay(&owner, json!({ "type": "getBackupKey" }))
         .await;
-    assert_eq!(code(&over_relay), "unsupported_action", "{over_relay}");
-    assert!(
-        !over_relay.to_string().contains("privateKey"),
-        "{over_relay}"
-    );
+    assert_eq!(body_of(over_relay, "backupKey")["generation"], 1);
+    let refused = home
+        .ask_over_relay(&member, json!({ "type": "getBackupKey" }))
+        .await;
+    assert_eq!(code(&refused), "owner_required", "{refused}");
 }
 
 async fn set_role(home: &Home, by: &Client, of: &Client, role: &str) -> Value {

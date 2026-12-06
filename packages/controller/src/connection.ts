@@ -293,6 +293,8 @@ export class ControllerConnection {
     private eventUnsub: (() => void) | null = null
     private backgroundErrorUnsub: (() => void) | null = null
     private reprobeTimer: ReturnType<typeof setInterval> | null = null
+    /** The Membership role `getSession` last reported. */
+    private seenRole: SessionResponse['role'] | null = null
     private readonly options: ControllerConnectionOptions
     private started = false
     /**
@@ -751,7 +753,23 @@ export class ControllerConnection {
                 'Membership role is not supported by this controller'
             )
         }
-        return await transport.getSession()
+        const session = await transport.getSession()
+        this.noticeRole(session.role)
+        return session
+    }
+
+    /**
+     * A role other than the one seen last, as when an Owner promotes or
+     * demotes this Account while it is away, brings the Backup key up to
+     * date: a new Owner gets it, a former one drops it.
+     */
+    private noticeRole(role: SessionResponse['role']): void {
+        const before = this.seenRole
+        this.seenRole = role
+        const controllerId = this.activeControllerId()
+        if (before !== null && before !== role && controllerId) {
+            this.keepBackupKey(controllerId)
+        }
     }
 
     /**
@@ -1033,11 +1051,11 @@ export class ControllerConnection {
 
     /**
      * The Home's current Backup key, for an Owner's Access Client to keep
-     * (see `syncBackupKey`). Only on a Local link: it never goes through
-     * Convex.
+     * (see `syncBackupKey`). On a Local link or over the Relay, whose
+     * envelopes Convex can't open.
      */
     async getBackupKey(): Promise<BackupKeyReply> {
-        const transport = this.requireHomeNetworkTransport('The Backup key')
+        const transport = this.requireConnectedTransport('The Backup key')
         if (!transport.getBackupKey) throw unsupported('The Backup key')
         return await transport.getBackupKey()
     }
@@ -1543,6 +1561,7 @@ export class ControllerConnection {
             ...statusFromMode('relay'),
             controllerId,
         })
+        this.keepBackupKey(controllerId)
         return 'attached'
     }
 

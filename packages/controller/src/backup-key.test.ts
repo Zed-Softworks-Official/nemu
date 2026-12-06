@@ -110,17 +110,44 @@ describe('The Backup key on an Access Client', () => {
         assert.equal(await store.load(HOME), null)
     })
 
-    it('over the Relay keeps what it holds, since the key never travels there', async () => {
+    it('over the Relay brings the key up to date too, sealed end to end', async () => {
         const controller = home('owner')
         const store = createMemoryBackupKeyStore()
         await sync(await connected('lan', controller), store)
-        const held = await store.load(HOME)
         controller.rotateBackupKey()
 
         const away = await connected('relay', controller)
-        assert.equal(await sync(away, store), 'unavailable')
-        assert.deepEqual(await store.load(HOME), held)
-        assert.deepEqual(controller.backupKeyRequests, ['lan'])
+        assert.equal(await sync(away, store), 'stored')
+        assert.deepEqual(await store.load(HOME), controller.backupKey)
+        assert.deepEqual(controller.backupKeyRequests, ['lan', 'relay'])
+    })
+
+    it('a Member promoted while away gets the key once it sees its new role', async () => {
+        const controller = home('member')
+        const store = createMemoryBackupKeyStore()
+        const connection = new ControllerConnection({
+            controllerId: HOME,
+            reprobeIntervalMs: 60_000,
+            accessClientKeyStore: fakeAccessClientKeyStore({
+                [HOME]: 'client-a',
+            }),
+            backupKeyStore: store,
+            connectors: fakeControllerConnectors(controller),
+        })
+        connections.push(connection)
+        controller.lanReachable = false
+        await connection.start()
+        assert.equal(connection.getStatus().mode, 'relay')
+        assert.equal((await connection.getSession()).role, 'member')
+        assert.equal(await store.load(HOME), null)
+
+        controller.role = 'owner'
+        assert.equal((await connection.getSession()).role, 'owner')
+
+        assert.deepEqual(
+            await eventually(() => store.load(HOME)),
+            controller.backupKey
+        )
     })
 
     it('refuses a key whose halves do not match', async () => {
@@ -138,6 +165,7 @@ describe('The Backup key on an Access Client', () => {
 
     it('an Owner connection with a key store keeps the key each time it reaches the Home', async () => {
         const controller = home('owner')
+        controller.lanReachable = false
         const store = createMemoryBackupKeyStore()
         const connection = new ControllerConnection({
             controllerId: HOME,

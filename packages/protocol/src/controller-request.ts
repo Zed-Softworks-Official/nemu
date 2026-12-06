@@ -227,10 +227,11 @@ export type ControllerRequest = z.infer<typeof controllerRequestSchema>
  * Controller requests the Controller runs only on a Local link (ADR-0044),
  * as `LocalLinkOnly` in Core: Matter pairing codes and Wi-Fi credentials
  * (ADR-0034, until NEM-98), a Service log tail, which streams, the
- * Updater link, which needs a Local link to Core, and the Backup key and a
- * new Recovery Key, which never go through Convex (ADR-0050), and saving
- * and restoring a Home backup, whose file and key never do either. A
- * client never seals one for the Relay.
+ * Updater link, which needs a Local link to Core, a new Recovery Key,
+ * which never goes through Convex (ADR-0050), and saving and restoring a
+ * Home backup, whose file and key never do either. A client never seals
+ * one for the Relay. The Backup key does travel over the Relay, sealed end
+ * to end, so an Owner away from home stays current (ADR-0050).
  */
 export const LOCAL_LINK_ONLY_REQUESTS: ReadonlySet<ControllerRequest['type']> =
     new Set<ControllerRequest['type']>([
@@ -239,7 +240,6 @@ export const LOCAL_LINK_ONLY_REQUESTS: ReadonlySet<ControllerRequest['type']> =
         'saveMatterWifi',
         'tailServiceLog',
         'openUpdaterLink',
-        'getBackupKey',
         'replaceRecoveryKey',
         'saveLocalBackup',
         'readLocalBackup',

@@ -2,10 +2,11 @@
  * The Home's Backup key on an Access Client (ADR-0050). Every Home backup
  * is encrypted to it. Each Owner Access Client keeps the current one with
  * its other keys, so the Owner can restore onto new hardware from this
- * device. Core sends it only on a Local link, never through Convex, and
- * only to Owners; it makes a new generation whenever someone stops being
- * an Owner, so `syncBackupKey` runs whenever this client reaches its Home
- * on a Local link.
+ * device. Core sends it only to Owners, on a Local link or over the Relay,
+ * whose envelopes are sealed end to end so Convex never reads it. Core
+ * makes a new generation whenever someone stops being an Owner, so
+ * `syncBackupKey` runs whenever this client connects, on either link, and
+ * whenever `getSession` reports a new role.
  */
 import { ApiError } from '@nemu/protocol'
 import {
@@ -114,8 +115,8 @@ export function createSecretBackupKeyStore(
 /**
  * What `syncBackupKey` did: `stored` a new or rotated key, found the one
  * held `unchanged`, `cleared` it because this Account isn't an Owner, or
- * left it as it was because the key is `unavailable` here (over the Relay,
- * or not connected).
+ * left it as it was because the key is `unavailable` (not connected, or a
+ * Controller that doesn't send it).
  */
 export type BackupKeySync = 'stored' | 'unchanged' | 'cleared' | 'unavailable'
 
@@ -130,7 +131,7 @@ function sameKey(a: BackupKey | null, b: BackupKey): boolean {
 
 /**
  * Brings this Access Client's Backup key up to date with its Home's: run it
- * whenever the connection reaches the Home on a Local link. Throws when
+ * whenever the connection reaches the Home, on either link. Throws when
  * Core sends a key whose halves don't match, or on an unexpected error.
  */
 export async function syncBackupKey(options: {
@@ -139,7 +140,8 @@ export async function syncBackupKey(options: {
     store: BackupKeyStore
 }): Promise<BackupKeySync> {
     const { connection, controllerId, store } = options
-    if (connection.getStatus().mode !== 'lan') return 'unavailable'
+    const { mode } = connection.getStatus()
+    if (mode !== 'lan' && mode !== 'relay') return 'unavailable'
     let reply: Awaited<ReturnType<ControllerConnection['getBackupKey']>>
     try {
         reply = await connection.getBackupKey()
