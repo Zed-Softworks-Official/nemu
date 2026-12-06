@@ -11,6 +11,7 @@
 #   db       -> (none)
 #   system   -> (none)
 #   updater  -> local-link
+#   archiver -> db, updater
 #   local-link -> (none)
 #
 # Every dependency kind counts (normal, build and dev), so a transport can't
@@ -37,6 +38,7 @@ declare -A allowed=(
   [nemu-db]=""
   [nemu-system]=""
   [updater]="nemu-local-link"
+  [archiver]="nemu-db updater"
   [log-reader]=""
   [nemu-local-link]=""
 )
