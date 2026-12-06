@@ -25,7 +25,6 @@ import {
     restoreBackupFile,
     restoreCloudBackup,
     restoreDroppedThisClient,
-    retentionLabel,
     saveLocalBackup,
     useController,
     useControllerSession,
@@ -41,7 +40,6 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
 } from '@nemu/ui/components/alert-dialog'
-import { Badge } from '@nemu/ui/components/badge'
 import { Button } from '@nemu/ui/components/button'
 import {
     Card,
@@ -50,66 +48,26 @@ import {
     CardHeader,
     CardTitle,
 } from '@nemu/ui/components/card'
-import { Input } from '@nemu/ui/components/input'
-import { Switch } from '@nemu/ui/components/switch'
-import {
-    CloudIcon,
-    DownloadIcon,
-    FileIcon,
-    KeyRoundIcon,
-    TriangleAlertIcon,
-} from 'lucide-react'
-import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
-import { PageHeader } from '~/components/dashboard/page-header'
+import { FileIcon, KeyRoundIcon, TriangleAlertIcon } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { navigateAway } from '~/lib/navigate-away'
 import { readFile } from '~/lib/read-file'
 import { saveFile } from '~/lib/save-file'
+import {
+    describeDialog,
+    type Pending,
+    RecoveryKeyField,
+    type RestoreRequest,
+} from './backup-dialog'
+import { Notice, Page } from './backup-page-parts'
+import { BackupRow } from './backup-row'
+import { CloudBackupCard } from './cloud-backup-card'
 import { RetirementConfirmation } from './retirement-confirmation'
-
-type RestoreSource =
-    | { kind: 'file'; file: Uint8Array; name: string }
-    | { kind: 'cloud'; backupId: string; createdAt: number }
-
-/** What the one confirmation dialog on the page is asking. */
-type Pending =
-    | {
-          kind: 'restore'
-          source: RestoreSource
-          /** The backup is another Controller's (NEM-147). */
-          needsRetirement: boolean
-          /** This browser's key that opens the backup, if it holds one. */
-          storedKey: RestoreKey | null
-          /**
-           * Ask for the Recovery Key: the Controller may not hold the key
-           * that opens the backup, and this browser doesn't.
-           */
-          askKey: boolean
-          /** Core refused for want of the key: the Recovery Key is needed. */
-          keyRefusal: string | null
-      }
-    | { kind: 'deleteLocal'; entry: BackupEntry }
-    | { kind: 'deleteCloud'; entry: BackupEntry; last: boolean }
-    | { kind: 'cloudOff' }
-    | { kind: 'replaceRecoveryKey' }
 
 type RestoreState =
     | { kind: 'idle' }
     | { kind: 'running'; message: string }
     | { kind: 'done'; tone: 'ok' | 'error'; message: string }
-
-export function formatBytes(bytes: number): string {
-    if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`
-    if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`
-    if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`
-    return `${bytes} B`
-}
-
-function formatWhen(ms: number): string {
-    return new Date(ms).toLocaleString(undefined, {
-        dateStyle: 'medium',
-        timeStyle: 'short',
-    })
-}
 
 function errorText(error: unknown, fallback: string): string {
     return error instanceof Error && error.message ? error.message : fallback
@@ -240,8 +198,6 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
     const status_ = overview?.status ?? null
     const cloudHome = overview?.cloud ?? null
     const planState = cloudHome ? cloudBackupPlanState(cloudHome) : null
-    const cloudOn = status_?.enabled ?? false
-    const canTurnOn = planState?.kind === 'entitled'
     const keptCount =
         cloudHome?.backups.length ?? status_?.cloud?.backups ?? null
     const retention = cloudHome?.retention ?? status_?.cloud?.retention ?? null
@@ -301,7 +257,7 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
         })
     }
 
-    async function runRestore(request: Extract<Pending, { kind: 'restore' }>) {
+    async function runRestore(request: RestoreRequest) {
         const { source } = request
         const previousControllerRetired = request.needsRetirement && retired
         const typed = recoveryKey.trim()
@@ -423,6 +379,7 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
         }
     }
 
+    const dialog = pending ? describeDialog(pending) : null
     const confirmBlocked =
         pending?.kind === 'restore' &&
         ((pending.needsRetirement && !retired) ||
@@ -557,150 +514,36 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
                 </CardContent>
             </Card>
 
-            <Card>
-                <CardHeader>
-                    <CardTitle>Cloud backup</CardTitle>
-                    <CardDescription>
-                        Every night the Controller uploads an encrypted backup
-                        to Nemu cloud, which can’t read it.
-                    </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4 text-sm">
-                    <div className="flex items-center justify-between gap-4">
-                        <label className="font-medium" htmlFor="cloud-backup">
-                            Nightly Cloud backup
-                        </label>
-                        <Switch
-                            aria-label="Cloud backup"
-                            checked={cloudOn}
-                            disabled={
-                                !status_ ||
-                                busy !== null ||
-                                restoring ||
-                                (!cloudOn && !canTurnOn)
-                            }
-                            id="cloud-backup"
-                            onCheckedChange={(on) => {
-                                if (!on) {
-                                    setPending({ kind: 'cloudOff' })
-                                    return
-                                }
-                                void act('cloud', async () => {
-                                    await connection.setCloudBackup(true)
-                                    await reload()
-                                })
-                            }}
-                        />
-                    </div>
-                    {planState ? (
-                        <p
-                            className={
-                                planState.kind === 'entitled'
-                                    ? 'text-muted-foreground text-xs'
-                                    : 'text-xs'
-                            }
-                        >
-                            {planState.message}
-                        </p>
-                    ) : overview?.cloudError ? (
-                        <p className="text-muted-foreground text-xs">
-                            Nemu cloud couldn’t be reached, so Cloud backups
-                            aren’t listed: {overview.cloudError}
-                        </p>
-                    ) : null}
-                    <dl className="grid gap-3 sm:grid-cols-3">
-                        <div>
-                            <dt className="text-muted-foreground text-xs">
-                                Last backup
-                            </dt>
-                            <dd className="mt-1">
-                                {status_
-                                    ? lastBackupSummary(status_.lastBackup)
-                                    : '—'}
-                            </dd>
-                        </div>
-                        <div>
-                            <dt className="text-muted-foreground text-xs">
-                                Kept
-                            </dt>
-                            <dd className="mt-1">
-                                {keptCount !== null && retention
-                                    ? retentionLabel(keptCount, retention)
-                                    : '—'}
-                            </dd>
-                        </div>
-                        <div>
-                            <dt className="text-muted-foreground text-xs">
-                                <label htmlFor="backup-time">Backup time</label>
-                            </dt>
-                            <dd className="mt-1 flex gap-2">
-                                <Input
-                                    aria-label="Backup time"
-                                    className="w-28"
-                                    disabled={!status_ || restoring}
-                                    id="backup-time"
-                                    onChange={(event) =>
-                                        setBackupTime(event.target.value)
-                                    }
-                                    type="time"
-                                    value={backupTime}
-                                />
-                                <Button
-                                    disabled={
-                                        !status_ ||
-                                        busy !== null ||
-                                        restoring ||
-                                        !backupTime ||
-                                        backupTime === status_.backupTime
-                                    }
-                                    onClick={() =>
-                                        void act('time', async () => {
-                                            await connection.setCloudBackupTime(
-                                                backupTime
-                                            )
-                                            await reload()
-                                        })
-                                    }
-                                    size="sm"
-                                    type="button"
-                                    variant="outline"
-                                >
-                                    Save time
-                                </Button>
-                            </dd>
-                            {status_?.timezone ? (
-                                <p className="mt-1 text-muted-foreground text-xs">
-                                    In the Home timezone, {status_.timezone}
-                                </p>
-                            ) : null}
-                        </div>
-                    </dl>
-                    <Button
-                        disabled={
-                            !cloudOn ||
-                            // Nemu cloud refuses uploads without the Plan.
-                            (planState !== null &&
-                                planState.kind !== 'entitled') ||
-                            busy !== null ||
-                            restoring ||
-                            status_?.running === true
-                        }
-                        onClick={() =>
-                            void act('now', async () => {
-                                await connection.backUpNow()
-                                await reload()
-                            })
-                        }
-                        type="button"
-                        variant="outline"
-                    >
-                        <CloudIcon className="size-4" />
-                        {status_?.running || busy === 'now'
-                            ? 'Backing up…'
-                            : 'Back up now'}
-                    </Button>
-                </CardContent>
-            </Card>
+            <CloudBackupCard
+                backupTime={backupTime}
+                busy={busy}
+                cloudError={overview?.cloudError ?? null}
+                keptCount={keptCount}
+                onBackUpNow={() =>
+                    void act('now', async () => {
+                        await connection.backUpNow()
+                        await reload()
+                    })
+                }
+                onSaveTime={() =>
+                    void act('time', async () => {
+                        await connection.setCloudBackupTime(backupTime)
+                        await reload()
+                    })
+                }
+                onTurnOff={() => setPending({ kind: 'cloudOff' })}
+                onTurnOn={() =>
+                    void act('cloud', async () => {
+                        await connection.setCloudBackup(true)
+                        await reload()
+                    })
+                }
+                planState={planState}
+                restoring={restoring}
+                retention={retention}
+                setBackupTime={setBackupTime}
+                status={status_}
+            />
 
             <Card>
                 <CardHeader>
@@ -772,10 +615,10 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
                 <AlertDialogContent>
                     <AlertDialogHeader>
                         <AlertDialogTitle>
-                            {pending ? dialogTitle(pending) : ''}
+                            {dialog?.title ?? ''}
                         </AlertDialogTitle>
                         <AlertDialogDescription>
-                            {pending ? dialogBody(pending) : ''}
+                            {dialog?.body ?? ''}
                         </AlertDialogDescription>
                     </AlertDialogHeader>
                     {pending?.kind === 'restore' &&
@@ -810,219 +653,11 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
                                     : 'destructive'
                             }
                         >
-                            {pending ? dialogAction(pending) : ''}
+                            {dialog?.action ?? ''}
                         </AlertDialogAction>
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
         </Page>
-    )
-}
-
-/**
- * Asks for the Recovery Key a restore may need, as Restore a Home does:
- * neither this browser nor, perhaps, the Controller holds the key the
- * backup was made under. Required once Core refused without it.
- */
-function RecoveryKeyField(props: {
-    value: string
-    onChange: (value: string) => void
-    refusal: string | null
-}) {
-    return (
-        <div className="space-y-1 text-sm">
-            {props.refusal ? (
-                <p className="text-destructive text-xs" role="alert">
-                    {props.refusal}
-                </p>
-            ) : null}
-            <label
-                className="block text-muted-foreground text-xs"
-                htmlFor="restore-recovery-key"
-            >
-                Recovery Key
-            </label>
-            <Input
-                aria-describedby="restore-recovery-key-hint"
-                autoComplete="off"
-                id="restore-recovery-key"
-                onChange={(event) => props.onChange(event.target.value)}
-                placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
-                value={props.value}
-            />
-            <span
-                className="block text-muted-foreground text-xs"
-                id="restore-recovery-key-hint"
-            >
-                This browser doesn’t hold the Backup key this backup was made
-                under{props.refusal ? ', and neither does the Controller' : ''}.
-                Use the Recovery Key from when it was made, or restore from the
-                Nemu app on an Owner’s phone that holds that key.
-            </span>
-        </div>
-    )
-}
-
-function dialogTitle(pending: Pending): string {
-    switch (pending.kind) {
-        case 'restore':
-            return 'Restore this backup?'
-        case 'deleteLocal':
-            return 'Delete this record?'
-        case 'deleteCloud':
-            return pending.last
-                ? 'Delete the only Cloud backup?'
-                : 'Delete this Cloud backup?'
-        case 'cloudOff':
-            return 'Turn off Cloud backup?'
-        case 'replaceRecoveryKey':
-            return 'Replace the Recovery Key?'
-    }
-}
-
-function dialogBody(pending: Pending): string {
-    switch (pending.kind) {
-        case 'restore':
-            return `This replaces this Home with the backup${
-                pending.source.kind === 'file'
-                    ? ` in ${pending.source.name}`
-                    : ` from ${formatWhen(pending.source.createdAt)}`
-            }. Everything changed since then is lost. The Controller restarts, and if the restore fails it puts the current Home back.`
-        case 'deleteLocal':
-            return 'This removes Nemu’s record of the backup file. The file itself isn’t touched: delete it yourself wherever it was saved.'
-        case 'deleteCloud':
-            return pending.last
-                ? 'This is the Home’s only Cloud backup. Once it is deleted there is no Cloud backup to restore until the next one runs.'
-                : 'This deletes the Cloud backup from Nemu cloud. It can’t be undone.'
-        case 'cloudOff':
-            return 'Turning off Cloud backup deletes this Home’s Cloud backups from Nemu cloud. Download one first if you want to keep it.'
-        case 'replaceRecoveryKey':
-            return `A new Recovery Key is made and shown once. The old one stops recovering Owner access. ${OLD_FILES_KEEP_OLD_KEY.replace('the old key', 'the old Recovery Key or an Owner device')}`
-    }
-}
-
-function dialogAction(pending: Pending): string {
-    switch (pending.kind) {
-        case 'restore':
-            return 'Restore'
-        case 'deleteLocal':
-            return 'Delete record'
-        case 'deleteCloud':
-            return 'Delete'
-        case 'cloudOff':
-            return 'Turn off'
-        case 'replaceRecoveryKey':
-            return 'Replace'
-    }
-}
-
-function BackupRow(props: {
-    entry: BackupEntry
-    canRestore: boolean
-    disabled: boolean
-    onRestore: () => void
-    onDownload: () => void
-    onDelete: () => void
-}) {
-    const { entry } = props
-    return (
-        <li className="flex flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0 space-y-1 text-sm">
-                <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-medium">
-                        {formatWhen(entry.createdAt)}
-                    </span>
-                    <Badge variant="outline">
-                        {entry.kind === 'cloud'
-                            ? 'Cloud backup'
-                            : 'Saved as a file'}
-                    </Badge>
-                </div>
-                <p className="text-muted-foreground text-xs">
-                    {formatBytes(entry.bytes)} · Release {entry.platformVersion}
-                    {entry.kind === 'local'
-                        ? ` · saved by ${entry.savedBy}`
-                        : ''}
-                </p>
-                {entry.needsOldKey ? (
-                    <p className="text-xs">
-                        Made under an older Backup key: it opens only with the
-                        old key or the Recovery Key from that time.
-                    </p>
-                ) : null}
-            </div>
-            <div className="flex shrink-0 flex-wrap gap-2">
-                {entry.kind === 'cloud' ? (
-                    <>
-                        <Button
-                            disabled={!props.canRestore || props.disabled}
-                            onClick={props.onRestore}
-                            size="sm"
-                            type="button"
-                            variant="outline"
-                        >
-                            Restore onto this controller
-                        </Button>
-                        <Button
-                            disabled={props.disabled}
-                            onClick={props.onDownload}
-                            size="sm"
-                            type="button"
-                            variant="outline"
-                        >
-                            <DownloadIcon className="size-4" />
-                            Download
-                        </Button>
-                        <Button
-                            disabled={props.disabled}
-                            onClick={props.onDelete}
-                            size="sm"
-                            type="button"
-                            variant="ghost"
-                        >
-                            Delete
-                        </Button>
-                    </>
-                ) : (
-                    <Button
-                        disabled={props.disabled}
-                        onClick={props.onDelete}
-                        size="sm"
-                        type="button"
-                        variant="ghost"
-                    >
-                        Delete record
-                    </Button>
-                )}
-            </div>
-        </li>
-    )
-}
-
-function Notice(props: { tone: 'info' | 'error'; children: ReactNode }) {
-    return (
-        <p
-            className={
-                props.tone === 'error'
-                    ? 'rounded-sm border border-destructive/40 bg-destructive/10 p-3 text-sm'
-                    : 'rounded-sm border border-border/80 bg-muted/30 p-3 text-sm'
-            }
-            role={props.tone === 'error' ? 'alert' : 'status'}
-        >
-            {props.children}
-        </p>
-    )
-}
-
-function Page(props: { children: ReactNode }) {
-    return (
-        <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 p-4 sm:p-6">
-            <PageHeader
-                description="Back up the whole Home, keep Cloud backups, and restore one."
-                eyebrow="Home"
-                title="Backups"
-            />
-            {props.children}
-        </div>
     )
 }

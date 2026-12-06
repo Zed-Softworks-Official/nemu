@@ -17,7 +17,7 @@ import { Button } from '@nemu/ui/components/button'
 import { Input } from '@nemu/ui/components/input'
 import { useEffect, useState } from 'react'
 import { readFile } from '~/lib/read-file'
-import { formatBytes } from './backups-manager'
+import { formatBytes } from './backup-format'
 import { RetirementConfirmation } from './retirement-confirmation'
 
 /** The backup the Owner picked, with the Home it belongs to. */
