@@ -719,8 +719,13 @@ async fn refuse_newer_release(home: &Home, platform_version: String) -> Result<(
         .and_then(|status| status.ok())
         .map(|status| status.platform_version);
     let newer = installed.is_some_and(|installed| {
-        updater::compare_platform_versions(&platform_version, &installed)
-            == Some(std::cmp::Ordering::Greater)
+        match (
+            PlatformVersion::parse(&platform_version),
+            PlatformVersion::parse(&installed),
+        ) {
+            (Some(backup), Some(installed)) => backup > installed,
+            _ => false,
+        }
     });
     if newer {
         return Err(archiver_error(&ArchiverError::NewerRelease {
@@ -728,6 +733,49 @@ async fn refuse_newer_release(home: &Home, platform_version: String) -> Result<(
         }));
     }
     Ok(())
+}
+
+/// A Platform version, `0.MINOR.PATCH` or `0.MINOR.PATCH-canary.N`, ordered
+/// by semver precedence as the Updater orders them (`updater::version`,
+/// which ADR-0038 keeps out of Core's reach).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct PlatformVersion {
+    minor: u64,
+    patch: u64,
+    /// A Release candidate comes before its plain version.
+    candidate: CandidateStage,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum CandidateStage {
+    Candidate(u64),
+    Plain,
+}
+
+impl PlatformVersion {
+    /// `None` for any other form, which leaves the check to the Archiver.
+    fn parse(version: &str) -> Option<Self> {
+        let number = |text: &str| -> Option<u64> {
+            let digits = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+            if !digits || (text.len() > 1 && text.starts_with('0')) {
+                return None;
+            }
+            text.parse().ok()
+        };
+        let (core, candidate) = match version.split_once('-') {
+            None => (version, CandidateStage::Plain),
+            Some((core, suffix)) => {
+                let n = number(suffix.strip_prefix("canary.")?).filter(|n| *n > 0)?;
+                (core, CandidateStage::Candidate(n))
+            }
+        };
+        let (minor, patch) = core.strip_prefix("0.")?.split_once('.')?;
+        Some(Self {
+            minor: number(minor)?,
+            patch: number(patch)?,
+            candidate,
+        })
+    }
 }
 
 fn access_client_is_unclaimed(upload: &Upload) -> bool {
@@ -977,5 +1025,34 @@ fn read_header(prefix: &[u8]) -> Result<Option<(BackupKeyHeader, String)>> {
 impl std::fmt::Debug for HomeBackups {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HomeBackups").finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PlatformVersion;
+
+    fn newer(a: &str, b: &str) -> bool {
+        PlatformVersion::parse(a).unwrap() > PlatformVersion::parse(b).unwrap()
+    }
+
+    #[test]
+    fn platform_versions_order_as_releases_do() {
+        assert!(newer("0.5.0", "0.4.10"));
+        assert!(newer("0.4.10", "0.4.9"));
+        assert!(newer("0.5.0", "0.5.0-canary.3"));
+        assert!(newer("0.5.0-canary.10", "0.5.0-canary.9"));
+        assert!(newer("0.5.0-canary.1", "0.4.10"));
+        assert!(!newer("0.4.10", "0.4.10"));
+        for malformed in [
+            "1.0.0",
+            "0.4",
+            "0.04.1",
+            "0.4.1-beta.1",
+            "0.4.1-canary.0",
+            "",
+        ] {
+            assert_eq!(PlatformVersion::parse(malformed), None, "{malformed}");
+        }
     }
 }
