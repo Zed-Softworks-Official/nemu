@@ -77,43 +77,13 @@ cd "${db_dir}"
 diesel migration run
 diesel migration revert
 diesel migration run
-cargo test --locked -p nemu-home \
-    capabilities::persistence::tests::tombstones_resurrect_only_an_exact_identity_match \
-    -- --ignored --exact
-cargo test --locked -p nemu-home \
-    capabilities::history::tests::stores_one_row_per_observation_and_keeps_recording_since \
-    -- --ignored --exact
-cargo test --locked -p nemu-home -- --ignored command_audit_diagnostic_
-# Those tests leave Diagnostic partitions behind; regenerating must ignore them.
+# Every ignored test in these crates needs this database, so each crate runs
+# whole: a new database test module can't be left out (NEM-494).
+cargo test --locked -p nemu-home -- --ignored
+# The Diagnostic tests leave partitions behind; regenerating must ignore them.
 diesel print-schema | diff -u src/schema.rs -
-cargo test --locked -p nemu-home -- --ignored commands::outcome_tests::
-cargo test --locked -p nemu-home -- --ignored devices::state_report::tests::
-cargo test --locked -p nemu-home -- --ignored devices::setup_store::tests::
-cargo test --locked -p nemu-home -- --ignored devices::registry::tests::
-cargo test --locked -p nemu-home access::tests -- --ignored
-cargo test --locked -p nemu-home commissioning::tests -- --ignored
-cargo test --locked -p nemu lan_tests::access_client_tests -- --ignored
-cargo test --locked -p nemu lan_tests::channel_handoff_tests -- --ignored
-cargo test --locked -p nemu lan_tests::retired_http_tests -- --ignored
-cargo test --locked -p nemu-relay handler::tests -- --ignored
-cargo test --locked -p nemu lan_tests::routing_tests -- --ignored
-cargo test --locked -p nemu lan_tests::canary_registration_tests -- --ignored
-cargo test --locked -p nemu lan_tests::health_trend_tests -- --ignored
-cargo test --locked -p nemu lan_tests::system_status_tests -- --ignored
-cargo test --locked -p nemu lan_tests::updates_tests -- --ignored
-cargo test --locked -p nemu lan_tests::service_log_tests -- --ignored
-cargo test --locked -p nemu-home identity::tests -- --ignored
-cargo test --locked -p nemu-home home_timezone::tests -- --ignored
-cargo test --locked -p nemu lan_tests::home_timezone_location_tests -- --ignored
-cargo test --locked -p nemu lan_tests::backup_key_tests -- --ignored
-cargo test --locked -p nemu lan_tests::automation_tests -- --ignored
-cargo test --locked -p nemu lan_tests::automation_run_tests -- --ignored
-cargo test --locked -p nemu lan_tests::state_trigger_tests -- --ignored
-cargo test --locked -p nemu lan_tests::time_trigger_tests -- --ignored
-cargo test --locked -p nemu lan_tests::automation_attention_tests -- --ignored
-cargo test --locked -p nemu lan_tests::backup_tests -- --ignored
-cargo test --locked -p nemu lan_tests::home_backup_tests -- --ignored
-cargo test --locked -p nemu lan_tests::cloud_backup_tests -- --ignored
+cargo test --locked -p nemu-relay -- --ignored
+cargo test --locked -p nemu -- --ignored
 # The Archiver dumps and loads the Home with the local pg_dump and psql, which
 # need the server's major version.
 tools_major="$(pg_dump --version 2>/dev/null | sed -E 's/[^0-9]*([0-9]+).*/\1/')"
