@@ -74,8 +74,16 @@ export type PairingGrant = z.infer<typeof pairingGrantSchema>
 
 /** Answer to a sealed pair request. */
 export const pairResponseSchema = z.discriminatedUnion('outcome', [
-    /** A First-Owner claim or an accepted Invitation. */
-    pairingGrantSchema.extend({ outcome: z.literal('paired') }),
+    /**
+     * A First-Owner claim, an Owner's Account or an accepted Invitation. A
+     * First-Owner claim also carries the Home's new Recovery Key, sealed
+     * under the pair request's reply key (base64url); nothing else ever
+     * does.
+     */
+    pairingGrantSchema.extend({
+        outcome: z.literal('paired'),
+        recoveryKey: z.string().min(1).optional(),
+    }),
     /** An existing Member's new Access Client: wait on `approvalId`. */
     z.object({
         outcome: z.literal('awaitingApproval'),

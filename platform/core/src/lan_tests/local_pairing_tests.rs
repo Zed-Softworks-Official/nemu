@@ -182,6 +182,23 @@ pub(super) fn seal(
     local_pairing::seal_with_ikm(&started.start(), &request(keys, token), signing, &ikm()).unwrap()
 }
 
+/// [`seal`], also keeping the key Core seals a First-Owner claim's Recovery
+/// Key under.
+pub(super) fn seal_keeping_reply_key(
+    started: &Started,
+    signing: &SigningKey,
+    keys: &PartyKeys,
+    token: &str,
+) -> (SealedPairRequest, [u8; 32]) {
+    local_pairing::seal_keeping_reply_key_with_ikm(
+        &started.start(),
+        &request(keys, token),
+        signing,
+        &ikm(),
+    )
+    .unwrap()
+}
+
 /// Sends a sealed request; on refusal, Core's error code.
 pub(super) async fn send(home: &Home, sealed: &SealedPairRequest) -> Result<Value, String> {
     let reply = home
