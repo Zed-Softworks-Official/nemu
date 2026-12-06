@@ -20,11 +20,14 @@ use crate::dispatch::{api_error_message, error_message};
 use crate::handler::RequestPath;
 use crate::state::RelayState;
 use nemu_home::Error;
+use nemu_home::home_backups;
 use nemu_home::pairing::approvals::{self, ApprovalStatus};
 use nemu_home::pairing::exchange::{self, PairedAccessClient, PairingClaims, PairingSecret};
 use nemu_home::pairing::signed::{self, PairOutcome};
 use nemu_home::relay_crypto::cpace::InitiatorMessage;
-use nemu_home::relay_crypto::local_pairing::{SealedPairRequest, SealedRecoveryToken};
+use nemu_home::relay_crypto::local_pairing::{
+    SealedPairRequest, SealedRecoveryToken, SealedRestoreKey,
+};
 use nemu_home::relay_crypto::wire::{b64url_decode, b64url_decode_32, b64url_encode};
 use nemu_protocol::relay_error;
 
@@ -54,6 +57,47 @@ enum Handshake {
     ConfirmPairing { run_id: String, tag_a: String },
     #[serde(rename_all = "camelCase")]
     GetApprovalStatus { approval_id: String },
+    /// Restore a Home (NEM-146) on an unclaimed Controller whose Claim
+    /// window is open, instead of the First-Owner claim. It takes a signed
+    /// run; the Backup key or Recovery Key comes sealed to it.
+    #[serde(rename_all = "camelCase")]
+    BeginHomeRestore {
+        run_id: String,
+        #[serde(default)]
+        sealed_key: Option<SealedRestoreKey>,
+        /// The Owner confirms the Controller the backup came from is
+        /// retired (NEM-147).
+        #[serde(default)]
+        previous_controller_retired: bool,
+    },
+    /// One piece of the backup file. The upload ID is the credential.
+    #[serde(rename_all = "camelCase")]
+    UploadHomeRestorePiece {
+        upload_id: String,
+        offset: u64,
+        data: String,
+        #[serde(default)]
+        last: bool,
+    },
+    /// How the last restore ended, while the Controller has no Home.
+    GetHomeRestoreOutcome,
+    /// Restore a Home from a Cloud backup (NEM-462): as
+    /// [`Handshake::BeginHomeRestore`], but Core downloads the archive
+    /// itself from a grant Convex made for this Controller.
+    #[serde(rename_all = "camelCase")]
+    BeginHomeCloudRestore {
+        run_id: String,
+        #[serde(default)]
+        sealed_key: Option<SealedRestoreKey>,
+        /// The Owner confirms the Controller the backup came from is
+        /// retired (NEM-147).
+        #[serde(default)]
+        previous_controller_retired: bool,
+        download_url: String,
+    },
+    /// A Cloud backup restore before the Archiver takes it, while the
+    /// Controller has no Home.
+    GetHomeCloudRestoreProgress,
 }
 
 /// Handles one handshake message that arrived on `path`, and returns the
@@ -103,10 +147,16 @@ async fn run(state: &RelayState, handshake: Handshake) -> Result<JsonValue, Erro
         Handshake::Pair { request } => {
             let run_id = run_id(&request.run_id)?;
             Ok(match signed::pair(home, run_id, &request).await? {
-                PairOutcome::Paired(paired) => {
+                PairOutcome::Paired {
+                    paired,
+                    recovery_key,
+                } => {
                     let mut reply = paired_body(&paired);
                     reply["type"] = json!("pairOutcome");
                     reply["outcome"] = json!("paired");
+                    if let Some(sealed) = recovery_key {
+                        reply["recoveryKey"] = json!(b64url_encode(&sealed));
+                    }
                     reply
                 }
                 PairOutcome::AwaitingApproval(created) => json!({
@@ -172,6 +222,53 @@ async fn run(state: &RelayState, handshake: Handshake) -> Result<JsonValue, Erro
             reply["type"] = json!("approvalStatus");
             Ok(reply)
         }
+        Handshake::BeginHomeRestore {
+            run_id: raw,
+            sealed_key,
+            previous_controller_retired,
+        } => {
+            let supplied = signed::restore_key_from_run(home, run_id(&raw)?, sealed_key.as_ref())?;
+            Ok(typed(
+                "restoreUpload",
+                home_backups::begin_home_restore(home, supplied, previous_controller_retired)
+                    .await?,
+            ))
+        }
+        Handshake::UploadHomeRestorePiece {
+            upload_id,
+            offset,
+            data,
+            last,
+        } => Ok(typed(
+            "restoreProgress",
+            home_backups::upload_restore_piece(home, None, &upload_id, offset, &data, last).await?,
+        )),
+        Handshake::GetHomeRestoreOutcome => Ok(json!({
+            "type": "restoreOutcome",
+            "restore": home_backups::home_restore_outcome(home).await?,
+        })),
+        Handshake::BeginHomeCloudRestore {
+            run_id: raw,
+            sealed_key,
+            previous_controller_retired,
+            download_url,
+        } => {
+            let supplied = signed::restore_key_from_run(home, run_id(&raw)?, sealed_key.as_ref())?;
+            Ok(json!({
+                "type": "cloudRestoreProgress",
+                "progress": nemu_home::cloud_backups::begin_home_cloud_restore(
+                    home,
+                    supplied,
+                    previous_controller_retired,
+                    &download_url,
+                )
+                .await?,
+            }))
+        }
+        Handshake::GetHomeCloudRestoreProgress => Ok(json!({
+            "type": "cloudRestoreProgress",
+            "progress": nemu_home::cloud_backups::home_restore_progress(home).await?,
+        })),
     }
 }
 

@@ -182,6 +182,23 @@ pub(super) fn seal(
     local_pairing::seal_with_ikm(&started.start(), &request(keys, token), signing, &ikm()).unwrap()
 }
 
+/// [`seal`], also keeping the key Core seals a First-Owner claim's Recovery
+/// Key under.
+pub(super) fn seal_keeping_reply_key(
+    started: &Started,
+    signing: &SigningKey,
+    keys: &PartyKeys,
+    token: &str,
+) -> (SealedPairRequest, [u8; 32]) {
+    local_pairing::seal_keeping_reply_key_with_ikm(
+        &started.start(),
+        &request(keys, token),
+        signing,
+        &ikm(),
+    )
+    .unwrap()
+}
+
 /// Sends a sealed request; on refusal, Core's error code.
 pub(super) async fn send(home: &Home, sealed: &SealedPairRequest) -> Result<Value, String> {
     let reply = home
@@ -264,7 +281,7 @@ async fn an_invited_account_pairs_by_its_verified_token_and_the_acceptance_is_au
     // The Membership is active for the token's Account.
     assert_eq!(
         home.ask(&guest, json!({ "type": "getSession" })).await,
-        json!({ "type": "session", "role": "member" })
+        json!({ "type": "session", "role": "member", "features": ["automations"] })
     );
     let owner = owner(&home, 61).await;
     let members = home.ask(&owner, json!({ "type": "listMembers" })).await;
@@ -586,7 +603,7 @@ async fn an_owner_pairs_on_account_authority_without_an_approval() {
         assert_eq!(grant.access_client_id, browser.access_client_id);
         assert_eq!(
             home.ask(&browser, json!({ "type": "getSession" })).await,
-            json!({ "type": "session", "role": "owner" })
+            json!({ "type": "session", "role": "owner", "features": ["automations"] })
         );
 
         let records = home.audit_records().await;
@@ -660,7 +677,9 @@ async fn only_a_pending_invitation_activates() {
     let db = &home.state.db;
 
     // An Owner revoked the Invitation after the pairing read it.
-    delete_member(db, invited, None).await.unwrap();
+    delete_member(db, CONTROLLER_ID, invited, None)
+        .await
+        .unwrap();
     assert!(
         activate_member(db, invited, "guest-1", None, None)
             .await

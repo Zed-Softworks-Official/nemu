@@ -5,8 +5,19 @@ import {
     ApiError,
     type ApplyUpdateResponse,
     type AssignRoomRequest,
+    type Automation,
+    type AutomationAttention,
+    type AutomationInput,
+    type AutomationRun,
+    type AutomationRunsPage,
+    type AutomationSummary,
+    type BackupKeyReply,
+    type BackupList,
+    type BeginRestoreRequest,
     CapabilitySession,
     type CapabilityView,
+    type CloudBackupStatus,
+    type CloudRestoreProgress,
     type CommandResult,
     type CommissionRequest,
     type CommissionResponse,
@@ -15,16 +26,21 @@ import {
     type Device,
     type DeviceCommand,
     type DeviceEvent,
+    type DeviceStateFields,
     type HealthTrend,
     type HistoryQuery,
     type HistoryQueryRead,
+    type HomeLocation,
     type HomeMeterDesignation,
     type HomeMeterDesignationSelection,
+    type HomeTimezone,
     type HouseholdMember,
     type LanUpdateStatus,
+    type LocalBackupPiece,
     type LocalReleaseStatus,
     MAINTENANCE_ERROR_CODE,
     type MatterWifiResponse,
+    type MembershipRole,
     NOT_CONNECTED_ERROR_CODE,
     type PatchDeviceRequest,
     type PatchOutletRequest,
@@ -34,6 +50,11 @@ import {
     type ReleaseChannel,
     type RenameDeviceRequest,
     type RenameRoomRequest,
+    type RestoreCloudBackupRequest,
+    type RestoreOutcome,
+    type RestorePiece,
+    type RestorePieceAnswer,
+    type RestoreUpload,
     type Room,
     type SaveMatterWifiRequest,
     type ServiceLogRequest,
@@ -55,6 +76,7 @@ import {
     pairAgainReason,
     SignedRefusal,
 } from './access-client-keys.ts'
+import { type BackupKeyStore, syncBackupKey } from './backup-key.ts'
 import {
     type ChannelHandoffGrant,
     type ChannelHandoffOffer,
@@ -81,6 +103,24 @@ import {
     UpdateFollower,
     type UpdateMemoryStore,
 } from './update-follower.ts'
+
+/** Transport methods behind the `automations` feature. */
+type AutomationRequest =
+    | 'listDeviceStateFields'
+    | 'listAutomations'
+    | 'getAutomation'
+    | 'createAutomation'
+    | 'updateAutomation'
+    | 'deleteAutomation'
+    | 'setAutomationEnabled'
+    | 'runAutomationNow'
+    | 'listAutomationRuns'
+    | 'getAutomationAttention'
+    | 'getHomeTimezone'
+    | 'setHomeTimezone'
+    | 'getHomeLocation'
+    | 'setHomeLocation'
+    | 'clearHomeLocation'
 
 function unsupported(operation: string): ApiError {
     return new ApiError(
@@ -169,6 +209,13 @@ export type ControllerConnectionOptions = {
      * envelope, on a Local link or the Relay (ADR-0001, ADR-0044).
      */
     accessClientKeyStore: AccessClientKeyStore
+    /**
+     * Where this client keeps its Home's Backup key (ADR-0050). With it, the
+     * connection brings the key up to date each time it reaches the Home on
+     * a Local link: an Owner's client keeps the current one, any other
+     * drops what it held.
+     */
+    backupKeyStore?: BackupKeyStore
     /** How often to try again while on the Relay or offline. */
     reprobeIntervalMs?: number
     /**
@@ -246,6 +293,8 @@ export class ControllerConnection {
     private eventUnsub: (() => void) | null = null
     private backgroundErrorUnsub: (() => void) | null = null
     private reprobeTimer: ReturnType<typeof setInterval> | null = null
+    /** The Membership role `getSession` last reported. */
+    private seenRole: SessionResponse['role'] | null = null
     private readonly options: ControllerConnectionOptions
     private started = false
     /**
@@ -704,7 +753,23 @@ export class ControllerConnection {
                 'Membership role is not supported by this controller'
             )
         }
-        return await transport.getSession()
+        const session = await transport.getSession()
+        this.noticeRole(session.role)
+        return session
+    }
+
+    /**
+     * A role other than the one seen last, as when an Owner promotes or
+     * demotes this Account while it is away, brings the Backup key up to
+     * date: a new Owner gets it, a former one drops it.
+     */
+    private noticeRole(role: SessionResponse['role']): void {
+        const before = this.seenRole
+        this.seenRole = role
+        const controllerId = this.activeControllerId()
+        if (before !== null && before !== role && controllerId) {
+            this.keepBackupKey(controllerId)
+        }
     }
 
     /**
@@ -974,6 +1039,153 @@ export class ControllerConnection {
         return await transport.inviteMember(email)
     }
 
+    /** Owners only. Demoting an Owner makes the next Backup key generation. */
+    async setMemberRole(
+        memberId: string,
+        role: MembershipRole
+    ): Promise<HouseholdMember> {
+        const transport = this.requireConnectedTransport('Changing roles')
+        if (!transport.setMemberRole) throw unsupported('Changing roles')
+        return await transport.setMemberRole(memberId, role)
+    }
+
+    /**
+     * The Home's current Backup key, for an Owner's Access Client to keep
+     * (see `syncBackupKey`). On a Local link or over the Relay, whose
+     * envelopes Convex can't open.
+     */
+    async getBackupKey(): Promise<BackupKeyReply> {
+        const transport = this.requireConnectedTransport('The Backup key')
+        if (!transport.getBackupKey) throw unsupported('The Backup key')
+        return await transport.getBackupKey()
+    }
+
+    /** Owners only: the records of local Home backups, newest first. */
+    async listBackups(): Promise<BackupList> {
+        const transport = this.requireConnectedTransport('Backups')
+        if (!transport.listBackups) throw unsupported('Backups')
+        return await transport.listBackups()
+    }
+
+    /** Deletes a local backup's record; the file stays where it was saved. */
+    async deleteLocalBackup(backupId: string): Promise<void> {
+        const transport = this.requireConnectedTransport('Backups')
+        if (!transport.deleteLocalBackup) throw unsupported('Backups')
+        await transport.deleteLocalBackup(backupId)
+    }
+
+    /**
+     * Starts a local Home backup for this client to pull with
+     * `readLocalBackup`; see `saveLocalBackup` in `home-backups.ts`. Only on
+     * a Local link: the file never goes through Convex.
+     */
+    async saveLocalBackup(): Promise<{ downloadId: string }> {
+        const transport = this.requireHomeNetworkTransport('Saving a backup')
+        if (!transport.saveLocalBackup) throw unsupported('Saving a backup')
+        return await transport.saveLocalBackup()
+    }
+
+    async readLocalBackup(
+        downloadId: string,
+        offset: number
+    ): Promise<LocalBackupPiece> {
+        const transport = this.requireHomeNetworkTransport('Saving a backup')
+        if (!transport.readLocalBackup) throw unsupported('Saving a backup')
+        return await transport.readLocalBackup(downloadId, offset)
+    }
+
+    /**
+     * Starts restoring a file onto this Controller; see `restoreBackupFile`
+     * in `home-backups.ts`. Only on a Local link: neither the file nor its
+     * key goes through Convex.
+     */
+    async beginRestore(request: BeginRestoreRequest): Promise<RestoreUpload> {
+        const transport = this.requireHomeNetworkTransport('Restoring a Home')
+        if (!transport.beginRestore) throw unsupported('Restoring a Home')
+        return await transport.beginRestore(request)
+    }
+
+    async uploadRestorePiece(piece: RestorePiece): Promise<RestorePieceAnswer> {
+        const transport = this.requireHomeNetworkTransport('Restoring a Home')
+        if (!transport.uploadRestorePiece) throw unsupported('Restoring a Home')
+        return await transport.uploadRestorePiece(piece)
+    }
+
+    /** Owners only: how the last restore ended, or null if none ran. */
+    async getRestoreOutcome(): Promise<RestoreOutcome | null> {
+        const transport = this.requireConnectedTransport('Restoring a Home')
+        if (!transport.getRestoreOutcome) throw unsupported('Restoring a Home')
+        return await transport.getRestoreOutcome()
+    }
+
+    /**
+     * Owners only: Cloud backup's settings, its Last backup, and what
+     * Convex keeps (NEM-462). Over the Relay too.
+     */
+    async getCloudBackupStatus(): Promise<CloudBackupStatus> {
+        const transport = this.requireConnectedTransport('Cloud backup')
+        if (!transport.getCloudBackupStatus) throw unsupported('Cloud backup')
+        return await transport.getCloudBackupStatus()
+    }
+
+    /** Turns the nightly Cloud backup on or off; off deletes its backups. */
+    async setCloudBackup(on: boolean): Promise<CloudBackupStatus> {
+        const transport = this.requireConnectedTransport('Cloud backup')
+        if (!transport.setCloudBackup) throw unsupported('Cloud backup')
+        return await transport.setCloudBackup(on)
+    }
+
+    /** The nightly time, `HH:MM` in the Home timezone. */
+    async setCloudBackupTime(time: string): Promise<CloudBackupStatus> {
+        const transport = this.requireConnectedTransport('Cloud backup')
+        if (!transport.setCloudBackupTime) throw unsupported('Cloud backup')
+        return await transport.setCloudBackupTime(time)
+    }
+
+    /** Starts a Cloud backup now; it runs in the background. */
+    async backUpNow(): Promise<CloudBackupStatus> {
+        const transport = this.requireConnectedTransport('Cloud backup')
+        if (!transport.backUpNow) throw unsupported('Cloud backup')
+        return await transport.backUpNow()
+    }
+
+    /**
+     * Starts restoring a Cloud backup onto this Controller from a download
+     * grant made for it; see `restoreCloudBackup` in `cloud-backups.ts`.
+     * Only on a Local link: the key never goes through Convex.
+     */
+    async restoreCloudBackup(
+        request: RestoreCloudBackupRequest
+    ): Promise<CloudRestoreProgress | null> {
+        const transport = this.requireHomeNetworkTransport('Restoring a Home')
+        if (!transport.restoreCloudBackup) throw unsupported('Restoring a Home')
+        return await transport.restoreCloudBackup(request)
+    }
+
+    /** A Cloud backup restore before the Archiver takes it, or null. */
+    async getCloudRestoreProgress(): Promise<CloudRestoreProgress | null> {
+        const transport = this.requireConnectedTransport('Restoring a Home')
+        if (!transport.getCloudRestoreProgress) {
+            throw unsupported('Restoring a Home')
+        }
+        return await transport.getCloudRestoreProgress()
+    }
+
+    /**
+     * Makes a new Recovery Key and returns it, to show the Owner once. Only
+     * on a Local link. The old one stops authorizing Owner recovery, though
+     * backup files made before still open with it.
+     */
+    async replaceRecoveryKey(): Promise<string> {
+        const transport = this.requireHomeNetworkTransport(
+            'Replacing the Recovery Key'
+        )
+        if (!transport.replaceRecoveryKey) {
+            throw unsupported('Replacing the Recovery Key')
+        }
+        return await transport.replaceRecoveryKey()
+    }
+
     async removeMember(memberId: string): Promise<void> {
         const transport = this.requireConnectedTransport('Removing people')
         if (!transport.removeMember) {
@@ -1095,11 +1307,128 @@ export class ControllerConnection {
     }
 
     /** Setup never queues: it needs a live Local link or Relay connection now. */
+    /**
+     * Automations (NEM-410) work the same on a Local link and over Relay,
+     * for every Membership. Only a Controller whose session announces
+     * `automations` serves them; others answer `unsupported_action`.
+     */
+    async listAutomations(): Promise<AutomationSummary[]> {
+        return await this.automationRequest('listAutomations')()
+    }
+
+    /**
+     * What each Device reports (for State triggers and conditions) and
+     * accepts (for actions), so an editor offers only valid choices.
+     */
+    async listDeviceStateFields(): Promise<DeviceStateFields[]> {
+        return await this.automationRequest('listDeviceStateFields')()
+    }
+
+    async getAutomation(automationId: string): Promise<Automation> {
+        return await this.automationRequest('getAutomation')(automationId)
+    }
+
+    async createAutomation(automation: AutomationInput): Promise<Automation> {
+        return await this.automationRequest('createAutomation')(automation)
+    }
+
+    /** Replaces the whole Automation. Keep trigger ids to keep their history. */
+    async updateAutomation(
+        automationId: string,
+        automation: AutomationInput
+    ): Promise<Automation> {
+        return await this.automationRequest('updateAutomation')(
+            automationId,
+            automation
+        )
+    }
+
+    async deleteAutomation(automationId: string): Promise<void> {
+        await this.automationRequest('deleteAutomation')(automationId)
+    }
+
+    async setAutomationEnabled(
+        automationId: string,
+        enabled: boolean
+    ): Promise<Automation> {
+        return await this.automationRequest('setAutomationEnabled')(
+            automationId,
+            enabled
+        )
+    }
+
+    /**
+     * Runs the actions now, skipping conditions. Answers once the run
+     * starts; an `automationRunFinished` event follows.
+     */
+    async runAutomationNow(automationId: string): Promise<AutomationRun> {
+        return await this.automationRequest('runAutomationNow')(automationId)
+    }
+
+    /** Newest first. Pass `nextCursor` back as `cursor` for older runs. */
+    async listAutomationRuns(
+        automationId: string,
+        page?: { cursor?: string; limit?: number }
+    ): Promise<AutomationRunsPage> {
+        return await this.automationRequest('listAutomationRuns')(
+            automationId,
+            page
+        )
+    }
+
+    /** What needs attention for the caller's role. */
+    async getAutomationAttention(): Promise<AutomationAttention> {
+        return await this.automationRequest('getAutomationAttention')()
+    }
+
+    async getHomeTimezone(): Promise<HomeTimezone> {
+        return await this.automationRequest('getHomeTimezone')()
+    }
+
+    /** Owners only. Applies from the next local midnight once one is set. */
+    async setHomeTimezone(timezone: string): Promise<HomeTimezone> {
+        return await this.automationRequest('setHomeTimezone')(timezone)
+    }
+
+    async getHomeLocation(): Promise<HomeLocation | null> {
+        return await this.automationRequest('getHomeLocation')()
+    }
+
+    /** Owners only. Rounded to about 1 km before it leaves this device. */
+    async setHomeLocation(location: HomeLocation): Promise<HomeLocation> {
+        return await this.automationRequest('setHomeLocation')(location)
+    }
+
+    /** Owners only. Sun Automations then need attention. */
+    async clearHomeLocation(): Promise<void> {
+        await this.automationRequest('clearHomeLocation')()
+    }
+
+    private automationRequest<K extends AutomationRequest>(
+        name: K
+    ): NonNullable<ControllerTransport[K]> {
+        const transport = this.requireConnectedTransport('Automations')
+        const method = transport[name]
+        if (!method) throw unsupported('Automations')
+        return method.bind(transport) as NonNullable<ControllerTransport[K]>
+    }
+
     private requireSetupTransport(): ControllerTransport {
         return this.requireConnectedTransport('Device and Room setup')
     }
 
     /** Refuses over Relay before anything is built or sent. */
+    /** Brings the Backup key up to date in the background; see `backupKeyStore`. */
+    private keepBackupKey(controllerId: string): void {
+        const store = this.options.backupKeyStore
+        if (!store) return
+        syncBackupKey({ connection: this, controllerId, store }).catch(
+            (error) => {
+                console.warn('Keeping the Backup key failed', error)
+            }
+        )
+    }
+
     private requireHomeNetworkTransport(
         operation: string
     ): ControllerTransport {
@@ -1163,6 +1492,7 @@ export class ControllerConnection {
         if (!this.attachIfCurrent(link, signal)) return false
         this.setStatus({ ...statusFromMode('lan'), controllerId })
         this.keepUpdaterLink()
+        this.keepBackupKey(controllerId)
         return true
     }
 
@@ -1231,6 +1561,7 @@ export class ControllerConnection {
             ...statusFromMode('relay'),
             controllerId,
         })
+        this.keepBackupKey(controllerId)
         return 'attached'
     }
 

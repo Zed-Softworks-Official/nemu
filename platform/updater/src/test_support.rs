@@ -24,6 +24,8 @@ pub(crate) const PREVIOUS_WRAPPER: &str = "updater/previous-wrapper";
 pub(crate) const AMD64_UPDATER: &[u8] = b"amd64-generation-2";
 pub(crate) const ARM64_UPDATER: &[u8] = b"arm64-generation-2";
 pub(crate) const PREVIOUS_LOG_READER: &[u8] = b"previous-log-reader";
+pub(crate) const PREVIOUS_ARCHIVER: &[u8] = b"previous-archiver";
+pub(crate) const AMD64_ARCHIVER: &[u8] = b"amd64-archiver-2";
 pub(crate) const AMD64_LOG_READER: &[u8] = b"amd64-log-reader-2";
 pub(crate) const GIB: u64 = 1024 * 1024 * 1024;
 
@@ -88,6 +90,7 @@ pub(crate) struct World {
     pub(crate) during: Mutex<Vec<(u64, HealthView)>>,
     pub(crate) during_hook: Mutex<Option<DuringGateHook>>,
     pub(crate) observer: Mutex<Option<Observer>>,
+    pub(crate) clock_sync: Mutex<crate::ClockSync>,
 }
 
 impl World {
@@ -110,6 +113,7 @@ impl World {
             during: Mutex::new(vec![(0, healthy())]),
             during_hook: Mutex::new(None),
             observer: Mutex::new(None),
+            clock_sync: Mutex::new(crate::ClockSync::Synchronized),
         }
     }
 
@@ -157,6 +161,12 @@ impl World {
             .iter()
             .map(|(service, _)| service.clone())
             .collect()
+    }
+}
+
+impl crate::ClockSyncSource for World {
+    fn clock_sync(&self) -> crate::ClockSync {
+        *self.clock_sync.lock().expect("clock sync")
     }
 }
 
@@ -244,8 +254,31 @@ impl crate::install::ContainerRuntime for World {
         Ok(())
     }
 
-    fn restart_log_reader(&self) -> Result<(), String> {
-        self.note("restart-log-reader");
+    fn pause(&self, service: &str) -> Result<(), String> {
+        self.note(&format!("pause {service}"));
+        Ok(())
+    }
+
+    fn unpause(&self, service: &str) -> Result<(), String> {
+        self.note(&format!("unpause {service}"));
+        Ok(())
+    }
+
+    fn stop(&self, services: &[&str]) -> Result<(), String> {
+        self.note(&format!("stop {}", services.join(" ")));
+        Ok(())
+    }
+
+    fn start(&self, services: &[&str]) -> Result<(), String> {
+        self.note(&format!("start {}", services.join(" ")));
+        Ok(())
+    }
+
+    fn restart_host_binary(&self, binary: crate::HostBinary) -> Result<(), String> {
+        self.note(match binary {
+            crate::HostBinary::LogReader => "restart-log-reader",
+            crate::HostBinary::Archiver => "restart-archiver",
+        });
         Ok(())
     }
 }
@@ -685,6 +718,10 @@ impl crate::UpdaterOps for FakeDaemon {
 
     fn open_link(&self, _client: &str, _offer: &str) -> Result<crate::LinkAnswer, String> {
         Err("the fake host has no Updater link endpoint".to_string())
+    }
+
+    fn clock_sync(&self) -> crate::ClockSync {
+        crate::ClockSyncSource::clock_sync(self.world.as_ref())
     }
 
     fn canary_convex_site_url(&self, channel: ReleaseChannel) -> Result<Option<String>, String> {

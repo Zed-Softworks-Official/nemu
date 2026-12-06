@@ -61,6 +61,7 @@ import {
     setupBaseReceiver,
     setupBaseSender,
 } from './hpke.ts'
+import { FIRST_OWNER_EXPORT } from './recovery-key.ts'
 import {
     acceptableSigningKey,
     type Ed25519Signer,
@@ -75,6 +76,12 @@ export const PAIR_REQUEST_PAYLOAD_LABEL = utf8Encode(
 export const PAIR_PROOF_LABEL = utf8Encode('nemu-pair-proof-v1')
 export const RECOVERY_TOKEN_INFO = utf8Encode('nemu-recovery-token-v1')
 export const RECOVERY_TOKEN_LABEL = utf8Encode('nemu-recovery-token-payload-v1')
+export const RESTORE_KEY_INFO = utf8Encode('nemu-restore-key-v1')
+export const RESTORE_KEY_LABEL = utf8Encode('nemu-restore-key-payload-v1')
+const RESTORE_BACKUP_KEY = utf8Encode('backupKey')
+const RESTORE_RECOVERY_KEY = utf8Encode('recoveryKey')
+/** A typed Recovery Key, as UTF-8, with room for spacing. */
+const MAX_RECOVERY_KEY_BYTES = 256
 
 /** A run's nonce is this many bytes. */
 export const PAIRING_NONCE_LENGTH = 32
@@ -295,12 +302,24 @@ export type SealPairRequestInput = {
 export async function sealPairRequest(
     input: SealPairRequestInput
 ): Promise<SealedPairRequest> {
+    return (await sealPairRequestKeepingReplyKey(input)).sealed
+}
+
+/**
+ * `sealPairRequest`, also returning the reply key: exported from the
+ * request's HPKE context (`FIRST_OWNER_EXPORT`), so only this Access Client
+ * and the Controller know it. A First-Owner claim's reply carries the
+ * Recovery Key sealed under it. Never send it anywhere.
+ */
+export async function sealPairRequestKeepingReplyKey(
+    input: SealPairRequestInput
+): Promise<{ sealed: SealedPairRequest; replyKey: Uint8Array }> {
     const { start, request } = input
     if (!inBounds(request)) throw new LocalPairingError('malformed')
     const proof = await input.accessClientSigner.sign(
         pairProofMessage(start, request)
     )
-    return sealPairRequestPayload(
+    return sealPayload(
         start,
         encodePairRequestPayload(start, request, proof),
         input.ikmE
@@ -316,6 +335,14 @@ export function sealPairRequestPayload(
     payload: Uint8Array,
     ikmE?: Uint8Array
 ): SealedPairRequest {
+    return sealPayload(start, payload, ikmE).sealed
+}
+
+function sealPayload(
+    start: PairingStart,
+    payload: Uint8Array,
+    ikmE?: Uint8Array
+): { sealed: SealedPairRequest; replyKey: Uint8Array } {
     let sender: ReturnType<typeof setupBaseSender>
     try {
         sender = setupBaseSender(start.encryptionKey, PAIR_REQUEST_INFO, ikmE)
@@ -325,9 +352,12 @@ export function sealPairRequestPayload(
     }
     const ciphertext = sender.context.seal(pairingStartMessage(start), payload)
     return {
-        runId: start.runId,
-        enc: b64urlEncode(sender.enc),
-        ciphertext: b64urlEncode(ciphertext),
+        sealed: {
+            runId: start.runId,
+            enc: b64urlEncode(sender.enc),
+            ciphertext: b64urlEncode(ciphertext),
+        },
+        replyKey: sender.context.export(FIRST_OWNER_EXPORT, 32),
     }
 }
 
@@ -341,6 +371,19 @@ export function openPairRequest(
     start: PairingStart,
     controllerEncryptionSecret: Uint8Array
 ): PairRequest {
+    return openPairRequestKeepingReplyKey(
+        sealed,
+        start,
+        controllerEncryptionSecret
+    ).request
+}
+
+/** `openPairRequest`, also returning the request's reply key. */
+export function openPairRequestKeepingReplyKey(
+    sealed: unknown,
+    start: PairingStart,
+    controllerEncryptionSecret: Uint8Array
+): { request: PairRequest; replyKey: Uint8Array } {
     const parsed = sealedPairRequestSchema.safeParse(sealed)
     if (!parsed.success) throw new LocalPairingError('malformed')
     if (parsed.data.runId !== start.runId) {
@@ -352,12 +395,15 @@ export function openPairRequest(
         throw new LocalPairingError('malformed')
     }
     let payload: Uint8Array
+    let replyKey: Uint8Array
     try {
-        payload = setupBaseReceiver(
+        const context = setupBaseReceiver(
             enc,
             controllerEncryptionSecret,
             PAIR_REQUEST_INFO
-        ).open(pairingStartMessage(start), ciphertext)
+        )
+        payload = context.open(pairingStartMessage(start), ciphertext)
+        replyKey = context.export(FIRST_OWNER_EXPORT, 32)
     } catch (error) {
         if (error instanceof HpkeError) {
             throw new LocalPairingError('decrypt_failed')
@@ -414,7 +460,7 @@ export function openPairRequest(
     ) {
         throw new LocalPairingError('bad_signature')
     }
-    return request
+    return { request, replyKey }
 }
 
 // ---------------------------------------------------------------------------
@@ -503,4 +549,112 @@ export function openRecoveryToken(
         throw new LocalPairingError('wrong_run')
     }
     return pairingToken
+}
+
+/**
+ * Restore a Home's key (NEM-146): the Backup private key from an Owner's
+ * Access Client, or the Recovery Key as the Owner typed it.
+ */
+export type RestoreKey = { backupKey: Uint8Array } | { recoveryKey: string }
+
+export const sealedRestoreKeySchema = z.strictObject({
+    enc: z.string(),
+    ciphertext: z.string(),
+})
+export type SealedRestoreKey = z.infer<typeof sealedRestoreKeySchema>
+
+/**
+ * Seals Restore a Home's key to the Controller's signed start, so it never
+ * crosses the Home network in the clear:
+ * `lv_cat("nemu-restore-key-payload-v1", nonce, kind, key)` under info
+ * `"nemu-restore-key-v1"`, with the start as associated data. `ikmE` fixes
+ * the HPKE ephemeral key, for the wire vectors only.
+ */
+export function sealRestoreKey(
+    start: PairingStart,
+    key: RestoreKey,
+    ikmE?: Uint8Array
+): SealedRestoreKey {
+    const [kind, bytes] =
+        'backupKey' in key
+            ? [RESTORE_BACKUP_KEY, key.backupKey]
+            : [RESTORE_RECOVERY_KEY, utf8Encode(key.recoveryKey)]
+    if (
+        ('backupKey' in key && bytes.length !== 32) ||
+        bytes.length > MAX_RECOVERY_KEY_BYTES
+    ) {
+        throw new LocalPairingError('malformed')
+    }
+    let sender: ReturnType<typeof setupBaseSender>
+    try {
+        sender = setupBaseSender(start.encryptionKey, RESTORE_KEY_INFO, ikmE)
+    } catch (error) {
+        if (error instanceof HpkeError) throw new LocalPairingError('malformed')
+        throw error
+    }
+    const ciphertext = sender.context.seal(
+        pairingStartMessage(start),
+        lvCat(RESTORE_KEY_LABEL, start.nonce, kind, bytes)
+    )
+    return {
+        enc: b64urlEncode(sender.enc),
+        ciphertext: b64urlEncode(ciphertext),
+    }
+}
+
+/**
+ * The Controller's side of `sealRestoreKey`. Core does this in Rust; this
+ * twin keeps the vectors and the fakes honest. Throws `LocalPairingError`.
+ */
+export function openRestoreKey(
+    sealed: unknown,
+    start: PairingStart,
+    controllerEncryptionSecret: Uint8Array
+): RestoreKey {
+    const parsed = sealedRestoreKeySchema.safeParse(sealed)
+    if (!parsed.success) throw new LocalPairingError('malformed')
+    const enc = b64urlDecodeLength(parsed.data.enc, 32)
+    const ciphertext = b64urlDecode(parsed.data.ciphertext)
+    if (enc === null || ciphertext === null) {
+        throw new LocalPairingError('malformed')
+    }
+    let payload: Uint8Array
+    try {
+        payload = setupBaseReceiver(
+            enc,
+            controllerEncryptionSecret,
+            RESTORE_KEY_INFO
+        ).open(pairingStartMessage(start), ciphertext)
+    } catch (error) {
+        if (error instanceof HpkeError) {
+            throw new LocalPairingError('decrypt_failed')
+        }
+        throw error
+    }
+    const parts = lvSplit(payload)
+    if (parts?.length !== 4) throw new LocalPairingError('malformed')
+    const [label, nonce, kind, key] = parts as [
+        Uint8Array,
+        Uint8Array,
+        Uint8Array,
+        Uint8Array,
+    ]
+    if (!equalBytes(label, RESTORE_KEY_LABEL)) {
+        throw new LocalPairingError('malformed')
+    }
+    if (!equalBytes(nonce, start.nonce)) {
+        throw new LocalPairingError('wrong_run')
+    }
+    if (equalBytes(kind, RESTORE_BACKUP_KEY) && key.length === 32) {
+        return { backupKey: key }
+    }
+    const typed = utf8Decode(key)
+    if (
+        equalBytes(kind, RESTORE_RECOVERY_KEY) &&
+        key.length <= MAX_RECOVERY_KEY_BYTES &&
+        typed !== null
+    ) {
+        return { recoveryKey: typed }
+    }
+    throw new LocalPairingError('malformed')
 }

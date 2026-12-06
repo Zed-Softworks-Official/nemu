@@ -137,7 +137,8 @@ export class FakeHomeNetwork {
             case 'controller':
                 return {
                     registered: true,
-                    controllerId: host.controller.controllerId,
+                    // A restored Home answers as the backup's Controller.
+                    controllerId: host.controller.answersAs,
                     name: host.name,
                     claimable: true,
                 }

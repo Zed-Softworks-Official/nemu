@@ -248,7 +248,23 @@ mod tests {
             Ok(())
         }
 
-        fn restart_log_reader(&self) -> Result<(), String> {
+        fn restart_host_binary(&self, _binary: crate::HostBinary) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn pause(&self, _service: &str) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn unpause(&self, _service: &str) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn stop(&self, _services: &[&str]) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn start(&self, _services: &[&str]) -> Result<(), String> {
             Ok(())
         }
     }

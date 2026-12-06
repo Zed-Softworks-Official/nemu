@@ -1,5 +1,6 @@
 import type { Id, TableNames } from '../functions/_generated/dataModel'
 import type { MutationCtx } from '../functions/_generated/server'
+import { deleteBackup } from './cloudBackups'
 import { CONTROLLER_TABLES, type ControllerTable } from './controllerTables'
 
 // Deregistering a Controller (ADR-0045, NEM-370): when a Home leaves the
@@ -56,6 +57,20 @@ const CONTROLLER_ROWS: Record<DeregisteredTable, Reader> = {
                 q.eq('controllerId', controllerId)
             )
             .take(limit),
+    cloudBackups: (ctx, controllerId, limit) =>
+        ctx.db
+            .query('cloudBackups')
+            .withIndex('by_controller_and_created_at', (q) =>
+                q.eq('controllerId', controllerId)
+            )
+            .take(limit),
+    cloudBackupHomes: (ctx, controllerId, limit) =>
+        ctx.db
+            .query('cloudBackupHomes')
+            .withIndex('by_controller', (q) =>
+                q.eq('controllerId', controllerId)
+            )
+            .take(limit),
     controllers: (ctx, controllerId, limit) =>
         ctx.db
             .query('controllers')
@@ -84,7 +99,13 @@ export async function deleteControllerRows(
             limit - deleted
         )
         for (const row of rows) {
-            await ctx.db.delete(row._id)
+            if (table === 'cloudBackups') {
+                // Its archive and grants too (NEM-462).
+                const backup = await ctx.db.get(row._id as Id<'cloudBackups'>)
+                if (backup) await deleteBackup(ctx, backup)
+            } else {
+                await ctx.db.delete(row._id)
+            }
         }
         deleted += rows.length
     }

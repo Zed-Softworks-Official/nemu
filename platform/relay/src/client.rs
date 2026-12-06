@@ -30,7 +30,7 @@ use crate::registration::ControllerSessions;
 use crate::state::{ConvexLink, RelayState};
 use crate::watches::{CapabilityPushes, RelayPush};
 use nemu_home::pairing::invitations::InvitationOutbox;
-use nemu_home::pairing::outbox::{ConvexDeployment, spawn_publisher};
+use nemu_home::pairing::outbox::{ConvexDeployment, run_publisher};
 use nemu_home::pairing::routing::RoutingOutbox;
 use nemu_home::relay_crypto::envelope::SealedRequest;
 
@@ -53,7 +53,8 @@ enum RespondVia<'a> {
     Http(&'a ConvexLink),
 }
 
-/// Starts push delivery, then runs the Relay loop on the production link.
+/// Starts push delivery, then runs the Relay loop on the production link,
+/// registering first, once a restore that started this Core is kept.
 /// Pushes reach open Local links whether or not Convex is configured or
 /// reachable (ADR-0003); the Relay is only one of their paths. `offers`
 /// answers browsers' Local link offers; with `None` they are left to expire.
@@ -67,42 +68,57 @@ pub fn spawn_relay_loop(state: RelayState, offers: Option<Arc<dyn LinkOffers>>) 
         return;
     };
     state.home.health.set_relay(false);
-    spawn_registration_recorder(state.clone(), link.sessions.clone());
-    crate::claim_window::spawn_claim_window_reports(
-        state.home.db.clone(),
-        &link.site_url,
-        link.sessions.clone(),
-    );
-    spawn_publishers(&state, &link, ConvexDeployment::Production);
-    tokio::spawn(run_link(state, link, ConvexDeployment::Production, offers));
+    tokio::spawn(async move {
+        // A restored Home tells Convex of its new identity epoch only once
+        // the Archiver keeps it (NEM-147).
+        nemu_home::home_backups::until_restore_commits(&state.home).await;
+        if let Err(error) = link.sessions.keep_retirement_in(&state.home.db).await {
+            warn!(%error, "reading whether this Controller was replaced failed");
+        }
+        if let Err(error) = link.sessions.register(&state.home.db).await {
+            warn!(%error, "initial Convex registration failed; will retry from relay loop");
+        }
+        spawn_registration_recorder(state.clone(), link.sessions.clone());
+        crate::claim_window::spawn_claim_window_reports(
+            state.home.db.clone(),
+            &link.site_url,
+            link.sessions.clone(),
+        );
+        spawn_publishers(&state, &link, ConvexDeployment::Production);
+        run_link(state, link, ConvexDeployment::Production, offers).await;
+    });
 }
 
-/// Publishes the Membership routing and Invitation outboxes to `link`.
+/// Publishes the Membership routing and Invitation outboxes to `link`,
+/// until Convex refuses this Controller as one a restore retired.
 pub(crate) fn spawn_publishers(
     state: &RelayState,
     link: &ConvexLink,
     deployment: ConvexDeployment,
 ) -> [JoinHandle<()>; 2] {
     [
-        spawn_publisher::<RoutingOutbox>(
-            state.home.clone(),
-            deployment,
-            HttpSink::new(&link.site_url, "/membership/publish", link.sessions.clone()),
-        ),
-        spawn_publisher::<InvitationOutbox>(
-            state.home.clone(),
-            deployment,
-            HttpSink::new(
-                &link.site_url,
-                "/invitations/publish",
-                link.sessions.clone(),
-            ),
-        ),
+        link.sessions
+            .spawn_until_retired(run_publisher::<RoutingOutbox>(
+                state.home.clone(),
+                deployment,
+                HttpSink::new(&link.site_url, "/membership/publish", link.sessions.clone()),
+            )),
+        link.sessions
+            .spawn_until_retired(run_publisher::<InvitationOutbox>(
+                state.home.clone(),
+                deployment,
+                HttpSink::new(
+                    &link.site_url,
+                    "/invitations/publish",
+                    link.sessions.clone(),
+                ),
+            )),
     ]
 }
 
 /// Reads `link`'s Relay mailbox and Local link offers, and answers each on
-/// `link`, for as long as the task runs.
+/// `link`, for as long as the task runs, or until Convex refuses this
+/// Controller as one a restore retired.
 pub(crate) async fn run_link(
     state: RelayState,
     link: ConvexLink,
@@ -115,7 +131,7 @@ pub(crate) async fn run_link(
         link: &link,
         deployment,
     };
-    loop {
+    while !link.sessions.retired() {
         match run_subscription_relay(&relay, offers.clone()).await {
             Ok(()) => {
                 warn!(?deployment, "relay subscription ended; reconnecting");
@@ -126,8 +142,16 @@ pub(crate) async fn run_link(
                 run_http_fallback(&relay).await;
             }
         }
+        if link.sessions.retired() {
+            break;
+        }
         tokio::time::sleep(Duration::from_millis(IDLE_BACKOFF_MS)).await;
     }
+    relay.set_health(false);
+    info!(
+        ?deployment,
+        "relay client stopped: this Controller was replaced"
+    );
 }
 
 /// One Relay loop: the Home, and the Convex link it reads and answers on.
@@ -166,8 +190,10 @@ impl Relay<'_> {
 
 /// Retries recording the registration until the Home holds it, since a
 /// healthy relay never re-registers and the gate stays closed until then.
+/// A replaced Controller is never accepted again, so it stops waiting.
 fn spawn_registration_recorder(state: RelayState, convex: Arc<ControllerSessions>) {
-    tokio::spawn(async move {
+    let sessions = Arc::clone(&convex);
+    sessions.spawn_until_retired(async move {
         loop {
             match convex.record_accepted(&state.home.db).await {
                 Ok(true) => return,
@@ -188,6 +214,11 @@ fn spawn_relay_pushes(state: RelayState, mut sealed: mpsc::Receiver<RelayPush>) 
             let Some(link) = state.link(deployment) else {
                 continue;
             };
+            // A Controller Convex retired posts nothing more, and its
+            // registration already said why once (NEM-497).
+            if link.sessions.retired() {
+                continue;
+            }
             if let Err(error) = respond(RespondVia::Http(&link), &push).await {
                 // The watch's next push skips a counter, so its client
                 // sees the gap and re-reads the capability snapshot.
@@ -383,6 +414,9 @@ fn spawn_answer(
 async fn run_http_fallback(relay: &Relay<'_>) {
     let mut consecutive_failures: u32 = 0;
     for _ in 0..FALLBACK_ROUNDS_BEFORE_RETRY {
+        if relay.link.sessions.retired() {
+            return;
+        }
         let polled = poll_and_process_http(relay).await;
         relay.set_health(polled.is_ok());
         match polled {

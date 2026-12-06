@@ -1,16 +1,19 @@
 import {
     type AccessClientKeyStore,
+    type AttentionDismissalStore,
+    type BackupKeyStore,
     createSecretAccessClientKeyStore,
+    createSecretBackupKeyStore,
     type LastSeenUpdate,
     lastSeenUpdateSchema,
+    textAttentionDismissalStore,
     type UpdateMemoryStore,
 } from '@nemu/controller'
 import { isControllerId } from '@nemu/protocol/relay-crypto'
-import * as SecureStore from 'expo-secure-store'
-
 import type { MobileHome } from '~/components/home-session'
 import type { HomeSubnetStore } from '~/lib/home-network'
 import type { TypedAddressStore } from '~/lib/local-link-reach'
+import * as SecureStore from '~/lib/secure-store'
 
 /** SecureStore keys allow only alphanumerics, `.`, `-`, and `_`. */
 function secureSegment(value: string): string {
@@ -25,13 +28,7 @@ function accountKey(accountId: string, name: string): string {
     return `nemu.${secureSegment(accountId)}.${name}`
 }
 
-/**
- * Keys never leave this phone: not into iCloud or Google backups, and not
- * onto a new phone restored from one (ADR-0001). A restored phone pairs again.
- */
-const KEY_OPTIONS: SecureStore.SecureStoreOptions = {
-    keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
-}
+const { KEY_OPTIONS } = SecureStore
 
 /**
  * This phone's Access Client keys and Access grant, one record per Account
@@ -71,6 +68,24 @@ export function createSecureAccessClientKeyStore(
             return record
         },
     }
+}
+
+/**
+ * This phone's copy of each Home's Backup key (ADR-0050), kept only while
+ * this Account is an Owner there, in the Keychain or Keystore beside the
+ * Access Client keys and never in a device backup.
+ */
+export function createSecureBackupKeyStore(accountId: string): BackupKeyStore {
+    const key = (controllerId: string) =>
+        accountKey(accountId, `backup-key.${secureSegment(controllerId)}`)
+    return createSecretBackupKeyStore({
+        get: (controllerId) =>
+            SecureStore.getItem(key(controllerId), KEY_OPTIONS),
+        set: (controllerId, value) =>
+            SecureStore.setItem(key(controllerId), value, KEY_OPTIONS),
+        delete: (controllerId) =>
+            SecureStore.deleteItemAsync(key(controllerId), KEY_OPTIONS),
+    })
 }
 
 /** The selected Home is an identity reference, kept beside credentials. */
@@ -246,4 +261,15 @@ export async function forgetOldControllerIds(accountId: string): Promise<void> {
     for (const controllerId of oldIds) {
         await keyStore.clear(controllerId)
     }
+}
+
+/** The Automation banners this Account dismissed on this phone (NEM-422). */
+export function createSecureAttentionDismissalStore(
+    accountId: string
+): AttentionDismissalStore {
+    const key = accountKey(accountId, 'dismissed-automation-banners')
+    return textAttentionDismissalStore(
+        () => SecureStore.getItem(key),
+        (text) => SecureStore.setItem(key, text)
+    )
 }

@@ -23,6 +23,16 @@ import {
     switchReleaseChannelResponseSchema,
 } from './api.ts'
 import {
+    automationPushSchemas,
+    automationReplySchemas,
+    automationRequestSchemas,
+} from './automations.ts'
+import {
+    backupKeyReplySchema,
+    backupKeyRequestSchemas,
+    recoveryKeyReplySchema,
+} from './backup-key.ts'
+import {
     capabilityChangeEventSchema,
     capabilitySnapshotEventSchema,
 } from './capability.ts'
@@ -42,6 +52,10 @@ import {
     homeMeterDesignationResultSchema,
     importHistoryBackupMessageSchema,
 } from './history.ts'
+import {
+    homeBackupReplySchemas,
+    homeBackupRequestSchemas,
+} from './home-backups.ts'
 import {
     accessClientApprovalEventSchema,
     accessClientApprovalRelayReplySchemas,
@@ -199,6 +213,12 @@ export const controllerRequestSchema = z.union([
     }),
     serviceLogRequestSchema.extend({ type: z.literal('getServiceLog') }),
     ...serviceLogTailRequestSchemas,
+    /** Automations, Home timezone and Home location (NEM-410). */
+    ...automationRequestSchemas,
+    /** The Backup key, the Recovery Key and Membership roles (NEM-461). */
+    ...backupKeyRequestSchemas,
+    /** Home backups: save, list, delete and restore (NEM-146). */
+    ...homeBackupRequestSchemas,
 ])
 
 export type ControllerRequest = z.infer<typeof controllerRequestSchema>
@@ -206,9 +226,12 @@ export type ControllerRequest = z.infer<typeof controllerRequestSchema>
 /**
  * Controller requests the Controller runs only on a Local link (ADR-0044),
  * as `LocalLinkOnly` in Core: Matter pairing codes and Wi-Fi credentials
- * (ADR-0034, until NEM-98), a Service log tail, which streams, and the
- * Updater link, which needs a Local link to Core. A client never seals one
- * for the Relay.
+ * (ADR-0034, until NEM-98), a Service log tail, which streams, the
+ * Updater link, which needs a Local link to Core, a new Recovery Key,
+ * which never goes through Convex (ADR-0050), and saving and restoring a
+ * Home backup, whose file and key never do either. A client never seals
+ * one for the Relay. The Backup key does travel over the Relay, sealed end
+ * to end, so an Owner away from home stays current (ADR-0050).
  */
 export const LOCAL_LINK_ONLY_REQUESTS: ReadonlySet<ControllerRequest['type']> =
     new Set<ControllerRequest['type']>([
@@ -217,6 +240,12 @@ export const LOCAL_LINK_ONLY_REQUESTS: ReadonlySet<ControllerRequest['type']> =
         'saveMatterWifi',
         'tailServiceLog',
         'openUpdaterLink',
+        'replaceRecoveryKey',
+        'saveLocalBackup',
+        'readLocalBackup',
+        'beginRestore',
+        'uploadRestorePiece',
+        'restoreCloudBackup',
     ])
 
 /** One reply, as a sealed response's plaintext. */
@@ -280,18 +309,24 @@ export const controllerReplySchema = z.union([
         type: z.literal('serviceLogSnapshot'),
     }),
     ...serviceLogTailReplySchemas,
+    ...automationReplySchemas,
+    backupKeyReplySchema,
+    recoveryKeyReplySchema,
+    ...homeBackupReplySchemas,
 ])
 export type ControllerReply = z.infer<typeof controllerReplySchema>
 
 /**
  * One push on a capability watch: its changes and snapshots, commissioning
- * progress, and the approval requests its Access Client may decide.
+ * progress, the approval requests its Access Client may decide, and
+ * Automation changes and finished runs.
  */
 export const capabilityWatchPushSchema = z.union([
     capabilityChangeEventSchema,
     capabilitySnapshotEventSchema,
     commissioningStepEventSchema,
     accessClientApprovalEventSchema,
+    ...automationPushSchemas,
 ])
 export type CapabilityWatchPush = z.infer<typeof capabilityWatchPushSchema>
 

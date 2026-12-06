@@ -132,6 +132,55 @@ describe('System page', () => {
         })
     }
 
+    it('shows a synchronized Controller clock', async () => {
+        renderWithController(<SystemDashboard />, home())
+
+        await screen.findByText('12.5%')
+        const clock = reading('Clock')
+        expect(clock).toHaveAttribute('data-level', 'ok')
+        expect(within(clock).getByText('Synchronized')).toBeInTheDocument()
+        expect(screen.queryByText(/are paused/)).not.toBeInTheDocument()
+    })
+
+    it('warns that time-based Automations are paused while the clock is not trustworthy', async () => {
+        const controller = home()
+        controller.systemStatus.trustworthyTime = false
+        renderWithController(<SystemDashboard />, controller)
+
+        await screen.findByText('12.5%')
+        const clock = reading('Clock')
+        expect(clock).toHaveAttribute('data-level', 'warning')
+        expect(within(clock).getByText('Not synchronized')).toBeInTheDocument()
+        expect(
+            screen.getByText(
+                'Time-based Automations are paused until the Controller clock synchronizes.'
+            )
+        ).toBeInTheDocument()
+    })
+
+    it('says when a restore replaced this Controller', async () => {
+        const controller = home()
+        controller.systemStatus.replaced = true
+        renderWithController(<SystemDashboard />, controller)
+
+        expect(
+            await screen.findByText(
+                'This Controller was replaced: its Home was restored onto another Controller, so it no longer reaches Nemu’s cloud.'
+            )
+        ).toBeInTheDocument()
+    })
+
+    it('leaves the clock out for a Controller that predates Trustworthy time', async () => {
+        const controller = home()
+        delete controller.systemStatus.trustworthyTime
+        renderWithController(<SystemDashboard />, controller)
+
+        await screen.findByText('12.5%')
+        expect(
+            screen.queryByText('Clock', { selector: 'dt' })
+        ).not.toBeInTheDocument()
+    })
+
     it('shows a missing sensor as unavailable, never as 0', async () => {
         const controller = home()
         controller.systemStatus.host.cpuTemperature = {

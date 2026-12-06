@@ -31,6 +31,11 @@ pub struct Home {
     /// Sends Commands and bridge requests to the adapters (`nemu-mqtt`).
     pub commands: Arc<dyn CommandPublisher>,
     pub events: broadcast::Sender<DeviceEvent>,
+    /// Each Command's final outcome once the ledger settles it.
+    pub command_outcomes: broadcast::Sender<crate::commands::FinalCommandOutcome>,
+    /// How long a Command may wait to be sent, such as while a backup holds
+    /// its adapter paused: [`crate::ledger::dispatch_ttl`] outside tests.
+    pub command_dispatch_window: chrono::Duration,
     pub health: Arc<HealthFlags>,
     pub system: Arc<crate::system::SystemMonitor>,
     pub identity: Arc<ControllerIdentity>,
@@ -38,6 +43,16 @@ pub struct Home {
     /// without `NEMU_CLERK_ISSUER`; pairing then can't verify an Account.
     pub account_verifier: Option<Arc<crate::account_proof::AccountVerifier>>,
     pub updater: Arc<dyn UpdaterControl>,
+    /// The host Archiver (ADR-0049).
+    pub archiver: Arc<dyn crate::archiver_control::ArchiverControl>,
+    /// What a running Home backup holds: the Device-management block and
+    /// paused adapters. Memory only.
+    pub backup_activity: Arc<crate::backup_activity::BackupActivity>,
+    /// Whether the Controller clock can be trusted (ADR-0048), from the
+    /// Updater's answers.
+    pub trustworthy_time: Arc<crate::trustworthy_time::TrustworthyTime>,
+    /// The Automation engine (NEM-417): its clock and trigger sources.
+    pub automations: Arc<crate::automations::AutomationEngine>,
     /// The Canary Convex registration a channel switch joins and leaves
     /// (ADR-0045). Core hands it over once it has built its cloud link.
     pub canary_convex: Arc<crate::canary_convex::CanaryConvex>,
@@ -52,6 +67,14 @@ pub struct Home {
     /// Live Access Client approval events and their clock (NEM-166). The
     /// requests themselves are in PostgreSQL.
     pub approvals: Arc<crate::pairing::approvals::ApprovalHub>,
+    /// The current Backup key generation, for Cloud backup (ADR-0050).
+    pub backup_keys: Arc<crate::backup_key::BackupKeyGenerations>,
+    /// The local backup being saved and the restore being uploaded. Memory
+    /// only.
+    pub home_backups: Arc<crate::home_backups::HomeBackups>,
+    /// Cloud backup's link to Convex, and the Cloud backup or restore in
+    /// progress (NEM-462). The schedule is in PostgreSQL.
+    pub cloud_backups: Arc<crate::cloud_backups::CloudBackups>,
 }
 
 #[derive(Debug, Default)]

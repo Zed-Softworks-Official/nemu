@@ -93,6 +93,49 @@ describe.each([
 })
 
 describe('System screen readings', () => {
+    it('shows a synchronized Controller clock', async () => {
+        await renderSystem(lake('member', { lanReachable: true }))
+
+        expect(await screen.findByLabelText('Clock: Synchronized')).toBeTruthy()
+        expect(screen.queryByText(/are paused/)).toBeNull()
+    })
+
+    it('warns that time-based Automations are paused while the clock is not trustworthy', async () => {
+        const controller = lake('owner', { lanReachable: false })
+        controller.systemStatus.trustworthyTime = false
+        await renderSystem(controller)
+
+        expect(
+            await screen.findByLabelText('Clock: Not synchronized, warning')
+        ).toBeTruthy()
+        expect(
+            screen.getByText(
+                'Time-based Automations are paused until the Controller clock synchronizes.'
+            )
+        ).toBeTruthy()
+    })
+
+    it('says when a restore replaced this Controller', async () => {
+        const controller = lake('owner', { lanReachable: true })
+        controller.systemStatus.replaced = true
+        await renderSystem(controller)
+
+        expect(
+            await screen.findByText(
+                'This Controller was replaced: its Home was restored onto another Controller, so it no longer reaches Nemu’s cloud.'
+            )
+        ).toBeTruthy()
+    })
+
+    it('leaves the clock out for a Controller that predates Trustworthy time', async () => {
+        const controller = lake('member', { lanReachable: true })
+        delete controller.systemStatus.trustworthyTime
+        await renderSystem(controller)
+
+        expect(await screen.findByLabelText('CPU: 12.5%')).toBeTruthy()
+        expect(screen.queryByText('Clock')).toBeNull()
+    })
+
     it('colours each reading by the level the Controller sets', async () => {
         const controller = lake('member', { lanReachable: true })
         controller.systemStatus.host.cpuTemperature = {

@@ -1,6 +1,12 @@
+import { useControllerFeature } from '@nemu/controller'
+import { FakeController } from '@nemu/controller/testing'
 import { SidebarProvider } from '@nemu/ui/components/sidebar'
-import { render, screen } from '@testing-library/react'
+import { screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+    DASHBOARD_ACCESS_CLIENT_ID,
+    renderWithController,
+} from '~/test/render-with-controller'
 import { NavMain } from './nav-main'
 
 let pathname = '/system'
@@ -9,11 +15,25 @@ vi.mock('next/navigation', () => ({
     usePathname: () => pathname,
 }))
 
-function renderNav() {
-    render(
+/** Shows once the session has been read, whatever it announced. */
+function FeaturesRead() {
+    return useControllerFeature('automations') === null ? null : (
+        <p>Features read</p>
+    )
+}
+
+function renderNav(features?: string[], role?: 'owner' | 'member') {
+    renderWithController(
         <SidebarProvider>
             <NavMain />
-        </SidebarProvider>
+            <FeaturesRead />
+        </SidebarProvider>,
+        new FakeController({
+            controllerId: 'lake',
+            acceptedAccessClients: [DASHBOARD_ACCESS_CLIENT_ID],
+            ...(features ? { features } : {}),
+            ...(role ? { role } : {}),
+        })
     )
 }
 
@@ -37,21 +57,40 @@ describe('Main navigation', () => {
         vi.unstubAllGlobals()
     })
 
-    it('links every Membership to the System page beside the other top-level pages', () => {
+    it('links every Membership to the System page beside the other top-level pages', async () => {
         pathname = '/system'
         renderNav()
 
+        await screen.findByRole('link', { name: 'Automations' })
         const links = screen.getAllByRole('link')
         expect(links.map((link) => link.textContent)).toEqual([
             'Home',
             'Devices',
             'Rooms',
+            'Automations',
             'Energy',
             'System',
         ])
         const system = screen.getByRole('link', { name: 'System' })
         expect(system).toHaveAttribute('href', '/system')
         expect(activeLinks()).toEqual(['System'])
+    })
+
+    it('links Owners to the Backups page and hides it from Members', async () => {
+        pathname = '/backups'
+        renderNav(undefined, 'owner')
+
+        const backups = await screen.findByRole('link', { name: 'Backups' })
+        expect(backups).toHaveAttribute('href', '/backups')
+        expect(activeLinks()).toEqual(['Backups'])
+    })
+
+    it('shows a Member no Backups link', async () => {
+        pathname = '/system'
+        renderNav(undefined, 'member')
+
+        await screen.findByText('Features read')
+        expect(screen.queryByRole('link', { name: 'Backups' })).toBeNull()
     })
 
     it.each([
@@ -63,6 +102,22 @@ describe('Main navigation', () => {
         renderNav()
 
         expect(activeLinks()).toEqual([section])
+    })
+
+    it('hides Automations from a Controller that does not announce them', async () => {
+        pathname = '/'
+        renderNav([])
+
+        await screen.findByText('Features read')
+        expect(screen.queryByRole('link', { name: 'Automations' })).toBeNull()
+    })
+
+    it('highlights Automations on an Automation page', async () => {
+        pathname = '/automations/abc/edit'
+        renderNav()
+
+        await screen.findByRole('link', { name: 'Automations' })
+        expect(activeLinks()).toEqual(['Automations'])
     })
 
     it('does not highlight a section for a path that only shares its prefix', () => {

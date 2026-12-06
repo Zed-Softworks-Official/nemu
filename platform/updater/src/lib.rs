@@ -6,8 +6,13 @@ use serde::{Deserialize, Serialize};
 mod bootstrap;
 mod build_identity;
 mod channel;
+mod clock_sync;
 mod daemon;
+#[cfg(any(test, feature = "test-support"))]
+pub mod fakes;
 mod host;
+mod host_binary;
+mod host_lock;
 mod install;
 mod lan_status;
 mod link;
@@ -28,16 +33,23 @@ pub use bootstrap::{BootstrapError, BootstrapOutcome, bootstrap};
 pub use channel::{
     ChannelError, ChannelSwitch, canary_convex_site_url_of, save_channel, switch_channel,
 };
+pub use clock_sync::{ClockSync, ClockSyncSource, KernelClockSync};
 pub use daemon::{
     DEFAULT_CLIENT_UID, EXIT_RESTART_FOR_BINARY, HostOps, Request, Response, SOCKET_PATH,
     SwitchOutcome, UpdaterOps, bind as bind_control_socket, handle_line,
     serve as serve_control_socket,
 };
 pub use host::{
-    DEFAULT_RELEASE_BASE_URL, DirectoryManifestHost, RemoteManifestHost, load_release_key,
-    run_install, run_rollback, run_switch_channel, with_host_env,
+    DEFAULT_RELEASE_BASE_URL, DirectoryManifestHost, DockerComposeRuntime, HttpCoreHealth,
+    RemoteManifestHost, SystemClock, load_release_key, run_install, run_rollback,
+    run_switch_channel, with_host_env,
 };
-pub use install::{UpdaterArch, hourly_check, maintenance_mode};
+pub use host_binary::HostBinary;
+pub use host_lock::{HOST_LOCK_FILE, HostJob, HostLock, HostLockError};
+pub use install::{
+    Clock, ContainerRuntime, CoreHealth, HealthView, ImagePull, RunningService, UpdaterArch,
+    hourly_check, maintenance_mode, set_maintenance_flag,
+};
 pub use lan_status::{LAN_STATUS_PORT, LanStatus, lan_status, spawn as spawn_lan_status};
 pub use link::{LinkAnswer, UpdaterLinks, endpoint_config as link_endpoint_config};
 pub use retired_lan_tls::delete as delete_retired_lan_tls;
@@ -51,7 +63,7 @@ pub use manifest::{
 };
 
 pub use publish::{
-    BuildInputs, ChannelVersions, CutRelease, ImageTag, LogReaderBinaries, PublishAction,
+    BuildInputs, ChannelVersions, CutRelease, HostBinaries, ImageTag, PublishAction,
     PublishDecision, PublishError, PublishPlan, PublishRequest, PublishSource, ReleaseRequest,
     ResolvedService, decide, plan_publish, signing_key_from_base64,
 };
@@ -168,6 +180,17 @@ pub enum StatusError {
     Write(String),
     #[error("could not fetch the release manifest: {0}")]
     Manifest(String),
+}
+
+/// Orders two Platform versions by semver precedence. `None` when either is
+/// not a Platform version.
+pub fn compare_platform_versions(a: &str, b: &str) -> Option<std::cmp::Ordering> {
+    Some(PlatformVersion::parse(a)?.cmp(&PlatformVersion::parse(b)?))
+}
+
+/// The installed Release home data. `None` before the first install.
+pub fn installed_release(controller_dir: &Path) -> Result<Option<StoredRelease>, StatusError> {
+    read_stored_release(controller_dir)
 }
 
 pub fn installed_release_path(controller_dir: &Path) -> PathBuf {

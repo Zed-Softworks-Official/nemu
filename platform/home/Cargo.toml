@@ -9,6 +9,7 @@ publish = false
 test-support = ["nemu-db/test-support"]
 
 [dependencies]
+nemu-backup-format.workspace = true
 nemu-db.workspace = true
 nemu-system.workspace = true
 
@@ -40,6 +41,7 @@ uuid.workspace = true
 
 [dev-dependencies]
 nemu-db = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints.rust]
 # Crate internals are crate-private; a `pub` must be reachable from the root.

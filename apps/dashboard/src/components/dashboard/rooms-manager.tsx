@@ -35,6 +35,13 @@ import {
     EmptyTitle,
 } from '@nemu/ui/components/empty'
 import { Input } from '@nemu/ui/components/input'
+import {
+    Select,
+    SelectContent,
+    SelectItem,
+    SelectTrigger,
+    SelectValue,
+} from '@nemu/ui/components/select'
 import { Skeleton } from '@nemu/ui/components/skeleton'
 import {
     DoorOpenIcon,
@@ -47,6 +54,9 @@ import {
     TriangleAlertIcon,
 } from 'lucide-react'
 import { type FormEvent, useCallback, useEffect, useState } from 'react'
+
+/** The "Move Devices to" choice for No Room; a Select item can't be empty. */
+const NO_ROOM = 'no-room'
 
 export function RoomsManager() {
     const {
@@ -432,48 +442,65 @@ export function RoomsManager() {
                                                     </AlertDialogDescription>
                                                 </AlertDialogHeader>
                                                 {deviceCount > 0 ? (
-                                                    <label className="flex flex-col gap-2 text-sm">
-                                                        <span className="font-medium">
+                                                    <div className="flex flex-col gap-2 text-sm">
+                                                        <label
+                                                            className="font-medium"
+                                                            htmlFor={`move-devices-${room.id}`}
+                                                        >
                                                             Move Devices to
-                                                        </span>
-                                                        <select
-                                                            className="h-9 rounded-sm border border-input bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
+                                                        </label>
+                                                        <Select
                                                             disabled={
                                                                 isDeleting
                                                             }
-                                                            onChange={(event) =>
+                                                            onValueChange={(
+                                                                next
+                                                            ) =>
                                                                 setDeleteDestination(
-                                                                    event.target
-                                                                        .value ||
-                                                                        null
+                                                                    next ===
+                                                                        NO_ROOM
+                                                                        ? null
+                                                                        : next
                                                                 )
                                                             }
                                                             value={
                                                                 deleteDestination ??
-                                                                ''
+                                                                NO_ROOM
                                                             }
                                                         >
-                                                            <option value="">
-                                                                No Room
-                                                            </option>
-                                                            {otherRooms.map(
-                                                                (other) => (
-                                                                    <option
-                                                                        key={
-                                                                            other.id
-                                                                        }
-                                                                        value={
-                                                                            other.id
-                                                                        }
-                                                                    >
-                                                                        {
-                                                                            other.name
-                                                                        }
-                                                                    </option>
-                                                                )
-                                                            )}
-                                                        </select>
-                                                    </label>
+                                                            <SelectTrigger
+                                                                className="w-full"
+                                                                id={`move-devices-${room.id}`}
+                                                            >
+                                                                <SelectValue />
+                                                            </SelectTrigger>
+                                                            <SelectContent position="popper">
+                                                                <SelectItem
+                                                                    value={
+                                                                        NO_ROOM
+                                                                    }
+                                                                >
+                                                                    No Room
+                                                                </SelectItem>
+                                                                {otherRooms.map(
+                                                                    (other) => (
+                                                                        <SelectItem
+                                                                            key={
+                                                                                other.id
+                                                                            }
+                                                                            value={
+                                                                                other.id
+                                                                            }
+                                                                        >
+                                                                            {
+                                                                                other.name
+                                                                            }
+                                                                        </SelectItem>
+                                                                    )
+                                                                )}
+                                                            </SelectContent>
+                                                        </Select>
+                                                    </div>
                                                 ) : null}
                                                 {deleteError ? (
                                                     <p

@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use chrono::{DateTime, Duration, Utc};
@@ -210,6 +210,12 @@ pub struct SystemStatus {
     pub host: HostStatus,
     pub storage: Storage,
     pub services: Vec<ServiceReport>,
+    /// Whether the Controller clock is trustworthy (ADR-0048). Time
+    /// triggers pause while it isn't.
+    pub trustworthy_time: bool,
+    /// A restore put this Home on another Controller, which retired this
+    /// one (NEM-147): Convex refuses it, so it no longer calls Convex.
+    pub replaced: bool,
 }
 
 /// The CPU busy share between the last two samples, and since when it has
@@ -262,6 +268,8 @@ pub struct SystemMonitor {
     gatherings: AtomicU64,
     trend: tokio::sync::Mutex<TrendRecorder>,
     last_convex_success: Mutex<Option<DateTime<Utc>>>,
+    /// Convex refused this Controller as one a restore retired.
+    replaced: AtomicBool,
     /// The Platform version and Release channel the Updater last reported,
     /// so the identity block keeps them while the Updater is down.
     last_release: Mutex<Option<(String, String)>>,
@@ -299,6 +307,7 @@ impl SystemMonitor {
             gatherings: AtomicU64::new(0),
             trend: tokio::sync::Mutex::new(TrendRecorder::new(TrendJournal::new(trend_journal))),
             last_convex_success: Mutex::default(),
+            replaced: AtomicBool::new(false),
             last_release: Mutex::default(),
         }
     }
@@ -320,10 +329,25 @@ impl SystemMonitor {
         *locked(&self.last_convex_success) = Some(self.now());
     }
 
+    /// Notes that Convex refused this Controller as one a restore retired
+    /// (NEM-147): another Controller now runs this Home.
+    pub fn record_controller_replaced(&self) {
+        self.replaced.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether Convex refused this Controller as one a restore retired.
+    pub fn controller_replaced(&self) -> bool {
+        self.replaced.load(Ordering::Relaxed)
+    }
+
     /// The Convex link, measured passively: the Controller sends Convex no
     /// probes. A live Relay subscription is a Convex call still answering.
     /// `None` while Convex has never answered and no Relay is configured.
+    /// Down for good once Convex refused this Controller as replaced.
     pub fn convex_link(&self, relay_link: Option<bool>) -> Option<ServiceStatus> {
+        if self.controller_replaced() {
+            return Some(ServiceStatus::Down);
+        }
         if relay_link == Some(true) {
             return Some(ServiceStatus::Up);
         }
@@ -556,6 +580,8 @@ pub async fn read_system_status(home: &Home, auth: &AuthenticatedClient) -> Resu
             history.map(|view| view.budget_bytes),
         ),
         services,
+        trustworthy_time: home.trustworthy_time.is_trustworthy(),
+        replaced: monitor.controller_replaced(),
     })
 }
 

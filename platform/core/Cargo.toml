@@ -4,6 +4,7 @@ version = "0.2.2"
 edition.workspace = true
 
 [dependencies]
+base64.workspace = true
 nemu-api.workspace = true
 nemu-db.workspace = true
 nemu-home.workspace = true
@@ -33,7 +34,9 @@ tracing-subscriber.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+archiver = { path = "../archiver" }
 async-trait.workspace = true
+chrono-tz.workspace = true
 bytes.workspace = true
 webrtc.workspace = true
 nemu-db = { workspace = true, features = ["test-support"] }

@@ -10,6 +10,7 @@ use tokio::sync::broadcast;
 use tracing::{info, level_filters::LevelFilter, warn};
 use tracing_subscriber::EnvFilter;
 
+mod archiver_control;
 mod cli;
 mod config;
 #[cfg(test)]
@@ -74,6 +75,17 @@ async fn main() {
         info!("database migrations applied; pool ready");
     }
 
+    // A restored Home takes what the Home it replaced handed over before it
+    // loads its identity or serves anyone: the tombstones, so no Access
+    // Client revoked since the backup comes back, and a new identity epoch
+    // (NEM-147).
+    let archiver: Arc<dyn nemu_home::archiver_control::ArchiverControl> = Arc::new(
+        archiver_control::SocketArchiver::new(config.archiver_socket.clone()),
+    );
+    if let Err(error) = nemu_home::home_backups::keep_after_restore_on(&pool, &archiver).await {
+        warn!(%error, "failed to apply what the replaced Home handed over");
+    }
+
     let identity = load_or_create_identity(&pool, &config.controller_name)
         .await
         .expect("failed to load controller identity");
@@ -100,12 +112,8 @@ async fn main() {
             identity.clone(),
             system.clone(),
         ) {
-            Ok(link) => {
-                if let Err(error) = link.sessions.register(&pool).await {
-                    warn!(%error, "initial Convex registration failed; will retry from relay loop");
-                }
-                Some(link)
-            }
+            // The Relay loop registers it, once a restore is kept.
+            Ok(link) => Some(link),
             Err(error) => {
                 warn!(%error, "NEMU_CONVEX_SITE_URL is unusable; skipping Convex");
                 None
@@ -181,15 +189,24 @@ async fn main() {
         capabilities,
         commands: Arc::new(mqtt_handle.clone()),
         events,
+        command_outcomes: broadcast::channel(256).0,
+        command_dispatch_window: nemu_home::ledger::dispatch_ttl(),
         health: Arc::new(HealthFlags::default()),
         system,
         identity,
         pairing_runs: Arc::default(),
         revocations: Arc::default(),
         approvals: Arc::default(),
+        backup_keys: Arc::default(),
+        home_backups: Arc::default(),
+        cloud_backups: Arc::default(),
         account_verifier,
         updater: Arc::new(SocketUpdater::new(config.updater_socket.clone())),
+        archiver,
+        backup_activity: Arc::default(),
         canary_convex: Arc::default(),
+        trustworthy_time: Arc::default(),
+        automations: Arc::default(),
         service_log: Arc::new(log_reader::SocketLogReader::new(
             config.log_reader_socket.clone(),
         )),
@@ -200,10 +217,27 @@ async fn main() {
     if let Err(error) = capabilities::history_budget::resolve_data_directory(&home).await {
         warn!(%error, "postgres data directory was not resolved");
     }
+    // A Home claimed before Backup keys existed gets its first one here.
+    if let Err(error) = nemu_home::backup_key::ensure(&home).await {
+        warn!(%error, "failed to make the Home's Backup key");
+    }
     home.capabilities.spawn_freshness_loop();
     home.capabilities.spawn_history_loop();
     retention::spawn(home.clone());
     nemu_home::system::spawn_sampler(home.clone());
+    nemu_home::trustworthy_time::spawn(home.clone());
+    // Before the MQTT loop, so State triggers see the first state report.
+    nemu_home::automations::spawn(home.clone());
+    // Cloud backup goes to the Home's own Convex, never a Canary one.
+    if let Some(link) = &convex {
+        home.cloud_backups.keep(Arc::new(
+            nemu_relay::cloud_backup_link::ConvexCloudBackups::new(
+                &link.site_url,
+                Arc::clone(&link.sessions),
+            ),
+        ));
+    }
+    nemu_home::cloud_backups::spawn(home.clone());
     let relay = RelayState::new(home.clone(), convex);
 
     spawn_mqtt_loop(home.clone(), mqtt_handle, eventloop);
@@ -217,8 +251,14 @@ async fn main() {
         move |site_url| ConvexLink::canary(site_url, Arc::clone(&identity))
     });
     home.canary_convex.keep(canary.clone());
-    home.canary_convex
-        .spawn_startup_follow(Arc::clone(&home.updater));
+    {
+        let home = home.clone();
+        tokio::spawn(async move {
+            nemu_home::home_backups::until_restore_commits(&home).await;
+            home.canary_convex
+                .spawn_startup_follow(Arc::clone(&home.updater));
+        });
+    }
     pairing::approvals::spawn_expiry_loop(home.clone());
 
     let link_routes = local_link::routes(relay);

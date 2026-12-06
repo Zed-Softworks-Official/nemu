@@ -7,6 +7,7 @@ import {
     DASHBOARD_ACCESS_CLIENT_ID,
     renderWithController,
 } from '~/test/render-with-controller'
+import { chooseOption, optionNames } from '~/test/select-testing'
 import RoomsPage from './page'
 
 vi.mock('@clerk/nextjs/server', () => ({
@@ -141,11 +142,12 @@ describe('Rooms page', () => {
         const destination = within(dialog).getByRole('combobox', {
             name: 'Move Devices to',
         })
-        expect(
-            within(destination)
-                .getAllByRole('option')
-                .map((option) => option.textContent)
-        ).toEqual(['No Room', 'Office', 'Kitchen'])
+        expect(destination).toHaveTextContent('No Room')
+        expect(await optionNames(user, destination)).toEqual([
+            'No Room',
+            'Office',
+            'Kitchen',
+        ])
         expect(
             within(dialog).getByText('2 Devices will move to No Room.')
         ).toBeInTheDocument()
@@ -157,7 +159,8 @@ describe('Rooms page', () => {
         await renderRooms(controller)
 
         const dialog = await openDelete(user, 'Living Room')
-        await user.selectOptions(
+        await chooseOption(
+            user,
             within(dialog).getByRole('combobox', { name: 'Move Devices to' }),
             'Office'
         )
@@ -212,7 +215,8 @@ describe('Rooms page', () => {
         await renderRooms(controller)
 
         const dialog = await openDelete(user, 'Living Room')
-        await user.selectOptions(
+        await chooseOption(
+            user,
             within(dialog).getByRole('combobox', { name: 'Move Devices to' }),
             'Office'
         )

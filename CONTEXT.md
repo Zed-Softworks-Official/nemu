@@ -92,10 +92,32 @@ _Avoid_: Canary pairing, origin transfer
 An Owner's request to add an Account to a Home. An Invitation identifies the Account but grants no access until the Account accepts it from the Home network.
 
 **Recovery Key**:
-An offline secret that can authorize a new Owner Access Client when used from the Home network. It also protects the encryption key for Home backups through a separate cryptographic derivation.
+An offline secret that can authorize a new Owner Access Client when used from the Home network. It also unlocks the Backup key through a separate cryptographic derivation. It is the only secret an Owner keeps for a Home.
+_Avoid_: Backup password, backup passphrase
 
 **Home backup**:
-An encrypted archive containing the local identity, local data including retained History, adapter state, configuration, and release information needed to recreate the same Home. Initial releases store or export Home backups locally; later releases may store the opaque encrypted archive in Convex after an Owner opts in.
+An encrypted archive containing the local identity, local data including retained History, adapter state, configuration, and release information needed to recreate the same Home. The same archive is either saved as a file by an Owner or kept as a Cloud backup. The Controller signs every Home backup with its identity key, and a Controller restores only a backup signed by the Controller it came from.
+_Avoid_: Snapshot, export
+
+**Backup key**:
+The key that encrypts a Home's backups. It has a generation number, and a new generation replaces it whenever someone stops being an Owner. The Controller and every Owner Access Client hold it, and the Recovery Key can unlock it when none of them is left.
+_Avoid_: Recovery Key, backup password
+
+**Local backup**:
+A Home backup an Owner saves as a file on their own device over a Local link. The Controller keeps only a record of it: when, by whom, its size, Release and Backup key generation.
+_Avoid_: Export, download
+
+**Restore a Home**:
+Restoring a Home backup onto an unclaimed Controller during its Claim window, instead of a First-Owner claim. It needs the Backup key from an Owner Access Client or the Recovery Key.
+_Avoid_: Migration, import
+
+**Cloud backup**:
+A Home backup that the Controller stores in Convex on a schedule, for a Home with at least one Owner on the Supporter Plan or above. Convex cannot read it.
+_Avoid_: Remote backup, sync
+
+**Plan**:
+The subscription tier of an Account: Community, Supporter or Whale. A Plan belongs to an Account, not a Home.
+_Avoid_: Tier, subscription level
 
 **Room**:
 A named physical area in a Home. A Device belongs to one Room, and its Components inherit that Room unless assigned to another Room.
@@ -172,7 +194,22 @@ An isolated Controller process that integrates one IoT protocol or device API an
 A first-party driver for a specific local device API or device family within the Wi-Fi Protocol adapter. The initial compatibility list contains Elgato Key Light and Key Light Air. Nemu does not support third-party or user-installed adapter plugins.
 
 **Automation**:
-A Controller-local rule with triggers, conditions, and actions over canonical Capabilities. Core persists and evaluates Automations and executes their actions through the same Command path used for direct control.
+A Controller-local rule with triggers, conditions, and actions over canonical Capabilities. Core persists and evaluates Automations and executes their actions through the same Command path used for direct control. Each action is a Command to one Device.
+
+**Time trigger**:
+An Automation trigger that fires at a time of day on chosen weekdays, once at a set date and time, or at sunrise or sunset with an offset. Times are read in the Home timezone.
+
+**State trigger**:
+An Automation trigger that fires when a Capability's value changes into a matching value or crosses a threshold, optionally only after it has stayed that way for a set time. It fires once on the transition into the matching state, not again while the state stays matched.
+
+**Automation condition**:
+A check that must hold when a trigger fires for the Automation to run: a time window, a weekday, or a Capability state. Every condition of an Automation must hold. A condition on an unavailable Capability is not met.
+
+**Home location**:
+Coarse coordinates, set by an Owner, that the Controller uses to compute sunrise and sunset for the Home. It stays on the Controller and in the encrypted Home backup.
+
+**Automation run**:
+One firing of an Automation, with whether it ran on time, ran late, or was skipped, and the Command outcome of each action. The Controller keeps a bounded record of Automation runs.
 
 **History**:
 Normalized Capability observations and derived rollups stored on the Controller under retention, downsampling, and disk-budget rules.
@@ -290,12 +327,16 @@ _Avoid_: Watchtower, update service
 The part of a Controller installation that reads and redacts Service logs for Core. It only reads logs and has no other duties.
 _Avoid_: log daemon, log agent, log monitor
 
+**Archiver**:
+The part of a Controller installation that takes, encrypts and restores Home backups. It can make backups but cannot read them without a key given for one restore.
+_Avoid_: Backup daemon, backup service
+
 **Updater wrapper**:
 The small host supervisor that starts the installed Updater and falls back to the previous Updater binary when the installed one fails. It also holds the pinned release-signing key.
 _Avoid_: Watchdog, launcher
 
 **Maintenance mode**:
-A short Controller state in which the Home stops admitting Commands and quiesces adapters. It covers a consistent snapshot and lasts until the installed Release passes its health gate.
+A short Controller state in which the Home stops admitting Commands and quiesces adapters, while an Update or a Home restore replaces its data. It lasts until the Home passes its health gate. Taking a Home backup does not need it.
 _Avoid_: Downtime, update window
 
 **Rollback snapshot**:

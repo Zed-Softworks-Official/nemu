@@ -17,7 +17,18 @@ import {
     type ApplyUpdateResponse,
     type ApprovedChannelHandoff,
     type AssignRoomRequest,
+    type Automation,
+    type AutomationAttention,
+    type AutomationInput,
+    type AutomationRun,
+    type AutomationRunsPage,
+    type AutomationSummary,
+    type BackupKeyReply,
+    type BackupList,
+    type BeginRestoreRequest,
     type ChannelHandoffRequest,
+    type CloudBackupStatus,
+    type CloudRestoreProgress,
     type CommandResult,
     type CommissioningProgress,
     type CommissionRequest,
@@ -27,26 +38,38 @@ import {
     type Device,
     type DeviceCommand,
     type DeviceEvent,
+    type DeviceStateFields,
     type HealthTrend,
     type HealthTrendPage,
     type HistoryQuery,
     type HistoryQueryRead,
+    type HomeLocation,
     type HomeMeterDesignation,
+    type HomeTimezone,
     type HouseholdMember,
     type IdentifyResponse,
     type LanUpdateStatus,
     LOCAL_LINK_ONLY_REQUESTS,
+    type LocalBackupPiece,
+    type LocalBackupRecord,
     type LocalReleaseStatus,
     MAINTENANCE_ERROR_CODE,
     type MatterWifiResponse,
+    type MembershipRole,
     type PatchDeviceRequest,
     type PatchRoomRequest,
     type PermitJoinResponse,
     RELAY_DISCONNECTED_ERROR_CODE,
+    RETIREMENT_CONFIRMATION_REQUIRED_ERROR_CODE,
     type Reading,
     type ReleaseChannel,
     type RenameDeviceRequest,
     type RenameRoomRequest,
+    type RestoreCloudBackupRequest,
+    type RestoreOutcome,
+    type RestorePiece,
+    type RestorePieceAnswer,
+    type RestoreUpload,
     type Room,
     type SaveMatterWifiRequest,
     type ServiceLogRequest,
@@ -63,7 +86,11 @@ import {
     type UpdateStatusResponse,
     type UpdateStep,
 } from '@nemu/protocol'
-import { b64urlEncode } from '@nemu/protocol/relay-crypto'
+import {
+    b64urlDecode,
+    b64urlEncode,
+    x25519PublicKey,
+} from '@nemu/protocol/relay-crypto'
 import {
     type AccessClientKeyStore,
     type AccessClientKeys,
@@ -72,8 +99,16 @@ import {
     createMemoryAccessClientKeyStore,
     SignedRefusal,
 } from './access-client-keys.ts'
+import type { BackupKey } from './backup-key.ts'
 import type { ChannelHandoffGrant } from './channel-handoff.ts'
 import type { ControllerConnectors } from './connection.ts'
+import { FakeAutomations } from './fake-automations.ts'
+import type { FakeCloud } from './fake-cloud.ts'
+import type { FakePairingController } from './fake-pairing-controller.ts'
+import { isAnotherControllersBackup } from './home-backups.ts'
+import { FakeLinkController } from './transports/fake-local-link.ts'
+import { dataChannelPipe } from './transports/link-pipes.ts'
+import { LocalLink } from './transports/local-link.ts'
 import type {
     ControllerTransport,
     ServiceLogTail,
@@ -98,6 +133,13 @@ export type FakeControllerOptions = {
     homeMeter?: HomeMeterDesignation | null
     /** This Membership's role. Defaults to `member`. */
     role?: SessionRole
+    /**
+     * Features announced in the session. Defaults to `['automations']`;
+     * `[]` acts as an older Controller.
+     */
+    features?: string[]
+    /** Convex's Cloud backup, which Core uploads to and downloads from. */
+    cloud?: FakeCloud
 }
 
 type TransportMode = 'lan' | 'relay'
@@ -109,6 +151,12 @@ export type FakeClientNetwork = {
     homeNetworkSignal: boolean
     relay: boolean
 }
+
+/** The key fields a restore came with. */
+type RestoreKeyFields = Omit<
+    BeginRestoreRequest,
+    'confirm' | 'previousControllerRetired'
+>
 
 export class FakeController {
     readonly controllerId: string
@@ -141,7 +189,8 @@ export class FakeController {
     roomsAvailable = true
     /**
      * Override to script Command outcomes. By default, Core refuses a new
-     * Command while an Update holds maintenance and accepts it otherwise.
+     * Command while an Update or a restore holds Maintenance mode and accepts
+     * it otherwise.
      */
     commandResult: (command: DeviceCommand) => CommandResult = () =>
         this.releaseStatus?.maintenanceMode
@@ -150,7 +199,8 @@ export class FakeController {
                   ok: false,
                   error: {
                       code: MAINTENANCE_ERROR_CODE,
-                      message: 'the home is in maintenance',
+                      message:
+                          'the Home is in Maintenance mode for an Update or a restore',
                   },
               }
             : {
@@ -222,11 +272,93 @@ export class FakeController {
      * to refuse every Channel handoff with it.
      */
     channelHandoffRefusal: string | null = null
+    /** The Home's current Backup key, which only Owners get on a Local link. */
+    backupKey: BackupKey = newBackupKey(1)
+    /** The path each `getBackupKey` that reached this Controller came on. */
+    readonly backupKeyRequests: TransportMode[] = []
+    /** Rewrites the `getBackupKey` reply, to fake a Controller sending a bad one. */
+    backupKeyReply: (reply: BackupKeyReply) => BackupKeyReply = (reply) => reply
+
+    /** How many Recovery Keys `replaceRecoveryKey` made. */
+    recoveryKeysIssued = 0
+    /** Records of local Home backups, newest first (NEM-146). */
+    localBackups: LocalBackupRecord[] = []
+    /** The file a local backup saves. */
+    homeBackupFile: Uint8Array = new TextEncoder().encode('NEMUHOME fake Home')
+    /** The most one backup piece carries, each way. */
+    backupPieceBytes = 5
+    /** Restores this Controller took, with the key fields they came with. */
+    readonly restores: Array<{
+        key: RestoreKeyFields
+        file: Uint8Array
+    }> = []
+    /**
+     * How the last piece of a restore is answered: `started`, no answer
+     * because Core stops (`unanswered`), or a refusal before anything stops.
+     */
+    restoreAnswer:
+        | 'started'
+        | 'unanswered'
+        | { refuse: string; platformVersion?: string } = 'started'
+    /**
+     * How the Archiver finishes a restore it accepted; a `failed` outcome's
+     * code and Release when set.
+     */
+    restoreFailure: { code: string; platformVersion?: string } | null = null
+    /** The last restore's outcome, as the Archiver keeps it. */
+    restoreOutcome: RestoreOutcome | null = null
+    /** Convex's Cloud backup, when this Controller has a Convex link. */
+    readonly cloud: FakeCloud | null
+    /** Cloud backup's settings and Last backup, as Core keeps them. */
+    cloudBackup: Pick<
+        CloudBackupStatus,
+        'enabled' | 'backupTime' | 'lastBackup' | 'lastSuccessAt'
+    > = {
+        enabled: false,
+        backupTime: '03:30',
+        lastBackup: null,
+        lastSuccessAt: null,
+    }
+    /** Nights in a row without a successful Cloud backup; Owners see a banner at 3. */
+    cloudBackupNightsWithoutSuccess = 0
+    /** A Cloud backup restore before the Archiver took it; Core forgets it on restart. */
+    cloudRestoreProgress: CloudRestoreProgress | null = null
+    /** @internal */
+    backupTransfers = {
+        download: null as { id: string; offset: number } | null,
+        upload: null as {
+            id: string
+            key: RestoreKeyFields
+            previousControllerRetired: boolean
+            pieces: Uint8Array[]
+            bytes: number
+        } | null,
+        runs: 0,
+    }
+
+    /**
+     * Makes the next Backup key generation, as Core does when an Owner is
+     * demoted, removed or leaves, or an Owner's Access Client is revoked.
+     */
+    rotateBackupKey(): void {
+        this.backupKey = newBackupKey(this.backupKey.generation + 1)
+    }
     /** Installed Release status, or null when the Controller cannot read it. */
     releaseStatus: UpdateStatusResponse | null = null
 
     /** This Membership's role, reported by `getSession` over LAN and Relay. */
     role: SessionRole
+    /**
+     * Features announced in the session. Without `automations`, every
+     * Automation, Home timezone and Home location request answers
+     * `unsupported_action`, as an older Controller does.
+     */
+    features: string[]
+    /**
+     * Automations, runs, the attention summary, the Home timezone and the
+     * Home location this Controller keeps (NEM-410).
+     */
+    readonly automations: FakeAutomations
     /** The System status Core returns, the same for every Membership. */
     systemStatus: SystemStatus = healthySystemStatus()
     /** Transports that carried a System status read. */
@@ -322,6 +454,7 @@ export class FakeController {
     constructor(options: FakeControllerOptions) {
         this.controllerId = options.controllerId
         this.name = options.name ?? options.controllerId
+        this.cloud = options.cloud ?? null
         this.baseUrl = options.baseUrl ?? 'http://nemu.local:6368'
         this.lanReachable = options.lanReachable ?? true
         this.relayReachable = options.relayReachable ?? true
@@ -337,6 +470,12 @@ export class FakeController {
         this.rooms = options.rooms ?? []
         this.homeMeter = options.homeMeter ?? null
         this.role = options.role ?? 'member'
+        this.features = options.features ?? ['automations']
+        this.automations = new FakeAutomations({
+            devices: () => this.devices,
+            role: () => this.role,
+            emit: (event) => this.emit(event),
+        })
     }
 
     /** The session's Membership role; an inactive Membership is refused. */
@@ -348,7 +487,7 @@ export class FakeController {
                 403
             )
         }
-        return { role: this.role }
+        return { role: this.role, features: [...this.features] }
     }
 
     identity(): IdentifyResponse {
@@ -366,6 +505,15 @@ export class FakeController {
     /** Revokes an Access Client from the Controller's side; it is tombstoned. */
     revokeAccessClient(accessClientId: string): void {
         this.active.delete(accessClientId)
+    }
+
+    /**
+     * Forgets an Access Client without a tombstone, as a restored Home does
+     * one paired after its backup was taken.
+     */
+    forgetAccessClient(accessClientId: string): void {
+        this.active.delete(accessClientId)
+        this.paired.delete(accessClientId)
     }
 
     private nextAccessClientId(): string {
@@ -396,7 +544,10 @@ export class FakeController {
         )
     }
 
-    /** `leaveHome`: ends this Membership and revokes all of its Access Clients. */
+    /**
+     * `leaveHome`: ends this Membership and revokes all of its Access
+     * Clients; an Owner leaving rotates the Backup key, as Core does.
+     */
     leaveHome(via: TransportMode): void {
         if (!this.membershipActive) {
             throw new ApiError(
@@ -416,12 +567,17 @@ export class FakeController {
             if (!this.otherMembership.has(id)) this.active.delete(id)
         }
         this.leftVia.push(via)
+        if (this.role === 'owner') this.rotateBackupKey()
     }
 
-    /** `revokeCurrent`: revokes only the presenting Access Client. */
+    /**
+     * `revokeCurrent`: revokes only the presenting Access Client; an
+     * Owner's rotates the Backup key, as Core does.
+     */
     revokeCurrent(accessClientId: string, via: TransportMode): void {
         this.active.delete(accessClientId)
         this.revokedVia.push(via)
+        if (this.role === 'owner') this.rotateBackupKey()
     }
 
     /**
@@ -584,7 +740,8 @@ export class FakeController {
         )
     }
 
-    private requireOwner(): void {
+    /** @internal */
+    requireOwner(): void {
         this.requireActiveMembership()
         if (this.role !== 'owner') {
             throw new ApiError(
@@ -744,18 +901,46 @@ export class FakeController {
             : { updating: false, kind: null, step: null, stepProgress: null }
     }
 
-    /** The Controller restarts: nothing answers over LAN or Relay. */
+    /** @internal Convex's Cloud backup, which this fake needs a `cloud` for. */
+    requireCloud(): FakeCloud {
+        if (!this.cloud) {
+            throw new ApiError('cloud_unavailable', 'No Convex link', 503)
+        }
+        return this.cloud
+    }
+
+    /** @internal What `getCloudBackupStatus` answers. */
+    cloudBackupStatus(): CloudBackupStatus {
+        return {
+            ...structuredClone(this.cloudBackup),
+            timezone: null,
+            nextBackupAt: null,
+            running: false,
+            nightsWithoutSuccess: this.cloudBackupNightsWithoutSuccess,
+            banner: this.cloudBackupNightsWithoutSuccess >= 3,
+            cloud: this.cloud?.status(this.controllerId) ?? null,
+        }
+    }
+
+    /**
+     * The Controller restarts: nothing answers over LAN or Relay, and Core's
+     * Local links close as it stops.
+     */
     restart(): void {
         this.reachableBeforeRestart ??= {
             lan: this.lanReachable,
             relay: this.relayReachable,
         }
         this.goOffline()
+        for (const transport of this.transports) {
+            if (transport.mode === 'lan') transport.close()
+        }
     }
 
     /** The Controller is back, on the transports it answered before. */
     finishRestart(): void {
         if (!this.reachableBeforeRestart) return
+        this.cloudRestoreProgress = null
         this.lanReachable = this.reachableBeforeRestart.lan
         this.relayReachable = this.reachableBeforeRestart.relay
         this.reachableBeforeRestart = null
@@ -1180,6 +1365,7 @@ export class FakeTransport implements ControllerTransport {
     /** The Access Client this transport acts for, or null without keys. */
     readonly accessClientId: string | null
     private readonly listeners = new Set<(event: DeviceEvent) => void>()
+    private readonly closedListeners = new Set<() => void>()
     private failed = false
 
     constructor(
@@ -1221,6 +1407,19 @@ export class FakeTransport implements ControllerTransport {
     fail(): void {
         this.failed = true
         this.controller.endServiceLogTails(this, 'lanLost')
+    }
+
+    /** Core went away, so the link fails and says it closed. */
+    close(): void {
+        this.fail()
+        for (const listener of [...this.closedListeners]) listener()
+    }
+
+    onClosed(cb: () => void): () => void {
+        this.closedListeners.add(cb)
+        return () => {
+            this.closedListeners.delete(cb)
+        }
     }
 
     async getDevices(): Promise<Device[]> {
@@ -1335,6 +1534,310 @@ export class FakeTransport implements ControllerTransport {
         })
     }
 
+    async getBackupKey(): Promise<BackupKeyReply> {
+        this.authorize()
+        this.controller.backupKeyRequests.push(this.mode)
+        this.controller.requireOwner()
+        const { generation, privateKey } = this.controller.backupKey
+        return this.controller.backupKeyReply({
+            type: 'backupKey',
+            generation,
+            publicKey: b64urlEncode(x25519PublicKey(privateKey)),
+            privateKey: b64urlEncode(privateKey),
+        })
+    }
+
+    async listBackups(): Promise<BackupList> {
+        this.ownerRequest('listBackups')
+        return {
+            keyGeneration: this.controller.backupKey.generation,
+            localBackups: structuredClone(this.controller.localBackups),
+        }
+    }
+
+    async deleteLocalBackup(backupId: string): Promise<void> {
+        this.ownerRequest('deleteLocalBackup')
+        const before = this.controller.localBackups.length
+        this.controller.localBackups = this.controller.localBackups.filter(
+            (backup) => backup.id !== backupId
+        )
+        if (this.controller.localBackups.length === before) {
+            throw new SignedRefusal('backup_not_found', 'No such backup')
+        }
+    }
+
+    async saveLocalBackup(): Promise<{ downloadId: string }> {
+        this.ownerRequest('saveLocalBackup')
+        const downloadId = crypto.randomUUID()
+        this.controller.backupTransfers.download = { id: downloadId, offset: 0 }
+        return { downloadId }
+    }
+
+    async readLocalBackup(
+        downloadId: string,
+        offset: number
+    ): Promise<LocalBackupPiece> {
+        this.ownerRequest('readLocalBackup')
+        const controller = this.controller
+        const download = controller.backupTransfers.download
+        if (download?.id !== downloadId) {
+            throw new SignedRefusal('backup_not_found', 'No such backup')
+        }
+        if (offset !== download.offset) {
+            throw new SignedRefusal('backup_offset_mismatch', 'Wrong offset')
+        }
+        const file = controller.homeBackupFile
+        const end = Math.min(offset + controller.backupPieceBytes, file.length)
+        download.offset = end
+        const done = end === file.length
+        let backup: LocalBackupRecord | undefined
+        if (done) {
+            controller.backupTransfers.download = null
+            backup = {
+                id: crypto.randomUUID(),
+                createdAt: new Date().toISOString(),
+                savedBy: { userId: 'user_owner', email: 'owner@example.com' },
+                bytes: file.length,
+                platformVersion: '0.4.0',
+                keyGeneration: controller.backupKey.generation,
+            }
+            controller.localBackups.unshift(backup)
+        }
+        return {
+            downloadId,
+            offset,
+            data: b64urlEncode(file.subarray(offset, end)),
+            done,
+            ...(backup ? { backup: structuredClone(backup) } : {}),
+        }
+    }
+
+    async beginRestore(request: BeginRestoreRequest): Promise<RestoreUpload> {
+        this.ownerRequest('beginRestore')
+        if (!request.confirm) {
+            throw new SignedRefusal('confirmation_required', 'Confirm first')
+        }
+        const { confirm: _, previousControllerRetired, ...key } = request
+        const id = crypto.randomUUID()
+        this.controller.backupTransfers.upload = {
+            id,
+            key,
+            previousControllerRetired: previousControllerRetired === true,
+            pieces: [],
+            bytes: 0,
+        }
+        return { uploadId: id, pieceBytes: this.controller.backupPieceBytes }
+    }
+
+    async uploadRestorePiece(piece: RestorePiece): Promise<RestorePieceAnswer> {
+        this.ownerRequest('uploadRestorePiece')
+        const controller = this.controller
+        const upload = controller.backupTransfers.upload
+        if (upload?.id !== piece.uploadId) {
+            throw new SignedRefusal('restore_upload_not_found', 'Start again')
+        }
+        const data = b64urlDecode(piece.data)
+        if (!data || data.length > controller.backupPieceBytes) {
+            throw new SignedRefusal('invalid_restore_piece', 'Bad piece')
+        }
+        if (piece.offset !== upload.bytes) {
+            throw new SignedRefusal('restore_offset_mismatch', 'Wrong offset')
+        }
+        upload.pieces.push(data)
+        upload.bytes += data.length
+        if (!piece.last) return { state: 'received', received: upload.bytes }
+        controller.backupTransfers.upload = null
+        const file = new Uint8Array(upload.bytes)
+        let at = 0
+        for (const part of upload.pieces) {
+            file.set(part, at)
+            at += part.length
+        }
+        // Core refuses another Controller's backup once its header arrives,
+        // unless the Owner confirmed that Controller is retired (NEM-147).
+        if (
+            !upload.previousControllerRetired &&
+            isAnotherControllersBackup(file, controller.controllerId)
+        ) {
+            throw new SignedRefusal(
+                RETIREMENT_CONFIRMATION_REQUIRED_ERROR_CODE,
+                'Confirm the other Controller is retired'
+            )
+        }
+        this.acceptRestore(upload.key, file)
+        if (controller.restoreAnswer === 'unanswered') {
+            throw new ApiError('network_error', 'Network Error')
+        }
+        return { state: 'started' }
+    }
+
+    /**
+     * The Archiver takes a file to restore: it records the restore and its
+     * outcome and Core stops, or it refuses before anything stops.
+     */
+    private acceptRestore(key: RestoreKeyFields, file: Uint8Array): void {
+        const controller = this.controller
+        const answer = controller.restoreAnswer
+        const startedAt = ++controller.backupTransfers.runs
+        const failure =
+            typeof answer === 'object'
+                ? {
+                      code: answer.refuse,
+                      platformVersion: answer.platformVersion,
+                  }
+                : controller.restoreFailure
+        controller.restoreOutcome = failure
+            ? {
+                  state: 'failed',
+                  startedAt,
+                  finishedAt: startedAt,
+                  code: failure.code,
+                  message: failure.code,
+                  ...(failure.platformVersion
+                      ? { platformVersion: failure.platformVersion }
+                      : {}),
+              }
+            : {
+                  state: 'restored',
+                  startedAt,
+                  finishedAt: startedAt,
+                  platformVersion: '0.4.0',
+                  migrated: false,
+              }
+        if (typeof answer === 'object') {
+            throw new SignedRefusal(
+                answer.refuse,
+                answer.refuse,
+                undefined,
+                answer.platformVersion
+                    ? { platformVersion: answer.platformVersion }
+                    : undefined
+            )
+        }
+        controller.restores.push({ key, file })
+        // Core stops once the Archiver accepts the file.
+        controller.restart()
+    }
+
+    async getCloudBackupStatus(): Promise<CloudBackupStatus> {
+        this.ownerRequest('getCloudBackupStatus')
+        return this.controller.cloudBackupStatus()
+    }
+
+    async setCloudBackup(on: boolean): Promise<CloudBackupStatus> {
+        this.ownerRequest('setCloudBackup')
+        this.controller
+            .requireCloud()
+            .setOptIn(this.controller.controllerId, on)
+        this.controller.cloudBackup.enabled = on
+        return this.controller.cloudBackupStatus()
+    }
+
+    async setCloudBackupTime(time: string): Promise<CloudBackupStatus> {
+        this.ownerRequest('setCloudBackupTime')
+        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
+            throw new SignedRefusal('invalid_backup_time', 'Use HH:MM')
+        }
+        this.controller.cloudBackup.backupTime = time
+        return this.controller.cloudBackupStatus()
+    }
+
+    /** Takes the Cloud backup at once, where Core runs it in the background. */
+    async backUpNow(): Promise<CloudBackupStatus> {
+        this.ownerRequest('backUpNow')
+        const controller = this.controller
+        if (!controller.cloudBackup.enabled) {
+            throw new SignedRefusal('cloud_backup_off', 'Turn it on first')
+        }
+        controller
+            .requireCloud()
+            .store(
+                controller.controllerId,
+                controller.homeBackupFile,
+                controller.backupKey.generation
+            )
+        const at = new Date().toISOString()
+        controller.cloudBackup.lastBackup = { state: 'succeeded', at }
+        controller.cloudBackup.lastSuccessAt = at
+        controller.cloudBackupNightsWithoutSuccess = 0
+        return controller.cloudBackupStatus()
+    }
+
+    async restoreCloudBackup(
+        request: RestoreCloudBackupRequest
+    ): Promise<CloudRestoreProgress | null> {
+        this.ownerRequest('restoreCloudBackup')
+        if (!request.confirm) {
+            throw new SignedRefusal('confirmation_required', 'Confirm first')
+        }
+        const {
+            confirm: _,
+            downloadUrl,
+            previousControllerRetired,
+            ...key
+        } = request
+        const controller = this.controller
+        const download = controller
+            .requireCloud()
+            .redeem(downloadUrl, controller.controllerId)
+        if ('code' in download) {
+            controller.cloudRestoreProgress = {
+                state: 'failed',
+                code: download.code,
+                message: download.code,
+            }
+        } else {
+            controller.cloudRestoreProgress = {
+                state: 'downloading',
+                received: 0,
+            }
+            // Core answers once the download starts, then hands it over.
+            setTimeout(() => {
+                try {
+                    // Core refuses another Controller's backup once its
+                    // header arrives, unless that one is retired (NEM-147).
+                    if (
+                        !previousControllerRetired &&
+                        isAnotherControllersBackup(
+                            download.file,
+                            controller.controllerId
+                        )
+                    ) {
+                        throw new SignedRefusal(
+                            RETIREMENT_CONFIRMATION_REQUIRED_ERROR_CODE,
+                            'Confirm the other Controller is retired'
+                        )
+                    }
+                    this.acceptRestore(key, download.file)
+                } catch (error) {
+                    const code = (error as SignedRefusal).code
+                    controller.cloudRestoreProgress = {
+                        state: 'failed',
+                        code,
+                        message: code,
+                    }
+                }
+            }, 0)
+        }
+        return { state: 'downloading', received: 0 }
+    }
+
+    async getCloudRestoreProgress(): Promise<CloudRestoreProgress | null> {
+        this.ownerRequest('getCloudRestoreProgress')
+        return structuredClone(this.controller.cloudRestoreProgress)
+    }
+
+    async getRestoreOutcome(): Promise<RestoreOutcome | null> {
+        this.ownerRequest('getRestoreOutcome')
+        return structuredClone(this.controller.restoreOutcome)
+    }
+
+    private ownerRequest(type: ControllerRequest['type']): void {
+        this.authorize()
+        this.controller.refuseOffLocalLink(type, this.mode)
+        this.controller.requireOwner()
+    }
+
     /** Reading saved Wi-Fi is not a commissioning step, so it isn't recorded. */
     async getMatterWifi(): Promise<MatterWifiResponse> {
         this.authorize()
@@ -1367,6 +1870,108 @@ export class FakeTransport implements ControllerTransport {
     private setup<T>(type: string, apply: () => T): T {
         this.authorize()
         return this.controller.setup(type, this.mode, apply)
+    }
+
+    async listAutomations(): Promise<AutomationSummary[]> {
+        return this.automation('listAutomations', (a) => a.list())
+    }
+
+    async listDeviceStateFields(): Promise<DeviceStateFields[]> {
+        return this.automation('listDeviceStateFields', (a) =>
+            a.deviceStateFields()
+        )
+    }
+
+    async getAutomation(automationId: string): Promise<Automation> {
+        return this.automation('getAutomation', (a) => a.get(automationId))
+    }
+
+    async createAutomation(automation: AutomationInput): Promise<Automation> {
+        return this.automation('createAutomation', (a) => a.create(automation))
+    }
+
+    async updateAutomation(
+        automationId: string,
+        automation: AutomationInput
+    ): Promise<Automation> {
+        return this.automation('updateAutomation', (a) =>
+            a.update(automationId, automation)
+        )
+    }
+
+    async deleteAutomation(automationId: string): Promise<void> {
+        this.automation('deleteAutomation', (a) => a.delete(automationId))
+    }
+
+    async setAutomationEnabled(
+        automationId: string,
+        enabled: boolean
+    ): Promise<Automation> {
+        return this.automation('setAutomationEnabled', (a) =>
+            a.setEnabled(automationId, enabled)
+        )
+    }
+
+    async runAutomationNow(automationId: string): Promise<AutomationRun> {
+        return this.automation('runAutomationNow', (a) =>
+            a.runNow(automationId)
+        )
+    }
+
+    async listAutomationRuns(
+        automationId: string,
+        page?: { cursor?: string; limit?: number }
+    ): Promise<AutomationRunsPage> {
+        return this.automation('listAutomationRuns', (a) =>
+            a.listRuns(automationId, page)
+        )
+    }
+
+    async getAutomationAttention(): Promise<AutomationAttention> {
+        return this.automation('getAutomationAttention', (a) => a.attention())
+    }
+
+    async getHomeTimezone(): Promise<HomeTimezone> {
+        return this.automation('getHomeTimezone', (a) => a.homeTimezone())
+    }
+
+    async setHomeTimezone(timezone: string): Promise<HomeTimezone> {
+        return this.automation('setHomeTimezone', (a) =>
+            a.setTimezone(timezone)
+        )
+    }
+
+    async getHomeLocation(): Promise<HomeLocation | null> {
+        return this.automation('getHomeLocation', (a) =>
+            a.location ? { ...a.location } : null
+        )
+    }
+
+    async setHomeLocation(location: HomeLocation): Promise<HomeLocation> {
+        return this.automation('setHomeLocation', (a) =>
+            a.setLocation(location)
+        )
+    }
+
+    async clearHomeLocation(): Promise<void> {
+        this.automation('clearHomeLocation', (a) => a.clearLocation())
+    }
+
+    /**
+     * As Core answers an Automation, Home timezone or Home location request:
+     * `unsupported_action` from a Controller without the feature.
+     */
+    private automation<T>(type: string, apply: (a: FakeAutomations) => T): T {
+        this.authorize()
+        if (!this.controller.features.includes('automations')) {
+            throw new SignedRefusal(
+                'unsupported_action',
+                `This Controller does not support ${JSON.stringify(type)}. Update the Controller.`
+            )
+        }
+        this.controller.requireActiveMembership()
+        this.controller.automations.requests.push({ type, via: this.mode })
+        return apply(this.controller.automations)
     }
 
     async getSession(): Promise<SessionResponse> {
@@ -1430,15 +2035,110 @@ export class FakeTransport implements ControllerTransport {
         return structuredClone(this.controller.members)
     }
 
+    /** Owners only; demoting an Owner rotates the Backup key, as Core does. */
+    async setMemberRole(
+        memberId: string,
+        role: MembershipRole
+    ): Promise<HouseholdMember> {
+        this.authorize()
+        this.controller.requireOwner()
+        const members = this.controller.members
+        const member = members.find((m) => m.id === memberId)
+        if (!member) {
+            throw new SignedRefusal('member_not_found', 'No such member', 404)
+        }
+        const owners = members.filter((m) => m.role === 'owner')
+        if (
+            member.role === 'owner' &&
+            role === 'member' &&
+            owners.length === 1
+        ) {
+            throw new SignedRefusal(
+                'last_owner',
+                'The Home needs at least one Owner',
+                409
+            )
+        }
+        const changed = { ...member, role }
+        this.controller.members = members.map((m) =>
+            m.id === memberId ? changed : m
+        )
+        if (member.role === 'owner' && role === 'member') {
+            this.controller.rotateBackupKey()
+        }
+        return structuredClone(changed)
+    }
+
+    /**
+     * Ends a Membership, or a pending one's Invitation. The fake doesn't
+     * know which Member is calling, so it lets anyone remove anyone; Core
+     * lets a Member remove only themselves. Removing an active Owner
+     * rotates the Backup key, as Core does.
+     */
+    async removeMember(memberId: string): Promise<void> {
+        this.authorize()
+        const members = this.controller.members
+        const member = members.find((m) => m.id === memberId)
+        if (!member) {
+            throw new SignedRefusal('member_not_found', 'No such member', 404)
+        }
+        // As Core: a Member removes only themselves.
+        const callerUserId = this.controller.accessClients.find(
+            (client) => client.id === this.accessClientId
+        )?.userId
+        const isSelf = member.userId !== null && member.userId === callerUserId
+        if (!isSelf) this.controller.requireOwner()
+        const activeOwner =
+            member.role === 'owner' && member.status === 'active'
+        const activeOwners = members.filter(
+            (m) => m.role === 'owner' && m.status === 'active'
+        )
+        if (activeOwner && activeOwners.length === 1) {
+            throw new SignedRefusal(
+                'last_owner',
+                'The Home needs at least one Owner',
+                409
+            )
+        }
+        this.controller.members = members.filter((m) => m.id !== memberId)
+        if (activeOwner) this.controller.rotateBackupKey()
+    }
+
+    /** Owners only, on a Local link: a new Recovery Key, shown once. */
+    async replaceRecoveryKey(): Promise<string> {
+        this.authorize()
+        this.controller.refuseOffLocalLink('replaceRecoveryKey', this.mode)
+        this.controller.requireOwner()
+        this.controller.recoveryKeysIssued += 1
+        return `NEW0-KEY0-${String(this.controller.recoveryKeysIssued).padStart(4, '0')}-AAAA-BBBB-CCCC-DDDD-EEEE`
+    }
+
     async listAccessClients(): Promise<AccessClient[]> {
         this.authorize()
         return structuredClone(this.controller.accessClients)
     }
 
+    /** Revoking an active Owner's Access Client rotates the Backup key, as Core does. */
     async revokeAccessClient(accessClientId: string): Promise<void> {
         this.authorize()
+        const { accessClients, members } = this.controller
+        const userId = accessClients.find(
+            (client) => client.id === accessClientId
+        )?.userId
+        const ownersDevice = members.some(
+            (member) =>
+                member.role === 'owner' &&
+                member.status === 'active' &&
+                member.userId !== null &&
+                member.userId === userId
+        )
         this.controller.revokeAccessClient(accessClientId)
         this.controller.revokedAccessClients.push(accessClientId)
+        // As Core, which deletes the revoked device.
+        this.controller.accessClients = accessClients.filter(
+            (client) => client.id !== accessClientId
+        )
+        if (ownersDevice) this.controller.rotateBackupKey()
     }
 
     async listAccessClientApprovals(): Promise<AccessClientApproval[]> {
@@ -1603,6 +2303,7 @@ export function healthySystemStatus(): SystemStatus {
                 since,
             })
         ),
+        trustworthyTime: true,
     }
 }
 
@@ -1613,6 +2314,13 @@ const CANARY_REGISTRATION_FAILED =
 const FAKE_UPDATE_STEPS: Record<UpdateKind, [UpdateStep, ...UpdateStep[]]> = {
     install: ['preparing', 'installing', 'checkingHealth'],
     rollback: ['rollingBack', 'checkingHealth'],
+}
+
+function newBackupKey(generation: number): BackupKey {
+    return {
+        generation,
+        privateKey: crypto.getRandomValues(new Uint8Array(32)),
+    }
 }
 
 /**
@@ -1742,6 +2450,47 @@ function fakeRecord(
  * `home-a` as Access Client `client-a`. Give the fake Controller the same ID
  * in `acceptedAccessClients`.
  */
+/**
+ * A Home backup file whose clear header says what `header` does, as
+ * `readBackupHeader` reads it, followed by `payloadBytes` random bytes.
+ */
+export function fakeBackupFile(header: {
+    controllerId: string
+    keyGeneration?: number
+    /** The Backup public key, 32 bytes; zeros by default. */
+    publicKey?: Uint8Array
+    platformVersion?: string
+    createdAt?: number
+    payloadBytes?: number
+}): Uint8Array<ArrayBuffer> {
+    const base64 = (bytes: Uint8Array) => {
+        let text = ''
+        for (const byte of bytes) text += String.fromCharCode(byte)
+        return btoa(text)
+    }
+    const json = new TextEncoder().encode(
+        JSON.stringify({
+            formatVersion: 1,
+            release: { platformVersion: header.platformVersion ?? '0.4.0' },
+            keyGeneration: header.keyGeneration ?? 1,
+            createdAt: header.createdAt ?? 1_700_000_000,
+            controllerId: header.controllerId,
+            identityKey: base64(new Uint8Array(32).fill(21)),
+            publicKey: base64(header.publicKey ?? new Uint8Array(32)),
+            ephemeralPublicKey: base64(new Uint8Array(32)),
+            salt: base64(new Uint8Array(32)),
+            keyCheck: base64(new Uint8Array(32)),
+        })
+    )
+    const payload = header.payloadBytes ?? 8
+    const file = new Uint8Array(12 + json.length + payload)
+    file.set(new TextEncoder().encode('NEMUHOME'))
+    new DataView(file.buffer).setUint32(8, json.length)
+    file.set(json, 12)
+    file.set(crypto.getRandomValues(new Uint8Array(payload)), 12 + json.length)
+    return file
+}
+
 export function fakeAccessClientKeyStore(
     enrolled: Record<string, string> = {}
 ): AccessClientKeyStore {
@@ -1765,5 +2514,28 @@ export function fakeAccessClientKeyStore(
 }
 
 export { createMemoryAccessClientKeyStore } from './access-client-keys.ts'
+export { FakeAutomations } from './fake-automations.ts'
+export { FakeCloud, type FakeCloudGrant } from './fake-cloud.ts'
 export type { FakePairingControllerOptions } from './fake-pairing-controller.ts'
 export { FakePairingController } from './fake-pairing-controller.ts'
+
+/**
+ * Opens a Local link to an unclaimed fake Controller, as Restore a Home
+ * does: each call is a new link, since Core restarts during the restore.
+ * Like a real Local link, it opens only to the Controller asked for, and
+ * the restored Home answers as the backup's.
+ */
+export function fakeLocalLinkTo(
+    pairing: FakePairingController
+): (controllerId: string, signal?: AbortSignal) => Promise<LocalLink> {
+    const core = new FakeLinkController({ pairing })
+    return async (controllerId) => {
+        if (controllerId !== pairing.answersAs) {
+            throw new ApiError(
+                'not_on_home_network',
+                'No Local link opened to that Controller'
+            )
+        }
+        return new LocalLink(dataChannelPipe(core.connect()))
+    }
+}

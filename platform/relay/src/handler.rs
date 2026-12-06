@@ -255,6 +255,7 @@ async fn run(
         )),
         Claim::New => {
             let command = action.is_command();
+            let recovery_key = matches!(action, ControllerRequest::ReplaceRecoveryKey);
             let reply =
                 dispatch::dispatch(state, &caller.auth, path, request, &ledger_id, action).await;
             if !command {
@@ -262,7 +263,7 @@ async fn run(
                     &state.home.db,
                     caller.id,
                     request_id,
-                    reply.to_string(),
+                    ControllerRequest::outcome_to_store(recovery_key, &reply).to_string(),
                 )
                 .await?;
             }

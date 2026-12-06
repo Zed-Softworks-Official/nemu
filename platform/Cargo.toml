@@ -4,13 +4,14 @@
 # TypeScript and stays outside it.
 [workspace]
 resolver = "3"
-members = ["core", "api", "protocol", "home", "relay", "mqtt", "db", "system", "updater", "log-reader", "local-link"]
+members = ["core", "api", "protocol", "home", "relay", "mqtt", "db", "system", "updater", "log-reader", "local-link", "archiver", "backup-format"]
 
 [workspace.package]
 edition = "2024"
 
 [workspace.dependencies]
 nemu-api = { path = "api" }
+nemu-backup-format = { path = "backup-format" }
 nemu-db = { path = "db" }
 nemu-home = { path = "home" }
 nemu-local-link = { path = "local-link" }
@@ -37,6 +38,7 @@ dotenvy = "0.15.7"
 ed25519-dalek = { version = "3.0.0", features = ["rand_core"] }
 futures-util = "0.3.31"
 hex = "0.4.3"
+http = "1.4.2"
 hkdf = "0.13.0"
 hmac = "0.13.0"
 hyper = { version = "1", features = ["http1", "server"] }

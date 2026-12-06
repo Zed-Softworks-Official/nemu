@@ -5,7 +5,18 @@ import type {
     ApplyUpdateResponse,
     ApprovedChannelHandoff,
     AssignRoomRequest,
+    Automation,
+    AutomationAttention,
+    AutomationInput,
+    AutomationRun,
+    AutomationRunsPage,
+    AutomationSummary,
+    BackupKeyReply,
+    BackupList,
+    BeginRestoreRequest,
     ChannelHandoffRequest,
+    CloudBackupStatus,
+    CloudRestoreProgress,
     CommandResult,
     CommissionRequest,
     CommissionResponse,
@@ -13,14 +24,19 @@ import type {
     Device,
     DeviceCommand,
     DeviceEvent,
+    DeviceStateFields,
     HealthTrendPage,
     HistoryQuery,
     HistoryQueryRead,
+    HomeLocation,
     HomeMeterDesignation,
     HomeMeterDesignationSelection,
+    HomeTimezone,
     HouseholdMember,
+    LocalBackupPiece,
     LocalReleaseStatus,
     MatterWifiResponse,
+    MembershipRole,
     PatchDeviceRequest,
     PatchOutletRequest,
     PatchRoomRequest,
@@ -28,6 +44,11 @@ import type {
     ReleaseChannel,
     RenameDeviceRequest,
     RenameRoomRequest,
+    RestoreCloudBackupRequest,
+    RestoreOutcome,
+    RestorePiece,
+    RestorePieceAnswer,
+    RestoreUpload,
     Room,
     SaveMatterWifiRequest,
     ServiceLogRequest,
@@ -94,6 +115,39 @@ export interface ControllerTransport {
     getMembers?(): Promise<HouseholdMember[]>
     inviteMember?(email: string): Promise<HouseholdMember>
     removeMember?(memberId: string): Promise<void>
+    /** Owners only. Demoting an Owner makes the next Backup key generation. */
+    setMemberRole?(
+        memberId: string,
+        role: MembershipRole
+    ): Promise<HouseholdMember>
+    /** Owners only, on a Local link (ADR-0050). */
+    getBackupKey?(): Promise<BackupKeyReply>
+    /** Owners only, on a Local link: the new Recovery Key, shown once. */
+    replaceRecoveryKey?(): Promise<string>
+    /** Owners only: the records of local Home backups (NEM-146). */
+    listBackups?(): Promise<BackupList>
+    deleteLocalBackup?(backupId: string): Promise<void>
+    /** Owners only, on a Local link: starts a local backup to pull. */
+    saveLocalBackup?(): Promise<{ downloadId: string }>
+    readLocalBackup?(
+        downloadId: string,
+        offset: number
+    ): Promise<LocalBackupPiece>
+    /** Owners only, on a Local link, once the Owner confirms. */
+    beginRestore?(request: BeginRestoreRequest): Promise<RestoreUpload>
+    uploadRestorePiece?(piece: RestorePiece): Promise<RestorePieceAnswer>
+    /** Owners only: how the last restore ended, or null. */
+    getRestoreOutcome?(): Promise<RestoreOutcome | null>
+    /** Owners only: Cloud backup's settings and Last backup (NEM-462). */
+    getCloudBackupStatus?(): Promise<CloudBackupStatus>
+    setCloudBackup?(on: boolean): Promise<CloudBackupStatus>
+    setCloudBackupTime?(time: string): Promise<CloudBackupStatus>
+    backUpNow?(): Promise<CloudBackupStatus>
+    /** Owners only, on a Local link, once the Owner confirms. */
+    restoreCloudBackup?(
+        request: RestoreCloudBackupRequest
+    ): Promise<CloudRestoreProgress | null>
+    getCloudRestoreProgress?(): Promise<CloudRestoreProgress | null>
     /** The Home's Access Clients, by Access Client ID. */
     listAccessClients?(): Promise<AccessClient[]>
     revokeAccessClient?(accessClientId: string): Promise<void>
@@ -144,6 +198,41 @@ export interface ControllerTransport {
         request: ServiceLogRequest,
         listener: ServiceLogTailListener
     ): Promise<ServiceLogTail>
+    /**
+     * Automations (NEM-410), for every Membership, on a Local link or over
+     * Relay. Only on a Controller whose session announces `automations`.
+     */
+    listAutomations?(): Promise<AutomationSummary[]>
+    /** What each Device reports and accepts. */
+    listDeviceStateFields?(): Promise<DeviceStateFields[]>
+    getAutomation?(automationId: string): Promise<Automation>
+    createAutomation?(automation: AutomationInput): Promise<Automation>
+    updateAutomation?(
+        automationId: string,
+        automation: AutomationInput
+    ): Promise<Automation>
+    deleteAutomation?(automationId: string): Promise<void>
+    setAutomationEnabled?(
+        automationId: string,
+        enabled: boolean
+    ): Promise<Automation>
+    /** Answers once the run starts; the run-finished push follows. */
+    runAutomationNow?(automationId: string): Promise<AutomationRun>
+    /** Newest first. Pass `nextCursor` back as `cursor` for older runs. */
+    listAutomationRuns?(
+        automationId: string,
+        page?: { cursor?: string; limit?: number }
+    ): Promise<AutomationRunsPage>
+    /** What needs attention for the caller's role. */
+    getAutomationAttention?(): Promise<AutomationAttention>
+    getHomeTimezone?(): Promise<HomeTimezone>
+    /** Owners only. */
+    setHomeTimezone?(timezone: string): Promise<HomeTimezone>
+    getHomeLocation?(): Promise<HomeLocation | null>
+    /** Owners only. Rounded to about 1 km before it is sent. */
+    setHomeLocation?(location: HomeLocation): Promise<HomeLocation>
+    /** Owners only. */
+    clearHomeLocation?(): Promise<void>
 }
 
 /** Hears a Service log tail's appended lines, then its one end. */

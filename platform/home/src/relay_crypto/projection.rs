@@ -4,13 +4,14 @@
 //! publishes it through its outbox ([`crate::pairing::routing`]). Convex
 //! routes Relay traffic on the latest projection per Membership, and Access
 //! Clients verify it against the Controller key they pinned at pairing. A
-//! projection carries routing facts only: no role, name or email. It names
-//! the Membership's Access Clients, so Convex accepts a Relay envelope only
-//! for an Access Client of the Account that posts it.
+//! projection carries routing facts only: no name or email. It names the
+//! Membership's Access Clients, so Convex accepts a Relay envelope only for
+//! an Access Client of the Account that posts it, and its role, so Convex
+//! can tell the Owners whose Plans decide Cloud backup (ADR-0050, NEM-462).
 //!
-//! The signed bytes are `lv_cat("nemu-membership-routing-v2", controllerId,
-//! u64be(identityEpoch), membershipId, accountId, state, u64be(sequence),
-//! lv_cat(accessClientIds...))`.
+//! The signed bytes are `lv_cat("nemu-membership-routing-v3", controllerId,
+//! u64be(identityEpoch), membershipId, accountId, state, role,
+//! u64be(sequence), lv_cat(accessClientIds...))`.
 //! The TypeScript twin is `@nemu/protocol/relay-crypto`'s `projection.ts`.
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
@@ -18,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use super::wire::{MAX_SAFE_INTEGER, b64url_decode_64, b64url_encode, lv_cat, u64_be};
 
-const PROJECTION_LABEL: &[u8] = b"nemu-membership-routing-v2";
+const PROJECTION_LABEL: &[u8] = b"nemu-membership-routing-v3";
 const MAX_ID_BYTES: usize = 256;
 /// The most Access Clients one projection names. Core names the newest ones
 /// when a Membership has more; the rest cannot use Relay.
@@ -40,6 +41,23 @@ impl MembershipRoutingState {
     }
 }
 
+/// The Membership's role. Only Owners' Plans count for Cloud backup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MembershipRoutingRole {
+    Owner,
+    Member,
+}
+
+impl MembershipRoutingRole {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            MembershipRoutingRole::Owner => "owner",
+            MembershipRoutingRole::Member => "member",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct MembershipProjection {
@@ -50,6 +68,7 @@ pub struct MembershipProjection {
     /// The Account's identity reference (its Clerk subject).
     pub account_id: String,
     pub state: MembershipRoutingState,
+    pub role: MembershipRoutingRole,
     /// Grows with every change this Controller publishes.
     pub sequence: u64,
     /// The Membership's Access Clients that may use Relay. Empty when ended.
@@ -88,6 +107,7 @@ impl MembershipProjection {
             self.membership_id.as_bytes(),
             self.account_id.as_bytes(),
             self.state.as_str().as_bytes(),
+            self.role.as_str().as_bytes(),
             &u64_be(self.sequence),
             &lv_cat(
                 &self

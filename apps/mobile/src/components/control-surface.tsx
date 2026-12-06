@@ -4,6 +4,7 @@ import { ChevronRight } from 'lucide-react-native'
 import { useState } from 'react'
 import { ActivityIndicator, Pressable, ScrollView, View } from 'react-native'
 
+import { AutomationBanners } from '~/components/automation-banners'
 import { useControllerSheet } from '~/components/controller-sheet'
 import { useHomeControl } from '~/components/home-control'
 import { LevelSlider } from '~/components/level-slider'
@@ -280,6 +281,7 @@ function SurfaceBody({ children }: { children: React.ReactNode }) {
             keyboardShouldPersistTaps="handled"
         >
             <ConnectionBanner />
+            <AutomationBanners />
             {notice ? (
                 <View
                     accessibilityLiveRegion="polite"

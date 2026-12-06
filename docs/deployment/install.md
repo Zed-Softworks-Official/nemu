@@ -65,8 +65,10 @@ Under `/opt/nemu`:
 - `volumes/postgres`, `volumes/matter`, `mosquitto/data` — Home data, as bind mounts so the Updater can snapshot them
 - `updater/` — the Updater wrapper, installed Updater binaries, the pinned release-signing key, and the installed Release (`installed-release.json`)
 - `log-reader/nemu-logs` — the Log reader binary from the Release
+- `archiver/nemu-archiver` — the Archiver binary from the Release
 - `run/updater.sock` — the Updater control socket
 - `run/logs.sock` — the Log reader socket
+- `run/archiver.sock` — the Archiver socket
 
 Core also keeps the Health trend journal (`NEMU_HEALTH_TREND_JOURNAL_PATH`) on the Docker named volume `core-data`, outside `/opt/nemu`, so a Rollback doesn't revert the last 24 hours of Controller health readings and a Home backup doesn't carry them. Core reads the host's CPU temperature and uptime from the `/sys` and `/proc` Docker already shows it, and the hardware model through a read-only mount of `/sys/firmware` (at `/run/nemu-host/firmware`). It measures the disk that holds PostgreSQL's data through a read-only mount of `volumes/postgres` (at `/run/nemu-host/postgres`, set as `NEMU_POSTGRES_DATA_DIR`).
 
@@ -117,7 +119,7 @@ Update status: `http://<host-ip>:6369`, served by the host Updater. It is read-o
 
 ## Updates
 
-A Home installs one **Release** at a time from its **Release channel**. A Release is a signed manifest naming the Platform version, the digest of every service image, the stack files, and the Updater and Log reader binaries. Moving the `:latest` or `:canary` image tags does not update a Home.
+A Home installs one **Release** at a time from its **Release channel**. A Release is a signed manifest naming the Platform version, the digest of every service image, the stack files, and the Updater, Log reader and Archiver binaries. Moving the `:latest` or `:canary` image tags does not update a Home.
 
 The Updater runs on the host as `nemu-updater.service`, outside the compose stack. systemd starts the Updater wrapper, which runs the installed Updater binary as a daemon. If that binary fails its startup check or exits three times within a minute, the wrapper starts the previous one. The daemon:
 
@@ -144,6 +146,17 @@ journalctl -u nemu-logs -f
 
 Zigbee devices stay on the radio across an install; Core rebuilds live state from MQTT. The installer adds `availability: enabled: true` to the Zigbee configuration if it is missing, so mains-powered devices are pinged after Core restarts.
 
+### Archiver
+
+The Archiver runs on the host as `nemu-archiver.service` and takes, encrypts and restores Home backups while the Home keeps running (ADR-0049). It runs as root, because it pauses adapter containers and reads the Home's stores. It listens on the Unix socket `/opt/nemu/run/archiver.sock`, owned by `nemu-core`'s user (uid 10001) with mode 0600. `nemu-core` reaches it through the `./run` mount that only it has. There is no TCP port, and no fallback wrapper: a broken Archiver shows up as failed backups, and the next Release replaces it. The Archiver and the Updater share one host lock, so a backup, a restore and an Update never overlap.
+
+Each Release carries the Archiver binary for both architectures. The installer installs it and enables `nemu-archiver.service`, and so does a re-run on an existing Home. After that, the Updater replaces the binary with each Release, writes and enables the unit the same way the installer does, and restarts it when the binary changed. Unlike the Log reader, the health gate doesn't wait for the Archiver. A Release that rolls back brings back the previous Archiver binary. A Release from before the Archiver leaves it alone.
+
+```bash
+systemctl status nemu-archiver
+journalctl -u nemu-archiver -f
+```
+
 ### Moving an existing Home off Watchtower
 
 Homes installed before the Updater run Watchtower, which only follows `nemu-core:latest`. Re-run the installer to move one onto the Updater:
@@ -164,7 +177,7 @@ A re-run on a Home that is already on a Release refreshes the wrapper, `.env`, a
 
 This is how Homes receive updates. A Home runs the Updater binary from its own Release, so the first Release that carries a given Updater change has to be installed by the previous Updater, or by the installer. That includes the first Release with a Log reader: the Updater that installs it predates the Log reader, so a Home that doesn't re-run the installer gets its Log reader with the Release after that.
 
-The manifest carries the Log reader binaries as the stack files `log-reader/amd64.base64` and `log-reader/arm64.base64`, not as a new field. Every Updater since 0.1.0 rejects a manifest field it doesn't know, but it skips a stack file path it doesn't know and never writes one to disk.
+The manifest carries the Log reader binaries as the stack files `log-reader/amd64.base64` and `log-reader/arm64.base64`, and the Archiver binaries as `archiver/amd64.base64` and `archiver/arm64.base64`, not as new fields. Every Updater since 0.1.0 rejects a manifest field it doesn't know, but it skips a stack file path it doesn't know and never writes one to disk.
 
 A push to `canary` whose `platform/` or `infra/prod/` differs from the newest Release candidate or promoted Release publishes the next Release candidate, such as `0.1.4-canary.1`. The workflow builds the Nemu images, freezes every service image at a digest, signs the Canary manifest, tags those images with the Platform version and `:canary`, and tags the commit `v0.MINOR.PATCH-canary.N`. Its GitHub release is a pre-release. A dashboard-only, marketing-only, or Convex-only push skips the publish. Vercel and Convex deploy on their own.
 
@@ -186,7 +199,7 @@ Bump-Platform-Minor: true
 
 **Advance.** Only the newest candidate for a target can be promoted. Advance before newer work lands to keep the current one promotable: cuts then continue on the next target. A commit carries at most one candidate and one Stable Release, so advance from a `canary` commit that has no candidate yet, for example one that changes only documentation. On a commit whose unfinished candidate was not an advance, the run is refused: finish that candidate without the option first. Combined with a minor bump, it starts the next minor target.
 
-**Promote.** Rebase-merge the `canary` → `master` PR, then promote. The run is refused unless the candidate exists, its platform trees match `master`, it is the newest candidate for its target, and its plain version is unused and newer than Stable. Nothing is rebuilt: the plain Release has the candidate's digests, stack files, and Updater binaries, and its tag is on the candidate's commit. It moves Stable and `:latest`, and also Canary and `:canary` unless Canary is already newer.
+**Promote.** Rebase-merge the `canary` → `master` PR, then promote. The run is refused unless the candidate exists, its platform trees match `master`, it is the newest candidate for its target, and its plain version is unused and newer than Stable. Nothing is rebuilt: the plain Release has the candidate's digests, stack files, and Updater binaries, and its tag is on the candidate's commit. It moves Stable and `:latest` only. Canary keeps serving the candidate, so Canary Homes are not offered the same build again (ADR-0047).
 
 **Hotfix.** For an urgent fix when Canary is not ready. It builds `master` as the next plain patch, moves Stable only, and opens a sync PR into `canary`. Merge that PR. Opening it needs **Settings → Actions → General → Allow GitHub Actions to create and approve pull requests**, which the organization can also disallow. Without it the run still succeeds, with a warning and a link in its summary for opening the PR from the pushed `sync/stable-<version>-to-canary` branch by hand. Candidates for the version it took can no longer be promoted, and the next cut moves past it. Homes running a candidate do not install it. Any other Stable run is refused, so Stable never gets an untested build by accident.
 

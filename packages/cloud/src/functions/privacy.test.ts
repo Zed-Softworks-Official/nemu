@@ -46,6 +46,8 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
         'membershipId',
         'accountId',
         'state',
+        /** Signed by the Controller, for Cloud backup entitlement (NEM-462). */
+        'role',
         'sequence',
         'accessClientIds',
         'signature',
@@ -86,7 +88,56 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
     ],
     /** A public network, kept only while the Claim window is open. */
     openClaimWindows: ['controllerId', 'publicNetwork', 'expiresAt'],
+    /**
+     * An Account's Clerk Plan (NEM-462), and when Clerk created the event
+     * that set it, so an older event never replaces it (NEM-486).
+     */
+    accountPlans: ['accountId', 'plan', 'eventAt', 'updatedAt'],
+    /**
+     * When Clerk deleted an Account, so a late Plan event can't bring its
+     * Plan back (NEM-493). Nothing else about the Account.
+     */
+    deletedAccounts: ['accountId', 'deletedAt'],
+    /** Whether an Owner switched Cloud backup on, and when it lapsed. */
+    cloudBackupHomes: ['controllerId', 'optedIn', 'lapsedAt'],
+    /**
+     * A Cloud backup: creation time, size, Release and Backup key
+     * generation (ADR-0050 amends ADR-0011), and where its sealed archive
+     * is stored. Never a key.
+     */
+    cloudBackups: [
+        'controllerId',
+        'createdAt',
+        'bytes',
+        'platformVersion',
+        'keyGeneration',
+        'storageId',
+    ],
+    /** A one-time download grant: only a hash of its token. */
+    cloudBackupGrants: [
+        'tokenHash',
+        'backupId',
+        'forControllerId',
+        'expiresAt',
+        'usedAt',
+    ],
 }
+
+/**
+ * Fields whose name looks like a credential but that cannot be used as one:
+ * a grant's token is kept only as a SHA-256, so a database read cannot
+ * redeem it.
+ */
+const NOT_CREDENTIALS = new Set(['cloudBackupGrants.tokenHash'])
+
+/** Names that could hold a Backup key or Recovery Key. */
+const KEY_NAME = /key|recovery|secret|seed|wrap/i
+
+/** Field names allowed despite matching KEY_NAME: not keys. */
+const NOT_KEYS = new Set([
+    'controllers.publicKey',
+    'cloudBackups.keyGeneration',
+])
 
 const CREDENTIAL_NAME = /token|session|grant|password|secret|bearer/i
 
@@ -163,9 +214,20 @@ describe('Convex tables', () => {
     test('have no field named like a credential', () => {
         for (const name of Object.keys(schema.tables)) {
             for (const field of tableFields(name)) {
+                if (NOT_CREDENTIALS.has(`${name}.${field}`)) continue
                 expect(CREDENTIAL_NAME.test(field), `${name}.${field}`).toBe(
                     false
                 )
+            }
+        }
+    })
+
+    test('have no field that could hold a Backup key or Recovery Key', () => {
+        for (const name of Object.keys(schema.tables)) {
+            for (const field of tableFields(name)) {
+                if (NOT_KEYS.has(`${name}.${field}`)) continue
+                if (RETIRED_FIELDS[name]?.includes(field)) continue
+                expect(KEY_NAME.test(field), `${name}.${field}`).toBe(false)
             }
         }
     })
@@ -421,3 +483,38 @@ function fieldNames(value: unknown): string {
     }
     return ''
 }
+
+/**
+ * Anything that signs, seals, opens or derives from a secret key. Convex
+ * only verifies what the Controller and Access Clients sign (ADR-0005,
+ * ADR-0009), and it never opens a Relay envelope (ADR-0001).
+ */
+const SECRET_KEY_OPERATION =
+    /^((sign|seal|open|issue)[A-Z]\w*|\w*Signer|\w*[Ss]ecret\w*|\w*PublicKey|cpace\w*|hpke\w*|deriveLocal\w*)$/
+
+function relayCryptoImports(source: string): string[] {
+    return [
+        ...source.matchAll(
+            /import\s*\{([^}]*)\}\s*from\s*'@nemu\/protocol\/relay-crypto'/g
+        ),
+    ].flatMap(([, names]) =>
+        (names ?? '')
+            .split(',')
+            .map((name) => name.replace(/^\s*type\s+/, '').trim())
+            .filter(Boolean)
+    )
+}
+
+describe('Convex keys', () => {
+    test('no Convex code signs, seals or opens anything', () => {
+        const uses = Object.entries(SOURCES)
+            .filter(([path]) => !/\.test\.ts$|\/_generated\//.test(path))
+            .flatMap(([path, source]) =>
+                relayCryptoImports(source as string)
+                    .filter((name) => SECRET_KEY_OPERATION.test(name))
+                    .map((name) => `${path}: ${name}`)
+            )
+
+        expect(uses).toEqual([])
+    })
+})

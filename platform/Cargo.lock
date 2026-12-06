@@ -54,6 +54,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "33ca55ee147b1926dbea904f50fe4902494e97bc742205abbbf10c709e43815f"
 
 [[package]]
+name = "archiver"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.0",
+ "chacha20poly1305",
+ "curve25519-dalek",
+ "diesel",
+ "ed25519-dalek",
+ "hkdf",
+ "libc",
+ "nemu-backup-format",
+ "nemu-db",
+ "rand 0.10.2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "thiserror 2.0.18",
+ "updater",
+]
+
+[[package]]
 name = "asn1-rs"
 version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1834,10 +1856,13 @@ dependencies = [
 name = "nemu"
 version = "0.2.2"
 dependencies = [
+ "archiver",
  "async-trait",
  "axum",
+ "base64 0.23.0",
  "bytes",
  "chrono",
+ "chrono-tz",
  "deadpool-diesel",
  "diesel",
  "dotenvy",
@@ -1884,6 +1909,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "nemu-backup-format"
+version = "0.0.0"
+dependencies = [
+ "base64 0.23.0",
+ "chacha20poly1305",
+ "curve25519-dalek",
+ "ed25519-dalek",
+ "hkdf",
+ "rand 0.10.2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "nemu-db"
 version = "0.0.0"
 dependencies = [
@@ -1914,6 +1956,7 @@ dependencies = [
  "hkdf",
  "hmac 0.13.0",
  "libc",
+ "nemu-backup-format",
  "nemu-db",
  "nemu-system",
  "rand 0.10.2",
@@ -1974,6 +2017,7 @@ dependencies = [
  "ed25519-dalek",
  "futures-util",
  "hex",
+ "http",
  "nemu-home",
  "nemu-protocol",
  "reqwest",

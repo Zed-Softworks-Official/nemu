@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM rust:1.100.0-bookworm AS builder
+FROM rust:1.100.1-bookworm AS builder
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libpq-dev pkg-config \
@@ -37,6 +37,10 @@ COPY platform/log-reader/Cargo.toml platform/log-reader/
 COPY platform/log-reader/src platform/log-reader/src
 COPY platform/local-link/Cargo.toml platform/local-link/
 COPY platform/local-link/src platform/local-link/src
+COPY platform/archiver/Cargo.toml platform/archiver/
+COPY platform/archiver/src platform/archiver/src
+COPY platform/backup-format/Cargo.toml platform/backup-format/
+COPY platform/backup-format/src platform/backup-format/src
 
 WORKDIR /src/platform
 

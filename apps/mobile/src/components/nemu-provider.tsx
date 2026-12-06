@@ -6,9 +6,13 @@ import {
     useConvexAuth,
     useQuery,
 } from '@nemu/cloud'
-import { pairOverLocalLink, type RelayApi } from '@nemu/controller'
+import {
+    type CloudBackupApi,
+    pairOverLocalLink,
+    type RelayApi,
+} from '@nemu/controller'
 import { useEffect, useMemo, useRef } from 'react'
-
+import { AttentionDismissalsContext } from '~/components/automation-banners'
 import {
     HomeSessionProvider,
     type HomeSessionServices,
@@ -20,6 +24,8 @@ import { browseMdns } from '~/lib/mdns-browser'
 import {
     createSecureAccessClientKeyStore,
     createSecureActiveHomeStore,
+    createSecureAttentionDismissalStore,
+    createSecureBackupKeyStore,
     createSecureHomeListStore,
     createSecureHomeSubnetStore,
     createSecureLastHostStore,
@@ -39,6 +45,15 @@ const relayApi: RelayApi = {
     responses: api.relay.responses,
     acknowledge: api.relay.acknowledge,
     membership: api.relay.membership,
+}
+
+// Restore a Home lists Cloud backups and asks Convex for a one-time
+// download grant for the new Controller; the key never goes through Convex.
+const cloudBackupApi: CloudBackupApi = {
+    listForHome: api.cloudBackups.listForHome,
+    listMine: api.cloudBackups.listMine,
+    downloadGrant: api.cloudBackups.downloadGrant,
+    remove: api.cloudBackups.remove,
 }
 
 export function NemuProvider(props: { children: React.ReactNode }) {
@@ -95,6 +110,8 @@ function AccountHomes(props: { accountId: string; children: React.ReactNode }) {
     const services = useMemo<HomeSessionServices>(
         () => ({
             accessClientKeyStore: createSecureAccessClientKeyStore(accountId),
+            backupKeyStore: createSecureBackupKeyStore(accountId),
+            cloudBackups: { convex, api: cloudBackupApi },
             activeHomeStore: createSecureActiveHomeStore(accountId),
             homeSubnetStore: createSecureHomeSubnetStore(accountId),
             typedAddressStore: createSecureTypedAddressStore(accountId),
@@ -119,16 +136,22 @@ function AccountHomes(props: { accountId: string; children: React.ReactNode }) {
         }),
         [accountId]
     )
+    const dismissals = useMemo(
+        () => createSecureAttentionDismissalStore(accountId),
+        [accountId]
+    )
 
     return (
-        <HomeSessionProvider
-            convex={convex}
-            homes={homes}
-            relayAllowed={isAuthenticated}
-            relayApi={relayApi}
-            services={services}
-        >
-            {props.children}
-        </HomeSessionProvider>
+        <AttentionDismissalsContext.Provider value={dismissals}>
+            <HomeSessionProvider
+                convex={convex}
+                homes={homes}
+                relayAllowed={isAuthenticated}
+                relayApi={relayApi}
+                services={services}
+            >
+                {props.children}
+            </HomeSessionProvider>
+        </AttentionDismissalsContext.Provider>
     )
 }

@@ -58,6 +58,67 @@ diesel::table! {
 }
 
 diesel::table! {
+    automation_runs (id) {
+        id -> Uuid,
+        automation_id -> Uuid,
+        started_by -> Jsonb,
+        chain_depth -> Int2,
+        due_at -> Timestamptz,
+        ran_at -> Nullable<Timestamptz>,
+        #[max_length = 16]
+        result -> Varchar,
+        #[max_length = 32]
+        skip_reason -> Nullable<Varchar>,
+        #[max_length = 16]
+        outcome -> Nullable<Varchar>,
+        actions -> Jsonb,
+        finished_at -> Nullable<Timestamptz>,
+    }
+}
+
+diesel::table! {
+    automation_trigger_marks (automation_id, trigger_id) {
+        automation_id -> Uuid,
+        trigger_id -> Uuid,
+        fingerprint -> Jsonb,
+        handled_until -> Timestamptz,
+    }
+}
+
+diesel::table! {
+    automations (id) {
+        id -> Uuid,
+        #[max_length = 100]
+        name -> Varchar,
+        enabled -> Bool,
+        needs_attention -> Nullable<Jsonb>,
+        #[max_length = 255]
+        created_by_account -> Nullable<Varchar>,
+        #[max_length = 255]
+        created_by_name -> Nullable<Varchar>,
+        #[max_length = 255]
+        last_edited_by_account -> Nullable<Varchar>,
+        #[max_length = 255]
+        last_edited_by_name -> Nullable<Varchar>,
+        created_at -> Timestamptz,
+        updated_at -> Timestamptz,
+        triggers -> Jsonb,
+        conditions -> Jsonb,
+        actions -> Jsonb,
+    }
+}
+
+diesel::table! {
+    backup_keys (generation) {
+        generation -> Int4,
+        public_key -> Bytea,
+        private_key -> Bytea,
+        recovery_wrap -> Nullable<Bytea>,
+        created_at -> Timestamptz,
+    }
+}
+
+diesel::table! {
     capability_constraint_revisions (capability_id, revision_id) {
         capability_id -> Uuid,
         #[max_length = 255]
@@ -145,6 +206,26 @@ diesel::table! {
 }
 
 diesel::table! {
+    cloud_backup_schedule (id) {
+        id -> Bool,
+        enabled -> Bool,
+        backup_minute -> Int4,
+        #[max_length = 16]
+        last_status -> Nullable<Varchar>,
+        #[max_length = 64]
+        last_status_code -> Nullable<Varchar>,
+        last_status_reason -> Nullable<Text>,
+        last_status_at -> Nullable<Timestamptz>,
+        last_success_at -> Nullable<Timestamptz>,
+        nights_without_success -> Int4,
+        last_night -> Nullable<Date>,
+        retry_at -> Nullable<Timestamptz>,
+        cleaned_generation -> Nullable<Int4>,
+        rotation_retry_at -> Nullable<Timestamptz>,
+    }
+}
+
+diesel::table! {
     command_outcomes (command_id) {
         #[max_length = 255]
         command_id -> Varchar,
@@ -159,6 +240,7 @@ diesel::table! {
         claimed_at -> Nullable<Timestamptz>,
         created_at -> Timestamptz,
         updated_at -> Timestamptz,
+        chain_depth -> Int2,
     }
 }
 
@@ -319,6 +401,15 @@ diesel::table! {
 }
 
 diesel::table! {
+    home_location (singleton) {
+        singleton -> Bool,
+        latitude -> Float8,
+        longitude -> Float8,
+        updated_at -> Timestamptz,
+    }
+}
+
+diesel::table! {
     home_meter_designation_periods (id) {
         id -> Uuid,
         effective_from -> Timestamptz,
@@ -358,6 +449,18 @@ diesel::table! {
         created_at -> Timestamptz,
         published_at -> Nullable<Timestamptz>,
         canary_published_at -> Nullable<Timestamptz>,
+    }
+}
+
+diesel::table! {
+    local_backups (id) {
+        id -> Uuid,
+        created_at -> Timestamptz,
+        saved_by_user_id -> Nullable<Text>,
+        saved_by_email -> Text,
+        bytes -> Int8,
+        platform_version -> Text,
+        key_generation -> Int4,
     }
 }
 
@@ -459,6 +562,8 @@ diesel::table! {
 
 diesel::joinable!(access_client_approvals -> members (member_id));
 diesel::joinable!(access_clients -> members (member_id));
+diesel::joinable!(automation_runs -> automations (automation_id));
+diesel::joinable!(automation_trigger_marks -> automations (automation_id));
 diesel::joinable!(capability_constraint_revisions -> capability_identities (capability_id));
 diesel::joinable!(capability_observation_keys -> capability_identities (capability_id));
 diesel::joinable!(capability_observations -> capability_identities (capability_id));
@@ -482,12 +587,17 @@ diesel::allow_tables_to_appear_in_same_query!(
     access_client_tombstones,
     access_clients,
     audit_records,
+    automation_runs,
+    automation_trigger_marks,
+    automations,
+    backup_keys,
     capability_constraint_revisions,
     capability_identities,
     capability_observation_keys,
     capability_observations,
     capability_recording_bounds,
     claim_window,
+    cloud_backup_schedule,
     command_outcomes,
     component_rooms,
     device_tombstones,
@@ -501,9 +611,11 @@ diesel::allow_tables_to_appear_in_same_query!(
     history_gaps,
     history_missing_intervals,
     history_retention_checkpoints,
+    home_location,
     home_meter_designation_periods,
     home_timezone_periods,
     invitation_outbox,
+    local_backups,
     members,
     membership_routing_outbox,
     meter_epochs,

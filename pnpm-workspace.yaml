@@ -25,19 +25,26 @@ catalog:
   react-dom: 19.3.0
   tailwindcss: ^4.1.12
   "@tailwindcss/postcss": ^4.1.12
-  postcss: ^8.5.3
+  postcss: ^8.5.34
   "@types/react": ~19.3.0
   "@types/react-dom": ~19.3.0
   "@types/node": ^22.13.10
   typescript: ^5.9.2
   next: ^16.4.6
-  "@clerk/nextjs": ^7.5.18
-  "@clerk/ui": ^1.25.2
+  "@clerk/nextjs": ^7.11.0
+  "@clerk/ui": ^1.47.2
   convex: ^1.51.0
 
 overrides:
   convex: "catalog:"
   utf-8-validate: 5.0.10
+  # react-native-worklets pins 0.88.0, but react-native 0.88.1 wants a matching metro-config peer.
+  "@react-native/metro-config": 0.88.1
+  # Older test-exclude pulls deprecated glob 7/10 and inflight through babel-plugin-istanbul.
+  test-exclude: ^8.0.0
+  # jsdom 26 pulls the deprecated whatwg-encoding; jest-environment-jsdom still asks for ^26.
+  # Stay on 29: jsdom 30+ drops the Node 22.13 and 24.3 minimums in the README.
+  jsdom: ^29.1.1
 
 minimumReleaseAgeExclude:
   - convex@1.51.0

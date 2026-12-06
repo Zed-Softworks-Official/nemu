@@ -69,5 +69,16 @@ export const systemStatusSchema = z.object({
         freeSpaceFloor: readingSchema,
     }),
     services: z.array(serviceReportSchema),
+    /**
+     * Whether the Controller clock is trustworthy (ADR-0048); Time triggers
+     * pause while it isn't. Absent from a Controller that predates it.
+     */
+    trustworthyTime: z.boolean().optional(),
+    /**
+     * A restore put this Home on another Controller, which retired this one
+     * (NEM-480): it no longer calls Convex. Absent from a Controller that
+     * predates it.
+     */
+    replaced: z.boolean().optional(),
 })
 export type SystemStatus = z.infer<typeof systemStatusSchema>

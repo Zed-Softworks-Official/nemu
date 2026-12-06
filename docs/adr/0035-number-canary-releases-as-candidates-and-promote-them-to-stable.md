@@ -2,6 +2,8 @@
 
 Accepted, shipped with the Publisher. Amends the Platform version and publishing rules of ADR-0028.
 
+Amended by ADR-0047: promotion moves Stable only. Canary keeps serving the candidate, so the sentences below about a promoted Release being served on both channels, and about promotion restarting Canary Homes, no longer apply.
+
 Canary publishes Release candidates numbered `0.MINOR.PATCH-canary.N`, with N starting at 1. Stable publishes plain Platform versions, `0.MINOR.PATCH`. Versions follow semver precedence: candidates order numerically by N and before their plain version. The major version stays at 0, and any other form is rejected. The channel is still not part of the version: a promoted Release is served on both channels.
 
 Promotion publishes a named Release candidate's unchanged build as a Stable Release. The candidate and its promotion are two Releases with one build. The promoted manifest keeps the candidate's digests, stack files, migrations, Updater binaries, and next pin. Only its Platform version and release notes change. A Hotfix Release is a separate, explicit Stable publish of a `master` build that was not a candidate.

@@ -43,6 +43,64 @@ header. An IPv4 address must match exactly; IPv6 matches on the /64 prefix.
 This header behaviour is not yet checked on a real deployment: confirm it on
 Canary before the dashboard relies on the listing.
 
+## Cloud backups and Plans (ADR-0050, NEM-462)
+
+A Home may keep Cloud backups while one of its Owners (an active `owner`
+route at the Home's current identity epoch) is on the Supporter or Whale
+Plan: Convex keeps the newest 2 or 7. Members' Plans never count. A Home
+that loses its entitlement stops uploading at once and keeps its backups
+restorable for 30 days; the hourly `sweep Cloud backups` cron deletes them
+after that. Opting out or deregistering deletes them at once.
+
+The Controller uploads the sealed archive straight to a Convex upload URL
+(`/backups/upload-url`), then records it (`/backups/record`). Owners list
+backups and get one-time, 10-minute download grants over the websocket
+(`cloudBackups:*`); `/backups/download?grant=` redirects to the stored file,
+so no archive streams through an HTTP action. Convex stores only a
+SHA-256 of a grant's token.
+
+Plans come from Clerk Billing webhooks at `/clerk/webhook`:
+
+1. In the Clerk dashboard, add a webhook endpoint
+   `https://<deployment>.convex.site/clerk/webhook` subscribed to
+   `subscription.created`, `subscription.updated`, `subscription.active`,
+   `subscription.pastDue` and `user.deleted`.
+2. `npx convex env set CLERK_WEBHOOK_SECRET whsec_…` with its signing
+   secret. Until it is set the endpoint answers 503, so Svix retries.
+3. Check the plan slugs in `CLERK_PLAN_SLUGS` (`src/lib/plans.ts`) match
+   the Clerk plans; any other slug counts as Community.
+
+Svix may deliver an event late, after a newer one, so a Plan event older
+than the stored Plan is ignored. `user.deleted` forgets the Account's Plan
+but keeps when Clerk deleted the Account (`deletedAccounts`, nothing else
+about it), so a Plan event from before the deletion can't bring it back.
+
+## A local Convex backend
+
+`convex-test` runs the functions in Vitest. For checks that need a real
+deployment, such as the claims of a Controller session JWT, start a
+self-hosted backend in Docker (`convex dev --local` is deprecated, and
+anonymous mode can't create a deployment with Convex CLI 1.51):
+
+```bash
+pnpm --filter @nemu/cloud backend:start   # start it if needed, push the functions
+pnpm --filter @nemu/cloud backend:stop    # remove it and everything it stored
+bash packages/cloud/scripts/local-backend.sh env
+```
+
+`start` can run again after a change to push it. The API listens on
+`127.0.0.1:3210` and HTTP actions on `127.0.0.1:3211`
+(`NEMU_CONVEX_LOCAL_PORT`, `NEMU_CONVEX_LOCAL_SITE_PORT`). `env` prints the
+admin key and site URL, and the deployment's `CLERK_WEBHOOK_SECRET` for
+signing test webhooks; source them to use `npx convex run`, `logs` or
+`data`, but push only through the script. It pushes a copy of the
+functions, kept under `~/.local/state/nemu/convex-local`
+(`NEMU_CONVEX_LOCAL_DIR`), with a throwaway Controller JWT key pair in place
+of the committed JWKS, so the backend accepts the sessions it issues.
+`CLERK_JWT_ISSUER_DOMAIN` is a placeholder unless `NEMU_CLERK_JWT_ISSUER_DOMAIN`
+names a Clerk instance. Core takes only an HTTPS site URL, so only Core's
+loopback test links reach this one.
+
 ## Migrations
 
 Deployments that ran an older release still hold data the current model

@@ -24,6 +24,11 @@ pub struct ControllerIdentity {
     pub keypair: ControllerKeypair,
     /// X25519 key, created and stored the same way.
     pub encryption_key: ControllerEncryptionKey,
+    /// The identity epoch this Controller instance started at, which it
+    /// states to Convex. Only a restore raises the epoch, and the restored
+    /// Core does so before it loads its identity
+    /// (`home_backups::keep_after_restore`).
+    pub identity_epoch: u64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -100,6 +105,7 @@ fn load_or_create_identity_sync(
         name,
         keypair,
         encryption_key,
+        identity_epoch: identity_epoch_on(conn)?,
     })
 }
 
@@ -202,9 +208,17 @@ pub fn set_string(conn: &mut PgConnection, key: &str, value: &str) -> Result<(),
 /// Controller instance.
 pub const INITIAL_IDENTITY_EPOCH: u64 = 1;
 
-/// The settings key a Home restore will bump (not built yet). Changing it
-/// republishes every Membership routing projection (`pairing::routing`).
+/// The settings key a Home restore raises (`home_backups::keep_after_restore`).
+/// Changing it republishes every Membership routing projection
+/// (`pairing::routing`).
 pub const IDENTITY_EPOCH_SETTING: &str = "identity_epoch";
+
+/// The Controller's current identity epoch, on `conn`.
+pub fn identity_epoch_on(conn: &mut PgConnection) -> Result<u64, String> {
+    Ok(get_string(conn, IDENTITY_EPOCH_SETTING)?
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(INITIAL_IDENTITY_EPOCH))
+}
 
 /// The Controller's current identity epoch. Access Clients learn it from
 /// the signed Membership routing projection, with the signed
@@ -215,13 +229,9 @@ pub async fn current_identity_epoch(state: &crate::Home) -> Result<u64, String> 
         .get()
         .await
         .map_err(|e| format!("db pool error: {e}"))?;
-    let stored = conn
-        .interact(|conn| get_string(conn, IDENTITY_EPOCH_SETTING))
+    conn.interact(identity_epoch_on)
         .await
-        .map_err(|e| format!("db interact error: {e}"))??;
-    Ok(stored
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(INITIAL_IDENTITY_EPOCH))
+        .map_err(|e| format!("db interact error: {e}"))?
 }
 
 /// The settings key holding the Controller ID Convex last accepted a

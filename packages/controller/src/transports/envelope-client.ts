@@ -6,12 +6,24 @@ import {
     type ApplyUpdateResponse,
     type ApprovedChannelHandoff,
     type AssignRoomRequest,
+    AUTOMATION_READ_REQUESTS,
+    type Automation,
+    type AutomationAttention,
+    type AutomationInput,
+    type AutomationRun,
+    type AutomationRunsPage,
+    type AutomationSummary,
     accessClientApprovalSchema,
     accessClientSchema,
     applyUpdateResponseSchema,
     approvedChannelHandoffSchema,
     assignRoomRequestSchema,
+    type BackupKeyReply,
+    type BackupList,
+    type BeginRestoreRequest,
     type ChannelHandoffRequest,
+    type CloudBackupStatus,
+    type CloudRestoreProgress,
     type CommandResult,
     type CommissionRequest,
     type CommissionResponse,
@@ -26,20 +38,25 @@ import {
     type Device,
     type DeviceCommand,
     type DeviceEvent,
+    type DeviceStateFields,
     type HealthTrendPage,
     type HistoryQuery,
     type HistoryQueryRead,
+    type HomeLocation,
     type HomeMeterDesignation,
     type HomeMeterDesignationSelection,
+    type HomeTimezone,
     type HouseholdMember,
     healthTrendPageSchema,
     historyQueryReadSchema,
     homeMeterDesignationResultSchema,
     householdMemberSchema,
     LOCAL_LINK_ONLY_REQUESTS,
+    type LocalBackupPiece,
     type LocalReleaseStatus,
     localReleaseStatusSchema,
     type MatterWifiResponse,
+    type MembershipRole,
     type PatchDeviceRequest,
     type PatchRoomRequest,
     type PermitJoinResponse,
@@ -51,9 +68,15 @@ import {
     type ReleaseChannel,
     type RenameDeviceRequest,
     type RenameRoomRequest,
+    type RestoreCloudBackupRequest,
+    type RestoreOutcome,
+    type RestorePiece,
+    type RestorePieceAnswer,
+    type RestoreUpload,
     type Room,
     renameDeviceRequestSchema,
     renameRoomRequestSchema,
+    roundCoordinate,
     type SaveMatterWifiRequest,
     type ServiceLogRequest,
     type ServiceLogSnapshot,
@@ -185,6 +208,15 @@ const RELAY_READS: ReadonlySet<ControllerRequest['type']> = new Set<
     'getHealthTrend',
     'getServiceLog',
     'openUpdaterLink',
+    'getBackupKey',
+    'listBackups',
+    'getRestoreOutcome',
+    'getCloudBackupStatus',
+    'getCloudRestoreProgress',
+    // Pieces go by offset, so sending one again changes nothing.
+    'readLocalBackup',
+    'uploadRestorePiece',
+    ...AUTOMATION_READ_REQUESTS,
 ])
 
 /**
@@ -430,7 +462,8 @@ export class EnvelopeClient implements ControllerTransport {
     async getSession(): Promise<SessionResponse> {
         const parsed = await this.request({ type: 'getSession' })
         if (parsed.message.type === 'session') {
-            return sessionResponseSchema.parse({ role: parsed.message.role })
+            const { type: _, ...session } = parsed.message
+            return sessionResponseSchema.parse(session)
         }
         this.throwIfCommandError(parsed, "read this session's role")
         throw new Error('Unexpected relay response for getSession')
@@ -789,6 +822,174 @@ export class EnvelopeClient implements ControllerTransport {
         throw new Error('Unexpected relay response for inviteMember')
     }
 
+    async setMemberRole(
+        memberId: string,
+        role: MembershipRole
+    ): Promise<HouseholdMember> {
+        return (
+            await this.expect(
+                { type: 'setMemberRole', memberId, role },
+                'member',
+                'change their role'
+            )
+        ).member
+    }
+
+    async getBackupKey(): Promise<BackupKeyReply> {
+        return await this.expect(
+            { type: 'getBackupKey' },
+            'backupKey',
+            'read the Backup key'
+        )
+    }
+
+    async listBackups(): Promise<BackupList> {
+        const { type: _, ...list } = await this.expect(
+            { type: 'listBackups' },
+            'backups',
+            'list backups'
+        )
+        return list
+    }
+
+    async deleteLocalBackup(backupId: string): Promise<void> {
+        await this.expect(
+            { type: 'deleteLocalBackup', backupId },
+            'localBackupDeleted',
+            'delete the backup record'
+        )
+    }
+
+    async saveLocalBackup(): Promise<{ downloadId: string }> {
+        const { downloadId } = await this.expect(
+            { type: 'saveLocalBackup' },
+            'localBackupStarted',
+            'save a backup'
+        )
+        return { downloadId }
+    }
+
+    async readLocalBackup(
+        downloadId: string,
+        offset: number
+    ): Promise<LocalBackupPiece> {
+        const { type: _, ...piece } = await this.expect(
+            { type: 'readLocalBackup', downloadId, offset },
+            'localBackupPiece',
+            'read the backup'
+        )
+        return piece
+    }
+
+    async beginRestore(request: BeginRestoreRequest): Promise<RestoreUpload> {
+        const { uploadId, pieceBytes } = await this.expect(
+            { type: 'beginRestore', ...request },
+            'restoreUpload',
+            'start the restore'
+        )
+        return { uploadId, pieceBytes }
+    }
+
+    async uploadRestorePiece(piece: RestorePiece): Promise<RestorePieceAnswer> {
+        const { type: _, ...answer } = await this.expect(
+            { type: 'uploadRestorePiece', ...piece },
+            'restoreProgress',
+            'send the backup'
+        )
+        return answer
+    }
+
+    async getRestoreOutcome(): Promise<RestoreOutcome | null> {
+        return (
+            await this.expect(
+                { type: 'getRestoreOutcome' },
+                'restoreOutcome',
+                'read the restore outcome'
+            )
+        ).restore
+    }
+
+    async getCloudBackupStatus(): Promise<CloudBackupStatus> {
+        return await this.cloudBackupStatus(
+            { type: 'getCloudBackupStatus' },
+            'read Cloud backup'
+        )
+    }
+
+    async setCloudBackup(on: boolean): Promise<CloudBackupStatus> {
+        return await this.cloudBackupStatus(
+            { type: 'setCloudBackup', on },
+            'turn Cloud backup on or off'
+        )
+    }
+
+    async setCloudBackupTime(time: string): Promise<CloudBackupStatus> {
+        return await this.cloudBackupStatus(
+            { type: 'setCloudBackupTime', time },
+            'set the Cloud backup time'
+        )
+    }
+
+    async backUpNow(): Promise<CloudBackupStatus> {
+        return await this.cloudBackupStatus(
+            { type: 'backUpNow' },
+            'take a Cloud backup'
+        )
+    }
+
+    private async cloudBackupStatus(
+        request: Extract<
+            ControllerRequest,
+            {
+                type:
+                    | 'getCloudBackupStatus'
+                    | 'setCloudBackup'
+                    | 'setCloudBackupTime'
+                    | 'backUpNow'
+            }
+        >,
+        action: string
+    ): Promise<CloudBackupStatus> {
+        const { type: _, ...status } = await this.expect(
+            request,
+            'cloudBackupStatus',
+            action
+        )
+        return status
+    }
+
+    async restoreCloudBackup(
+        request: RestoreCloudBackupRequest
+    ): Promise<CloudRestoreProgress | null> {
+        return (
+            await this.expect(
+                { type: 'restoreCloudBackup', ...request },
+                'cloudRestoreProgress',
+                'restore the Cloud backup'
+            )
+        ).progress
+    }
+
+    async getCloudRestoreProgress(): Promise<CloudRestoreProgress | null> {
+        return (
+            await this.expect(
+                { type: 'getCloudRestoreProgress' },
+                'cloudRestoreProgress',
+                'read the Cloud backup restore'
+            )
+        ).progress
+    }
+
+    async replaceRecoveryKey(): Promise<string> {
+        return (
+            await this.expect(
+                { type: 'replaceRecoveryKey' },
+                'recoveryKey',
+                'replace the Recovery Key'
+            )
+        ).recoveryKey
+    }
+
     async removeMember(memberId: string): Promise<void> {
         const parsed = await this.request({ type: 'removeMember', memberId })
         if (parsed.message.type === 'commandResult' && parsed.message.ok) {
@@ -882,6 +1083,175 @@ export class EnvelopeClient implements ControllerTransport {
         }
         this.throwIfCommandError(parsed, 'leave the Home')
         throw new Error('Unexpected relay response for leaveHome')
+    }
+
+    async listAutomations(): Promise<AutomationSummary[]> {
+        return (
+            await this.expect(
+                { type: 'listAutomations' },
+                'automations',
+                'list Automations'
+            )
+        ).automations
+    }
+
+    async listDeviceStateFields(): Promise<DeviceStateFields[]> {
+        return (
+            await this.expect(
+                { type: 'listDeviceStateFields' },
+                'deviceStateFields',
+                "read the Devices' state fields"
+            )
+        ).devices
+    }
+
+    async getAutomation(automationId: string): Promise<Automation> {
+        return (
+            await this.expect(
+                { type: 'getAutomation', automationId },
+                'automation',
+                'read the Automation'
+            )
+        ).automation
+    }
+
+    async createAutomation(automation: AutomationInput): Promise<Automation> {
+        return (
+            await this.expect(
+                { type: 'createAutomation', automation },
+                'automation',
+                'create the Automation'
+            )
+        ).automation
+    }
+
+    async updateAutomation(
+        automationId: string,
+        automation: AutomationInput
+    ): Promise<Automation> {
+        return (
+            await this.expect(
+                { type: 'updateAutomation', automationId, automation },
+                'automation',
+                'save the Automation'
+            )
+        ).automation
+    }
+
+    async deleteAutomation(automationId: string): Promise<void> {
+        await this.expect(
+            { type: 'deleteAutomation', automationId },
+            'automationDeleted',
+            'delete the Automation'
+        )
+    }
+
+    async setAutomationEnabled(
+        automationId: string,
+        enabled: boolean
+    ): Promise<Automation> {
+        return (
+            await this.expect(
+                { type: 'setAutomationEnabled', automationId, enabled },
+                'automation',
+                enabled ? 'enable the Automation' : 'disable the Automation'
+            )
+        ).automation
+    }
+
+    async runAutomationNow(automationId: string): Promise<AutomationRun> {
+        return (
+            await this.expect(
+                { type: 'runAutomationNow', automationId },
+                'automationRun',
+                'run the Automation'
+            )
+        ).run
+    }
+
+    async listAutomationRuns(
+        automationId: string,
+        page: { cursor?: string; limit?: number } = {}
+    ): Promise<AutomationRunsPage> {
+        const { runs, nextCursor } = await this.expect(
+            { type: 'listAutomationRuns', automationId, ...page },
+            'automationRuns',
+            "list the Automation's runs"
+        )
+        return { runs, nextCursor }
+    }
+
+    async getAutomationAttention(): Promise<AutomationAttention> {
+        const { items, timezone } = await this.expect(
+            { type: 'getAutomationAttention' },
+            'automationAttention',
+            'read what needs attention'
+        )
+        return { items, timezone }
+    }
+
+    async getHomeTimezone(): Promise<HomeTimezone> {
+        const { type: _, ...timezone } = await this.expect(
+            { type: 'getHomeTimezone' },
+            'homeTimezone',
+            'read the Home timezone'
+        )
+        return timezone
+    }
+
+    async setHomeTimezone(timezone: string): Promise<HomeTimezone> {
+        const { type: _, ...reply } = await this.expect(
+            { type: 'setHomeTimezone', timezone },
+            'homeTimezone',
+            'set the Home timezone'
+        )
+        return reply
+    }
+
+    async getHomeLocation(): Promise<HomeLocation | null> {
+        return (
+            await this.expect(
+                { type: 'getHomeLocation' },
+                'homeLocation',
+                'read the Home location'
+            )
+        ).location
+    }
+
+    async setHomeLocation(location: HomeLocation): Promise<HomeLocation> {
+        const { location: saved } = await this.expect(
+            {
+                type: 'setHomeLocation',
+                latitude: roundCoordinate(location.latitude),
+                longitude: roundCoordinate(location.longitude),
+            },
+            'homeLocation',
+            'set the Home location'
+        )
+        if (!saved) throw new Error('The Home location was not saved')
+        return saved
+    }
+
+    async clearHomeLocation(): Promise<void> {
+        await this.expect(
+            { type: 'clearHomeLocation' },
+            'homeLocation',
+            'clear the Home location'
+        )
+    }
+
+    /** Sends `message` and returns its reply of `type`, or throws the refusal. */
+    private async expect<T extends ControllerReply['type']>(
+        message: ControllerRequest,
+        type: T,
+        action: string
+    ): Promise<Extract<ControllerReply, { type: T }>> {
+        const parsed = await this.request(message)
+        if (parsed.message.type === type) {
+            return parsed.message as Extract<ControllerReply, { type: T }>
+        }
+        this.throwIfCommandError(parsed, action)
+        throw new Error(`Unexpected relay response for ${message.type}`)
     }
 
     private throwIfCommandError(parsed: RelayReply, action: string): void {

@@ -20,6 +20,7 @@
         "format": "biome format --write .",
         "check-types": "turbo run check-types",
         "test": "turbo run test",
+        "agent:check": "node --test scripts/agent-guardrails.test.mjs && node scripts/agent-guardrails.mjs",
         "infra": "bash scripts/infra.sh",
         "infra:full": "bash scripts/infra.sh --full",
         "infra:down": "docker compose -f docker-compose.dev.yml --profile matter down",
@@ -52,7 +53,7 @@
         "!(.agents)/**/*.{js,jsx,ts,tsx,json,css,html}": "biome check --write --no-errors-on-unmatched --files-ignore-unknown=true",
         "**/Dockerfile*": "bash scripts/hooks/hadolint.sh"
     },
-    "packageManager": "pnpm@12.21.0",
+    "packageManager": "pnpm@12.26.0",
     "engines": {
         "node": ">=18"
     }

@@ -32,6 +32,38 @@ export const serviceStatusLabel: Record<ServiceStatus, string> = {
     down: 'Down',
 }
 
+/** The Controller clock's Trustworthy time (ADR-0048), as a System status fact. */
+export type TrustworthyTimeFact = {
+    value: string
+    level: 'ok' | 'warning'
+    /** What it means for the Home, when it needs saying. */
+    note: string | null
+}
+
+/** How every surface words Trustworthy time; `null` for a Controller that predates it. */
+export function trustworthyTimeFact(
+    trustworthy: boolean | undefined
+): TrustworthyTimeFact | null {
+    if (trustworthy === undefined) return null
+    return trustworthy
+        ? { value: 'Synchronized', level: 'ok', note: null }
+        : {
+              value: 'Not synchronized',
+              level: 'warning',
+              note: 'Time-based Automations are paused until the Controller clock synchronizes.',
+          }
+}
+
+/**
+ * What every surface says when a restore retired this Controller (NEM-480),
+ * or `null` when it hasn't, or the Controller predates saying so.
+ */
+export function replacedNotice(replaced: boolean | undefined): string | null {
+    return replaced
+        ? 'This Controller was replaced: its Home was restored onto another Controller, so it no longer reaches Nemu’s cloud.'
+        : null
+}
+
 const SERVICE_LABELS: Record<string, string> = {
     core: 'Core',
     postgresql: 'PostgreSQL',

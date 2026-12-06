@@ -6,8 +6,29 @@ use uuid::Uuid;
 use crate::db::schema::command_outcomes;
 use crate::state::DbPool;
 
-pub(crate) fn dispatch_ttl() -> Duration {
+/// How long a Command may wait to be sent before it fails as
+/// `dispatch_expired`: [`crate::state::Home::command_dispatch_window`],
+/// which tests may shorten.
+pub fn dispatch_ttl() -> Duration {
     Duration::seconds(30)
+}
+
+/// When a Command is admitted, and how long it may then wait to be sent.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Admitted {
+    pub(crate) now: DateTime<Utc>,
+    pub(crate) dispatch_window: Duration,
+}
+
+impl Admitted {
+    /// Admitted at `now` with the usual dispatch window.
+    #[cfg(test)]
+    fn at(now: DateTime<Utc>) -> Self {
+        Self {
+            now,
+            dispatch_window: dispatch_ttl(),
+        }
+    }
 }
 
 pub(crate) fn confirmation_deadline() -> Duration {
@@ -62,7 +83,9 @@ struct Admission {
     device_id: Option<Uuid>,
     payload: JsonValue,
     available: bool,
+    chain_depth: u8,
     now: DateTime<Utc>,
+    dispatch_window: Duration,
 }
 
 #[derive(Debug, Clone, Queryable, Selectable)]
@@ -80,6 +103,8 @@ pub struct CommandRow {
     pub(crate) claimed_at: Option<DateTime<Utc>>,
     pub(crate) created_at: DateTime<Utc>,
     pub(crate) updated_at: DateTime<Utc>,
+    /// How many Automation runs led to the Command (ADR-0047).
+    pub(crate) chain_depth: i16,
 }
 
 impl CommandRow {
@@ -99,22 +124,20 @@ struct NewCommand {
     dispatch_expires_at: DateTime<Utc>,
     retain_until: DateTime<Utc>,
     claimed_at: Option<DateTime<Utc>>,
+    chain_depth: i16,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum AdmitDecision {
     Dispatch(CommandRow),
     Stored(CommandRow),
+    /// A retry found the Command's dispatch window over and ended it.
+    Expired(CommandRow),
 }
 
 pub fn valid_command_id(command_id: &str) -> bool {
     let command_id = command_id.trim();
     !command_id.is_empty() && command_id.chars().count() <= 255
-}
-
-/// A stored Command answers a retry. Only a new id is dispatched.
-pub(crate) fn answers_retry(decision: &AdmitDecision) -> bool {
-    matches!(decision, AdmitDecision::Stored(_))
 }
 
 pub(crate) async fn admit(
@@ -123,14 +146,17 @@ pub(crate) async fn admit(
     device_id: Option<Uuid>,
     payload: JsonValue,
     available: bool,
-    now: DateTime<Utc>,
+    chain_depth: u8,
+    admitted: Admitted,
 ) -> Result<AdmitDecision, String> {
     let admission = Admission {
         command_id: command_id.trim().to_string(),
         device_id,
         payload,
         available,
-        now,
+        chain_depth,
+        now: admitted.now,
+        dispatch_window: admitted.dispatch_window,
     };
     if !valid_command_id(&admission.command_id) {
         return Err("command id is invalid".to_string());
@@ -185,7 +211,7 @@ fn finish_existing(
         ))
         .returning(CommandRow::as_returning())
         .get_result(conn)?;
-        return Ok(AdmitDecision::Stored(row));
+        return Ok(AdmitDecision::Expired(row));
     }
     Ok(AdmitDecision::Stored(existing))
 }
@@ -214,9 +240,10 @@ fn insert_new(
             payload: admission.payload.clone(),
             outcome: outcome.as_str().to_string(),
             error_code,
-            dispatch_expires_at: admission.now + dispatch_ttl(),
+            dispatch_expires_at: admission.now + admission.dispatch_window,
             retain_until: admission.now + outcome_retention(),
             claimed_at: dispatch.then_some(admission.now),
+            chain_depth: i16::from(admission.chain_depth),
         })
         .on_conflict(command_outcomes::command_id)
         .do_nothing()
@@ -264,40 +291,40 @@ pub(crate) async fn mark_failed(
 
 /// Ends a Command its adapter reported as failed. An unrelated state report
 /// may have confirmed it while the adapter was still working, so that is
-/// corrected too. Returns whether the Command was updated.
+/// corrected too. Returns the Command when it was updated.
 pub(crate) async fn fail_from_adapter(
     pool: &DbPool,
     command_id: &str,
     device_id: Uuid,
     now: DateTime<Utc>,
-) -> Result<bool, String> {
+) -> Result<Option<CommandRow>, String> {
     let command_id = command_id.to_string();
     let conn = pool.get().await.map_err(|error| error.to_string())?;
-    let updated = conn
-        .interact(move |conn| {
-            diesel::update(
-                command_outcomes::table.filter(
-                    command_outcomes::command_id
-                        .eq(command_id)
-                        .and(command_outcomes::device_id.eq(device_id))
-                        .and(command_outcomes::outcome.eq_any([
-                            CommandOutcome::Accepted.as_str(),
-                            CommandOutcome::Confirmed.as_str(),
-                        ])),
-                ),
-            )
-            .set((
-                command_outcomes::outcome.eq(CommandOutcome::Failed.as_str()),
-                command_outcomes::error_code.eq(Some("failed")),
-                command_outcomes::claimed_at.eq(None::<DateTime<Utc>>),
-                command_outcomes::updated_at.eq(now),
-            ))
-            .execute(conn)
-        })
-        .await
-        .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string())?;
-    Ok(updated > 0)
+    conn.interact(move |conn| {
+        diesel::update(
+            command_outcomes::table.filter(
+                command_outcomes::command_id
+                    .eq(command_id)
+                    .and(command_outcomes::device_id.eq(device_id))
+                    .and(command_outcomes::outcome.eq_any([
+                        CommandOutcome::Accepted.as_str(),
+                        CommandOutcome::Confirmed.as_str(),
+                    ])),
+            ),
+        )
+        .set((
+            command_outcomes::outcome.eq(CommandOutcome::Failed.as_str()),
+            command_outcomes::error_code.eq(Some("failed")),
+            command_outcomes::claimed_at.eq(None::<DateTime<Utc>>),
+            command_outcomes::updated_at.eq(now),
+        ))
+        .returning(CommandRow::as_returning())
+        .get_result(conn)
+        .optional()
+    })
+    .await
+    .map_err(|error| error.to_string())?
+    .map_err(|error| error.to_string())
 }
 
 /// Records that MQTT publication returned. The claim stays live until the
@@ -362,11 +389,12 @@ async fn update_outcome(
     Ok(())
 }
 
+/// Confirms every Command the Device had accepted, and returns them.
 pub(crate) async fn confirm_accepted(
     pool: &DbPool,
     device_id: Uuid,
     now: DateTime<Utc>,
-) -> Result<(), String> {
+) -> Result<Vec<CommandRow>, String> {
     let conn = pool.get().await.map_err(|error| error.to_string())?;
     conn.interact(move |conn| {
         diesel::update(
@@ -381,12 +409,12 @@ pub(crate) async fn confirm_accepted(
             command_outcomes::error_code.eq(None::<String>),
             command_outcomes::updated_at.eq(now),
         ))
-        .execute(conn)
+        .returning(CommandRow::as_returning())
+        .get_results(conn)
     })
     .await
     .map_err(|error| error.to_string())?
-    .map_err(|error| error.to_string())?;
-    Ok(())
+    .map_err(|error| error.to_string())
 }
 
 pub(crate) async fn claim_pending(
@@ -422,11 +450,13 @@ pub(crate) async fn claim_pending(
     .map_err(|error| error.to_string())
 }
 
-pub async fn sweep(pool: &DbPool, now: DateTime<Utc>) -> Result<(), String> {
+/// Ends Commands past their dispatch window or confirmation deadline, and
+/// returns them; then deletes those past retention.
+pub(crate) async fn sweep(pool: &DbPool, now: DateTime<Utc>) -> Result<Vec<CommandRow>, String> {
     let deadline = now - confirmation_deadline();
     let conn = pool.get().await.map_err(|error| error.to_string())?;
     conn.interact(move |conn| {
-        diesel::update(
+        let mut ended = diesel::update(
             command_outcomes::table.filter(
                 command_outcomes::outcome
                     .eq(CommandOutcome::PendingDispatch.as_str())
@@ -439,8 +469,9 @@ pub async fn sweep(pool: &DbPool, now: DateTime<Utc>) -> Result<(), String> {
             command_outcomes::claimed_at.eq(None::<DateTime<Utc>>),
             command_outcomes::updated_at.eq(now),
         ))
-        .execute(conn)?;
-        diesel::update(
+        .returning(CommandRow::as_returning())
+        .get_results(conn)?;
+        let unconfirmed = diesel::update(
             command_outcomes::table.filter(
                 command_outcomes::outcome
                     .eq(CommandOutcome::Accepted.as_str())
@@ -452,10 +483,12 @@ pub async fn sweep(pool: &DbPool, now: DateTime<Utc>) -> Result<(), String> {
             command_outcomes::error_code.eq(Some("unconfirmed")),
             command_outcomes::updated_at.eq(now),
         ))
-        .execute(conn)?;
+        .returning(CommandRow::as_returning())
+        .get_results(conn)?;
+        ended.extend(unconfirmed);
         diesel::delete(command_outcomes::table.filter(command_outcomes::retain_until.le(now)))
             .execute(conn)?;
-        Ok::<(), diesel::result::Error>(())
+        Ok::<_, diesel::result::Error>(ended)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -484,30 +517,6 @@ pub async fn get(pool: &DbPool, command_id: &str) -> Result<Option<CommandRow>, 
 )]
 mod tests {
     use super::*;
-
-    #[test]
-    fn stored_commands_answer_retries_without_dispatch() {
-        let stored = AdmitDecision::Stored(sample("accepted"));
-        let fresh = AdmitDecision::Dispatch(sample("pending_dispatch"));
-        assert!(answers_retry(&stored));
-        assert!(!answers_retry(&fresh));
-    }
-
-    fn sample(outcome: &str) -> CommandRow {
-        let now = Utc::now();
-        CommandRow {
-            command_id: "cmd-1".into(),
-            device_id: None,
-            payload: JsonValue::Null,
-            outcome: outcome.into(),
-            error_code: None,
-            dispatch_expires_at: now,
-            retain_until: now,
-            claimed_at: None,
-            created_at: now,
-            updated_at: now,
-        }
-    }
 
     fn pool() -> DbPool {
         crate::db::test_pool()
@@ -559,6 +568,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
     async fn command_audit_diagnostic_ledger_survives_restart() {
+        let _ledger = crate::test_support::COMMAND_LEDGER.lock().await;
         let pool = pool();
         let device_id = insert_device(&pool).await;
         let now = Utc::now();
@@ -571,7 +581,8 @@ mod tests {
             Some(device_id),
             payload.clone(),
             true,
-            now,
+            0,
+            Admitted::at(now),
         )
         .await
         .unwrap();
@@ -596,11 +607,12 @@ mod tests {
             Some(device_id),
             payload.clone(),
             true,
-            now,
+            0,
+            Admitted::at(now),
         )
         .await
         .unwrap();
-        assert!(answers_retry(&retry));
+        assert!(matches!(retry, AdmitDecision::Stored(_)));
         assert!(table_count(&pool, "command_outcomes").await >= 1);
 
         sweep(&pool, now + dispatch_ttl() + Duration::seconds(1))
@@ -620,7 +632,8 @@ mod tests {
             Some(device_id),
             payload,
             true,
-            accepted_at,
+            0,
+            Admitted::at(accepted_at),
         )
         .await
         .unwrap();
@@ -659,7 +672,8 @@ mod tests {
             Some(device_id),
             refused_payload.clone(),
             true,
-            accepted_at,
+            0,
+            Admitted::at(accepted_at),
         )
         .await
         .unwrap();
@@ -668,15 +682,17 @@ mod tests {
             .unwrap();
         // Another Device's adapter report does not end this Command.
         assert!(
-            !fail_from_adapter(&pool, &refused_id, Uuid::new_v4(), accepted_at)
+            fail_from_adapter(&pool, &refused_id, Uuid::new_v4(), accepted_at)
                 .await
                 .unwrap()
+                .is_none()
         );
         // A late report never replaces `unconfirmed`.
         assert!(
-            !fail_from_adapter(&pool, &accepted_id, device_id, accepted_at)
+            fail_from_adapter(&pool, &accepted_id, device_id, accepted_at)
                 .await
                 .unwrap()
+                .is_none()
         );
         confirm_accepted(&pool, device_id, accepted_at)
             .await
@@ -685,6 +701,7 @@ mod tests {
             fail_from_adapter(&pool, &refused_id, device_id, accepted_at)
                 .await
                 .unwrap()
+                .is_some()
         );
         let refused = admit(
             &pool,
@@ -692,7 +709,8 @@ mod tests {
             Some(device_id),
             refused_payload,
             true,
-            accepted_at,
+            0,
+            Admitted::at(accepted_at),
         )
         .await
         .unwrap();

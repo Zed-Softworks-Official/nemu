@@ -9,41 +9,36 @@ use thiserror::Error;
 
 /// UTC bounds of one local day or month, tagged with the timezone that defined it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct CalendarBucket {
-    pub(crate) timezone: String,
-    pub(crate) start: DateTime<Utc>,
-    pub(crate) end: DateTime<Utc>,
-    pub(crate) partial: bool,
+pub struct CalendarBucket {
+    pub timezone: String,
+    pub start: DateTime<Utc>,
+    pub end: DateTime<Utc>,
+    pub partial: bool,
 }
 
 /// One prospective Home timezone. Bounds are UTC instants, half-open.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct TimezonePeriod {
-    pub(crate) timezone: String,
-    pub(crate) effective_from: DateTime<Utc>,
-    pub(crate) effective_until: Option<DateTime<Utc>>,
+pub struct TimezonePeriod {
+    pub timezone: String,
+    pub effective_from: DateTime<Utc>,
+    pub effective_until: Option<DateTime<Utc>>,
 }
 
 /// Closing the open period and opening the next one at a future midnight.
-/// No running route changes the Home timezone yet; tests cover the rule.
-#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct TimezoneChange {
-    pub(crate) closed: TimezonePeriod,
-    pub(crate) opened: TimezonePeriod,
+pub struct TimezoneChange {
+    pub closed: TimezonePeriod,
+    pub opened: TimezonePeriod,
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
-pub(super) enum CalendarError {
+pub enum CalendarError {
     #[error("unknown IANA timezone")]
     UnknownTimezone,
-    #[cfg(test)]
     #[error("timezone period is open")]
     OpenPeriod,
-    #[cfg(test)]
     #[error("timezone change was requested before the period started")]
     RequestBeforePeriod,
-    #[cfg(test)]
     #[error("timezone is unchanged")]
     UnchangedTimezone,
     #[error("local midnight does not exist")]
@@ -54,7 +49,7 @@ pub(super) enum CalendarError {
     InvalidPeriod,
 }
 
-pub(super) fn daily_bucket(
+pub fn daily_bucket(
     timezone: &str,
     instant: DateTime<Utc>,
 ) -> Result<CalendarBucket, CalendarError> {
@@ -63,7 +58,7 @@ pub(super) fn daily_bucket(
     natural_day(timezone, tz, date)
 }
 
-pub(super) fn monthly_bucket(
+pub fn monthly_bucket(
     timezone: &str,
     instant: DateTime<Utc>,
 ) -> Result<CalendarBucket, CalendarError> {
@@ -76,8 +71,7 @@ pub(super) fn monthly_bucket(
 
 /// A change requested at `requested_at` takes effect at the next midnight in
 /// `new_timezone`. The old period keeps its timezone and earlier bounds.
-#[cfg(test)]
-pub(super) fn schedule_timezone_change(
+pub fn schedule_timezone_change(
     current: &TimezonePeriod,
     new_timezone: &str,
     requested_at: DateTime<Utc>,
@@ -113,8 +107,7 @@ pub(super) fn schedule_timezone_change(
 
 /// Rebuilds every local day in a closed period. Days the period does not cover
 /// completely are partial. An open period has no finite end.
-#[cfg(test)]
-pub(super) fn daily_buckets(period: &TimezonePeriod) -> Result<Vec<CalendarBucket>, CalendarError> {
+pub fn daily_buckets(period: &TimezonePeriod) -> Result<Vec<CalendarBucket>, CalendarError> {
     let until = period.effective_until.ok_or(CalendarError::OpenPeriod)?;
     if until <= period.effective_from {
         return Err(CalendarError::InvalidPeriod);
@@ -150,7 +143,7 @@ pub(super) fn daily_buckets(period: &TimezonePeriod) -> Result<Vec<CalendarBucke
     Ok(buckets)
 }
 
-fn parse_timezone(timezone: &str) -> Result<Tz, CalendarError> {
+pub(crate) fn parse_timezone(timezone: &str) -> Result<Tz, CalendarError> {
     timezone.parse().map_err(|_| CalendarError::UnknownTimezone)
 }
 
@@ -202,13 +195,29 @@ fn next_month(date: NaiveDate) -> Result<NaiveDate, CalendarError> {
 
 /// Next local midnight strictly after `instant`. An exact midnight waits for
 /// the following one, so a timezone change does not take effect immediately.
-#[cfg(test)]
-fn next_local_midnight(tz: Tz, instant: DateTime<Utc>) -> Result<DateTime<Utc>, CalendarError> {
+/// When daylight saving skips that midnight, the change takes effect at the
+/// first instant that exists after it.
+pub fn next_local_midnight(tz: Tz, instant: DateTime<Utc>) -> Result<DateTime<Utc>, CalendarError> {
     let date = instant.with_timezone(&tz).date_naive();
-    local_midnight(tz, date.succ_opt().ok_or(CalendarError::DateOverflow)?)
+    let midnight = date
+        .succ_opt()
+        .ok_or(CalendarError::DateOverflow)?
+        .and_hms_opt(0, 0, 0)
+        .ok_or(CalendarError::DateOverflow)?;
+    // A skipped hour starts and ends on a whole minute in every zone tzdata
+    // knows, so the first minute that exists is the first instant that does.
+    (0..=MINUTES_PER_DAY)
+        .find_map(|minute| {
+            tz.from_local_datetime(&(midnight + chrono::Duration::minutes(minute)))
+                .earliest()
+        })
+        .map(|local| local.with_timezone(&Utc))
+        .ok_or(CalendarError::MissingLocalTime)
 }
 
-fn local_midnight(tz: Tz, date: NaiveDate) -> Result<DateTime<Utc>, CalendarError> {
+const MINUTES_PER_DAY: i64 = 24 * 60;
+
+pub fn local_midnight(tz: Tz, date: NaiveDate) -> Result<DateTime<Utc>, CalendarError> {
     match tz.with_ymd_and_hms(date.year(), date.month(), date.day(), 0, 0, 0) {
         chrono::LocalResult::Single(local) => Ok(local.with_timezone(&Utc)),
         chrono::LocalResult::Ambiguous(earliest, _) => Ok(earliest.with_timezone(&Utc)),
@@ -337,6 +346,27 @@ mod tests {
                 .unwrap();
         assert_eq!(following.opened.effective_from, utc(2026, 6, 17, 4, 0, 0));
         assert_ne!(following.opened.effective_from, utc(2026, 6, 16, 7, 0, 0));
+    }
+
+    #[test]
+    fn a_change_into_a_zone_whose_midnight_is_skipped_starts_at_the_first_instant_after_it() {
+        // Havana springs forward at midnight: 2026-03-08 00:00 never happens,
+        // and the clock reads 01:00 at 05:00 UTC.
+        let new_york = TimezonePeriod {
+            timezone: "America/New_York".to_owned(),
+            effective_from: utc(2026, 1, 1, 5, 0, 0),
+            effective_until: None,
+        };
+        let requested_at = utc(2026, 3, 7, 17, 0, 0);
+
+        let change = schedule_timezone_change(&new_york, "America/Havana", requested_at).unwrap();
+
+        assert_eq!(change.opened.effective_from, utc(2026, 3, 8, 5, 0, 0));
+        assert_eq!(
+            change.closed.effective_until,
+            Some(utc(2026, 3, 8, 5, 0, 0))
+        );
+        assert_eq!(change.opened.timezone, "America/Havana");
     }
 
     #[test]

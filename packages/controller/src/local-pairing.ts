@@ -16,10 +16,12 @@ import {
     pairResponseSchema,
 } from '@nemu/protocol'
 import {
+    b64urlDecode,
     LocalPairingError,
+    openFirstOwnerRecoveryKey,
     type PairingStart,
     type SealedPairRequest,
-    sealPairRequest,
+    sealPairRequestKeepingReplyKey,
     verifyPairingStart,
 } from '@nemu/protocol/relay-crypto'
 import type {
@@ -51,6 +53,13 @@ export type LocalPairingProgress = {
     onStep?: (step: LocalPairingStep) => void
     /** Aborting stops the run, including an approval wait. */
     signal?: AbortSignal
+    /**
+     * Called once, after the keys are kept, with the Home's new Recovery
+     * Key when this pairing claimed the Home as its first Owner (ADR-0012).
+     * Show it to the Owner once and keep it nowhere: the Controller never
+     * sends it again.
+     */
+    onRecoveryKey?: (recoveryKey: string) => void
 }
 
 export type PairLocallyInput = LocalPairingProgress & {
@@ -80,7 +89,8 @@ const DEFAULT_POLL_INTERVAL_MS = 2_000
 /** Past the approval's own expiry, the client stops waiting on its own. */
 const APPROVAL_EXPIRY_GRACE_MS = 30_000
 
-function refusal(error: LocalPairingError): ApiError {
+/** What a client tells the Owner when a signed start doesn't verify. */
+export function pairingStartRefusal(error: LocalPairingError): ApiError {
     switch (error.code) {
         case 'wrong_home':
             return new ApiError(
@@ -168,7 +178,7 @@ export async function pairOver(
             controllerId: input.controllerId,
         })
     } catch (error) {
-        if (error instanceof LocalPairingError) throw refusal(error)
+        if (error instanceof LocalPairingError) throw pairingStartRefusal(error)
         throw error
     }
 
@@ -176,7 +186,7 @@ export async function pairOver(
     const pairingToken = await requestPairingToken(input.getToken)
     throwIfAborted(signal)
     const keys = await input.keyStore.generate()
-    const sealed = await sealPairRequest({
+    const { sealed, replyKey } = await sealPairRequestKeepingReplyKey({
         start,
         request: {
             pairingToken,
@@ -201,7 +211,42 @@ export async function pairOver(
                   input
               )
 
-    return await keep(paired, start, keys, input.keyStore)
+    const recoveryKey =
+        reply.outcome === 'paired' && reply.recoveryKey
+            ? firstOwnerRecoveryKey(
+                  reply.recoveryKey,
+                  replyKey,
+                  start.controllerId,
+                  reply.accessClientId
+              )
+            : null
+    const enrollment = await keep(paired, start, keys, input.keyStore)
+    if (recoveryKey) input.onRecoveryKey?.(recoveryKey)
+    return enrollment
+}
+
+/** Opens the Recovery Key a First-Owner claim's reply carries. */
+function firstOwnerRecoveryKey(
+    sealed: string,
+    replyKey: Uint8Array,
+    controllerId: string,
+    accessClientId: string
+): string {
+    const bytes = b64urlDecode(sealed)
+    try {
+        if (!bytes) throw new Error('not base64url')
+        return openFirstOwnerRecoveryKey({
+            replyKey,
+            controllerId,
+            accessClientId,
+            sealed: bytes,
+        })
+    } catch {
+        throw new ApiError(
+            'protocol_mismatch',
+            'The Controller sent a Recovery Key this device could not read'
+        )
+    }
 }
 
 async function keep(

@@ -38,7 +38,10 @@ export class ApiError extends Error {
 /** The client holds no connection to the Home, so nothing was sent. */
 export const NOT_CONNECTED_ERROR_CODE = 'not_connected'
 
-/** Core refuses a new Command with this while an Update holds maintenance. */
+/**
+ * Core refuses a new Command with this in Maintenance mode: while an Update
+ * or a Home restore runs, never for a Home backup.
+ */
 export const MAINTENANCE_ERROR_CODE = 'maintenance'
 
 /** This device is not connected to the Relay, whatever the Controller does. */
@@ -293,8 +296,22 @@ export type InviteMemberRequest = z.infer<typeof inviteMemberRequestSchema>
 export const sessionRoleSchema = z.enum(['owner', 'member'])
 export type SessionRole = z.infer<typeof sessionRoleSchema>
 
-/** The body of the `session` reply to a `getSession` request. */
-export const sessionResponseSchema = z.object({ role: sessionRoleSchema })
+/**
+ * What a Controller supports beyond the baseline protocol, announced in the
+ * session. `automations` covers Automations, the Home timezone and the Home
+ * location (NEM-410). A client ignores names it doesn't know.
+ */
+export const CONTROLLER_FEATURES = ['automations'] as const
+export type ControllerFeature = (typeof CONTROLLER_FEATURES)[number]
+
+/**
+ * The body of the `session` reply to a `getSession` request. An older
+ * Controller sends no `features`, which reads as none.
+ */
+export const sessionResponseSchema = z.object({
+    role: sessionRoleSchema,
+    features: z.array(z.string()).default([]),
+})
 export type SessionResponse = z.infer<typeof sessionResponseSchema>
 
 export const releaseChannelSchema = z.enum(['stable', 'canary'])

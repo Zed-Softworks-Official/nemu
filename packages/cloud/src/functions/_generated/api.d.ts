@@ -8,6 +8,8 @@
  * @module
  */
 
+import type * as clerk from '../clerk.js'
+import type * as cloudBackups from '../cloudBackups.js'
 import type * as controllerJwtActions from '../controllerJwtActions.js'
 import type * as controllers from '../controllers.js'
 import type * as crons from '../crons.js'
@@ -24,6 +26,8 @@ import type {
 } from 'convex/server'
 
 declare const fullApi: ApiFromModules<{
+    clerk: typeof clerk
+    cloudBackups: typeof cloudBackups
     controllerJwtActions: typeof controllerJwtActions
     controllers: typeof controllers
     crons: typeof crons

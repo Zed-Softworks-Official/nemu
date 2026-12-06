@@ -82,7 +82,7 @@ Repo: <abs path> Base: <sha> Intent: <intent> Out of scope: <scope> Checks: <res
 See: git diff <base> [-- <paths>]; git status --short (read untracked).
 Use the Graphify MCP tools before grep for callers and impact. Read
 surrounding code. Find bugs, broken callers, mismatch with intent.
-Read the Privacy section of AGENTS.md. Any breach of it is a blocker, for
+Read the privacy ADRs (docs/adr 0001, 0005, 0009, 0011). Any breach is a blocker, for
 example readable Home data reaching Convex, a private key leaving the
 Controller, or Device identifiers or state in cloud logs.
 Skip style unless it hides a bug. Hold to the smallest change. Flag code,

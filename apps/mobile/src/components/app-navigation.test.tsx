@@ -39,6 +39,13 @@ jest.mock('~/components/home-control', () => ({
     HomeControlProvider: ({ children }: { children: React.ReactNode }) =>
         children,
 }))
+// The Controller announces Automations, so the drawer links to them.
+jest.mock('@nemu/controller', () => ({
+    useControllerFeature: () => true,
+}))
+jest.mock('~/components/home-switcher', () => ({
+    HomeSwitcher: () => null,
+}))
 jest.mock('~/components/updating-page', () => ({
     UpdatingGate: ({ children }: { children: React.ReactNode }) => children,
 }))
@@ -78,6 +85,8 @@ const app = {
     '(app)/(tabs)/(devices)/devices': tabRoot('Devices tab'),
     '(app)/(tabs)/(energy)/energy': tabRoot('Energy tab'),
     '(app)/(tabs)/(home,devices,energy)/rooms': stub('Rooms screen'),
+    '(app)/(tabs)/(home,devices,energy)/automations':
+        stub('Automations screen'),
     '(app)/(tabs)/(home,devices,energy)/account': stub('Account screen'),
     '(app)/(tabs)/(home,devices,energy)/settings': stub('Settings screen'),
     '(app)/(tabs)/(home,devices,energy)/system': stub('System screen'),
@@ -94,6 +103,7 @@ async function openFromDrawer(label: string) {
 describe('Signed-in navigation', () => {
     it.each([
         ['Rooms', 'rooms'],
+        ['Automations', 'automations'],
         ['Settings', 'settings'],
         ['Account', 'account'],
         ['System', 'system'],

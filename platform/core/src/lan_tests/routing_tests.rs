@@ -22,7 +22,8 @@ use nemu_home::pairing::routing::{
     ProjectionSink, PublishOutcome, ROUTING_EPOCH_SETTING, publish_pending,
 };
 use nemu_home::relay_crypto::projection::{
-    MembershipProjection, MembershipRoutingState, SignedMembershipProjection, verify_projection,
+    MembershipProjection, MembershipRoutingRole, MembershipRoutingState,
+    SignedMembershipProjection, verify_projection,
 };
 use nemu_relay::handler::IDENTITY_EPOCH_SETTING;
 
@@ -58,7 +59,7 @@ impl FakeConvex {
         self.latest.lock().unwrap().get(membership_id).cloned()
     }
 
-    fn received(&self) -> Vec<MembershipProjection> {
+    pub(super) fn received(&self) -> Vec<MembershipProjection> {
         self.received.lock().unwrap().clone()
     }
 }
@@ -144,8 +145,9 @@ async fn pairing_the_first_owner_publishes_a_signed_active_projection() {
         routing(&projection),
         ("owner-1", MembershipRoutingState::Active, 1)
     );
-    // Routing facts only: the wire form has nothing else to carry a role,
-    // name or email in.
+    assert_eq!(projection.role, MembershipRoutingRole::Owner);
+    // Routing facts and the role only: the wire form has nothing else to
+    // carry a name or email in.
     let wire = serde_json::to_value(&projection).unwrap();
     let mut fields: Vec<_> = wire.as_object().unwrap().keys().cloned().collect();
     fields.sort();
@@ -157,6 +159,7 @@ async fn pairing_the_first_owner_publishes_a_signed_active_projection() {
             "controllerId",
             "identityEpoch",
             "membershipId",
+            "role",
             "sequence",
             "state"
         ]
@@ -187,6 +190,45 @@ async fn accepting_an_invitation_publishes_the_new_membership() {
         routing(&convex.latest(&guest.membership_id).unwrap()),
         ("guest-1", MembershipRoutingState::Active, 1)
     );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn promoting_and_demoting_republish_the_membership_with_its_role() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = routed_home().await;
+    let convex = FakeConvex::for_home(&home);
+    let owner = pair(&home, 66, identity_body("owner-1", "owner@example.com")).await;
+    home.member(Some("member-1"), "member@example.com", "member", "active")
+        .await;
+    let member = pair(&home, 67, identity_body("member-1", "member@example.com")).await;
+    drain(&home, &convex).await;
+    let role = |convex: &FakeConvex| convex.latest(&member.membership_id).unwrap().role;
+    assert_eq!(role(&convex), MembershipRoutingRole::Member);
+
+    let promote = json!({
+        "type": "setMemberRole", "memberId": member.membership_id, "role": "owner",
+    });
+    let reply = home.ask(&owner, promote).await;
+    assert_eq!(reply["member"]["role"], "owner", "{reply}");
+    assert_eq!(drain(&home, &convex).await, 1);
+    assert_eq!(role(&convex), MembershipRoutingRole::Owner);
+    // Still routed as before.
+    assert_eq!(
+        convex
+            .latest(&member.membership_id)
+            .unwrap()
+            .access_client_ids,
+        std::slice::from_ref(&member.access_client_id)
+    );
+
+    let demote = json!({
+        "type": "setMemberRole", "memberId": member.membership_id, "role": "member",
+    });
+    let reply = home.ask(&owner, demote).await;
+    assert_eq!(reply["member"]["role"], "member", "{reply}");
+    drain(&home, &convex).await;
+    assert_eq!(role(&convex), MembershipRoutingRole::Member);
 }
 
 #[tokio::test]

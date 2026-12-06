@@ -24,4 +24,18 @@ crons.interval(
     {}
 )
 
+crons.interval(
+    'sweep Cloud backups',
+    { hours: 1 },
+    internal.cloudBackups.sweep,
+    {}
+)
+
+crons.interval(
+    'forget deleted Accounts',
+    { hours: 24 },
+    internal.clerk.pruneDeletedAccounts,
+    {}
+)
+
 export default crons
