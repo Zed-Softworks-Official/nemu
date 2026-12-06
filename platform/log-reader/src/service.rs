@@ -47,7 +47,15 @@ impl Service {
 
 #[cfg(test)]
 mod tests {
-    use super::Service;
+    use super::{Origin, Service};
+
+    #[test]
+    fn reads_the_archiver_from_its_journal() {
+        assert_eq!(
+            Service::Archiver.origin(),
+            Origin::Journald("nemu-archiver.service")
+        );
+    }
 
     /// Core's `LoggedService` and the protocol's `loggedServiceSchema` read
     /// the same file.
