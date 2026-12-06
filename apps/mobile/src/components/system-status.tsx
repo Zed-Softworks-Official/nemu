@@ -7,6 +7,7 @@ import {
     hasServiceLog,
     levelLabel,
     releaseChannelLabel,
+    replacedNotice,
     serviceLabel,
     serviceStatusLabel,
     trustworthyTimeFact,
@@ -154,8 +155,12 @@ function Readings({
 }) {
     const { identity, host, storage, services } = last.status
     const clock = trustworthyTimeFact(last.status.trustworthyTime)
+    const replaced = replacedNotice(last.status.replaced)
     return (
         <View className={cn('gap-6', stale && 'opacity-60')}>
+            {replaced ? (
+                <Text className="text-destructive text-sm">{replaced}</Text>
+            ) : null}
             {stale ? (
                 <Text className="text-muted-foreground text-sm">
                     Last updated{' '}

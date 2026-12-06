@@ -158,6 +158,18 @@ describe('System page', () => {
         ).toBeInTheDocument()
     })
 
+    it('says when a restore replaced this Controller', async () => {
+        const controller = home()
+        controller.systemStatus.replaced = true
+        renderWithController(<SystemDashboard />, controller)
+
+        expect(
+            await screen.findByText(
+                'This Controller was replaced: its Home was restored onto another Controller, so it no longer reaches Nemu’s cloud.'
+            )
+        ).toBeInTheDocument()
+    })
+
     it('leaves the clock out for a Controller that predates Trustworthy time', async () => {
         const controller = home()
         delete controller.systemStatus.trustworthyTime

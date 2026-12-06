@@ -7,6 +7,7 @@ import {
     formatSince,
     formatUsage,
     levelLabel,
+    replacedNotice,
     serviceLabel,
     serviceStatusLabel,
     trustworthyTimeFact,
@@ -127,5 +128,19 @@ describe('Trustworthy time', () => {
 
     it('shows nothing for a Controller that predates it', () => {
         assert.equal(trustworthyTimeFact(undefined), null)
+    })
+})
+
+describe('A replaced Controller', () => {
+    it('says a restore put its Home on another Controller', () => {
+        assert.equal(
+            replacedNotice(true),
+            'This Controller was replaced: its Home was restored onto another Controller, so it no longer reaches Nemu’s cloud.'
+        )
+    })
+
+    it('says nothing otherwise, or for a Controller that predates it', () => {
+        assert.equal(replacedNotice(false), null)
+        assert.equal(replacedNotice(undefined), null)
     })
 })
