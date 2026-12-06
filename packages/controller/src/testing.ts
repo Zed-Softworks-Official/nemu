@@ -2082,6 +2082,12 @@ export class FakeTransport implements ControllerTransport {
         if (!member) {
             throw new SignedRefusal('member_not_found', 'No such member', 404)
         }
+        // As Core: a Member removes only themselves.
+        const callerUserId = this.controller.accessClients.find(
+            (client) => client.id === this.accessClientId
+        )?.userId
+        const isSelf = member.userId !== null && member.userId === callerUserId
+        if (!isSelf) this.controller.requireOwner()
         const activeOwner =
             member.role === 'owner' && member.status === 'active'
         const activeOwners = members.filter(
@@ -2128,6 +2134,10 @@ export class FakeTransport implements ControllerTransport {
         )
         this.controller.revokeAccessClient(accessClientId)
         this.controller.revokedAccessClients.push(accessClientId)
+        // As Core, which deletes the revoked device.
+        this.controller.accessClients = accessClients.filter(
+            (client) => client.id !== accessClientId
+        )
         if (ownersDevice) this.controller.rotateBackupKey()
     }
 

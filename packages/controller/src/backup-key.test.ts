@@ -294,6 +294,30 @@ describe('The fake rotates the Backup key when an Owner goes, as Core does', () 
 
         await connection.revokeAccessClient('cleo-phone')
         assert.equal(controller.backupKey.generation, 2)
+        // Core deletes a revoked device, as the fake does.
+        assert.deepEqual(controller.accessClients, [])
+    })
+
+    it('a Member removes only themselves', async () => {
+        const controller = household()
+        controller.role = 'member'
+        controller.accessClients.push({
+            id: 'client-a',
+            label: 'Ben’s laptop',
+            createdAt: '2026-01-01T00:00:00.000Z',
+            lastSeenAt: null,
+            userId: MEMBER.userId,
+        })
+        const connection = await connected('lan', controller)
+
+        await assert.rejects(connection.removeMember(OTHER_OWNER.id), {
+            code: 'owner_required',
+        })
+        await connection.removeMember(MEMBER.id)
+        assert.deepEqual(
+            controller.members.map((member) => member.id),
+            [OWNER.id, OTHER_OWNER.id, PENDING_OWNER.id]
+        )
     })
 
     it('when an Owner leaves or revokes their own device, but not a Member', async () => {

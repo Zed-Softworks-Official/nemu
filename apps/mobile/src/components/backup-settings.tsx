@@ -1,4 +1,9 @@
-import { saveLocalBackup, useController } from '@nemu/controller'
+import {
+    backupKeyChangedSinceSeen,
+    OLD_FILES_KEEP_OLD_KEY,
+    saveLocalBackup,
+    useController,
+} from '@nemu/controller'
 import type { CloudBackupStatus } from '@nemu/protocol'
 import { useCallback, useEffect, useState } from 'react'
 import { View } from 'react-native'
@@ -8,6 +13,7 @@ import { OwnerOnly } from '~/components/membership-role'
 import { Button } from '~/components/ui/button'
 import { Text } from '~/components/ui/text'
 import { shareBackupFile } from '~/lib/backup-file'
+import { phoneBackupKeySeenStore } from '~/lib/backup-key-seen'
 import { errorMessage, isConnected } from '~/lib/connection'
 
 type Read =
@@ -24,7 +30,8 @@ type Save =
 /**
  * Backups for Owners (NEM-464): the Last backup status, Back up now, the
  * banner after three nights without a Cloud backup, and saving a backup
- * file through the share sheet on the Home network. The rest of backup
+ * file through the share sheet on the Home network, and, once, that the
+ * Backup key changed since this phone last looked. The rest of backup
  * settings live on the dashboard's Backups page. Members see none of it.
  */
 export function BackupSettings() {
@@ -44,6 +51,23 @@ function OwnerBackups() {
     const [busy, setBusy] = useState(false)
     const [actionError, setActionError] = useState<string | null>(null)
     const [save, setSave] = useState<Save>({ kind: 'idle' })
+    const [keyChanged, setKeyChanged] = useState(false)
+    const controllerId = status.controllerId
+
+    useEffect(() => {
+        if (!live || !controllerId) return
+        let current = true
+        backupKeyChangedSinceSeen({
+            connection,
+            controllerId,
+            store: phoneBackupKeySeenStore(),
+        }).then((changed) => {
+            if (current && changed) setKeyChanged(true)
+        })
+        return () => {
+            current = false
+        }
+    }, [connection, controllerId, live])
 
     useEffect(() => {
         if (!live) return
@@ -104,6 +128,14 @@ function OwnerBackups() {
             <Text className="font-semibold text-foreground text-lg">
                 Backups
             </Text>
+            {keyChanged ? (
+                <View className="gap-1 rounded-sm border border-border p-3">
+                    <Text className="font-medium">The Backup key changed.</Text>
+                    <Text className="text-muted-foreground text-sm">
+                        {OLD_FILES_KEEP_OLD_KEY}
+                    </Text>
+                </View>
+            ) : null}
             {!live ? (
                 <Text className="text-muted-foreground text-sm">
                     Connect to {home} to see its backups.
