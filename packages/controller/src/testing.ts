@@ -104,7 +104,11 @@ import type { ChannelHandoffGrant } from './channel-handoff.ts'
 import type { ControllerConnectors } from './connection.ts'
 import { FakeAutomations } from './fake-automations.ts'
 import type { FakeCloud } from './fake-cloud.ts'
+import type { FakePairingController } from './fake-pairing-controller.ts'
 import { isAnotherControllersBackup } from './home-backups.ts'
+import { FakeLinkController } from './transports/fake-local-link.ts'
+import { dataChannelPipe } from './transports/link-pipes.ts'
+import { LocalLink } from './transports/local-link.ts'
 import type {
     ControllerTransport,
     ServiceLogTail,
@@ -315,6 +319,8 @@ export class FakeController {
         lastBackup: null,
         lastSuccessAt: null,
     }
+    /** Nights in a row without a Cloud backup; Owners see a banner at 3. */
+    nightsWithoutCloudBackup = 0
     /** A Cloud backup restore before the Archiver took it; Core forgets it on restart. */
     cloudRestoreProgress: CloudRestoreProgress | null = null
     /** @internal */
@@ -899,8 +905,8 @@ export class FakeController {
             timezone: null,
             nextBackupAt: null,
             running: false,
-            nightsWithoutSuccess: 0,
-            banner: false,
+            nightsWithoutSuccess: this.nightsWithoutCloudBackup,
+            banner: this.nightsWithoutCloudBackup >= 3,
             cloud: this.cloud?.status(this.controllerId) ?? null,
         }
     }
@@ -2042,10 +2048,14 @@ export class FakeTransport implements ControllerTransport {
                 409
             )
         }
-        const demoted = member.role === 'owner' && role === 'member'
-        member.role = role
-        if (demoted) this.controller.rotateBackupKey()
-        return structuredClone(member)
+        const changed = { ...member, role }
+        this.controller.members = members.map((m) =>
+            m.id === memberId ? changed : m
+        )
+        if (member.role === 'owner' && role === 'member') {
+            this.controller.rotateBackupKey()
+        }
+        return structuredClone(changed)
     }
 
     /** Owners only, on a Local link: a new Recovery Key, shown once. */
@@ -2404,3 +2414,14 @@ export { FakeAutomations } from './fake-automations.ts'
 export { FakeCloud, type FakeCloudGrant } from './fake-cloud.ts'
 export type { FakePairingControllerOptions } from './fake-pairing-controller.ts'
 export { FakePairingController } from './fake-pairing-controller.ts'
+
+/**
+ * Opens a Local link to an unclaimed fake Controller, as Restore a Home
+ * does: each call is a new link, since Core restarts during the restore.
+ */
+export function fakeLocalLinkTo(
+    pairing: FakePairingController
+): (signal?: AbortSignal) => Promise<LocalLink> {
+    const core = new FakeLinkController({ pairing })
+    return async () => new LocalLink(dataChannelPipe(core.connect()))
+}
