@@ -14,7 +14,13 @@ const STAYING = 'nemu_fedcba9876543210'
 const DEVICE_ID = 'zigbee-0x00124b0012345678'
 
 type TableName = keyof typeof schema.tables
-const TABLES = Object.keys(schema.tables) as TableName[]
+/**
+ * Tables keyed by a Controller ID. An Account's Plan belongs to no Home,
+ * and a Cloud backup's grants go with the backup.
+ */
+const TABLES = (Object.keys(schema.tables) as TableName[]).filter(
+    (table) => table !== 'accountPlans' && table !== 'cloudBackupGrants'
+)
 /** Spent challenges stay until they expire, so none can be replayed. */
 const DELETED_TABLES = TABLES.filter(
     (table) => table !== 'spentControllerChallenges'
@@ -87,7 +93,29 @@ async function seed(t: TestConvex, controllerId: string) {
             publicNetwork: '203.0.113.7',
             expiresAt: later,
         })
+        await ctx.db.insert('cloudBackupHomes', { controllerId, optedIn: true })
+        const backupId = await ctx.db.insert('cloudBackups', {
+            controllerId,
+            createdAt: Date.now(),
+            bytes: 3,
+            platformVersion: '2026.12.0',
+            keyGeneration: 1,
+            storageId: await ctx.storage.store(new Blob(['abc'])),
+        })
+        await ctx.db.insert('cloudBackupGrants', {
+            tokenHash: `hash-${controllerId}`,
+            backupId,
+            expiresAt: later,
+        })
     })
+}
+
+/** Every grant and stored file left, for any Controller. */
+async function grantsAndFiles(t: TestConvex) {
+    return await t.run(async (ctx) => ({
+        grants: (await ctx.db.query('cloudBackupGrants').collect()).length,
+        files: (await ctx.db.system.query('_storage').collect()).length,
+    }))
 }
 
 /** How many rows each table holds for this Controller. */
@@ -143,6 +171,8 @@ describe('Deregistering a Controller', () => {
         }
         expect(left.spentControllerChallenges).toBe(1)
         expect(await rowsFor(t, STAYING)).toEqual(staying)
+        // The leaving Home's backup took its archive and grant with it.
+        expect(await grantsAndFiles(t)).toEqual({ grants: 1, files: 1 })
     })
 
     test('deletes more rows than one batch holds', async () => {

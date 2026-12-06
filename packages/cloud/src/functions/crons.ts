@@ -24,4 +24,11 @@ crons.interval(
     {}
 )
 
+crons.interval(
+    'sweep Cloud backups',
+    { hours: 1 },
+    internal.cloudBackups.sweep,
+    {}
+)
+
 export default crons
