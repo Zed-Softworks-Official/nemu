@@ -1,11 +1,15 @@
-import type {
-    AccessClientKeyStore,
-    ControllerOnYourNetwork,
-    LocalLink,
-    LocalPairingProgress,
-    OpenWebRtcLinkOptions,
-    PairLocallyInput,
+import {
+    type AccessClientKeyStore,
+    type ControllerOnYourNetwork,
+    getRememberedControllerId,
+    type HomeRestoreResult,
+    type LocalLink,
+    type LocalPairingProgress,
+    type OpenWebRtcLinkOptions,
+    type PairLocallyInput,
+    type RestoreHomeInput,
 } from '@nemu/controller'
+import { fakeBackupFile } from '@nemu/controller/testing'
 import { ApiError } from '@nemu/protocol'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -33,7 +37,11 @@ const cloud = vi.hoisted(() => ({
     homes: [] as Array<{ controllerId: string; name: string }>,
     client: {
         query: async (name: string) =>
-            name === 'controllers.listMine' ? cloud.homes : null,
+            name === 'controllers.listMine'
+                ? cloud.homes
+                : name === 'cloudBackups.listMine'
+                  ? []
+                  : null,
     },
     onYourNetwork:
         vi.fn<
@@ -49,6 +57,7 @@ const network = vi.hoisted(() => ({
     pair: vi.fn<
         (link: LocalLink, input: PairLocallyInput) => Promise<unknown>
     >(),
+    restore: vi.fn<(input: RestoreHomeInput) => Promise<HomeRestoreResult>>(),
 }))
 
 vi.mock('next/navigation', () => ({
@@ -69,6 +78,10 @@ vi.mock('@nemu/cloud', () => ({
             listMine: 'controllers.listMine',
         },
         invitations: { listMine: 'invitations.listMine' },
+        cloudBackups: {
+            listMine: 'cloudBackups.listMine',
+            downloadGrant: 'cloudBackups.downloadGrant',
+        },
         setup: { postOffer: 'setup.postOffer', answer: 'setup.answer' },
     },
     useConvex: () => cloud.client,
@@ -88,9 +101,16 @@ vi.mock('@nemu/controller', async (importOriginal) => ({
         network.pair(link, input),
     controllersOnYourNetwork: (options: { siteUrl: string; token: string }) =>
         cloud.onYourNetwork(options),
+    restoreHomeOverLocalLink: (input: RestoreHomeInput) =>
+        network.restore(input),
 }))
 
 vi.mock('~/lib/access-client-keys', () => ({
+    dashboardBackupKeyStore: {
+        load: async () => null,
+        save: async () => {},
+        clear: async () => {},
+    },
     dashboardKeyStore: {
         supported: async () => keys.supported,
         load: async (controllerId: string) =>
@@ -102,6 +122,11 @@ vi.mock('~/lib/access-client-keys', () => ({
         clear: async () => {},
     },
 }))
+
+/** A backup file whose clear header names `controllerId`'s Home. */
+function backupFile(controllerId: string): File {
+    return new File([fakeBackupFile({ controllerId })], 'old-home.nemubackup')
+}
 
 /** A Local link to `controllerId`, as far as these tests need one. */
 function linkTo(controllerId: string): LocalLink {
@@ -173,6 +198,7 @@ beforeEach(() => {
     network.open.mockImplementation(async ({ controllerId }) =>
         linkTo(controllerId)
     )
+    network.restore.mockReset()
     network.pair.mockReset()
     network.pair.mockImplementation(async (_link, input) =>
         grant(input.keyStore, input.controllerId)
@@ -351,6 +377,36 @@ describe('SetupPage', () => {
             expect(cloud.onYourNetwork).not.toHaveBeenCalled()
         })
 
+        it('shows the new Recovery Key once before it opens the Home', async () => {
+            openClaimLink(HOME)
+            const recoveryKey = '765C-3ERV-BDBS-J98F-43XC-4NJB-JYVR-8GV1' // gitleaks:allow (a fixed test Recovery Key)
+            network.pair.mockImplementation(async (_link, input) => {
+                await grant(input.keyStore, input.controllerId)
+                input.onRecoveryKey?.(recoveryKey)
+            })
+
+            render(<SetupPage />)
+            fireEvent.click(
+                await screen.findByRole('button', { name: 'Claim controller' })
+            )
+
+            expect(await screen.findByText(recoveryKey)).toBeInTheDocument()
+            expect(
+                screen.getByText(/Store it apart from your backups/)
+            ).toBeInTheDocument()
+            expect(router.replace).not.toHaveBeenCalledWith('/')
+
+            fireEvent.click(
+                screen.getByRole('button', {
+                    name: 'I’ve stored my Recovery Key',
+                })
+            )
+            await waitFor(() =>
+                expect(router.replace).toHaveBeenCalledWith('/')
+            )
+            expect(screen.queryByText(recoveryKey)).not.toBeInTheDocument()
+        })
+
         it('refuses a claim from a browser that is not on the Home network', async () => {
             openClaimLink(HOME)
             linksRefused('network_error')
@@ -411,6 +467,46 @@ describe('SetupPage', () => {
             expect(
                 await screen.findByText(/nemu-core claim open/)
             ).toBeInTheDocument()
+        })
+
+        it('restores a Home onto the Controller instead of claiming it', async () => {
+            openClaimLink(HOME)
+            network.restore.mockResolvedValue({ state: 'restored' })
+
+            render(<SetupPage />)
+            fireEvent.click(
+                await screen.findByRole('button', {
+                    name: 'Restore a Home instead',
+                })
+            )
+            fireEvent.change(screen.getByLabelText('Backup file'), {
+                target: { files: [backupFile(GARAGE)] },
+            })
+            fireEvent.change(await screen.findByLabelText('Recovery Key'), {
+                target: { value: 'KEY0-KEY0' },
+            })
+            fireEvent.click(
+                screen.getByRole('checkbox', { name: /turned off/ })
+            )
+            fireEvent.click(
+                screen.getByRole('button', { name: 'Restore this Home' })
+            )
+
+            await waitFor(() =>
+                expect(router.replace).toHaveBeenCalledWith('/')
+            )
+            const input = network.restore.mock.calls[0]?.[0]
+            expect(input?.controllerId).toBe(HOME)
+            expect(input?.previousControllerRetired).toBe(true)
+            expect(input?.key).toEqual({ recoveryKey: 'KEY0-KEY0' })
+            await input?.openLink(HOME)
+            expect(linkedTo()).toEqual([HOME])
+            // The restored Home answers as the backup's Controller.
+            await input?.openLink(GARAGE)
+            expect(linkedTo()).toEqual([HOME, GARAGE])
+            // The restored Controller is the old Home's, under its ID.
+            expect(getRememberedControllerId()).toBe(GARAGE)
+            expect(network.pair).not.toHaveBeenCalled()
         })
 
         it('ignores a claim link that names no Controller', async () => {

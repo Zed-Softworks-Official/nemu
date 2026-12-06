@@ -5,6 +5,7 @@
 mod canary;
 mod claim_window;
 mod client;
+pub mod cloud_backup_link;
 mod dispatch;
 pub mod handler;
 mod handshake;

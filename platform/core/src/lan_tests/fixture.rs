@@ -24,11 +24,13 @@ use tower::ServiceExt;
 use nemu_api::ApiState;
 use nemu_db::models::Member;
 use nemu_db::schema::{access_clients, members, relay_replay_windows, settings};
+use nemu_home::backup_key::RECOVERY_WRAP_PUBLIC_KEY_SETTING;
 use nemu_home::identity::REGISTERED_CONTROLLER_ID_SETTING;
-use nemu_home::pairing::exchange::{RECOVERY_KEY_SETTING, bind_access_client};
+use nemu_home::pairing::exchange::bind_access_client;
 use nemu_home::pairing::members::{
     activate_member, count_members, find_member_by_email, find_member_by_user_id, insert_member,
 };
+use nemu_home::pairing::recovery_key::OWNER_RECOVERY_SECRET_SETTING;
 use nemu_home::relay_crypto::cpace::PartyKeys;
 use nemu_home::relay_crypto::envelope::{
     RequestHeader, RequestKeys, SealedRequest, SealedResponse, open_response, seal_request,
@@ -36,9 +38,7 @@ use nemu_home::relay_crypto::envelope::{
 use nemu_home::relay_crypto::hpke;
 use nemu_home::{DbPool, Home as HomeState};
 use nemu_relay::RelayState;
-use nemu_relay::handler::{
-    INITIAL_IDENTITY_EPOCH, RequestPath, handle_handshake, handle_sealed_request,
-};
+use nemu_relay::handler::{RequestPath, handle_handshake, handle_sealed_request};
 
 pub(super) const CONTROLLER_ID: &str = "nemu_00000000feedbeef";
 
@@ -53,7 +53,14 @@ pub(super) async fn empty_home() -> DbPool {
         // Tests that restore a Home raise the epoch; every Home starts at 1.
         diesel::delete(settings::table.find(nemu_relay::handler::IDENTITY_EPOCH_SETTING))
             .execute(conn)?;
-        diesel::delete(settings::table.find(RECOVERY_KEY_SETTING)).execute(conn)
+        // Tests that retire this Controller keep that; every Home starts live.
+        diesel::delete(settings::table.find(nemu_relay::registration::RETIRED_INSTANCE_SETTING))
+            .execute(conn)?;
+        diesel::delete(settings::table.find(OWNER_RECOVERY_SECRET_SETTING)).execute(conn)?;
+        diesel::delete(settings::table.find(RECOVERY_WRAP_PUBLIC_KEY_SETTING)).execute(conn)?;
+        diesel::delete(nemu_db::schema::local_backups::table).execute(conn)?;
+        diesel::delete(nemu_db::schema::cloud_backup_schedule::table).execute(conn)?;
+        diesel::delete(nemu_db::schema::backup_keys::table).execute(conn)
     })
     .await
     .unwrap()
@@ -222,7 +229,8 @@ impl Home {
         request_id: &str,
         action: Value,
     ) -> Value {
-        let (sealed, keys) = self.seal_as(client, request_id, action).await;
+        let epoch = self.identity_epoch().await;
+        let (sealed, keys) = self.seal_as(client, request_id, epoch, action).await;
         let reply = handle_sealed_request(&self.relay(), path, &sealed)
             .await
             .expect("Core answers");
@@ -236,19 +244,47 @@ impl Home {
         action: Value,
     ) -> (SealedRequest, RequestKeys) {
         let request_id = uuid::Uuid::new_v4().to_string();
-        self.seal_as(client, &request_id, action).await
+        let epoch = self.identity_epoch().await;
+        self.seal_as(client, &request_id, epoch, action).await
+    }
+
+    /// The Home's identity epoch, which a client learns from its signed
+    /// Membership routing projection.
+    pub(super) async fn identity_epoch(&self) -> u64 {
+        nemu_home::identity::current_identity_epoch(&self.state)
+            .await
+            .unwrap()
+    }
+
+    /// `action` addressed to `identity_epoch` rather than the Home's own, on
+    /// a Local link.
+    pub(super) async fn ask_at_epoch(
+        &self,
+        identity_epoch: u64,
+        client: &Client,
+        action: Value,
+    ) -> Value {
+        let request_id = uuid::Uuid::new_v4().to_string();
+        let (sealed, keys) = self
+            .seal_as(client, &request_id, identity_epoch, action)
+            .await;
+        let reply = handle_sealed_request(&self.relay(), self.link(), &sealed)
+            .await
+            .expect("Core answers");
+        open(client, &sealed, &keys, &reply)
     }
 
     async fn seal_as(
         &self,
         client: &Client,
         request_id: &str,
+        identity_epoch: u64,
         action: Value,
     ) -> (SealedRequest, RequestKeys) {
         let counter = self.next_counter(client).await;
         let header = RequestHeader {
             controller_id: CONTROLLER_ID.into(),
-            identity_epoch: INITIAL_IDENTITY_EPOCH,
+            identity_epoch,
             access_client_id: client.access_client_id.clone(),
             request_id: request_id.to_owned(),
             counter,

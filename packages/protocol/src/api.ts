@@ -38,7 +38,10 @@ export class ApiError extends Error {
 /** The client holds no connection to the Home, so nothing was sent. */
 export const NOT_CONNECTED_ERROR_CODE = 'not_connected'
 
-/** Core refuses a new Command with this while an Update holds maintenance. */
+/**
+ * Core refuses a new Command with this in Maintenance mode: while an Update
+ * or a Home restore runs, never for a Home backup.
+ */
 export const MAINTENANCE_ERROR_CODE = 'maintenance'
 
 /** This device is not connected to the Relay, whatever the Controller does. */

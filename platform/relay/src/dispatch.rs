@@ -14,8 +14,10 @@ use nemu_home::access::{leave_home, revoke_current};
 use nemu_home::access_clients::{list_household_access_clients, revoke_household_access_client};
 use nemu_home::automations;
 use nemu_home::caller::AuthenticatedClient;
+use nemu_home::cloud_backups;
 use nemu_home::commands::execute_set;
 use nemu_home::events::DeviceEvent;
+use nemu_home::home_backups;
 use nemu_home::members::{invite_member, list_household_members, remove_member};
 use nemu_home::pairing::approvals::{
     Decision, decide_access_client_approval, list_access_client_approvals,
@@ -58,6 +60,13 @@ pub(crate) enum ControllerRequest {
     RemoveMember {
         #[serde(rename = "memberId")]
         member_id: String,
+    },
+    /// Owner-only.
+    #[serde(rename = "setMemberRole")]
+    SetMemberRole {
+        #[serde(rename = "memberId")]
+        member_id: String,
+        role: String,
     },
     #[serde(rename = "listAccessClients")]
     ListAccessClients,
@@ -310,6 +319,92 @@ pub(crate) enum ControllerRequest {
     },
     #[serde(rename = "getAutomationAttention")]
     GetAutomationAttention,
+    /// Owner-only, on a Local link or over the Relay: Relay envelopes are
+    /// sealed end to end, so the Backup key never reaches Convex
+    /// (ADR-0050).
+    #[serde(rename = "getBackupKey")]
+    GetBackupKey,
+    /// [`LocalLinkOnly`], Owner-only: its reply carries the new Recovery
+    /// Key, which is never stored ([`ControllerRequest::outcome_to_store`]).
+    #[serde(rename = "replaceRecoveryKey")]
+    ReplaceRecoveryKey,
+    /// Owner-only: the records of local Home backups (NEM-146).
+    #[serde(rename = "listBackups")]
+    ListBackups,
+    /// Owner-only. The file stays wherever the Owner saved it.
+    #[serde(rename = "deleteLocalBackup")]
+    DeleteLocalBackup {
+        #[serde(rename = "backupId")]
+        backup_id: String,
+    },
+    /// [`LocalLinkOnly`], Owner-only: starts a local Home backup for this
+    /// Access Client to read.
+    #[serde(rename = "saveLocalBackup")]
+    SaveLocalBackup,
+    /// [`LocalLinkOnly`], Owner-only: one piece of the local backup.
+    #[serde(rename = "readLocalBackup")]
+    ReadLocalBackup {
+        #[serde(rename = "downloadId")]
+        download_id: String,
+        offset: u64,
+    },
+    /// [`LocalLinkOnly`], Owner-only, confirmed: starts restoring a backup
+    /// file onto this Controller, with a key when it holds none for it.
+    #[serde(rename = "beginRestore")]
+    BeginRestore {
+        #[serde(default)]
+        confirm: bool,
+        /// The Owner confirms the Controller a backup of another came from
+        /// is retired (NEM-147).
+        #[serde(default, rename = "previousControllerRetired")]
+        previous_controller_retired: bool,
+        #[serde(flatten)]
+        key: nemu_home::home_backups::RestoreKey,
+    },
+    /// [`LocalLinkOnly`], Owner-only: one piece of the file being restored.
+    #[serde(rename = "uploadRestorePiece")]
+    UploadRestorePiece {
+        #[serde(rename = "uploadId")]
+        upload_id: String,
+        offset: u64,
+        data: String,
+        #[serde(default)]
+        last: bool,
+    },
+    /// Owner-only: how the last restore ended, read once Core is back.
+    #[serde(rename = "getRestoreOutcome")]
+    GetRestoreOutcome,
+    /// Owner-only: Cloud backup's settings, Last backup status and what
+    /// Convex says of the Home's Plan and backups (NEM-462).
+    #[serde(rename = "getCloudBackupStatus")]
+    GetCloudBackupStatus,
+    /// Owner-only. Off deletes the Home's Cloud backups.
+    #[serde(rename = "setCloudBackup")]
+    SetCloudBackup { on: bool },
+    /// Owner-only: `HH:MM` in the Home timezone.
+    #[serde(rename = "setCloudBackupTime")]
+    SetCloudBackupTime { time: String },
+    /// Owner-only: takes a Cloud backup now.
+    #[serde(rename = "backUpNow")]
+    BackUpNow,
+    /// [`LocalLinkOnly`], Owner-only, confirmed: restores a Cloud backup
+    /// onto this Controller from a download grant Convex made for it.
+    #[serde(rename = "restoreCloudBackup")]
+    RestoreCloudBackup {
+        #[serde(default)]
+        confirm: bool,
+        /// The Owner confirms the Controller a backup of another came from
+        /// is retired (NEM-147).
+        #[serde(default, rename = "previousControllerRetired")]
+        previous_controller_retired: bool,
+        #[serde(rename = "downloadUrl")]
+        download_url: String,
+        #[serde(flatten)]
+        key: nemu_home::home_backups::RestoreKey,
+    },
+    /// Owner-only: a Cloud backup restore before the Archiver takes it.
+    #[serde(rename = "getCloudRestoreProgress")]
+    GetCloudRestoreProgress,
 }
 
 impl ControllerRequest {
@@ -346,13 +441,39 @@ impl ControllerRequest {
                 | ControllerRequest::GetAutomation { .. }
                 | ControllerRequest::ListAutomationRuns { .. }
                 | ControllerRequest::GetAutomationAttention
+                | ControllerRequest::GetBackupKey
+                | ControllerRequest::ListBackups
+                | ControllerRequest::GetRestoreOutcome
+                | ControllerRequest::GetCloudBackupStatus
+                | ControllerRequest::GetCloudRestoreProgress
+                // Pieces are megabytes and answer to their offset: a retry
+                // of one gets the same piece, or changes nothing, so no
+                // outcome is stored for them.
+                | ControllerRequest::ReadLocalBackup { .. }
+                | ControllerRequest::UploadRestorePiece { .. }
         )
     }
 
     pub(crate) fn is_command(&self) -> bool {
         matches!(self, ControllerRequest::Command { .. })
     }
+
+    /// What a retry of this write gets back. A new Recovery Key is shown
+    /// once: its reply is never written down, so a retry learns only that
+    /// it was sent.
+    pub(crate) fn outcome_to_store(is_recovery_key: bool, reply: &JsonValue) -> JsonValue {
+        if is_recovery_key && reply["type"] == "recoveryKey" {
+            return error_message(
+                RECOVERY_KEY_NOT_RESENT,
+                "The new Recovery Key was shown once and isn't sent again. If you didn't see it, replace the Recovery Key again.",
+            );
+        }
+        reply.clone()
+    }
 }
+
+/// A retried `replaceRecoveryKey` whose new Recovery Key was already sent.
+pub(crate) const RECOVERY_KEY_NOT_RESENT: &str = "recovery_key_not_resent";
 
 /// Why a decrypted request could not become an action (ADR-0016).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -386,6 +507,12 @@ pub(crate) enum LocalLinkOnly {
     SaveMatterWifi,
     TailServiceLog,
     OpenUpdaterLink,
+    ReplaceRecoveryKey,
+    SaveLocalBackup,
+    ReadLocalBackup,
+    BeginRestore,
+    UploadRestorePiece,
+    RestoreCloudBackup,
 }
 
 impl LocalLinkOnly {
@@ -414,6 +541,20 @@ impl LocalLinkOnly {
                 relay_error::UNSUPPORTED_ACTION,
                 "The Updater link needs a Local link to the Controller.",
             ),
+            Self::ReplaceRecoveryKey => error_message(
+                relay_error::UNSUPPORTED_ACTION,
+                "Replacing the Recovery Key needs this device on the Home network.",
+            ),
+            Self::SaveLocalBackup | Self::ReadLocalBackup => error_message(
+                relay_error::UNSUPPORTED_ACTION,
+                "Saving a local backup needs this device on the Home network.",
+            ),
+            Self::BeginRestore | Self::UploadRestorePiece | Self::RestoreCloudBackup => {
+                error_message(
+                    relay_error::UNSUPPORTED_ACTION,
+                    "Restoring a Home needs this device on the Home network.",
+                )
+            }
             Self::CommissionMatter | Self::GetMatterWifi | Self::SaveMatterWifi => error_message(
                 relay_error::UNSUPPORTED_ACTION,
                 &format!(
@@ -525,6 +666,10 @@ pub(crate) async fn dispatch(
         ControllerRequest::RemoveMember { member_id } => {
             done_outcome(remove_member(&state.home, auth, &member_id).await)
         }
+        ControllerRequest::SetMemberRole { member_id, role } => typed_outcome(
+            nemu_home::members::set_member_role(&state.home, auth, &member_id, &role).await,
+            |member| json!({ "type": "member", "member": member }),
+        ),
         ControllerRequest::ListAccessClients => typed_outcome(
             list_household_access_clients(&state.home).await,
             |access_clients| json!({ "type": "accessClients", "accessClients": access_clients }),
@@ -666,6 +811,123 @@ pub(crate) async fn dispatch(
         ControllerRequest::GetAutomationAttention => body_outcome(
             "automationAttention",
             automations::attention_for_client(&state.home, auth).await,
+        ),
+        ControllerRequest::GetBackupKey => body_outcome(
+            "backupKey",
+            nemu_home::backup_key::get_backup_key(&state.home, auth).await,
+        ),
+        ControllerRequest::ReplaceRecoveryKey => body_outcome(
+            "recoveryKey",
+            nemu_home::pairing::recovery_key::replace_recovery_key(&state.home, auth).await,
+        ),
+        ControllerRequest::ListBackups => body_outcome(
+            "backups",
+            home_backups::list_backups(&state.home, auth).await,
+        ),
+        ControllerRequest::DeleteLocalBackup { backup_id } => body_outcome(
+            "localBackupDeleted",
+            home_backups::delete_local_backup(&state.home, auth, &backup_id)
+                .await
+                .map(|backup_id| json!({ "backupId": backup_id })),
+        ),
+        ControllerRequest::SaveLocalBackup => body_outcome(
+            "localBackupStarted",
+            home_backups::save_local_backup(&state.home, auth).await,
+        ),
+        ControllerRequest::ReadLocalBackup {
+            download_id,
+            offset,
+        } => body_outcome(
+            "localBackupPiece",
+            home_backups::read_local_backup(&state.home, auth, &download_id, offset).await,
+        ),
+        ControllerRequest::BeginRestore {
+            confirm,
+            previous_controller_retired,
+            key,
+        } => body_outcome(
+            "restoreUpload",
+            home_backups::begin_restore(
+                &state.home,
+                auth,
+                home_backups::RestoreConfirmation {
+                    confirm,
+                    previous_controller_retired,
+                },
+                key,
+            )
+            .await,
+        ),
+        ControllerRequest::UploadRestorePiece {
+            upload_id,
+            offset,
+            data,
+            last,
+        } => {
+            let owner = nemu_home::members::require_owner(&state.home, auth).await;
+            let progress = match owner {
+                Ok(_) => {
+                    home_backups::upload_restore_piece(
+                        &state.home,
+                        Some(auth.access_client_id),
+                        &upload_id,
+                        offset,
+                        &data,
+                        last,
+                    )
+                    .await
+                }
+                Err(error) => Err(error),
+            };
+            body_outcome("restoreProgress", progress)
+        }
+        ControllerRequest::GetRestoreOutcome => body_outcome(
+            "restoreOutcome",
+            home_backups::restore_outcome(&state.home, auth)
+                .await
+                .map(|restore| json!({ "restore": restore })),
+        ),
+        ControllerRequest::GetCloudBackupStatus => body_outcome(
+            "cloudBackupStatus",
+            cloud_backups::status(&state.home, auth).await,
+        ),
+        ControllerRequest::SetCloudBackup { on } => body_outcome(
+            "cloudBackupStatus",
+            cloud_backups::set_enabled(&state.home, auth, on).await,
+        ),
+        ControllerRequest::SetCloudBackupTime { time } => body_outcome(
+            "cloudBackupStatus",
+            cloud_backups::set_time(&state.home, auth, &time).await,
+        ),
+        ControllerRequest::BackUpNow => body_outcome(
+            "cloudBackupStatus",
+            cloud_backups::back_up_now(&state.home, auth).await,
+        ),
+        ControllerRequest::RestoreCloudBackup {
+            confirm,
+            previous_controller_retired,
+            download_url,
+            key,
+        } => body_outcome(
+            "cloudRestoreProgress",
+            cloud_backups::restore_cloud_backup(
+                &state.home,
+                auth,
+                home_backups::RestoreConfirmation {
+                    confirm,
+                    previous_controller_retired,
+                },
+                &download_url,
+                key,
+            )
+            .await
+            .map(|progress| json!({ "progress": progress })),
+        ),
+        ControllerRequest::GetCloudRestoreProgress => body_outcome(
+            "cloudRestoreProgress",
+            cloud_backups::restore_progress(&state.home, auth)
+                .await
+                .map(|progress| json!({ "progress": progress })),
         ),
         ControllerRequest::GetHomeMeterDesignation => {
             match nemu_home::capabilities::home_meter::read_designation_for_client(
@@ -1003,6 +1265,11 @@ mod tests {
             "saveMatterWifi",
             "tailServiceLog",
             "openUpdaterLink",
+            "replaceRecoveryKey",
+            "saveLocalBackup",
+            "readLocalBackup",
+            "beginRestore",
+            "uploadRestorePiece",
         ] {
             let only = LocalLinkOnly::of(name).expect(name);
             assert_eq!(only.action(), name);
@@ -1013,5 +1280,8 @@ mod tests {
             ));
         }
         assert_eq!(LocalLinkOnly::of("getRooms"), None);
+        // Relay envelopes are sealed end to end: an Owner away from home
+        // gets the Backup key over the Relay too (ADR-0050).
+        assert_eq!(LocalLinkOnly::of("getBackupKey"), None);
     }
 }

@@ -1,5 +1,6 @@
 import { v } from 'convex/values'
 import { requireControllerIdentity } from '../lib/auth'
+import { reevaluate } from '../lib/cloudBackups'
 import { authedMutation, authedQuery } from '../lib/customFunctions'
 import {
     membershipFor,
@@ -166,7 +167,15 @@ export const publishMembershipInternal = internalMutation({
     },
     returns: v.union(v.literal('stored'), v.literal('stale')),
     handler: async (ctx, args) => {
-        return await publishProjection(ctx, args.signed, args.controllerId)
+        const outcome = await publishProjection(
+            ctx,
+            args.signed,
+            args.controllerId
+        )
+        // An Owner joining, leaving or changing role can change the Home's
+        // Cloud backup entitlement (NEM-462).
+        if (outcome === 'stored') await reevaluate(ctx, args.controllerId)
+        return outcome
     },
 })
 

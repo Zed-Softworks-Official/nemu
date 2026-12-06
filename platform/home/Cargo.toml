@@ -9,6 +9,7 @@ publish = false
 test-support = ["nemu-db/test-support"]
 
 [dependencies]
+nemu-backup-format.workspace = true
 nemu-db.workspace = true
 nemu-system.workspace = true
 

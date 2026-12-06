@@ -60,6 +60,7 @@ import {
     pendingAccessClientApprovals,
 } from './access-client-approvals.ts'
 import type { AccessClientKeyStore } from './access-client-keys.ts'
+import type { BackupKeyStore } from './backup-key.ts'
 import type {
     ChannelHandoffGrant,
     ChannelHandoffOffer,
@@ -200,6 +201,8 @@ export type ControllerProviderProps = {
      * on a Local link or the Relay; they are the only credential.
      */
     accessClientKeyStore: AccessClientKeyStore
+    /** Where this client keeps the Home's Backup key, if it keeps one. */
+    backupKeyStore?: BackupKeyStore
     /** How long a Local link may take to open and first answer. */
     localLinkTimeoutMs?: number
     /**
@@ -226,6 +229,7 @@ export function ControllerProvider({
     convex,
     relayApi,
     accessClientKeyStore,
+    backupKeyStore,
     localLinkTimeoutMs,
     localLinkSetupApi,
     controllerId,
@@ -245,6 +249,7 @@ export function ControllerProvider({
                 convex,
                 relayApi,
                 accessClientKeyStore,
+                backupKeyStore,
                 localLinkTimeoutMs,
                 localLinkSetupApi,
                 controllerId,
@@ -257,6 +262,7 @@ export function ControllerProvider({
             convex,
             relayApi,
             accessClientKeyStore,
+            backupKeyStore,
             localLinkTimeoutMs,
             localLinkSetupApi,
             controllerId,

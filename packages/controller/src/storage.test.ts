@@ -4,6 +4,7 @@ import {
     discardLegacyClientTokens,
     getRememberedControllerId,
     setRememberedControllerId,
+    webBackupKeySeenStore,
 } from './storage.ts'
 
 class MemoryStorage {
@@ -80,5 +81,27 @@ describe('the remembered Home', () => {
         delete globals.localStorage
         discardLegacyClientTokens()
         assert.equal(getRememberedControllerId(), null)
+    })
+})
+
+describe('the Backup key generation this browser saw', () => {
+    beforeEach(() => {
+        globals.window = {}
+        globals.localStorage = new MemoryStorage()
+    })
+    afterEach(() => {
+        delete globals.window
+        delete globals.localStorage
+    })
+
+    it('keeps each Home’s generation across page loads, and none for junk', () => {
+        webBackupKeySeenStore().save(HOME_A, 3)
+        assert.equal(webBackupKeySeenStore().load(HOME_A), 3)
+        assert.equal(webBackupKeySeenStore().load('other-home'), null)
+        ;(globals.localStorage as MemoryStorage).setItem(
+            `nemu.controller.backupKeySeen.${HOME_A}`,
+            'junk'
+        )
+        assert.equal(webBackupKeySeenStore().load(HOME_A), null)
     })
 })

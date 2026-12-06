@@ -7,6 +7,10 @@
 //   startPairing                           -> SignedPairingStart
 //   pair { request: SealedPairRequest }    -> PairResponse
 //   getApprovalStatus { approvalId }       -> AccessClientApprovalStatus
+// Restore a Home on an unclaimed Controller (NEM-146) takes a signed run:
+//   beginHomeRestore { runId, sealedKey? } -> restoreUpload
+//   uploadHomeRestorePiece { ... }         -> restoreProgress
+//   getHomeRestoreOutcome                  -> restoreOutcome
 // Approvers list and decide with sealed requests, on a Local link or over
 // the Relay.
 
@@ -20,6 +24,10 @@ import {
     releaseChannelSchema,
     startPairingResponseSchema,
 } from './api.ts'
+import {
+    homeRestoreHandshakeReplySchemas,
+    homeRestoreHandshakeSchemas,
+} from './home-backups.ts'
 import {
     sealedPairRequestSchema,
     signedPairingStartSchema,
@@ -74,8 +82,16 @@ export type PairingGrant = z.infer<typeof pairingGrantSchema>
 
 /** Answer to a sealed pair request. */
 export const pairResponseSchema = z.discriminatedUnion('outcome', [
-    /** A First-Owner claim or an accepted Invitation. */
-    pairingGrantSchema.extend({ outcome: z.literal('paired') }),
+    /**
+     * A First-Owner claim, an Owner's Account or an accepted Invitation. A
+     * First-Owner claim also carries the Home's new Recovery Key, sealed
+     * under the pair request's reply key (base64url); nothing else ever
+     * does.
+     */
+    pairingGrantSchema.extend({
+        outcome: z.literal('paired'),
+        recoveryKey: z.string().min(1).optional(),
+    }),
     /** An existing Member's new Access Client: wait on `approvalId`. */
     z.object({
         outcome: z.literal('awaitingApproval'),
@@ -255,6 +271,8 @@ export const pairingHandshakeSchema = z.discriminatedUnion('type', [
         type: z.literal('getApprovalStatus'),
         approvalId: z.string().min(1),
     }),
+    /** Restore a Home on an unclaimed Controller (NEM-146). */
+    ...homeRestoreHandshakeSchemas,
 ])
 export type PairingHandshake = z.infer<typeof pairingHandshakeSchema>
 
@@ -284,6 +302,7 @@ export const pairingHandshakeReplySchema = z.union([
     ...accessClientApprovalStatusSchema.options.map((status) =>
         status.extend({ type: z.literal('approvalStatus') })
     ),
+    ...homeRestoreHandshakeReplySchemas,
     pairingRefusalSchema,
 ])
 export type PairingHandshakeReply = z.infer<typeof pairingHandshakeReplySchema>

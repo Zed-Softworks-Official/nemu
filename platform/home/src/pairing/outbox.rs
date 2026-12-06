@@ -7,7 +7,7 @@
 //! transaction. [`publish_pending`] signs each row with the Controller's
 //! Ed25519 identity key under the current identity epoch and hands it to a
 //! [`Sink`] in sequence order, marking it published only once the sink
-//! acknowledges it. A failure stops the batch, and [`spawn_publisher`]
+//! acknowledges it. A failure stops the batch, and [`run_publisher`]
 //! retries with backoff. When the identity epoch changes (a restored Home),
 //! or the first time a Controller runs an outbox, every current row is
 //! enqueued again first, so Convex learns them under the current epoch.
@@ -24,7 +24,7 @@ use diesel::prelude::*;
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
-use crate::identity::{IDENTITY_EPOCH_SETTING, INITIAL_IDENTITY_EPOCH, get_string, set_string};
+use crate::identity::{get_string, identity_epoch_on, set_string};
 use crate::state::Home;
 
 const PUBLISH_BATCH: i64 = 32;
@@ -109,12 +109,6 @@ pub trait Outbox: Send + Sync + 'static {
     fn settle_canary(conn: &mut PgConnection) -> QueryResult<usize>;
     /// `None` for a row nothing can ever project; it is skipped.
     fn sign(state: &Home, identity_epoch: u64, pending: Self::Pending) -> Option<Self::Signed>;
-}
-
-fn identity_epoch_on(conn: &mut PgConnection) -> Result<u64, String> {
-    Ok(get_string(conn, IDENTITY_EPOCH_SETTING)?
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(INITIAL_IDENTITY_EPOCH))
 }
 
 /// Enqueues every current row when the outbox has not covered the current
@@ -210,39 +204,37 @@ pub async fn publish_pending<O: Outbox>(
     Ok(published)
 }
 
-/// Drains the outbox to `deployment` until the task is aborted:
+/// Drains the outbox to `deployment` until the future is dropped:
 /// immediately while there is work, every few seconds when idle, and with
 /// exponential backoff while publishing fails.
-pub fn spawn_publisher<O: Outbox>(
+pub async fn run_publisher<O: Outbox>(
     state: Home,
     deployment: ConvexDeployment,
-    sink: impl Sink<O::Signed> + 'static,
-) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        let mut backoff = MIN_BACKOFF;
-        loop {
-            match publish_pending::<O>(&state, deployment, &sink).await {
-                Ok(0) => {
-                    backoff = MIN_BACKOFF;
-                    tokio::time::sleep(IDLE_POLL).await;
-                }
-                Ok(published) => {
-                    backoff = MIN_BACKOFF;
-                    info!(
-                        outbox = O::NAME,
-                        ?deployment,
-                        published,
-                        "published outbox changes"
-                    );
-                }
-                Err(error) => {
-                    warn!(outbox = O::NAME, ?deployment, %error, "outbox publish failed; retrying");
-                    tokio::time::sleep(backoff).await;
-                    backoff = (backoff * 2).min(MAX_BACKOFF);
-                }
+    sink: impl Sink<O::Signed>,
+) {
+    let mut backoff = MIN_BACKOFF;
+    loop {
+        match publish_pending::<O>(&state, deployment, &sink).await {
+            Ok(0) => {
+                backoff = MIN_BACKOFF;
+                tokio::time::sleep(IDLE_POLL).await;
+            }
+            Ok(published) => {
+                backoff = MIN_BACKOFF;
+                info!(
+                    outbox = O::NAME,
+                    ?deployment,
+                    published,
+                    "published outbox changes"
+                );
+            }
+            Err(error) => {
+                warn!(outbox = O::NAME, ?deployment, %error, "outbox publish failed; retrying");
+                tokio::time::sleep(backoff).await;
+                backoff = (backoff * 2).min(MAX_BACKOFF);
             }
         }
-    })
+    }
 }
 
 /// Starts the Canary Convex's delivery over: every row so far counts as

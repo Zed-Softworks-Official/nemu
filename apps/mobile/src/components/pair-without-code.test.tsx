@@ -189,6 +189,35 @@ describe('Claiming a new Controller', () => {
         await screen.findByText(/Controlling Studio via/)
     })
 
+    it('shows the new Recovery Key once after the claim, before the Home opens', async () => {
+        const network = new FakeHomeNetwork()
+        const studio = network.controller('Studio', [STUDIO], {
+            firstOwnerClaim: true,
+        })
+        const { tree } = setup(network)
+        await render(tree([]))
+        await openClaim()
+        await fireEvent.press(
+            await screen.findByRole('button', { name: 'Studio' })
+        )
+        await fireEvent.press(
+            screen.getByRole('button', { name: 'Set up Studio' })
+        )
+
+        await screen.findByText('Studio is your Home')
+        expect(screen.getByText(studio.recoveryKey)).toBeTruthy()
+        expect(
+            screen.getByText(/Store it apart from your backups/)
+        ).toBeTruthy()
+        expect(screen.queryByRole('button', { name: 'Continue' })).toBeNull()
+
+        await fireEvent.press(
+            screen.getByRole('button', { name: 'I’ve stored my Recovery Key' })
+        )
+        await screen.findByText(/Controlling Studio via/)
+        expect(screen.queryByText(studio.recoveryKey)).toBeNull()
+    })
+
     it('shows a Controller that has not registered yet as still connecting, until it has', async () => {
         const network = new FakeHomeNetwork()
         network.unregistered('Garden Room', GARDEN)

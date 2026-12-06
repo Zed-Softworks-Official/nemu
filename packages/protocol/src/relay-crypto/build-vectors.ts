@@ -61,6 +61,7 @@ import {
     sealPairRequest,
     sealPairRequestPayload,
     sealRecoveryToken,
+    sealRestoreKey,
     signPairingStart,
 } from './local-pairing.ts'
 import {
@@ -296,8 +297,9 @@ const IDENTITY_EPOCH = 3
 
 function pairingVectors(controller: Party, accessClient: Party) {
     const sid = seed('pairing/sid').slice(0, 16)
+    const code = '482019'
     const ctx: PairingContext = {
-        code: '482019',
+        prs: utf8Encode(code),
         controllerId: CONTROLLER_ID,
         sid,
     }
@@ -318,7 +320,7 @@ function pairingVectors(controller: Party, accessClient: Party) {
     responder.confirm(outcome.tagA)
 
     const wrongCode = new CpaceResponder(
-        { ...ctx, code: '482018' },
+        { ...ctx, prs: utf8Encode('482018') },
         publicKeys(controller),
         initiator.message,
         responderScalar
@@ -328,7 +330,7 @@ function pairingVectors(controller: Party, accessClient: Party) {
     // An Access Client that guessed the wrong code computes its tag from its
     // own view of the run; the Controller must refuse it.
     const guesser = new CpaceInitiator(
-        { ...ctx, code: '000000' },
+        { ...ctx, prs: utf8Encode('000000') },
         publicKeys(accessClient),
         initiatorScalar
     )
@@ -356,7 +358,7 @@ function pairingVectors(controller: Party, accessClient: Party) {
 
     return {
         accepted: {
-            code: ctx.code,
+            code,
             controllerId: ctx.controllerId,
             sid: hexEncode(sid),
             initiatorScalar: hexEncode(initiatorScalar),
@@ -701,6 +703,33 @@ async function localPairingVectors(
                 seed('local-pairing/ikm/recovery-token')
             ),
         },
+        /** Restore a Home's key, sealed to `start` (NEM-146). */
+        restoreKey: {
+            backupKey: {
+                key: hexEncode(seed('local-pairing/restore-key/backup-key')),
+                ikmE: hexEncode(seed('local-pairing/ikm/restore-key')),
+                sealed: sealRestoreKey(
+                    start,
+                    { backupKey: seed('local-pairing/restore-key/backup-key') },
+                    seed('local-pairing/ikm/restore-key')
+                ),
+            },
+            recoveryKey: {
+                typed: 'ABCD EFGH JKMN PQRS TVWX YZ01 2345 6789',
+                ikmE: hexEncode(seed('local-pairing/ikm/restore-key')),
+                sealed: sealRestoreKey(
+                    start,
+                    { recoveryKey: 'ABCD EFGH JKMN PQRS TVWX YZ01 2345 6789' },
+                    seed('local-pairing/ikm/restore-key')
+                ),
+            },
+            /** Sealed to `otherRun`, so `start` refuses it. */
+            otherRun: sealRestoreKey(
+                otherRun,
+                { backupKey: seed('local-pairing/restore-key/backup-key') },
+                seed('local-pairing/ikm/restore-key')
+            ),
+        },
         /** Proofs by `keys.accessClient`, sealed to `keys.controller`. */
         requests: [
             await requestVector('pair request', 'Alex’s iPhone'),
@@ -961,6 +990,7 @@ export async function buildRelayCryptoVectors() {
         membershipId: grant.membershipId,
         accountId: 'user_2abc',
         state: 'active',
+        role: 'owner',
         sequence: 7,
         accessClientIds: [grant.accessClientId, 'ac_tablet'].sort(),
     }
@@ -976,6 +1006,10 @@ export async function buildRelayCryptoVectors() {
     )
     const signedEnded = await signMembershipProjection(
         endedProjection,
+        signer(controller)
+    )
+    const signedMember = await signMembershipProjection(
+        { ...activeProjection, role: 'member', sequence: 9 },
         signer(controller)
     )
     const forgedProjection = await signMembershipProjection(
@@ -1135,6 +1169,7 @@ export async function buildRelayCryptoVectors() {
         membershipProjections: [
             { name: 'active Membership', signed: signedActive },
             { name: 'ended Membership', signed: signedEnded },
+            { name: 'active Member', signed: signedMember },
         ],
         /** Signed by `keys.controller` (NEM-135). */
         invitationProjections: [
@@ -1528,6 +1563,17 @@ export async function buildRelayCryptoVectors() {
                     expectedError: 'bad_signature',
                 },
                 {
+                    name: 'with its role rewritten',
+                    signed: {
+                        ...signedMember,
+                        projection: {
+                            ...signedMember.projection,
+                            role: 'owner',
+                        },
+                    },
+                    expectedError: 'bad_signature',
+                },
+                {
                     name: 'with an Access Client added',
                     signed: {
                         ...signedActive,
@@ -1578,7 +1624,10 @@ export async function buildRelayCryptoVectors() {
                     name: 'with an extra field',
                     signed: {
                         ...signedActive,
-                        projection: { ...activeProjection, role: 'owner' },
+                        projection: {
+                            ...activeProjection,
+                            email: 'owner@example.com',
+                        },
                     },
                     expectedError: 'malformed',
                 },

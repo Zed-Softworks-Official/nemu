@@ -96,12 +96,20 @@ An offline secret that can authorize a new Owner Access Client when used from th
 _Avoid_: Backup password, backup passphrase
 
 **Home backup**:
-An encrypted archive containing the local identity, local data including retained History, adapter state, configuration, and release information needed to recreate the same Home. The same archive is either saved as a file by an Owner or kept as a Cloud backup.
+An encrypted archive containing the local identity, local data including retained History, adapter state, configuration, and release information needed to recreate the same Home. The same archive is either saved as a file by an Owner or kept as a Cloud backup. The Controller signs every Home backup with its identity key, and a Controller restores only a backup signed by the Controller it came from.
 _Avoid_: Snapshot, export
 
 **Backup key**:
-The key that encrypts a Home's backups. The Controller and every Owner Access Client hold it, and the Recovery Key can unlock it when none of them is left.
+The key that encrypts a Home's backups. It has a generation number, and a new generation replaces it whenever someone stops being an Owner. The Controller and every Owner Access Client hold it, and the Recovery Key can unlock it when none of them is left.
 _Avoid_: Recovery Key, backup password
+
+**Local backup**:
+A Home backup an Owner saves as a file on their own device over a Local link. The Controller keeps only a record of it: when, by whom, its size, Release and Backup key generation.
+_Avoid_: Export, download
+
+**Restore a Home**:
+Restoring a Home backup onto an unclaimed Controller during its Claim window, instead of a First-Owner claim. It needs the Backup key from an Owner Access Client or the Recovery Key.
+_Avoid_: Migration, import
 
 **Cloud backup**:
 A Home backup that the Controller stores in Convex on a schedule, for a Home with at least one Owner on the Supporter Plan or above. Convex cannot read it.

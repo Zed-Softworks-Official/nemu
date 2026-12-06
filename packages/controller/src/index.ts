@@ -44,6 +44,36 @@ export {
     textAttentionDismissalStore,
 } from './attention-banners.ts'
 export { useAutomationAttention } from './automation-attention.ts'
+export {
+    type BackupKey,
+    type BackupKeyStore,
+    type BackupKeySync,
+    createMemoryBackupKeyStore,
+    createSecretBackupKeyStore,
+    syncBackupKey,
+} from './backup-key.ts'
+export {
+    type BackupActions,
+    type BackupEntry,
+    type BackupKeySeenStore,
+    type BackupsOverview,
+    backupActionsOver,
+    backupKeyChangedSinceSeen,
+    type CloudBackupPlanState,
+    type CloudBackupSource,
+    cloudBackupPlanState,
+    createMemoryBackupKeySeenStore,
+    deleteCloudBackup,
+    downloadCloudBackup,
+    isLastCloudBackup,
+    LOCAL_LINK_ONLY_BACKUP_ACTIONS,
+    lastBackupSummary,
+    loadBackups,
+    OLD_FILES_KEEP_OLD_KEY,
+    PAIR_AGAIN_AFTER_RESTORE,
+    restoreDroppedThisClient,
+    retentionLabel,
+} from './backups.ts'
 export type {
     ChannelHandoffGrant,
     ChannelHandoffOffer,
@@ -59,6 +89,27 @@ export {
     claimLinkControllerId,
     controllersOnYourNetwork,
 } from './claim-discovery.ts'
+export {
+    type CloudBackup,
+    type CloudBackupApi,
+    type CloudBackupConvex,
+    type CloudBackupGrant,
+    cloudBackupKeyFor,
+    type HomeCloudBackups,
+    type OwnedHomeCloudBackups,
+    type RestoreCloudBackupInput,
+    type RestoreHomeFromCloudInput,
+    restoreCloudBackup,
+    restoreHomeFromCloudBackup,
+} from './cloud-backups.ts'
+export {
+    listRestorableCloudBackups,
+    type OwnedHomeRestoreResult,
+    type RecoveryKeyNeed,
+    type RestorableCloudBackup,
+    type RestoreOwnedCloudBackupInput,
+    restoreHomeFromOwnedCloudBackup,
+} from './cloud-home-restore.ts'
 export {
     COMMISSIONING_STEP_LABELS,
     commissioningFailedStepLabel,
@@ -77,6 +128,26 @@ export {
     identifyController,
     readUpdaterStatusAt,
 } from './discovery.ts'
+export {
+    type BackupFileHeader,
+    type BackupTransferProgress,
+    backupKeyFor,
+    type HomeRestoreResult,
+    isAnotherControllersBackup,
+    needsRestoreKey,
+    needsRetirementConfirmation,
+    newerReleaseToInstall,
+    type OpenHomeRestoreLink,
+    type RestoreBackupFileInput,
+    type RestoreHomeInput,
+    type RestoreKey,
+    readBackupHeader,
+    restoreBackupFile,
+    restoreHomeOverLocalLink,
+    type SavedLocalBackup,
+    saveLocalBackup,
+    type WaitForOutcomeOptions,
+} from './home-backups.ts'
 export {
     pairOverLocalLink,
     recoverOverLocalLink,
@@ -126,6 +197,7 @@ export {
     getRememberedControllerId,
     setRememberedControllerId,
     webAttentionDismissalStore,
+    webBackupKeySeenStore,
     webUpdateMemoryStore,
 } from './storage.ts'
 export type { LocalLinkOptions } from './transports/local-link.ts'

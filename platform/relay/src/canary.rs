@@ -205,6 +205,11 @@ impl CanaryRegistration {
         }
         tasks.stop(&self.state);
         let link = (self.connect)(site_url)?;
+        // As the production link does: a retirement Convex announced is
+        // kept in the Home, and one kept there before is taken up (NEM-497).
+        link.sessions
+            .keep_retirement_in(&self.state.home.db)
+            .await?;
         if rejoining || self.remembered().await?.as_deref() != Some(site_url) {
             begin_canary_delivery(&self.state.home).await?;
             write_setting(

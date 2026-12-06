@@ -7,6 +7,16 @@ import { parseSealedToClient } from '../lib/relay'
 import { requestPublicNetwork } from '../lib/setup'
 import { internal } from './_generated/api'
 import { type ActionCtx, httpAction } from './_generated/server'
+import { clerkWebhookHttp } from './clerk'
+import {
+    deleteOlderGenerationsHttp,
+    downloadHttp,
+    identityEpochHttp,
+    optInHttp,
+    recordHttp,
+    statusHttp,
+    uploadUrlHttp,
+} from './cloudBackups'
 import {
     challengeHttp,
     deregisterHttp,
@@ -276,6 +286,33 @@ http.route({
     handler: httpAction(
         async () => new Response(null, { status: 204, headers: LISTING_CORS })
     ),
+})
+
+// Cloud backups (ADR-0050, NEM-462). Each POST needs a Controller session
+// and serves only that Controller. A download is a GET whose grant token is
+// the credential, so a browser link works.
+for (const [path, handler] of [
+    ['/backups/opt-in', optInHttp],
+    ['/backups/status', statusHttp],
+    ['/backups/upload-url', uploadUrlHttp],
+    ['/backups/record', recordHttp],
+    ['/backups/delete-older-generations', deleteOlderGenerationsHttp],
+    ['/backups/identity-epoch', identityEpochHttp],
+] as const) {
+    http.route({ path, method: 'POST', handler })
+}
+
+http.route({
+    path: '/backups/download',
+    method: 'GET',
+    handler: downloadHttp,
+})
+
+/** Clerk Billing webhooks, signed by Svix: an Account's Plan. */
+http.route({
+    path: '/clerk/webhook',
+    method: 'POST',
+    handler: clerkWebhookHttp,
 })
 
 export default http

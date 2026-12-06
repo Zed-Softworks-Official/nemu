@@ -1,5 +1,12 @@
 import type { ActionCtx, MutationCtx, QueryCtx } from '@nemu/cloud/server'
+import type { UserIdentity } from 'convex/server'
 import { isControllerIssuer } from './controllerAuth'
+import {
+    INITIAL_IDENTITY_EPOCH,
+    isRetiredEpoch,
+    parseIdentityEpoch,
+    retiredEpochError,
+} from './identityEpoch'
 
 export type Identity = {
     subject: string
@@ -13,6 +20,18 @@ export type ControllerIdentity = {
     controllerId: string
     tokenIdentifier: string
     issuer: string
+    /** The identity epoch the session's Controller instance runs at. */
+    identityEpoch: number
+}
+
+/**
+ * The identity epoch a Controller session states (NEM-147). Convex passes
+ * a custom top-level JWT claim through `getUserIdentity()` under its own
+ * name, a number staying a number: checked against a local Convex backend
+ * with a session `mintControllerSession` signed (NEM-481).
+ */
+function sessionIdentityEpoch(identity: UserIdentity): number {
+    return parseIdentityEpoch(identity.identityEpoch) ?? INITIAL_IDENTITY_EPOCH
 }
 
 export async function requireIdentity(
@@ -44,10 +63,15 @@ export async function requireControllerIdentity(
     if (!isControllerIssuer(identity.issuer)) {
         throw new Error('Controller authentication required')
     }
+    const identityEpoch = sessionIdentityEpoch(identity)
+    if (await isRetiredEpoch(ctx, identity.subject, identityEpoch)) {
+        throw retiredEpochError()
+    }
     return {
         controllerId: identity.subject,
         tokenIdentifier: identity.tokenIdentifier,
         issuer: identity.issuer,
+        identityEpoch,
     }
 }
 
@@ -58,9 +82,22 @@ export async function requireControllerIdentity(
 export async function sessionControllerId(
     ctx: Pick<ActionCtx, 'auth'>
 ): Promise<string | null> {
+    return (await sessionController(ctx))?.controllerId ?? null
+}
+
+/**
+ * The Controller an HTTP request's Controller session names and the
+ * identity epoch it states, or null when the request carries none.
+ */
+export async function sessionController(
+    ctx: Pick<ActionCtx, 'auth'>
+): Promise<{ controllerId: string; identityEpoch: number } | null> {
     const identity = await ctx.auth.getUserIdentity()
     if (!identity || !isControllerIssuer(identity.issuer)) return null
-    return identity.subject
+    return {
+        controllerId: identity.subject,
+        identityEpoch: sessionIdentityEpoch(identity),
+    }
 }
 
 /**

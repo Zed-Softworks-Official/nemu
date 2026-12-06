@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::stream;
 use serde_json::{Value, json};
@@ -47,6 +47,15 @@ struct Deployment {
     live_connections: usize,
     /// Setup IDs of the Local link offers Core answered here.
     answered_offers: Vec<String>,
+    /// Whether an Owner's Plan entitles the Home to Cloud backup (NEM-462).
+    cloud_entitled: bool,
+    /// The bodies of `/backups/record`.
+    cloud_records: Vec<Value>,
+    /// The archive a download grant leads to.
+    cloud_archive: Vec<u8>,
+    /// A restore retired this Controller instance (NEM-147): every call
+    /// with its session, and every session or registration, is refused.
+    retired: bool,
 }
 
 #[derive(Clone)]
@@ -79,6 +88,9 @@ async fn handle(
     let path = uri.path().to_string();
     let mut deployment = fake.deployment.lock().unwrap();
     deployment.calls.push(path.clone());
+    if deployment.retired && path != "/controllers/challenge" {
+        return refuse(StatusCode::CONFLICT, "retired_epoch");
+    }
     match path.as_str() {
         "/controllers/challenge" => {
             Json(json!({ "nonce": b64url_encode(&[7; 32]) })).into_response()
@@ -132,8 +144,56 @@ async fn handle(
             deployment.claim_windows.push(body);
             Json(json!({ "ok": true })).into_response()
         }
+        "/backups/upload-url" if !deployment.cloud_entitled => {
+            refuse(StatusCode::FORBIDDEN, "not_entitled")
+        }
+        "/backups/upload-url" => Json(json!({
+            "uploadUrl": format!("{}/api/storage/upload?token=t", fake.site_url),
+        }))
+        .into_response(),
+        "/backups/record" => {
+            deployment.cloud_records.push(body);
+            Json(json!({ "backupId": "backup-1", "deleted": 0 })).into_response()
+        }
+        "/backups/delete-older-generations" => refuse(StatusCode::CONFLICT, "no_current_backup"),
         _ => refuse(StatusCode::NOT_FOUND, "not_found"),
     }
+}
+
+/// Redeems a download grant made for this Controller: only with its
+/// Controller session, then on to storage, as Convex does.
+async fn download(
+    State(fake): State<FakeConvex>,
+    headers: axum::http::HeaderMap,
+    uri: axum::http::Uri,
+) -> Response {
+    fake.deployment.lock().unwrap().calls.push(uri.to_string());
+    let session = headers
+        .get(axum::http::header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok());
+    if session != Some("Bearer controller-session") {
+        return refuse(StatusCode::FORBIDDEN, "wrong_controller");
+    }
+    if uri.query() != Some("grant=g") {
+        return refuse(StatusCode::NOT_FOUND, "grant_not_found");
+    }
+    (
+        StatusCode::FOUND,
+        [(
+            axum::http::header::LOCATION,
+            format!("{}/storage/archive", fake.site_url),
+        )],
+    )
+        .into_response()
+}
+
+async fn stored_archive(State(fake): State<FakeConvex>) -> Response {
+    fake.deployment
+        .lock()
+        .unwrap()
+        .cloud_archive
+        .clone()
+        .into_response()
 }
 
 impl FakeConvex {
@@ -150,6 +210,8 @@ impl FakeConvex {
             pending: Arc::new(watch::channel(Vec::new()).0),
         };
         let app = Router::new()
+            .route("/backups/download", get(download))
+            .route("/storage/archive", get(stored_archive))
             .fallback(post(handle))
             .with_state(fake.clone());
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
@@ -238,6 +300,32 @@ impl FakeConvex {
 
     pub(super) fn answered_offers(&self) -> Vec<String> {
         self.read(|deployment| deployment.answered_offers.clone())
+    }
+
+    /// Lets the Home store Cloud backups, which lead downloads to `archive`.
+    pub(super) fn entitle_cloud_backup(&self, archive: Vec<u8>) {
+        let mut deployment = self.deployment.lock().unwrap();
+        deployment.cloud_entitled = true;
+        deployment.cloud_archive = archive;
+    }
+
+    pub(super) fn cloud_records(&self) -> Vec<Value> {
+        self.read(|deployment| deployment.cloud_records.clone())
+    }
+
+    /// Refuses this Controller from now on as an instance a restore retired.
+    pub(super) fn retire(&self) {
+        self.deployment.lock().unwrap().retired = true;
+    }
+
+    /// Core's link to this deployment, its calls feeding Core's System
+    /// status, as the production link's do.
+    pub(super) fn reporting_link(&self, home: &Home) -> ConvexLink {
+        ConvexLink::loopback(
+            &self.site_url,
+            home.state.identity.clone(),
+            Some(home.state.system.clone()),
+        )
     }
 
     /// Answers the next `times` deregistrations with a 500.

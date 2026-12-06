@@ -40,6 +40,9 @@ pub enum AuditKind {
     HomeTimezoneChange,
     /// An Owner set or cleared the Home location (NEM-415).
     HomeLocationChange,
+    /// An Owner replaced the Recovery Key (NEM-475). The detail names the
+    /// Access Client that did it, never the key.
+    RecoveryKeyReplacement,
 }
 
 impl AuditKind {
@@ -60,6 +63,7 @@ impl AuditKind {
             Self::ClaimWindow => "claim_window",
             Self::HomeTimezoneChange => "home_timezone_change",
             Self::HomeLocationChange => "home_location_change",
+            Self::RecoveryKeyReplacement => "recovery_key_replacement",
         }
     }
 }
@@ -190,6 +194,7 @@ mod tests {
             AuditKind::DeviceRemoval,
             AuditKind::AccessClientApproval,
             AuditKind::ClaimWindow,
+            AuditKind::RecoveryKeyReplacement,
         ];
         for kind in kinds {
             record(

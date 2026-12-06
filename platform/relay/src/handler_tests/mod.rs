@@ -50,6 +50,7 @@ fn controller_identity() -> Arc<ControllerIdentity> {
         name: "Test Home".to_string(),
         keypair: ControllerKeypair::generate(),
         encryption_key: ControllerEncryptionKey::generate(),
+        identity_epoch: nemu_home::identity::INITIAL_IDENTITY_EPOCH,
     })
 }
 
@@ -1707,6 +1708,59 @@ async fn local_link_pushes_keep_flowing_while_convex_is_unreachable() {
         adapter_step(&home, step(n % STEPS.len()));
         let push = next_link_push(&mut link_pushes).await;
         assert_eq!(phone.open_push(&mut phone_on_link, &push)["step"], name);
+    }
+}
+
+/// A Convex that refuses this Controller as an instance a restore retired.
+struct Retired;
+
+impl ConvexAuthTransport for Retired {
+    fn challenge<'a>(&'a self, _controller_id: &'a str) -> Never<'a, String> {
+        Box::pin(async { Err(crate::registration::REPLACED.to_string()) })
+    }
+
+    fn register<'a>(&'a self, _body: &'a RegisterBody) -> Never<'a, ControllerSession> {
+        Box::pin(async { Err(crate::registration::REPLACED.to_string()) })
+    }
+
+    fn session<'a>(&'a self, _body: &'a SessionBody) -> Never<'a, ControllerSession> {
+        Box::pin(async { Err(crate::registration::REPLACED.to_string()) })
+    }
+}
+
+/// NEM-492: once Convex refuses this Controller as retired, the background
+/// loops that call Convex end instead of waking on their timers for good.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn the_convex_loops_end_once_convex_retires_this_controller() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let mut state = Home::new().await.mailbox.state;
+    let sessions = Arc::new(ControllerSessions::new(
+        Box::new(Retired),
+        state.home.identity.clone(),
+        None,
+    ));
+    let link = crate::ConvexLink {
+        site_url: "https://127.0.0.1:9".to_string(),
+        sessions: sessions.clone(),
+        live: Arc::new(crate::live::ConvexLive::new("https://127.0.0.1:9")),
+    };
+    state.convex = Some(link.clone());
+    let deployment = nemu_home::pairing::outbox::ConvexDeployment::Production;
+    let mut loops = Vec::from(crate::client::spawn_publishers(&state, &link, deployment));
+    loops.push(crate::claim_window::spawn_claim_window_reports(
+        state.home.db.clone(),
+        &link.site_url,
+        sessions.clone(),
+    ));
+
+    assert!(sessions.register_with_convex().await.is_err());
+
+    for task in loops {
+        tokio::time::timeout(std::time::Duration::from_secs(5), task)
+            .await
+            .expect("a Convex loop still runs after retirement")
+            .unwrap();
     }
 }
 

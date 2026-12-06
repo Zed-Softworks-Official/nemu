@@ -3,15 +3,23 @@ import {
     type AccessClientKeyStore,
     type AccessClientPairing,
     type AccessClientPairingState,
+    type BackupKeyStore,
+    type CloudBackupApi,
+    type CloudBackupConvex,
     type ControllerConnectors,
     ControllerProvider,
     createAccessClientPairing,
+    createMemoryBackupKeyStore,
     identifyController,
     type LocalLink,
     type LocalPairingProgress,
+    listRestorableCloudBackups,
+    type OwnedHomeRestoreResult,
     type PairAgainReason,
     type RelayApi,
+    type RestorableCloudBackup,
     readUpdaterStatusAt,
+    restoreHomeFromOwnedCloudBackup,
     type UpdateMemoryStore,
     useController,
 } from '@nemu/controller'
@@ -97,6 +105,13 @@ export type FoundControllers = {
 export type HomeSessionServices = {
     /** This phone's Access Client keys, one record per Home. */
     accessClientKeyStore: AccessClientKeyStore
+    /** This phone's copy of each Home's Backup key, while an Owner there. */
+    backupKeyStore?: BackupKeyStore
+    /**
+     * Convex's Cloud backups (`api.cloudBackups`), for Restore a Home onto
+     * new hardware. Without it, the phone offers no restore.
+     */
+    cloudBackups?: { convex: CloudBackupConvex; api: CloudBackupApi }
     activeHomeStore: ActiveHomeStore
     homeSubnetStore: HomeSubnetStore
     /** The IP address typed for each Home, kept only on this phone. */
@@ -139,6 +154,29 @@ export type HomeSessionServices = {
 }
 
 export type HomeRoute = 'loading' | 'select-home' | 'pair' | 'app'
+
+/**
+ * Restore a Home onto the Controller being claimed, instead of claiming it
+ * (NEM-464): from a Cloud backup of a Home this Account owns.
+ */
+export type HomeRestore = {
+    /** The Cloud backups of every Home this Account owns, newest first. */
+    listBackups: () => Promise<RestorableCloudBackup[]>
+    /**
+     * Restores `backup` onto the Controller being claimed. Ask the Owner to
+     * confirm the old Controller is retired first. Uses this phone's
+     * Backup key, or `recoveryKey` when given.
+     */
+    restore: (
+        backup: RestorableCloudBackup,
+        options: { recoveryKey?: string; onStarted?: () => void }
+    ) => Promise<OwnedHomeRestoreResult>
+    /**
+     * Opens the restored Home. When this phone has no keys there, or the
+     * restored Home doesn't know it, it is sent to pair again.
+     */
+    openRestoredHome: (backup: RestorableCloudBackup) => void
+}
 
 type HomeSessionValue = {
     homes: MobileHome[] | undefined
@@ -186,6 +224,8 @@ type HomeSessionValue = {
     clearPairing: (notice?: string) => void
     /** Why this Home's pairing was cleared, when the phone should say so. */
     pairingNotice: string | null
+    /** Restore a Home onto the Controller being claimed; null without Convex. */
+    homeRestore: HomeRestore | null
 }
 
 const HomeSessionContext = createContext<HomeSessionValue | null>(null)
@@ -280,6 +320,8 @@ export function HomeSessionProvider({
 }: HomeSessionProviderProps) {
     const {
         accessClientKeyStore,
+        backupKeyStore,
+        cloudBackups,
         activeHomeStore,
         homeSubnetStore,
         typedAddressStore,
@@ -428,6 +470,7 @@ export function HomeSessionProvider({
         (notice?: string) => {
             if (!selectedId) return
             void accessClientKeyStore.clear(selectedId).catch(() => {})
+            void backupKeyStore?.clear(selectedId).catch(() => {})
             homeSubnetStore.clear(selectedId)
             setPairingChange({
                 controllerId: selectedId,
@@ -435,7 +478,7 @@ export function HomeSessionProvider({
                 notice,
             })
         },
-        [accessClientKeyStore, homeSubnetStore, selectedId]
+        [accessClientKeyStore, backupKeyStore, homeSubnetStore, selectedId]
     )
 
     const identify = useCallback(
@@ -553,6 +596,71 @@ export function HomeSessionProvider({
         [accessClientKeyStore, reachHome, services]
     )
 
+    // Homes restored in this session, so losing this phone's pairing there
+    // says why.
+    const [restoredHomes, setRestoredHomes] = useState<ReadonlySet<string>>(
+        () => new Set()
+    )
+    const restoreTarget = joined?.kind === 'claim' ? activeHome : null
+    const homeRestore = useMemo<HomeRestore | null>(() => {
+        if (!cloudBackups || !restoreTarget) return null
+        const target = restoreTarget
+        const keys = backupKeyStore ?? createMemoryBackupKeyStore()
+        return {
+            listBackups: () => listRestorableCloudBackups(cloudBackups),
+            restore: (backup, { recoveryKey, onStarted }) =>
+                restoreHomeFromOwnedCloudBackup({
+                    backup,
+                    controllerId: target.controllerId,
+                    // The restored Home answers as the backup's Controller,
+                    // where the new one did.
+                    openLink: (controllerId, signal) =>
+                        reachHome(
+                            { ...target, controllerId },
+                            signal ?? new AbortController().signal
+                        ),
+                    convex: cloudBackups.convex,
+                    api: cloudBackups.api,
+                    backupKeyStore: keys,
+                    ...(recoveryKey === undefined ? {} : { recoveryKey }),
+                    previousControllerRetired: true,
+                    ...(onStarted ? { onStarted } : {}),
+                }),
+            openRestoredHome: (backup) => {
+                const { controllerId } = backup
+                // The restored Home answers where the new Controller did.
+                const host =
+                    target.address ?? lastHostStore.get(target.controllerId)
+                if (host) lastHostStore.set(controllerId, host)
+                void accessClientKeyStore
+                    .load(controllerId)
+                    .catch(() => null)
+                    .then((record) => {
+                        if (record) {
+                            setRestoredHomes((homes) =>
+                                new Set(homes).add(controllerId)
+                            )
+                        } else {
+                            setPairingChange({
+                                controllerId,
+                                paired: false,
+                                notice: `${backup.homeName} is restored. Pair this phone with it.`,
+                            })
+                        }
+                        selectHome(controllerId)
+                    })
+            },
+        }
+    }, [
+        accessClientKeyStore,
+        backupKeyStore,
+        cloudBackups,
+        lastHostStore,
+        reachHome,
+        restoreTarget,
+        selectHome,
+    ])
+
     const homeNetwork = useMemo(
         () => createHomeNetwork(homeSubnetStore, activeId, network),
         [homeSubnetStore, activeId, network]
@@ -615,6 +723,7 @@ export function HomeSessionProvider({
             completePairing,
             clearPairing,
             pairingNotice,
+            homeRestore,
         }),
         [
             homes,
@@ -632,6 +741,7 @@ export function HomeSessionProvider({
             completePairing,
             clearPairing,
             pairingNotice,
+            homeRestore,
         ]
     )
 
@@ -639,8 +749,9 @@ export function HomeSessionProvider({
         <HomeSessionContext.Provider value={value}>
             <ControllerProvider
                 accessClientKeyStore={accessClientKeyStore}
-                // A new Home gets a new connection; nothing carries over.
                 autoStart={paired}
+                // A new Home gets a new connection; nothing carries over.
+                backupKeyStore={backupKeyStore}
                 connectors={controllerConnectors}
                 controllerId={activeHome?.controllerId ?? null}
                 convex={convex}
@@ -652,7 +763,11 @@ export function HomeSessionProvider({
                 updateMemoryStore={updateMemoryStore}
             >
                 {activeHome && paired ? (
-                    <PairAgainWatcher home={activeHome} onLost={clearPairing} />
+                    <PairAgainWatcher
+                        home={activeHome}
+                        onLost={clearPairing}
+                        restored={restoredHomes.has(activeHome.controllerId)}
+                    />
                 ) : null}
                 <HomeNetworkWatcher homeNetwork={homeNetwork} />
                 {children}
@@ -703,13 +818,20 @@ export function pairAgainNotice(
 function PairAgainWatcher(props: {
     home: MobileHome
     onLost: (notice: string) => void
+    /** The Home was restored from a backup in this session. */
+    restored: boolean
 }) {
     const { pairingLoss } = useController()
-    const { home, onLost } = props
+    const { home, onLost, restored } = props
     useEffect(() => {
         if (pairingLoss?.controllerId !== home.controllerId) return
-        onLost(pairAgainNotice(pairingLoss.reason, home.name))
-    }, [home, onLost, pairingLoss])
+        // A restored Home has no Access Client paired after its backup.
+        onLost(
+            restored && pairingLoss.reason === 'unknown_access_client'
+                ? `${home.name} was restored from a backup taken before this phone was paired. Pair it again at home.`
+                : pairAgainNotice(pairingLoss.reason, home.name)
+        )
+    }, [home, onLost, pairingLoss, restored])
     return null
 }
 

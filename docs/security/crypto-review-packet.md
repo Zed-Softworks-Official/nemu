@@ -1,6 +1,6 @@
 # External crypto review packet
 
-This packet is for the outside reviewer of NEM-124. It covers what to review, the threat model, where each piece lives, the evidence that already passes, and the decisions we want challenged. Everything here describes the code at commit [`85e9801`](https://github.com/Zed-Softworks-Official/nemu/tree/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c). Line numbers and file contents may differ on later commits. The addenda at the end describe later changes: the [Controller registration format](#addendum-controller-registration-v2-nem-338) and [Local links](#addendum-local-links-and-the-signed-answer-nem-332-nem-337).
+This packet is for the outside reviewer of NEM-124. It covers what to review, the threat model, where each piece lives, the evidence that already passes, and the decisions we want challenged. Everything here describes the code at commit [`85e9801`](https://github.com/Zed-Softworks-Official/nemu/tree/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c). Line numbers and file contents may differ on later commits. The addenda at the end describe later changes: the [Controller registration format](#addendum-controller-registration-v2-nem-338), [Local links](#addendum-local-links-and-the-signed-answer-nem-332-nem-337), [Channel handoff](#addendum-channel-handoff-nem-371-nem-379), [the Recovery Key and the Backup key](#addendum-the-recovery-key-and-the-backup-key-nem-145-nem-461), [retiring a replaced Controller instance](#addendum-retiring-the-controller-instance-a-restore-replaced-nem-147) and [signing Home backups](#addendum-signing-home-backups-and-restoring-them-as-untrusted-input-nem-144).
 
 Nemu is a self-hosted smart-home **Controller** (Rust, "Core") on the home network, plus **Access Clients** (a Next.js dashboard and an Expo mobile app) that pair with it. When an Access Client is away from home it reaches the Controller through **Relay**, a mailbox in Convex, a hosted backend. The Controller is the authority for the Home. Convex only routes. The terms used here are defined in [`CONTEXT.md`](../../CONTEXT.md).
 
@@ -249,3 +249,121 @@ Before saving anything, the new dashboard checks that the identity key derives t
 **Code.** Rust: `platform/home/src/relay_crypto/controller_encryption_key.rs`, used by `platform/home/src/pairing/channel_handoff.rs`. TypeScript: `packages/protocol/src/relay-crypto/controller-encryption-key.ts`, checked in `collectChannelHandoff` (`packages/controller`).
 
 **Evidence.** Shared vectors in `packages/protocol/testdata/relay-crypto/vectors.json`: one signed key and four rejections, checked by both languages. The Core LAN tests (`channel_handoff_tests`) cover a swapped key and a wrong identity key.
+
+## Addendum: the Recovery Key and the Backup key (NEM-145, NEM-461)
+
+ADR-0012 and ADR-0050 add two keys the review should cover. The **Recovery Key** is the Owner's offline secret: it authorizes a new Owner Access Client when every Access Client is lost, and it unwraps the Home's Backup key when no Owner device is left. The **Backup key** is the X25519 key pair every Home backup is encrypted to.
+
+**The Recovery Key.** 160 random bits from the OS RNG, shown to the Owner once as 32 Crockford base32 characters in groups of four. Two keys come from it by HKDF-SHA256, with salt `nemu-recovery-key-v1` and the 20 key bytes as input key material:
+
+| Derivation | `info` | Use | What the Controller keeps |
+| --- | --- | --- | --- |
+| Owner recovery | `nemu-recovery-key-owner-recovery-v1` | The CPace password of a Recovery Key recovery run, in place of the Pairing code. The Access Client derives it from the typed key, so the Recovery Key never crosses the wire. Core compares a typed key against it in constant time. | The 32-byte derivation itself, in the `settings` table (`owner_recovery_secret`). |
+| Backup-key wrap | `nemu-recovery-key-backup-wrap-v1` | The IKM of RFC 9180 `DeriveKeyPair` for an X25519 key pair the Backup key is wrapped to. | Only the public half (`recovery_wrap_public_key`). |
+
+A recovery run allows 5 attempts per hour (`MAX_RECOVERY_ATTEMPTS`, `RECOVERY_WINDOW`). The Recovery Key isn't a password, so it has no slow hash: 160 random bits can't be guessed offline.
+
+**Carrying the Recovery Key to the first Owner.** Core makes the Recovery Key inside the First-Owner claim's transaction and sends it once, in the claim's pair reply. A Local link's handshakes aren't sealed (see the Local links addendum), so the reply encrypts it under a key both sides export from the pair request's HPKE context (exporter context `nemu-first-owner-recovery-key-v1`, 32 bytes). The AEAD is ChaCha20-Poly1305 with a zero nonce, since the key is used once, and the AAD is:
+
+```
+lv_cat("nemu-first-owner-recovery-key-payload-v1", controllerId, accessClientId)
+```
+
+Only the Access Client that sealed the pair request and the Controller hold the exported key. Core never stores the reply: a retry is told the key was already sent, and an Owner who lost it replaces the Recovery Key over a Local link.
+
+**The Backup key.** Each generation is an X25519 key pair from the OS RNG. Core keeps every generation's private half in its database, so a Controller with its identity intact restores its own backups. Owner Access Clients fetch the current generation whenever they connect, on a Local link or over the Relay, whose envelopes Convex can't open (see the backup archive addendum). Core makes the next generation in the same transaction that ends an Owner Membership, demotes an Owner or revokes an Owner Access Client.
+
+**The Backup key's wrap under the Recovery Key.** Each generation's private key is wrapped to the public half of the Backup-key-wrap derivation, with HPKE base mode (the item 2 suite) and `info` `nemu-backup-key-wrap-v1`. The single sealed message has the wrap context as its AAD:
+
+```
+lv_cat("nemu-backup-key-v1", controllerId, u32be(generation))
+```
+
+The wrap is `enc || ciphertext`. Core wraps each new generation as it makes it. Replacing the Recovery Key makes a new generation in the same transaction, wrapped to the new Recovery Key, so the old Recovery Key never opens a backup made after it was replaced. Older generations keep their old wraps, so backups made before still open with the old Recovery Key. To restore onto new or wiped hardware, Core unwraps with a Recovery Key an Owner types, then checks the unwrapped key against the backup's recorded public key before using it.
+
+**What the Controller can open.** Nothing Core keeps derives the Recovery Key or the wrap's private half, so a copy of Core's database can't unwrap a Backup key wrap. It doesn't need to: Core keeps every Backup key generation in the same database.
+
+**Restore a Home's key (NEM-146).** Restoring onto an unclaimed Controller runs in its Claim window over a Local link, with no Access grant to seal requests under. The client takes a signed pairing start, verifies it against the Controller ID it discovered, and seals the Backup key or the typed Recovery Key to the start's encryption key with HPKE base mode (the item 2 suite), `info` `nemu-restore-key-v1`, and the start message (the bytes the start's signature covers) as AAD. The plaintext is `lv_cat("nemu-restore-key-payload-v1", nonce, kind, key)`, where `nonce` is the start's and `kind` is `backupKey` or `recoveryKey`. The run is consumed when the key opens. A local backup's file and a restore's file travel over the Local link in pieces under the ordinary sealed requests; Core refuses all of them over the Relay.
+
+**Code.**
+
+| | Rust | TypeScript |
+| --- | --- | --- |
+| Encoding, derivations, the wrap, the first-Owner seal | `platform/home/src/relay_crypto/recovery_key.rs` | `packages/protocol/src/relay-crypto/recovery-key.ts` (`parseRecoveryKey`, `formatRecoveryKey`, `ownerRecoverySecret`, `sealFirstOwnerRecoveryKey`, `openFirstOwnerRecoveryKey`). No wrap: Access Clients never unwrap. |
+| The exported reply key | `platform/home/src/relay_crypto/local_pairing.rs`: `seal_keeping_reply_key_with_ikm`, `open_keeping_reply_key` | `packages/protocol/src/relay-crypto/local-pairing.ts`: `sealPairRequestKeepingReplyKey`, `openPairRequestKeepingReplyKey` |
+| What Core keeps, replacing the Recovery Key | `platform/home/src/pairing/recovery_key.rs` | |
+| Backup key generations, wraps, the restore-key rule | `platform/home/src/backup_key.rs`: `create_next_on`, `wrap_new_generations_to_on`, `restore_key` | |
+| Restore a Home's sealed key | `platform/home/src/relay_crypto/local_pairing.rs`: `seal_restore_key_with_ikm`, `open_restore_key` | `packages/protocol/src/relay-crypto/local-pairing.ts`: `sealRestoreKey`, `openRestoreKey` |
+
+**Evidence.**
+
+- Shared vectors in `packages/protocol/testdata/relay-crypto/recovery-keys.json`, built by `build-recovery-key-vectors.ts` and checked by both languages: the key's written and typed forms, both derivations and the first-Owner seal.
+- Shared vectors in `packages/protocol/testdata/relay-crypto/vectors.json` (`restoreKey`), checked by both languages: a sealed Backup key and Recovery Key open under their own start and fail under another run's.
+- `recovery_key.rs` unit tests: the two derivations differ, a wrap opens only under its own Recovery Key and context, and the first-Owner reply opens only for its Access Client.
+- Core LAN tests (PostgreSQL): `local_link_handler_tests` covers the claim's reply and the recovery attempt limit; `backup_key_tests` covers Owner-only delivery, rotation when an Owner loses access, replacing the Recovery Key, the restore-key rule, and a check that Convex never receives the Backup key or anything derived from the Recovery Key.
+
+**Open items for the review.**
+
+- **An augmented PAKE.** Core keeps the Owner-recovery derivation, which is the CPace password itself. Someone with a copy of Core's database can therefore run a recovery from the Home network, for an Owner Account they can sign in as, without knowing the Recovery Key. ADR-0012 accepts this for now, since database access already gives them the Home, and rejected OPAQUE or SPAKE2+ because it needs a second PAKE implementation in both languages. We want the reviewer's view on whether that holds.
+- **The zero nonce of the first-Owner seal.** It relies on the exported key being used for exactly one message per pair request.
+
+## Addendum: retiring the Controller instance a restore replaced (NEM-147)
+
+ADR-0013 says a restored Home is a new Controller instance. It keeps the Controller ID and identity key (ADR-0041, NEM-134), so neither tells the two instances apart. The identity epoch does. This affects items 3 and 8 of the scope.
+
+**Raising the epoch.** When Core hands a backup to the Archiver, it passes the epoch of the Home it replaces and a random restore ID. The restored Core starts by setting its epoch past both that epoch and the backup's own, once per restore ID, before it loads its identity or serves a request. A restore that failed and brought the old Home back raises nothing. The restored Core talks to Convex only once the Archiver has kept the restore. If the health gate fails after the restored Core has published under the new epoch, the old Home would come back already retired, so Core holds Convex off until then.
+
+**What Convex trusts.** The current epoch is the newest one the Controller has signed a Membership routing projection under. That is a signed fact (item 3), and only the restored instance, which holds the epoch, can sign under it. A Controller session states the epoch its instance runs at: `identityEpoch` in the session and registration bodies, carried as a claim in the session JWT, and 1 when absent. This statement is **not** signed. The session signature (`nemu-controller-session-v1`) and the registration signature are unchanged. A stated epoch never raises Convex's current epoch; Convex only compares it. A session or registration stating an epoch older than the current one is refused with `retired_epoch`, and so is every call made with a session minted for one: the Relay mailbox and replies, both projection outboxes, the Claim window, deregistering and Local link offers. Someone who can rewrite the body in transit can only state a lower epoch, which gets the session refused. That is no more than dropping the request.
+
+**Access Clients.** Nothing changes for them (item 3). They take the new epoch from the republished, signed projection, or from the Controller's signed `retired_epoch` refusal, and keep their keys.
+
+**The Owner's confirmation.** A restore of another Controller's backup, which includes every Restore a Home, is refused with `retirement_confirmation_required` unless the Owner confirms that Controller is retired. Core checks this against the archive header's Controller ID before it hands the backup to the Archiver.
+
+**Code.**
+
+| | Rust | TypeScript |
+| --- | --- | --- |
+| Raising the epoch | `platform/home/src/home_backups.rs`: `keep_after_restore_on`, `raise_identity_epoch_on`, `until_restore_commits` | |
+| Stating it | `platform/relay/src/registration.rs`: `RegisterBody`, `SessionBody` | `packages/cloud/src/functions/controllers.ts`: `registerHttp`, `sessionHttp` |
+| Refusing a retired instance | | `packages/cloud/src/lib/identityEpoch.ts`, `lib/auth.ts`: `requireControllerIdentity`, `lib/http.ts`: `withControllerSession` |
+
+**Evidence.**
+
+- Core LAN tests (PostgreSQL) in `home_backup_tests`: the epoch rises once, past both the backup and the Home it replaced. A failed restore keeps its epoch. Envelopes addressed to the old epoch get the signed refusal naming the new one, every projection is republished under it, Convex is held off until the restore is kept, and another Controller's backup needs the confirmation.
+- `registration.rs` unit tests: registration and every session state the epoch.
+- `controllerAuth.test.ts` and `relay.test.ts` (`convex-test`): a retired instance gets no session, and a session it already holds is refused at every Controller endpoint and in the mailbox.
+
+## Addendum: signing Home backups and restoring them as untrusted input (NEM-144)
+
+ADR-0049 has the full rules. It adds a signature to the Home backup archive and changes how the restore treats an archive's contents.
+
+**Why.** An archive is encrypted to the Backup key's public half, which every header carries. Without a signature, anyone with a header can build an archive a Controller's own held key opens, and the restore runs its SQL as PostgreSQL's superuser and writes its files as root.
+
+**The format.** `"NEMUHOME" || u32be(header length) || header JSON || ChaCha20-Poly1305 chunks || signature`. The header adds `identityKey`, the Controller's Ed25519 identity key, base64. The signature is 64 bytes of Ed25519 (`verify_strict`) by that key over `"nemu home backup signature v1" || SHA-256(every byte before the signature)`. The Archiver computes the digest as it writes and asks Core to sign it over the Archiver socket (`signArchive`), so the identity key never leaves Core. A restore reads the whole archive, authenticating each chunk and the signature, before it stops anything.
+
+**Whose signature counts.** For a backup naming this Controller's ID, the header must name Core's own identity key. For another Controller's backup, the named key must derive the named Controller ID (ADR-0041). Both readers of the clear header, Rust and TypeScript, read the shared vectors in `packages/protocol/testdata/home-backup/header-vectors.json`.
+
+**Restoring as untrusted input.** No link the archive makes is followed, setuid, setgid and sticky bits are dropped, entries belong to the store's owner, and the dump loads under `psql`'s `\restrict` with a random key, the dump's own `\restrict` lines removed.
+
+**Residual risks we want reviewed.**
+
+- The identity key is inside the encrypted payload. Anyone who can decrypt one backup of a Controller can sign a forged archive for it. A forged dump's SQL still runs as PostgreSQL's superuser, including `COPY ... PROGRAM`. The restore's file rules and `\restrict` limit only the parts outside SQL.
+- `\restrict` needs `psql` 16.10 or later. The Archiver runs `psql` inside the Release's `postgres` container, whose `postgres:16-alpine` digest is pinned when the Release is published, so a Release pinned to an older 16.x would refuse the restore rather than load it unrestricted.
+- The Backup key is now delivered over the Relay too, inside envelopes sealed end to end (NEM-63). Convex relays only ciphertext.
+- A Cloud backup download grant redirects to a Convex storage URL that doesn't expire until the archive is deleted (ADR-0050).
+
+**Code.**
+
+| | Rust | TypeScript |
+| --- | --- | --- |
+| The format, the signature, the reader | `platform/backup-format/src/archive.rs`: `ArchiveWriter::finish`, `ArchiveReader::finish`, `header_in`, `signed_message` | `packages/controller/src/home-backups.ts`: `readBackupHeader` |
+| Signing | `platform/home/src/archiver_control.rs`: `HomeBackupEvents::sign_archive` | |
+| Whose signature counts | `platform/home/src/home_backups.rs`: `refuse_unknown_signer` | |
+| Restoring as untrusted | `platform/archiver/src/stores.rs`: `write_entry`; `platform/archiver/src/database.rs`: `restricted` | |
+
+**Evidence.**
+
+- `nemu-backup-format` unit tests: an archive signed by another key, or altered anywhere, is refused, and the shared header vectors.
+- Archiver tests (PostgreSQL): no write through a link in the archive, no `psql` command from the dump, no setuid bits.
+- Core LAN tests (PostgreSQL) in `home_backup_tests`: a backup this Controller didn't sign is refused, and another Controller's must name the key its ID derives from.
+

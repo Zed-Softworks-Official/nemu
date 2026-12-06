@@ -277,6 +277,28 @@
                 "ciphertext": "mFmdd_YJdWxnYmXYwYOnMZnvUPKPoVWC8frX1Ai6TQXyFo_YqXFPVyqG8dSOdpkIr71qRjHcUCLGAWg8-eVnBj6dwWbEL66ljGFR9lZiXQTWfUSaR95sijVffHiTsUH5w9TCxFZJxaiUDjIlGA"
             }
         },
+        "restoreKey": {
+            "backupKey": {
+                "key": "f373842f9275a2c921a50b1bf1170de053ac74b94bf5c31b52bb61fc5674f968",
+                "ikmE": "1583c42f4b9b46eff075b1428b42dfea86a28750e16bd33e81bbd4cc91b2a519",
+                "sealed": {
+                    "enc": "mpiNtGT7HJxV_cttrqFnRK_qZJuKuKSFYyJ-_7cxpU4",
+                    "ciphertext": "LpIzqmLq6yYtFMZp5ZbOYFVV_vPpbmdhnieu_mLLH7EVAaocbTMJn9VBRikzTQzaGBK_dOuhLa56RiZrBaEsT15hYcHc4rRKzxAvKgmP_3z6bJ7iA78xQTM3yVcJHxVPFAcP5MBf6y4BUHR5ZVbZ-RxFokssIjtt"
+                }
+            },
+            "recoveryKey": {
+                "typed": "ABCD EFGH JKMN PQRS TVWX YZ01 2345 6789",
+                "ikmE": "1583c42f4b9b46eff075b1428b42dfea86a28750e16bd33e81bbd4cc91b2a519",
+                "sealed": {
+                    "enc": "mpiNtGT7HJxV_cttrqFnRK_qZJuKuKSFYyJ-_7cxpU4",
+                    "ciphertext": "LpIzqmLq6yYtFMZp5ZbOYFVV_vPpbmdhnieu_mLLH7EVAaocbTMJn9VBRikzTQzaGBK_dOuhLa56RiZrBaM8S15lYtTl_oYPRUTqR9i-ffCdjt3ZuONx70DL7LwRyoICEeROQcwbI2Y_QVWccu2QNEzSpcmbaw_oBMhIkPNnvAlG"
+                }
+            },
+            "otherRun": {
+                "enc": "mpiNtGT7HJxV_cttrqFnRK_qZJuKuKSFYyJ-_7cxpU4",
+                "ciphertext": "LpIzqmLq6yYtFMZp5ZbOYFVV_vPpbmdhnieu_mJY27eJmht3Do8-XDDAZKq3szMY5kXG-PiYoLuuQ2ToqqEsT15hYcHc4rRKzxAvKgmP_3z6bJ7iA78xQTM3yVcJHxVPFAcP5MBf6y4hBewHIziHTxiKweNuQysD"
+            }
+        },
         "requests": [
             {
                 "name": "pair request",
@@ -704,10 +726,11 @@
                     "membershipId": "mem_42",
                     "accountId": "user_2abc",
                     "state": "active",
+                    "role": "owner",
                     "sequence": 7,
                     "accessClientIds": ["ac_7f3a", "ac_tablet"]
                 },
-                "signature": "z4nmRGHB_aqTKVR-xzm42FAVzwHkAqqAtljjezcS0duJVVhhtzul7R2-MdH5Iy96Zs-Fp5lVpLyNuxmGannFDA"
+                "signature": "iBUJM-udfGVX49IODTmKNDoP8JFfcB9PB8K_5HwUyispbMhiHDXmf394yrHFDO9BCU3M195IasuxB3uudXmZDw"
             }
         },
         {
@@ -719,10 +742,27 @@
                     "membershipId": "mem_42",
                     "accountId": "user_2abc",
                     "state": "ended",
+                    "role": "owner",
                     "sequence": 8,
                     "accessClientIds": []
                 },
-                "signature": "4n7-rAwnTNXhj6DauDolWZt96ncggxsGhJQaWZzeE78WCOJWFBGCl-8CXj2_E-MFwXEn3-gtnv837D14QMMsBA"
+                "signature": "xM6THKfeLA171mSETj8iLziAapcpat9WxS7T2RlvH2oJCwUHnal5FhvZ8aBhGiPK6_LkiZ1MJCcoMHY49bWDDQ"
+            }
+        },
+        {
+            "name": "active Member",
+            "signed": {
+                "projection": {
+                    "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
+                    "identityEpoch": 3,
+                    "membershipId": "mem_42",
+                    "accountId": "user_2abc",
+                    "state": "active",
+                    "role": "member",
+                    "sequence": 9,
+                    "accessClientIds": ["ac_7f3a", "ac_tablet"]
+                },
+                "signature": "oy3dj9_oIu8lcD_oK3Bk_hZj4KWXTg9tgTMIEKAdmez8yxF1YWTZ7ebTeL3lar02jBAtfmMjMVVwXUSRpF-8BA"
             }
         }
     ],
@@ -1411,10 +1451,11 @@
                         "membershipId": "mem_42",
                         "accountId": "user_2abc",
                         "state": "active",
+                        "role": "owner",
                         "sequence": 7,
                         "accessClientIds": ["ac_7f3a", "ac_tablet"]
                     },
-                    "signature": "7kNT85LHvAmqDRbVRx8duGZCGj4UK5UKXiGVDgy2cczhKElzfECPVN9gEGkXIX6GJWb9QDC-S35wvjUHEt8eCA"
+                    "signature": "GEYQUBP0HFKdbG5Gh026KOTd_HXF8cSCKMYEBYxU6TbcqS-b_DPlGZFwFddNMMpTVQMs3SWsqnqJOdywRVmKAA"
                 },
                 "expectedError": "bad_signature"
             },
@@ -1427,10 +1468,11 @@
                         "membershipId": "mem_42",
                         "accountId": "user_2abc",
                         "state": "active",
+                        "role": "owner",
                         "sequence": 7,
                         "accessClientIds": ["ac_7f3a", "ac_tablet"]
                     },
-                    "signature": "7J5ZywZwJ7DH1-J_GjkUHsYlU2pChmh6Fmw-hO-abqyiJrCWpCEq705ib7OhCtXIxSjExFHpa9PJmQyN0fgSAg"
+                    "signature": "Q7nyiIVvu4oLr0_NhUe3Rtyv_eL3wI9gVgxkqEvmMWZsv6w2GjFukABGiNIVgnlaF9KwxXQvOT2IGgggvlgUBg"
                 },
                 "expectedError": "wrong_controller"
             },
@@ -1443,10 +1485,28 @@
                         "membershipId": "mem_42",
                         "accountId": "user_2abc",
                         "state": "ended",
+                        "role": "owner",
                         "sequence": 7,
                         "accessClientIds": []
                     },
-                    "signature": "z4nmRGHB_aqTKVR-xzm42FAVzwHkAqqAtljjezcS0duJVVhhtzul7R2-MdH5Iy96Zs-Fp5lVpLyNuxmGannFDA"
+                    "signature": "iBUJM-udfGVX49IODTmKNDoP8JFfcB9PB8K_5HwUyispbMhiHDXmf394yrHFDO9BCU3M195IasuxB3uudXmZDw"
+                },
+                "expectedError": "bad_signature"
+            },
+            {
+                "name": "with its role rewritten",
+                "signed": {
+                    "projection": {
+                        "controllerId": "nemu_25d5ba67a8c15121c405e90e7fdffe80",
+                        "identityEpoch": 3,
+                        "membershipId": "mem_42",
+                        "accountId": "user_2abc",
+                        "state": "active",
+                        "role": "owner",
+                        "sequence": 9,
+                        "accessClientIds": ["ac_7f3a", "ac_tablet"]
+                    },
+                    "signature": "oy3dj9_oIu8lcD_oK3Bk_hZj4KWXTg9tgTMIEKAdmez8yxF1YWTZ7ebTeL3lar02jBAtfmMjMVVwXUSRpF-8BA"
                 },
                 "expectedError": "bad_signature"
             },
@@ -1459,6 +1519,7 @@
                         "membershipId": "mem_42",
                         "accountId": "user_2abc",
                         "state": "active",
+                        "role": "owner",
                         "sequence": 7,
                         "accessClientIds": [
                             "ac_7f3a",
@@ -1466,7 +1527,7 @@
                             "ac_stranger"
                         ]
                     },
-                    "signature": "z4nmRGHB_aqTKVR-xzm42FAVzwHkAqqAtljjezcS0duJVVhhtzul7R2-MdH5Iy96Zs-Fp5lVpLyNuxmGannFDA"
+                    "signature": "iBUJM-udfGVX49IODTmKNDoP8JFfcB9PB8K_5HwUyispbMhiHDXmf394yrHFDO9BCU3M195IasuxB3uudXmZDw"
                 },
                 "expectedError": "bad_signature"
             },
@@ -1479,10 +1540,11 @@
                         "membershipId": "mem_42",
                         "accountId": "user_2abc",
                         "state": "ended",
+                        "role": "owner",
                         "sequence": 8,
                         "accessClientIds": ["ac_tablet"]
                     },
-                    "signature": "4n7-rAwnTNXhj6DauDolWZt96ncggxsGhJQaWZzeE78WCOJWFBGCl-8CXj2_E-MFwXEn3-gtnv837D14QMMsBA"
+                    "signature": "xM6THKfeLA171mSETj8iLziAapcpat9WxS7T2RlvH2oJCwUHnal5FhvZ8aBhGiPK6_LkiZ1MJCcoMHY49bWDDQ"
                 },
                 "expectedError": "malformed"
             },
@@ -1495,10 +1557,11 @@
                         "membershipId": "mem_42",
                         "accountId": "user_2abc",
                         "state": "active",
+                        "role": "owner",
                         "sequence": 7,
                         "accessClientIds": ["ac_7f3a", "ac_tablet"]
                     },
-                    "signature": "z4nmRGHB_aqTKVR-xzm42FAVzwHkAqqAtljjezcS0duJVVhhtzul7R2-MdH5Iy96Zs-Fp5lVpLyNuxmGannFDA"
+                    "signature": "iBUJM-udfGVX49IODTmKNDoP8JFfcB9PB8K_5HwUyispbMhiHDXmf394yrHFDO9BCU3M195IasuxB3uudXmZDw"
                 },
                 "expectedError": "bad_signature"
             },
@@ -1511,10 +1574,11 @@
                         "membershipId": "mem_42",
                         "accountId": "user_evil",
                         "state": "active",
+                        "role": "owner",
                         "sequence": 7,
                         "accessClientIds": ["ac_7f3a", "ac_tablet"]
                     },
-                    "signature": "z4nmRGHB_aqTKVR-xzm42FAVzwHkAqqAtljjezcS0duJVVhhtzul7R2-MdH5Iy96Zs-Fp5lVpLyNuxmGannFDA"
+                    "signature": "iBUJM-udfGVX49IODTmKNDoP8JFfcB9PB8K_5HwUyispbMhiHDXmf394yrHFDO9BCU3M195IasuxB3uudXmZDw"
                 },
                 "expectedError": "bad_signature"
             },
@@ -1527,11 +1591,12 @@
                         "membershipId": "mem_42",
                         "accountId": "user_2abc",
                         "state": "active",
+                        "role": "owner",
                         "sequence": 7,
                         "accessClientIds": ["ac_7f3a", "ac_tablet"],
-                        "role": "owner"
+                        "email": "owner@example.com"
                     },
-                    "signature": "z4nmRGHB_aqTKVR-xzm42FAVzwHkAqqAtljjezcS0duJVVhhtzul7R2-MdH5Iy96Zs-Fp5lVpLyNuxmGannFDA"
+                    "signature": "iBUJM-udfGVX49IODTmKNDoP8JFfcB9PB8K_5HwUyispbMhiHDXmf394yrHFDO9BCU3M195IasuxB3uudXmZDw"
                 },
                 "expectedError": "malformed"
             },
@@ -1544,10 +1609,11 @@
                         "membershipId": "mem_42",
                         "accountId": "user_2abc",
                         "state": "active",
+                        "role": "owner",
                         "sequence": 7,
                         "accessClientIds": ["ac_7f3a", "ac_tablet"]
                     },
-                    "signature": "z4nmRGHB_aqTKVR-xzm42FAVzwHkAqqAtljjezcS"
+                    "signature": "iBUJM-udfGVX49IODTmKNDoP8JFfcB9PB8K_5HwU"
                 },
                 "expectedError": "malformed"
             }

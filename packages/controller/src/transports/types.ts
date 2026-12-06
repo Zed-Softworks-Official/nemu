@@ -11,7 +11,12 @@ import type {
     AutomationRun,
     AutomationRunsPage,
     AutomationSummary,
+    BackupKeyReply,
+    BackupList,
+    BeginRestoreRequest,
     ChannelHandoffRequest,
+    CloudBackupStatus,
+    CloudRestoreProgress,
     CommandResult,
     CommissionRequest,
     CommissionResponse,
@@ -28,8 +33,10 @@ import type {
     HomeMeterDesignationSelection,
     HomeTimezone,
     HouseholdMember,
+    LocalBackupPiece,
     LocalReleaseStatus,
     MatterWifiResponse,
+    MembershipRole,
     PatchDeviceRequest,
     PatchOutletRequest,
     PatchRoomRequest,
@@ -37,6 +44,11 @@ import type {
     ReleaseChannel,
     RenameDeviceRequest,
     RenameRoomRequest,
+    RestoreCloudBackupRequest,
+    RestoreOutcome,
+    RestorePiece,
+    RestorePieceAnswer,
+    RestoreUpload,
     Room,
     SaveMatterWifiRequest,
     ServiceLogRequest,
@@ -103,6 +115,39 @@ export interface ControllerTransport {
     getMembers?(): Promise<HouseholdMember[]>
     inviteMember?(email: string): Promise<HouseholdMember>
     removeMember?(memberId: string): Promise<void>
+    /** Owners only. Demoting an Owner makes the next Backup key generation. */
+    setMemberRole?(
+        memberId: string,
+        role: MembershipRole
+    ): Promise<HouseholdMember>
+    /** Owners only, on a Local link (ADR-0050). */
+    getBackupKey?(): Promise<BackupKeyReply>
+    /** Owners only, on a Local link: the new Recovery Key, shown once. */
+    replaceRecoveryKey?(): Promise<string>
+    /** Owners only: the records of local Home backups (NEM-146). */
+    listBackups?(): Promise<BackupList>
+    deleteLocalBackup?(backupId: string): Promise<void>
+    /** Owners only, on a Local link: starts a local backup to pull. */
+    saveLocalBackup?(): Promise<{ downloadId: string }>
+    readLocalBackup?(
+        downloadId: string,
+        offset: number
+    ): Promise<LocalBackupPiece>
+    /** Owners only, on a Local link, once the Owner confirms. */
+    beginRestore?(request: BeginRestoreRequest): Promise<RestoreUpload>
+    uploadRestorePiece?(piece: RestorePiece): Promise<RestorePieceAnswer>
+    /** Owners only: how the last restore ended, or null. */
+    getRestoreOutcome?(): Promise<RestoreOutcome | null>
+    /** Owners only: Cloud backup's settings and Last backup (NEM-462). */
+    getCloudBackupStatus?(): Promise<CloudBackupStatus>
+    setCloudBackup?(on: boolean): Promise<CloudBackupStatus>
+    setCloudBackupTime?(time: string): Promise<CloudBackupStatus>
+    backUpNow?(): Promise<CloudBackupStatus>
+    /** Owners only, on a Local link, once the Owner confirms. */
+    restoreCloudBackup?(
+        request: RestoreCloudBackupRequest
+    ): Promise<CloudRestoreProgress | null>
+    getCloudRestoreProgress?(): Promise<CloudRestoreProgress | null>
     /** The Home's Access Clients, by Access Client ID. */
     listAccessClients?(): Promise<AccessClient[]>
     revokeAccessClient?(accessClientId: string): Promise<void>

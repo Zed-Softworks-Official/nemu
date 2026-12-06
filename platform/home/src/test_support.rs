@@ -329,6 +329,7 @@ pub fn home_on_host(pool: DbPool, controller_id: &str, host: Arc<dyn nemu_system
         commands: Arc::new(NullPublisher),
         events: tokio::sync::broadcast::channel(8).0,
         command_outcomes: tokio::sync::broadcast::channel(64).0,
+        command_dispatch_window: crate::ledger::dispatch_ttl(),
         health: Arc::new(HealthFlags::default()),
         system: Arc::new(crate::system::SystemMonitor::new(
             host,
@@ -339,8 +340,11 @@ pub fn home_on_host(pool: DbPool, controller_id: &str, host: Arc<dyn nemu_system
             name: "Test Home".to_string(),
             keypair: ControllerKeypair::generate(),
             encryption_key: ControllerEncryptionKey::generate(),
+            identity_epoch: crate::identity::INITIAL_IDENTITY_EPOCH,
         }),
         updater: Arc::new(MissingUpdater),
+        archiver: Arc::new(crate::archiver_control::MissingArchiver),
+        backup_activity: Arc::default(),
         canary_convex: Arc::default(),
         trustworthy_time: Arc::default(),
         automations: Arc::default(),
@@ -351,6 +355,9 @@ pub fn home_on_host(pool: DbPool, controller_id: &str, host: Arc<dyn nemu_system
         pairing_runs: Arc::default(),
         revocations: Arc::default(),
         approvals: Arc::default(),
+        backup_keys: Arc::default(),
+        home_backups: Arc::default(),
+        cloud_backups: Arc::default(),
         account_verifier: None,
     }
 }
@@ -625,4 +632,23 @@ pub async fn record_skipped_automation_run_at(
         Ok(())
     })
     .await;
+}
+
+/// Has the Home keep `key` as its Recovery Key, as a First-Owner claim does.
+pub async fn keep_recovery_key(home: &Home, key: &crate::relay_crypto::recovery_key::RecoveryKey) {
+    let bytes = *key.as_bytes();
+    let controller_id = home.identity.controller_id.clone();
+    let conn = home.db.get().await.unwrap();
+    conn.interact(move |conn| {
+        crate::backup_key::transaction(conn, |conn| {
+            crate::pairing::recovery_key::keep_on(
+                conn,
+                &controller_id,
+                &crate::relay_crypto::recovery_key::RecoveryKey::from_bytes(bytes),
+            )
+        })
+    })
+    .await
+    .unwrap()
+    .unwrap();
 }

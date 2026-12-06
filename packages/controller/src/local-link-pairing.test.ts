@@ -37,6 +37,7 @@ import {
     openWebRtcLink,
 } from './transports/local-link-open.ts'
 
+const RECOVERY_KEY = '765C-3ERV-BDBS-J98F-43XC-4NJB-JYVR-8GV1' // gitleaks:allow (a fixed test Recovery Key)
 const TOKEN = 'user_owner'
 const SITE = 'https://example.convex.site'
 
@@ -320,7 +321,9 @@ describe('Pairing over a Local link', () => {
     })
 
     it('recovers an Owner with the Recovery Key', async () => {
-        const { pairing: controller, open } = home({ recoveryKey: 'r-key' })
+        const { pairing: controller, open } = home({
+            recoveryKey: RECOVERY_KEY,
+        })
         const keyStore = createMemoryAccessClientKeyStore()
         const link = await open(
             controller.controllerId,
@@ -329,7 +332,7 @@ describe('Pairing over a Local link', () => {
 
         const enrollment = await recoverOverLocalLink(link, {
             controllerId: controller.controllerId,
-            recoveryKey: 'r-key',
+            recoveryKey: RECOVERY_KEY,
             clientLabel: 'Kitchen browser',
             getToken: async () => TOKEN,
             keyStore,
@@ -346,7 +349,9 @@ describe('Pairing over a Local link', () => {
     })
 
     it('refuses a wrong Recovery Key', async () => {
-        const { pairing: controller, open } = home({ recoveryKey: 'r-key' })
+        const { pairing: controller, open } = home({
+            recoveryKey: RECOVERY_KEY,
+        })
         const link = await open(
             controller.controllerId,
             AbortSignal.timeout(5_000)
@@ -355,7 +360,7 @@ describe('Pairing over a Local link', () => {
         await assert.rejects(
             recoverOverLocalLink(link, {
                 controllerId: controller.controllerId,
-                recoveryKey: 'wrong',
+                recoveryKey: '0000-0000-0000-0000-0000-0000-0000-0000',
                 clientLabel: 'Kitchen browser',
                 getToken: async () => TOKEN,
                 keyStore: createMemoryAccessClientKeyStore(),
