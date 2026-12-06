@@ -211,7 +211,11 @@ export class FakePairingController {
             case 'getApprovalStatus':
                 return this.approvalStatus(message.approvalId)
             case 'beginHomeRestore':
-                return this.beginHomeRestore(message.runId, message.sealedKey)
+                return this.beginHomeRestore(
+                    message.runId,
+                    message.sealedKey,
+                    message.previousControllerRetired === true
+                )
             case 'uploadHomeRestorePiece':
                 return this.uploadHomeRestorePiece(message)
             case 'getHomeRestoreOutcome':
@@ -316,7 +320,8 @@ export class FakePairingController {
 
     private beginHomeRestore(
         runId: string,
-        sealedKey: Parameters<typeof openRestoreKey>[0] | undefined
+        sealedKey: Parameters<typeof openRestoreKey>[0] | undefined,
+        previousControllerRetired: boolean
     ) {
         const key = this.openRestoreRun(runId, sealedKey)
         const id = crypto.randomUUID()
@@ -375,6 +380,9 @@ export class FakePairingController {
         this.starts.delete(runId)
         if (this.claimed || !this.claimWindowOpen) {
             throw new Refusal('claim_window_closed')
+        }
+        if (!previousControllerRetired) {
+            throw new Refusal('retirement_confirmation_required')
         }
         let key: RestoreKey | null = null
         if (sealedKey) {

@@ -55,6 +55,15 @@ export type RestoreOutcome = z.infer<typeof restoreOutcomeSchema>
  */
 export const BACKUP_NEWER_RELEASE_ERROR_CODE = 'backup_newer_release'
 
+/**
+ * The backup is of another Controller, and the Owner hasn't confirmed that
+ * Controller is retired (NEM-147). The restored Home takes over its
+ * identity, so the old one must never run again: ask the Owner to turn it
+ * off for good, then restore with `previousControllerRetired`.
+ */
+export const RETIREMENT_CONFIRMATION_REQUIRED_ERROR_CODE =
+    'retirement_confirmation_required'
+
 const pieceFields = {
     uploadId: z.string(),
     offset: z.number().int().nonnegative(),
@@ -103,6 +112,11 @@ export const restoreOutcomeReplySchema = z.object({
 export const beginRestoreRequestSchema = z.object({
     type: z.literal('beginRestore'),
     confirm: z.boolean(),
+    /**
+     * The Owner confirmed the Controller the backup came from is retired.
+     * Needed only for a backup of another Controller.
+     */
+    previousControllerRetired: z.boolean().optional(),
     backupKey: z.string().optional(),
     recoveryKey: z.string().optional(),
 })
@@ -302,6 +316,8 @@ export const homeRestoreHandshakeSchemas = [
         type: z.literal('beginHomeRestore'),
         runId: z.string().min(1),
         sealedKey: sealedRestoreKeySchema.optional(),
+        /** The Owner confirmed the Controller the backup came from is retired. */
+        previousControllerRetired: z.boolean().optional(),
     }),
     z.strictObject({
         type: z.literal('uploadHomeRestorePiece'),
