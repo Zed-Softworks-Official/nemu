@@ -1,0 +1,340 @@
+// The backups module (NEM-463): what the dashboard's Backups page and mobile
+// show of a Home's backups, and what an Owner may do from where they are.
+// It joins the local backup records Core keeps with the Cloud backups Convex
+// keeps, newest first, and says which ones open only with an older key.
+
+import assert from 'node:assert/strict'
+import { afterEach, describe, it } from 'node:test'
+import { ApiError } from '@nemu/protocol'
+import {
+    backupActionsOver,
+    cloudBackupPlanState,
+    deleteCloudBackup,
+    downloadCloudBackup,
+    isLastCloudBackup,
+    lastBackupSummary,
+    loadBackups,
+    restoreDroppedThisClient,
+    retentionLabel,
+} from './backups.ts'
+import { restoreCloudBackup } from './cloud-backups.ts'
+import { ControllerConnection } from './connection.ts'
+import { restoreBackupFile } from './home-backups.ts'
+import {
+    FakeCloud,
+    FakeController,
+    fakeAccessClientKeyStore,
+    fakeControllerConnectors,
+} from './testing.ts'
+
+const HOME = 'home-a'
+const connections: ControllerConnection[] = []
+
+afterEach(() => {
+    for (const connection of connections.splice(0)) connection.stop()
+})
+
+function home(
+    cloud: FakeCloud | undefined,
+    role: 'owner' | 'member' = 'owner'
+) {
+    return new FakeController({
+        controllerId: HOME,
+        acceptedAccessClients: ['client-a'],
+        role,
+        ...(cloud ? { cloud } : {}),
+    })
+}
+
+async function connected(via: 'lan' | 'relay', controller: FakeController) {
+    controller.lanReachable = via === 'lan'
+    const connection = new ControllerConnection({
+        controllerId: HOME,
+        reprobeIntervalMs: 5,
+        accessClientKeyStore: fakeAccessClientKeyStore({ [HOME]: 'client-a' }),
+        connectors: fakeControllerConnectors(controller),
+    })
+    connections.push(connection)
+    await connection.start()
+    assert.equal(connection.getStatus().mode, via)
+    return connection
+}
+
+function localRecord(id: string, createdAt: string, keyGeneration = 1) {
+    return {
+        id,
+        createdAt,
+        savedBy: { userId: 'user_b', email: 'b@example.com' },
+        bytes: 2048,
+        platformVersion: '0.4.0',
+        keyGeneration,
+    }
+}
+
+describe('loadBackups', () => {
+    it('lists Cloud backups and local records together, newest first', async () => {
+        const cloud = new FakeCloud({ plan: 'supporter' })
+        const controller = home(cloud)
+        const older = cloud.store(HOME, new Uint8Array(10))
+        const newer = cloud.store(HOME, new Uint8Array(20))
+        cloud.backupsOf(HOME) // both kept
+        const now = Date.now()
+        // Ages that interleave with the Cloud backups' `Date.now()` times.
+        controller.localBackups = [
+            localRecord('local-new', new Date(now + 60_000).toISOString()),
+            localRecord('local-old', new Date(now - 60_000).toISOString()),
+        ]
+        const connection = await connected('lan', controller)
+
+        const overview = await loadBackups({
+            connection,
+            controllerId: HOME,
+            cloud: { convex: cloud.convex, api: cloud.api },
+        })
+
+        const ids = overview.entries.map((entry) => entry.id)
+        assert.equal(ids[0], 'local-new')
+        assert.equal(ids.at(-1), 'local-old')
+        assert.deepEqual(new Set(ids.slice(1, 3)), new Set([older, newer]))
+        const local = overview.entries[0]
+        assert.equal(local?.kind, 'local')
+        assert.equal(
+            local?.kind === 'local' ? local.savedBy : null,
+            'b@example.com'
+        )
+        assert.equal(local?.bytes, 2048)
+        assert.equal(local?.platformVersion, '0.4.0')
+        assert.equal(overview.cloud?.plan, 'supporter')
+        assert.equal(overview.status?.enabled, false)
+    })
+
+    it('marks a backup under an older Backup key as needing that key', async () => {
+        const cloud = new FakeCloud({ plan: 'supporter' })
+        const controller = home(cloud)
+        cloud.store(HOME, new Uint8Array(10), 1)
+        controller.localBackups = [
+            localRecord('local-old-key', new Date().toISOString(), 1),
+        ]
+        controller.rotateBackupKey()
+        cloud.store(HOME, new Uint8Array(10), 2)
+        const connection = await connected('lan', controller)
+
+        const { entries, keyGeneration } = await loadBackups({
+            connection,
+            controllerId: HOME,
+            cloud: { convex: cloud.convex, api: cloud.api },
+        })
+
+        assert.equal(keyGeneration, 2)
+        assert.equal(entries.length, 3)
+        for (const entry of entries) {
+            assert.equal(entry.needsOldKey, entry.keyGeneration === 1)
+        }
+    })
+
+    it('still lists the local records when Convex is not reachable', async () => {
+        const controller = home(undefined)
+        controller.localBackups = [
+            localRecord('local-a', new Date().toISOString()),
+        ]
+        const connection = await connected('relay', controller)
+        const failing = new FakeCloud({ plan: 'supporter' })
+        const convex = {
+            query: async () => {
+                throw new Error('offline')
+            },
+            mutation: failing.convex.mutation,
+        } as unknown as FakeCloud['convex']
+
+        const overview = await loadBackups({
+            connection,
+            controllerId: HOME,
+            cloud: { convex, api: failing.api },
+        })
+
+        assert.deepEqual(
+            overview.entries.map((entry) => entry.id),
+            ['local-a']
+        )
+        assert.equal(overview.cloud, null)
+        assert.equal(overview.cloudError, 'offline')
+    })
+
+    it('refuses a Member, who sees nothing about backups', async () => {
+        const cloud = new FakeCloud({ plan: 'supporter' })
+        const connection = await connected('lan', home(cloud, 'member'))
+
+        await assert.rejects(
+            loadBackups({
+                connection,
+                controllerId: HOME,
+                cloud: { convex: cloud.convex, api: cloud.api },
+            }),
+            (error: unknown) =>
+                error instanceof ApiError && error.code === 'owner_required'
+        )
+    })
+})
+
+describe('backupActionsOver', () => {
+    it('allows every action on a Local link', () => {
+        const actions = backupActionsOver('lan')
+        assert.equal(actions.localLinkOnly, null)
+        assert.equal(actions.saveLocalBackup, true)
+        assert.equal(actions.restore, true)
+        assert.equal(actions.replaceRecoveryKey, true)
+    })
+
+    it('explains the Local-link-only actions over the Relay', () => {
+        const actions = backupActionsOver('relay')
+        assert.equal(actions.saveLocalBackup, false)
+        assert.equal(actions.restore, false)
+        assert.equal(actions.replaceRecoveryKey, false)
+        assert.match(actions.localLinkOnly ?? '', /Home network/)
+    })
+})
+
+describe('Cloud backup settings', () => {
+    it('counts the Cloud backups kept against retention', () => {
+        assert.equal(retentionLabel(2, 2), '2 of 2 kept')
+        assert.equal(retentionLabel(1, 7), '1 of 7 kept')
+    })
+
+    it('says Cloud backup needs Supporter on the Community Plan', () => {
+        const state = cloudBackupPlanState({
+            plan: 'community',
+            lapsedAt: null,
+            deleteAt: null,
+        })
+        assert.equal(state.kind, 'needsSupporter')
+        assert.match(state.message, /Supporter/)
+    })
+
+    it('counts down to deletion when the Plan lapsed', () => {
+        const now = Date.UTC(2026, 11, 5)
+        const state = cloudBackupPlanState(
+            {
+                plan: 'community',
+                lapsedAt: now - 2 * 86_400_000,
+                deleteAt: now + 28 * 86_400_000 - 1,
+            },
+            now
+        )
+        assert.equal(state.kind, 'lapsed')
+        assert.equal(state.kind === 'lapsed' && state.daysLeft, 28)
+        assert.match(state.message, /28 days/)
+    })
+
+    it('names the Plan that entitles the Home', () => {
+        const state = cloudBackupPlanState({
+            plan: 'whale',
+            lapsedAt: null,
+            deleteAt: null,
+        })
+        assert.equal(state.kind, 'entitled')
+        assert.match(state.message, /Whale/)
+    })
+
+    it('summarises the Last backup', () => {
+        assert.equal(lastBackupSummary(null), 'No Cloud backup yet')
+        assert.match(
+            lastBackupSummary({
+                state: 'skipped',
+                reason: 'An Update was running',
+                at: '2026-12-05T03:30:00Z',
+            }),
+            /^Skipped: An Update was running/
+        )
+        assert.match(
+            lastBackupSummary({
+                state: 'failed',
+                at: '2026-12-05T03:30:00Z',
+            }),
+            /^Failed/
+        )
+    })
+})
+
+describe('Cloud backup actions', () => {
+    it('downloads a Cloud backup with a grant any browser can use, over the Relay too', async () => {
+        const cloud = new FakeCloud({ plan: 'supporter' })
+        const backupId = cloud.store(HOME, new Uint8Array(10))
+
+        const { url } = await downloadCloudBackup({
+            convex: cloud.convex,
+            api: cloud.api,
+            backupId,
+        })
+
+        assert.match(url, /grant=/)
+        assert.deepEqual(cloud.grants, [{ backupId }])
+    })
+
+    it('deletes a Cloud backup and knows when it was the last one', async () => {
+        const cloud = new FakeCloud({ plan: 'supporter' })
+        const first = cloud.store(HOME, new Uint8Array(10))
+        const second = cloud.store(HOME, new Uint8Array(10))
+        const entries = () =>
+            cloud.backupsOf(HOME).map((backup) => ({
+                kind: 'cloud' as const,
+                id: backup.backupId,
+            }))
+
+        assert.equal(isLastCloudBackup(entries(), first), false)
+        await deleteCloudBackup({
+            convex: cloud.convex,
+            api: cloud.api,
+            backupId: second,
+        })
+        assert.deepEqual(
+            cloud.backupsOf(HOME).map((backup) => backup.backupId),
+            [first]
+        )
+        assert.equal(isLastCloudBackup(entries(), first), true)
+    })
+})
+
+describe('restoreDroppedThisClient', () => {
+    it('recognises an Access Client the restored Home never knew', async () => {
+        const controller = home(undefined)
+        const connection = await connected('lan', controller)
+        const file = new TextEncoder().encode('NEMUHOME fake Home')
+
+        const error = await restoreBackupFile(connection, {
+            file,
+            pollIntervalMs: 2,
+            timeoutMs: 2_000,
+            onStarted: () => {
+                controller.forgetAccessClient('client-a')
+                controller.finishRestart()
+            },
+        }).catch((caught: unknown) => caught)
+
+        assert.equal(restoreDroppedThisClient(error), true)
+        assert.equal(restoreDroppedThisClient(new Error('other')), false)
+    })
+
+    it('ends a Cloud backup restore the same way', async () => {
+        const cloud = new FakeCloud({ plan: 'supporter' })
+        const controller = home(cloud)
+        const backupId = cloud.store(
+            HOME,
+            new TextEncoder().encode('NEMUHOME fake Home')
+        )
+        const connection = await connected('lan', controller)
+
+        const error = await restoreCloudBackup(connection, {
+            convex: cloud.convex,
+            api: cloud.api,
+            backupId,
+            pollIntervalMs: 2,
+            timeoutMs: 2_000,
+            onStarted: () => {
+                controller.forgetAccessClient('client-a')
+                controller.finishRestart()
+            },
+        }).catch((caught: unknown) => caught)
+
+        assert.equal(restoreDroppedThisClient(error), true)
+    })
+})
