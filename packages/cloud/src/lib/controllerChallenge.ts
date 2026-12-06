@@ -28,6 +28,7 @@ export type ControllerAuthErrorCode =
     | 'controller_id_mismatch'
     | 'key_mismatch'
     | 'unknown_controller'
+    | 'retired_epoch'
 
 export function controllerAuthError(code: ControllerAuthErrorCode) {
     return codedError(code)
@@ -40,6 +41,7 @@ const CONTROLLER_AUTH_ERROR_STATUS: Record<ControllerAuthErrorCode, number> = {
     unknown_controller: 404,
     controller_id_mismatch: 409,
     key_mismatch: 409,
+    retired_epoch: 409,
 }
 
 export function controllerAuthErrorStatus(code: string): number | null {

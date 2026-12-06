@@ -17,6 +17,11 @@ import { authedQuery } from '../lib/customFunctions'
 import { deleteControllerRows } from '../lib/deregister'
 import { errorCode } from '../lib/errors'
 import { json, jsonError, readJson, withControllerSession } from '../lib/http'
+import {
+    isRetiredEpoch,
+    parseIdentityEpoch,
+    retiredEpochError,
+} from '../lib/identityEpoch'
 import { currentEpoch } from '../lib/membershipRoutes'
 import { controllerFor } from '../lib/projections'
 import { internal } from './_generated/api'
@@ -24,6 +29,7 @@ import {
     type ActionCtx,
     httpAction,
     internalMutation,
+    internalQuery,
 } from './_generated/server'
 
 /** Maps a refusal to its status and code; anything else is a 500. */
@@ -64,6 +70,7 @@ export const registerController = internalMutation({
         name: v.string(),
         nonce: v.string(),
         signature: v.string(),
+        identityEpoch: v.number(),
     },
     returns: v.null(),
     handler: async (ctx, args) => {
@@ -84,6 +91,9 @@ export const registerController = internalMutation({
         if (existing && existing.publicKey !== args.publicKey) {
             throw controllerAuthError('key_mismatch')
         }
+        if (await isRetiredEpoch(ctx, args.controllerId, args.identityEpoch)) {
+            throw retiredEpochError()
+        }
 
         if (existing) {
             await ctx.db.patch(existing._id, { name: args.name })
@@ -100,12 +110,16 @@ export const registerController = internalMutation({
     },
 })
 
-/** Checks the signature by the registered key over a spent nonce. */
+/**
+ * Checks the signature by the registered key over a spent nonce, and that
+ * the instance asking is not one a restore retired.
+ */
 export const acceptSessionChallenge = internalMutation({
     args: {
         controllerId: v.string(),
         nonce: v.string(),
         signature: v.string(),
+        identityEpoch: v.number(),
     },
     returns: v.null(),
     handler: async (ctx, args) => {
@@ -117,8 +131,22 @@ export const acceptSessionChallenge = internalMutation({
             nonce: nonceBytes(args.nonce),
             signature: args.signature,
         })
+        if (await isRetiredEpoch(ctx, args.controllerId, args.identityEpoch)) {
+            throw retiredEpochError()
+        }
         return null
     },
+})
+
+/** Whether a Controller session's instance is one a restore retired. */
+export const isRetired = internalQuery({
+    args: {
+        controllerId: v.string(),
+        identityEpoch: v.number(),
+    },
+    returns: v.boolean(),
+    handler: async (ctx, args) =>
+        await isRetiredEpoch(ctx, args.controllerId, args.identityEpoch),
 })
 
 const CHALLENGE_CLEANUP_BATCH = 500
@@ -248,18 +276,21 @@ async function spendBodyNonce(
 
 async function mintSession(
     ctx: ActionCtx,
-    controllerId: string
+    controllerId: string,
+    identityEpoch: number
 ): Promise<{ token: string; expiresAt: number }> {
     return await ctx.runAction(
         internal.controllerJwtActions.mintControllerSession,
-        { controllerId }
+        { controllerId, identityEpoch }
     )
 }
 
 /**
- * Body: `{ controllerId, publicKey, name, nonce, signature }`, the signature
- * by `publicKey` over the version 2 registration and a nonce from
- * `/controllers/challenge`. 200 `{ ok, token, expiresAt }`.
+ * Body: `{ controllerId, publicKey, name, nonce, signature, identityEpoch? }`,
+ * the signature by `publicKey` over the version 2 registration and a nonce
+ * from `/controllers/challenge`, and the identity epoch the instance runs at
+ * (1 when absent). 200 `{ ok, token, expiresAt }`; 409 `retired_epoch` for
+ * an instance a restore retired.
  */
 export const registerHttp = httpAction(async (ctx, req) => {
     const body = await readJson(req)
@@ -273,6 +304,8 @@ export const registerHttp = httpAction(async (ctx, req) => {
     ) {
         return jsonError(400, 'malformed')
     }
+    const identityEpoch = parseIdentityEpoch(body.identityEpoch)
+    if (identityEpoch === null) return jsonError(400, 'malformed')
     const controllerId = body.controllerId
     const spent = await spendBodyNonce(ctx, controllerId, body.nonce)
     if (spent) return spent
@@ -284,13 +317,14 @@ export const registerHttp = httpAction(async (ctx, req) => {
             name: body.name,
             nonce: body.nonce,
             signature: body.signature,
+            identityEpoch,
         })
     } catch (error) {
         return refusal(error, 'Failed to register')
     }
 
     try {
-        const session = await mintSession(ctx, controllerId)
+        const session = await mintSession(ctx, controllerId, identityEpoch)
         return json(200, {
             ok: true,
             token: session.token,
@@ -302,9 +336,11 @@ export const registerHttp = httpAction(async (ctx, req) => {
 })
 
 /**
- * Body: `{ controllerId, nonce, signature }`, the signature by the
- * registered key over a nonce from `/controllers/challenge`.
- * 200 `{ token, expiresAt }`.
+ * Body: `{ controllerId, nonce, signature, identityEpoch? }`, the signature
+ * by the registered key over a nonce from `/controllers/challenge`, and the
+ * identity epoch the instance runs at (1 when absent). 200
+ * `{ token, expiresAt }`; 409 `retired_epoch` for an instance a restore
+ * retired.
  */
 export const sessionHttp = httpAction(async (ctx, req) => {
     const body = await readJson(req)
@@ -316,6 +352,8 @@ export const sessionHttp = httpAction(async (ctx, req) => {
     ) {
         return jsonError(400, 'malformed')
     }
+    const identityEpoch = parseIdentityEpoch(body.identityEpoch)
+    if (identityEpoch === null) return jsonError(400, 'malformed')
     const spent = await spendBodyNonce(ctx, body.controllerId, body.nonce)
     if (spent) return spent
     try {
@@ -323,12 +361,16 @@ export const sessionHttp = httpAction(async (ctx, req) => {
             controllerId: body.controllerId,
             nonce: body.nonce,
             signature: body.signature,
+            identityEpoch,
         })
     } catch (error) {
         return refusal(error, 'Failed to check the challenge')
     }
     try {
-        return json(200, await mintSession(ctx, body.controllerId))
+        return json(
+            200,
+            await mintSession(ctx, body.controllerId, identityEpoch)
+        )
     } catch {
         return jsonError(500, 'Failed to mint a session')
     }

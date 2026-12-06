@@ -1,5 +1,6 @@
+import { internal } from '../functions/_generated/api'
 import type { ActionCtx } from '../functions/_generated/server'
-import { sessionControllerId } from './auth'
+import { sessionController } from './auth'
 
 // Helpers for the Convex HTTP actions.
 
@@ -30,7 +31,8 @@ export async function readJson(
 
 /**
  * A Controller endpoint (NEM-134): refuses a request without a Controller
- * session with 401, and hands the handler the Controller it names.
+ * session with 401, and one from an instance a restore retired with 409
+ * `retired_epoch` (NEM-147), and hands the handler the Controller it names.
  */
 export function withControllerSession(
     handler: (
@@ -40,8 +42,11 @@ export function withControllerSession(
     ) => Promise<Response>
 ): (ctx: ActionCtx, req: Request) => Promise<Response> {
     return async (ctx, req) => {
-        const controllerId = await sessionControllerId(ctx)
-        if (!controllerId) return jsonError(401, 'unauthorized')
-        return await handler(ctx, req, controllerId)
+        const session = await sessionController(ctx)
+        if (!session) return jsonError(401, 'unauthorized')
+        if (await ctx.runQuery(internal.controllers.isRetired, session)) {
+            return jsonError(409, 'retired_epoch')
+        }
+        return await handler(ctx, req, session.controllerId)
     }
 }
