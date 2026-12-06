@@ -158,7 +158,8 @@ export class FakeController {
     roomsAvailable = true
     /**
      * Override to script Command outcomes. By default, Core refuses a new
-     * Command while an Update holds maintenance and accepts it otherwise.
+     * Command while an Update or a restore holds Maintenance mode and accepts
+     * it otherwise.
      */
     commandResult: (command: DeviceCommand) => CommandResult = () =>
         this.releaseStatus?.maintenanceMode
@@ -167,7 +168,8 @@ export class FakeController {
                   ok: false,
                   error: {
                       code: MAINTENANCE_ERROR_CODE,
-                      message: 'the home is in maintenance',
+                      message:
+                          'the Home is in Maintenance mode for an Update or a restore',
                   },
               }
             : {

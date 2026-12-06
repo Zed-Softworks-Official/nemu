@@ -551,7 +551,11 @@ describe('Update follower', () => {
             platformVersion: '0.4.0',
         })
         controller.commandResult = () => {
-            throw new ApiError('maintenance', 'the home is in maintenance', 409)
+            throw new ApiError(
+                'maintenance',
+                'the Home is in Maintenance mode for an Update or a restore',
+                409
+            )
         }
 
         await assert.rejects(
