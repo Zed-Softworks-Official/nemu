@@ -168,45 +168,49 @@ fn set_aside_path(controller_dir: &Path, store: &Store) -> PathBuf {
     controller_dir.join(SET_ASIDE_DIR).join(store.name)
 }
 
+/// Where a store that did not exist is marked as set aside, so a rollback
+/// knows to remove what the restore wrote there.
+fn absent_marker(controller_dir: &Path, store: &Store) -> PathBuf {
+    controller_dir
+        .join(SET_ASIDE_DIR)
+        .join(format!("{}.absent", store.name))
+}
+
 /// Moves a store out of the way of a restore. A store that does not exist
 /// is set aside as absent.
 pub(crate) fn set_aside(controller_dir: &Path, store: &Store) -> io::Result<()> {
     let aside = set_aside_path(controller_dir, store);
-    if fs::symlink_metadata(&aside).is_ok() {
+    let absent = absent_marker(controller_dir, store);
+    if fs::symlink_metadata(&aside).is_ok() || fs::symlink_metadata(&absent).is_ok() {
         return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
             format!("{} is left from an earlier restore", aside.display()),
         ));
     }
+    fs::create_dir_all(controller_dir.join(SET_ASIDE_DIR))?;
     let live = controller_dir.join(store.dir);
     if fs::symlink_metadata(&live).is_err() {
-        return Ok(());
-    }
-    if let Some(parent) = aside.parent() {
-        fs::create_dir_all(parent)?;
+        return fs::File::create(absent)?.sync_all();
     }
     fs::rename(live, aside)
 }
 
 /// Removes what a restore wrote and brings back the store it set aside.
+/// Safe to run again after it stopped partway: once the store is back,
+/// nothing is set aside for it, and it does nothing.
 pub(crate) fn bring_back(controller_dir: &Path, store: &Store) -> io::Result<()> {
     let live = controller_dir.join(store.dir);
-    remove(&live)?;
     let aside = set_aside_path(controller_dir, store);
+    let absent = absent_marker(controller_dir, store);
     if fs::symlink_metadata(&aside).is_ok() {
+        remove(&live)?;
         if let Some(parent) = live.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::rename(aside, live)?;
-    }
-    Ok(())
-}
-
-/// Brings back a store only if it is set aside: one a restore moved just
-/// before it stopped, before the journal recorded it.
-pub(crate) fn bring_back_if_set_aside(controller_dir: &Path, store: &Store) -> io::Result<()> {
-    if fs::symlink_metadata(set_aside_path(controller_dir, store)).is_ok() {
-        bring_back(controller_dir, store)
+        fs::rename(aside, live)
+    } else if fs::symlink_metadata(&absent).is_ok() {
+        remove(&live)?;
+        fs::remove_file(absent)
     } else {
         Ok(())
     }

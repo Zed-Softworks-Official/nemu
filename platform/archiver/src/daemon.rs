@@ -329,6 +329,7 @@ fn restore_code(error: &RestoreError) -> &'static str {
         RestoreError::Archive(_) => "damaged",
         RestoreError::RolledBack(_) => "rolledBack",
         RestoreError::RollbackFailed(_) => "rollbackFailed",
+        RestoreError::Failed(_) => "failed",
     }
 }
 

@@ -42,6 +42,9 @@ pub enum RestoreError {
     /// The restore failed and the previous Home is back.
     #[error("the restore failed and the previous Home was brought back: {0}")]
     RolledBack(String),
+    /// The restore could not start; nothing was changed.
+    #[error("the restore could not start: {0}")]
+    Failed(String),
     /// The previous Home could not be brought back; Maintenance mode stays
     /// and the Archiver retries when it next starts.
     #[error("the restore failed and the previous Home could not be brought back: {0}")]
@@ -96,8 +99,15 @@ pub fn restore_with(
     accepted();
 
     let before = host.health.before_install();
-    updater::set_maintenance_flag(host.controller_dir, true)
-        .map_err(RestoreError::RollbackFailed)?;
+    // The journal comes first: a restart that finds it finishes or undoes
+    // the restore, and leaves Maintenance mode.
+    write_journal(host.controller_dir, &Journal::default()).map_err(RestoreError::Failed)?;
+    if let Err(error) = updater::set_maintenance_flag(host.controller_dir, true) {
+        return match remove_journal(host.controller_dir) {
+            Ok(()) => Err(RestoreError::Failed(error)),
+            Err(_) => Err(RestoreError::RollbackFailed(error)),
+        };
+    }
     match replace(host, reader, before) {
         Ok(()) => {
             finish(host).map_err(RestoreError::RollbackFailed)?;
@@ -149,13 +159,9 @@ fn replace<R: Read>(
     before: HealthView,
 ) -> Result<(), String> {
     let dir = host.controller_dir;
-    let mut journal = Journal::default();
-    write_journal(dir, &journal)?;
     host.runtime.stop(RESTORE_STOPS)?;
     for store in STORES {
         stores::set_aside(dir, store).map_err(|error| error.to_string())?;
-        journal.stores.push(store.name.to_string());
-        write_journal(dir, &journal)?;
     }
     host.database.set_aside()?;
 
@@ -183,8 +189,13 @@ fn replace<R: Read>(
 
     host.runtime.start(RESTART_ORDER)?;
     health_gate(host, before)?;
-    journal.committed = true;
-    write_journal(dir, &journal)
+    write_journal(
+        dir,
+        &Journal {
+            committed: true,
+            ..Journal::default()
+        },
+    )
 }
 
 /// Keeps the restored Home: drops what was set aside, leaves Maintenance mode.
@@ -196,29 +207,20 @@ fn finish(host: &Host<'_>) -> Result<(), String> {
 }
 
 /// Brings back every store a restore set aside, and the database, then
-/// starts the previous Home and leaves Maintenance mode.
+/// starts the previous Home and leaves Maintenance mode. Each step does
+/// nothing once done, so a rollback that stopped partway runs again whole.
 fn roll_back(host: &Host<'_>) -> Result<(), String> {
     let dir = host.controller_dir;
-    let journal = read_journal(dir)?.unwrap_or_default();
     let _ = host.runtime.stop(RESTORE_STOPS);
-    for name in &journal.stores {
-        if let Some(store) = stores::store_named(name) {
-            stores::bring_back(dir, store).map_err(|error| error.to_string())?;
-        }
-    }
-    // A store moved aside just before the Archiver stopped, and not yet
-    // journalled, comes back too.
     for store in STORES {
-        if !journal.stores.iter().any(|name| name == store.name) {
-            stores::bring_back_if_set_aside(dir, store).map_err(|error| error.to_string())?;
-        }
+        stores::bring_back(dir, store).map_err(|error| error.to_string())?;
     }
     host.database.bring_back()?;
     write_journal(
         dir,
         &Journal {
             brought_back: true,
-            ..journal
+            ..Journal::default()
         },
     )?;
     stores::discard_set_aside(dir).map_err(|error| error.to_string())?;
@@ -272,8 +274,6 @@ fn health_gate(host: &Host<'_>, before: HealthView) -> Result<(), String> {
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Journal {
-    /// Stores moved aside (or found absent) so far.
-    stores: Vec<String>,
     /// The restored Home passed its gate; only cleanup is left.
     committed: bool,
     /// The previous Home's stores are back; it only needs starting.
