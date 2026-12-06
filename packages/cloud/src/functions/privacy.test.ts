@@ -93,6 +93,11 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
      * that set it, so an older event never replaces it (NEM-486).
      */
     accountPlans: ['accountId', 'plan', 'eventAt', 'updatedAt'],
+    /**
+     * When Clerk deleted an Account, so a late Plan event can't bring its
+     * Plan back (NEM-493). Nothing else about the Account.
+     */
+    deletedAccounts: ['accountId', 'deletedAt'],
     /** Whether an Owner switched Cloud backup on, and when it lapsed. */
     cloudBackupHomes: ['controllerId', 'optedIn', 'lapsedAt'],
     /**
