@@ -1,0 +1,524 @@
+//! The Home backup archive format (ADR-0049).
+//!
+//! ```text
+//! "NEMUHOME" | u32 header length | header JSON | chunk*
+//! chunk = u32 ciphertext length | ChaCha20-Poly1305(plaintext <= 64 KiB)
+//! ```
+//!
+//! The header is readable without a key: it carries everything needed to
+//! list a backup. The payload is encrypted to the Backup public key: an
+//! ephemeral X25519 key agrees a secret with it, HKDF-SHA256 turns that into
+//! the chunk key, and each chunk's nonce is its index plus a last-chunk flag,
+//! so reordered, dropped or appended chunks fail. Every chunk authenticates
+//! the header too.
+
+use std::io::{self, Read, Write};
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use chacha20poly1305::aead::{Aead, KeyInit, Payload};
+use chacha20poly1305::{ChaCha20Poly1305, Nonce};
+use hkdf::Hkdf;
+use rand::Rng;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::keys::{BackupPrivateKey, BackupPublicKey, agree, public_of};
+
+pub const MAGIC: &[u8; 8] = b"NEMUHOME";
+pub const FORMAT_VERSION: u32 = 1;
+const CHUNK: usize = 64 * 1024;
+const TAG: usize = 16;
+const MAX_HEADER: u32 = 1024 * 1024;
+const KEY_INFO: &[u8] = b"nemu home backup v1";
+
+/// The Release a backup was taken on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveRelease {
+    pub platform_version: String,
+    /// The service image digests of that Release's manifest.
+    #[serde(default)]
+    pub services: Vec<updater::ServiceImage>,
+}
+
+/// Everything needed to list a backup without decrypting it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveHeader {
+    pub format_version: u32,
+    pub release: ArchiveRelease,
+    /// The Backup key generation that opens it.
+    pub key_generation: u32,
+    /// Unix seconds.
+    pub created_at: u64,
+    pub controller_id: String,
+    /// The wrapped key material: the ephemeral X25519 public key and the
+    /// HKDF salt, base64.
+    pub ephemeral_public_key: String,
+    pub salt: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ArchiveError {
+    #[error("not a Home backup")]
+    NotAnArchive,
+    #[error("Home backup format {0} is not supported")]
+    UnsupportedFormat(u32),
+    #[error("the Backup key does not open this backup")]
+    WrongKey,
+    #[error("the backup is damaged")]
+    Corrupt,
+    #[error("the backup ends early")]
+    Truncated,
+    #[error("the backup is larger than {0} bytes")]
+    TooLarge(u64),
+    #[error("{0}")]
+    Io(String),
+}
+
+impl ArchiveError {
+    /// The archive error an I/O error carries, if any.
+    pub fn from_io(error: &io::Error) -> Self {
+        error
+            .get_ref()
+            .and_then(|inner| inner.downcast_ref::<ArchiveError>())
+            .cloned()
+            .unwrap_or_else(|| {
+                if error.kind() == io::ErrorKind::UnexpectedEof {
+                    ArchiveError::Truncated
+                } else {
+                    ArchiveError::Io(error.to_string())
+                }
+            })
+    }
+
+    fn into_io(self) -> io::Error {
+        io::Error::other(self)
+    }
+}
+
+/// What the header records about the Home, beside the key material.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeaderFields {
+    pub release: ArchiveRelease,
+    pub created_at: u64,
+    pub controller_id: String,
+}
+
+/// Encrypts as it writes. Nothing is buffered beyond one chunk.
+pub struct ArchiveWriter<W: Write> {
+    inner: W,
+    cipher: ChaCha20Poly1305,
+    aad: [u8; 32],
+    counter: u64,
+    buffer: Vec<u8>,
+    written: u64,
+    cap: u64,
+}
+
+impl<W: Write> ArchiveWriter<W> {
+    /// Writes the header. Fails once more than `cap` bytes would be written.
+    pub fn start(
+        inner: W,
+        fields: HeaderFields,
+        recipient: &BackupPublicKey,
+        cap: u64,
+    ) -> Result<Self, ArchiveError> {
+        let mut ephemeral = [0u8; 32];
+        rand::rng().fill_bytes(&mut ephemeral);
+        let mut salt = [0u8; 32];
+        rand::rng().fill_bytes(&mut salt);
+        let ephemeral_public = public_of(&ephemeral);
+        let shared = agree(&ephemeral, &recipient.key).ok_or(ArchiveError::WrongKey)?;
+        ephemeral.fill(0);
+        let header = ArchiveHeader {
+            format_version: FORMAT_VERSION,
+            release: fields.release,
+            key_generation: recipient.generation,
+            created_at: fields.created_at,
+            controller_id: fields.controller_id,
+            ephemeral_public_key: BASE64.encode(ephemeral_public),
+            salt: BASE64.encode(salt),
+        };
+        let header_bytes =
+            serde_json::to_vec(&header).map_err(|error| ArchiveError::Io(error.to_string()))?;
+        let length = u32::try_from(header_bytes.len()).map_err(|_| ArchiveError::Corrupt)?;
+        let mut prefix = Vec::with_capacity(12 + header_bytes.len());
+        prefix.extend_from_slice(MAGIC);
+        prefix.extend_from_slice(&length.to_be_bytes());
+        prefix.extend_from_slice(&header_bytes);
+        let mut writer = Self {
+            cipher: chunk_cipher(&shared, &salt, &ephemeral_public, &recipient.key),
+            aad: header_digest(&header_bytes),
+            counter: 0,
+            buffer: Vec::with_capacity(CHUNK),
+            written: 0,
+            cap,
+            inner,
+        };
+        writer.count(prefix.len())?;
+        writer
+            .inner
+            .write_all(&prefix)
+            .map_err(|error| ArchiveError::from_io(&error))?;
+        Ok(writer)
+    }
+
+    /// Seals the last chunk. Returns the sink and the bytes written.
+    pub fn finish(mut self) -> Result<(W, u64), ArchiveError> {
+        self.seal(true)?;
+        self.inner
+            .flush()
+            .map_err(|error| ArchiveError::from_io(&error))?;
+        Ok((self.inner, self.written))
+    }
+
+    fn count(&mut self, bytes: usize) -> Result<(), ArchiveError> {
+        self.written = self.written.saturating_add(bytes as u64);
+        if self.written > self.cap {
+            Err(ArchiveError::TooLarge(self.cap))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn seal(&mut self, last: bool) -> Result<(), ArchiveError> {
+        let sealed = self
+            .cipher
+            .encrypt(
+                &nonce(self.counter, last),
+                Payload {
+                    msg: &self.buffer,
+                    aad: &self.aad,
+                },
+            )
+            .map_err(|_| ArchiveError::Corrupt)?;
+        self.counter += 1;
+        self.buffer.clear();
+        let length = (sealed.len() as u32).to_be_bytes();
+        self.count(length.len() + sealed.len())?;
+        self.inner
+            .write_all(&length)
+            .and_then(|()| self.inner.write_all(&sealed))
+            .map_err(|error| ArchiveError::from_io(&error))
+    }
+}
+
+impl<W: Write> Write for ArchiveWriter<W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let room = CHUNK - self.buffer.len();
+        let taken = room.min(bytes.len());
+        self.buffer.extend_from_slice(&bytes[..taken]);
+        if self.buffer.len() == CHUNK {
+            self.seal(false).map_err(ArchiveError::into_io)?;
+        }
+        Ok(taken)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+/// Reads the header, which needs no key.
+pub fn read_header<R: Read + ?Sized>(
+    inner: &mut R,
+) -> Result<(ArchiveHeader, Vec<u8>), ArchiveError> {
+    let mut magic = [0u8; 8];
+    read_exact(inner, &mut magic).map_err(|_| ArchiveError::NotAnArchive)?;
+    if &magic != MAGIC {
+        return Err(ArchiveError::NotAnArchive);
+    }
+    let mut length = [0u8; 4];
+    read_exact(inner, &mut length)?;
+    let length = u32::from_be_bytes(length);
+    if length > MAX_HEADER {
+        return Err(ArchiveError::NotAnArchive);
+    }
+    let mut bytes = vec![0u8; length as usize];
+    read_exact(inner, &mut bytes)?;
+    let version: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|_| ArchiveError::NotAnArchive)?;
+    let format = version
+        .get("formatVersion")
+        .and_then(serde_json::Value::as_u64)
+        .ok_or(ArchiveError::NotAnArchive)?;
+    if format != u64::from(FORMAT_VERSION) {
+        return Err(ArchiveError::UnsupportedFormat(
+            u32::try_from(format).unwrap_or(u32::MAX),
+        ));
+    }
+    let header = serde_json::from_slice(&bytes).map_err(|_| ArchiveError::NotAnArchive)?;
+    Ok((header, bytes))
+}
+
+/// Decrypts as it reads. Fails on a chunk that does not authenticate, and
+/// on an archive that ends before its last chunk or carries data after it.
+pub struct ArchiveReader<R: Read> {
+    inner: R,
+    cipher: ChaCha20Poly1305,
+    aad: [u8; 32],
+    counter: u64,
+    plain: Vec<u8>,
+    position: usize,
+    finished: bool,
+}
+
+impl<R: Read> ArchiveReader<R> {
+    /// Opens the payload after [`read_header`]. Decrypts the first chunk now,
+    /// so a wrong key fails before anything else happens.
+    pub fn open(
+        inner: R,
+        header: &ArchiveHeader,
+        header_bytes: &[u8],
+        key: &BackupPrivateKey,
+    ) -> Result<Self, ArchiveError> {
+        if header.key_generation != key.generation() {
+            return Err(ArchiveError::WrongKey);
+        }
+        let ephemeral = decode_32(&header.ephemeral_public_key)?;
+        let salt = decode_32(&header.salt)?;
+        let shared = key.agree(&ephemeral).ok_or(ArchiveError::WrongKey)?;
+        let recipient = key.public_key().key;
+        let mut reader = Self {
+            inner,
+            cipher: chunk_cipher(&shared, &salt, &ephemeral, &recipient),
+            aad: header_digest(header_bytes),
+            counter: 0,
+            plain: Vec::new(),
+            position: 0,
+            finished: false,
+        };
+        reader.next_chunk().map_err(|error| match error {
+            ArchiveError::Corrupt => ArchiveError::WrongKey,
+            other => other,
+        })?;
+        Ok(reader)
+    }
+
+    /// Confirms nothing follows the last chunk.
+    pub fn finish(mut self) -> Result<(), ArchiveError> {
+        let mut rest = Vec::new();
+        self.read_to_end(&mut rest)
+            .map_err(|error| ArchiveError::from_io(&error))?;
+        let mut extra = [0u8; 1];
+        match self.inner.read(&mut extra) {
+            Ok(0) => Ok(()),
+            Ok(_) => Err(ArchiveError::Corrupt),
+            Err(error) => Err(ArchiveError::from_io(&error)),
+        }
+    }
+
+    fn next_chunk(&mut self) -> Result<(), ArchiveError> {
+        let mut length = [0u8; 4];
+        read_exact(&mut self.inner, &mut length)?;
+        let length = u32::from_be_bytes(length) as usize;
+        if !(TAG..=CHUNK + TAG).contains(&length) {
+            return Err(ArchiveError::Corrupt);
+        }
+        let mut sealed = vec![0u8; length];
+        read_exact(&mut self.inner, &mut sealed)?;
+        let open = |last| {
+            self.cipher.decrypt(
+                &nonce(self.counter, last),
+                Payload {
+                    msg: &sealed,
+                    aad: &self.aad,
+                },
+            )
+        };
+        let (plain, last) = match open(false) {
+            Ok(plain) => (plain, false),
+            Err(_) => (open(true).map_err(|_| ArchiveError::Corrupt)?, true),
+        };
+        self.counter += 1;
+        self.plain = plain;
+        self.position = 0;
+        self.finished = last;
+        Ok(())
+    }
+}
+
+impl<R: Read> Read for ArchiveReader<R> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        while self.position == self.plain.len() {
+            if self.finished {
+                return Ok(0);
+            }
+            self.next_chunk().map_err(ArchiveError::into_io)?;
+        }
+        let taken = out.len().min(self.plain.len() - self.position);
+        out[..taken].copy_from_slice(&self.plain[self.position..self.position + taken]);
+        self.position += taken;
+        Ok(taken)
+    }
+}
+
+fn read_exact<R: Read + ?Sized>(inner: &mut R, out: &mut [u8]) -> Result<(), ArchiveError> {
+    inner
+        .read_exact(out)
+        .map_err(|error| ArchiveError::from_io(&error))
+}
+
+fn decode_32(text: &str) -> Result<[u8; 32], ArchiveError> {
+    BASE64
+        .decode(text)
+        .ok()
+        .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
+        .ok_or(ArchiveError::Corrupt)
+}
+
+fn header_digest(header_bytes: &[u8]) -> [u8; 32] {
+    let mut digest = Sha256::new();
+    digest.update(MAGIC);
+    digest.update(header_bytes);
+    digest.finalize().into()
+}
+
+fn chunk_cipher(
+    shared: &[u8; 32],
+    salt: &[u8; 32],
+    ephemeral: &[u8; 32],
+    recipient: &[u8; 32],
+) -> ChaCha20Poly1305 {
+    let mut info = Vec::with_capacity(KEY_INFO.len() + 64);
+    info.extend_from_slice(KEY_INFO);
+    info.extend_from_slice(ephemeral);
+    info.extend_from_slice(recipient);
+    let mut key = [0u8; 32];
+    Hkdf::<Sha256>::new(Some(salt), shared)
+        .expand(&info, &mut key)
+        .expect("one block of output");
+    let cipher = ChaCha20Poly1305::new(&key.into());
+    key.fill(0);
+    cipher
+}
+
+fn nonce(counter: u64, last: bool) -> Nonce {
+    let mut bytes = [0u8; 12];
+    bytes[3..11].copy_from_slice(&counter.to_be_bytes());
+    bytes[11] = u8::from(last);
+    bytes.into()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read, Write};
+
+    use super::{
+        ArchiveError, ArchiveReader, ArchiveRelease, ArchiveWriter, HeaderFields, read_header,
+    };
+    use crate::keys::BackupPrivateKey;
+
+    fn key(byte: u8, generation: u32) -> BackupPrivateKey {
+        BackupPrivateKey::new([byte; 32], generation)
+    }
+
+    fn fields() -> HeaderFields {
+        HeaderFields {
+            release: ArchiveRelease {
+                platform_version: "0.4.10".to_string(),
+                services: Vec::new(),
+            },
+            created_at: 1_700_000_000,
+            controller_id: "ctrl-1".to_string(),
+        }
+    }
+
+    fn seal(plain: &[u8], key: &BackupPrivateKey) -> Vec<u8> {
+        let mut writer =
+            ArchiveWriter::start(Vec::new(), fields(), &key.public_key(), u64::MAX).unwrap();
+        writer.write_all(plain).unwrap();
+        writer.finish().unwrap().0
+    }
+
+    fn open(archive: &[u8], key: &BackupPrivateKey) -> Result<Vec<u8>, ArchiveError> {
+        let mut input = archive;
+        let (header, bytes) = read_header(&mut input)?;
+        let mut reader = ArchiveReader::open(input, &header, &bytes, key)?;
+        let mut plain = Vec::new();
+        reader
+            .read_to_end(&mut plain)
+            .map_err(|error| ArchiveError::from_io(&error))?;
+        reader.finish()?;
+        Ok(plain)
+    }
+
+    #[test]
+    fn a_backup_opens_with_its_private_key_and_lists_without_one() {
+        let owner = key(7, 3);
+        let plain: Vec<u8> = (0..200_000u32).map(|n| n as u8).collect();
+        let archive = seal(&plain, &owner);
+
+        let (header, _) = read_header(&mut archive.as_slice()).unwrap();
+        assert_eq!(header.key_generation, 3);
+        assert_eq!(header.controller_id, "ctrl-1");
+        assert_eq!(header.release.platform_version, "0.4.10");
+        assert_eq!(header.created_at, 1_700_000_000);
+        assert_eq!(open(&archive, &owner).unwrap(), plain);
+        assert!(
+            !archive
+                .windows(16)
+                .any(|window| window == &plain[1000..1016]),
+            "no plaintext in the archive"
+        );
+    }
+
+    #[test]
+    fn an_empty_payload_round_trips() {
+        let owner = key(7, 1);
+        assert_eq!(open(&seal(b"", &owner), &owner).unwrap(), b"");
+    }
+
+    #[test]
+    fn another_key_or_generation_does_not_open_it() {
+        let archive = seal(b"home", &key(7, 3));
+        assert_eq!(open(&archive, &key(8, 3)), Err(ArchiveError::WrongKey));
+        assert_eq!(open(&archive, &key(7, 2)), Err(ArchiveError::WrongKey));
+    }
+
+    #[test]
+    fn a_damaged_truncated_or_extended_archive_fails() {
+        let owner = key(7, 1);
+        let plain = vec![5u8; 150_000];
+        let archive = seal(&plain, &owner);
+
+        let mut flipped = archive.clone();
+        let last = flipped.len() - 1;
+        flipped[last] ^= 1;
+        assert_eq!(open(&flipped, &owner), Err(ArchiveError::Corrupt));
+
+        let cut = &archive[..archive.len() - 70_000];
+        assert_eq!(open(cut, &owner), Err(ArchiveError::Truncated));
+
+        let mut extended = archive.clone();
+        extended.push(0);
+        assert_eq!(open(&extended, &owner), Err(ArchiveError::Corrupt));
+
+        let mut renamed = archive.clone();
+        let at = renamed.windows(6).position(|w| w == b"ctrl-1").unwrap();
+        renamed[at + 5] = b'2';
+        assert_eq!(open(&renamed, &owner), Err(ArchiveError::WrongKey));
+    }
+
+    #[test]
+    fn writing_past_the_cap_fails() {
+        let owner = key(7, 1);
+        let mut writer =
+            ArchiveWriter::start(Vec::new(), fields(), &owner.public_key(), 100_000).unwrap();
+        let error = writer.write_all(&vec![0u8; 200_000]).unwrap_err();
+        assert_eq!(
+            ArchiveError::from_io(&error),
+            ArchiveError::TooLarge(100_000)
+        );
+    }
+
+    #[test]
+    fn something_else_is_not_an_archive() {
+        assert_eq!(
+            read_header(&mut b"PK\x03\x04 not a backup".as_slice()).unwrap_err(),
+            ArchiveError::NotAnArchive
+        );
+    }
+}

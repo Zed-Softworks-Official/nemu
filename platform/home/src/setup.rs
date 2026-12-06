@@ -40,6 +40,8 @@ pub enum SetupError {
     DestinationNotFound,
     AdapterUnavailable(String),
     RemoveFailed(String),
+    /// A Home backup is running (ADR-0049).
+    BackupRunning,
     Internal(String),
 }
 
@@ -60,6 +62,7 @@ impl SetupError {
             Self::ComponentNotFound => "component_not_found",
             Self::AdapterUnavailable(_) => "mqtt_error",
             Self::RemoveFailed(_) => "device_remove_failed",
+            Self::BackupRunning => crate::backup_activity::BACKUP_RUNNING,
             Self::Internal(_) => "internal_error",
         }
     }
@@ -82,6 +85,7 @@ impl SetupError {
                 "Choose another Room, or No Room, for this Room's Devices".into()
             }
             Self::DestinationNotFound => "The destination Room no longer exists".into(),
+            Self::BackupRunning => crate::backup_activity::BACKUP_RUNNING_MESSAGE.into(),
             Self::AdapterUnavailable(message)
             | Self::RemoveFailed(message)
             | Self::Internal(message) => message.clone(),
@@ -103,6 +107,7 @@ impl SetupError {
             | Self::ComponentNotFound
             | Self::DestinationNotFound => ErrorKind::NotFound,
             Self::AdapterUnavailable(_) | Self::RemoveFailed(_) => ErrorKind::ServiceUnavailable,
+            Self::BackupRunning => ErrorKind::Conflict,
             Self::Internal(_) => ErrorKind::Internal,
         }
     }
@@ -269,6 +274,7 @@ pub async fn rename_device(
     name: &str,
 ) -> Result<DeviceResource, SetupError> {
     authorize_caller(state, auth).await?;
+    refuse_during_backup(state)?;
     let device_id = parse_id(device_id)?;
     let name = parse_name(name)?;
     let existing = state
@@ -431,6 +437,7 @@ pub async fn remove_device(
     device_id: &str,
 ) -> Result<(), SetupError> {
     authorize_caller(state, auth).await?;
+    refuse_during_backup(state)?;
     let device_id = parse_id(device_id)?;
     let existing = state
         .registry
@@ -555,6 +562,15 @@ pub async fn delete_room(
 
 /// Active Owners and Members may set up Devices and Rooms, and delete Rooms
 /// (ADR-0006).
+/// Device management waits for a running Home backup (ADR-0049).
+fn refuse_during_backup(state: &Home) -> Result<(), SetupError> {
+    if state.backup_activity.blocks_device_management() {
+        Err(SetupError::BackupRunning)
+    } else {
+        Ok(())
+    }
+}
+
 async fn authorize_caller(state: &Home, auth: &AuthenticatedClient) -> Result<(), SetupError> {
     match active_membership(&state.db, auth).await {
         Ok(_) => Ok(()),
@@ -599,6 +615,7 @@ pub async fn rename_outlet(
     name: &str,
 ) -> crate::error::Result<()> {
     authorize_caller(state, auth).await?;
+    refuse_during_backup(state)?;
     let device_id = parse_id(device_id)?;
     let device = state
         .registry

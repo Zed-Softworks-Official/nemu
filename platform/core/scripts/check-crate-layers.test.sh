@@ -27,7 +27,7 @@ metadata() {
     nemu-mqtt:nemu-home
     nemu-home:nemu-db nemu-home:nemu-system
     nemu-home:serde'
-  local packages="nemu nemu-api nemu-relay nemu-mqtt nemu-home nemu-protocol nemu-db nemu-system updater log-reader nemu-local-link"
+  local packages="nemu nemu-api nemu-relay nemu-mqtt nemu-home nemu-protocol nemu-db nemu-system updater log-reader nemu-local-link archiver"
   local edge extra=()
   for edge in "$@"; do
     case "$edge" in

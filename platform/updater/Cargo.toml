@@ -3,6 +3,10 @@ name = "updater"
 version = "0.1.0"
 edition.workspace = true
 
+[features]
+# Fakes of the host, for the Archiver's tests.
+test-support = []
+
 [dependencies]
 base64 = "0.23.0"
 ed25519-dalek = "3.0.0"

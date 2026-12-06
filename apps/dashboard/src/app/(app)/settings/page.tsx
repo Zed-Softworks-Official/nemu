@@ -825,7 +825,7 @@ function CoreUpdatesBlock({
         channelError !== null ||
         rollbackStuck
     const statusCopy = rollbackStuck
-        ? 'Rollback is stuck. The previous Release stays in maintenance until it is healthy.'
+        ? 'Rollback is stuck. The previous Release stays in Maintenance mode until it is healthy.'
         : (channelError ??
           rollbackError ??
           installError ??

@@ -40,6 +40,11 @@ pub struct Home {
     /// without `NEMU_CLERK_ISSUER`; pairing then can't verify an Account.
     pub account_verifier: Option<Arc<crate::account_proof::AccountVerifier>>,
     pub updater: Arc<dyn UpdaterControl>,
+    /// The host Archiver (ADR-0049).
+    pub archiver: Arc<dyn crate::archiver_control::ArchiverControl>,
+    /// What a running Home backup holds: the Device-management block and
+    /// paused adapters. Memory only.
+    pub backup_activity: Arc<crate::backup_activity::BackupActivity>,
     /// Whether the Controller clock can be trusted (ADR-0048), from the
     /// Updater's answers.
     pub trustworthy_time: Arc<crate::trustworthy_time::TrustworthyTime>,

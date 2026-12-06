@@ -14,17 +14,19 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ed25519_dalek::VerifyingKey;
 
+use crate::HostBinary;
 use crate::ReleaseChannel;
 use crate::install::{
     Clock, ContainerRuntime, CoreHealth, FreeSpace, HealthView, ImagePull, InstallEnv,
-    InstallError, LOG_READER_BINARY, RunningService, SpaceReport, UpdaterArch, install,
+    InstallError, RunningService, SpaceReport, UpdaterArch, install,
 };
 use crate::manifest::{ManifestHost, ManifestHostError};
 
 const MANIFEST_DIR: &str = "updater/manifests";
 /// Where `nemu-logs.service` listens, unless `NEMU_LOG_READER_SOCKET` says.
 const LOG_READER_SOCKET: &str = "run/logs.sock";
-const LOG_READER_UNIT: &str = "/etc/systemd/system/nemu-logs.service";
+/// Where systemd units live on the host.
+const UNIT_DIR: &str = "/etc/systemd/system";
 
 /// Channel manifests read from `updater/manifests/{channel}.json`.
 ///
@@ -196,7 +198,8 @@ pub fn with_host_env<T>(controller_dir: &Path, use_env: impl FnOnce(&InstallEnv<
     })
 }
 
-struct SystemClock;
+/// The host's wall clock.
+pub struct SystemClock;
 
 impl Clock for SystemClock {
     fn now(&self) -> u64 {
@@ -249,13 +252,13 @@ impl FreeSpace for PosixFreeSpace {
 }
 
 /// Core's health endpoint, and the Log reader's socket beside it.
-struct HttpCoreHealth {
+pub struct HttpCoreHealth {
     url: String,
     log_reader_socket: PathBuf,
 }
 
 impl HttpCoreHealth {
-    fn from_env(controller_dir: &Path) -> Self {
+    pub fn from_env(controller_dir: &Path) -> Self {
         let url = std::env::var("NEMU_HEALTH_URL")
             .ok()
             .filter(|url| !url.is_empty())
@@ -358,12 +361,13 @@ fn http_get(url: &str) -> Option<String> {
     Some(body.to_string())
 }
 
-struct DockerComposeRuntime {
+/// `docker compose` in the Controller directory.
+pub struct DockerComposeRuntime {
     dir: PathBuf,
 }
 
 impl DockerComposeRuntime {
-    fn new(dir: impl Into<PathBuf>) -> Self {
+    pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self { dir: dir.into() }
     }
 
@@ -503,15 +507,38 @@ impl ContainerRuntime for DockerComposeRuntime {
         }
     }
 
-    fn restart_log_reader(&self) -> Result<(), String> {
-        let failed = |error: String| format!("could not start the Log reader: {error}");
-        let written = install_log_reader_unit(Path::new(LOG_READER_UNIT), &self.dir)
+    fn pause(&self, service: &str) -> Result<(), String> {
+        self.compose(&["pause", service])
+    }
+
+    fn unpause(&self, service: &str) -> Result<(), String> {
+        self.compose(&["unpause", service])
+    }
+
+    fn stop(&self, services: &[&str]) -> Result<(), String> {
+        let mut args = vec!["stop"];
+        args.extend_from_slice(services);
+        self.compose(&args)
+    }
+
+    fn start(&self, services: &[&str]) -> Result<(), String> {
+        let mut args = vec!["start"];
+        args.extend_from_slice(services);
+        self.compose(&args)
+    }
+
+    fn restart_host_binary(&self, binary: HostBinary) -> Result<(), String> {
+        let failed =
+            |error: String| format!("could not start the {}: {error}", binary.display_name());
+        let unit = Path::new(UNIT_DIR).join(binary.unit_name());
+        let written = binary
+            .install_unit(&unit, &self.dir)
             .map_err(|error| failed(error.to_string()))?;
         if written {
             systemctl(&["daemon-reload"]).map_err(failed)?;
         }
-        systemctl(&["enable", "nemu-logs.service"]).map_err(failed)?;
-        systemctl(&["restart", "nemu-logs.service"]).map_err(failed)
+        systemctl(&["enable", binary.unit_name()]).map_err(failed)?;
+        systemctl(&["restart", binary.unit_name()]).map_err(failed)
     }
 }
 
@@ -525,38 +552,6 @@ fn systemctl(args: &[&str]) -> Result<(), String> {
     } else {
         Err(String::from_utf8_lossy(&output.stderr).trim().to_string())
     }
-}
-
-/// Writes `nemu-logs.service` to `unit` as the installer does. `false` when
-/// it already says this.
-pub(crate) fn install_log_reader_unit(unit: &Path, controller_dir: &Path) -> std::io::Result<bool> {
-    let text = format!(
-        "[Unit]
-Description=Nemu Log reader
-Documentation=https://github.com/Zed-Softworks-Official/nemu/blob/master/docs/deployment/install.md
-After=docker.service
-
-[Service]
-Type=simple
-Environment=NEMU_DIR={dir}
-ExecStart={binary}
-Restart=always
-RestartSec=5
-
-[Install]
-WantedBy=multi-user.target
-",
-        dir = controller_dir.display(),
-        binary = controller_dir.join(LOG_READER_BINARY).display(),
-    );
-    if std::fs::read_to_string(unit).is_ok_and(|current| current == text) {
-        return Ok(false);
-    }
-    if let Some(parent) = unit.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(unit, text)?;
-    Ok(true)
 }
 
 /// The Log reader is up when its socket answers anything: an empty request
@@ -707,48 +702,53 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::{
-        config_hash_label, digest_from_reference, install_log_reader_unit, log_reader_answers,
-        mounted_stack_files, parse_config_hashes, parse_health, recreate_args,
+        config_hash_label, digest_from_reference, log_reader_answers, mounted_stack_files,
+        parse_config_hashes, parse_health, recreate_args,
     };
+    use crate::HostBinary;
     use crate::install::ImagePull;
 
-    /// The unit `scripts/install.sh` writes for a Home under `controller_dir`.
-    fn installer_log_reader_unit(controller_dir: &str) -> String {
+    /// The unit `scripts/install.sh` writes for `binary` under `controller_dir`.
+    fn installer_unit(binary: HostBinary, controller_dir: &str) -> String {
+        let (unit_file, bin) = match binary {
+            HostBinary::LogReader => ("${LOG_READER_UNIT_FILE}", "${LOG_READER_BIN}"),
+            HostBinary::Archiver => ("${ARCHIVER_UNIT_FILE}", "${ARCHIVER_BIN}"),
+        };
         let script = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../scripts/install.sh"
         ))
         .unwrap();
-        let start = "cat >\"${LOG_READER_UNIT_FILE}\" <<UNIT\n";
+        let start = format!("cat >\"{unit_file}\" <<UNIT\n");
         let body =
-            &script[script.find(start).expect("the installer writes the unit") + start.len()..];
+            &script[script.find(&start).expect("the installer writes the unit") + start.len()..];
         let body = &body[..body.find("\nUNIT\n").expect("the heredoc ends")];
         format!("{body}\n")
-            .replace(
-                "${LOG_READER_BIN}",
-                &format!("{controller_dir}/log-reader/nemu-logs"),
-            )
+            .replace(bin, &format!("{controller_dir}/{}", binary.path()))
             .replace("${INSTALL_DIR}", controller_dir)
     }
 
     #[test]
-    fn the_updater_writes_the_log_reader_unit_the_installer_writes_once() {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!("nemu-updater-unit-{nanos}"));
-        let unit = dir.join("systemd/nemu-logs.service");
-        let home = dir.join("nemu");
+    fn the_updater_writes_each_host_daemon_unit_the_installer_writes_once() {
+        for binary in HostBinary::ALL {
+            let nanos = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            let dir = std::env::temp_dir().join(format!("nemu-updater-unit-{nanos}"));
+            let unit = dir.join("systemd").join(binary.unit_name());
+            let home = dir.join("nemu");
 
-        assert!(install_log_reader_unit(&unit, &home).unwrap());
-        assert!(!install_log_reader_unit(&unit, &home).unwrap());
+            assert!(binary.install_unit(&unit, &home).unwrap());
+            assert!(!binary.install_unit(&unit, &home).unwrap());
 
-        assert_eq!(
-            std::fs::read_to_string(&unit).unwrap(),
-            installer_log_reader_unit(home.to_str().unwrap())
-        );
-        std::fs::remove_dir_all(&dir).unwrap();
+            assert_eq!(
+                std::fs::read_to_string(&unit).unwrap(),
+                installer_unit(binary, home.to_str().unwrap()),
+                "{binary:?}"
+            );
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
     }
 
     #[test]

@@ -1,0 +1,26 @@
+//! The Archiver (ADR-0049): the host daemon that takes, encrypts and restores
+//! Home backups while the Home keeps running.
+
+pub mod archive;
+mod backup;
+pub mod daemon;
+mod database;
+mod host;
+pub mod keys;
+mod payload;
+mod priority;
+mod restore;
+mod stores;
+
+pub use archive::{ArchiveError, ArchiveHeader, ArchiveRelease, read_header};
+pub use backup::{BackupError, BackupRequest, BackupSummary, SIZE_CAP, backup};
+pub use database::{Database, Postgres};
+pub use host::{CoreLink, Host};
+pub use keys::{BackupPrivateKey, BackupPublicKey};
+pub use restore::{
+    RestoreError, RestoreRequest, RestoreSummary, recover_interrupted_restore, restore,
+};
+pub use stores::{Adapter, RESTORE_STOPS, STORES, Store};
+
+#[cfg(test)]
+mod job_tests;

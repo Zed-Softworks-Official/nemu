@@ -12,11 +12,12 @@ use serde::{Deserialize, Serialize};
 use crate::build_identity::{decline_build, installed_build};
 use crate::install::{
     self, BINARY_DIR, GENERATION_FILE, GateRequirements, ImagePull, InstallEnv, InstallError,
-    MATTER_TRUST_ROOT_SCRIPT, PREVIOUS_LOG_READER, RunningService, SNAPSHOT_DIR, SNAPSHOT_TREES,
-    STACK_FILES,
+    MATTER_TRUST_ROOT_SCRIPT, RunningService, SNAPSHOT_DIR, SNAPSHOT_TREES, STACK_FILES,
 };
 use crate::update::{self, Meter, RollbackReason, UpdateStep};
-use crate::{StoredRelease, installed_release_path, read_stored_release, write_stored_release};
+use crate::{
+    HostBinary, StoredRelease, installed_release_path, read_stored_release, write_stored_release,
+};
 
 const STUCK_FILE: &str = "updater/rollback-stuck";
 /// Outside the rollback snapshot. Restoring the snapshot copy of the installed
@@ -68,6 +69,9 @@ pub fn rollback_stuck(controller_dir: &Path) -> bool {
 /// finished, is refused. A stuck rollback retries the restore and does not
 /// install the Release that failed.
 pub fn rollback(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), RollbackError> {
+    // Waits for a Home backup or restore to finish (ADR-0049).
+    let _host = crate::HostLock::acquire(controller_dir, crate::HostJob::Update)
+        .map_err(|error| RollbackError::Unavailable(error.to_string()))?;
     if install::maintenance_mode(controller_dir)
         && snapshot_consumed(controller_dir)
         && !rollback_stuck(controller_dir)
@@ -179,7 +183,7 @@ fn finish_restore(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), Rol
     if let Err(error) = env.runtime.quiesce() {
         return enter_stuck(controller_dir, RollbackError::Unavailable(error));
     }
-    let log_reader_replaced = match restore_files(
+    let replaced_binaries = match restore_files(
         controller_dir,
         &root,
         &runtime,
@@ -198,8 +202,10 @@ fn finish_restore(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), Rol
     if let Err(error) = recreate_previous(env, &runtime) {
         return enter_stuck(controller_dir, error);
     }
-    if log_reader_replaced && let Err(error) = env.runtime.restart_log_reader() {
-        return enter_stuck(controller_dir, RollbackError::Unavailable(error));
+    for binary in replaced_binaries {
+        if let Err(error) = env.runtime.restart_host_binary(binary) {
+            return enter_stuck(controller_dir, RollbackError::Unavailable(error));
+        }
     }
     // The previous Release's Log reader is restored but not required: a Home
     // that predates it, or whose Log reader is broken, can still roll back.
@@ -227,7 +233,7 @@ fn restore_files(
     runtime: &SnapshotRuntime,
     declined_build: Option<&str>,
     meter: &mut Meter<'_>,
-) -> Result<bool, RollbackError> {
+) -> Result<Vec<HostBinary>, RollbackError> {
     for (live_rel, snap_rel) in SNAPSHOT_TREES {
         let from = snapshot_root.join(snap_rel);
         let to = controller_dir.join(live_rel);
@@ -241,18 +247,31 @@ fn restore_files(
     restore_stack(controller_dir, snapshot_root)?;
     restore_release_file(controller_dir, snapshot_root, declined_build)?;
     restore_binary(controller_dir, snapshot_root, runtime.generation)?;
-    restore_log_reader(controller_dir, snapshot_root)
+    let mut replaced = Vec::new();
+    for binary in HostBinary::ALL {
+        if restore_host_binary(controller_dir, snapshot_root, binary)? {
+            replaced.push(binary);
+        }
+    }
+    Ok(replaced)
 }
 
-/// `true` when the snapshot's Log reader replaced a different one. A snapshot
-/// taken before the Home had a Log reader leaves the current one in place.
-fn restore_log_reader(controller_dir: &Path, snapshot_root: &Path) -> Result<bool, RollbackError> {
-    let previous = snapshot_root.join(PREVIOUS_LOG_READER);
+/// `true` when the snapshot's copy of a host daemon replaced a different one.
+/// A snapshot taken before the Home had that daemon leaves the current one in
+/// place.
+fn restore_host_binary(
+    controller_dir: &Path,
+    snapshot_root: &Path,
+    binary: HostBinary,
+) -> Result<bool, RollbackError> {
+    let previous = snapshot_root.join(binary.previous());
     if !previous.is_file() {
         return Ok(false);
     }
     let bytes = std::fs::read(&previous).map_err(|_| RollbackError::RestoreFailed)?;
-    install::place_log_reader(controller_dir, &bytes).map_err(|_| RollbackError::RestoreFailed)
+    binary
+        .place(controller_dir, &bytes)
+        .map_err(|_| RollbackError::RestoreFailed)
 }
 
 fn restore_stack(controller_dir: &Path, snapshot_root: &Path) -> Result<(), RollbackError> {
