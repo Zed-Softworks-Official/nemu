@@ -507,6 +507,21 @@ async fn a_new_backup_key_takes_a_cloud_backup_then_deletes_older_generations() 
     );
 }
 
+/// NEM-497: a Controller Convex refused as replaced by a restore takes no
+/// more Cloud backups, so it doesn't record a failure every night.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_replaced_controller_takes_no_more_cloud_backups() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let cloud = cloud_home(FakeCloud::entitled()).await;
+    cloud.switch_on().await;
+    cloud.home().state.system.record_controller_replaced();
+
+    assert_eq!(cloud.run_at(berlin(5, 3, 30)).await, None);
+    assert!(cloud.archiver().uploads.lock().unwrap().is_empty());
+    assert!(cloud.status().await["lastBackup"].is_null());
+}
+
 /// Demotes a second Owner, which rotates the Backup key. Returns the new
 /// generation.
 async fn rotate(cloud: &Cloud) -> u32 {

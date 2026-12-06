@@ -5,6 +5,8 @@ import rateLimiter from '@convex-dev/rate-limiter/test'
 import { convexTest } from 'convex-test'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { CONTROLLER_JWT_ISSUER } from '../lib/controllerAuth'
+import { internal } from './_generated/api'
+import { DELETION_KEPT_MS } from './clerk'
 import schema from './schema'
 
 const modules = import.meta.glob('./**/*.*s')
@@ -207,6 +209,23 @@ describe('The Clerk webhook', () => {
             )
         ).toEqual({ status: 200, body: { ok: true } })
         expect(await planOf(t)).toBeNull()
+    })
+
+    test('forgets a deletion once Clerk’s retry window has passed', async () => {
+        const t = setup()
+        await deliver(t, userDeleted(OWNER, Date.now()))
+        const deletions = () =>
+            t.run(
+                async (ctx) => await ctx.db.query('deletedAccounts').collect()
+            )
+
+        vi.advanceTimersByTime(DELETION_KEPT_MS - 1_000)
+        await t.mutation(internal.clerk.pruneDeletedAccounts, {})
+        expect(await deletions()).toHaveLength(1)
+
+        vi.advanceTimersByTime(2_000)
+        await t.mutation(internal.clerk.pruneDeletedAccounts, {})
+        expect(await deletions()).toHaveLength(0)
     })
 
     test('a late event older than the Plan it would replace is ignored', async () => {

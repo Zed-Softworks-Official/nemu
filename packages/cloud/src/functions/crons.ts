@@ -31,4 +31,11 @@ crons.interval(
     {}
 )
 
+crons.interval(
+    'forget deleted Accounts',
+    { hours: 24 },
+    internal.clerk.pruneDeletedAccounts,
+    {}
+)
+
 export default crons

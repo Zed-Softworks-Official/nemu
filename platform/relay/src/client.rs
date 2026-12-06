@@ -214,6 +214,11 @@ fn spawn_relay_pushes(state: RelayState, mut sealed: mpsc::Receiver<RelayPush>) 
             let Some(link) = state.link(deployment) else {
                 continue;
             };
+            // A Controller Convex retired posts nothing more, and its
+            // registration already said why once (NEM-497).
+            if link.sessions.retired() {
+                continue;
+            }
             if let Err(error) = respond(RespondVia::Http(&link), &push).await {
                 // The watch's next push skips a counter, so its client
                 // sees the gap and re-reads the capability snapshot.

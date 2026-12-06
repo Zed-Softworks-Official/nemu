@@ -478,3 +478,37 @@ async fn a_stable_home_reports_its_claim_window_only_to_production() {
     .await;
     assert_eq!(clouds.canary.all_calls(), 0);
 }
+
+/// NEM-497: a Canary Convex that refuses this Controller as retired is
+/// kept in the Home, as the production one is, so a restarted Core stays
+/// quiet on Canary too.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_canary_convex_that_retired_this_controller_is_kept_in_the_home() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (home, _owner) = owned_home().await;
+    let clouds = clouds(&home).await;
+    clouds.canary.retire();
+    let relay = RelayState::new(home.state.clone(), None);
+    let canary = canary_registration(&home, relay);
+
+    canary.reconcile(Ok(Some(clouds.canary.site_url()))).await;
+
+    let kept = || async {
+        nemu_home::identity::read_setting(
+            &home.state.db,
+            nemu_relay::registration::RETIRED_INSTANCE_SETTING,
+        )
+        .await
+        .unwrap()
+    };
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+    while kept().await.is_none() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "retirement not kept"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(kept().await.unwrap().starts_with(CONTROLLER_ID));
+}

@@ -670,6 +670,10 @@ async fn record(
 /// The date is marked before the backup runs, so a crash never takes the
 /// same night twice.
 pub async fn run_due(home: &Home, now: DateTime<Utc>) -> Result<Option<Attempt>> {
+    // A Controller a restore replaced calls Convex no more (NEM-497).
+    if home.system.controller_replaced() {
+        return Ok(None);
+    }
     let row = load(home).await?;
     if !row.enabled || home.cloud_backups.running() {
         return Ok(None);
@@ -772,7 +776,7 @@ pub fn spawn_rotation_watch(home: Home) {
             generations.borrow_and_update();
             let owed = async {
                 let row = load(&home).await?;
-                if home.cloud_backups.running() {
+                if home.cloud_backups.running() || home.system.controller_replaced() {
                     return Ok(None);
                 }
                 run_owed_rotation(&home, &row, Utc::now()).await
