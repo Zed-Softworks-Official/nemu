@@ -203,7 +203,7 @@ impl Database for Postgres {
             .spawn()
             .map_err(|error| format!("could not run psql: {error}"))?;
         let mut stdin = child.stdin.take().expect("piped stdin");
-        if let Err(error) = std::io::copy(input, &mut stdin) {
+        if let Err(error) = restricted(input, &mut stdin) {
             // psql would commit what it has read once its input closes.
             drop(stdin);
             let _ = child.kill();
@@ -258,6 +258,39 @@ impl Database for Postgres {
         self.admin(&format!("DROP DATABASE IF EXISTS {}", identifier(&aside)))
             .map(|_| ())
     }
+}
+
+/// Copies a dump to psql with its meta-commands turned off (S6): psql first
+/// gets `\restrict` with a key only this load knows, so no `\!`, `\copy`
+/// or other backslash command in the dump runs, however the dump is
+/// written. pg_dump (16.10 and later) writes its own `\restrict` and
+/// `\unrestrict` lines, which a restricted psql would refuse, so they are
+/// dropped. COPY data passes through untouched.
+fn restricted(input: &mut dyn Read, out: &mut dyn Write) -> std::io::Result<()> {
+    use std::io::BufRead;
+    let mut key = [0u8; 16];
+    rand::Rng::fill_bytes(&mut rand::rng(), &mut key);
+    let key: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
+    writeln!(out, "\\restrict {key}")?;
+    let mut lines = std::io::BufReader::new(input);
+    let mut line = Vec::new();
+    let mut copying = false;
+    loop {
+        line.clear();
+        if lines.read_until(b'\n', &mut line)? == 0 {
+            break;
+        }
+        let text = line.trim_ascii_end();
+        if copying {
+            copying = text != b"\\.";
+        } else if text.starts_with(b"\\restrict ") || text.starts_with(b"\\unrestrict ") {
+            continue;
+        } else {
+            copying = text.starts_with(b"COPY ") && text.ends_with(b"FROM stdin;");
+        }
+        out.write_all(&line)?;
+    }
+    Ok(())
 }
 
 struct ParsedUrl {
@@ -340,7 +373,26 @@ fn decode(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Postgres, decode, encode};
+    use super::{Postgres, decode, encode, restricted};
+
+    #[test]
+    fn a_dump_reaches_psql_restricted_without_its_own_restrict_lines() {
+        let dump = "\\restrict abc\nSET x = 1;\nCOPY public.t (a) FROM stdin;\n\\restrict data\n\\.\n\\unrestrict abc\n";
+        let mut out = Vec::new();
+        restricted(&mut dump.as_bytes(), &mut out).unwrap();
+        let out = String::from_utf8(out).unwrap();
+        let mut lines = out.lines();
+        assert!(lines.next().unwrap().starts_with("\\restrict "));
+        assert_eq!(
+            lines.collect::<Vec<_>>(),
+            [
+                "SET x = 1;",
+                "COPY public.t (a) FROM stdin;",
+                "\\restrict data",
+                "\\.",
+            ]
+        );
+    }
 
     #[test]
     fn a_url_gives_the_tools_their_connection() {
