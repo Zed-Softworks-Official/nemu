@@ -11,8 +11,6 @@ test-support = ["nemu-db/test-support"]
 [dependencies]
 nemu-db.workspace = true
 nemu-system.workspace = true
-# Only to order Platform versions the way the Updater does.
-updater = { path = "../updater" }
 
 anyhow.workspace = true
 base64.workspace = true
