@@ -53,6 +53,14 @@ pub struct ArchiveHeader {
     /// Unix seconds.
     pub created_at: u64,
     pub controller_id: String,
+    /// The Backup public key of that generation, base64: Core checks a
+    /// supplied private key against it before the restore starts.
+    pub public_key: String,
+    /// That generation's private key wrapped to the Recovery Key (ADR-0050),
+    /// base64, when the Home had one: how new hardware opens the backup
+    /// with only the Recovery Key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery_wrap: Option<String>,
     /// The wrapped key material: the ephemeral X25519 public key and the
     /// HKDF salt, base64.
     pub ephemeral_public_key: String,
@@ -104,6 +112,8 @@ pub struct HeaderFields {
     pub release: ArchiveRelease,
     pub created_at: u64,
     pub controller_id: String,
+    /// The Backup key generation wrapped to the Recovery Key, if any.
+    pub recovery_wrap: Option<Vec<u8>>,
 }
 
 /// Encrypts as it writes. Nothing is buffered beyond one chunk.
@@ -138,6 +148,8 @@ impl<W: Write> ArchiveWriter<W> {
             key_generation: recipient.generation,
             created_at: fields.created_at,
             controller_id: fields.controller_id,
+            public_key: BASE64.encode(recipient.key),
+            recovery_wrap: fields.recovery_wrap.map(|wrap| BASE64.encode(wrap)),
             ephemeral_public_key: BASE64.encode(ephemeral_public),
             salt: BASE64.encode(salt),
         };
@@ -423,6 +435,7 @@ mod tests {
             },
             created_at: 1_700_000_000,
             controller_id: "ctrl-1".to_string(),
+            recovery_wrap: None,
         }
     }
 

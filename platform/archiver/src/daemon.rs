@@ -4,9 +4,11 @@
 //!
 //! ```text
 //! {"op":"backup","publicKey":B64,"keyGeneration":N,"controllerId":S,
+//!  "recoveryWrap":B64?,
 //!  "output":{"kind":"stream"} | {"kind":"upload","url":S}}
-//! {"op":"restore","privateKey":B64,"keyGeneration":N,
+//! {"op":"restore","privateKey":B64,"keyGeneration":N,"carryOver":B64?,
 //!  "input":{"kind":"stream"} | {"kind":"download","url":S}}
+//! {"op":"lastRestore"}
 //! {"op":"ping"}
 //! ```
 //!
@@ -22,12 +24,26 @@
 //! ```
 //!
 //! A streamed restore input follows the request as `{"data":B64}` lines and
-//! a closing `{"end":true}`. The Archiver answers with one `done` event.
+//! a closing `{"end":true}`. The Archiver keeps that ciphertext on disk until
+//! the job ends, because the restore stops Core and the connection with it.
+//! Once the header, the Release and the key pass, and before anything
+//! stops, it sends `{"event":"accepted"}`; the job then goes on whether or
+//! not Core is still there, and ends with one `done` event.
+//!
+//! `lastRestore` answers `{"ok":true,"restore":null | {...}}`: the last
+//! restore's `state` (`running`, `restored` or `failed`) with its
+//! `startedAt` and `finishedAt` (Unix seconds), `platformVersion` and
+//! `migrated`, or its `error`, and the `carryOver` its request brought.
+//! Core reads it after it restarts, because a restore that stops Core never
+//! answers it. The carry-over is what the Home being replaced must hand to
+//! the restored one (its Access Client tombstones); the Archiver only keeps
+//! it.
 //! A private Backup key arrives only in a restore request and lives only for
 //! that job.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 
@@ -40,7 +56,7 @@ use crate::archive::ArchiveError;
 use crate::backup::{BackupError, BackupRequest, SIZE_CAP, backup};
 use crate::host::{CoreLink, Host};
 use crate::keys::{BackupPrivateKey, BackupPublicKey};
-use crate::restore::{RestoreError, RestoreRequest, restore};
+use crate::restore::{RestoreError, RestoreRequest, RestoreSummary, restore_with};
 use crate::stores::Adapter;
 
 /// Socket path relative to the Controller directory, beside the Updater's.
@@ -55,14 +71,19 @@ enum Request {
         public_key: String,
         key_generation: u32,
         controller_id: String,
+        #[serde(default)]
+        recovery_wrap: Option<String>,
         output: Output,
     },
     #[serde(rename_all = "camelCase")]
     Restore {
         private_key: String,
         key_generation: u32,
+        #[serde(default)]
+        carry_over: Option<String>,
         input: Input,
     },
+    LastRestore,
     Ping,
 }
 
@@ -115,14 +136,28 @@ pub fn handle(stream: UnixStream, host: &Host<'_>) -> io::Result<()> {
     };
     match request {
         Request::Ping => send(&mut writer, &json!({ "ok": true })),
+        Request::LastRestore => send(
+            &mut writer,
+            &json!({ "ok": true, "restore": read_last_restore(host.controller_dir) }),
+        ),
         Request::Backup {
             public_key,
             key_generation,
             controller_id,
+            recovery_wrap,
             output,
         } => {
             let Some(key) = decode_key(&public_key) else {
                 return send(&mut writer, &failure("badRequest", "invalid public key"));
+            };
+            let recovery_wrap = match recovery_wrap.map(|wrap| BASE64.decode(wrap)).transpose() {
+                Ok(wrap) => wrap,
+                Err(_) => {
+                    return send(
+                        &mut writer,
+                        &failure("badRequest", "invalid Recovery Key wrap"),
+                    );
+                }
             };
             let request = BackupRequest {
                 key: BackupPublicKey {
@@ -130,6 +165,7 @@ pub fn handle(stream: UnixStream, host: &Host<'_>) -> io::Result<()> {
                     generation: key_generation,
                 },
                 controller_id,
+                recovery_wrap,
             };
             crate::priority::lower_this_thread();
             let mut core = SocketCore {
@@ -165,6 +201,7 @@ pub fn handle(stream: UnixStream, host: &Host<'_>) -> io::Result<()> {
         Request::Restore {
             private_key,
             key_generation,
+            carry_over,
             input,
         } => {
             let Some(mut secret) = decode_key(&private_key) else {
@@ -175,6 +212,16 @@ pub fn handle(stream: UnixStream, host: &Host<'_>) -> io::Result<()> {
                 key: BackupPrivateKey::new(secret, key_generation),
             };
             secret.fill(0);
+            let started_at = host.clock.now();
+            let carry_over = carry_over.map_or(Value::Null, Value::String);
+            let mut running = json!({ "state": "running", "startedAt": started_at });
+            running["carryOver"] = carry_over.clone();
+            write_last_restore(host.controller_dir, &running);
+            let mut accepted_writer = writer.try_clone()?;
+            let mut accepted = move || {
+                // Core may already be gone; the restore goes on regardless.
+                let _ = send(&mut accepted_writer, &json!({ "event": "accepted" }));
+            };
             let result = match input {
                 Input::Stream => {
                     let mut input = DataLines {
@@ -183,10 +230,17 @@ pub fn handle(stream: UnixStream, host: &Host<'_>) -> io::Result<()> {
                         position: 0,
                         ended: false,
                     };
-                    restore(host, request, &mut input)
+                    staged(host.controller_dir, &mut input, |staged| {
+                        restore_with(host, request, staged, &mut accepted)
+                    })
                 }
-                Input::Download { url } => download(&url, |input| restore(host, request, input)),
+                Input::Download { url } => download(&url, |input| {
+                    restore_with(host, request, input, &mut accepted)
+                }),
             };
+            let mut outcome = last_restore(&result, started_at, host.clock.now());
+            outcome["carryOver"] = carry_over;
+            write_last_restore(host.controller_dir, &outcome);
             let done = match result {
                 Ok(summary) => json!({
                     "event": "done",
@@ -359,6 +413,92 @@ impl Read for DataLines<'_> {
         self.position += taken;
         Ok(taken)
     }
+}
+
+/// Where a streamed restore's ciphertext waits until the job ends.
+const INCOMING_RESTORE: &str = "archiver/incoming-restore";
+/// The last restore's outcome, for `lastRestore`.
+const LAST_RESTORE: &str = "archiver/last-restore.json";
+
+/// Copies the whole streamed archive to disk, then runs `job` on it, so the
+/// restore can stop Core without cutting its own input. The archive is
+/// ciphertext; nothing plaintext is written. The copy goes when the job ends.
+fn staged<T>(
+    controller_dir: &Path,
+    input: &mut dyn Read,
+    job: impl FnOnce(&mut dyn Read) -> Result<T, RestoreError>,
+) -> Result<T, RestoreError> {
+    let path = controller_dir.join(INCOMING_RESTORE);
+    let mut stage = || -> io::Result<std::fs::File> {
+        std::fs::create_dir_all(path.parent().expect("a parent"))?;
+        let mut file = std::fs::File::options()
+            .create(true)
+            .truncate(true)
+            .read(true)
+            .write(true)
+            .open(&path)?;
+        io::copy(input, &mut file)?;
+        file.sync_all()?;
+        io::Seek::rewind(&mut file)?;
+        Ok(file)
+    };
+    let result = match stage() {
+        Ok(file) => job(&mut io::BufReader::new(file)),
+        Err(error) => Err(RestoreError::Archive(ArchiveError::from_io(&error))),
+    };
+    let _ = std::fs::remove_file(&path);
+    result
+}
+
+fn last_restore(
+    result: &Result<RestoreSummary, RestoreError>,
+    started_at: u64,
+    finished_at: u64,
+) -> Value {
+    match result {
+        Ok(summary) => json!({
+            "state": "restored",
+            "startedAt": started_at,
+            "finishedAt": finished_at,
+            "platformVersion": summary.platform_version,
+            "migrated": summary.migrated,
+        }),
+        Err(error) => {
+            let mut failed = json!({
+                "state": "failed",
+                "startedAt": started_at,
+                "finishedAt": finished_at,
+                "error": { "code": restore_code(error), "message": error.to_string() },
+            });
+            if let RestoreError::NewerRelease { platform_version } = error {
+                failed["error"]["platformVersion"] = json!(platform_version);
+            }
+            failed
+        }
+    }
+}
+
+fn write_last_restore(controller_dir: &Path, outcome: &Value) {
+    let path = controller_dir.join(LAST_RESTORE);
+    let staged = path.with_extension("next");
+    let write = || -> io::Result<()> {
+        std::fs::create_dir_all(path.parent().expect("a parent"))?;
+        std::fs::write(
+            &staged,
+            serde_json::to_vec(outcome).map_err(io::Error::other)?,
+        )?;
+        std::fs::rename(&staged, &path)
+    };
+    if let Err(error) = write() {
+        eprintln!("archiver: could not keep the restore outcome: {error}");
+    }
+}
+
+fn read_last_restore(controller_dir: &Path) -> Value {
+    std::fs::read(controller_dir.join(LAST_RESTORE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or(Value::Null)
 }
 
 /// Uploads what `job` writes as it writes it. Nothing is staged on disk.

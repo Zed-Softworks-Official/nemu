@@ -172,6 +172,7 @@ fn restore_over_socket(world: &World, archive: &[u8], generation: u32) -> Value 
                     "op": "restore",
                     "privateKey": BASE64.encode([42u8; 32]),
                     "keyGeneration": generation,
+                    "carryOver": "dG9tYnN0b25lcw==",
                     "input": { "kind": "stream" },
                 }),
             );
@@ -185,9 +186,15 @@ fn restore_over_socket(world: &World, archive: &[u8], generation: u32) -> Value 
             }
             let _ = writer.write_all(b"{\"end\":true}\n");
         });
-        let mut line = String::new();
-        BufReader::new(&mut core).read_line(&mut line).unwrap();
-        serde_json::from_str(&line).unwrap()
+        let mut reader = BufReader::new(&mut core);
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            let answer: Value = serde_json::from_str(&line).unwrap();
+            if answer["event"] != "accepted" {
+                return answer;
+            }
+        }
     })
 }
 
@@ -283,4 +290,142 @@ fn a_ping_is_answered() {
     let mut line = String::new();
     BufReader::new(core).read_line(&mut line).unwrap();
     assert_eq!(line.trim(), r#"{"ok":true}"#);
+}
+
+/// Asks the Archiver one question and returns its one-line answer.
+fn ask(world: &World, request: Value) -> Value {
+    let (core, archiver) = UnixStream::pair().unwrap();
+    let mut writer = core.try_clone().unwrap();
+    send(&mut writer, request);
+    handle(archiver, &world.host()).unwrap();
+    let mut line = String::new();
+    BufReader::new(core).read_line(&mut line).unwrap();
+    serde_json::from_str(&line).unwrap()
+}
+
+#[test]
+fn the_header_names_the_backup_key_and_carries_its_recovery_key_wrap() {
+    let world = World::new(b"dump");
+    let mut request = backup_request(&key());
+    request["recoveryWrap"] = json!(BASE64.encode(b"wrapped to the Recovery Key"));
+
+    let (_, archive, done) = take_backup(&world, request);
+
+    assert_eq!(done["ok"], true, "{done}");
+    let (header, _) = crate::archive::read_header(&mut archive.as_slice()).unwrap();
+    assert_eq!(header.public_key, BASE64.encode(key().public_key().key));
+    assert_eq!(
+        header.recovery_wrap.as_deref(),
+        Some(BASE64.encode(b"wrapped to the Recovery Key").as_str())
+    );
+
+    // A Home without a Recovery Key makes backups without a wrap.
+    let (_, archive, _) = take_backup(&world, backup_request(&key()));
+    let (header, _) = crate::archive::read_header(&mut archive.as_slice()).unwrap();
+    assert_eq!(header.recovery_wrap, None);
+}
+
+/// A restore whose Core goes away once it is told the restore was accepted,
+/// as the real Core does when the Archiver stops it. Returns whether Core
+/// had sent the whole archive by then, and the events it read.
+fn restore_and_hang_up(world: &World, archive: &[u8]) -> (bool, Vec<Value>) {
+    use std::sync::atomic::AtomicBool;
+    let (core, archiver) = UnixStream::pair().unwrap();
+    let sent_all = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let job = scope.spawn(|| {
+            let _ = handle(archiver, &world.host());
+        });
+        let mut writer = core.try_clone().unwrap();
+        let sent_all = &sent_all;
+        scope.spawn(move || {
+            send(
+                &mut writer,
+                json!({
+                    "op": "restore",
+                    "privateKey": BASE64.encode([42u8; 32]),
+                    "keyGeneration": 3,
+                    "input": { "kind": "stream" },
+                }),
+            );
+            for piece in archive.chunks(10_000) {
+                let line = json!({ "data": BASE64.encode(piece) });
+                let mut bytes = serde_json::to_vec(&line).unwrap();
+                bytes.push(b'\n');
+                if writer.write_all(&bytes).is_err() {
+                    return;
+                }
+            }
+            sent_all.store(true, Ordering::SeqCst);
+            let _ = writer.write_all(b"{\"end\":true}\n");
+        });
+        let mut reader = BufReader::new(core.try_clone().unwrap());
+        let mut events = Vec::new();
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let first: Value = serde_json::from_str(&line).unwrap();
+        let whole = sent_all.load(Ordering::SeqCst);
+        events.push(first.clone());
+        if first["event"] == "accepted" {
+            // Core is stopped: the connection goes with it.
+            core.shutdown(std::net::Shutdown::Both).unwrap();
+        }
+        job.join().unwrap();
+        (whole, events)
+    })
+}
+
+#[test]
+fn a_streamed_restore_reads_the_whole_archive_and_says_so_before_core_stops() {
+    let source = World::new(b"COPY devices FROM stdin;\nlamp\n");
+    std::fs::create_dir_all(source.dir.join("zigbee2mqtt")).unwrap();
+    let big: Vec<u8> = (0..3_000_000u32).map(|i| (i * 7 % 251) as u8).collect();
+    std::fs::write(source.dir.join("zigbee2mqtt/database.db"), &big).unwrap();
+    let (_, archive, _) = take_backup(&source, backup_request(&key()));
+    let target = World::new(b"other home");
+
+    let (whole, events) = restore_and_hang_up(&target, &archive);
+
+    assert_eq!(events[0]["event"], "accepted", "{events:?}");
+    assert!(
+        whole,
+        "the Archiver had the whole archive before Core stopped"
+    );
+    // Core going away doesn't stop the restore.
+    assert_eq!(
+        *target.database.live.lock().unwrap(),
+        b"COPY devices FROM stdin;\nlamp\n"
+    );
+    assert_eq!(
+        std::fs::read(target.dir.join("zigbee2mqtt/database.db")).unwrap(),
+        big
+    );
+    // Nothing of the archive stays on the disk.
+    assert!(!target.dir.join("archiver/incoming-restore").exists());
+}
+
+#[test]
+fn the_last_restore_outcome_is_kept_for_core_to_read_after_it_restarts() {
+    let source = World::new(b"dump");
+    let (_, archive, _) = take_backup(&source, backup_request(&key()));
+    let target = World::new(b"other home");
+
+    let none = ask(&target, json!({ "op": "lastRestore" }));
+    assert_eq!(none, json!({ "ok": true, "restore": null }));
+
+    let refused = restore_over_socket(&target, &archive, 2);
+    assert_eq!(refused["error"]["code"], "wrongKey");
+    let last = ask(&target, json!({ "op": "lastRestore" }));
+    assert_eq!(last["restore"]["state"], "failed", "{last}");
+    assert_eq!(last["restore"]["error"]["code"], "wrongKey");
+    assert_eq!(last["restore"]["finishedAt"], 1_700_000_000);
+
+    let restored = restore_over_socket(&target, &archive, 3);
+    assert_eq!(restored["ok"], true, "{restored}");
+    let last = ask(&target, json!({ "op": "lastRestore" }));
+    assert_eq!(last["restore"]["state"], "restored", "{last}");
+    assert_eq!(last["restore"]["platformVersion"], "0.4.10");
+    assert_eq!(last["restore"]["migrated"], false);
+    // What the replaced Home handed over waits for the restored Core.
+    assert_eq!(last["restore"]["carryOver"], "dG9tYnN0b25lcw==");
 }

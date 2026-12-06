@@ -56,6 +56,18 @@ pub fn restore(
     request: RestoreRequest,
     input: &mut dyn Read,
 ) -> Result<RestoreSummary, RestoreError> {
+    restore_with(host, request, input, &mut || {})
+}
+
+/// [`restore`], calling `accepted` once the header, the Release and the key
+/// have passed and just before the Home stops: the last moment Core can
+/// still tell its Owner, because the restore stops Core.
+pub fn restore_with(
+    host: &Host<'_>,
+    request: RestoreRequest,
+    input: &mut dyn Read,
+    accepted: &mut dyn FnMut(),
+) -> Result<RestoreSummary, RestoreError> {
     let _lock =
         HostLock::try_acquire(host.controller_dir, HostJob::Restore).map_err(
             |error| match error {
@@ -71,6 +83,7 @@ pub fn restore(
     let migrated = check_release(host.controller_dir, &header.release.platform_version)?;
     let reader = ArchiveReader::open(input, &header, &header_bytes, &request.key)?;
     drop(request);
+    accepted();
 
     let before = host.health.before_install();
     updater::set_maintenance_flag(host.controller_dir, true)
