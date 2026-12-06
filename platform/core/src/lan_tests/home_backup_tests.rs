@@ -27,6 +27,9 @@ use nemu_home::relay_crypto::hpke;
 use nemu_home::relay_crypto::local_pairing::{RestoreKeyPayload, seal_restore_key_with_ikm};
 use nemu_home::relay_crypto::recovery_key::{RecoveryKey, wrap_to_recovery_key};
 use nemu_home::relay_crypto::wire::{b64url_decode, b64url_decode_32, b64url_encode};
+use nemu_home::updater_control::{
+    ReleaseStatus, SwitchChannelOutcome, UpdaterControl, UpdaterLinkAnswer,
+};
 
 use super::fixture::{CONTROLLER_ID, Client, Home, body_of, code};
 use super::local_pairing_tests::start;
@@ -78,12 +81,17 @@ fn home_payload(bytes: usize) -> Vec<u8> {
 
 /// A real archive of [`home_payload`] for `key`.
 fn archive_for(key: &BackupKeyHeader, bytes: usize) -> Vec<u8> {
+    archive_on(RELEASE, key, bytes)
+}
+
+/// [`archive_for`], taken on Release `platform_version`.
+fn archive_on(platform_version: &str, key: &BackupKeyHeader, bytes: usize) -> Vec<u8> {
     let mut archive = Vec::new();
     let mut writer = ArchiveWriter::start(
         &mut archive,
         HeaderFields {
             release: ArchiveRelease {
-                platform_version: RELEASE.into(),
+                platform_version: platform_version.into(),
                 services: Vec::new(),
             },
             created_at: 1_700_000_000,
@@ -285,6 +293,20 @@ async fn upload(archive: &[u8], mut send: impl AsyncFnMut(usize, &[u8], bool) ->
 
 /// Restores `archive` onto the Owner's Home, carrying `key` fields.
 async fn restore_with(backups: &Backups, archive: &[u8], key: Value) -> Value {
+    restore_counting(backups, archive, key, || {}).await
+}
+
+/// [`restore_with`] with no key fields, calling `sent` for each piece sent.
+async fn upload_restore(backups: &Backups, archive: &[u8], sent: impl FnMut()) -> Value {
+    restore_counting(backups, archive, json!({}), sent).await
+}
+
+async fn restore_counting(
+    backups: &Backups,
+    archive: &[u8],
+    key: Value,
+    mut sent: impl FnMut(),
+) -> Value {
     let mut begin = json!({ "type": "beginRestore", "confirm": true });
     begin
         .as_object_mut()
@@ -296,6 +318,7 @@ async fn restore_with(backups: &Backups, archive: &[u8], key: Value) -> Value {
     }
     let upload_id = started["uploadId"].clone();
     upload(archive, async |offset, data, last| {
+        sent();
         backups
             .home
             .ask(
@@ -608,6 +631,91 @@ async fn a_backup_from_a_newer_release_names_the_release_to_install() {
     assert_eq!(code(&refused), "backup_newer_release", "{refused}");
     assert_eq!(refused["error"]["details"]["platformVersion"], "0.5.0");
     // The upload ended with the refusal: trying again starts a new one.
+    let again = restore_with(&backups, &file, json!({})).await;
+    assert_eq!(again["state"], "started", "{again}");
+}
+
+/// An Updater that knows only which Release is installed.
+struct InstalledUpdater(&'static str);
+
+impl UpdaterControl for InstalledUpdater {
+    fn status(&self) -> Result<ReleaseStatus, String> {
+        Ok(ReleaseStatus {
+            platform_version: self.0.into(),
+            channel: "stable".into(),
+            newer_release_available: false,
+            available_release: None,
+            maintenance_mode: false,
+            rollback_snapshot_available: false,
+            rollback_stuck: false,
+            update: None,
+            last_update_result: None,
+            canary_convex_site_url: None,
+        })
+    }
+
+    fn install(&self, _platform_version: Option<&str>) -> Result<(), String> {
+        Err("not under test".to_string())
+    }
+
+    fn rollback(&self) -> Result<(), String> {
+        Err("not under test".to_string())
+    }
+
+    fn switch_channel(&self, _channel: &str) -> Result<SwitchChannelOutcome, String> {
+        Err("not under test".to_string())
+    }
+
+    fn maintenance_mode(&self) -> bool {
+        false
+    }
+
+    fn open_link(&self, _client: &str, _offer: &str) -> Result<UpdaterLinkAnswer, String> {
+        Err("not under test".to_string())
+    }
+}
+
+/// NEM-476: the header names the backup's Release, so Core refuses a newer
+/// one as soon as the header has arrived, not after the whole file.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_backup_from_a_newer_release_is_refused_once_its_header_arrives() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let Backups {
+        mut home,
+        owner,
+        member,
+        archiver,
+    } = backups().await;
+    home.state.updater = std::sync::Arc::new(InstalledUpdater(RELEASE));
+    let backups = Backups {
+        home: home.rebuilt(),
+        owner,
+        member,
+        archiver,
+    };
+    let (own_key, generation) = owner_backup_key(&backups).await;
+    let newer = archive_on(
+        "0.5.0",
+        &BackupKeyHeader {
+            controller_id: CONTROLLER_ID.into(),
+            generation,
+            public_key: hpke::public_key(&own_key),
+            recovery_wrap: None,
+        },
+        HOME_BYTES,
+    );
+
+    let mut pieces = 0;
+    let refused = upload_restore(&backups, &newer, || pieces += 1).await;
+
+    assert_eq!(code(&refused), "backup_newer_release", "{refused}");
+    assert_eq!(refused["error"]["details"]["platformVersion"], "0.5.0");
+    // The header is in the first full piece; the rest is never sent.
+    assert_eq!(pieces, 2, "{refused}");
+    assert!(backups.archiver.restored.lock().unwrap().is_empty());
+    // The upload ended with the refusal: a backup from this Release goes on.
+    let (file, _) = backups.save().await;
     let again = restore_with(&backups, &file, json!({})).await;
     assert_eq!(again["state"], "started", "{again}");
 }

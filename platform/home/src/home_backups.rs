@@ -626,12 +626,13 @@ async fn take_piece(
     let received = upload.received + bytes.len() as u64;
     if let Stage::Header(prefix) = &mut upload.stage {
         prefix.extend_from_slice(&bytes);
-        let Some(header) = read_header(prefix)? else {
+        let Some((header, release)) = read_header(prefix)? else {
             if last {
                 return Err(not_a_backup());
             }
             return Ok(RestoreProgress::Received { received });
         };
+        refuse_newer_release(home, release).await?;
         let key = backup_key::restore_key(home, &header, upload.supplied.take()).await?;
         let carry_over = with_conn(home, |conn| {
             crate::pairing::tombstones::load_tombstones_on(conn)
@@ -674,6 +675,28 @@ async fn take_piece(
         let _ = archive.send(Piece::End).await;
     }
     finish(upload).await
+}
+
+/// Refuses a backup from a Release newer than the installed one, from its
+/// header, before the rest of the file is sent. When the Updater can't say
+/// which Release is installed, the Archiver's own check decides.
+async fn refuse_newer_release(home: &Home, platform_version: String) -> Result<()> {
+    let updater = home.updater.clone();
+    let installed = tokio::task::spawn_blocking(move || updater.status_check())
+        .await
+        .ok()
+        .and_then(|status| status.ok())
+        .map(|status| status.platform_version);
+    let newer = installed.is_some_and(|installed| {
+        updater::compare_platform_versions(&platform_version, &installed)
+            == Some(std::cmp::Ordering::Greater)
+    });
+    if newer {
+        return Err(archiver_error(&ArchiverError::NewerRelease {
+            platform_version,
+        }));
+    }
+    Ok(())
 }
 
 fn access_client_is_unclaimed(upload: &Upload) -> bool {
@@ -857,6 +880,7 @@ const FORMAT_VERSION: u64 = 1;
 #[serde(rename_all = "camelCase")]
 struct WireHeader {
     format_version: u64,
+    release: WireRelease,
     key_generation: u32,
     controller_id: String,
     public_key: String,
@@ -864,10 +888,17 @@ struct WireHeader {
     recovery_wrap: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireRelease {
+    platform_version: String,
+}
+
 /// The archive header (ADR-0049) at the start of `prefix`, which the
-/// Archiver writes as `"NEMUHOME" | u32 length | JSON`. `None` until the
-/// whole header has arrived.
-fn read_header(prefix: &[u8]) -> Result<Option<BackupKeyHeader>> {
+/// Archiver writes as `"NEMUHOME" | u32 length | JSON`: the key it names
+/// and the Release it was taken on. `None` until the whole header has
+/// arrived.
+fn read_header(prefix: &[u8]) -> Result<Option<(BackupKeyHeader, String)>> {
     if prefix.len() < MAGIC.len() {
         return if MAGIC.starts_with(prefix) {
             Ok(None)
@@ -901,12 +932,15 @@ fn read_header(prefix: &[u8]) -> Result<Option<BackupKeyHeader>> {
         .recovery_wrap
         .map(|wrap| BASE64.decode(wrap).map_err(|_| not_a_backup()))
         .transpose()?;
-    Ok(Some(BackupKeyHeader {
-        controller_id: header.controller_id,
-        generation: header.key_generation,
-        public_key,
-        recovery_wrap,
-    }))
+    Ok(Some((
+        BackupKeyHeader {
+            controller_id: header.controller_id,
+            generation: header.key_generation,
+            public_key,
+            recovery_wrap,
+        },
+        header.release.platform_version,
+    )))
 }
 
 impl std::fmt::Debug for HomeBackups {
