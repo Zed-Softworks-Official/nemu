@@ -56,16 +56,43 @@ pub const PIECE_BYTES: usize = 4 * 1024 * 1024;
 /// A save or restore nobody touches for this long is abandoned, and the
 /// Archiver's job with it.
 const IDLE_LIMIT: Duration = Duration::from_secs(120);
-const IDLE_CHECK: Duration = Duration::from_secs(15);
 /// What the Archiver may stream ahead of the Owner's reads, in its pieces.
 const STREAM_AHEAD: usize = 256;
 
 /// The save and the restore in progress. Memory only: a restart forgets
 /// them, and the Archiver's job ends with the connection.
-#[derive(Default)]
 pub struct HomeBackups {
     download: Mutex<Option<Download>>,
     upload: Mutex<Option<Upload>>,
+    idle_limit: Duration,
+}
+
+impl Default for HomeBackups {
+    fn default() -> Self {
+        Self::idle_after(IDLE_LIMIT)
+    }
+}
+
+impl HomeBackups {
+    fn idle_after(idle_limit: Duration) -> Self {
+        Self {
+            download: Mutex::default(),
+            upload: Mutex::default(),
+            idle_limit,
+        }
+    }
+
+    /// Abandons a save or restore nobody touches for `idle_limit`, for tests
+    /// that can't wait the two minutes.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_idle_limit(idle_limit: Duration) -> Self {
+        Self::idle_after(idle_limit)
+    }
+
+    /// How often a watcher looks for an abandoned save or restore.
+    fn idle_check(&self) -> Duration {
+        self.idle_limit / 8
+    }
 }
 
 /// A local backup an Owner saved as a file.
@@ -436,6 +463,8 @@ pub async fn read_local_backup(
     };
     download.next_offset = offset + data.len() as u64;
     download.last = Some(piece.clone());
+    // Waiting on the Archiver for the piece isn't idling.
+    download.touched = Instant::now();
     Ok(piece)
 }
 
@@ -444,11 +473,11 @@ pub async fn read_local_backup(
 fn watch_download(home: Home, id: Uuid) {
     tokio::spawn(async move {
         loop {
-            tokio::time::sleep(IDLE_CHECK).await;
+            tokio::time::sleep(home.home_backups.idle_check()).await;
             let mut slot = home.home_backups.download.lock().await;
             match slot.as_ref() {
                 Some(download) if download.id == id => {
-                    if download.touched.elapsed() >= IDLE_LIMIT {
+                    if download.touched.elapsed() >= home.home_backups.idle_limit {
                         *slot = None;
                         return;
                     }
@@ -608,6 +637,8 @@ pub async fn upload_restore_piece(
     match result {
         Ok(RestoreProgress::Received { received }) => {
             upload.received = received;
+            // Waiting on the Archiver to take the piece isn't idling.
+            upload.touched = Instant::now();
             Ok(RestoreProgress::Received { received })
         }
         other => {
@@ -720,11 +751,11 @@ async fn finish(upload: &mut Upload) -> Result<RestoreProgress> {
 fn watch_upload(home: Home, id: Uuid) {
     tokio::spawn(async move {
         loop {
-            tokio::time::sleep(IDLE_CHECK).await;
+            tokio::time::sleep(home.home_backups.idle_check()).await;
             let mut slot = home.home_backups.upload.lock().await;
             match slot.as_ref() {
                 Some(upload) if upload.id == id => {
-                    if upload.touched.elapsed() >= IDLE_LIMIT {
+                    if upload.touched.elapsed() >= home.home_backups.idle_limit {
                         *slot = None;
                         return;
                     }

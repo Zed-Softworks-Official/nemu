@@ -31,7 +31,7 @@ use nemu_home::updater_control::{
     ReleaseStatus, SwitchChannelOutcome, UpdaterControl, UpdaterLinkAnswer,
 };
 
-use super::fixture::{CONTROLLER_ID, Client, Home, body_of, code};
+use super::fixture::{CONTROLLER_ID, Client, Home, body_of, code, identity_body, pair};
 use super::local_pairing_tests::start;
 use super::system_status_tests::{Household, household};
 
@@ -60,6 +60,8 @@ struct FakeArchiver {
     restored: Mutex<Vec<Restored>>,
     /// The next restore fails with this once it has the archive.
     refuse: Mutex<Option<ArchiverError>>,
+    /// The next backup waits this long before its first data.
+    slow_start: Mutex<Option<std::time::Duration>>,
     last: Mutex<Option<LastRestore>>,
 }
 
@@ -70,6 +72,7 @@ impl Default for FakeArchiver {
             backups: Mutex::default(),
             restored: Mutex::default(),
             refuse: Mutex::default(),
+            slow_start: Mutex::default(),
             last: Mutex::default(),
         }
     }
@@ -120,6 +123,9 @@ impl ArchiverControl for FakeArchiver {
         assert_eq!(destination, &BackupDestination::Stream);
         self.backups.lock().unwrap().push(key.clone());
         events.block_device_management();
+        if let Some(wait) = self.slow_start.lock().unwrap().take() {
+            std::thread::sleep(wait);
+        }
         let archive = archive_for(
             key,
             self.home_bytes.load(std::sync::atomic::Ordering::Relaxed),
@@ -777,6 +783,119 @@ async fn a_retried_piece_changes_nothing_and_a_gap_is_refused() {
     assert_eq!(rest["state"], "started", "{rest}");
 }
 
+/// What these tests use for the two minutes after which Core abandons an
+/// untouched save or restore.
+const IDLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// [`backups`], abandoning untouched transfers after [`IDLE_LIMIT`].
+async fn backups_idle_after_limit() -> Backups {
+    let Backups {
+        mut home,
+        owner,
+        member,
+        archiver,
+    } = backups().await;
+    home.state.home_backups = std::sync::Arc::new(
+        nemu_home::home_backups::HomeBackups::with_idle_limit(IDLE_LIMIT),
+    );
+    Backups {
+        home: home.rebuilt(),
+        owner,
+        member,
+        archiver,
+    }
+}
+
+/// NEM-478: a save the Owner keeps reading goes on, however long the
+/// Archiver takes; one nobody reads for the idle limit is dropped, and
+/// another save can start. Driven through `home_backups` itself: sealing a
+/// whole piece in a debug build takes longer than these tests' idle limit.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_save_nobody_reads_is_abandoned_after_the_idle_limit() {
+    use nemu_home::caller::AuthenticatedClient;
+    use nemu_home::home_backups::{PIECE_BYTES, read_local_backup, save_local_backup};
+
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let backups = backups_idle_after_limit().await;
+    // Over four pieces, so three reads leave the save unfinished.
+    backups
+        .archiver
+        .home_bytes
+        .store(4 * PIECE_BYTES, std::sync::atomic::Ordering::Relaxed);
+    // Waiting on the Archiver is not idling: the first read takes longer
+    // than the limit.
+    *backups.archiver.slow_start.lock().unwrap() = Some(IDLE_LIMIT * 3 / 2);
+    let state = &backups.home.state;
+    let owner = AuthenticatedClient {
+        access_client_id: backups.owner.access_client_id.parse().unwrap(),
+        label: "phone".into(),
+        user_id: Some("owner-1".into()),
+    };
+    let download_id = save_local_backup(state, &owner)
+        .await
+        .unwrap()
+        .download_id
+        .to_string();
+    let busy = save_local_backup(state, &owner).await.err().unwrap();
+    assert_eq!(busy.code, "backup_busy", "{busy:?}");
+
+    // Read for longer than the limit in all, but never idle for it.
+    let mut offset = 0;
+    for _ in 0..3 {
+        let piece = read_local_backup(state, &owner, &download_id, offset)
+            .await
+            .unwrap();
+        assert!(!piece.done);
+        offset += b64url_decode(&piece.data).unwrap().len() as u64;
+        tokio::time::sleep(IDLE_LIMIT / 4).await;
+    }
+
+    tokio::time::sleep(IDLE_LIMIT * 2).await;
+    let gone = read_local_backup(state, &owner, &download_id, offset)
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(gone.code, "backup_download_not_found", "{gone:?}");
+    assert!(save_local_backup(state, &owner).await.is_ok());
+}
+
+/// NEM-478: a restore nobody sends to for the idle limit is dropped before
+/// the Archiver gets the whole file, and another restore can start.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_restore_nobody_sends_to_is_abandoned_after_the_idle_limit() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let backups = backups_idle_after_limit().await;
+    let (file, _) = backups.save().await;
+    let begin = json!({ "type": "beginRestore", "confirm": true });
+    let started = backups.home.ask(&backups.owner, begin.clone()).await;
+    let upload_id = body_of(started, "restoreUpload")["uploadId"].clone();
+    let piece = |offset: usize, size: usize, last: bool| {
+        json!({
+            "type": "uploadRestorePiece",
+            "uploadId": upload_id,
+            "offset": offset,
+            "data": b64url_encode(&file[offset..offset + size]),
+            "last": last,
+        })
+    };
+    let first = backups.home.ask(&backups.owner, piece(0, 100, false)).await;
+    assert_eq!(first["received"], 100, "{first}");
+    let busy = backups.home.ask(&backups.owner, begin.clone()).await;
+    assert_eq!(code(&busy), "backup_busy", "{busy}");
+
+    tokio::time::sleep(IDLE_LIMIT * 2).await;
+    let gone = backups
+        .home
+        .ask(&backups.owner, piece(100, file.len() - 100, true))
+        .await;
+    assert_eq!(code(&gone), "restore_upload_not_found", "{gone}");
+    assert!(backups.archiver.restored.lock().unwrap().is_empty());
+    let again = backups.home.ask(&backups.owner, begin).await;
+    assert_eq!(again["type"], "restoreUpload", "{again}");
+}
+
 /// A Controller fresh from the box: no Members, its Claim window open.
 async fn unclaimed() -> (Home, std::sync::Arc<FakeArchiver>) {
     let home = Home::new().await;
@@ -883,6 +1002,54 @@ async fn restore_a_home_needs_an_open_claim_window_on_an_unclaimed_controller() 
         .await;
     assert_eq!(code(&over_relay), "needs_local_link", "{over_relay}");
     assert!(archiver.restored.lock().unwrap().is_empty());
+}
+
+/// NEM-478: a Member's Access Client in the backup is accepted by the
+/// restored Home, on a Local link and over the Relay, still as a Member:
+/// the carry-over the restored Core applies takes away only what was
+/// revoked. The Archiver's own tests show the database comes back whole.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_member_access_client_is_accepted_by_the_restored_home() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let backups = backups().await;
+    let tablet = pair(
+        &backups.home,
+        83,
+        identity_body("member-1", "member@example.com"),
+    )
+    .await;
+    let (file, _) = backups.save().await;
+    // The Member's other device is revoked after the backup, so the
+    // carry-over holds its tombstone.
+    let revoked = backups
+        .home
+        .ask(
+            &backups.owner,
+            json!({ "type": "revokeAccessClient", "accessClientId": tablet.access_client_id }),
+        )
+        .await;
+    assert_eq!(revoked["ok"], true, "{revoked}");
+
+    let started = restore_with(&backups, &file, json!({})).await;
+    assert_eq!(started["state"], "started", "{started}");
+    nemu_home::home_backups::keep_after_restore(&backups.home.state)
+        .await
+        .unwrap();
+
+    let session = json!({ "type": "getSession" });
+    let refused = backups.home.ask(&tablet, session.clone()).await;
+    assert_eq!(refused["ok"], false, "{refused}");
+    let local = backups.home.ask(&backups.member, session.clone()).await;
+    assert_eq!(local["type"], "session", "{local}");
+    assert_eq!(local["role"], "member", "{local}");
+    let relayed = backups.home.ask_over_relay(&backups.member, session).await;
+    assert_eq!(relayed["type"], "session", "{relayed}");
+    let owners_only = backups
+        .home
+        .ask(&backups.member, json!({ "type": "listBackups" }))
+        .await;
+    assert_eq!(code(&owners_only), "owner_required", "{owners_only}");
 }
 
 #[tokio::test]
