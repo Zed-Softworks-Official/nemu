@@ -25,12 +25,12 @@ import type { BackupKeyStore } from './backup-key.ts'
 import type { ControllerConnection } from './connection.ts'
 import {
     askHandshake,
-    differs,
     type FinishedRestore,
     HandshakeRefusal,
     type HomeRestoreResult,
-    keyFields,
+    isNewFinishedRestore,
     refuseIfUnpaired,
+    restoreKeyFields,
     signedRefusal,
     type WaitForOutcomeOptions,
     waitForOutcome,
@@ -179,7 +179,7 @@ export async function restoreCloudBackup(
             ...(input.previousControllerRetired
                 ? { previousControllerRetired: true }
                 : {}),
-            ...keyFields(input.key),
+            ...restoreKeyFields(input.key),
         })
     )
     input.onStarted?.()
@@ -189,7 +189,8 @@ export async function restoreCloudBackup(
             refusedDownload(await connection.getCloudRestoreProgress())
             return await connection.getRestoreOutcome()
         },
-        (outcome): outcome is FinishedRestore => differs(outcome, previous),
+        (outcome): outcome is FinishedRestore =>
+            isNewFinishedRestore(outcome, previous),
         // Core restarts once the Archiver has the backup.
         { ...input, reconnect: () => connection.reprobe() },
         cloudRefusal
@@ -296,7 +297,7 @@ export async function restoreHomeFromCloudBackup(
                     { type: 'getHomeRestoreOutcome' },
                     'restoreOutcome'
                 )
-                if (!differs(restore, previous)) return null
+                if (!isNewFinishedRestore(restore, previous)) return null
                 return restore.state === 'failed'
                     ? restore
                     : { state: 'restored' }

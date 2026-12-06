@@ -151,13 +151,24 @@ export function needsRetirementConfirmation(error: unknown): boolean {
     )
 }
 
-/** Core's refusals of a restore for want of a key that opens the backup. */
-const RESTORE_KEY_REFUSALS = new Set([
-    'backup_key_required',
-    'wrong_backup_key',
-    'wrong_recovery_key',
-    'invalid_recovery_key',
-])
+/**
+ * Why Core refused a restore for want of a key that opens the backup:
+ * `wrong` when it doesn't hold the backup's key and the key given (if any)
+ * didn't open it, `invalid` when the text given isn't a Recovery Key. Null
+ * for any other refusal. The one list of these codes for every restore.
+ */
+export function restoreKeyRefusal(code: string): 'wrong' | 'invalid' | null {
+    switch (code) {
+        case 'backup_key_required':
+        case 'wrong_backup_key':
+        case 'wrong_recovery_key':
+            return 'wrong'
+        case 'invalid_recovery_key':
+            return 'invalid'
+        default:
+            return null
+    }
+}
 
 /**
  * Whether a restore was refused because Core doesn't hold the key the
@@ -165,7 +176,7 @@ const RESTORE_KEY_REFUSALS = new Set([
  * the Recovery Key from then, or restore from an Owner device that holds it.
  */
 export function needsRestoreKey(error: unknown): boolean {
-    return error instanceof ApiError && RESTORE_KEY_REFUSALS.has(error.code)
+    return error instanceof ApiError && restoreKeyRefusal(error.code) !== null
 }
 
 /**
@@ -332,7 +343,8 @@ export async function waitForOutcome<T, U extends T>(
 
 export type FinishedRestore = Exclude<RestoreOutcome, { state: 'running' }>
 
-export function differs(
+/** Whether `outcome` is a finished restore other than `previous`. */
+export function isNewFinishedRestore(
     outcome: RestoreOutcome | null,
     previous: RestoreOutcome | null
 ): outcome is FinishedRestore {
@@ -343,7 +355,8 @@ export function differs(
     )
 }
 
-export function keyFields(key: RestoreKey | null | undefined) {
+/** `key` as a restore request's `backupKey` or `recoveryKey` field. */
+export function restoreKeyFields(key: RestoreKey | null | undefined) {
     if (!key) return {}
     return 'backupKey' in key
         ? { backupKey: b64urlEncode(key.backupKey) }
@@ -403,7 +416,7 @@ export async function restoreBackupFile(
         ...(input.previousControllerRetired
             ? { previousControllerRetired: true }
             : {}),
-        ...keyFields(input.key),
+        ...restoreKeyFields(input.key),
     })
     await upload(
         input.file,
@@ -418,7 +431,8 @@ export async function restoreBackupFile(
             refuseIfUnpaired(connection)
             return await connection.getRestoreOutcome()
         },
-        (outcome): outcome is FinishedRestore => differs(outcome, previous),
+        (outcome): outcome is FinishedRestore =>
+            isNewFinishedRestore(outcome, previous),
         // Core restarted, so the link it answered on is gone.
         { ...input, reconnect: () => connection.reprobe() },
         signedRefusal
@@ -562,7 +576,7 @@ export async function restoreHomeOverLocalLink(
                     { type: 'getHomeRestoreOutcome' },
                     'restoreOutcome'
                 )
-                if (!differs(restore, previous)) return null
+                if (!isNewFinishedRestore(restore, previous)) return null
                 return restore.state === 'failed'
                     ? restore
                     : { state: 'restored' }
