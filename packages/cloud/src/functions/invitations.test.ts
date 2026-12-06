@@ -120,6 +120,7 @@ async function publishMembership(
         membershipId: 'membership-1',
         accountId: 'user-owner',
         state: 'active',
+        role: 'owner',
         sequence: 1,
         accessClientIds: overrides.state === 'ended' ? [] : ['ac-1'],
         ...overrides,
@@ -355,15 +356,19 @@ describe("An Account's Homes", () => {
 })
 
 describe('No Membership authority in Convex', () => {
-    test('no table holds a role, and there is no pairings table', () => {
+    test('only the signed routing projection holds a role, and there is no pairings table', () => {
         expect(Object.keys(schema.tables)).not.toContain('pairings')
         expect(Object.keys(schema.tables)).not.toContain('invites')
-        for (const [name, table] of Object.entries(schema.tables)) {
-            const fields = Object.keys(
-                (table.validator as unknown as { fields?: object }).fields ?? {}
+        const withRole = Object.entries(schema.tables)
+            .filter(([, table]) =>
+                Object.keys(
+                    (table.validator as unknown as { fields?: object })
+                        .fields ?? {}
+                ).includes('role')
             )
-            expect(fields, name).not.toContain('role')
-        }
+            .map(([name]) => name)
+        // The Controller signs it (NEM-462); Convex never decides a role.
+        expect(withRole).toEqual(['membershipRoutes'])
     })
 
     test('no module lets an Account create a Membership or an Invitation', async () => {

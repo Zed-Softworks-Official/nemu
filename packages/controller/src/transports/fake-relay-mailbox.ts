@@ -215,6 +215,7 @@ export class FakeRelayMailbox {
                 membershipId: 'membership-1',
                 accountId: 'user-1',
                 state: 'active',
+                role: 'owner',
                 sequence: (this.projection?.projection.sequence ?? 0) + 1,
                 accessClientIds:
                     overrides.state === 'ended' ? [] : [FAKE_ACCESS_CLIENT_ID],

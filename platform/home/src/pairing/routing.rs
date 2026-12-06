@@ -19,6 +19,10 @@
 //! Memberships that predate the outbox), it first enqueues an `active` row
 //! for every active Membership, so Convex and the Access Clients learn the
 //! new epoch.
+//!
+//! A projection names the Membership's role as it is when signed, so Convex
+//! can tell the Home's Owners (ADR-0050). A role change under an active
+//! Membership republishes it, from a trigger on `members`.
 
 use std::future::Future;
 
@@ -29,7 +33,7 @@ pub use super::outbox::PublishOutcome;
 use super::outbox::{self, ConvexDeployment, Outbox, Sink, with_published_at};
 use crate::db::schema::{access_clients, members, membership_routing_outbox as table};
 use crate::relay_crypto::projection::{
-    MAX_ROUTED_ACCESS_CLIENTS, MembershipProjection, MembershipRoutingState,
+    MAX_ROUTED_ACCESS_CLIENTS, MembershipProjection, MembershipRoutingRole, MembershipRoutingState,
     SignedMembershipProjection, sign_projection,
 };
 use crate::state::Home;
@@ -69,6 +73,29 @@ pub struct PendingChange {
     /// The Membership's Access Clients now, newest first up to
     /// [`MAX_ROUTED_ACCESS_CLIENTS`], sorted by ID. Empty when ended.
     access_client_ids: Vec<String>,
+    /// The Membership's role now. A Membership already deleted was ended,
+    /// and an ended one names `member`, since it grants nothing.
+    role: MembershipRoutingRole,
+}
+
+fn routed_role_on(
+    conn: &mut PgConnection,
+    membership_id: Uuid,
+    state: &str,
+) -> Result<MembershipRoutingRole, String> {
+    if state != "active" {
+        return Ok(MembershipRoutingRole::Member);
+    }
+    let role: Option<String> = members::table
+        .find(membership_id)
+        .select(members::role)
+        .first(conn)
+        .optional()
+        .map_err(|e| format!("routing role read failed: {e}"))?;
+    Ok(match role.as_deref() {
+        Some("owner") => MembershipRoutingRole::Owner,
+        _ => MembershipRoutingRole::Member,
+    })
 }
 
 fn routed_access_clients_on(
@@ -155,9 +182,11 @@ impl Outbox for RoutingOutbox {
                 } else {
                     Vec::new()
                 };
+                let role = routed_role_on(conn, row.membership_id, &row.state)?;
                 Ok(PendingChange {
                     row,
                     access_client_ids,
+                    role,
                 })
             })
             .collect()
@@ -192,6 +221,7 @@ impl Outbox for RoutingOutbox {
         let PendingChange {
             row,
             access_client_ids,
+            role,
         } = pending;
         sign_projection(
             MembershipProjection {
@@ -200,6 +230,7 @@ impl Outbox for RoutingOutbox {
                 membership_id: row.membership_id.to_string(),
                 account_id: row.account_id,
                 state: routing_state(&row.state)?,
+                role,
                 sequence: u64::try_from(row.sequence).ok()?,
                 access_client_ids,
             },

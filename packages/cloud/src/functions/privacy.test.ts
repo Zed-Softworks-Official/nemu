@@ -46,6 +46,8 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
         'membershipId',
         'accountId',
         'state',
+        /** Signed by the Controller, for Cloud backup entitlement (NEM-462). */
+        'role',
         'sequence',
         'accessClientIds',
         'signature',
