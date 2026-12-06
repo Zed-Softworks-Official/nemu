@@ -141,6 +141,10 @@ impl CloudBackupLink for FakeCloud {
         })
     }
 
+    fn identity_epoch<'a>(&'a self, _: &'a str) -> Pending<'a, Result<Option<u64>, CloudError>> {
+        Box::pin(async { Ok(None) })
+    }
+
     fn download<'a>(&'a self, url: &'a str) -> Pending<'a, Result<Download, CloudError>> {
         Box::pin(async move {
             let mut state = self.state.lock().unwrap();

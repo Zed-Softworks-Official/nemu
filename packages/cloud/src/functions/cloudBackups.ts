@@ -26,6 +26,7 @@ import {
     type ActionCtx,
     httpAction,
     internalMutation,
+    internalQuery,
     type MutationCtx,
     type QueryCtx,
 } from './_generated/server'
@@ -473,6 +474,42 @@ export const deleteOlderGenerationsHttp = backupEndpoint(
             internal.cloudBackups.deleteOlderGenerations,
             { controllerId, keyGeneration: body.keyGeneration }
         )
+    }
+)
+
+/**
+ * The newest identity epoch a Controller signed a Membership routing
+ * projection under, or null for one that never did (NEM-147, P3).
+ */
+export const identityEpoch = internalQuery({
+    args: { controllerId: v.string() },
+    returns: v.union(v.number(), v.null()),
+    handler: async (ctx, { controllerId }) =>
+        await currentEpoch(ctx, controllerId),
+})
+
+/**
+ * Body: `{ controllerId }`. 200 `{ identityEpoch }`: the epoch the named
+ * Controller runs at, by its newest signed projection, or null. A
+ * Controller restoring another Controller's backup asks before it starts,
+ * so the restored Home moves past the instance it retires even when the
+ * backup is older than that instance's last restore. Any Controller session
+ * may ask: an epoch only counts a Home's restores, and stating one never
+ * retires anyone (see `lib/identityEpoch.ts`).
+ */
+export const identityEpochHttp = backupEndpoint(
+    async (ctx, _controllerId, body) => {
+        if (
+            typeof body.controllerId !== 'string' ||
+            body.controllerId.length > 64
+        ) {
+            return refusal('malformed')
+        }
+        const epoch: number | null = await ctx.runQuery(
+            internal.cloudBackups.identityEpoch,
+            { controllerId: body.controllerId }
+        )
+        return { identityEpoch: epoch }
     }
 )
 

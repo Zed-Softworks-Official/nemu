@@ -11,6 +11,7 @@ import { clerkWebhookHttp } from './clerk'
 import {
     deleteOlderGenerationsHttp,
     downloadHttp,
+    identityEpochHttp,
     optInHttp,
     recordHttp,
     statusHttp,
@@ -296,6 +297,7 @@ for (const [path, handler] of [
     ['/backups/upload-url', uploadUrlHttp],
     ['/backups/record', recordHttp],
     ['/backups/delete-older-generations', deleteOlderGenerationsHttp],
+    ['/backups/identity-epoch', identityEpochHttp],
 ] as const) {
     http.route({ path, method: 'POST', handler })
 }

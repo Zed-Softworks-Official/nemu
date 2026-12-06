@@ -137,6 +137,13 @@ pub trait CloudBackupLink: Send + Sync {
         &'a self,
         url: &'a str,
     ) -> Pending<'a, std::result::Result<Download, CloudError>>;
+    /// The identity epoch `controller_id` runs at, by its newest signed
+    /// Membership routing projection; `None` when it never published one.
+    /// A restore of another Controller's backup moves past it (NEM-147).
+    fn identity_epoch<'a>(
+        &'a self,
+        controller_id: &'a str,
+    ) -> Pending<'a, std::result::Result<Option<u64>, CloudError>>;
 }
 
 /// Cloud backup's memory: the link to Convex once Core hands it over, one
@@ -162,7 +169,7 @@ impl CloudBackups {
         }
     }
 
-    fn link(&self) -> std::result::Result<&Arc<dyn CloudBackupLink>, CloudError> {
+    pub(crate) fn link(&self) -> std::result::Result<&Arc<dyn CloudBackupLink>, CloudError> {
         self.link
             .get()
             .ok_or_else(|| CloudError::Unavailable("this Controller has no link to Convex".into()))

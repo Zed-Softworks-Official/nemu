@@ -23,6 +23,9 @@ use nemu_home::archiver_control::{
     StoredUpload,
 };
 use nemu_home::backup_key::{BackupKeyHeader, wrap_context};
+use nemu_home::cloud_backups::{
+    CloudBackupLink, CloudError, CloudStatus, Download, RecordedUpload,
+};
 use nemu_home::pairing::claim;
 use nemu_home::relay_crypto::hpke;
 use nemu_home::relay_crypto::local_pairing::{RestoreKeyPayload, seal_restore_key_with_ikm};
@@ -632,6 +635,7 @@ async fn restoring_its_own_backup_needs_no_key_once_the_owner_confirms() {
 async fn new_hardware_needs_an_owner_backup_key_or_the_recovery_key() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let backups = backups().await;
+    online(&backups.home);
     let foreign = foreign_backup();
 
     // This Controller doesn't hold the other Controller's key.
@@ -1062,6 +1066,7 @@ async fn restore_home_confirming(
 async fn restore_a_home_on_new_hardware_during_the_claim_window() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let (home, archiver) = unclaimed().await;
+    online(&home);
     let foreign = foreign_backup();
 
     let refused = restore_home(&home, &foreign.archive, None).await;
@@ -1365,6 +1370,7 @@ async fn a_restore_that_brought_the_old_home_back_keeps_its_epoch() {
 async fn restoring_another_controllers_backup_needs_the_owner_to_confirm_it_is_retired() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let backups = backups().await;
+    online(&backups.home);
     let foreign = foreign_backup();
     let key = json!({ "backupKey": b64url_encode(&foreign.key) });
 
@@ -1395,6 +1401,108 @@ async fn restoring_another_controllers_backup_needs_the_owner_to_confirm_it_is_r
         "retirement_confirmation_required",
         "{refused}"
     );
+    assert!(archiver.restored.lock().unwrap().is_empty());
+}
+
+type Pending<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+
+/// Convex, as a restore asks it which identity epoch a Controller runs at.
+/// `None` is a Convex that can't be reached.
+pub(super) struct EpochsOnConvex(Option<std::collections::HashMap<String, u64>>);
+
+impl EpochsOnConvex {
+    pub(super) fn knowing(epochs: &[(&str, u64)]) -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self(Some(
+            epochs
+                .iter()
+                .map(|(id, epoch)| (id.to_string(), *epoch))
+                .collect(),
+        )))
+    }
+
+    fn unreachable() -> std::sync::Arc<Self> {
+        std::sync::Arc::new(Self(None))
+    }
+}
+
+/// Links `home` to a Convex that knows of no other Controller's epoch.
+fn online(home: &Home) {
+    home.state.cloud_backups.keep(EpochsOnConvex::knowing(&[]));
+}
+
+fn unreachable_cloud() -> CloudError {
+    CloudError::Unavailable("offline".into())
+}
+
+impl CloudBackupLink for EpochsOnConvex {
+    fn set_opt_in(&self, _: bool) -> Pending<'_, Result<(), CloudError>> {
+        Box::pin(async { Err(unreachable_cloud()) })
+    }
+    fn status(&self) -> Pending<'_, Result<CloudStatus, CloudError>> {
+        Box::pin(async { Err(unreachable_cloud()) })
+    }
+    fn upload_url(&self) -> Pending<'_, Result<String, CloudError>> {
+        Box::pin(async { Err(unreachable_cloud()) })
+    }
+    fn record(&self, _: RecordedUpload) -> Pending<'_, Result<(), CloudError>> {
+        Box::pin(async { Err(unreachable_cloud()) })
+    }
+    fn delete_older_generations(&self, _: u32) -> Pending<'_, Result<(), CloudError>> {
+        Box::pin(async { Err(unreachable_cloud()) })
+    }
+    fn download<'a>(&'a self, _: &'a str) -> Pending<'a, Result<Download, CloudError>> {
+        Box::pin(async { Err(unreachable_cloud()) })
+    }
+    fn identity_epoch<'a>(
+        &'a self,
+        controller_id: &'a str,
+    ) -> Pending<'a, Result<Option<u64>, CloudError>> {
+        Box::pin(async move {
+            let epochs = self.0.as_ref().ok_or_else(unreachable_cloud)?;
+            Ok(epochs.get(controller_id).copied())
+        })
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_backup_older_than_the_retired_homes_last_restore_still_moves_past_it() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let backups = backups().await;
+    let foreign = foreign_backup();
+    // The Controller the backup came from was restored in place since: it
+    // runs at epoch 5, the backup and this hardware at 1.
+    backups
+        .home
+        .state
+        .cloud_backups
+        .keep(EpochsOnConvex::knowing(&[(&foreign_controller_id(), 5)]));
+    let key = json!({ "backupKey": b64url_encode(&foreign.key) });
+
+    let started = restore_with(&backups, &foreign.archive, retired(key)).await;
+    assert_eq!(started["state"], "started", "{started}");
+    restored_database_at_epoch(&backups, 1).await;
+    restored_core_starts(&backups).await;
+
+    assert_eq!(epoch_named_to(&backups, &backups.owner, 1).await, Some(6));
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn another_controllers_backup_is_refused_while_convex_cant_say_its_epoch() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let foreign = foreign_backup();
+    let key = || Some(RestoreKeyPayload::BackupKey(foreign.key));
+
+    // No link to Convex at all.
+    let (home, archiver) = unclaimed().await;
+    let refused = restore_home(&home, &foreign.archive, key()).await;
+    assert_eq!(code(&refused), "retired_epoch_unknown", "{refused}");
+
+    // Convex can't be reached.
+    home.state.cloud_backups.keep(EpochsOnConvex::unreachable());
+    let refused = restore_home(&home, &foreign.archive, key()).await;
+    assert_eq!(code(&refused), "retired_epoch_unknown", "{refused}");
     assert!(archiver.restored.lock().unwrap().is_empty());
 }
 
