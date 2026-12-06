@@ -1537,7 +1537,6 @@ export class FakeTransport implements ControllerTransport {
     async getBackupKey(): Promise<BackupKeyReply> {
         this.authorize()
         this.controller.backupKeyRequests.push(this.mode)
-        this.controller.refuseOffLocalLink('getBackupKey', this.mode)
         this.controller.requireOwner()
         const { generation, privateKey } = this.controller.backupKey
         return this.controller.backupKeyReply({

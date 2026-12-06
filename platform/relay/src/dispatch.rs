@@ -506,7 +506,6 @@ pub(crate) enum LocalLinkOnly {
     SaveMatterWifi,
     TailServiceLog,
     OpenUpdaterLink,
-    GetBackupKey,
     ReplaceRecoveryKey,
     SaveLocalBackup,
     ReadLocalBackup,
@@ -540,10 +539,6 @@ impl LocalLinkOnly {
             Self::OpenUpdaterLink => error_message(
                 relay_error::UNSUPPORTED_ACTION,
                 "The Updater link needs a Local link to the Controller.",
-            ),
-            Self::GetBackupKey => error_message(
-                relay_error::UNSUPPORTED_ACTION,
-                "The Backup key is only sent on the Home network.",
             ),
             Self::ReplaceRecoveryKey => error_message(
                 relay_error::UNSUPPORTED_ACTION,
@@ -1269,7 +1264,6 @@ mod tests {
             "saveMatterWifi",
             "tailServiceLog",
             "openUpdaterLink",
-            "getBackupKey",
             "replaceRecoveryKey",
             "saveLocalBackup",
             "readLocalBackup",
@@ -1285,5 +1279,8 @@ mod tests {
             ));
         }
         assert_eq!(LocalLinkOnly::of("getRooms"), None);
+        // Relay envelopes are sealed end to end: an Owner away from home
+        // gets the Backup key over the Relay too (ADR-0050).
+        assert_eq!(LocalLinkOnly::of("getBackupKey"), None);
     }
 }
