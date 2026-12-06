@@ -10,6 +10,8 @@ The Backup key is a key pair. The Archiver holds only the public half and encryp
 
 The Archiver also restores. Core gives it the private Backup key for that one restore. The Archiver enters Maintenance mode, replaces every store, restarts the Home and runs the health gate, bringing back the Home it replaced if the restore fails. It migrates a backup from an older Release forward. For a backup from a newer Release, the Owner is offered the chance to install that Release before restoring. The Archiver and the Updater share one host lock, so a backup, a restore and an Update never overlap. A scheduled backup that finds an Update running is skipped.
 
+A restore stops `nemu-core`, so the Owner's request to restore can't get a normal answer (NEM-146). Core streams the file to the Archiver, which keeps a full copy before it stops anything and says when it has accepted it. Core answers the Owner that the restore started, the Owner's client reconnects, and it reads the outcome, which the Archiver keeps until the next restore. With the file, Core hands over what must outlive the Home it replaces: the Access Client tombstones, so an Access Client revoked after the backup stays revoked. They ride in the Home backup itself, not in the History backup.
+
 ## Considered options
 
 - **Core takes and encrypts the backup.** Rejected. Core can't pause containers, and giving it container control would undo the separation in ADR-0033.

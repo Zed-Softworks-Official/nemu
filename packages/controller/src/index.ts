@@ -86,6 +86,22 @@ export {
     readUpdaterStatusAt,
 } from './discovery.ts'
 export {
+    type BackupFileHeader,
+    type BackupTransferProgress,
+    backupKeyFor,
+    type HomeRestoreResult,
+    newerReleaseToInstall,
+    type RestoreBackupFileInput,
+    type RestoreHomeInput,
+    type RestoreKey,
+    readBackupHeader,
+    restoreBackupFile,
+    restoreHomeOverLocalLink,
+    type SavedLocalBackup,
+    saveLocalBackup,
+    type WaitForOutcomeOptions,
+} from './home-backups.ts'
+export {
     pairOverLocalLink,
     recoverOverLocalLink,
 } from './local-link-pairing.ts'

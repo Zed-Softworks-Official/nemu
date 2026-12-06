@@ -4,7 +4,7 @@
 // core. Core answers the same handshakes; the shared wire vectors tie the
 // two crypto implementations together.
 
-import type { PairingHandshake } from '@nemu/protocol'
+import type { PairingHandshake, RestoreOutcome } from '@nemu/protocol'
 import {
     b64urlDecode,
     b64urlEncode,
@@ -16,8 +16,10 @@ import {
     issueGrant,
     openPairRequestKeepingReplyKey,
     openRecoveryToken,
+    openRestoreKey,
     ownerRecoverySecret,
     type PairingStart,
+    type RestoreKey,
     sealFirstOwnerRecoveryKey,
     signPairingStart,
     x25519PublicKey,
@@ -57,11 +59,31 @@ type FakeApproval = Keys & {
 
 class Refusal extends Error {
     readonly code: string
-    constructor(code: string) {
+    readonly details?: unknown
+    constructor(code: string, details?: unknown) {
         super(code)
         this.code = code
+        this.details = details
     }
 }
+
+/** A Restore a Home this Controller took, as Core hands it to the Archiver. */
+export type FakeHomeRestore = {
+    /** The key that came sealed to the run, opened. */
+    key: RestoreKey | null
+    file: Uint8Array
+}
+
+/** How the fake Archiver answers a Restore a Home's last piece. */
+export type FakeHomeRestoreAnswer =
+    /** Accepts it and says so, then restores the Home. */
+    | 'restored'
+    /** Accepts it, and Core stops before it answers; the Home is restored. */
+    | 'unanswered'
+    /** Refuses it before stopping anything, as for a newer Release. */
+    | { refuse: string; platformVersion?: string }
+    /** Accepts it, then the restore fails and the Controller comes back unclaimed. */
+    | { fail: string }
 
 function bytes(value: unknown): Uint8Array {
     const decoded = typeof value === 'string' ? b64urlDecode(value) : null
@@ -96,6 +118,26 @@ export class FakePairingController {
     >()
     private readonly starts = new Map<string, PairingStart>()
     private readonly approvals = new Map<string, FakeApproval>()
+
+    /** Restore a Home works only while this is open and nobody claimed it. */
+    claimWindowOpen = true
+    /** The Controller has a Home: after a claim, or a Restore a Home. */
+    claimed = false
+    /** The most one restore piece may carry. */
+    restorePieceBytes = 5
+    /** How the last piece of a Restore a Home is answered. */
+    homeRestoreAnswer: FakeHomeRestoreAnswer = 'restored'
+    /** Restores this Controller took, in order. */
+    readonly homeRestores: FakeHomeRestore[] = []
+    /** The last restore's outcome, as the Archiver keeps it. */
+    homeRestoreOutcome: RestoreOutcome | null = null
+    private upload: {
+        id: string
+        key: RestoreKey | null
+        received: Uint8Array[]
+        bytes: number
+    } | null = null
+    private restoreRuns = 0
 
     constructor(options: FakePairingControllerOptions = {}) {
         this.recoveryKey =
@@ -134,10 +176,11 @@ export class FakePairingController {
             return await this.answer(message)
         } catch (err) {
             const code = err instanceof Refusal ? err.code : 'bad_request'
+            const details = err instanceof Refusal ? err.details : undefined
             return {
                 type: 'commandResult',
                 ok: false,
-                error: { code, message: code },
+                error: { code, message: code, ...(details ? { details } : {}) },
             }
         }
     }
@@ -156,6 +199,16 @@ export class FakePairingController {
                 return this.confirm(message.runId, message.tagA)
             case 'getApprovalStatus':
                 return this.approvalStatus(message.approvalId)
+            case 'beginHomeRestore':
+                return this.beginHomeRestore(message.runId, message.sealedKey)
+            case 'uploadHomeRestorePiece':
+                return this.uploadHomeRestorePiece(message)
+            case 'getHomeRestoreOutcome':
+                if (this.claimed) throw new Refusal('home_claimed')
+                return {
+                    type: 'restoreOutcome',
+                    restore: this.homeRestoreOutcome,
+                }
             default: {
                 const _exhaustive: never = message
                 return _exhaustive
@@ -240,6 +293,96 @@ export class FakePairingController {
             approvalId,
             expiresAt,
         }
+    }
+
+    private beginHomeRestore(
+        runId: string,
+        sealedKey: Parameters<typeof openRestoreKey>[0] | undefined
+    ) {
+        const start = this.starts.get(runId)
+        if (!start) throw new Refusal('pairing_run_not_found')
+        this.starts.delete(runId)
+        if (this.claimed || !this.claimWindowOpen) {
+            throw new Refusal('claim_window_closed')
+        }
+        let key: RestoreKey | null = null
+        if (sealedKey) {
+            try {
+                key = openRestoreKey(sealedKey, start, this.encryptionSecret)
+            } catch {
+                throw new Refusal('invalid_restore_key')
+            }
+        }
+        const id = crypto.randomUUID()
+        this.upload = { id, key, received: [], bytes: 0 }
+        return {
+            type: 'restoreUpload',
+            uploadId: id,
+            pieceBytes: this.restorePieceBytes,
+        }
+    }
+
+    private async uploadHomeRestorePiece(
+        message: Extract<PairingHandshake, { type: 'uploadHomeRestorePiece' }>
+    ) {
+        const upload = this.upload
+        if (!upload || upload.id !== message.uploadId) {
+            throw new Refusal('restore_upload_not_found')
+        }
+        const data = bytes(message.data)
+        if (data.length > this.restorePieceBytes) {
+            throw new Refusal('invalid_restore_piece')
+        }
+        if (message.offset !== upload.bytes) {
+            throw new Refusal('restore_offset_mismatch')
+        }
+        upload.received.push(data)
+        upload.bytes += data.length
+        if (!message.last) {
+            return {
+                type: 'restoreProgress',
+                state: 'received',
+                received: upload.bytes,
+            }
+        }
+        this.upload = null
+        const file = new Uint8Array(upload.bytes)
+        let at = 0
+        for (const piece of upload.received) {
+            file.set(piece, at)
+            at += piece.length
+        }
+        const answer = this.homeRestoreAnswer
+        const startedAt = ++this.restoreRuns
+        if (typeof answer === 'object' && 'refuse' in answer) {
+            const { refuse, platformVersion } = answer
+            throw new Refusal(
+                refuse,
+                platformVersion ? { platformVersion } : undefined
+            )
+        }
+        this.homeRestores.push({ key: upload.key, file })
+        if (typeof answer === 'object') {
+            this.homeRestoreOutcome = {
+                state: 'failed',
+                startedAt,
+                finishedAt: startedAt,
+                code: answer.fail,
+                message: answer.fail,
+            }
+        } else {
+            this.claimed = true
+            this.homeRestoreOutcome = {
+                state: 'restored',
+                startedAt,
+                finishedAt: startedAt,
+                platformVersion: '0.4.0',
+                migrated: false,
+            }
+        }
+        // Core stops before it answers: the link gives up waiting.
+        if (answer === 'unanswered') return await new Promise(() => {})
+        return { type: 'restoreProgress', state: 'started' }
     }
 
     private async approvalStatus(approvalId: string) {
