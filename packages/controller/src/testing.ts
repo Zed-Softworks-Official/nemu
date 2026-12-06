@@ -53,6 +53,7 @@ import {
     type LocalReleaseStatus,
     MAINTENANCE_ERROR_CODE,
     type MatterWifiResponse,
+    type MembershipRole,
     type PatchDeviceRequest,
     type PatchRoomRequest,
     type PermitJoinResponse,
@@ -268,6 +269,8 @@ export class FakeController {
     /** Rewrites the `getBackupKey` reply, to fake a Controller sending a bad one. */
     backupKeyReply: (reply: BackupKeyReply) => BackupKeyReply = (reply) => reply
 
+    /** How many Recovery Keys `replaceRecoveryKey` made. */
+    recoveryKeysIssued = 0
     /** Records of local Home backups, newest first (NEM-146). */
     localBackups: LocalBackupRecord[] = []
     /** The file a local backup saves. */
@@ -472,6 +475,15 @@ export class FakeController {
     /** Revokes an Access Client from the Controller's side; it is tombstoned. */
     revokeAccessClient(accessClientId: string): void {
         this.active.delete(accessClientId)
+    }
+
+    /**
+     * Forgets an Access Client without a tombstone, as a restored Home does
+     * one paired after its backup was taken.
+     */
+    forgetAccessClient(accessClientId: string): void {
+        this.active.delete(accessClientId)
+        this.paired.delete(accessClientId)
     }
 
     private nextAccessClientId(): string {
@@ -1845,6 +1857,45 @@ export class FakeTransport implements ControllerTransport {
     async getMembers(): Promise<HouseholdMember[]> {
         this.authorize()
         return structuredClone(this.controller.members)
+    }
+
+    /** Owners only; demoting an Owner rotates the Backup key, as Core does. */
+    async setMemberRole(
+        memberId: string,
+        role: MembershipRole
+    ): Promise<HouseholdMember> {
+        this.authorize()
+        this.controller.requireOwner()
+        const members = this.controller.members
+        const member = members.find((m) => m.id === memberId)
+        if (!member) {
+            throw new SignedRefusal('member_not_found', 'No such member', 404)
+        }
+        const owners = members.filter((m) => m.role === 'owner')
+        if (
+            member.role === 'owner' &&
+            role === 'member' &&
+            owners.length === 1
+        ) {
+            throw new SignedRefusal(
+                'last_owner',
+                'The Home needs at least one Owner',
+                409
+            )
+        }
+        const demoted = member.role === 'owner' && role === 'member'
+        member.role = role
+        if (demoted) this.controller.rotateBackupKey()
+        return structuredClone(member)
+    }
+
+    /** Owners only, on a Local link: a new Recovery Key, shown once. */
+    async replaceRecoveryKey(): Promise<string> {
+        this.authorize()
+        this.controller.refuseOffLocalLink('replaceRecoveryKey', this.mode)
+        this.controller.requireOwner()
+        this.controller.recoveryKeysIssued += 1
+        return `NEW0-KEY0-${String(this.controller.recoveryKeysIssued).padStart(4, '0')}-AAAA-BBBB-CCCC-DDDD-EEEE`
     }
 
     async listAccessClients(): Promise<AccessClient[]> {
