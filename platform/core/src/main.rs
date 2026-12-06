@@ -183,6 +183,7 @@ async fn main() {
         commands: Arc::new(mqtt_handle.clone()),
         events,
         command_outcomes: broadcast::channel(256).0,
+        command_dispatch_window: nemu_home::ledger::dispatch_ttl(),
         health: Arc::new(HealthFlags::default()),
         system,
         identity,

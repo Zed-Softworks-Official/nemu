@@ -6,8 +6,29 @@ use uuid::Uuid;
 use crate::db::schema::command_outcomes;
 use crate::state::DbPool;
 
-pub(crate) fn dispatch_ttl() -> Duration {
+/// How long a Command may wait to be sent before it fails as
+/// `dispatch_expired`: [`crate::state::Home::command_dispatch_window`],
+/// which tests may shorten.
+pub fn dispatch_ttl() -> Duration {
     Duration::seconds(30)
+}
+
+/// When a Command is admitted, and how long it may then wait to be sent.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Admitted {
+    pub(crate) now: DateTime<Utc>,
+    pub(crate) dispatch_window: Duration,
+}
+
+impl Admitted {
+    /// Admitted at `now` with the usual dispatch window.
+    #[cfg(test)]
+    fn at(now: DateTime<Utc>) -> Self {
+        Self {
+            now,
+            dispatch_window: dispatch_ttl(),
+        }
+    }
 }
 
 pub(crate) fn confirmation_deadline() -> Duration {
@@ -64,6 +85,7 @@ struct Admission {
     available: bool,
     chain_depth: u8,
     now: DateTime<Utc>,
+    dispatch_window: Duration,
 }
 
 #[derive(Debug, Clone, Queryable, Selectable)]
@@ -125,7 +147,7 @@ pub(crate) async fn admit(
     payload: JsonValue,
     available: bool,
     chain_depth: u8,
-    now: DateTime<Utc>,
+    admitted: Admitted,
 ) -> Result<AdmitDecision, String> {
     let admission = Admission {
         command_id: command_id.trim().to_string(),
@@ -133,7 +155,8 @@ pub(crate) async fn admit(
         payload,
         available,
         chain_depth,
-        now,
+        now: admitted.now,
+        dispatch_window: admitted.dispatch_window,
     };
     if !valid_command_id(&admission.command_id) {
         return Err("command id is invalid".to_string());
@@ -217,7 +240,7 @@ fn insert_new(
             payload: admission.payload.clone(),
             outcome: outcome.as_str().to_string(),
             error_code,
-            dispatch_expires_at: admission.now + dispatch_ttl(),
+            dispatch_expires_at: admission.now + admission.dispatch_window,
             retain_until: admission.now + outcome_retention(),
             claimed_at: dispatch.then_some(admission.now),
             chain_depth: i16::from(admission.chain_depth),
@@ -559,7 +582,7 @@ mod tests {
             payload.clone(),
             true,
             0,
-            now,
+            Admitted::at(now),
         )
         .await
         .unwrap();
@@ -585,7 +608,7 @@ mod tests {
             payload.clone(),
             true,
             0,
-            now,
+            Admitted::at(now),
         )
         .await
         .unwrap();
@@ -610,7 +633,7 @@ mod tests {
             payload,
             true,
             0,
-            accepted_at,
+            Admitted::at(accepted_at),
         )
         .await
         .unwrap();
@@ -650,7 +673,7 @@ mod tests {
             refused_payload.clone(),
             true,
             0,
-            accepted_at,
+            Admitted::at(accepted_at),
         )
         .await
         .unwrap();
@@ -687,7 +710,7 @@ mod tests {
             refused_payload,
             true,
             0,
-            accepted_at,
+            Admitted::at(accepted_at),
         )
         .await
         .unwrap();
