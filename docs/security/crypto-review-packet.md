@@ -306,3 +306,29 @@ The wrap is `enc || ciphertext`. Core wraps each new generation as it makes it, 
 
 - **An augmented PAKE.** Core keeps the Owner-recovery derivation, which is the CPace password itself. Someone with a copy of Core's database can therefore run a recovery from the Home network, for an Owner Account they can sign in as, without knowing the Recovery Key. ADR-0012 accepts this for now, since database access already gives them the Home, and rejected OPAQUE or SPAKE2+ because it needs a second PAKE implementation in both languages. We want the reviewer's view on whether that holds.
 - **The zero nonce of the first-Owner seal.** It relies on the exported key being used for exactly one message per pair request.
+
+## Addendum: retiring the Controller instance a restore replaced (NEM-147)
+
+ADR-0013 says a restored Home is a new Controller instance. It keeps the Controller ID and identity key (ADR-0041, NEM-134), so neither tells the two instances apart. The identity epoch does. This affects items 3 and 8 of the scope.
+
+**Raising the epoch.** When Core hands a backup to the Archiver, it passes the epoch of the Home it replaces and a random restore ID. The restored Core starts by setting its epoch past both that epoch and the backup's own, once per restore ID, before it loads its identity or serves a request. A restore that failed and brought the old Home back raises nothing. The restored Core talks to Convex only once the Archiver has kept the restore. If the health gate fails after the restored Core has published under the new epoch, the old Home would come back already retired, so Core holds Convex off until then.
+
+**What Convex trusts.** The current epoch is the newest one the Controller has signed a Membership routing projection under. That is a signed fact (item 3), and only the restored instance, which holds the epoch, can sign under it. A Controller session states the epoch its instance runs at: `identityEpoch` in the session and registration bodies, carried as a claim in the session JWT, and 1 when absent. This statement is **not** signed. The session signature (`nemu-controller-session-v1`) and the registration signature are unchanged. A stated epoch never raises Convex's current epoch; Convex only compares it. A session or registration stating an epoch older than the current one is refused with `retired_epoch`, and so is every call made with a session minted for one: the Relay mailbox and replies, both projection outboxes, the Claim window, deregistering and Local link offers. Someone who can rewrite the body in transit can only state a lower epoch, which gets the session refused. That is no more than dropping the request.
+
+**Access Clients.** Nothing changes for them (item 3). They take the new epoch from the republished, signed projection, or from the Controller's signed `retired_epoch` refusal, and keep their keys.
+
+**The Owner's confirmation.** A restore of another Controller's backup, which includes every Restore a Home, is refused with `retirement_confirmation_required` unless the Owner confirms that Controller is retired. Core checks this against the archive header's Controller ID before it hands the backup to the Archiver.
+
+**Code.**
+
+| | Rust | TypeScript |
+| --- | --- | --- |
+| Raising the epoch | `platform/home/src/home_backups.rs`: `keep_after_restore_on`, `raise_identity_epoch_on`, `until_restore_commits` | |
+| Stating it | `platform/relay/src/registration.rs`: `RegisterBody`, `SessionBody` | `packages/cloud/src/functions/controllers.ts`: `registerHttp`, `sessionHttp` |
+| Refusing a retired instance | | `packages/cloud/src/lib/identityEpoch.ts`, `lib/auth.ts`: `requireControllerIdentity`, `lib/http.ts`: `withControllerSession` |
+
+**Evidence.**
+
+- Core LAN tests (PostgreSQL) in `home_backup_tests`: the epoch rises once, past both the backup and the Home it replaced. A failed restore keeps its epoch. Envelopes addressed to the old epoch get the signed refusal naming the new one, every projection is republished under it, Convex is held off until the restore is kept, and another Controller's backup needs the confirmation.
+- `registration.rs` unit tests: registration and every session state the epoch.
+- `controllerAuth.test.ts` and `relay.test.ts` (`convex-test`): a retired instance gets no session, and a session it already holds is refused at every Controller endpoint and in the mailbox.
