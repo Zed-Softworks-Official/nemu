@@ -241,7 +241,7 @@ impl Outbox for RoutingOutbox {
 }
 
 /// Signs and publishes up to one batch of pending routing changes.
-/// The tests' entry point; Core publishes through [`outbox::spawn_publisher`].
+/// The tests' entry point; Core publishes through [`outbox::run_publisher`].
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn publish_pending(state: &Home, sink: &impl ProjectionSink) -> Result<usize, String> {
     outbox::publish_pending::<RoutingOutbox>(state, ConvexDeployment::Production, sink).await

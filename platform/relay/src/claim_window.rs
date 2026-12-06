@@ -104,6 +104,8 @@ impl ClaimWindowReporter {
     }
 }
 
+/// Reports the Claim window to Convex whenever it changes, until Convex
+/// refuses this Controller as one a restore retired.
 pub(crate) fn spawn_claim_window_reports(
     db: DbPool,
     site_url: &str,
@@ -114,9 +116,9 @@ pub(crate) fn spawn_claim_window_reports(
             "{}/controllers/claim-window",
             site_url.trim_end_matches('/')
         ),
-        sessions,
+        sessions: Arc::clone(&sessions),
     };
-    tokio::spawn(async move {
+    sessions.spawn_until_retired(async move {
         let mut reporter = ClaimWindowReporter::default();
         let mut failing = false;
         loop {
