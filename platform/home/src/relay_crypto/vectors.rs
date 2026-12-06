@@ -881,6 +881,48 @@ fn local_pairing_starts_and_requests_seal_open_and_reject() {
         "decrypt_failed"
     );
 
+    let r = &v["restoreKey"];
+    let sealed: local_pairing::SealedRestoreKey =
+        serde_json::from_value(r["backupKey"]["sealed"].clone()).unwrap();
+    let backup_key: [u8; 32] = h(&r["backupKey"]["key"]).try_into().unwrap();
+    assert_eq!(
+        local_pairing::seal_restore_key_with_ikm(
+            &start,
+            &local_pairing::RestoreKeyPayload::BackupKey(backup_key),
+            &h(&r["backupKey"]["ikmE"])
+        )
+        .unwrap(),
+        sealed
+    );
+    assert!(matches!(
+        local_pairing::open_restore_key(&sealed, &start, &keys.controller.encryption_secret),
+        Ok(local_pairing::RestoreKeyPayload::BackupKey(key)) if key == backup_key
+    ));
+    let sealed: local_pairing::SealedRestoreKey =
+        serde_json::from_value(r["recoveryKey"]["sealed"].clone()).unwrap();
+    let typed = s(&r["recoveryKey"]["typed"]);
+    assert_eq!(
+        local_pairing::seal_restore_key_with_ikm(
+            &start,
+            &local_pairing::RestoreKeyPayload::RecoveryKey(typed.to_string()),
+            &h(&r["recoveryKey"]["ikmE"])
+        )
+        .unwrap(),
+        sealed
+    );
+    assert!(matches!(
+        local_pairing::open_restore_key(&sealed, &start, &keys.controller.encryption_secret),
+        Ok(local_pairing::RestoreKeyPayload::RecoveryKey(opened)) if opened == typed
+    ));
+    let other: local_pairing::SealedRestoreKey =
+        serde_json::from_value(r["otherRun"].clone()).unwrap();
+    assert_eq!(
+        local_pairing::open_restore_key(&other, &start, &keys.controller.encryption_secret)
+            .unwrap_err()
+            .to_string(),
+        "decrypt_failed"
+    );
+
     for r in array(&v["rejections"]["requests"]) {
         let sealed: SealedPairRequest = serde_json::from_value(r["sealed"].clone()).unwrap();
         let error = local_pairing::open(&sealed, &start, &keys.controller.encryption_secret)

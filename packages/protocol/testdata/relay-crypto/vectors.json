@@ -277,6 +277,28 @@
                 "ciphertext": "mFmdd_YJdWxnYmXYwYOnMZnvUPKPoVWC8frX1Ai6TQXyFo_YqXFPVyqG8dSOdpkIr71qRjHcUCLGAWg8-eVnBj6dwWbEL66ljGFR9lZiXQTWfUSaR95sijVffHiTsUH5w9TCxFZJxaiUDjIlGA"
             }
         },
+        "restoreKey": {
+            "backupKey": {
+                "key": "f373842f9275a2c921a50b1bf1170de053ac74b94bf5c31b52bb61fc5674f968",
+                "ikmE": "1583c42f4b9b46eff075b1428b42dfea86a28750e16bd33e81bbd4cc91b2a519",
+                "sealed": {
+                    "enc": "mpiNtGT7HJxV_cttrqFnRK_qZJuKuKSFYyJ-_7cxpU4",
+                    "ciphertext": "LpIzqmLq6yYtFMZp5ZbOYFVV_vPpbmdhnieu_mLLH7EVAaocbTMJn9VBRikzTQzaGBK_dOuhLa56RiZrBaEsT15hYcHc4rRKzxAvKgmP_3z6bJ7iA78xQTM3yVcJHxVPFAcP5MBf6y4BUHR5ZVbZ-RxFokssIjtt"
+                }
+            },
+            "recoveryKey": {
+                "typed": "ABCD EFGH JKMN PQRS TVWX YZ01 2345 6789",
+                "ikmE": "1583c42f4b9b46eff075b1428b42dfea86a28750e16bd33e81bbd4cc91b2a519",
+                "sealed": {
+                    "enc": "mpiNtGT7HJxV_cttrqFnRK_qZJuKuKSFYyJ-_7cxpU4",
+                    "ciphertext": "LpIzqmLq6yYtFMZp5ZbOYFVV_vPpbmdhnieu_mLLH7EVAaocbTMJn9VBRikzTQzaGBK_dOuhLa56RiZrBaM8S15lYtTl_oYPRUTqR9i-ffCdjt3ZuONx70DL7LwRyoICEeROQcwbI2Y_QVWccu2QNEzSpcmbaw_oBMhIkPNnvAlG"
+                }
+            },
+            "otherRun": {
+                "enc": "mpiNtGT7HJxV_cttrqFnRK_qZJuKuKSFYyJ-_7cxpU4",
+                "ciphertext": "LpIzqmLq6yYtFMZp5ZbOYFVV_vPpbmdhnieu_mJY27eJmht3Do8-XDDAZKq3szMY5kXG-PiYoLuuQ2ToqqEsT15hYcHc4rRKzxAvKgmP_3z6bJ7iA78xQTM3yVcJHxVPFAcP5MBf6y4hBewHIziHTxiKweNuQysD"
+            }
+        },
         "requests": [
             {
                 "name": "pair request",

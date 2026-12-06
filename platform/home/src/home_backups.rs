@@ -1,0 +1,916 @@
+//! Owner-facing local Home backups and restores (ADR-0013, ADR-0049,
+//! ADR-0050, NEM-146), through the host Archiver.
+//!
+//! An archive can be gigabytes and a Local link message is at most 32 MiB,
+//! so files move in pieces, each piece one request:
+//!
+//! - **Saving** ([`save_local_backup`], then [`read_local_backup`] until
+//!   `done`): Core takes a backup streamed back from the Archiver and hands
+//!   it out as the Owner's Access Client asks for each piece by offset. A
+//!   retried read of the last piece gets that piece again. The last piece
+//!   records the backup ([`LocalBackupRecord`]); the file is never kept on
+//!   the Controller.
+//! - **Restoring** ([`begin_restore`] or, on an unclaimed Controller,
+//!   [`begin_home_restore`], then [`upload_restore_piece`] until `last`):
+//!   once the header has arrived Core picks the key by the restore-key rule
+//!   (`backup_key::restore_key`) and streams the archive to the Archiver.
+//!   The last piece is answered once the Archiver accepts the archive. The
+//!   Archiver then stops Core, so the client reads the outcome after Core
+//!   comes back ([`restore_outcome`], [`home_restore_outcome`]).
+//!
+//! A restore brings back the Home as the backup had it, including its
+//! Access Client tombstones. So that it never brings back an Access Client
+//! revoked since, Core hands the current tombstones to the Archiver with
+//! the restore, and the restored Core applies them when it starts
+//! ([`keep_after_restore`]).
+//!
+//! Saving and restoring are Owner-only and Local-link-only; the transports
+//! enforce the Local link. Neither file nor key goes through Convex.
+
+use std::io::Read;
+use std::time::{Duration, Instant};
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use chrono::{DateTime, TimeZone, Utc};
+use diesel::prelude::*;
+use serde::{Deserialize, Serialize};
+use tokio::sync::{Mutex, mpsc};
+use uuid::Uuid;
+
+use crate::archiver_control::{
+    ArchiverError, BackupDestination, BackupSummary, RestoreOutcome, RestoreSource, last_restore,
+    restore_backup, take_backup,
+};
+use crate::backup_key::{self, BackupKeyHeader, SuppliedBackupKey};
+use crate::caller::AuthenticatedClient;
+use crate::db::schema::local_backups;
+use crate::error::{Error, Result};
+use crate::members::require_owner;
+use crate::relay_crypto::wire::{b64url_decode, b64url_decode_32, b64url_encode};
+use crate::state::Home;
+
+/// The most a piece carries either way, before base64url. Well under a
+/// Local link message.
+pub const PIECE_BYTES: usize = 4 * 1024 * 1024;
+/// A save or restore nobody touches for this long is abandoned, and the
+/// Archiver's job with it.
+const IDLE_LIMIT: Duration = Duration::from_secs(120);
+const IDLE_CHECK: Duration = Duration::from_secs(15);
+/// What the Archiver may stream ahead of the Owner's reads, in its pieces.
+const STREAM_AHEAD: usize = 256;
+
+/// The save and the restore in progress. Memory only: a restart forgets
+/// them, and the Archiver's job ends with the connection.
+#[derive(Default)]
+pub struct HomeBackups {
+    download: Mutex<Option<Download>>,
+    upload: Mutex<Option<Upload>>,
+}
+
+/// A local backup an Owner saved as a file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalBackupRecord {
+    pub id: Uuid,
+    pub created_at: DateTime<Utc>,
+    pub saved_by: SavedBy,
+    pub bytes: u64,
+    pub platform_version: String,
+    pub key_generation: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedBy {
+    pub user_id: Option<String>,
+    pub email: String,
+}
+
+/// `listBackups`: the records of local backups, newest first, and the
+/// current Backup key generation, so a client can say which files open
+/// only with an older key.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupList {
+    pub key_generation: Option<u32>,
+    pub local_backups: Vec<LocalBackupRecord>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalBackupStarted {
+    pub download_id: Uuid,
+}
+
+/// One piece of a local backup. The last has `done` and the record.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalBackupPiece {
+    pub download_id: Uuid,
+    pub offset: u64,
+    /// Base64url.
+    pub data: String,
+    pub done: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub backup: Option<LocalBackupRecord>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreUpload {
+    pub upload_id: Uuid,
+    /// The most one piece may carry.
+    pub piece_bytes: usize,
+}
+
+/// What a restore piece did.
+#[derive(Debug, Serialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
+pub enum RestoreProgress {
+    /// Core has the archive up to `received` bytes.
+    Received { received: u64 },
+    /// The Archiver accepted the archive and is replacing the Home. Core
+    /// stops next; read the outcome after it comes back.
+    Started,
+}
+
+/// A key a restore request carries.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RestoreKey {
+    /// The Backup private key from an Owner's Access Client, base64url.
+    #[serde(default)]
+    pub backup_key: Option<String>,
+    /// The Recovery Key as the Owner typed it.
+    #[serde(default)]
+    pub recovery_key: Option<String>,
+}
+
+impl RestoreKey {
+    fn supplied(self) -> Result<Option<SuppliedBackupKey>> {
+        match (self.backup_key, self.recovery_key) {
+            (None, None) => Ok(None),
+            (Some(key), None) => b64url_decode_32(&key)
+                .map(|key| Some(SuppliedBackupKey::FromAccessClient(key)))
+                .ok_or_else(|| {
+                    Error::bad_request("invalid_backup_key", "That isn't a Backup key.")
+                }),
+            (None, Some(typed)) => Ok(Some(SuppliedBackupKey::RecoveryKey(typed))),
+            (Some(_), Some(_)) => Err(Error::bad_request(
+                "invalid_restore_key",
+                "Send a Backup key or the Recovery Key, not both.",
+            )),
+        }
+    }
+}
+
+// ---- Records ----
+
+#[derive(Queryable)]
+struct RecordRow {
+    id: Uuid,
+    created_at: DateTime<Utc>,
+    saved_by_user_id: Option<String>,
+    saved_by_email: String,
+    bytes: i64,
+    platform_version: String,
+    key_generation: i32,
+}
+
+impl From<RecordRow> for LocalBackupRecord {
+    fn from(row: RecordRow) -> Self {
+        Self {
+            id: row.id,
+            created_at: row.created_at,
+            saved_by: SavedBy {
+                user_id: row.saved_by_user_id,
+                email: row.saved_by_email,
+            },
+            bytes: u64::try_from(row.bytes).unwrap_or(0),
+            platform_version: row.platform_version,
+            key_generation: u32::try_from(row.key_generation).unwrap_or(0),
+        }
+    }
+}
+
+async fn with_conn<T: Send + 'static>(
+    home: &Home,
+    run: impl FnOnce(&mut PgConnection) -> QueryResult<T> + Send + 'static,
+) -> Result<T> {
+    let conn = home
+        .db
+        .get()
+        .await
+        .map_err(|e| Error::internal(format!("db pool error: {e}")))?;
+    conn.interact(run)
+        .await
+        .map_err(|e| Error::internal(format!("db interact error: {e}")))?
+        .map_err(|e| Error::internal(e.to_string()))
+}
+
+async fn insert_record(home: &Home, record: LocalBackupRecord) -> Result<()> {
+    with_conn(home, move |conn| {
+        diesel::insert_into(local_backups::table)
+            .values((
+                local_backups::id.eq(record.id),
+                local_backups::created_at.eq(record.created_at),
+                local_backups::saved_by_user_id.eq(record.saved_by.user_id),
+                local_backups::saved_by_email.eq(record.saved_by.email),
+                local_backups::bytes.eq(i64::try_from(record.bytes).unwrap_or(i64::MAX)),
+                local_backups::platform_version.eq(record.platform_version),
+                local_backups::key_generation.eq(i32::try_from(record.key_generation).unwrap_or(0)),
+            ))
+            .execute(conn)
+            .map(|_| ())
+    })
+    .await
+}
+
+/// The records of local backups, newest first.
+pub async fn list_backups(home: &Home, auth: &AuthenticatedClient) -> Result<BackupList> {
+    require_owner(home, auth).await?;
+    let local_backups = with_conn(home, |conn| {
+        local_backups::table
+            .select((
+                local_backups::id,
+                local_backups::created_at,
+                local_backups::saved_by_user_id,
+                local_backups::saved_by_email,
+                local_backups::bytes,
+                local_backups::platform_version,
+                local_backups::key_generation,
+            ))
+            .order((local_backups::created_at.desc(), local_backups::id))
+            .load::<RecordRow>(conn)
+    })
+    .await?
+    .into_iter()
+    .map(LocalBackupRecord::from)
+    .collect();
+    let key_generation = backup_key::current_public_key(&home.db)
+        .await
+        .map_err(Error::internal)?
+        .map(|key| key.generation);
+    Ok(BackupList {
+        key_generation,
+        local_backups,
+    })
+}
+
+/// Deletes the record of a local backup. The file is wherever the Owner
+/// saved it, and stays there.
+pub async fn delete_local_backup(
+    home: &Home,
+    auth: &AuthenticatedClient,
+    backup_id: &str,
+) -> Result<Uuid> {
+    require_owner(home, auth).await?;
+    let not_found =
+        || Error::not_found("backup_not_found", "There is no such local backup record.");
+    let id = Uuid::parse_str(backup_id).map_err(|_| not_found())?;
+    let deleted = with_conn(home, move |conn| {
+        diesel::delete(local_backups::table.find(id)).execute(conn)
+    })
+    .await?;
+    if deleted == 0 {
+        return Err(not_found());
+    }
+    Ok(id)
+}
+
+// ---- Saving ----
+
+struct Download {
+    id: Uuid,
+    access_client_id: Uuid,
+    saved_by: SavedBy,
+    pieces: mpsc::Receiver<Vec<u8>>,
+    backup: Option<tokio::task::JoinHandle<std::result::Result<BackupSummary, ArchiverError>>>,
+    next_offset: u64,
+    last: Option<LocalBackupPiece>,
+    touched: Instant,
+}
+
+/// Starts a local backup for the calling Owner's Access Client to read.
+pub async fn save_local_backup(
+    home: &Home,
+    auth: &AuthenticatedClient,
+) -> Result<LocalBackupStarted> {
+    let owner = require_owner(home, auth).await?;
+    let mut download = home.home_backups.download.lock().await;
+    // A finished save waits only for a retry of its last piece.
+    let saving = download
+        .as_ref()
+        .is_some_and(|download| !download.last.as_ref().is_some_and(|last| last.done));
+    if saving || home.backup_activity.running() {
+        return Err(busy());
+    }
+    let key = header_for_new_backup(home).await?;
+    let (send, pieces) = mpsc::channel(STREAM_AHEAD);
+    let sink = Box::new(move |bytes: &[u8]| {
+        send.blocking_send(bytes.to_vec())
+            .map_err(|_| "the Owner's device stopped reading the backup".to_string())
+    });
+    let job_home = home.clone();
+    let backup =
+        tokio::spawn(
+            async move { take_backup(&job_home, key, BackupDestination::Stream, sink).await },
+        );
+    let id = Uuid::new_v4();
+    *download = Some(Download {
+        id,
+        access_client_id: auth.access_client_id,
+        saved_by: SavedBy {
+            user_id: owner.user_id,
+            email: owner.email,
+        },
+        pieces,
+        backup: Some(backup),
+        next_offset: 0,
+        last: None,
+        touched: Instant::now(),
+    });
+    drop(download);
+    watch_download(home.clone(), id);
+    Ok(LocalBackupStarted { download_id: id })
+}
+
+async fn header_for_new_backup(home: &Home) -> Result<BackupKeyHeader> {
+    backup_key::ensure(home).await.map_err(Error::internal)?;
+    backup_key::header_for_new_backup(home)
+        .await
+        .map_err(Error::internal)?
+        .ok_or_else(|| Error::conflict("home_unclaimed", "This Home has no Owner yet."))
+}
+
+fn busy() -> Error {
+    archiver_error(&ArchiverError::Busy)
+}
+
+/// The piece of the local backup at `offset`: the next one, or the last
+/// one again for a retry.
+pub async fn read_local_backup(
+    home: &Home,
+    auth: &AuthenticatedClient,
+    download_id: &str,
+    offset: u64,
+) -> Result<LocalBackupPiece> {
+    require_owner(home, auth).await?;
+    let mut slot = home.home_backups.download.lock().await;
+    let not_found = || {
+        Error::not_found(
+            "backup_download_not_found",
+            "This backup is no longer being saved. Save it again.",
+        )
+    };
+    let download = slot
+        .as_mut()
+        .filter(|download| {
+            download.id.to_string() == download_id
+                && download.access_client_id == auth.access_client_id
+        })
+        .ok_or_else(not_found)?;
+    download.touched = Instant::now();
+    if let Some(last) = download.last.as_ref().filter(|last| last.offset == offset) {
+        return Ok(last.clone());
+    }
+    if offset != download.next_offset {
+        return Err(Error::bad_request(
+            "backup_offset_mismatch",
+            format!("The next piece starts at {}.", download.next_offset),
+        ));
+    }
+    if download.last.as_ref().is_some_and(|last| last.done) {
+        return Err(Error::bad_request(
+            "backup_offset_mismatch",
+            "The whole backup was already sent.",
+        ));
+    }
+    let mut data = Vec::new();
+    let mut ended = false;
+    while data.len() < PIECE_BYTES {
+        match download.pieces.recv().await {
+            Some(bytes) => data.extend_from_slice(&bytes),
+            None => {
+                ended = true;
+                break;
+            }
+        }
+    }
+    let mut record = None;
+    if ended {
+        let finished = match download.backup.take() {
+            Some(job) => job
+                .await
+                .unwrap_or_else(|error| Err(ArchiverError::Failed(error.to_string()))),
+            None => Err(ArchiverError::Failed("the backup already ended".into())),
+        };
+        let summary = match finished {
+            Ok(summary) => summary,
+            Err(error) => {
+                *slot = None;
+                return Err(archiver_error(&error));
+            }
+        };
+        let saved = LocalBackupRecord {
+            id: Uuid::new_v4(),
+            created_at: Utc
+                .timestamp_opt(i64::try_from(summary.created_at).unwrap_or(0), 0)
+                .single()
+                .unwrap_or_else(Utc::now),
+            saved_by: download.saved_by.clone(),
+            bytes: summary.bytes,
+            platform_version: summary.platform_version,
+            key_generation: summary.key_generation,
+        };
+        insert_record(home, saved.clone()).await?;
+        record = Some(saved);
+    }
+    let piece = LocalBackupPiece {
+        download_id: download.id,
+        offset,
+        data: b64url_encode(&data),
+        done: ended,
+        backup: record,
+    };
+    download.next_offset = offset + data.len() as u64;
+    download.last = Some(piece.clone());
+    Ok(piece)
+}
+
+/// Drops a save nobody reads any more, which ends the Archiver's job. A
+/// finished save stays only until its last piece could be asked for again.
+fn watch_download(home: Home, id: Uuid) {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(IDLE_CHECK).await;
+            let mut slot = home.home_backups.download.lock().await;
+            match slot.as_ref() {
+                Some(download) if download.id == id => {
+                    if download.touched.elapsed() >= IDLE_LIMIT {
+                        *slot = None;
+                        return;
+                    }
+                }
+                _ => return,
+            }
+        }
+    });
+}
+
+// ---- Restoring ----
+
+struct Upload {
+    id: Uuid,
+    /// The Owner's Access Client; `None` for Restore a Home on an unclaimed
+    /// Controller, where the upload ID is the credential.
+    access_client_id: Option<Uuid>,
+    supplied: Option<SuppliedBackupKey>,
+    received: u64,
+    stage: Stage,
+    touched: Instant,
+}
+
+enum Stage {
+    /// The header hasn't fully arrived.
+    Header(Vec<u8>),
+    /// Streaming to the Archiver.
+    Streaming {
+        archive: mpsc::Sender<Piece>,
+        job: tokio::task::JoinHandle<std::result::Result<(), ArchiverError>>,
+    },
+}
+
+enum Piece {
+    Data(Vec<u8>),
+    End,
+}
+
+/// Starts restoring a backup file onto this Controller, replacing the
+/// Home. Owner-only, after the Owner confirms. `key` is needed only when
+/// this Controller doesn't hold the backup's key.
+pub async fn begin_restore(
+    home: &Home,
+    auth: &AuthenticatedClient,
+    confirm: bool,
+    key: RestoreKey,
+) -> Result<RestoreUpload> {
+    require_owner(home, auth).await?;
+    if !confirm {
+        return Err(Error::bad_request(
+            "confirmation_required",
+            "Restoring replaces this Home. Confirm to go on.",
+        ));
+    }
+    start_upload(home, Some(auth.access_client_id), key.supplied()?).await
+}
+
+/// Restore a Home: on an unclaimed Controller whose Claim window is open,
+/// instead of the First-Owner claim. `supplied` came sealed to this
+/// Controller in a pairing run.
+pub async fn begin_home_restore(
+    home: &Home,
+    supplied: Option<SuppliedBackupKey>,
+) -> Result<RestoreUpload> {
+    require_claim_window(home).await?;
+    start_upload(home, None, supplied).await
+}
+
+async fn require_claim_window(home: &Home) -> Result<()> {
+    if crate::pairing::claim::is_claimable(&home.db, Utc::now())
+        .await
+        .map_err(Error::internal)?
+    {
+        Ok(())
+    } else {
+        Err(Error::forbidden(
+            "claim_window_closed",
+            "Restore a Home works only on an unclaimed Controller while its Claim window is open.",
+        ))
+    }
+}
+
+async fn start_upload(
+    home: &Home,
+    access_client_id: Option<Uuid>,
+    supplied: Option<SuppliedBackupKey>,
+) -> Result<RestoreUpload> {
+    let mut slot = home.home_backups.upload.lock().await;
+    if slot.is_some() || home.backup_activity.running() {
+        return Err(busy());
+    }
+    let id = Uuid::new_v4();
+    *slot = Some(Upload {
+        id,
+        access_client_id,
+        supplied,
+        received: 0,
+        stage: Stage::Header(Vec::new()),
+        touched: Instant::now(),
+    });
+    drop(slot);
+    watch_upload(home.clone(), id);
+    Ok(RestoreUpload {
+        upload_id: id,
+        piece_bytes: PIECE_BYTES,
+    })
+}
+
+/// One piece of the backup file being restored, from `offset`. `last`
+/// ends the file: its answer comes once the Archiver accepts the archive.
+/// A piece that ends where Core already is was a retry, and changes
+/// nothing. `access_client_id` is the Owner's, or `None` for Restore a
+/// Home on an unclaimed Controller.
+pub async fn upload_restore_piece(
+    home: &Home,
+    access_client_id: Option<Uuid>,
+    upload_id: &str,
+    offset: u64,
+    data: &str,
+    last: bool,
+) -> Result<RestoreProgress> {
+    let bytes = b64url_decode(data)
+        .ok_or_else(|| Error::bad_request("invalid_restore_piece", "data is not base64url"))?;
+    if bytes.len() > PIECE_BYTES {
+        return Err(Error::bad_request(
+            "invalid_restore_piece",
+            format!("A piece carries at most {PIECE_BYTES} bytes."),
+        ));
+    }
+    let mut slot = home.home_backups.upload.lock().await;
+    let upload = slot
+        .as_mut()
+        .filter(|upload| {
+            upload.id.to_string() == upload_id && upload.access_client_id == access_client_id
+        })
+        .ok_or_else(|| {
+            Error::not_found(
+                "restore_upload_not_found",
+                "This restore is no longer waiting for the file. Start again.",
+            )
+        })?;
+    upload.touched = Instant::now();
+    let end = offset + bytes.len() as u64;
+    if end == upload.received && offset < upload.received && !last {
+        return Ok(RestoreProgress::Received {
+            received: upload.received,
+        });
+    }
+    if offset != upload.received {
+        return Err(Error::bad_request(
+            "restore_offset_mismatch",
+            format!("The next piece starts at {}.", upload.received),
+        )
+        .with_details(Some(serde_json::json!({ "received": upload.received }))));
+    }
+    let result = take_piece(home, upload, bytes, last).await;
+    match result {
+        Ok(RestoreProgress::Received { received }) => {
+            upload.received = received;
+            Ok(RestoreProgress::Received { received })
+        }
+        other => {
+            *slot = None;
+            other
+        }
+    }
+}
+
+async fn take_piece(
+    home: &Home,
+    upload: &mut Upload,
+    bytes: Vec<u8>,
+    last: bool,
+) -> Result<RestoreProgress> {
+    let received = upload.received + bytes.len() as u64;
+    if let Stage::Header(prefix) = &mut upload.stage {
+        prefix.extend_from_slice(&bytes);
+        let Some(header) = read_header(prefix)? else {
+            if last {
+                return Err(not_a_backup());
+            }
+            return Ok(RestoreProgress::Received { received });
+        };
+        let key = backup_key::restore_key(home, &header, upload.supplied.take()).await?;
+        let carry_over = with_conn(home, |conn| {
+            crate::pairing::tombstones::load_tombstones_on(conn)
+        })
+        .await
+        .and_then(|tombstones| {
+            serde_json::to_vec(&tombstones).map_err(|e| Error::internal(e.to_string()))
+        })?;
+        let (archive, pieces) = mpsc::channel(8);
+        archive
+            .send(Piece::Data(std::mem::take(prefix)))
+            .await
+            .map_err(|_| Error::internal("the restore stream closed"))?;
+        let job_home = home.clone();
+        let job = tokio::spawn(async move {
+            let source = RestoreSource::Stream(Box::new(PieceReader {
+                pieces,
+                current: Vec::new(),
+                position: 0,
+                ended: false,
+            }));
+            restore_backup(&job_home, key, source, carry_over).await
+        });
+        upload.stage = Stage::Streaming { archive, job };
+    } else if let Stage::Streaming { archive, .. } = &upload.stage
+        && archive.send(Piece::Data(bytes)).await.is_err()
+    {
+        // The Archiver stopped reading: its answer says why.
+        return finish(upload).await.and(Err(Error::internal(
+            "the Archiver stopped reading the backup",
+        )));
+    }
+    if !last {
+        return Ok(RestoreProgress::Received { received });
+    }
+    if access_client_is_unclaimed(upload) {
+        require_claim_window(home).await?;
+    }
+    if let Stage::Streaming { archive, .. } = &upload.stage {
+        let _ = archive.send(Piece::End).await;
+    }
+    finish(upload).await
+}
+
+fn access_client_is_unclaimed(upload: &Upload) -> bool {
+    upload.access_client_id.is_none()
+}
+
+async fn finish(upload: &mut Upload) -> Result<RestoreProgress> {
+    let stage = std::mem::replace(&mut upload.stage, Stage::Header(Vec::new()));
+    let Stage::Streaming { archive, job } = stage else {
+        return Err(not_a_backup());
+    };
+    drop(archive);
+    job.await
+        .unwrap_or_else(|error| Err(ArchiverError::Failed(error.to_string())))
+        .map(|()| RestoreProgress::Started)
+        .map_err(|error| archiver_error(&error))
+}
+
+/// Drops a restore nobody sends to any more. The Archiver loses its input
+/// before the end, so it stops nothing.
+fn watch_upload(home: Home, id: Uuid) {
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(IDLE_CHECK).await;
+            let mut slot = home.home_backups.upload.lock().await;
+            match slot.as_ref() {
+                Some(upload) if upload.id == id => {
+                    if upload.touched.elapsed() >= IDLE_LIMIT {
+                        *slot = None;
+                        return;
+                    }
+                }
+                _ => return,
+            }
+        }
+    });
+}
+
+/// Reads the pieces Core passes on. A stream that closes without its end
+/// fails, so the Archiver never restores a cut-off archive.
+struct PieceReader {
+    pieces: mpsc::Receiver<Piece>,
+    current: Vec<u8>,
+    position: usize,
+    ended: bool,
+}
+
+impl Read for PieceReader {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        while self.position == self.current.len() {
+            if self.ended {
+                return Ok(0);
+            }
+            match self.pieces.blocking_recv() {
+                Some(Piece::Data(bytes)) => {
+                    self.current = bytes;
+                    self.position = 0;
+                }
+                Some(Piece::End) => self.ended = true,
+                None => {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::BrokenPipe,
+                        "the restore was abandoned",
+                    ));
+                }
+            }
+        }
+        let taken = out.len().min(self.current.len() - self.position);
+        out[..taken].copy_from_slice(&self.current[self.position..self.position + taken]);
+        self.position += taken;
+        Ok(taken)
+    }
+}
+
+/// The last restore's outcome, for an Owner once Core is back.
+pub async fn restore_outcome(
+    home: &Home,
+    auth: &AuthenticatedClient,
+) -> Result<Option<RestoreOutcome>> {
+    require_owner(home, auth).await?;
+    outcome(home).await
+}
+
+async fn outcome(home: &Home) -> Result<Option<RestoreOutcome>> {
+    last_restore(home)
+        .await
+        .map(|last| last.map(|last| last.outcome))
+        .map_err(|error| archiver_error(&error))
+}
+
+/// Applies what the Home a restore replaced handed over: its Access Client
+/// tombstones, so an Access Client revoked after the backup was made stays
+/// revoked. Core runs it at start, before it serves anyone. Applying them
+/// again changes nothing.
+pub async fn keep_after_restore(home: &Home) -> std::result::Result<(), String> {
+    let Some(last) = last_restore(home)
+        .await
+        .map_err(|error| error.to_string())?
+    else {
+        return Ok(());
+    };
+    if last.carry_over.is_empty() {
+        return Ok(());
+    }
+    let tombstones: Vec<crate::pairing::tombstones::ArchivedAccessClientTombstone> =
+        serde_json::from_slice(&last.carry_over)
+            .map_err(|error| format!("the restore's carry-over is unreadable: {error}"))?;
+    with_conn(home, move |conn| {
+        conn.transaction(|conn| {
+            crate::pairing::tombstones::restore_tombstones_on(conn, &tombstones)
+        })
+    })
+    .await
+    .map_err(|error| error.message)
+}
+
+/// The last restore's outcome on an unclaimed Controller: a Restore a Home
+/// that failed brought the unclaimed Controller back.
+pub async fn home_restore_outcome(home: &Home) -> Result<Option<RestoreOutcome>> {
+    let claimed = crate::pairing::claim::status(&home.db, Utc::now())
+        .await
+        .map_err(Error::internal)?;
+    if matches!(claimed, crate::pairing::claim::ClaimStatus::Claimed { .. }) {
+        return Err(Error::forbidden(
+            "home_claimed",
+            "This Controller has a Home. Ask it as an Owner.",
+        ));
+    }
+    outcome(home).await
+}
+
+/// The error an Owner's client reads for `error`. A newer Release names
+/// itself in `details.platformVersion`, so the client can offer to install
+/// it and try again.
+pub fn archiver_error(error: &ArchiverError) -> Error {
+    let message = match error {
+        ArchiverError::Busy => "A backup, restore or Update is already running.".to_string(),
+        ArchiverError::UpdateRunning => "An Update is running. Try again after it.".to_string(),
+        ArchiverError::InMaintenance => "The Home is in Maintenance mode.".to_string(),
+        ArchiverError::TooLarge => {
+            "The backup is larger than 4 GiB. Lower the History budget, then try again.".to_string()
+        }
+        ArchiverError::NewerRelease { platform_version } => format!(
+            "This backup is from Release {platform_version}. Install it on this Controller, then restore again."
+        ),
+        ArchiverError::WrongKey => "That Backup key doesn't open this backup.".to_string(),
+        ArchiverError::NotAnArchive => "That file isn't a Home backup.".to_string(),
+        ArchiverError::Damaged => "The backup is damaged.".to_string(),
+        other => other.to_string(),
+    };
+    let details = match error {
+        ArchiverError::NewerRelease { platform_version } => {
+            Some(serde_json::json!({ "platformVersion": platform_version }))
+        }
+        _ => None,
+    };
+    let error_kind = match error {
+        ArchiverError::Unavailable(_) | ArchiverError::Busy | ArchiverError::UpdateRunning => {
+            crate::error::ErrorKind::ServiceUnavailable
+        }
+        ArchiverError::Failed(_)
+        | ArchiverError::RolledBack(_)
+        | ArchiverError::RollbackFailed(_)
+        | ArchiverError::ReleaseUnknown => crate::error::ErrorKind::Internal,
+        _ => crate::error::ErrorKind::BadRequest,
+    };
+    Error::new(error_kind, error.code(), message).with_details(details)
+}
+
+fn not_a_backup() -> Error {
+    archiver_error(&ArchiverError::NotAnArchive)
+}
+
+// ---- The archive header ----
+
+const MAGIC: &[u8; 8] = b"NEMUHOME";
+const MAX_HEADER: usize = 1024 * 1024;
+const FORMAT_VERSION: u64 = 1;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireHeader {
+    format_version: u64,
+    key_generation: u32,
+    controller_id: String,
+    public_key: String,
+    #[serde(default)]
+    recovery_wrap: Option<String>,
+}
+
+/// The archive header (ADR-0049) at the start of `prefix`, which the
+/// Archiver writes as `"NEMUHOME" | u32 length | JSON`. `None` until the
+/// whole header has arrived.
+fn read_header(prefix: &[u8]) -> Result<Option<BackupKeyHeader>> {
+    if prefix.len() < MAGIC.len() {
+        return if MAGIC.starts_with(prefix) {
+            Ok(None)
+        } else {
+            Err(not_a_backup())
+        };
+    }
+    if &prefix[..MAGIC.len()] != MAGIC {
+        return Err(not_a_backup());
+    }
+    let Some(length) = prefix.get(8..12) else {
+        return Ok(None);
+    };
+    let length = u32::from_be_bytes(length.try_into().expect("four bytes")) as usize;
+    if length > MAX_HEADER {
+        return Err(not_a_backup());
+    }
+    let Some(json) = prefix.get(12..12 + length) else {
+        return Ok(None);
+    };
+    let header: WireHeader = serde_json::from_slice(json).map_err(|_| not_a_backup())?;
+    if header.format_version != FORMAT_VERSION {
+        return Err(archiver_error(&ArchiverError::UnsupportedFormat));
+    }
+    let public_key = BASE64
+        .decode(&header.public_key)
+        .ok()
+        .and_then(|key| <[u8; 32]>::try_from(key).ok())
+        .ok_or_else(not_a_backup)?;
+    let recovery_wrap = header
+        .recovery_wrap
+        .map(|wrap| BASE64.decode(wrap).map_err(|_| not_a_backup()))
+        .transpose()?;
+    Ok(Some(BackupKeyHeader {
+        controller_id: header.controller_id,
+        generation: header.key_generation,
+        public_key,
+        recovery_wrap,
+    }))
+}
+
+impl std::fmt::Debug for HomeBackups {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HomeBackups").finish_non_exhaustive()
+    }
+}

@@ -67,11 +67,13 @@ import {
     LocalPairingError,
     openPairRequest,
     openRecoveryToken,
+    openRestoreKey,
     type PairingStart,
     pairingStartMessage,
     pairProofMessage,
     sealPairRequest,
     sealRecoveryToken,
+    sealRestoreKey,
     signPairingStart,
     verifyPairingStart,
 } from './local-pairing.ts'
@@ -733,6 +735,52 @@ describe('local pairing (ADR-0039)', () => {
             errorCode(() =>
                 openRecoveryToken(
                     t.otherRun,
+                    start,
+                    h(controller.encryptionSecret)
+                )
+            ),
+            'decrypt_failed'
+        )
+    })
+
+    it('seals and opens Restore a Home keys', () => {
+        const r = v.restoreKey
+        assert.deepEqual(
+            sealRestoreKey(
+                start,
+                { backupKey: h(r.backupKey.key) },
+                h(r.backupKey.ikmE)
+            ),
+            r.backupKey.sealed
+        )
+        assert.deepEqual(
+            openRestoreKey(
+                r.backupKey.sealed,
+                start,
+                h(controller.encryptionSecret)
+            ),
+            { backupKey: h(r.backupKey.key) }
+        )
+        assert.deepEqual(
+            sealRestoreKey(
+                start,
+                { recoveryKey: r.recoveryKey.typed },
+                h(r.recoveryKey.ikmE)
+            ),
+            r.recoveryKey.sealed
+        )
+        assert.deepEqual(
+            openRestoreKey(
+                r.recoveryKey.sealed,
+                start,
+                h(controller.encryptionSecret)
+            ),
+            { recoveryKey: r.recoveryKey.typed }
+        )
+        assert.equal(
+            errorCode(() =>
+                openRestoreKey(
+                    r.otherRun,
                     start,
                     h(controller.encryptionSecret)
                 )

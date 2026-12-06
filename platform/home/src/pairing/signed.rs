@@ -266,3 +266,44 @@ pub async fn authorize_and_bind(
         .map_err(Error::from),
     }
 }
+
+/// Restore a Home (NEM-146): takes the signed run `run_id`, and opens the
+/// key the Access Client sealed to it, if it sent one. Each run opens one
+/// key, as it pairs one Access Client.
+pub fn restore_key_from_run(
+    state: &Home,
+    run_id: Uuid,
+    sealed: Option<&local_pairing::SealedRestoreKey>,
+) -> Result<Option<crate::backup_key::SuppliedBackupKey>> {
+    use crate::backup_key::SuppliedBackupKey;
+    use crate::relay_crypto::local_pairing::RestoreKeyPayload;
+    let nonce = state
+        .pairing_runs
+        .take_signed(run_id)
+        .ok_or_else(run_not_found)?;
+    let Some(sealed) = sealed else {
+        return Ok(None);
+    };
+    let run_id = run_id.to_string();
+    let signing_key = state
+        .identity
+        .keypair
+        .signing_key
+        .verifying_key()
+        .to_bytes();
+    let key = local_pairing::open_restore_key(
+        sealed,
+        &controller_start(state, &run_id, &nonce, &signing_key),
+        &state.identity.encryption_key.secret_key,
+    )
+    .map_err(|rejection| {
+        Error::bad_request(
+            "invalid_restore_key",
+            format!("The sealed restore key was refused ({rejection})"),
+        )
+    })?;
+    Ok(Some(match key {
+        RestoreKeyPayload::BackupKey(key) => SuppliedBackupKey::FromAccessClient(key),
+        RestoreKeyPayload::RecoveryKey(typed) => SuppliedBackupKey::RecoveryKey(typed),
+    }))
+}

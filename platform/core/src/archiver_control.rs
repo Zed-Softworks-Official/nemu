@@ -11,8 +11,10 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use nemu_home::archiver_control::{
     ARCHIVER_UNAVAILABLE, ArchiverControl, ArchiverError, BackupDestination, BackupEvents,
-    BackupPrivateKey, BackupPublicKey, BackupSummary, RestoreSource, RestoreSummary,
+    BackupPrivateKey, BackupSummary, LastRestore, RestoreEvents, RestoreOutcome, RestoreSource,
+    RestoreSummary,
 };
+use nemu_home::backup_key::BackupKeyHeader;
 use nemu_home::devices::Protocol;
 use serde_json::{Value, json};
 
@@ -21,6 +23,8 @@ use serde_json::{Value, json};
 pub const DEFAULT_ARCHIVER_SOCKET: &str = "/run/nemu-updater/archiver.sock";
 /// The longest the Archiver may go quiet during a backup.
 const BACKUP_SILENCE: Duration = Duration::from_secs(10 * 60);
+/// A quick question, such as the last restore's outcome.
+const QUESTION_TIMEOUT: Duration = Duration::from_secs(10);
 /// A restore answers once, after replacing the Home and its health gate.
 const RESTORE_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 const DATA_PIECE: usize = 48 * 1024;
@@ -117,8 +121,7 @@ fn error_of(answer: &Value) -> ArchiverError {
 impl ArchiverControl for SocketArchiver {
     fn backup(
         &self,
-        key: &BackupPublicKey,
-        controller_id: &str,
+        key: &BackupKeyHeader,
         destination: &BackupDestination,
         events: &mut dyn BackupEvents,
     ) -> Result<BackupSummary, ArchiverError> {
@@ -128,16 +131,17 @@ impl ArchiverControl for SocketArchiver {
             BackupDestination::Stream => json!({ "kind": "stream" }),
             BackupDestination::Upload { url } => json!({ "kind": "upload", "url": url }),
         };
-        send(
-            &mut stream,
-            &json!({
-                "op": "backup",
-                "publicKey": BASE64.encode(key.key),
-                "keyGeneration": key.generation,
-                "controllerId": controller_id,
-                "output": output,
-            }),
-        )?;
+        let mut request = json!({
+            "op": "backup",
+            "publicKey": BASE64.encode(key.public_key),
+            "keyGeneration": key.generation,
+            "controllerId": key.controller_id,
+            "output": output,
+        });
+        if let Some(wrap) = &key.recovery_wrap {
+            request["recoveryWrap"] = json!(BASE64.encode(wrap));
+        }
+        send(&mut stream, &request)?;
         loop {
             let event = read_line(&mut reader)?;
             match event.get("event").and_then(Value::as_str) {
@@ -173,6 +177,8 @@ impl ArchiverControl for SocketArchiver {
         &self,
         key: BackupPrivateKey,
         source: RestoreSource,
+        carry_over: &[u8],
+        events: &mut dyn RestoreEvents,
     ) -> Result<RestoreSummary, ArchiverError> {
         let mut stream = self.connect(RESTORE_TIMEOUT)?;
         let input = match &source {
@@ -185,6 +191,7 @@ impl ArchiverControl for SocketArchiver {
                 "op": "restore",
                 "privateKey": BASE64.encode(key.secret()),
                 "keyGeneration": key.generation(),
+                "carryOver": BASE64.encode(carry_over),
                 "input": input,
             }),
         )?;
@@ -200,7 +207,15 @@ impl ArchiverControl for SocketArchiver {
             }
             RestoreSource::Download { .. } => None,
         };
-        let answer = read_line(&mut BufReader::new(stream));
+        let mut reader = BufReader::new(stream);
+        let answer = loop {
+            match read_line(&mut reader) {
+                Ok(event) if event.get("event").and_then(Value::as_str) == Some("accepted") => {
+                    events.accepted();
+                }
+                other => break other,
+            }
+        };
         drop(writer);
         let answer = answer?;
         if answer.get("ok").and_then(Value::as_bool) != Some(true) {
@@ -219,13 +234,75 @@ impl ArchiverControl for SocketArchiver {
                 .unwrap_or(false),
         })
     }
+
+    fn last_restore(&self) -> Result<Option<LastRestore>, ArchiverError> {
+        let mut stream = self.connect(QUESTION_TIMEOUT)?;
+        send(&mut stream, &json!({ "op": "lastRestore" }))?;
+        let answer = read_line(&mut BufReader::new(stream))?;
+        if answer.get("ok").and_then(Value::as_bool) != Some(true) {
+            return Err(error_of(&answer));
+        }
+        let restore = answer.get("restore").unwrap_or(&Value::Null);
+        Ok(outcome_of(restore).map(|outcome| LastRestore {
+            outcome,
+            carry_over: restore
+                .get("carryOver")
+                .and_then(Value::as_str)
+                .and_then(|text| BASE64.decode(text).ok())
+                .unwrap_or_default(),
+        }))
+    }
 }
 
+fn outcome_of(restore: &Value) -> Option<RestoreOutcome> {
+    let number = |name: &str| restore.get(name).and_then(Value::as_u64).unwrap_or(0);
+    let text = |value: Option<&Value>| {
+        value
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string()
+    };
+    match restore.get("state")?.as_str()? {
+        "running" => Some(RestoreOutcome::Running {
+            started_at: number("startedAt"),
+        }),
+        "restored" => Some(RestoreOutcome::Restored {
+            started_at: number("startedAt"),
+            finished_at: number("finishedAt"),
+            platform_version: text(restore.get("platformVersion")),
+            migrated: restore
+                .get("migrated")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        }),
+        "failed" => {
+            let error = error_of(restore);
+            Some(RestoreOutcome::Failed {
+                started_at: number("startedAt"),
+                finished_at: number("finishedAt"),
+                code: error.code().to_string(),
+                message: text(restore.pointer("/error/message")),
+                platform_version: match error {
+                    ArchiverError::NewerRelease { platform_version } => Some(platform_version),
+                    _ => None,
+                },
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Streams the archive, then its end. An archive that fails to read is cut
+/// off without an end, so the Archiver stages nothing and stops nothing.
 fn stream_archive(mut archive: Box<dyn Read + Send>, writer: &mut UnixStream) {
     let mut piece = vec![0u8; DATA_PIECE];
     loop {
         let read = match archive.read(&mut piece) {
-            Ok(0) | Err(_) => break,
+            Ok(0) => break,
+            Err(_) => {
+                let _ = writer.shutdown(std::net::Shutdown::Both);
+                return;
+            }
             Ok(read) => read,
         };
         if send(writer, &json!({ "data": BASE64.encode(&piece[..read]) })).is_err() {
@@ -261,8 +338,9 @@ mod tests {
 
     use nemu_home::archiver_control::{
         ArchiverControl, ArchiverError, BackupDestination, BackupEvents, BackupPrivateKey,
-        BackupPublicKey, RestoreSource,
+        LastRestore, RestoreEvents, RestoreOutcome, RestoreSource,
     };
+    use nemu_home::backup_key::BackupKeyHeader;
     use nemu_home::devices::Protocol;
     use serde_json::{Value, json};
 
@@ -305,6 +383,24 @@ mod tests {
             seen
         });
         (socket, handle)
+    }
+
+    fn key(generation: u32) -> BackupKeyHeader {
+        BackupKeyHeader {
+            controller_id: "controller-1".into(),
+            generation,
+            public_key: [9; 32],
+            recovery_wrap: Some(b"wrap".to_vec()),
+        }
+    }
+
+    #[derive(Default)]
+    struct Accepted(bool);
+
+    impl RestoreEvents for Accepted {
+        fn accepted(&mut self) {
+            self.0 = true;
+        }
     }
 
     #[derive(Default)]
@@ -357,15 +453,7 @@ mod tests {
         let mut recorder = Recorder::default();
 
         let summary = SocketArchiver::new(&socket)
-            .backup(
-                &BackupPublicKey {
-                    key: [9; 32],
-                    generation: 3,
-                },
-                "controller-1",
-                &BackupDestination::Stream,
-                &mut recorder,
-            )
+            .backup(&key(3), &BackupDestination::Stream, &mut recorder)
             .expect("backup");
 
         assert_eq!(summary.bytes, 8);
@@ -381,6 +469,7 @@ mod tests {
         assert_eq!(seen[0]["keyGeneration"], 3);
         assert_eq!(seen[0]["controllerId"], "controller-1");
         assert_eq!(seen[0]["output"]["kind"], "stream");
+        assert_eq!(seen[0]["recoveryWrap"], "d3JhcA==");
         assert!(seen[0].get("privateKey").is_none());
         assert_eq!(seen[1..], vec![json!({ "ack": true }); 3]);
     }
@@ -395,11 +484,7 @@ mod tests {
         )]);
 
         let result = SocketArchiver::new(&socket).backup(
-            &BackupPublicKey {
-                key: [9; 32],
-                generation: 1,
-            },
-            "controller-1",
+            &key(1),
             &BackupDestination::Upload {
                 url: "https://example.test/upload".into(),
             },
@@ -446,6 +531,8 @@ mod tests {
         let result = SocketArchiver::new(&socket).restore(
             BackupPrivateKey::new([7; 32], 4),
             RestoreSource::Stream(archive),
+            b"kept",
+            &mut Accepted::default(),
         );
 
         assert_eq!(
@@ -457,6 +544,7 @@ mod tests {
         let (request, data) = archiver.join().unwrap();
         assert_eq!(request["op"], "restore");
         assert_eq!(request["keyGeneration"], 4);
+        assert_eq!(request["carryOver"], "a2VwdA==");
         assert_eq!(request["input"]["kind"], "stream");
         assert_eq!(data, ["TkVNVUhPTUUgYXJjaGl2ZQ=="]);
     }
@@ -464,14 +552,70 @@ mod tests {
     #[test]
     fn a_missing_archiver_is_unavailable() {
         let result = SocketArchiver::new("/nonexistent/archiver.sock").backup(
-            &BackupPublicKey {
-                key: [9; 32],
-                generation: 1,
-            },
-            "controller-1",
+            &key(1),
             &BackupDestination::Stream,
             &mut Recorder::default(),
         );
         assert_eq!(result.unwrap_err().code(), "archiver_unavailable");
+    }
+
+    #[test]
+    fn a_restore_says_when_the_archiver_accepts_it() {
+        let (socket, _archiver) = fake_archiver(vec![
+            (json!({ "event": "accepted" }), false),
+            (
+                json!({ "event": "done", "ok": true, "restore": {
+                    "platformVersion": "0.4.10", "migrated": true,
+                }}),
+                false,
+            ),
+        ]);
+        let mut accepted = Accepted::default();
+
+        let summary = SocketArchiver::new(&socket)
+            .restore(
+                BackupPrivateKey::new([7; 32], 4),
+                RestoreSource::Download {
+                    url: "https://example.test/archive".into(),
+                },
+                &[],
+                &mut accepted,
+            )
+            .expect("restore");
+
+        assert!(accepted.0);
+        assert!(summary.migrated);
+    }
+
+    #[test]
+    fn the_last_restore_outcome_is_read_from_the_archiver() {
+        let (socket, archiver) = fake_archiver(vec![(
+            json!({ "ok": true, "restore": {
+                "state": "failed", "startedAt": 10, "finishedAt": 20, "carryOver": "a2VwdA==",
+                "error": { "code": "newerRelease", "message": "newer", "platformVersion": "0.5.0" },
+            }}),
+            false,
+        )]);
+
+        let outcome = SocketArchiver::new(&socket).last_restore().unwrap();
+
+        assert_eq!(
+            outcome,
+            Some(LastRestore {
+                outcome: RestoreOutcome::Failed {
+                    started_at: 10,
+                    finished_at: 20,
+                    code: "backup_newer_release".into(),
+                    message: "newer".into(),
+                    platform_version: Some("0.5.0".into()),
+                },
+                carry_over: b"kept".to_vec(),
+            })
+        );
+        assert_eq!(archiver.join().unwrap(), [json!({ "op": "lastRestore" })]);
+
+        let (socket, _archiver) =
+            fake_archiver(vec![(json!({ "ok": true, "restore": null }), false)]);
+        assert_eq!(SocketArchiver::new(&socket).last_restore().unwrap(), None);
     }
 }

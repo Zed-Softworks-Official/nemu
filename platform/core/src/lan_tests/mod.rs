@@ -15,6 +15,7 @@ mod claim_window_tests;
 mod fake_convex;
 mod fixture;
 mod health_trend_tests;
+mod home_backup_tests;
 mod home_timezone_location_tests;
 mod invitation_tests;
 mod local_link_handler_tests;
