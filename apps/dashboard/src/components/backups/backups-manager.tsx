@@ -614,6 +614,9 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
                     <Button
                         disabled={
                             !cloudOn ||
+                            // Nemu cloud refuses uploads without the Plan.
+                            (planState !== null &&
+                                planState.kind !== 'entitled') ||
                             busy !== null ||
                             restoring ||
                             status_?.running === true
