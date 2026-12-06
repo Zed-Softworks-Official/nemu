@@ -798,3 +798,130 @@ fn a_restore_that_cannot_keep_its_journal_changes_nothing() {
     assert!(target.runtime.log().is_empty(), "nothing was stopped");
     assert_same(&target.contents(), &previous, "journal");
 }
+
+/// An archive sealed to `key` with a payload a test writes by hand, as
+/// someone forging one would.
+fn forged(
+    key: &BackupPrivateKey,
+    dump: &str,
+    entries: impl FnOnce(&mut crate::payload::PayloadWriter<&mut Vec<u8>>),
+) -> Vec<u8> {
+    use std::io::Write;
+    let mut plain = Vec::new();
+    let mut payload = crate::payload::PayloadWriter::new(&mut plain);
+    let mut data = payload.dump(crate::backup::DATABASE_ENTRY).unwrap();
+    data.write_all(dump.as_bytes()).unwrap();
+    data.end().unwrap();
+    entries(&mut payload);
+    payload.finish().unwrap();
+    let mut archive = Vec::new();
+    let mut writer = crate::archive::ArchiveWriter::start(
+        &mut archive,
+        crate::archive::HeaderFields {
+            release: crate::archive::ArchiveRelease {
+                platform_version: INSTALLED.to_string(),
+                services: Vec::new(),
+            },
+            created_at: 1_700_000_000,
+            controller_id: "controller-1".to_string(),
+            recovery_wrap: None,
+        },
+        &key.public_key(),
+        u64::MAX,
+    )
+    .unwrap();
+    writer.write_all(&plain).unwrap();
+    writer.finish().unwrap();
+    archive
+}
+
+fn owner(mode: u32) -> crate::payload::Owner {
+    crate::payload::Owner {
+        mode,
+        uid: 0,
+        gid: 0,
+    }
+}
+
+/// S6: an archive can't write outside its stores through a link it planted
+/// itself.
+#[test]
+#[ignore = "needs CAPABILITY_TEST_DATABASE_URL"]
+fn a_restore_never_writes_through_a_link_in_the_archive() {
+    let target = TestHome::populated("link_target", 2);
+    let previous = target.contents();
+    let outside = target.dir.with_extension("outside");
+    fs::create_dir_all(&outside).unwrap();
+    let key = owner_key();
+    let archive = forged(&key, "SELECT 1;\n", |payload| {
+        payload.dir("matter", owner(0o755)).unwrap();
+        payload
+            .link("matter/escape", &outside.to_string_lossy())
+            .unwrap();
+        payload
+            .file("matter/escape/planted", owner(0o644), &mut &b"evil"[..])
+            .unwrap();
+    });
+
+    let result = target.restore_from(&archive, &key);
+
+    assert!(
+        matches!(result, Err(RestoreError::RolledBack(_))),
+        "{result:?}"
+    );
+    assert!(!outside.join("planted").exists(), "nothing written outside");
+    assert_same(&target.contents(), &previous, "link");
+    fs::remove_dir_all(&outside).unwrap();
+}
+
+/// S6: a dump can't run psql meta-commands such as `\!`.
+#[test]
+#[ignore = "needs CAPABILITY_TEST_DATABASE_URL"]
+fn a_restore_runs_no_psql_command_from_the_dump() {
+    let target = TestHome::populated("meta_target", 2);
+    let previous = target.contents();
+    let marker = target.dir.with_extension("ran");
+    let key = owner_key();
+    let archive = forged(
+        &key,
+        &format!("SELECT 1;\n\\! touch {}\nSELECT 2;\n", marker.display()),
+        |_| {},
+    );
+
+    let result = target.restore_from(&archive, &key);
+
+    assert!(
+        matches!(result, Err(RestoreError::RolledBack(_))),
+        "{result:?}"
+    );
+    assert!(!marker.exists(), "the shell command never ran");
+    assert_same(&target.contents(), &previous, "meta-command");
+}
+
+/// S6: a restored file keeps its permissions but never a setuid, setgid or
+/// sticky bit.
+#[test]
+#[ignore = "needs CAPABILITY_TEST_DATABASE_URL"]
+fn a_restored_file_loses_setuid_setgid_and_sticky_bits() {
+    use std::os::unix::fs::PermissionsExt;
+    let target = TestHome::empty("setuid_target");
+    let key = owner_key();
+    let archive = forged(&key, "SELECT 1;\n", |payload| {
+        payload.dir("zigbee2mqtt", owner(0o1777)).unwrap();
+        payload
+            .file("zigbee2mqtt/run", owner(0o6755), &mut &b"#!/bin/sh\n"[..])
+            .unwrap();
+    });
+
+    target.restore_from(&archive, &key).expect("restore");
+
+    let mode = |path: &str| {
+        fs::metadata(target.dir.join(path))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o7777
+    };
+    assert_eq!(mode("zigbee2mqtt/run"), 0o755);
+    assert_eq!(mode("zigbee2mqtt"), 0o777);
+}

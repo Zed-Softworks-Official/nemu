@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -109,7 +109,11 @@ fn copy_entry<W: Write>(writer: &mut PayloadWriter<W>, path: &Path, name: &str) 
     Ok(())
 }
 
-/// Writes one file, directory or link entry under its store.
+/// Writes one file, directory or link entry under its store. An archive is
+/// untrusted until it is restored, so the entry never goes through a link
+/// (not even one the archive planted itself), never keeps a setuid, setgid
+/// or sticky bit, and is owned as the store's root was in the Home being
+/// replaced, not as the archive says.
 pub(crate) fn write_entry<R: Read>(
     reader: &mut PayloadReader<R>,
     controller_dir: &Path,
@@ -123,31 +127,32 @@ pub(crate) fn write_entry<R: Read>(
             format!("unknown store {store_name}"),
         )
     })?;
-    let mut target = controller_dir.join(store.dir);
-    if !rest.is_empty() {
-        target.push(rest);
-    }
+    let root = controller_dir.join(store.dir);
+    let target = refuse_links(&root, rest)?;
+    let (uid, gid) = store_owner(controller_dir, store)?;
     match kind {
         EntryKind::Dir(owner) => {
-            fs::create_dir_all(&target)?;
-            fs::set_permissions(&target, fs::Permissions::from_mode(owner.mode & 0o7777))?;
-            chown(&target, *owner)
+            if fs::symlink_metadata(&target).is_err() {
+                fs::create_dir(&target)?;
+            }
+            fs::set_permissions(&target, fs::Permissions::from_mode(owner.mode & 0o777))?;
+            chown(&target, uid, gid)
         }
         EntryKind::File(owner) => {
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            let mut file = fs::File::create(&target)?;
+            let mut file = fs::File::options()
+                .write(true)
+                .create_new(true)
+                .custom_flags(libc::O_NOFOLLOW)
+                .mode(0o600)
+                .open(&target)?;
             io::copy(&mut reader.data(), &mut file)?;
+            file.set_permissions(fs::Permissions::from_mode(owner.mode & 0o777))?;
             file.sync_all()?;
-            fs::set_permissions(&target, fs::Permissions::from_mode(owner.mode & 0o7777))?;
-            chown(&target, *owner)
+            chown(&target, uid, gid)
         }
         EntryKind::Link(link) => {
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            std::os::unix::fs::symlink(link, &target)
+            std::os::unix::fs::symlink(link, &target)?;
+            chown(&target, uid, gid)
         }
         EntryKind::Dump => Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -156,12 +161,65 @@ pub(crate) fn write_entry<R: Read>(
     }
 }
 
-fn chown(path: &Path, owner: Owner) -> io::Result<()> {
+/// The path of `rest` under the store's `root`, once no part of it (the
+/// root, a directory on the way, or the entry itself) is a link. Missing
+/// directories on the way are made, as real directories.
+fn refuse_links(root: &Path, rest: &str) -> io::Result<PathBuf> {
+    let through_link = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the backup writes through a link",
+        )
+    };
+    let parts: Vec<&str> = if rest.is_empty() {
+        Vec::new()
+    } else {
+        rest.split('/').collect()
+    };
+    if let Some(parent) = root.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut path = root.to_path_buf();
+    for (index, part) in std::iter::once("").chain(parts.iter().copied()).enumerate() {
+        if !part.is_empty() {
+            path.push(part);
+        }
+        let last = index == parts.len();
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if meta.file_type().is_symlink() => return Err(through_link()),
+            Ok(meta) if !last && !meta.is_dir() => return Err(through_link()),
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if !last {
+                    fs::create_dir(&path)?;
+                }
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(path)
+}
+
+/// Who owns a restored store's entries: whoever owned its root in the Home
+/// being replaced, or the directory it lives in when it had none.
+fn store_owner(controller_dir: &Path, store: &Store) -> io::Result<(u32, u32)> {
+    let aside = set_aside_path(controller_dir, store);
+    let meta = match fs::symlink_metadata(&aside) {
+        Ok(meta) => meta,
+        Err(_) => {
+            let live = controller_dir.join(store.dir);
+            fs::metadata(live.parent().unwrap_or(controller_dir))?
+        }
+    };
+    Ok((meta.uid(), meta.gid()))
+}
+
+fn chown(path: &Path, uid: u32, gid: u32) -> io::Result<()> {
     // SAFETY: `geteuid` takes no arguments and cannot fail.
     if unsafe { libc::geteuid() } != 0 {
         return Ok(());
     }
-    std::os::unix::fs::lchown(path, Some(owner.uid), Some(owner.gid))
+    std::os::unix::fs::lchown(path, Some(uid), Some(gid))
 }
 
 fn set_aside_path(controller_dir: &Path, store: &Store) -> PathBuf {
