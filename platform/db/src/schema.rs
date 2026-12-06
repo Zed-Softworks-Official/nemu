@@ -220,6 +220,8 @@ diesel::table! {
         nights_without_success -> Int4,
         last_night -> Nullable<Date>,
         retry_at -> Nullable<Timestamptz>,
+        cleaned_generation -> Nullable<Int4>,
+        rotation_retry_at -> Nullable<Timestamptz>,
     }
 }
 

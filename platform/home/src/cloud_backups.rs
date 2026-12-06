@@ -17,11 +17,14 @@
 //! Home-timezone date it hasn't run on, and retries a failure once an hour
 //! later. A night whose backup is skipped (an Update holds the host, or no
 //! Owner's Plan entitles the Home) isn't retried. Core calls it every
-//! minute ([`spawn`]). A new Backup key generation takes a Cloud backup
-//! straight away ([`spawn`] watches [`crate::backup_key::BackupKeyGenerations`]),
-//! and every successful Cloud backup then asks Convex to delete the Cloud
-//! backups under older generations, which Convex does only once one under
-//! the current generation exists.
+//! minute ([`spawn`]). Every successful Cloud backup then asks Convex to
+//! delete the Cloud backups under older Backup key generations, which Convex
+//! does only once one under the current generation exists, and the schedule
+//! keeps the generation that deletion was done for. A newer current
+//! generation, after a rotation, owes a Cloud backup: [`run_due`] takes it
+//! before anything else, an hour after a failure, until the deletion is done.
+//! It survives a restart. [`spawn_rotation_watch`] wakes it straight away
+//! when [`crate::backup_key::BackupKeyGenerations`] announces a rotation.
 //!
 //! Restoring a Cloud backup ([`restore_cloud_backup`], and
 //! [`begin_home_cloud_restore`] for Restore a Home on new hardware) runs
@@ -192,6 +195,21 @@ struct ScheduleRow {
     nights_without_success: i32,
     last_night: Option<NaiveDate>,
     retry_at: Option<DateTime<Utc>>,
+    cleaned_generation: Option<i32>,
+    rotation_retry_at: Option<DateTime<Utc>>,
+}
+
+impl ScheduleRow {
+    /// Whether a rotation owes a Cloud backup under `current`: Cloud backup
+    /// is on, and the Cloud backups under older generations were last
+    /// deleted for an older one.
+    fn owes_rotation_backup(&self, current: Option<u32>) -> bool {
+        let cleaned = self
+            .cleaned_generation
+            .and_then(|generation| u32::try_from(generation).ok());
+        self.enabled
+            && matches!((cleaned, current), (Some(cleaned), Some(current)) if current > cleaned)
+    }
 }
 
 async fn load(home: &Home) -> Result<ScheduleRow> {
@@ -208,6 +226,8 @@ async fn load(home: &Home) -> Result<ScheduleRow> {
                 schedule::nights_without_success,
                 schedule::last_night,
                 schedule::retry_at,
+                schedule::cleaned_generation,
+                schedule::rotation_retry_at,
             ))
         };
         if let Some(row) = select().first::<ScheduleRow>(conn).optional()? {
@@ -383,6 +403,8 @@ pub async fn set_enabled(
                 schedule::enabled.eq(false),
                 schedule::retry_at.eq(None::<DateTime<Utc>>),
                 schedule::nights_without_success.eq(0),
+                schedule::cleaned_generation.eq(None::<i32>),
+                schedule::rotation_retry_at.eq(None::<DateTime<Utc>>),
             ))
             .execute(conn)
         }
@@ -426,8 +448,10 @@ enum Occasion {
     Nightly,
     /// The night's retry, an hour after a failure.
     Retry,
-    /// Back up now, or a new Backup key generation.
+    /// Back up now.
     OnDemand,
+    /// Owed after a new Backup key generation.
+    Rotation,
 }
 
 /// How a Cloud backup ended.
@@ -534,8 +558,30 @@ async fn take(home: &Home) -> Attempt {
     }
     if let Err(error) = link.delete_older_generations(summary.key_generation).await {
         tracing::warn!(%error, "Cloud backups under older Backup keys weren't deleted yet");
+        return Attempt::Succeeded;
+    }
+    if let Err(error) = keep_cleaned(home, summary.key_generation).await {
+        tracing::warn!(error = %error.message, "the deleted Backup key generations weren't kept");
     }
     Attempt::Succeeded
+}
+
+/// Keeps that the Cloud backups below `generation` are deleted.
+async fn keep_cleaned(home: &Home, generation: u32) -> Result<()> {
+    let generation = i32::try_from(generation).unwrap_or(i32::MAX);
+    load(home).await?;
+    query(home, move |conn| {
+        diesel::update(schedule::table)
+            .filter(
+                schedule::cleaned_generation
+                    .is_null()
+                    .or(schedule::cleaned_generation.lt(generation)),
+            )
+            .set(schedule::cleaned_generation.eq(generation))
+            .execute(conn)
+    })
+    .await
+    .map(|_| ())
 }
 
 /// Takes a Cloud backup unless one is running, and records how it went.
@@ -573,7 +619,7 @@ async fn record(
         && match occasion {
             Occasion::Nightly => matches!(outcome, Attempt::Skipped { .. }),
             Occasion::Retry => true,
-            Occasion::OnDemand => false,
+            Occasion::OnDemand | Occasion::Rotation => false,
         };
     query(home, move |conn| {
         conn.transaction(|conn| {
@@ -594,7 +640,7 @@ async fn record(
                     ))
                     .execute(conn)?;
             }
-            if occasion != Occasion::OnDemand {
+            if matches!(occasion, Occasion::Nightly | Occasion::Retry) {
                 diesel::update(schedule::table)
                     .set(schedule::retry_at.eq(retry_at))
                     .execute(conn)?;
@@ -610,15 +656,19 @@ async fn record(
     .await
 }
 
-/// Runs the nightly Cloud backup if it is due at `now`: a retry whose hour
-/// has come, or the night's backup once the set time has passed on a
-/// Home-timezone date it hasn't run on. Returns how it went, or `None` when
-/// nothing was due. The date is marked before the backup runs, so a crash
-/// never takes the same night twice.
+/// Runs the Cloud backup due at `now`, if any: the one a rotation owes
+/// (an hour after it last failed), a nightly retry whose hour has come, or
+/// the night's backup once the set time has passed on a Home-timezone date
+/// it hasn't run on. Returns how it went, or `None` when nothing was due.
+/// The date is marked before the backup runs, so a crash never takes the
+/// same night twice.
 pub async fn run_due(home: &Home, now: DateTime<Utc>) -> Result<Option<Attempt>> {
     let row = load(home).await?;
     if !row.enabled || home.cloud_backups.running() {
         return Ok(None);
+    }
+    if let Some(outcome) = run_owed_rotation(home, &row, now).await? {
+        return Ok(Some(outcome));
     }
     if row.retry_at.is_some_and(|retry_at| retry_at <= now) {
         return attempt(home, Occasion::Retry, now).await.map(Some);
@@ -663,14 +713,30 @@ pub async fn back_up_now(home: &Home, auth: &AuthenticatedClient) -> Result<Clou
     status_at(home, Utc::now()).await
 }
 
-/// Takes a Cloud backup with a new Backup key generation, as a rotation
-/// asks, if Cloud backup is on. Its success deletes the Cloud backups
-/// under older generations.
-pub async fn back_up_after_rotation(home: &Home, now: DateTime<Utc>) -> Result<Option<Attempt>> {
-    if !load(home).await?.enabled {
+/// Takes the Cloud backup a rotation owes, unless its retry hour hasn't
+/// come. While it is still owed afterwards (the backup or the deletion of
+/// older generations failed), it waits [`RETRY_AFTER`].
+async fn run_owed_rotation(
+    home: &Home,
+    row: &ScheduleRow,
+    now: DateTime<Utc>,
+) -> Result<Option<Attempt>> {
+    let current = crate::backup_key::current_generation(&home.db)
+        .await
+        .map_err(Error::internal)?;
+    if !row.owes_rotation_backup(current) || row.rotation_retry_at.is_some_and(|at| at > now) {
         return Ok(None);
     }
-    attempt(home, Occasion::OnDemand, now).await.map(Some)
+    let outcome = attempt(home, Occasion::Rotation, now).await?;
+    let still_owed = load(home).await?.owes_rotation_backup(current);
+    let retry_at = still_owed.then(|| now + RETRY_AFTER);
+    query(home, move |conn| {
+        diesel::update(schedule::table)
+            .set(schedule::rotation_retry_at.eq(retry_at))
+            .execute(conn)
+    })
+    .await?;
+    Ok(Some(outcome))
 }
 
 /// Runs the schedule every minute, and a Cloud backup for each new Backup
@@ -688,31 +754,24 @@ pub fn spawn(home: Home) {
     spawn_rotation_watch(home);
 }
 
-/// Takes a Cloud backup for each new Backup key generation, once Cloud
-/// backup is on. The generation it first sees isn't a rotation.
+/// Takes the Cloud backup a new Backup key generation owes straight away,
+/// rather than at the schedule's next minute. What is owed is kept in the
+/// schedule, so a failure or a restart leaves it to [`run_due`].
 pub fn spawn_rotation_watch(home: Home) {
     tokio::spawn(async move {
         let mut generations = home.backup_keys.subscribe();
-        let mut known = *generations.borrow_and_update();
+        generations.borrow_and_update();
         while generations.changed().await.is_ok() {
-            let current = *generations.borrow_and_update();
-            let rotated = matches!((known, current), (Some(before), Some(now)) if now > before);
-            known = current.or(known);
-            if !rotated {
-                continue;
-            }
-            // A nightly backup may be running; the rotation's backup waits.
-            loop {
-                match back_up_after_rotation(&home, Utc::now()).await {
-                    Err(error) if error.code == "backup_busy" => {
-                        tokio::time::sleep(CHECK_INTERVAL).await;
-                    }
-                    Err(error) => {
-                        tracing::warn!(error = %error.message, "the rotation's Cloud backup didn't run");
-                        break;
-                    }
-                    Ok(_) => break,
+            generations.borrow_and_update();
+            let owed = async {
+                let row = load(&home).await?;
+                if home.cloud_backups.running() {
+                    return Ok(None);
                 }
+                run_owed_rotation(&home, &row, Utc::now()).await
+            };
+            if let Err(error) = owed.await {
+                tracing::warn!(error = %error.message, "the rotation's Cloud backup didn't run");
             }
         }
     });
