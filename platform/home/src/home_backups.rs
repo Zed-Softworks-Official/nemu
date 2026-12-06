@@ -720,7 +720,12 @@ async fn take_piece(
             return Err(retirement_confirmation_required());
         }
         let key = backup_key::restore_key(home, &header, upload.supplied.take()).await?;
-        let carry_over = carry_over(home, &header.controller_id).await?;
+        let carry_over = carry_over(
+            home,
+            &header.controller_id,
+            upload.access_client_id.is_none(),
+        )
+        .await?;
         let (archive, pieces) = mpsc::channel(8);
         archive
             .send(Piece::Data(std::mem::take(prefix)))
@@ -1005,6 +1010,10 @@ struct CarryOver {
     /// restored Home moves past it.
     identity_epoch: u64,
     tombstones: Vec<crate::pairing::tombstones::ArchivedAccessClientTombstone>,
+    /// A Restore a Home onto an unclaimed Controller: the restored Home
+    /// tells how it went before anyone signs in ([`home_restore_outcome`]).
+    #[serde(default)]
+    home_restore: bool,
 }
 
 /// The settings key holding the restore the identity epoch was last raised
@@ -1016,7 +1025,7 @@ const EPOCH_RAISED_FOR_RESTORE_SETTING: &str = "identity_epoch_raised_for_restor
 /// the epoch that Controller runs at now, which only Convex knows: the
 /// backup may be older than its last restore in place (P3). Refuses rather
 /// than guess when Convex can't say.
-async fn carry_over(home: &Home, controller_id: &str) -> Result<Vec<u8>> {
+async fn carry_over(home: &Home, controller_id: &str, home_restore: bool) -> Result<Vec<u8>> {
     let retired_epoch = if controller_id == home.identity.controller_id {
         0
     } else {
@@ -1034,6 +1043,7 @@ async fn carry_over(home: &Home, controller_id: &str) -> Result<Vec<u8>> {
                 identity_epoch: crate::identity::identity_epoch_on(conn)?.max(retired_epoch),
                 tombstones: crate::pairing::tombstones::load_tombstones_on(conn)
                     .map_err(|e| e.to_string())?,
+                home_restore,
             })
         })
         .await
@@ -1157,11 +1167,29 @@ fn raise_identity_epoch_on(
     Ok(())
 }
 
-/// The last restore's outcome on an unclaimed Controller: a Restore a Home
-/// that failed brought the unclaimed Controller back.
+/// The last restore's outcome on an unclaimed Controller, where a Restore a
+/// Home that failed brought the unclaimed Controller back, or on the Home a
+/// Restore a Home just brought, which runs during the Archiver's health
+/// gate before it is kept.
 pub async fn home_restore_outcome(home: &Home) -> Result<Option<RestoreOutcome>> {
-    require_unclaimed(home).await?;
+    require_unclaimed_or_home_restored(home).await?;
     outcome(home).await
+}
+
+/// Refuses on a claimed Controller, unless its Home came from a Restore a
+/// Home: the Owner's client reads how that went before anyone signs in.
+pub(crate) async fn require_unclaimed_or_home_restored(home: &Home) -> Result<()> {
+    let Err(refused) = require_unclaimed(home).await else {
+        return Ok(());
+    };
+    match last_restore(home).await {
+        Ok(Some(last)) if was_home_restore(&last.carry_over) => Ok(()),
+        _ => Err(refused),
+    }
+}
+
+fn was_home_restore(carry_over: &[u8]) -> bool {
+    serde_json::from_slice::<CarryOver>(carry_over).is_ok_and(|carried| carried.home_restore)
 }
 
 /// The error an Owner's client reads for `error`. A newer Release names
