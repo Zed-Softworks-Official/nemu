@@ -1,0 +1,477 @@
+//! The concrete Archiver client: [`ArchiverControl`] over the host Archiver's
+//! Unix socket (ADR-0049). The wire is described in the `archiver` crate's
+//! `daemon` module.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+use std::time::Duration;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use nemu_home::archiver_control::{
+    ARCHIVER_UNAVAILABLE, ArchiverControl, ArchiverError, BackupDestination, BackupEvents,
+    BackupPrivateKey, BackupPublicKey, BackupSummary, RestoreSource, RestoreSummary,
+};
+use nemu_home::devices::Protocol;
+use serde_json::{Value, json};
+
+/// Default path of the Archiver socket inside the `nemu-core` container, in
+/// the same mount as the Updater's.
+pub const DEFAULT_ARCHIVER_SOCKET: &str = "/run/nemu-updater/archiver.sock";
+/// The longest the Archiver may go quiet during a backup.
+const BACKUP_SILENCE: Duration = Duration::from_secs(10 * 60);
+/// A restore answers once, after replacing the Home and its health gate.
+const RESTORE_TIMEOUT: Duration = Duration::from_secs(60 * 60);
+const DATA_PIECE: usize = 48 * 1024;
+
+pub struct SocketArchiver {
+    socket: PathBuf,
+}
+
+impl SocketArchiver {
+    pub fn new(socket: impl Into<PathBuf>) -> Self {
+        Self {
+            socket: socket.into(),
+        }
+    }
+
+    fn connect(&self, timeout: Duration) -> Result<UnixStream, ArchiverError> {
+        let stream = UnixStream::connect(&self.socket).map_err(|_| unavailable())?;
+        stream
+            .set_read_timeout(Some(timeout))
+            .map_err(|error| ArchiverError::Unavailable(error.to_string()))?;
+        Ok(stream)
+    }
+}
+
+fn unavailable() -> ArchiverError {
+    ArchiverError::Unavailable(ARCHIVER_UNAVAILABLE.to_string())
+}
+
+fn send(stream: &mut UnixStream, value: &Value) -> Result<(), ArchiverError> {
+    let mut line = value.to_string();
+    line.push('\n');
+    stream
+        .write_all(line.as_bytes())
+        .map_err(|error| ArchiverError::Unavailable(format!("the Archiver went away: {error}")))
+}
+
+fn read_line(reader: &mut BufReader<UnixStream>) -> Result<Value, ArchiverError> {
+    let mut line = String::new();
+    match reader.read_line(&mut line) {
+        Ok(0) => Err(ArchiverError::Unavailable(
+            "the Archiver hung up".to_string(),
+        )),
+        Ok(_) => serde_json::from_str(&line)
+            .map_err(|error| ArchiverError::Failed(format!("unreadable Archiver answer: {error}"))),
+        Err(error) => Err(ArchiverError::Unavailable(format!(
+            "the Archiver did not answer: {error}"
+        ))),
+    }
+}
+
+fn adapter(event: &Value) -> Option<Protocol> {
+    match event.get("adapter")?.as_str()? {
+        "zigbee" => Some(Protocol::Zigbee),
+        "matter" => Some(Protocol::Matter),
+        _ => None,
+    }
+}
+
+/// The error a `done` event or a refusal carries.
+fn error_of(answer: &Value) -> ArchiverError {
+    let error = answer.get("error").cloned().unwrap_or(Value::Null);
+    let message = error
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("the Archiver refused")
+        .to_string();
+    match error
+        .get("code")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+    {
+        "updateRunning" => ArchiverError::UpdateRunning,
+        "busy" => ArchiverError::Busy,
+        "inMaintenance" => ArchiverError::InMaintenance,
+        "tooLarge" => ArchiverError::TooLarge,
+        "releaseUnknown" => ArchiverError::ReleaseUnknown,
+        "newerRelease" => ArchiverError::NewerRelease {
+            platform_version: error
+                .get("platformVersion")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+        },
+        "wrongKey" => ArchiverError::WrongKey,
+        "notAnArchive" => ArchiverError::NotAnArchive,
+        "unsupportedFormat" => ArchiverError::UnsupportedFormat,
+        "damaged" => ArchiverError::Damaged,
+        "rolledBack" => ArchiverError::RolledBack(message),
+        "rollbackFailed" => ArchiverError::RollbackFailed(message),
+        _ => ArchiverError::Failed(message),
+    }
+}
+
+impl ArchiverControl for SocketArchiver {
+    fn backup(
+        &self,
+        key: &BackupPublicKey,
+        controller_id: &str,
+        destination: &BackupDestination,
+        events: &mut dyn BackupEvents,
+    ) -> Result<BackupSummary, ArchiverError> {
+        let mut stream = self.connect(BACKUP_SILENCE)?;
+        let mut reader = BufReader::new(stream.try_clone().map_err(|_| unavailable())?);
+        let output = match destination {
+            BackupDestination::Stream => json!({ "kind": "stream" }),
+            BackupDestination::Upload { url } => json!({ "kind": "upload", "url": url }),
+        };
+        send(
+            &mut stream,
+            &json!({
+                "op": "backup",
+                "publicKey": BASE64.encode(key.key),
+                "keyGeneration": key.generation,
+                "controllerId": controller_id,
+                "output": output,
+            }),
+        )?;
+        loop {
+            let event = read_line(&mut reader)?;
+            match event.get("event").and_then(Value::as_str) {
+                Some("blockDeviceManagement") => events.block_device_management(),
+                Some("pausingAdapter") => {
+                    if let Some(adapter) = adapter(&event) {
+                        events.pausing_adapter(adapter);
+                    }
+                }
+                Some("resumedAdapter") => {
+                    if let Some(adapter) = adapter(&event) {
+                        events.resumed_adapter(adapter);
+                    }
+                }
+                Some("data") => {
+                    let bytes = event
+                        .get("bytes")
+                        .and_then(Value::as_str)
+                        .and_then(|text| BASE64.decode(text).ok())
+                        .ok_or_else(|| ArchiverError::Failed("unreadable backup data".into()))?;
+                    // Hanging up makes the Archiver resume its adapters and stop.
+                    events.data(&bytes).map_err(ArchiverError::Failed)?;
+                    continue;
+                }
+                Some("done") => return summary_of(&event),
+                _ => return Err(error_of(&event)),
+            }
+            send(&mut stream, &json!({ "ack": true }))?;
+        }
+    }
+
+    fn restore(
+        &self,
+        key: BackupPrivateKey,
+        source: RestoreSource,
+    ) -> Result<RestoreSummary, ArchiverError> {
+        let mut stream = self.connect(RESTORE_TIMEOUT)?;
+        let input = match &source {
+            RestoreSource::Stream(_) => json!({ "kind": "stream" }),
+            RestoreSource::Download { url } => json!({ "kind": "download", "url": url }),
+        };
+        send(
+            &mut stream,
+            &json!({
+                "op": "restore",
+                "privateKey": BASE64.encode(key.secret()),
+                "keyGeneration": key.generation(),
+                "input": input,
+            }),
+        )?;
+        drop(key);
+        let writer = match source {
+            RestoreSource::Stream(archive) => {
+                let mut writer = stream.try_clone().map_err(|_| unavailable())?;
+                // The Archiver may answer before it has read everything, so
+                // the archive goes on its own thread.
+                Some(std::thread::spawn(move || {
+                    stream_archive(archive, &mut writer)
+                }))
+            }
+            RestoreSource::Download { .. } => None,
+        };
+        let answer = read_line(&mut BufReader::new(stream));
+        drop(writer);
+        let answer = answer?;
+        if answer.get("ok").and_then(Value::as_bool) != Some(true) {
+            return Err(error_of(&answer));
+        }
+        let restored = answer.get("restore").cloned().unwrap_or(Value::Null);
+        Ok(RestoreSummary {
+            platform_version: restored
+                .get("platformVersion")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string(),
+            migrated: restored
+                .get("migrated")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        })
+    }
+}
+
+fn stream_archive(mut archive: Box<dyn Read + Send>, writer: &mut UnixStream) {
+    let mut piece = vec![0u8; DATA_PIECE];
+    loop {
+        let read = match archive.read(&mut piece) {
+            Ok(0) | Err(_) => break,
+            Ok(read) => read,
+        };
+        if send(writer, &json!({ "data": BASE64.encode(&piece[..read]) })).is_err() {
+            return;
+        }
+    }
+    let _ = send(writer, &json!({ "end": true }));
+}
+
+fn summary_of(done: &Value) -> Result<BackupSummary, ArchiverError> {
+    if done.get("ok").and_then(Value::as_bool) != Some(true) {
+        return Err(error_of(done));
+    }
+    let backup = done.get("backup").cloned().unwrap_or(Value::Null);
+    let number = |name: &str| backup.get(name).and_then(Value::as_u64).unwrap_or(0);
+    Ok(BackupSummary {
+        bytes: number("bytes"),
+        created_at: number("createdAt"),
+        key_generation: u32::try_from(number("keyGeneration")).unwrap_or(0),
+        platform_version: backup
+            .get("platformVersion")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::os::unix::net::UnixListener;
+    use std::path::PathBuf;
+
+    use nemu_home::archiver_control::{
+        ArchiverControl, ArchiverError, BackupDestination, BackupEvents, BackupPrivateKey,
+        BackupPublicKey, RestoreSource,
+    };
+    use nemu_home::devices::Protocol;
+    use serde_json::{Value, json};
+
+    use super::SocketArchiver;
+
+    fn socket_path() -> PathBuf {
+        static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let dir = PathBuf::from(format!(
+            "/tmp/nemu-core-archiver-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("archiver.sock")
+    }
+
+    /// An Archiver that sends `script` one line at a time, reading one line
+    /// from Core after each line marked `true`. Returns every line Core sent.
+    fn fake_archiver(script: Vec<(Value, bool)>) -> (PathBuf, std::thread::JoinHandle<Vec<Value>>) {
+        let socket = socket_path();
+        let listener = UnixListener::bind(&socket).unwrap();
+        let handle = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut writer = stream;
+            let mut seen = Vec::new();
+            let read = |reader: &mut BufReader<_>, seen: &mut Vec<Value>| {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                seen.push(serde_json::from_str(&line).unwrap());
+            };
+            read(&mut reader, &mut seen);
+            for (line, answered) in script {
+                writer.write_all(format!("{line}\n").as_bytes()).unwrap();
+                if answered {
+                    read(&mut reader, &mut seen);
+                }
+            }
+            seen
+        });
+        (socket, handle)
+    }
+
+    #[derive(Default)]
+    struct Recorder {
+        events: Vec<String>,
+        data: Vec<u8>,
+    }
+
+    impl BackupEvents for Recorder {
+        fn block_device_management(&mut self) {
+            self.events.push("block".into());
+        }
+
+        fn pausing_adapter(&mut self, adapter: Protocol) {
+            self.events.push(format!("pausing {adapter}"));
+        }
+
+        fn resumed_adapter(&mut self, adapter: Protocol) {
+            self.events.push(format!("resumed {adapter}"));
+        }
+
+        fn data(&mut self, bytes: &[u8]) -> Result<(), String> {
+            self.data.extend_from_slice(bytes);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_backup_passes_each_event_on_acknowledges_it_and_gathers_the_archive() {
+        let (socket, archiver) = fake_archiver(vec![
+            (json!({ "event": "blockDeviceManagement" }), true),
+            (
+                json!({ "event": "pausingAdapter", "adapter": "zigbee" }),
+                true,
+            ),
+            (json!({ "event": "data", "bytes": "TkVNVQ==" }), false),
+            (
+                json!({ "event": "resumedAdapter", "adapter": "zigbee" }),
+                true,
+            ),
+            (json!({ "event": "data", "bytes": "SE9NRQ==" }), false),
+            (
+                json!({ "event": "done", "ok": true, "backup": {
+                    "bytes": 8, "createdAt": 1_700_000_000u64, "keyGeneration": 3,
+                    "platformVersion": "0.4.10",
+                }}),
+                false,
+            ),
+        ]);
+        let mut recorder = Recorder::default();
+
+        let summary = SocketArchiver::new(&socket)
+            .backup(
+                &BackupPublicKey {
+                    key: [9; 32],
+                    generation: 3,
+                },
+                "controller-1",
+                &BackupDestination::Stream,
+                &mut recorder,
+            )
+            .expect("backup");
+
+        assert_eq!(summary.bytes, 8);
+        assert_eq!(summary.key_generation, 3);
+        assert_eq!(summary.platform_version, "0.4.10");
+        assert_eq!(recorder.data, b"NEMUHOME");
+        assert_eq!(
+            recorder.events,
+            ["block", "pausing zigbee", "resumed zigbee"]
+        );
+        let seen = archiver.join().unwrap();
+        assert_eq!(seen[0]["op"], "backup");
+        assert_eq!(seen[0]["keyGeneration"], 3);
+        assert_eq!(seen[0]["controllerId"], "controller-1");
+        assert_eq!(seen[0]["output"]["kind"], "stream");
+        assert!(seen[0].get("privateKey").is_none());
+        assert_eq!(seen[1..], vec![json!({ "ack": true }); 3]);
+    }
+
+    #[test]
+    fn a_skipped_backup_says_an_update_is_running() {
+        let (socket, _archiver) = fake_archiver(vec![(
+            json!({ "event": "done", "ok": false, "error": {
+                "code": "updateRunning", "message": "skipped: Update running",
+            }}),
+            false,
+        )]);
+
+        let result = SocketArchiver::new(&socket).backup(
+            &BackupPublicKey {
+                key: [9; 32],
+                generation: 1,
+            },
+            "controller-1",
+            &BackupDestination::Upload {
+                url: "https://example.test/upload".into(),
+            },
+            &mut Recorder::default(),
+        );
+
+        assert_eq!(result, Err(ArchiverError::UpdateRunning));
+        assert_eq!(result.unwrap_err().to_string(), "skipped: Update running");
+    }
+
+    #[test]
+    fn a_restore_streams_the_archive_and_names_a_newer_release() {
+        let socket = socket_path();
+        let listener = UnixListener::bind(&socket).unwrap();
+        let archiver = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+            let request: Value = serde_json::from_str(&lines.next().unwrap().unwrap()).unwrap();
+            let mut data = Vec::new();
+            for line in lines {
+                let line: Value = serde_json::from_str(&line.unwrap()).unwrap();
+                if line["end"] == true {
+                    break;
+                }
+                data.push(line["data"].as_str().unwrap().to_string());
+            }
+            let mut writer = stream;
+            writer
+                .write_all(
+                    format!(
+                        "{}\n",
+                        json!({ "event": "done", "ok": false, "error": {
+                            "code": "newerRelease", "platformVersion": "0.5.0",
+                            "message": "newer",
+                        }})
+                    )
+                    .as_bytes(),
+                )
+                .unwrap();
+            (request, data)
+        });
+        let archive: Box<dyn Read + Send> = Box::new(&b"NEMUHOME archive"[..]);
+
+        let result = SocketArchiver::new(&socket).restore(
+            BackupPrivateKey::new([7; 32], 4),
+            RestoreSource::Stream(archive),
+        );
+
+        assert_eq!(
+            result,
+            Err(ArchiverError::NewerRelease {
+                platform_version: "0.5.0".into()
+            })
+        );
+        let (request, data) = archiver.join().unwrap();
+        assert_eq!(request["op"], "restore");
+        assert_eq!(request["keyGeneration"], 4);
+        assert_eq!(request["input"]["kind"], "stream");
+        assert_eq!(data, ["TkVNVUhPTUUgYXJjaGl2ZQ=="]);
+    }
+
+    #[test]
+    fn a_missing_archiver_is_unavailable() {
+        let result = SocketArchiver::new("/nonexistent/archiver.sock").backup(
+            &BackupPublicKey {
+                key: [9; 32],
+                generation: 1,
+            },
+            "controller-1",
+            &BackupDestination::Stream,
+            &mut Recorder::default(),
+        );
+        assert_eq!(result.unwrap_err().code(), "archiver_unavailable");
+    }
+}

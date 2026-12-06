@@ -130,6 +130,8 @@ services:
       # Host Log reader socket (ADR-0042), in the same mount. Only nemu-core
       # mounts it.
       NEMU_LOG_READER_SOCKET: /run/nemu-updater/logs.sock
+      # Host Archiver socket (ADR-0049), in the same mount.
+      NEMU_ARCHIVER_SOCKET: /run/nemu-updater/archiver.sock
       # The System status reads the device-tree model from here (NEM-236).
       NEMU_HOST_FIRMWARE: /run/nemu-host/firmware
       # The Health trend journal (NEM-249). Rollback snapshots copy Home data

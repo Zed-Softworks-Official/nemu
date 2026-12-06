@@ -341,6 +341,8 @@ pub fn home_on_host(pool: DbPool, controller_id: &str, host: Arc<dyn nemu_system
             encryption_key: ControllerEncryptionKey::generate(),
         }),
         updater: Arc::new(MissingUpdater),
+        archiver: Arc::new(crate::archiver_control::MissingArchiver),
+        backup_activity: Arc::default(),
         canary_convex: Arc::default(),
         trustworthy_time: Arc::default(),
         automations: Arc::default(),
