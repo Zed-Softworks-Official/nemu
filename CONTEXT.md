@@ -96,7 +96,7 @@ An offline secret that can authorize a new Owner Access Client when used from th
 _Avoid_: Backup password, backup passphrase
 
 **Home backup**:
-An encrypted archive containing the local identity, local data including retained History, adapter state, configuration, and release information needed to recreate the same Home. The same archive is either saved as a file by an Owner or kept as a Cloud backup.
+An encrypted archive containing the local identity, local data including retained History, adapter state, configuration, and release information needed to recreate the same Home. The same archive is either saved as a file by an Owner or kept as a Cloud backup. The Controller signs every Home backup with its identity key, and a Controller restores only a backup signed by the Controller it came from.
 _Avoid_: Snapshot, export
 
 **Backup key**:
