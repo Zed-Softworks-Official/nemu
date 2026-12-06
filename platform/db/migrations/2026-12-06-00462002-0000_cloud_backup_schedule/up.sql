@@ -19,7 +19,13 @@ CREATE TABLE cloud_backup_schedule (
     -- The Home-timezone date whose nightly backup has started.
     last_night DATE,
     -- When the failed nightly backup is tried once more.
-    retry_at TIMESTAMPTZ
+    retry_at TIMESTAMPTZ,
+    -- The Backup key generation the Cloud backups below were last deleted
+    -- under. A newer current generation owes a Cloud backup and that
+    -- deletion. NULL until a Cloud backup succeeds, and after switching off.
+    cleaned_generation INTEGER,
+    -- When an owed rotation backup that failed is tried again.
+    rotation_retry_at TIMESTAMPTZ
 );
 
 INSERT INTO cloud_backup_schedule (id) VALUES (TRUE);

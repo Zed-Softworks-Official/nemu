@@ -260,14 +260,19 @@ pub async fn ensure(state: &Home) -> Result<(), String> {
 /// Tells [`BackupKeyGenerations`] subscribers the current generation.
 /// Callers run it after a change that may have rotated the key commits.
 pub(crate) async fn announce(state: &Home) -> Result<(), String> {
-    let generation = with_conn(&state.db, |conn| {
+    let generation = current_generation(&state.db).await?;
+    state.backup_keys.announce(generation);
+    Ok(())
+}
+
+/// The current generation. `None` before the Home is claimed.
+pub(crate) async fn current_generation(pool: &DbPool) -> Result<Option<u32>, String> {
+    with_conn(pool, |conn| {
         current_on(conn)
             .map(|row| row.map(|row| row.generation()))
             .map_err(|e| format!("reading the Backup key failed: {e}"))
     })
-    .await?;
-    state.backup_keys.announce(generation);
-    Ok(())
+    .await
 }
 
 /// The current generation's public half: what the next backup is

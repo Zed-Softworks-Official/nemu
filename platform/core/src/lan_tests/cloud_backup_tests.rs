@@ -483,25 +483,7 @@ async fn a_new_backup_key_takes_a_cloud_backup_then_deletes_older_generations() 
     let (_, before) = owner_backup_key(&cloud.backups).await;
     nemu_home::cloud_backups::spawn_rotation_watch(cloud.home().state.clone());
 
-    // Demoting an Owner rotates the Backup key.
-    let household = &cloud.backups;
-    household
-        .home
-        .member(Some("owner-2"), "second@example.com", "owner", "active")
-        .await;
-    let second = super::fixture::pair(
-        &household.home,
-        83,
-        super::fixture::identity_body("owner-2", "second@example.com"),
-    )
-    .await;
-    let demoted = cloud
-        .ask(json!({
-            "type": "setMemberRole", "memberId": second.membership_id, "role": "member",
-        }))
-        .await;
-    assert_eq!(demoted["member"]["role"], "member", "{demoted}");
-    let (_, after) = owner_backup_key(&cloud.backups).await;
+    let after = rotate(&cloud).await;
     assert_eq!(after, before + 1);
 
     wait_for(|| {
@@ -519,6 +501,63 @@ async fn a_new_backup_key_takes_a_cloud_backup_then_deletes_older_generations() 
         recorded.iter().all(|upload| upload.key_generation == after),
         "{recorded:?}"
     );
+}
+
+/// Demotes a second Owner, which rotates the Backup key. Returns the new
+/// generation.
+async fn rotate(cloud: &Cloud) -> u32 {
+    let household = &cloud.backups;
+    household
+        .home
+        .member(Some("owner-2"), "second@example.com", "owner", "active")
+        .await;
+    let second = super::fixture::pair(
+        &household.home,
+        83,
+        super::fixture::identity_body("owner-2", "second@example.com"),
+    )
+    .await;
+    let demoted = cloud
+        .ask(json!({
+            "type": "setMemberRole", "memberId": second.membership_id, "role": "member",
+        }))
+        .await;
+    assert_eq!(demoted["member"]["role"], "member", "{demoted}");
+    owner_backup_key(&cloud.backups).await.1
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_rotations_cloud_backup_is_retried_until_older_generations_are_deleted() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let cloud = cloud_home(FakeCloud::entitled()).await;
+    cloud.switch_on().await;
+    assert_eq!(
+        cloud.run_at(berlin(5, 3, 30)).await,
+        Some(Attempt::Succeeded)
+    );
+    // No rotation watch runs: what is owed survives a restart.
+    let after = rotate(&cloud).await;
+    cloud.fail_next([failed_disk()]);
+
+    assert!(matches!(
+        cloud.run_at(berlin(5, 10, 0)).await,
+        Some(Attempt::Failed { .. })
+    ));
+    // The failed rotation backup waits an hour, like a nightly retry.
+    assert_eq!(cloud.run_at(berlin(5, 10, 30)).await, None);
+    assert_eq!(
+        cloud.run_at(berlin(5, 11, 0)).await,
+        Some(Attempt::Succeeded)
+    );
+    assert!(cloud.cloud.state.lock().unwrap().cleanups.contains(&after));
+    let recorded = cloud.cloud.recorded();
+    assert!(
+        recorded.iter().all(|upload| upload.key_generation == after),
+        "{recorded:?}"
+    );
+    // Nothing more is owed until the next night.
+    assert_eq!(cloud.run_at(berlin(5, 12, 0)).await, None);
 }
 
 #[tokio::test]
