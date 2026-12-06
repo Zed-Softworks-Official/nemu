@@ -37,6 +37,8 @@ COPY platform/log-reader/Cargo.toml platform/log-reader/
 COPY platform/log-reader/src platform/log-reader/src
 COPY platform/local-link/Cargo.toml platform/local-link/
 COPY platform/local-link/src platform/local-link/src
+COPY platform/archiver/Cargo.toml platform/archiver/
+COPY platform/archiver/src platform/archiver/src
 
 WORKDIR /src/platform
 
