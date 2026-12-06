@@ -1,5 +1,6 @@
 import type { ControllerFeature } from '@nemu/protocol'
 import {
+    ArchiveIcon,
     ComputerIcon,
     DoorOpenIcon,
     HomeIcon,
@@ -15,6 +16,8 @@ type NavigationItem = {
     href: string
     /** Shown only when the connected Controller announces this feature. */
     feature?: ControllerFeature
+    /** Shown only to the Home's Owners. */
+    ownersOnly?: true
 }
 
 export const navigation: NavigationItem[] = [
@@ -43,6 +46,12 @@ export const navigation: NavigationItem[] = [
         label: 'Energy',
         icon: ZapIcon,
         href: '/energy',
+    },
+    {
+        label: 'Backups',
+        icon: ArchiveIcon,
+        href: '/backups',
+        ownersOnly: true,
     },
     {
         label: 'System',

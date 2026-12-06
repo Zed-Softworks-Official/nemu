@@ -7,6 +7,7 @@ import {
     discardLegacyClientTokens,
     formatRequestedAt,
     getRememberedControllerId,
+    OLD_FILES_KEEP_OLD_KEY,
     useAccessClientApprovalDecisions,
     useController,
 } from '@nemu/controller'
@@ -79,6 +80,7 @@ export default function SettingsPage() {
     const router = useRouter()
     const { user } = useUser()
     const {
+        connection,
         status,
         reprobe,
         getMembers,
@@ -108,6 +110,9 @@ export default function SettingsPage() {
     const [members, setMembers] = useState<HouseholdMember[]>([])
     const [accessClients, setAccessClients] = useState<AccessClient[]>([])
     const [householdError, setHouseholdError] = useState<string | null>(null)
+    /** The Backup key rotated: an Owner stopped being one (ADR-0050). */
+    const [backupKeyRotated, setBackupKeyRotated] = useState(false)
+    const [busyRole, setBusyRole] = useState<string | null>(null)
     const [inviteEmail, setInviteEmail] = useState('')
     const [inviteHint, setInviteHint] = useState<string | null>(null)
     const [inviteError, setInviteError] = useState<string | null>(null)
@@ -138,6 +143,9 @@ export default function SettingsPage() {
             member.userId === user?.id || member.email.toLowerCase() === myEmail
     )
     const isOwner = me?.role === 'owner'
+    const ownerCount = members.filter(
+        (member) => member.role === 'owner' && member.status === 'active'
+    ).length
 
     const loadHousehold = useCallback(async () => {
         if (!connected) {
@@ -329,6 +337,10 @@ export default function SettingsPage() {
             // Removing a Member ends its Membership, and revoking a pending
             // one revokes the Invitation; the Controller publishes both.
             await removeMember(member.id)
+            // An Owner leaving makes the next Backup key generation.
+            if (member.role === 'owner' && member.status === 'active') {
+                setBackupKeyRotated(true)
+            }
             await loadHousehold()
         } catch (err) {
             setHouseholdError(
@@ -337,9 +349,44 @@ export default function SettingsPage() {
         }
     }
 
+    async function handleSetRole(
+        member: HouseholdMember,
+        role: HouseholdMember['role']
+    ) {
+        setBusyRole(member.id)
+        try {
+            await connection.setMemberRole(member.id, role)
+            // Demoting an Owner makes the next Backup key generation.
+            if (member.role === 'owner' && role === 'member') {
+                setBackupKeyRotated(true)
+            }
+            await loadHousehold()
+        } catch (err) {
+            setHouseholdError(
+                err instanceof Error ? err.message : 'Failed to change role'
+            )
+        } finally {
+            setBusyRole(null)
+        }
+    }
+
     async function handleRevoke(accessClientId: string) {
         try {
             await revokeAccessClient(accessClientId)
+            // So does revoking an Owner's Access Client.
+            const owner = accessClients.find(
+                (client) => client.id === accessClientId
+            )?.userId
+            if (
+                members.some(
+                    (member) =>
+                        member.role === 'owner' &&
+                        member.userId !== null &&
+                        member.userId === owner
+                )
+            ) {
+                setBackupKeyRotated(true)
+            }
             await loadHousehold()
         } catch (err) {
             setHouseholdError(
@@ -654,6 +701,13 @@ export default function SettingsPage() {
                             </CardDescription>
                         </CardHeader>
                         <CardContent className="space-y-4">
+                            {isOwner && backupKeyRotated ? (
+                                <p className="rounded-sm border border-border/80 bg-muted/30 p-3 text-xs">
+                                    The Home’s Backup key changed, so new
+                                    backups use the new key.{' '}
+                                    {OLD_FILES_KEEP_OLD_KEY}
+                                </p>
+                            ) : null}
                             {members.length === 0 ? (
                                 <p className="text-muted-foreground text-sm">
                                     {connected
@@ -667,10 +721,21 @@ export default function SettingsPage() {
                                             <Separator className="mb-4" />
                                         ) : null}
                                         <PersonRow
+                                            busy={busyRole === member.id}
+                                            canChangeRole={
+                                                isOwner &&
+                                                member.status === 'active' &&
+                                                // The last Owner stays one.
+                                                (member.role === 'member' ||
+                                                    ownerCount > 1)
+                                            }
                                             canRemove={
                                                 isOwner || member.id === me?.id
                                             }
                                             member={member}
+                                            onChangeRole={(role) =>
+                                                void handleSetRole(member, role)
+                                            }
                                             onRemove={() =>
                                                 void handleRemoveMember(member)
                                             }
@@ -952,27 +1017,51 @@ function deviceDetail(
 
 function PersonRow({
     member,
+    busy,
+    canChangeRole,
     canRemove,
+    onChangeRole,
     onRemove,
 }: {
     member: HouseholdMember
+    busy: boolean
+    canChangeRole: boolean
     canRemove: boolean
+    onChangeRole: (role: HouseholdMember['role']) => void
     onRemove: () => void
 }) {
+    const name = member.displayName || member.email
     return (
         <div className="flex items-center gap-3">
             <div className="flex size-8 items-center justify-center rounded-sm bg-muted text-muted-foreground">
                 <UsersIcon className="size-4" />
             </div>
             <div className="min-w-0 flex-1">
-                <p className="truncate font-medium text-sm">
-                    {member.displayName || member.email}
-                </p>
+                <p className="truncate font-medium text-sm">{name}</p>
                 <p className="truncate text-muted-foreground text-xs">
                     {member.email} · {member.role}
                     {member.status === 'pending' ? ' · pending' : ''}
                 </p>
             </div>
+            {canChangeRole ? (
+                <Button
+                    aria-label={
+                        member.role === 'owner'
+                            ? `Make ${name} a Member`
+                            : `Make ${name} an Owner`
+                    }
+                    disabled={busy}
+                    onClick={() =>
+                        onChangeRole(
+                            member.role === 'owner' ? 'member' : 'owner'
+                        )
+                    }
+                    size="sm"
+                    variant="ghost"
+                >
+                    {member.role === 'owner' ? 'Make Member' : 'Make Owner'}
+                </Button>
+            ) : null}
             {canRemove ? (
                 <Button onClick={onRemove} size="sm" variant="ghost">
                     Remove
