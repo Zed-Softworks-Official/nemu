@@ -202,7 +202,12 @@ describe('Restore a Home from a Cloud backup', () => {
     function unclaimed(cloud: FakeCloud) {
         const pairing = new FakePairingController({ cloud })
         const core = new FakeLinkController({ pairing })
-        const openLink = async () => {
+        // As on a real Local link, a link opens only to the Controller asked
+        // for: the restored Home answers as the backup's.
+        const openLink = async (controllerId: string) => {
+            if (controllerId !== pairing.answersAs) {
+                throw new ApiError('not_on_home_network', 'Not on this network')
+            }
             const link = new LocalLink(dataChannelPipe(core.connect()), {
                 handshakeTimeoutMs: 50,
             })
@@ -225,6 +230,7 @@ describe('Restore a Home from a Cloud backup', () => {
             convex: cloud.convex,
             api: cloud.api,
             backupId,
+            homeControllerId: HOME,
             key: { backupKey },
             previousControllerRetired: true,
             ...fast,
@@ -254,6 +260,7 @@ describe('Restore a Home from a Cloud backup', () => {
                 convex: cloud.convex,
                 api: cloud.api,
                 backupId,
+                homeControllerId: HOME,
                 key: { recoveryKey: RECOVERY_KEY },
                 previousControllerRetired: true,
                 ...fast,
@@ -267,15 +274,17 @@ describe('Restore a Home from a Cloud backup', () => {
     it('asks for no grant from a Controller that is not the one discovered', async () => {
         const cloud = new FakeCloud({ plan: 'supporter' })
         const backupId = cloud.store(HOME, new Uint8Array(4))
-        const { openLink } = unclaimed(cloud)
+        const { pairing, openLink } = unclaimed(cloud)
 
         await assert.rejects(
             restoreHomeFromCloudBackup({
                 controllerId: 'ctl_someone_else',
-                openLink,
+                // A link that reaches another Controller than the one asked for.
+                openLink: () => openLink(pairing.answersAs),
                 convex: cloud.convex,
                 api: cloud.api,
                 backupId,
+                homeControllerId: HOME,
                 key: { recoveryKey: RECOVERY_KEY },
                 previousControllerRetired: true,
                 ...fast,

@@ -29,14 +29,15 @@ import {
     HandshakeRefusal,
     type HomeRestoreResult,
     isNewFinishedRestore,
+    type OpenHomeRestoreLink,
     refuseIfUnpaired,
     restoreKeyFields,
     signedRefusal,
     type WaitForOutcomeOptions,
+    waitForHomeRestore,
     waitForOutcome,
 } from './home-backups.ts'
 import { pairingStartRefusal } from './local-pairing.ts'
-import type { LocalLink } from './transports/local-link.ts'
 
 /** A Cloud backup, as Convex shows it to the Home's Owners. */
 export type CloudBackup = {
@@ -201,11 +202,10 @@ export type RestoreHomeFromCloudInput = CloudSource &
     WaitForOutcomeOptions & {
         /** The unclaimed Controller, as discovery found it. */
         controllerId: string
-        /**
-         * Opens a Local link to it. Core restarts during the restore, which
-         * closes the link, so the outcome is read on a new one.
-         */
-        openLink: (signal?: AbortSignal) => Promise<LocalLink>
+        /** The Controller the backup is of: the restored Home answers as it. */
+        homeControllerId: string
+        /** Opens a Local link to the Controller `controllerId`. */
+        openLink: OpenHomeRestoreLink
         /**
          * The key that opens the backup: see `cloudBackupKeyFor`, or the
          * Recovery Key the Owner typed. It is sealed to the Controller's
@@ -230,7 +230,7 @@ export type RestoreHomeFromCloudInput = CloudSource &
 export async function restoreHomeFromCloudBackup(
     input: RestoreHomeFromCloudInput
 ): Promise<HomeRestoreResult> {
-    const link = await input.openLink(input.signal)
+    const link = await input.openLink(input.controllerId, input.signal)
     let previous: RestoreOutcome | null
     try {
         previous = (
@@ -279,43 +279,28 @@ export async function restoreHomeFromCloudBackup(
         link.close()
     }
     input.onStarted?.()
-    return await waitForOutcome(
-        async (): Promise<HomeRestoreResult | null> => {
-            const next = await input.openLink(input.signal)
-            try {
-                refusedDownload(
-                    (
-                        await askHandshake(
-                            next,
-                            { type: 'getHomeCloudRestoreProgress' },
-                            'cloudRestoreProgress'
-                        )
-                    ).progress
-                )
-                const { restore } = await askHandshake(
-                    next,
+    return await waitForHomeRestore(
+        input,
+        input.homeControllerId,
+        previous,
+        async (link) => {
+            refusedDownload(
+                (
+                    await askHandshake(
+                        link,
+                        { type: 'getHomeCloudRestoreProgress' },
+                        'cloudRestoreProgress'
+                    )
+                ).progress
+            )
+            return (
+                await askHandshake(
+                    link,
                     { type: 'getHomeRestoreOutcome' },
                     'restoreOutcome'
                 )
-                if (!isNewFinishedRestore(restore, previous)) return null
-                return restore.state === 'failed'
-                    ? restore
-                    : { state: 'restored' }
-            } catch (error) {
-                // The Controller has its Home back.
-                if (
-                    error instanceof HandshakeRefusal &&
-                    error.code === 'home_claimed'
-                ) {
-                    return { state: 'restored' }
-                }
-                throw error
-            } finally {
-                next.close()
-            }
+            ).restore
         },
-        (result): result is HomeRestoreResult => result !== null,
-        input,
         (error) =>
             error instanceof HandshakeRefusal ||
             error instanceof DownloadRefusal

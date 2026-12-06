@@ -483,14 +483,68 @@ export type HomeRestoreResult =
     | { state: 'restored' }
     | Extract<RestoreOutcome, { state: 'failed' }>
 
+/**
+ * Opens a Local link to the Controller `controllerId`. Core restarts during
+ * a Restore a Home, which closes the link, so the outcome is read on a new
+ * one: the restored Home answers as the backup's Controller, and a restore
+ * that fails brings the unclaimed one back.
+ */
+export type OpenHomeRestoreLink = (
+    controllerId: string,
+    signal?: AbortSignal
+) => Promise<LocalLink>
+
+/**
+ * Reads how a Restore a Home ended, each time on a new link: from the
+ * restored Home, as `homeControllerId`, or else from the unclaimed
+ * Controller a failed restore brought back. A restored Home answers
+ * `running` until the Archiver's health gate keeps it.
+ */
+export async function waitForHomeRestore(
+    input: WaitForOutcomeOptions & {
+        controllerId: string
+        openLink: OpenHomeRestoreLink
+    },
+    homeControllerId: string,
+    previous: RestoreOutcome | null,
+    read: (link: LocalLink) => Promise<RestoreOutcome | null>,
+    isRefusal: (error: unknown) => boolean
+): Promise<HomeRestoreResult> {
+    const controllers = [...new Set([homeControllerId, input.controllerId])]
+    return await waitForOutcome(
+        async (): Promise<HomeRestoreResult | null> => {
+            let unreached: unknown
+            for (const controllerId of controllers) {
+                let link: LocalLink
+                try {
+                    link = await input.openLink(controllerId, input.signal)
+                } catch (error) {
+                    unreached = error
+                    continue
+                }
+                try {
+                    const restore = await read(link)
+                    if (!isNewFinishedRestore(restore, previous)) return null
+                    return restore.state === 'failed'
+                        ? restore
+                        : { state: 'restored' }
+                } finally {
+                    link.close()
+                }
+            }
+            throw unreached
+        },
+        (result): result is HomeRestoreResult => result !== null,
+        input,
+        isRefusal
+    )
+}
+
 export type RestoreHomeInput = WaitForOutcomeOptions & {
     /** The unclaimed Controller, as discovery found it. */
     controllerId: string
-    /**
-     * Opens a Local link to it. Core restarts during the restore, which
-     * closes the link, so the outcome is read on a new one.
-     */
-    openLink: (signal?: AbortSignal) => Promise<LocalLink>
+    /** Opens a Local link to the Controller `controllerId`. */
+    openLink: OpenHomeRestoreLink
     file: Uint8Array
     /**
      * The key that opens the file: see `backupKeyFor`, or the Recovery Key
@@ -516,7 +570,11 @@ export type RestoreHomeInput = WaitForOutcomeOptions & {
 export async function restoreHomeOverLocalLink(
     input: RestoreHomeInput
 ): Promise<HomeRestoreResult> {
-    const link = await input.openLink(input.signal)
+    const header = readBackupHeader(input.file)
+    if (!header) {
+        throw new HandshakeRefusal('not_a_backup', 'This file is not a backup')
+    }
+    const link = await input.openLink(input.controllerId, input.signal)
     let previous: RestoreOutcome | null
     try {
         previous = (
@@ -571,34 +629,18 @@ export async function restoreHomeOverLocalLink(
         link.close()
     }
     input.onStarted?.()
-    return await waitForOutcome(
-        async (): Promise<HomeRestoreResult | null> => {
-            const next = await input.openLink(input.signal)
-            try {
-                const { restore } = await askHandshake(
-                    next,
+    return await waitForHomeRestore(
+        input,
+        header.controllerId,
+        previous,
+        async (link) =>
+            (
+                await askHandshake(
+                    link,
                     { type: 'getHomeRestoreOutcome' },
                     'restoreOutcome'
                 )
-                if (!isNewFinishedRestore(restore, previous)) return null
-                return restore.state === 'failed'
-                    ? restore
-                    : { state: 'restored' }
-            } catch (error) {
-                // The Controller has its Home back.
-                if (
-                    error instanceof HandshakeRefusal &&
-                    error.code === 'home_claimed'
-                ) {
-                    return { state: 'restored' }
-                }
-                throw error
-            } finally {
-                next.close()
-            }
-        },
-        (result): result is HomeRestoreResult => result !== null,
-        input,
+            ).restore,
         handshakeRefusal
     )
 }

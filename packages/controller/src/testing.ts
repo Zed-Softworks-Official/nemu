@@ -2522,10 +2522,20 @@ export { FakePairingController } from './fake-pairing-controller.ts'
 /**
  * Opens a Local link to an unclaimed fake Controller, as Restore a Home
  * does: each call is a new link, since Core restarts during the restore.
+ * Like a real Local link, it opens only to the Controller asked for, and
+ * the restored Home answers as the backup's.
  */
 export function fakeLocalLinkTo(
     pairing: FakePairingController
-): (signal?: AbortSignal) => Promise<LocalLink> {
+): (controllerId: string, signal?: AbortSignal) => Promise<LocalLink> {
     const core = new FakeLinkController({ pairing })
-    return async () => new LocalLink(dataChannelPipe(core.connect()))
+    return async (controllerId) => {
+        if (controllerId !== pairing.answersAs) {
+            throw new ApiError(
+                'not_on_home_network',
+                'No Local link opened to that Controller'
+            )
+        }
+        return new LocalLink(dataChannelPipe(core.connect()))
+    }
 }

@@ -612,9 +612,11 @@ export function HomeSessionProvider({
                 restoreHomeFromOwnedCloudBackup({
                     backup,
                     controllerId: target.controllerId,
-                    openLink: (signal) =>
+                    // The restored Home answers as the backup's Controller,
+                    // where the new one did.
+                    openLink: (controllerId, signal) =>
                         reachHome(
-                            target,
+                            { ...target, controllerId },
                             signal ?? new AbortController().signal
                         ),
                     convex: cloudBackups.convex,

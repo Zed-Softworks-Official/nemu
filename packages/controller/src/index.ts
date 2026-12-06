@@ -137,6 +137,7 @@ export {
     needsRestoreKey,
     needsRetirementConfirmation,
     newerReleaseToInstall,
+    type OpenHomeRestoreLink,
     type RestoreBackupFileInput,
     type RestoreHomeInput,
     type RestoreKey,
