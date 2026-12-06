@@ -512,6 +512,35 @@ describe('Uploading', () => {
     })
 })
 
+describe('Unrecorded uploads', () => {
+    // S4: an upload whose record never arrives (Core failed or stopped
+    // between the two) would stay in storage for good, up to 4 GiB each time.
+    test('the sweep deletes an upload nobody recorded once it is six hours old', async () => {
+        const t = setup()
+        await seedHome(t)
+        await setPlan(t, OWNER, 'supporter')
+        await optIn(t)
+        expect((await backUp(t)).status).toBe(200)
+        const recorded = (await backups(t))[0]?.storageId
+        const unrecorded = await storeArchive(t, 64, 9)
+
+        vi.advanceTimersByTime(6 * 60 * 60 * 1000 - 1_000)
+        await t.mutation(internal.cloudBackups.sweep, {})
+        await t.finishAllScheduledFunctions(vi.runAllTimers)
+        expect((await storedFiles(t)).map((file) => file._id).sort()).toEqual(
+            [recorded, unrecorded].sort()
+        )
+
+        vi.advanceTimersByTime(2_000)
+        const fresh = await storeArchive(t, 64, 3)
+        await t.mutation(internal.cloudBackups.sweep, {})
+        await t.finishAllScheduledFunctions(vi.runAllTimers)
+        expect((await storedFiles(t)).map((file) => file._id).sort()).toEqual(
+            [recorded, fresh].sort()
+        )
+    })
+})
+
 describe('Retention', () => {
     test('keeps the newest 2 for a Supporter Home', async () => {
         const t = setup()

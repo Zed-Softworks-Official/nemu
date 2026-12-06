@@ -280,11 +280,19 @@ export const reevaluateHome = internalMutation({
 
 const SWEEP_BATCH = 100
 const GRANT_CLEANUP_BATCH = 500
+const UNRECORDED_BATCH = 200
+/**
+ * How old an upload no Cloud backup records gets before the sweep deletes
+ * it. Core records an upload as soon as it finishes; one still unrecorded
+ * after this never will be.
+ */
+const UNRECORDED_GRACE_MS = 6 * 60 * 60 * 1000
 
 /**
  * The hourly sweep: re-evaluates every Home with a Cloud backup setting,
- * deletes the backups of a Home 30 days after it lapsed, and forgets
- * expired grants. Reschedules itself while Homes remain.
+ * deletes the backups of a Home 30 days after it lapsed, forgets expired
+ * grants, and starts [`sweepUnrecorded`]. Reschedules itself while Homes
+ * remain.
  */
 export const sweep = internalMutation({
     args: { cursor: v.optional(v.union(v.string(), v.null())) },
@@ -315,6 +323,45 @@ export const sweep = internalMutation({
                 )
                 .take(GRANT_CLEANUP_BATCH)
             for (const grant of expired) await ctx.db.delete(grant._id)
+            await ctx.scheduler.runAfter(
+                0,
+                internal.cloudBackups.sweepUnrecorded,
+                {}
+            )
+        }
+        return null
+    },
+})
+
+/**
+ * Deletes uploads no Cloud backup records, once they are older than
+ * `UNRECORDED_GRACE_MS` (S4): an upload whose record failed, or whose Core
+ * stopped before recording it, would otherwise stay in storage for good.
+ * Storage holds nothing but Cloud backup archives. Pages through the older
+ * files, rescheduling itself.
+ */
+export const sweepUnrecorded = internalMutation({
+    args: { cursor: v.optional(v.union(v.string(), v.null())) },
+    returns: v.null(),
+    handler: async (ctx, { cursor }) => {
+        const cutoff = Date.now() - UNRECORDED_GRACE_MS
+        const page = await ctx.db.system
+            .query('_storage')
+            .withIndex('by_creation_time', (q) => q.lt('_creationTime', cutoff))
+            .paginate({ cursor: cursor ?? null, numItems: UNRECORDED_BATCH })
+        for (const file of page.page) {
+            const recorded = await ctx.db
+                .query('cloudBackups')
+                .withIndex('by_storage', (q) => q.eq('storageId', file._id))
+                .first()
+            if (!recorded) await ctx.storage.delete(file._id)
+        }
+        if (!page.isDone) {
+            await ctx.scheduler.runAfter(
+                0,
+                internal.cloudBackups.sweepUnrecorded,
+                { cursor: page.continueCursor }
+            )
         }
         return null
     },
