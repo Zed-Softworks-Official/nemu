@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
-use crate::keys::{BackupPrivateKey, BackupPublicKey, agree, public_of};
+use crate::keys::{BackupPrivateKey, BackupPublicKey, agree, public_of, wipe};
 
 pub const MAGIC: &[u8; 8] = b"NEMUHOME";
 pub const FORMAT_VERSION: u32 = 1;
@@ -146,8 +146,9 @@ impl<W: Write> ArchiveWriter<W> {
         let mut salt = [0u8; 32];
         rand::rng().fill_bytes(&mut salt);
         let ephemeral_public = public_of(&ephemeral);
-        let shared = agree(&ephemeral, &recipient.key).ok_or(ArchiveError::WrongKey)?;
-        ephemeral.fill(0);
+        let shared = agree(&ephemeral, &recipient.key);
+        wipe(&mut ephemeral);
+        let mut shared = shared.ok_or(ArchiveError::WrongKey)?;
         let header = ArchiveHeader {
             format_version: FORMAT_VERSION,
             release: fields.release,
@@ -167,8 +168,10 @@ impl<W: Write> ArchiveWriter<W> {
         prefix.extend_from_slice(MAGIC);
         prefix.extend_from_slice(&length.to_be_bytes());
         prefix.extend_from_slice(&header_bytes);
+        let cipher = chunk_cipher(&shared, &salt, &ephemeral_public, &recipient.key);
+        wipe(&mut shared);
         let mut writer = Self {
-            cipher: chunk_cipher(&shared, &salt, &ephemeral_public, &recipient.key),
+            cipher,
             aad: header_digest(&header_bytes),
             counter: 0,
             buffer: Vec::with_capacity(CHUNK),
@@ -300,15 +303,17 @@ impl<R: Read> ArchiveReader<R> {
         let ephemeral = decode_32(&header.ephemeral_public_key)?;
         let salt = decode_32(&header.salt)?;
         let kept_check = decode_32(&header.key_check)?;
-        let shared = key.agree(&ephemeral).ok_or(ArchiveError::WrongKey)?;
+        let mut shared = key.agree(&ephemeral).ok_or(ArchiveError::WrongKey)?;
         let recipient = key.public_key().key;
         let check = key_check(&shared, &salt, &ephemeral, &recipient);
+        let cipher = chunk_cipher(&shared, &salt, &ephemeral, &recipient);
+        wipe(&mut shared);
         if !bool::from(check.ct_eq(&kept_check)) {
             return Err(ArchiveError::WrongKey);
         }
         let mut reader = Self {
             inner,
-            cipher: chunk_cipher(&shared, &salt, &ephemeral, &recipient),
+            cipher,
             aad: header_digest(header_bytes),
             counter: 0,
             plain: Vec::new(),
@@ -406,7 +411,7 @@ fn chunk_cipher(
 ) -> ChaCha20Poly1305 {
     let mut key = expand(KEY_INFO, shared, salt, ephemeral, recipient);
     let cipher = ChaCha20Poly1305::new(&key.into());
-    key.fill(0);
+    wipe(&mut key);
     cipher
 }
 

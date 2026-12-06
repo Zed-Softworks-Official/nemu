@@ -71,13 +71,9 @@ pub enum BackupDestination {
     Upload { url: String },
 }
 
-/// Where a restore reads the archive.
-pub enum RestoreSource {
-    /// From Core, such as a file an Owner sends over a Local link.
-    Stream(Box<dyn Read + Send>),
-    /// Downloaded by the Archiver, such as a Cloud backup.
-    Download { url: String },
-}
+/// The archive a restore reads, streamed from Core: a file an Owner sends
+/// over a Local link, or a Cloud backup Core downloads.
+pub type RestoreArchive = Box<dyn Read + Send>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupSummary {
@@ -235,7 +231,7 @@ pub trait ArchiverControl: Send + Sync {
     fn restore(
         &self,
         key: BackupPrivateKey,
-        source: RestoreSource,
+        archive: RestoreArchive,
         carry_over: &[u8],
         events: &mut dyn RestoreEvents,
     ) -> Result<RestoreSummary, ArchiverError>;
@@ -263,7 +259,7 @@ impl ArchiverControl for MissingArchiver {
     fn restore(
         &self,
         _key: BackupPrivateKey,
-        _source: RestoreSource,
+        _archive: RestoreArchive,
         _carry_over: &[u8],
         _events: &mut dyn RestoreEvents,
     ) -> Result<RestoreSummary, ArchiverError> {
@@ -313,14 +309,14 @@ pub async fn take_backup(
 pub async fn restore_backup(
     home: &Home,
     key: BackupPrivateKey,
-    source: RestoreSource,
+    archive: RestoreArchive,
     carry_over: Vec<u8>,
 ) -> Result<(), ArchiverError> {
     let archiver = Arc::clone(&home.archiver);
     let (accepted, on_accepted) = tokio::sync::oneshot::channel();
     let job = tokio::task::spawn_blocking(move || {
         let mut events = AcceptedEvent(Some(accepted));
-        archiver.restore(key, source, &carry_over, &mut events)
+        archiver.restore(key, archive, &carry_over, &mut events)
     });
     tokio::pin!(job);
     tokio::select! {

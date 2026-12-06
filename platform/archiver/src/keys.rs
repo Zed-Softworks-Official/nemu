@@ -51,12 +51,17 @@ impl std::fmt::Debug for BackupPrivateKey {
 
 impl Drop for BackupPrivateKey {
     fn drop(&mut self) {
-        for byte in self.secret.iter_mut() {
-            // SAFETY: `byte` is a valid, aligned, exclusive reference into `self.secret`.
-            unsafe { std::ptr::write_volatile(byte, 0) };
-        }
-        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
+        wipe(&mut self.secret);
     }
+}
+
+/// Zeroes key material in a way the compiler can't skip.
+pub(crate) fn wipe(bytes: &mut [u8]) {
+    for byte in bytes.iter_mut() {
+        // SAFETY: `byte` is a valid, aligned, exclusive reference into `bytes`.
+        unsafe { std::ptr::write_volatile(byte, 0) };
+    }
+    std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
 }
 
 pub(crate) fn agree(secret: &[u8; 32], public: &[u8; 32]) -> Option<[u8; 32]> {

@@ -17,7 +17,7 @@ use std::time::Duration;
 
 use nemu_home::archiver_control::{
     ArchiverControl, ArchiverError, BackupDestination, BackupEvents, BackupPrivateKey,
-    BackupSummary, LastRestore, RestoreEvents, RestoreSource, RestoreSummary, take_backup,
+    BackupSummary, LastRestore, RestoreArchive, RestoreEvents, RestoreSummary, take_backup,
 };
 use nemu_home::backup_key::BackupKeyHeader;
 use nemu_home::devices::{Device, DeviceType, Protocol};
@@ -91,7 +91,7 @@ impl ArchiverControl for ScriptedArchiver {
     fn restore(
         &self,
         _key: BackupPrivateKey,
-        _source: RestoreSource,
+        _archive: RestoreArchive,
         _carry_over: &[u8],
         _events: &mut dyn RestoreEvents,
     ) -> Result<RestoreSummary, ArchiverError> {

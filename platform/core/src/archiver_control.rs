@@ -11,7 +11,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use nemu_home::archiver_control::{
     ARCHIVER_UNAVAILABLE, ArchiverControl, ArchiverError, BackupDestination, BackupEvents,
-    BackupPrivateKey, BackupSummary, LastRestore, RestoreEvents, RestoreOutcome, RestoreSource,
+    BackupPrivateKey, BackupSummary, LastRestore, RestoreArchive, RestoreEvents, RestoreOutcome,
     RestoreSummary, StoredUpload,
 };
 use nemu_home::backup_key::BackupKeyHeader;
@@ -176,15 +176,11 @@ impl ArchiverControl for SocketArchiver {
     fn restore(
         &self,
         key: BackupPrivateKey,
-        source: RestoreSource,
+        archive: RestoreArchive,
         carry_over: &[u8],
         events: &mut dyn RestoreEvents,
     ) -> Result<RestoreSummary, ArchiverError> {
         let mut stream = self.connect(RESTORE_TIMEOUT)?;
-        let input = match &source {
-            RestoreSource::Stream(_) => json!({ "kind": "stream" }),
-            RestoreSource::Download { url } => json!({ "kind": "download", "url": url }),
-        };
         send(
             &mut stream,
             &json!({
@@ -192,21 +188,14 @@ impl ArchiverControl for SocketArchiver {
                 "privateKey": BASE64.encode(key.secret()),
                 "keyGeneration": key.generation(),
                 "carryOver": BASE64.encode(carry_over),
-                "input": input,
+                "input": { "kind": "stream" },
             }),
         )?;
         drop(key);
-        let writer = match source {
-            RestoreSource::Stream(archive) => {
-                let mut writer = stream.try_clone().map_err(|_| unavailable())?;
-                // The Archiver may answer before it has read everything, so
-                // the archive goes on its own thread.
-                Some(std::thread::spawn(move || {
-                    stream_archive(archive, &mut writer)
-                }))
-            }
-            RestoreSource::Download { .. } => None,
-        };
+        let mut writer = stream.try_clone().map_err(|_| unavailable())?;
+        // The Archiver may answer before it has read everything, so the
+        // archive goes on its own thread.
+        let writer = std::thread::spawn(move || stream_archive(archive, &mut writer));
         let mut reader = BufReader::new(stream);
         let answer = loop {
             match read_line(&mut reader) {
@@ -349,7 +338,7 @@ mod tests {
 
     use nemu_home::archiver_control::{
         ArchiverControl, ArchiverError, BackupDestination, BackupEvents, BackupPrivateKey,
-        LastRestore, RestoreEvents, RestoreOutcome, RestoreSource, StoredUpload,
+        LastRestore, RestoreEvents, RestoreOutcome, StoredUpload,
     };
     use nemu_home::backup_key::BackupKeyHeader;
     use nemu_home::devices::Protocol;
@@ -576,7 +565,7 @@ mod tests {
 
         let result = SocketArchiver::new(&socket).restore(
             BackupPrivateKey::new([7; 32], 4),
-            RestoreSource::Stream(archive),
+            archive,
             b"kept",
             &mut Accepted::default(),
         );
@@ -621,9 +610,7 @@ mod tests {
         let summary = SocketArchiver::new(&socket)
             .restore(
                 BackupPrivateKey::new([7; 32], 4),
-                RestoreSource::Download {
-                    url: "https://example.test/archive".into(),
-                },
+                Box::new(&b"NEMUHOME archive"[..]),
                 &[],
                 &mut accepted,
             )
