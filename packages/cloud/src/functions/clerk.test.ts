@@ -107,6 +107,15 @@ function subscription(
     }
 }
 
+function userDeleted(userId = OWNER, timestamp = Date.now()) {
+    return {
+        type: 'user.deleted',
+        object: 'event',
+        timestamp,
+        data: { id: userId, object: 'user', deleted: true },
+    }
+}
+
 async function planOf(t: TestConvex, accountId = OWNER) {
     return await t.run(async (ctx) => {
         const row = await ctx.db
@@ -166,12 +175,37 @@ describe('The Clerk webhook', () => {
             ])
         )
 
-        await deliver(t, {
-            type: 'user.deleted',
-            object: 'event',
-            data: { id: OWNER, deleted: true },
-        })
+        await deliver(t, userDeleted())
 
+        expect(await planOf(t)).toBeNull()
+    })
+
+    test('a Plan event older than the Account’s deletion does not bring its Plan back', async () => {
+        const t = setup()
+        const deletedAt = Date.now()
+        await deliver(
+            t,
+            subscription(
+                'subscription.created',
+                [{ status: 'active', slug: 'whale' }],
+                OWNER,
+                deletedAt - 120_000
+            )
+        )
+        await deliver(t, userDeleted(OWNER, deletedAt))
+
+        // Svix retries an event Clerk created before the deletion.
+        expect(
+            await deliver(
+                t,
+                subscription(
+                    'subscription.updated',
+                    [{ status: 'active', slug: 'whale' }],
+                    OWNER,
+                    deletedAt - 60_000
+                )
+            )
+        ).toEqual({ status: 200, body: { ok: true } })
         expect(await planOf(t)).toBeNull()
     })
 

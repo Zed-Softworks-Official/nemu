@@ -70,6 +70,11 @@ Plans come from Clerk Billing webhooks at `/clerk/webhook`:
 3. Check the plan slugs in `CLERK_PLAN_SLUGS` (`src/lib/plans.ts`) match
    the Clerk plans; any other slug counts as Community.
 
+Svix may deliver an event late, after a newer one, so a Plan event older
+than the stored Plan is ignored. `user.deleted` forgets the Account's Plan
+but keeps when Clerk deleted the Account (`deletedAccounts`, nothing else
+about it), so a Plan event from before the deletion can't bring it back.
+
 ## Migrations
 
 Deployments that ran an older release still hold data the current model
