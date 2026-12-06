@@ -319,8 +319,9 @@ pub(crate) enum ControllerRequest {
     },
     #[serde(rename = "getAutomationAttention")]
     GetAutomationAttention,
-    /// [`LocalLinkOnly`], Owner-only: the Backup key never goes through
-    /// Convex (ADR-0050).
+    /// Owner-only, on a Local link or over the Relay: Relay envelopes are
+    /// sealed end to end, so the Backup key never reaches Convex
+    /// (ADR-0050).
     #[serde(rename = "getBackupKey")]
     GetBackupKey,
     /// [`LocalLinkOnly`], Owner-only: its reply carries the new Recovery
