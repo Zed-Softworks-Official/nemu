@@ -58,7 +58,7 @@ impl FakeConvex {
         self.latest.lock().unwrap().get(membership_id).cloned()
     }
 
-    fn received(&self) -> Vec<MembershipProjection> {
+    pub(super) fn received(&self) -> Vec<MembershipProjection> {
         self.received.lock().unwrap().clone()
     }
 }

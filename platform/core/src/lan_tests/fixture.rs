@@ -25,10 +25,11 @@ use nemu_api::ApiState;
 use nemu_db::models::Member;
 use nemu_db::schema::{access_clients, members, relay_replay_windows, settings};
 use nemu_home::identity::REGISTERED_CONTROLLER_ID_SETTING;
-use nemu_home::pairing::exchange::{RECOVERY_KEY_SETTING, bind_access_client};
+use nemu_home::pairing::exchange::bind_access_client;
 use nemu_home::pairing::members::{
     activate_member, count_members, find_member_by_email, find_member_by_user_id, insert_member,
 };
+use nemu_home::pairing::recovery_key::OWNER_RECOVERY_SECRET_SETTING;
 use nemu_home::relay_crypto::cpace::PartyKeys;
 use nemu_home::relay_crypto::envelope::{
     RequestHeader, RequestKeys, SealedRequest, SealedResponse, open_response, seal_request,
@@ -53,7 +54,7 @@ pub(super) async fn empty_home() -> DbPool {
         // Tests that restore a Home raise the epoch; every Home starts at 1.
         diesel::delete(settings::table.find(nemu_relay::handler::IDENTITY_EPOCH_SETTING))
             .execute(conn)?;
-        diesel::delete(settings::table.find(RECOVERY_KEY_SETTING)).execute(conn)
+        diesel::delete(settings::table.find(OWNER_RECOVERY_SECRET_SETTING)).execute(conn)
     })
     .await
     .unwrap()

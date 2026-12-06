@@ -15,6 +15,7 @@ description = "The shared Relay crypto wire vectors: public test keys, and secre
 paths = [
     '''^packages/protocol/testdata/relay-crypto/vectors\.json$''',
     '''^packages/protocol/testdata/relay-crypto/local-link-answers\.json$''',
+    '''^packages/protocol/testdata/relay-crypto/recovery-keys\.json$''',
 ]
 
 [[allowlists]]

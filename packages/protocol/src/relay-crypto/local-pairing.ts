@@ -61,6 +61,7 @@ import {
     setupBaseReceiver,
     setupBaseSender,
 } from './hpke.ts'
+import { FIRST_OWNER_EXPORT } from './recovery-key.ts'
 import {
     acceptableSigningKey,
     type Ed25519Signer,
@@ -295,12 +296,24 @@ export type SealPairRequestInput = {
 export async function sealPairRequest(
     input: SealPairRequestInput
 ): Promise<SealedPairRequest> {
+    return (await sealPairRequestKeepingReplyKey(input)).sealed
+}
+
+/**
+ * `sealPairRequest`, also returning the reply key: exported from the
+ * request's HPKE context (`FIRST_OWNER_EXPORT`), so only this Access Client
+ * and the Controller know it. A First-Owner claim's reply carries the
+ * Recovery Key sealed under it. Never send it anywhere.
+ */
+export async function sealPairRequestKeepingReplyKey(
+    input: SealPairRequestInput
+): Promise<{ sealed: SealedPairRequest; replyKey: Uint8Array }> {
     const { start, request } = input
     if (!inBounds(request)) throw new LocalPairingError('malformed')
     const proof = await input.accessClientSigner.sign(
         pairProofMessage(start, request)
     )
-    return sealPairRequestPayload(
+    return sealPayload(
         start,
         encodePairRequestPayload(start, request, proof),
         input.ikmE
@@ -316,6 +329,14 @@ export function sealPairRequestPayload(
     payload: Uint8Array,
     ikmE?: Uint8Array
 ): SealedPairRequest {
+    return sealPayload(start, payload, ikmE).sealed
+}
+
+function sealPayload(
+    start: PairingStart,
+    payload: Uint8Array,
+    ikmE?: Uint8Array
+): { sealed: SealedPairRequest; replyKey: Uint8Array } {
     let sender: ReturnType<typeof setupBaseSender>
     try {
         sender = setupBaseSender(start.encryptionKey, PAIR_REQUEST_INFO, ikmE)
@@ -325,9 +346,12 @@ export function sealPairRequestPayload(
     }
     const ciphertext = sender.context.seal(pairingStartMessage(start), payload)
     return {
-        runId: start.runId,
-        enc: b64urlEncode(sender.enc),
-        ciphertext: b64urlEncode(ciphertext),
+        sealed: {
+            runId: start.runId,
+            enc: b64urlEncode(sender.enc),
+            ciphertext: b64urlEncode(ciphertext),
+        },
+        replyKey: sender.context.export(FIRST_OWNER_EXPORT, 32),
     }
 }
 
@@ -341,6 +365,19 @@ export function openPairRequest(
     start: PairingStart,
     controllerEncryptionSecret: Uint8Array
 ): PairRequest {
+    return openPairRequestKeepingReplyKey(
+        sealed,
+        start,
+        controllerEncryptionSecret
+    ).request
+}
+
+/** `openPairRequest`, also returning the request's reply key. */
+export function openPairRequestKeepingReplyKey(
+    sealed: unknown,
+    start: PairingStart,
+    controllerEncryptionSecret: Uint8Array
+): { request: PairRequest; replyKey: Uint8Array } {
     const parsed = sealedPairRequestSchema.safeParse(sealed)
     if (!parsed.success) throw new LocalPairingError('malformed')
     if (parsed.data.runId !== start.runId) {
@@ -352,12 +389,15 @@ export function openPairRequest(
         throw new LocalPairingError('malformed')
     }
     let payload: Uint8Array
+    let replyKey: Uint8Array
     try {
-        payload = setupBaseReceiver(
+        const context = setupBaseReceiver(
             enc,
             controllerEncryptionSecret,
             PAIR_REQUEST_INFO
-        ).open(pairingStartMessage(start), ciphertext)
+        )
+        payload = context.open(pairingStartMessage(start), ciphertext)
+        replyKey = context.export(FIRST_OWNER_EXPORT, 32)
     } catch (error) {
         if (error instanceof HpkeError) {
             throw new LocalPairingError('decrypt_failed')
@@ -414,7 +454,7 @@ export function openPairRequest(
     ) {
         throw new LocalPairingError('bad_signature')
     }
-    return request
+    return { request, replyKey }
 }
 
 // ---------------------------------------------------------------------------

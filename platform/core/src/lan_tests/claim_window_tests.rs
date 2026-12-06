@@ -262,10 +262,22 @@ async fn a_refused_bind_leaves_the_home_unclaimed_with_its_window_open() {
             signing_key: keys.signing_key,
             encryption_key: keys.encryption_key,
         },
+        &[0; 32],
     )
     .await
     .expect_err("tombstoned keys are refused");
     assert_eq!(refused_claim.code, "tombstoned_access_client");
+    // Nor did the claim's Recovery Key: a retried claim makes the one the
+    // Owner sees.
+    assert_eq!(
+        nemu_home::identity::read_setting(
+            &home.state.db,
+            nemu_home::pairing::recovery_key::OWNER_RECOVERY_SECRET_SETTING
+        )
+        .await
+        .unwrap(),
+        None
+    );
 
     // Nothing of the claim committed: no Owner, and the window is open.
     assert!(status_line(&home).await.starts_with("open until "));

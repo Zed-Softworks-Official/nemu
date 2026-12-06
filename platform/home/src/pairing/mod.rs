@@ -6,6 +6,7 @@ pub mod exchange;
 pub mod invitations;
 pub mod members;
 pub mod outbox;
+pub mod recovery_key;
 pub mod revocations;
 pub mod routing;
 pub mod signed;
