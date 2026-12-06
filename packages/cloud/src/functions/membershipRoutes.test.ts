@@ -60,6 +60,7 @@ function projection(
         membershipId: 'membership-1',
         accountId: USER_ID,
         state: 'active',
+        role: 'owner',
         sequence: 1,
         accessClientIds: overrides.state === 'ended' ? [] : ['access-client-1'],
         ...overrides,
@@ -120,7 +121,7 @@ afterEach(() => {
 })
 
 describe('Publishing Membership routing projections', () => {
-    test('a signed projection is stored as routing facts and its signature, nothing else', async () => {
+    test('a signed projection is stored as routing facts, its role and its signature, nothing else', async () => {
         const { t } = setup()
         await seedController(t)
         const projectionSigned = await signed()
@@ -140,6 +141,7 @@ describe('Publishing Membership routing projections', () => {
             'controllerId',
             'identityEpoch',
             'membershipId',
+            'role',
             'sequence',
             'signature',
             'state',
@@ -166,6 +168,12 @@ describe('Publishing Membership routing projections', () => {
                 signed: tampered,
             })
         ).toEqual({ status: 403, body: { error: 'bad_signature' } })
+        const promoted = await signed({ role: 'member' })
+        promoted.projection.role = 'owner'
+        expect(await publish(t, { signed: promoted })).toEqual({
+            status: 403,
+            body: { error: 'bad_signature' },
+        })
         expect(await routes(t)).toEqual([])
     })
 
@@ -178,7 +186,10 @@ describe('Publishing Membership routing projections', () => {
             await publish(t, {
                 signed: {
                     ...good,
-                    projection: { ...good.projection, role: 'owner' },
+                    projection: {
+                        ...good.projection,
+                        email: 'owner@example.com',
+                    },
                 },
             })
         ).toEqual({ status: 400, body: { error: 'malformed' } })

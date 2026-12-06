@@ -41,7 +41,8 @@ export default defineSchema({
 
     /**
      * Signed Membership routing projections (ADR-0005, NEM-133): the latest
-     * one per Membership, as the Controller signed it. Routing facts only.
+     * one per Membership, as the Controller signed it. Routing facts and the
+     * role only.
      * Relay routes on these, and an Account's Homes are its active ones.
      */
     membershipRoutes: defineTable({
@@ -51,6 +52,13 @@ export default defineSchema({
         /** The Account's identity reference (its Clerk subject). */
         accountId: v.string(),
         state: v.union(v.literal('active'), v.literal('ended')),
+        /**
+         * The Membership's role (NEM-462): a Home's Cloud backup entitlement
+         * is the best Plan among its Owners. Optional only for rows signed
+         * before projections named it; Core republishes every active
+         * Membership with its role.
+         */
+        role: v.optional(v.union(v.literal('owner'), v.literal('member'))),
         sequence: v.number(),
         /**
          * The Membership's Access Clients, which alone may use Relay for

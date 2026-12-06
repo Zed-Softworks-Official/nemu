@@ -990,6 +990,7 @@ export async function buildRelayCryptoVectors() {
         membershipId: grant.membershipId,
         accountId: 'user_2abc',
         state: 'active',
+        role: 'owner',
         sequence: 7,
         accessClientIds: [grant.accessClientId, 'ac_tablet'].sort(),
     }
@@ -1005,6 +1006,10 @@ export async function buildRelayCryptoVectors() {
     )
     const signedEnded = await signMembershipProjection(
         endedProjection,
+        signer(controller)
+    )
+    const signedMember = await signMembershipProjection(
+        { ...activeProjection, role: 'member', sequence: 9 },
         signer(controller)
     )
     const forgedProjection = await signMembershipProjection(
@@ -1164,6 +1169,7 @@ export async function buildRelayCryptoVectors() {
         membershipProjections: [
             { name: 'active Membership', signed: signedActive },
             { name: 'ended Membership', signed: signedEnded },
+            { name: 'active Member', signed: signedMember },
         ],
         /** Signed by `keys.controller` (NEM-135). */
         invitationProjections: [
@@ -1557,6 +1563,17 @@ export async function buildRelayCryptoVectors() {
                     expectedError: 'bad_signature',
                 },
                 {
+                    name: 'with its role rewritten',
+                    signed: {
+                        ...signedMember,
+                        projection: {
+                            ...signedMember.projection,
+                            role: 'owner',
+                        },
+                    },
+                    expectedError: 'bad_signature',
+                },
+                {
                     name: 'with an Access Client added',
                     signed: {
                         ...signedActive,
@@ -1607,7 +1624,10 @@ export async function buildRelayCryptoVectors() {
                     name: 'with an extra field',
                     signed: {
                         ...signedActive,
-                        projection: { ...activeProjection, role: 'owner' },
+                        projection: {
+                            ...activeProjection,
+                            email: 'owner@example.com',
+                        },
                     },
                     expectedError: 'malformed',
                 },
