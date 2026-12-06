@@ -10,6 +10,7 @@ pub enum Service {
     Matter,
     Updater,
     LogReader,
+    Archiver,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,7 +20,7 @@ pub enum Origin {
 }
 
 impl Service {
-    pub const ALL: [Service; 7] = [
+    pub const ALL: [Service; 8] = [
         Service::Core,
         Service::Postgresql,
         Service::MqttBroker,
@@ -27,6 +28,7 @@ impl Service {
         Service::Matter,
         Service::Updater,
         Service::LogReader,
+        Service::Archiver,
     ];
 
     pub fn origin(self) -> Origin {
@@ -38,13 +40,22 @@ impl Service {
             Service::Matter => Origin::Compose("nemu-matter"),
             Service::Updater => Origin::Journald("nemu-updater.service"),
             Service::LogReader => Origin::Journald("nemu-logs.service"),
+            Service::Archiver => Origin::Journald("nemu-archiver.service"),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Service;
+    use super::{Origin, Service};
+
+    #[test]
+    fn reads_the_archiver_from_its_journal() {
+        assert_eq!(
+            Service::Archiver.origin(),
+            Origin::Journald("nemu-archiver.service")
+        );
+    }
 
     /// Core's `LoggedService` and the protocol's `loggedServiceSchema` read
     /// the same file.

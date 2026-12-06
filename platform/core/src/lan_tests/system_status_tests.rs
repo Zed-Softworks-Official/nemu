@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 
 use super::fake_convex::FakeConvex;
 use super::fixture::{CONTROLLER_ID, Client, Home, body_of, identity_body, pair};
+use super::home_backup_tests::with_archiver;
 use nemu_home::relay_crypto::envelope::{RequestHeader, open_response, seal_request};
 use nemu_relay::handler::{INITIAL_IDENTITY_EPOCH, RequestPath, handle_sealed_request};
 
@@ -218,6 +219,7 @@ async fn an_owner_and_a_member_get_the_same_system_status() {
             ("matter", "down", "critical"),
             ("updater", "down", "critical"),
             ("logReader", "down", "critical"),
+            ("archiver", "down", "critical"),
         ]
     );
 }
@@ -427,6 +429,23 @@ async fn a_service_status_change_moves_its_since() {
     assert_eq!(changed["services"][3]["status"], "up");
     assert!(since(&changed, "zigbee") >= down_since + Duration::minutes(10));
     assert_eq!(since(&changed, "matter"), since(&first, "matter"));
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn the_archiver_is_up_while_it_answers() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let mut household = household().await;
+    assert_eq!(
+        service(&household.status().await, "archiver")["status"],
+        "down"
+    );
+
+    household.home = with_archiver(household.home).0;
+    let status = household.status().await;
+    let report = service(&status, "archiver");
+    assert_eq!(report["status"], "up");
+    assert_eq!(report["level"], "ok");
 }
 
 /// An Updater that only answers the host clock's NTP synchronization.

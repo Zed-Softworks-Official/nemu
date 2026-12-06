@@ -8,8 +8,11 @@
 
 use std::io::Read;
 use std::sync::Arc;
+use std::sync::PoisonError;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
+use tokio::sync::watch;
 
 use crate::backup_key::BackupKeyHeader;
 use crate::devices::Protocol;
@@ -198,6 +201,9 @@ pub trait ArchiverControl: Send + Sync {
 
     /// The last restore, or `None` if it never ran one.
     fn last_restore(&self) -> Result<Option<LastRestore>, ArchiverError>;
+
+    /// Whether the Archiver answers at all, for its System status.
+    fn answers(&self) -> bool;
 }
 
 pub const ARCHIVER_UNAVAILABLE: &str = "the Archiver is not available";
@@ -228,6 +234,10 @@ impl ArchiverControl for MissingArchiver {
 
     fn last_restore(&self) -> Result<Option<LastRestore>, ArchiverError> {
         Err(ArchiverError::Unavailable(ARCHIVER_UNAVAILABLE.to_string()))
+    }
+
+    fn answers(&self) -> bool {
+        false
     }
 }
 
@@ -305,6 +315,74 @@ pub async fn last_restore(home: &Home) -> Result<Option<LastRestore>, ArchiverEr
     last_restore_from(&home.archiver).await
 }
 
+/// The longest a System status read waits for the Archiver's ping, even
+/// when its socket never lets the connection through.
+const ANSWER_DEADLINE: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// The ping that is out, if any. A reader that arrives while one is out
+/// waits for its answer instead of starting another.
+static IN_FLIGHT: std::sync::Mutex<Option<watch::Receiver<Option<bool>>>> =
+    std::sync::Mutex::new(None);
+/// Set while a ping's blocking job runs. A ping stuck past its deadline
+/// keeps its thread, so no other starts until it returns.
+static PING_OUT: AtomicBool = AtomicBool::new(false);
+
+/// Clears [`PING_OUT`] however the ping ends, a panic included.
+struct PingOut;
+
+impl Drop for PingOut {
+    fn drop(&mut self) {
+        PING_OUT.store(false, Ordering::Release);
+    }
+}
+
+/// Whether the Archiver answers its ping, asked off the runtime. Readers
+/// that overlap share one ping, so each waits at most its deadline. While
+/// an earlier ping is still stuck, it doesn't answer.
+pub async fn answers(archiver: &Arc<dyn ArchiverControl>) -> bool {
+    let mut answer = {
+        let mut in_flight = IN_FLIGHT.lock().unwrap_or_else(PoisonError::into_inner);
+        match in_flight.as_ref() {
+            // A ping whose task ended without answering (runtime shutdown)
+            // is replaced.
+            Some(answer) if answer.has_changed().is_ok() => answer.clone(),
+            _ => {
+                let (send, answer) = watch::channel(None);
+                *in_flight = Some(answer.clone());
+                // Spawned, so a reader that goes away doesn't end the ping.
+                tokio::spawn(ping(Arc::clone(archiver), send));
+                answer
+            }
+        }
+    };
+    matches!(
+        answer
+            .wait_for(Option::is_some)
+            .await
+            .map(|answered| *answered),
+        Ok(Some(true))
+    )
+}
+
+async fn ping(archiver: Arc<dyn ArchiverControl>, send: watch::Sender<Option<bool>>) {
+    let answered = if PING_OUT.swap(true, Ordering::AcqRel) {
+        false
+    } else {
+        let out = PingOut;
+        let ping = tokio::task::spawn_blocking(move || {
+            let _out = out;
+            archiver.answers()
+        });
+        matches!(
+            tokio::time::timeout(ANSWER_DEADLINE, ping).await,
+            Ok(Ok(true))
+        )
+    };
+    // Readers from now on start a fresh ping.
+    *IN_FLIGHT.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    let _ = send.send(Some(answered));
+}
+
 /// [`last_restore`], from `archiver`.
 pub async fn last_restore_from(
     archiver: &Arc<dyn ArchiverControl>,
@@ -343,5 +421,79 @@ impl BackupEvents for HomeBackupEvents {
         self.identity
             .sign(&nemu_backup_format::signed_message(digest))
             .to_bytes()
+    }
+}
+
+#[cfg(test)]
+mod answer_tests {
+    use std::sync::{Arc, Mutex, mpsc};
+
+    use super::*;
+
+    /// An Archiver whose ping answers `true` only once released, as when
+    /// it is slow, or never, as when its socket stops accepting.
+    struct GatedArchiver(Mutex<mpsc::Receiver<()>>);
+
+    impl ArchiverControl for GatedArchiver {
+        fn backup(
+            &self,
+            _: &BackupKeyHeader,
+            _: &BackupDestination,
+            _: &mut dyn BackupEvents,
+        ) -> Result<BackupSummary, ArchiverError> {
+            unreachable!()
+        }
+        fn restore(
+            &self,
+            _: BackupPrivateKey,
+            _: RestoreArchive,
+            _: &[u8],
+            _: &mut dyn RestoreEvents,
+        ) -> Result<RestoreSummary, ArchiverError> {
+            unreachable!()
+        }
+        fn last_restore(&self) -> Result<Option<LastRestore>, ArchiverError> {
+            unreachable!()
+        }
+        fn answers(&self) -> bool {
+            self.0.lock().unwrap().recv().is_ok()
+        }
+    }
+
+    fn gated() -> (mpsc::Sender<()>, Arc<dyn ArchiverControl>) {
+        let (release, gate) = mpsc::channel();
+        (release, Arc::new(GatedArchiver(Mutex::new(gate))))
+    }
+
+    /// The statics are shared, so the cases run in order.
+    #[tokio::test]
+    async fn overlapping_readers_share_one_ping_and_a_stuck_one_is_not_repeated() {
+        // The first ping since start, slow but healthy: a reader that
+        // overlaps it gets its answer, up, and starts no second ping.
+        let (release, archiver) = gated();
+        let first = tokio::spawn({
+            let archiver = Arc::clone(&archiver);
+            async move { answers(&archiver).await }
+        });
+        while !PING_OUT.load(Ordering::Acquire) {
+            tokio::task::yield_now().await;
+        }
+        let second = tokio::spawn({
+            let archiver = Arc::clone(&archiver);
+            async move { answers(&archiver).await }
+        });
+        tokio::task::yield_now().await;
+        release.send(()).unwrap();
+        assert!(first.await.unwrap(), "the first reader");
+        assert!(second.await.unwrap(), "the overlapping reader");
+
+        // A ping that never returns: down after its deadline, and a later
+        // reader starts no second ping while it is stuck.
+        let (release, archiver) = gated();
+        assert!(!answers(&archiver).await);
+        let stuck = Arc::strong_count(&archiver);
+        assert!(!answers(&archiver).await, "still stuck");
+        assert_eq!(Arc::strong_count(&archiver), stuck, "no second ping");
+        release.send(()).unwrap();
     }
 }

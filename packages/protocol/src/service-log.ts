@@ -16,6 +16,7 @@ export const loggedServiceSchema = z.enum([
     'matter',
     'updater',
     'logReader',
+    'archiver',
 ])
 export type LoggedService = z.infer<typeof loggedServiceSchema>
 

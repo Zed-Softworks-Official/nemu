@@ -101,6 +101,9 @@ impl ArchiverControl for ScriptedArchiver {
     fn last_restore(&self) -> Result<Option<LastRestore>, ArchiverError> {
         Ok(None)
     }
+    fn answers(&self) -> bool {
+        true
+    }
 }
 
 struct Backing {

@@ -25,6 +25,9 @@ pub const DEFAULT_ARCHIVER_SOCKET: &str = "/run/nemu-updater/archiver.sock";
 const BACKUP_SILENCE: Duration = Duration::from_secs(10 * 60);
 /// A quick question, such as the last restore's outcome.
 const QUESTION_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long the System status waits for the ping's answer. A stuck Archiver
+/// still adds this to each sample and each System status read.
+const PING_TIMEOUT: Duration = Duration::from_secs(2);
 /// A restore answers once, after replacing the Home and its health gate.
 const RESTORE_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 const DATA_PIECE: usize = 48 * 1024;
@@ -46,6 +49,19 @@ impl SocketArchiver {
             .set_read_timeout(Some(timeout))
             .map_err(|error| ArchiverError::Unavailable(error.to_string()))?;
         Ok(stream)
+    }
+    /// Sends `request` and reads its one answer line, refused unless `ok`.
+    fn ask(&self, request: &Value, timeout: Duration) -> Result<Value, ArchiverError> {
+        let mut stream = self.connect(timeout)?;
+        stream
+            .set_write_timeout(Some(timeout))
+            .map_err(|error| ArchiverError::Unavailable(error.to_string()))?;
+        send(&mut stream, request)?;
+        let answer = read_line(&mut BufReader::new(stream))?;
+        if answer.get("ok").and_then(Value::as_bool) != Some(true) {
+            return Err(error_of(&answer));
+        }
+        Ok(answer)
     }
 }
 
@@ -263,12 +279,7 @@ impl ArchiverControl for SocketArchiver {
     }
 
     fn last_restore(&self) -> Result<Option<LastRestore>, ArchiverError> {
-        let mut stream = self.connect(QUESTION_TIMEOUT)?;
-        send(&mut stream, &json!({ "op": "lastRestore" }))?;
-        let answer = read_line(&mut BufReader::new(stream))?;
-        if answer.get("ok").and_then(Value::as_bool) != Some(true) {
-            return Err(error_of(&answer));
-        }
+        let answer = self.ask(&json!({ "op": "lastRestore" }), QUESTION_TIMEOUT)?;
         let restore = answer.get("restore").unwrap_or(&Value::Null);
         Ok(outcome_of(restore).map(|outcome| LastRestore {
             outcome,
@@ -278,6 +289,9 @@ impl ArchiverControl for SocketArchiver {
                 .and_then(|text| BASE64.decode(text).ok())
                 .unwrap_or_default(),
         }))
+    }
+    fn answers(&self) -> bool {
+        self.ask(&json!({ "op": "ping" }), PING_TIMEOUT).is_ok()
     }
 }
 
@@ -629,6 +643,29 @@ mod tests {
         assert_eq!(request["carryOver"], "a2VwdA==");
         assert_eq!(request["input"]["kind"], "stream");
         assert_eq!(data, ["TkVNVUhPTUUgYXJjaGl2ZQ=="]);
+    }
+
+    #[test]
+    fn a_pinged_archiver_answers() {
+        let (socket, archiver) = fake_archiver(vec![(json!({ "ok": true }), false)]);
+
+        assert!(SocketArchiver::new(&socket).answers());
+        assert_eq!(archiver.join().unwrap(), [json!({ "op": "ping" })]);
+    }
+
+    #[test]
+    fn an_archiver_that_refuses_its_ping_does_not_answer() {
+        let (socket, _archiver) = fake_archiver(vec![(
+            json!({ "ok": false, "code": "badRequest", "message": "unknown op" }),
+            false,
+        )]);
+
+        assert!(!SocketArchiver::new(&socket).answers());
+    }
+
+    #[test]
+    fn a_missing_archiver_does_not_answer() {
+        assert!(!SocketArchiver::new("/nonexistent/archiver.sock").answers());
     }
 
     #[test]

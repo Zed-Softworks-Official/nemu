@@ -77,6 +77,7 @@ const FIRST_SEEN: &[(&str, &str)] = &[
     ("matter", "down"),
     ("updater", "down"),
     ("logReader", "down"),
+    ("archiver", "down"),
 ];
 
 /// The tick reads the clock a moment after the test does.

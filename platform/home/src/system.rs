@@ -128,6 +128,7 @@ pub enum Service {
     Wifi,
     Updater,
     LogReader,
+    Archiver,
     RelayLink,
     ConvexLink,
 }
@@ -460,6 +461,10 @@ async fn service_statuses(
         (
             Service::LogReader,
             Some(flag(home.service_log.answers().await)),
+        ),
+        (
+            Service::Archiver,
+            Some(flag(crate::archiver_control::answers(&home.archiver).await)),
         ),
         (Service::RelayLink, health.relay_link().map(flag)),
         (

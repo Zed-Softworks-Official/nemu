@@ -143,6 +143,12 @@ describe('Service log sheet from the System screen', () => {
                 since: '2026-11-30T12:00:00Z',
             },
             {
+                service: 'archiver',
+                status: 'up',
+                level: 'ok',
+                since: '2026-11-30T12:00:00Z',
+            },
+            {
                 service: 'wifi',
                 status: 'up',
                 level: 'ok',
@@ -158,6 +164,7 @@ describe('Service log sheet from the System screen', () => {
             'Zigbee',
             'Matter adapter',
             'Updater',
+            'Archiver',
         ]) {
             expect(
                 screen.getByRole('button', { name: new RegExp(`^${name}: `) })

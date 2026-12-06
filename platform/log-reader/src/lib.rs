@@ -23,7 +23,8 @@
 //! ```
 //!
 //! `service` is one of `core`, `postgresql`, `mqttBroker`, `zigbee`,
-//! `matter`, `updater` and `logReader`, the names of Core's `Service`.
+//! `matter`, `updater`, `logReader` and `archiver`, the names of Core's
+//! `Service`.
 //!
 //! The first reply is a snapshot: the most recent lines of the log, oldest
 //! first, written at or after `since` when it is set. It holds at most
