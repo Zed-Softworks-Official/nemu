@@ -198,6 +198,9 @@ pub trait ArchiverControl: Send + Sync {
 
     /// The last restore, or `None` if it never ran one.
     fn last_restore(&self) -> Result<Option<LastRestore>, ArchiverError>;
+
+    /// Whether the Archiver answers at all, for its System status.
+    fn answers(&self) -> bool;
 }
 
 pub const ARCHIVER_UNAVAILABLE: &str = "the Archiver is not available";
@@ -228,6 +231,10 @@ impl ArchiverControl for MissingArchiver {
 
     fn last_restore(&self) -> Result<Option<LastRestore>, ArchiverError> {
         Err(ArchiverError::Unavailable(ARCHIVER_UNAVAILABLE.to_string()))
+    }
+
+    fn answers(&self) -> bool {
+        false
     }
 }
 

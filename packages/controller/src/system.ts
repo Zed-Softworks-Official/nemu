@@ -72,6 +72,7 @@ const SERVICE_LABELS: Record<string, string> = {
     matter: 'Matter adapter',
     wifi: 'Wi-Fi adapter',
     updater: 'Updater',
+    archiver: 'Archiver',
     relayLink: 'Relay link',
     convexLink: 'Convex link',
 }

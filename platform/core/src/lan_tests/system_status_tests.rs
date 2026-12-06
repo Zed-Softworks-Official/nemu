@@ -9,6 +9,11 @@ use std::time::Duration as StdDuration;
 
 use axum::http::StatusCode;
 use chrono::{DateTime, Duration, Utc};
+use nemu_home::archiver_control::{
+    ArchiverControl, ArchiverError, BackupDestination, BackupEvents, BackupPrivateKey,
+    BackupSummary, LastRestore, RestoreArchive, RestoreEvents, RestoreSummary,
+};
+use nemu_home::backup_key::BackupKeyHeader;
 use nemu_home::test_support::{FakeHost, HostScript};
 use nemu_home::updater_control::{
     ClockSync, ReleaseStatus, SwitchChannelOutcome, UpdaterControl, UpdaterLinkAnswer,
@@ -218,6 +223,7 @@ async fn an_owner_and_a_member_get_the_same_system_status() {
             ("matter", "down", "critical"),
             ("updater", "down", "critical"),
             ("logReader", "down", "critical"),
+            ("archiver", "down", "critical"),
         ]
     );
 }
@@ -427,6 +433,53 @@ async fn a_service_status_change_moves_its_since() {
     assert_eq!(changed["services"][3]["status"], "up");
     assert!(since(&changed, "zigbee") >= down_since + Duration::minutes(10));
     assert_eq!(since(&changed, "matter"), since(&first, "matter"));
+}
+
+/// An Archiver that only answers its ping.
+struct AnsweringArchiver;
+
+impl ArchiverControl for AnsweringArchiver {
+    fn backup(
+        &self,
+        _: &BackupKeyHeader,
+        _: &BackupDestination,
+        _: &mut dyn BackupEvents,
+    ) -> Result<BackupSummary, ArchiverError> {
+        Err(ArchiverError::Failed("not under test".into()))
+    }
+    fn restore(
+        &self,
+        _: BackupPrivateKey,
+        _: RestoreArchive,
+        _: &[u8],
+        _: &mut dyn RestoreEvents,
+    ) -> Result<RestoreSummary, ArchiverError> {
+        Err(ArchiverError::Failed("not under test".into()))
+    }
+    fn last_restore(&self) -> Result<Option<LastRestore>, ArchiverError> {
+        Ok(None)
+    }
+    fn answers(&self) -> bool {
+        true
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn the_archiver_is_up_while_it_answers() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let mut household = household().await;
+    assert_eq!(
+        service(&household.status().await, "archiver")["status"],
+        "down"
+    );
+
+    household.home.state.archiver = Arc::new(AnsweringArchiver);
+    household.home = household.home.rebuilt();
+    let status = household.status().await;
+    let report = service(&status, "archiver");
+    assert_eq!(report["status"], "up");
+    assert_eq!(report["level"], "ok");
 }
 
 /// An Updater that only answers the host clock's NTP synchronization.

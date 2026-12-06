@@ -1,1 +1,10 @@
-["core", "postgresql", "mqttBroker", "zigbee", "matter", "updater", "logReader"]
+[
+    "core",
+    "postgresql",
+    "mqttBroker",
+    "zigbee",
+    "matter",
+    "updater",
+    "logReader",
+    "archiver"
+]

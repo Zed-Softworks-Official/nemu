@@ -94,7 +94,7 @@ impl Redactor {
             Service::MqttBroker => mqtt_broker(&mut self.topic_list, line),
             Service::Zigbee => zigbee(line),
             Service::Matter => matter(line),
-            Service::Updater | Service::LogReader => journal(line),
+            Service::Updater | Service::LogReader | Service::Archiver => journal(line),
         }
     }
 }
