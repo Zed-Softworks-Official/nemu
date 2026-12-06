@@ -134,6 +134,7 @@ export {
     backupKeyFor,
     type HomeRestoreResult,
     isAnotherControllersBackup,
+    needsRestoreKey,
     needsRetirementConfirmation,
     newerReleaseToInstall,
     type RestoreBackupFileInput,
