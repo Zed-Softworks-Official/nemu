@@ -543,3 +543,53 @@ fn an_uploaded_backup_hands_core_the_receipt_convex_answered_with() {
         b"COPY devices FROM stdin;\nlamp\n"
     );
 }
+
+/// S8: a restore refused because another one holds the host never touches
+/// the running restore's kept outcome and carry-over.
+#[test]
+fn a_refused_restore_keeps_the_running_restores_carry_over() {
+    let source = World::new(b"dump");
+    let (_, archive, _) = take_backup(&source, backup_request(&key()));
+    let target = World::new(b"other home");
+    let running = json!({ "state": "running", "startedAt": 5, "carryOver": "cnVubmluZw==" });
+    std::fs::create_dir_all(target.dir.join("archiver")).unwrap();
+    std::fs::write(
+        target.dir.join("archiver/last-restore.json"),
+        serde_json::to_vec(&running).unwrap(),
+    )
+    .unwrap();
+    let held = HostLock::acquire(&target.dir, HostJob::Restore).unwrap();
+
+    let refused = restore_over_socket(&target, &archive, 3);
+
+    assert_eq!(refused["error"]["code"], "busy", "{refused}");
+    let last = ask(&target, json!({ "op": "lastRestore" }));
+    assert_eq!(last["restore"], running);
+    drop(held);
+}
+
+/// S7: a restore takes no more than a backup can be, before it stages a
+/// byte past that on the disk.
+#[test]
+fn a_restore_larger_than_any_backup_is_refused_while_it_streams() {
+    let world = World::new(b"home");
+    let mut input = &[7u8; 300][..];
+    let mut ran = false;
+
+    let result = super::staged(&world.dir, &mut input, 200, |_| {
+        ran = true;
+        Ok(())
+    });
+
+    assert_eq!(
+        result,
+        Err(crate::restore::RestoreError::Archive(
+            crate::archive::ArchiveError::TooLarge(200)
+        ))
+    );
+    assert!(!ran);
+    let left = std::fs::read_dir(world.dir.join("archiver"))
+        .map(|entries| entries.count())
+        .unwrap_or(0);
+    assert_eq!(left, 0, "nothing staged is left");
+}

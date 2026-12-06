@@ -41,7 +41,7 @@ use uuid::Uuid;
 
 use crate::archiver_control::{
     ArchiverControl, ArchiverError, BackupDestination, BackupSummary, LastRestore, RestoreOutcome,
-    RestoreSource, last_restore, last_restore_from, restore_backup, take_backup,
+    last_restore, last_restore_from, restore_backup, take_backup,
 };
 use crate::backup_key::{self, BackupKeyHeader, SuppliedBackupKey};
 use crate::caller::AuthenticatedClient;
@@ -59,6 +59,9 @@ pub const PIECE_BYTES: usize = 4 * 1024 * 1024;
 const IDLE_LIMIT: Duration = Duration::from_secs(120);
 /// What the Archiver may stream ahead of the Owner's reads, in its pieces.
 const STREAM_AHEAD: usize = 256;
+/// The most a restore may send: a backup stops at 4 GiB, and its signature
+/// follows. The Archiver refuses more too.
+const RESTORE_CAP: u64 = 4 * 1024 * 1024 * 1024 + 4096;
 
 /// The save and the restore in progress. Memory only: a restart forgets
 /// them, and the Archiver's job ends with the connection.
@@ -66,6 +69,7 @@ pub struct HomeBackups {
     download: Mutex<Option<Download>>,
     upload: Mutex<Option<Upload>>,
     idle_limit: Duration,
+    restore_cap: u64,
 }
 
 impl Default for HomeBackups {
@@ -80,7 +84,15 @@ impl HomeBackups {
             download: Mutex::default(),
             upload: Mutex::default(),
             idle_limit,
+            restore_cap: RESTORE_CAP,
         }
+    }
+
+    /// Refuses a restore past `cap` bytes, for tests that can't send 4 GiB.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_restore_cap(mut self, cap: u64) -> Self {
+        self.restore_cap = cap;
+        self
     }
 
     /// Abandons a save or restore nobody touches for `idle_limit`, for tests
@@ -703,6 +715,9 @@ async fn take_piece(
     last: bool,
 ) -> Result<RestoreProgress> {
     let received = upload.received + bytes.len() as u64;
+    if received > home.home_backups.restore_cap {
+        return Err(archiver_error(&ArchiverError::TooLarge));
+    }
     if let Stage::Header(prefix) = &mut upload.stage {
         prefix.extend_from_slice(&bytes);
         let Some((header, release)) = read_header(prefix)? else {
@@ -726,13 +741,13 @@ async fn take_piece(
             .map_err(|_| Error::internal("the restore stream closed"))?;
         let job_home = home.clone();
         let job = tokio::spawn(async move {
-            let source = RestoreSource::Stream(Box::new(PieceReader {
+            let input = Box::new(PieceReader {
                 pieces,
                 current: Vec::new(),
                 position: 0,
                 ended: false,
-            }));
-            restore_backup(&job_home, key, source, carry_over).await
+            });
+            restore_backup(&job_home, key, input, carry_over).await
         });
         upload.stage = Stage::Streaming { archive, job };
     } else if let Stage::Streaming { archive, .. } = &upload.stage

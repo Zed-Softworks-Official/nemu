@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 
 use nemu_home::archiver_control::{
     ArchiverControl, ArchiverError, BackupDestination, BackupEvents, BackupPrivateKey,
-    BackupSummary, LastRestore, RestoreEvents, RestoreOutcome, RestoreSource, RestoreSummary,
+    BackupSummary, LastRestore, RestoreArchive, RestoreEvents, RestoreOutcome, RestoreSummary,
     StoredUpload,
 };
 use nemu_home::backup_key::{BackupKeyHeader, wrap_context};
@@ -170,13 +170,10 @@ impl ArchiverControl for FakeArchiver {
     fn restore(
         &self,
         key: BackupPrivateKey,
-        source: RestoreSource,
+        mut input: RestoreArchive,
         carry_over: &[u8],
         events: &mut dyn RestoreEvents,
     ) -> Result<RestoreSummary, ArchiverError> {
-        let RestoreSource::Stream(mut input) = source else {
-            panic!("a local restore streams its archive");
-        };
         if let Some(wait) = self.slow_read.lock().unwrap().take() {
             std::thread::sleep(wait);
         }
@@ -1409,4 +1406,34 @@ async fn a_restored_home_goes_live_on_convex_only_once_its_restore_is_kept() {
     )
     .await
     .unwrap();
+}
+
+/// S7: Core takes no more of a restore than a backup can be, and refuses it
+/// while it streams, before the Archiver stages it.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_restore_larger_than_any_backup_is_refused_while_it_streams() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let Backups {
+        mut home,
+        owner,
+        member,
+        archiver,
+    } = backups().await;
+    home.state.home_backups = std::sync::Arc::new(
+        nemu_home::home_backups::HomeBackups::default().with_restore_cap(UPLOAD_PIECE as u64),
+    );
+    let backups = Backups {
+        home: home.rebuilt(),
+        owner,
+        member,
+        archiver,
+    };
+    let (file, _) = backups.save().await;
+    assert!(file.len() > UPLOAD_PIECE + 5);
+
+    let refused = upload_restore(&backups, &file, || {}).await;
+
+    assert_eq!(code(&refused), "backup_too_large", "{refused}");
+    assert!(backups.archiver.restored.lock().unwrap().is_empty());
 }

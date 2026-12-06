@@ -7,7 +7,7 @@
 //!  "recoveryWrap":B64?,
 //!  "output":{"kind":"stream"} | {"kind":"upload","url":S}}
 //! {"op":"restore","privateKey":B64,"keyGeneration":N,"carryOver":B64?,
-//!  "input":{"kind":"stream"} | {"kind":"download","url":S}}
+//!  "input":{"kind":"stream"}}
 //! {"op":"lastRestore"}
 //! {"op":"ping"}
 //! ```
@@ -32,8 +32,9 @@
 //! ```
 //!
 //! A streamed restore input follows the request as `{"data":B64}` lines and
-//! a closing `{"end":true}`. The Archiver keeps that ciphertext, or a
-//! downloaded one, on disk until the job ends, because the restore stops
+//! a closing `{"end":true}`, at most a little more than a backup can be.
+//! The Archiver keeps that ciphertext on disk until the job ends, because
+//! the restore stops
 //! Core and the connection with it, and because every chunk is
 //! authenticated before anything stops. Once the header, the Release, the
 //! key and every chunk pass, and before anything stops, it sends
@@ -49,7 +50,8 @@
 //! the restored one (its Access Client tombstones); the Archiver only keeps
 //! it.
 //! A private Backup key arrives only in a restore request and lives only for
-//! that job.
+//! that job: the request line and its copies are zeroed once it is read.
+//! The kept outcome is written only by a restore that holds the host.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -109,7 +111,6 @@ enum Output {
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 enum Input {
     Stream,
-    Download { url: String },
 }
 
 /// Serves connections until the process exits, each on its own thread. The
@@ -143,7 +144,10 @@ pub fn handle(stream: UnixStream, host: &Host<'_>) -> io::Result<()> {
     reader.read_line(&mut line)?;
     let request = match serde_json::from_str::<Request>(&line) {
         Ok(request) => request,
-        Err(error) => return send(&mut writer, &failure("badRequest", &error.to_string())),
+        Err(error) => {
+            wipe_string(&mut line);
+            return send(&mut writer, &failure("badRequest", &error.to_string()));
+        }
     };
     match request {
         Request::Ping => send(&mut writer, &json!({ "ok": true })),
@@ -213,50 +217,50 @@ pub fn handle(stream: UnixStream, host: &Host<'_>) -> io::Result<()> {
             send(&mut writer, &done)
         }
         Request::Restore {
-            private_key,
+            mut private_key,
             key_generation,
             carry_over,
-            input,
+            input: Input::Stream,
         } => {
-            let Some(mut secret) = decode_key(&private_key) else {
+            let secret = decode_key(&private_key);
+            wipe_string(&mut private_key);
+            wipe_string(&mut line);
+            let Some(mut secret) = secret else {
                 return send(&mut writer, &failure("badRequest", "invalid private key"));
             };
-            drop(private_key);
             let request = RestoreRequest {
                 key: BackupPrivateKey::new(secret, key_generation),
             };
-            secret.fill(0);
+            crate::keys::wipe(&mut secret);
             let started_at = host.clock.now();
             let carry_over = carry_over.map_or(Value::Null, Value::String);
-            let mut running = json!({ "state": "running", "startedAt": started_at });
-            running["carryOver"] = carry_over.clone();
-            write_last_restore(host.controller_dir, &running);
             let mut accepted_writer = writer.try_clone()?;
+            let running_carry_over = carry_over.clone();
             let mut accepted = move || {
+                // Only now, holding the host, is this the restore Core reads
+                // about after it restarts.
+                let mut running = json!({ "state": "running", "startedAt": started_at });
+                running["carryOver"] = running_carry_over.clone();
+                write_last_restore(host.controller_dir, &running);
                 // Core may already be gone; the restore goes on regardless.
                 let _ = send(&mut accepted_writer, &json!({ "event": "accepted" }));
             };
-            let result = match input {
-                Input::Stream => {
-                    let mut input = DataLines {
-                        reader: &mut reader,
-                        piece: Vec::new(),
-                        position: 0,
-                        ended: false,
-                    };
-                    staged(host.controller_dir, &mut input, |staged| {
-                        restore_with(host, request, staged, &mut accepted)
-                    })
-                }
-                Input::Download { url } => download(&url, |input| {
-                    staged(host.controller_dir, input, |staged| {
-                        restore_with(host, request, staged, &mut accepted)
-                    })
-                }),
+            let mut input = DataLines {
+                reader: &mut reader,
+                piece: Vec::new(),
+                position: 0,
+                ended: false,
             };
-            let mut outcome = last_restore(&result, started_at, host.clock.now());
-            outcome["carryOver"] = carry_over;
-            write_last_restore(host.controller_dir, &outcome);
+            let result = staged(host.controller_dir, &mut input, RESTORE_CAP, |staged| {
+                restore_with(host, request, staged, &mut accepted)
+            });
+            // A restore refused because another job holds the host leaves
+            // that job's outcome and carry-over alone.
+            if !matches!(result, Err(RestoreError::Busy)) {
+                let mut outcome = last_restore(&result, started_at, host.clock.now());
+                outcome["carryOver"] = carry_over;
+                write_last_restore(host.controller_dir, &outcome);
+            }
             let done = match result {
                 Ok(summary) => json!({
                     "event": "done",
@@ -279,6 +283,13 @@ pub fn handle(stream: UnixStream, host: &Host<'_>) -> io::Result<()> {
             send(&mut writer, &done)
         }
     }
+}
+
+/// Zeroes a string that held key material before it is freed.
+fn wipe_string(text: &mut String) {
+    // SAFETY: zero bytes are valid UTF-8.
+    crate::keys::wipe(unsafe { text.as_bytes_mut() });
+    text.clear();
 }
 
 fn decode_key(text: &str) -> Option<[u8; 32]> {
@@ -432,39 +443,75 @@ impl Read for DataLines<'_> {
     }
 }
 
-/// Where a streamed restore's ciphertext waits until the job ends.
+/// Where a streamed restore's ciphertext waits until the job ends, each
+/// job's copy with its own suffix.
 const INCOMING_RESTORE: &str = "archiver/incoming-restore";
 /// The last restore's outcome, for `lastRestore`.
 const LAST_RESTORE: &str = "archiver/last-restore.json";
 
+/// The most a restore takes: a backup stops at [`SIZE_CAP`], and its
+/// signature follows.
+const RESTORE_CAP: u64 = SIZE_CAP + 4096;
+
 /// Copies the whole streamed archive to disk, then runs `job` on it, so the
 /// restore can stop Core without cutting its own input. The archive is
-/// ciphertext; nothing plaintext is written. The copy goes when the job ends.
-fn staged<T>(
+/// ciphertext; nothing plaintext is written. An archive past `cap` bytes is
+/// refused while it streams, before it fills the disk. Each job stages its
+/// own copy, which goes when the job ends.
+pub(crate) fn staged<T>(
     controller_dir: &Path,
     input: &mut dyn Read,
+    cap: u64,
     job: impl FnOnce(&mut dyn StagedArchive) -> Result<T, RestoreError>,
 ) -> Result<T, RestoreError> {
-    let path = controller_dir.join(INCOMING_RESTORE);
-    let mut stage = || -> io::Result<std::fs::File> {
-        std::fs::create_dir_all(path.parent().expect("a parent"))?;
+    let mut name = [0u8; 8];
+    rand::Rng::fill_bytes(&mut rand::rng(), &mut name);
+    let name: String = name.iter().map(|byte| format!("{byte:02x}")).collect();
+    let path = controller_dir.join(format!("{INCOMING_RESTORE}-{name}"));
+    let mut stage = || -> Result<std::fs::File, ArchiveError> {
+        let io = |error: io::Error| ArchiveError::from_io(&error);
+        std::fs::create_dir_all(path.parent().expect("a parent")).map_err(io)?;
         let mut file = std::fs::File::options()
-            .create(true)
-            .truncate(true)
+            .create_new(true)
             .read(true)
             .write(true)
-            .open(&path)?;
-        io::copy(input, &mut file)?;
-        file.sync_all()?;
-        io::Seek::rewind(&mut file)?;
+            .open(&path)
+            .map_err(io)?;
+        let copied = io::copy(&mut input.take(cap + 1), &mut file).map_err(io)?;
+        if copied > cap {
+            return Err(ArchiveError::TooLarge(cap));
+        }
+        file.sync_all().map_err(io)?;
+        io::Seek::rewind(&mut file).map_err(io)?;
         Ok(file)
     };
     let result = match stage() {
         Ok(file) => job(&mut io::BufReader::new(file)),
-        Err(error) => Err(RestoreError::Archive(ArchiveError::from_io(&error))),
+        Err(error) => Err(RestoreError::Archive(error)),
     };
     let _ = std::fs::remove_file(&path);
     result
+}
+
+/// Removes what restores the Archiver stopped in the middle of staged. It
+/// runs at start, before any job.
+pub fn discard_staged_restores(controller_dir: &Path) {
+    let dir = controller_dir.join(INCOMING_RESTORE);
+    let (Some(parent), Some(prefix)) = (dir.parent(), dir.file_name()) else {
+        return;
+    };
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with(&*prefix.to_string_lossy())
+        {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 fn last_restore(
@@ -529,7 +576,16 @@ fn upload<T>(
     job: impl FnOnce(&mut dyn Write) -> Result<T, BackupError>,
 ) -> Result<(T, Value, Value), BackupError> {
     let mut curl = Command::new("curl")
-        .args(["-sS", "-f", "-X", "POST", "-T", "-"])
+        .args([
+            "-sS",
+            "-f",
+            "--proto",
+            "=http,https",
+            "-X",
+            "POST",
+            "-T",
+            "-",
+        ])
         .args(["-H", "Content-Type: application/octet-stream", "--", url])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -577,26 +633,6 @@ impl<W: Write> Write for Hashing<W> {
     fn flush(&mut self) -> io::Result<()> {
         self.inner.flush()
     }
-}
-
-/// Feeds `job` the archive at `url` as it downloads.
-fn download<T>(
-    url: &str,
-    job: impl FnOnce(&mut dyn Read) -> Result<T, RestoreError>,
-) -> Result<T, RestoreError> {
-    let mut curl = Command::new("curl")
-        .args(["-sS", "-f", "-L", "--", url])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|error| RestoreError::Archive(ArchiveError::Io(error.to_string())))?;
-    let mut stdout = curl.stdout.take().expect("piped stdout");
-    let result = job(&mut stdout);
-    drop(stdout);
-    let _ = curl.kill();
-    let _ = curl.wait();
-    result
 }
 
 #[cfg(test)]

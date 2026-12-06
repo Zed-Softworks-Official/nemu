@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use archiver::daemon::{HostSource, SOCKET_PATH, serve};
+use archiver::daemon::{HostSource, SOCKET_PATH, discard_staged_restores, serve};
 use archiver::{Host, Postgres, recover_interrupted_backup, recover_interrupted_restore};
 use updater::{DockerComposeRuntime, HttpCoreHealth, SystemClock};
 
@@ -52,6 +52,7 @@ fn main() -> ExitCode {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/opt/nemu"));
     let controller = Arc::new(Controller::new(&dir));
+    discard_staged_restores(&dir);
     if let Err(error) = recover_interrupted_backup(&controller.host()) {
         eprintln!("archiver: could not resume a service an interrupted backup paused: {error}");
     }
