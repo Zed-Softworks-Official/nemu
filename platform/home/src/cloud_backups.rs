@@ -104,6 +104,9 @@ pub struct CloudStatus {
 #[serde(rename_all = "camelCase")]
 pub struct RecordedUpload {
     pub storage_id: String,
+    /// The upload's SHA-256, base64: Convex accepts the record only when it
+    /// matches what it stored.
+    pub sha256: String,
     /// Unix ms.
     pub created_at: i64,
     pub bytes: u64,
@@ -524,14 +527,15 @@ async fn take(home: &Home) -> Attempt {
         Ok(summary) => summary,
         Err(error) => return from_archiver(&error),
     };
-    let Some(storage_id) = summary.storage_id else {
+    let Some(upload) = summary.upload else {
         return failed(
             "backup_failed",
-            "The upload's answer didn't say where it was stored.",
+            "The upload's answer didn't say where it was stored or what was sent.",
         );
     };
     let recorded = RecordedUpload {
-        storage_id,
+        storage_id: upload.storage_id,
+        sha256: upload.sha256,
         created_at: i64::try_from(summary.created_at)
             .unwrap_or(0)
             .saturating_mul(1000),

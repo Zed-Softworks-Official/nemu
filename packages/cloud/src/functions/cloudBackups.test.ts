@@ -86,7 +86,11 @@ async function seedHome(
 }
 
 async function setPlan(t: TestConvex, accountId: string, plan: Plan) {
-    await t.mutation(internal.clerk.setAccountPlan, { accountId, plan })
+    await t.mutation(internal.clerk.setAccountPlan, {
+        accountId,
+        plan,
+        eventAt: Date.now(),
+    })
 }
 
 const asController = (t: TestConvex, controllerId: string) =>
@@ -114,10 +118,22 @@ async function post(
     }
 }
 
-async function storeArchive(t: TestConvex, bytes = 64) {
+const archiveBytes = (bytes: number, fill = 7) =>
+    new Uint8Array(bytes).fill(fill)
+
+async function storeArchive(t: TestConvex, bytes = 64, fill = 7) {
     return await t.run(async (ctx) =>
-        ctx.storage.store(new Blob([new Uint8Array(bytes).fill(7)]))
+        ctx.storage.store(new Blob([archiveBytes(bytes, fill)]))
     )
+}
+
+/** The base64 SHA-256 of an archive `storeArchive` stores. */
+async function archiveSha256(bytes = 64, fill = 7) {
+    const digest = await crypto.subtle.digest(
+        'SHA-256',
+        archiveBytes(bytes, fill)
+    )
+    return btoa(String.fromCharCode(...new Uint8Array(digest)))
 }
 
 let clock = 0
@@ -138,6 +154,7 @@ async function backUp(
         '/backups/record',
         {
             storageId,
+            sha256: await archiveSha256(),
             createdAt: options.createdAt ?? Date.now() + clock,
             bytes: 64,
             platformVersion: '2026.12.0',
@@ -357,6 +374,7 @@ describe('Uploading', () => {
 
         const result = await post(t, '/backups/record', {
             storageId,
+            sha256: await archiveSha256(10),
             createdAt: Date.now(),
             bytes: 64,
             platformVersion: '2026.12.0',
@@ -400,6 +418,49 @@ describe('Uploading', () => {
         }
     })
 
+    test('a record must name the SHA-256 of what was uploaded, so another Home’s unrecorded upload is neither taken nor deleted', async () => {
+        const t = setup()
+        await seedHome(t)
+        await setPlan(t, OWNER, 'supporter')
+        await optIn(t)
+        await seedHome(t, [{ accountId: OWNER, role: 'owner' }], OTHER_HOME)
+        await optIn(t, OTHER_HOME)
+        // OTHER_HOME's upload, not yet recorded; HOME learnt its storage ID
+        // but not its contents.
+        const storageId = await storeArchive(t, 64, 9)
+        const body = {
+            storageId,
+            createdAt: Date.now(),
+            bytes: 64,
+            platformVersion: '2026.12.0',
+            keyGeneration: 1,
+        }
+
+        for (const sha256 of [await archiveSha256(), undefined]) {
+            expect(
+                await post(t, '/backups/record', { ...body, sha256 })
+            ).toEqual({ status: 400, body: { error: 'malformed' } })
+        }
+        await setPlan(t, OWNER, 'community')
+        expect(
+            await post(t, '/backups/record', {
+                ...body,
+                sha256: await archiveSha256(),
+            })
+        ).toEqual({ status: 400, body: { error: 'malformed' } })
+        await setPlan(t, OWNER, 'supporter')
+
+        expect(await storedFiles(t)).toHaveLength(1)
+        expect(await backups(t)).toEqual([])
+        const theirs = await post(
+            t,
+            '/backups/record',
+            { ...body, sha256: await archiveSha256(64, 9) },
+            OTHER_HOME
+        )
+        expect(theirs.status).toBe(200)
+    })
+
     test('recording the same archive twice keeps one backup', async () => {
         const t = setup()
         await seedHome(t)
@@ -408,6 +469,7 @@ describe('Uploading', () => {
         const storageId = await storeArchive(t)
         const body = {
             storageId,
+            sha256: await archiveSha256(),
             createdAt: Date.now(),
             bytes: 64,
             platformVersion: '2026.12.0',
@@ -1047,6 +1109,7 @@ describe('Privacy', () => {
 
         await post(t, '/backups/record', {
             storageId,
+            sha256: await archiveSha256(),
             createdAt: Date.now(),
             bytes: 64,
             platformVersion: '2026.12.0',

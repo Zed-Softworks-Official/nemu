@@ -86,9 +86,20 @@ pub struct BackupSummary {
     pub created_at: u64,
     pub key_generation: u32,
     pub platform_version: String,
-    /// For an upload: where the upload URL stored it (Convex's
-    /// `storageId`), which Core records the Cloud backup by.
-    pub storage_id: Option<String>,
+    /// For an upload: where it went, which Core records the Cloud backup
+    /// by.
+    pub upload: Option<StoredUpload>,
+}
+
+/// An uploaded archive, as Convex storage knows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredUpload {
+    /// Where the upload URL stored it (Convex's `storageId`).
+    pub storage_id: String,
+    /// The SHA-256 of what was uploaded, base64. Only the Home that
+    /// uploaded knows it, so naming it ties the storage ID to this Home
+    /// (NEM-486).
+    pub sha256: String,
 }
 
 /// The last restore the Archiver ran, which Core reads after it restarts:

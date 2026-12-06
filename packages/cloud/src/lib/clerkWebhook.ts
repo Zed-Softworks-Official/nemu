@@ -67,7 +67,13 @@ export async function verifyWebhook(
 }
 
 export type PlanEvent =
-    | { kind: 'plan'; accountId: string; plan: Plan }
+    | {
+          kind: 'plan'
+          accountId: string
+          plan: Plan
+          /** When Clerk created the event, Unix milliseconds. */
+          eventAt: number
+      }
     | { kind: 'forget'; accountId: string }
     | { kind: 'ignored' }
 
@@ -80,6 +86,9 @@ const SUBSCRIPTION_EVENTS = new Set([
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
     typeof value === 'object' && value !== null && !Array.isArray(value)
+
+const isEventTime = (value: unknown): value is number =>
+    typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 
 /**
  * What a Clerk event says about an Account's Plan, or null when it is not
@@ -97,7 +106,8 @@ export function planEvent(event: unknown): PlanEvent | null {
         !isRecord(data) ||
         !isRecord(data.payer) ||
         typeof data.payer.user_id !== 'string' ||
-        !Array.isArray(data.items)
+        !Array.isArray(data.items) ||
+        !isEventTime(event.timestamp)
     ) {
         return null
     }
@@ -113,5 +123,6 @@ export function planEvent(event: unknown): PlanEvent | null {
         kind: 'plan',
         accountId: data.payer.user_id,
         plan: bestPlan(plans),
+        eventAt: event.timestamp,
     }
 }

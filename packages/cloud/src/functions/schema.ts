@@ -180,6 +180,12 @@ export default defineSchema({
             v.literal('supporter'),
             v.literal('whale')
         ),
+        /**
+         * When Clerk created the event that set the Plan, Unix ms. An older
+         * event never replaces it. Optional only for rows stored before
+         * events were ordered.
+         */
+        eventAt: v.optional(v.number()),
         updatedAt: v.number(),
     }).index('by_account', ['accountId']),
 

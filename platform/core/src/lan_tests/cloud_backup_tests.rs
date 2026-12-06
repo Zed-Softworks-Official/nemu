@@ -319,6 +319,7 @@ async fn the_nightly_backup_runs_once_a_night_at_the_set_time_in_the_home_timezo
         recorded,
         [RecordedUpload {
             storage_id: "storage-1".into(),
+            sha256: "sha256-1".into(),
             created_at: 1_700_000_000_000,
             bytes: uploads[0].1.len() as u64,
             platform_version: "0.4.10".into(),
@@ -685,6 +686,7 @@ async fn the_cloud_backup_link_talks_to_convex_over_the_controller_session() {
     cloud
         .record(RecordedUpload {
             storage_id: "kg2storage".into(),
+            sha256: "c2hhMjU2".into(),
             created_at: 1_700_000_000_000,
             bytes: 4096,
             platform_version: "0.4.10".into(),
@@ -693,11 +695,13 @@ async fn the_cloud_backup_link_talks_to_convex_over_the_controller_session() {
         .await
         .unwrap();
     // The record carries the four fields Convex may know, and the storage
-    // reference. No key.
+    // reference with the upload's SHA-256, which ties it to this Home. No
+    // key.
     assert_eq!(
         convex.cloud_records(),
         [json!({
             "storageId": "kg2storage",
+            "sha256": "c2hhMjU2",
             "createdAt": 1_700_000_000_000i64,
             "bytes": 4096,
             "platformVersion": "0.4.10",
