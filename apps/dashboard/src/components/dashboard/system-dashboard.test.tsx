@@ -248,6 +248,7 @@ describe('System page', () => {
             'matter',
             'updater',
             'logReader',
+            'archiver',
             'relayLink',
             'convexLink',
             'wifi',
@@ -285,6 +286,7 @@ describe('System page', () => {
                 'Open Matter adapter log': '/system/services/matter/log',
                 'Open Updater log': '/system/services/updater/log',
                 'Open Log reader log': '/system/services/logReader/log',
+                'Open Archiver log': '/system/services/archiver/log',
             })
         })
 

@@ -25,6 +25,9 @@ pub const DEFAULT_ARCHIVER_SOCKET: &str = "/run/nemu-updater/archiver.sock";
 const BACKUP_SILENCE: Duration = Duration::from_secs(10 * 60);
 /// A quick question, such as the last restore's outcome.
 const QUESTION_TIMEOUT: Duration = Duration::from_secs(10);
+/// The ping the System status sends every sample, kept short so a stuck
+/// Archiver doesn't hold the status up.
+const PING_TIMEOUT: Duration = Duration::from_secs(2);
 /// A restore answers once, after replacing the Home and its health gate.
 const RESTORE_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 const DATA_PIECE: usize = 48 * 1024;
@@ -278,6 +281,14 @@ impl ArchiverControl for SocketArchiver {
                 .and_then(|text| BASE64.decode(text).ok())
                 .unwrap_or_default(),
         }))
+    }
+    fn answers(&self) -> bool {
+        let ping = || -> Result<Value, ArchiverError> {
+            let mut stream = self.connect(PING_TIMEOUT)?;
+            send(&mut stream, &json!({ "op": "ping" }))?;
+            read_line(&mut BufReader::new(stream))
+        };
+        matches!(ping(), Ok(answer) if answer.get("ok").and_then(Value::as_bool) == Some(true))
     }
 }
 
@@ -629,6 +640,29 @@ mod tests {
         assert_eq!(request["carryOver"], "a2VwdA==");
         assert_eq!(request["input"]["kind"], "stream");
         assert_eq!(data, ["TkVNVUhPTUUgYXJjaGl2ZQ=="]);
+    }
+
+    #[test]
+    fn an_archiver_that_answers_its_ping_answers() {
+        let (socket, archiver) = fake_archiver(vec![(json!({ "ok": true }), false)]);
+
+        assert!(SocketArchiver::new(&socket).answers());
+        assert_eq!(archiver.join().unwrap(), [json!({ "op": "ping" })]);
+    }
+
+    #[test]
+    fn an_archiver_that_refuses_its_ping_does_not_answer() {
+        let (socket, _archiver) = fake_archiver(vec![(
+            json!({ "ok": false, "code": "badRequest", "message": "unknown op" }),
+            false,
+        )]);
+
+        assert!(!SocketArchiver::new(&socket).answers());
+    }
+
+    #[test]
+    fn a_missing_archiver_does_not_answer() {
+        assert!(!SocketArchiver::new("/nonexistent/archiver.sock").answers());
     }
 
     #[test]
