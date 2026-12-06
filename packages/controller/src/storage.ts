@@ -5,6 +5,10 @@ import {
     textAttentionDismissalStore,
 } from './attention-banners.ts'
 import {
+    type BackupKeySeenStore,
+    createMemoryBackupKeySeenStore,
+} from './backups.ts'
+import {
     createMemoryUpdateMemoryStore,
     lastSeenUpdateSchema,
     type UpdateMemoryStore,
@@ -20,6 +24,7 @@ const CONTROLLER_ID_KEY = 'nemu.controller.id'
 const LEGACY_TOKEN_KEY = 'nemu.controller.clientToken'
 const LEGACY_CREDENTIAL_KEY_PREFIX = 'nemu.controller.credential.'
 const LAST_SEEN_UPDATE_KEY_PREFIX = 'nemu.controller.update.'
+const BACKUP_KEY_SEEN_KEY_PREFIX = 'nemu.controller.backupKeySeen.'
 
 function canUseStorage(): boolean {
     return typeof window !== 'undefined' && typeof localStorage !== 'undefined'
@@ -96,4 +101,22 @@ export function webAttentionDismissalStore(): AttentionDismissalStore {
         () => localStorage.getItem(ATTENTION_DISMISSALS_KEY),
         (text) => localStorage.setItem(ATTENTION_DISMISSALS_KEY, text)
     )
+}
+
+/** The Backup key generation this browser last saw of each Home, in `localStorage`. */
+export function webBackupKeySeenStore(): BackupKeySeenStore {
+    if (!canUseStorage()) return createMemoryBackupKeySeenStore()
+    const key = (controllerId: string) =>
+        `${BACKUP_KEY_SEEN_KEY_PREFIX}${controllerId}`
+    return {
+        load: (controllerId) => {
+            const generation = Number(localStorage.getItem(key(controllerId)))
+            return Number.isInteger(generation) && generation > 0
+                ? generation
+                : null
+        },
+        save: (controllerId, generation) => {
+            localStorage.setItem(key(controllerId), String(generation))
+        },
+    }
 }

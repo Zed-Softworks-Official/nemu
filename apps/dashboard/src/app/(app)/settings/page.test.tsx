@@ -315,6 +315,70 @@ describe('Settings page', () => {
         ).toBeInTheDocument()
     })
 
+    it('removes another Owner and says older backup files still open with the old key', async () => {
+        const controller = home({ members: [ADA, CLEO, BEN] })
+        controller.role = 'owner'
+        renderWithController(<SettingsPage />, controller)
+
+        const people = await waitFor(() => card('People'))
+        await within(people).findByText('Cleo Vance')
+        expect(
+            within(people).queryByText(/still open with the old key/)
+        ).toBeNull()
+        // Rows follow the Members' order: Ada, Cleo, Ben.
+        const removeCleo = within(people).getAllByRole('button', {
+            name: 'Remove',
+        })[1]
+        if (!removeCleo) throw new Error('No Remove button for Cleo')
+        fireEvent.click(removeCleo)
+
+        await waitFor(() =>
+            expect(within(people).queryByText('Cleo Vance')).toBeNull()
+        )
+        expect(controller.backupKey.generation).toBe(2)
+        expect(
+            await within(people).findByText(/still open with the old key/)
+        ).toBeInTheDocument()
+    })
+
+    it('revokes an Owner’s device and says older backup files still open with the old key', async () => {
+        const controller = home({ members: [ADA, CLEO, BEN] })
+        controller.role = 'owner'
+        renderWithController(<SettingsPage />, controller)
+
+        const devices = await waitFor(() => card('Devices'))
+        await within(devices).findByText('Ada’s laptop')
+        fireEvent.click(within(devices).getByRole('button', { name: 'Revoke' }))
+
+        await waitFor(() => expect(controller.backupKey.generation).toBe(2))
+        expect(
+            await within(card('People')).findByText(
+                /still open with the old key/
+            )
+        ).toBeInTheDocument()
+    })
+
+    it('says older backup files still open with the old key when the Backup key changed since this browser last looked', async () => {
+        const controller = home({ members: [ADA, CLEO, BEN] })
+        controller.role = 'owner'
+        const first = renderWithController(<SettingsPage />, controller)
+        let people = await waitFor(() => card('People'))
+        await within(people).findByText('Cleo Vance')
+        expect(
+            within(people).queryByText(/still open with the old key/)
+        ).toBeNull()
+        first.unmount()
+
+        // Another Owner's device demoted Cleo meanwhile.
+        controller.rotateBackupKey()
+        renderWithController(<SettingsPage />, controller)
+
+        people = await waitFor(() => card('People'))
+        expect(
+            await within(people).findByText(/still open with the old key/)
+        ).toBeInTheDocument()
+    })
+
     it('never offers to make the last Owner a Member', async () => {
         const controller = home()
         controller.role = 'owner'

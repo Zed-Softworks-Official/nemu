@@ -269,3 +269,47 @@ export const PAIR_AGAIN_AFTER_RESTORE =
 /** Said wherever the Backup key rotates or the Recovery Key is replaced. */
 export const OLD_FILES_KEEP_OLD_KEY =
     'Backup files saved before still open with the old key. Delete them if that matters to you.'
+
+/**
+ * The newest Backup key generation this client has seen of each Home, so
+ * Settings can say the key changed even when another client changed it.
+ */
+export interface BackupKeySeenStore {
+    load(controllerId: string): number | null
+    save(controllerId: string, generation: number): void
+}
+
+export function createMemoryBackupKeySeenStore(): BackupKeySeenStore {
+    const seen = new Map<string, number>()
+    return {
+        load: (controllerId) => seen.get(controllerId) ?? null,
+        save: (controllerId, generation) => {
+            seen.set(controllerId, generation)
+        },
+    }
+}
+
+/**
+ * Whether the Home's Backup key generation is newer than the one this
+ * client last saw, so older backup files still open only with the old key
+ * (`OLD_FILES_KEEP_OLD_KEY`). Records the current generation as seen, so
+ * it says so once. False when this client never saw one, and for anyone
+ * Core doesn't tell the generation: Members, or an unreachable Home.
+ */
+export async function backupKeyChangedSinceSeen(options: {
+    connection: ControllerConnection
+    controllerId: string
+    store: BackupKeySeenStore
+}): Promise<boolean> {
+    const { connection, controllerId, store } = options
+    let current: number | null
+    try {
+        current = (await connection.listBackups()).keyGeneration
+    } catch {
+        return false
+    }
+    if (current === null) return false
+    const seen = store.load(controllerId)
+    if (seen === null || current > seen) store.save(controllerId, current)
+    return seen !== null && current > seen
+}

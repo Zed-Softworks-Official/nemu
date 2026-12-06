@@ -7,6 +7,7 @@ import {
     backupActionsOver,
     backupKeyFor,
     type CloudBackupSource,
+    cloudBackupKeyFor,
     cloudBackupPlanState,
     deleteCloudBackup,
     downloadCloudBackup,
@@ -14,11 +15,13 @@ import {
     isLastCloudBackup,
     lastBackupSummary,
     loadBackups,
+    needsRestoreKey,
     needsRetirementConfirmation,
     newerReleaseToInstall,
     OLD_FILES_KEEP_OLD_KEY,
     PAIR_AGAIN_AFTER_RESTORE,
     type RestoreKey,
+    readBackupHeader,
     restoreBackupFile,
     restoreCloudBackup,
     restoreDroppedThisClient,
@@ -74,6 +77,15 @@ type Pending =
           source: RestoreSource
           /** The backup is another Controller's (NEM-147). */
           needsRetirement: boolean
+          /** This browser's key that opens the backup, if it holds one. */
+          storedKey: RestoreKey | null
+          /**
+           * Ask for the Recovery Key: the Controller may not hold the key
+           * that opens the backup, and this browser doesn't.
+           */
+          askKey: boolean
+          /** Core refused for want of the key: the Recovery Key is needed. */
+          keyRefusal: string | null
       }
     | { kind: 'deleteLocal'; entry: BackupEntry }
     | { kind: 'deleteCloud'; entry: BackupEntry; last: boolean }
@@ -241,29 +253,61 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
         setRecoveryKey('')
     }
 
+    const olderKey = (generation: number | undefined) =>
+        generation !== undefined &&
+        overview?.keyGeneration != null &&
+        generation < overview.keyGeneration
+
     async function pickFile(file: File | undefined) {
         if (!file || !controllerId) return
         const bytes = await readFile(file)
+        const needsRetirement = isAnotherControllersBackup(bytes, controllerId)
+        const storedKey = backupKeyStore
+            ? await backupKeyFor(bytes, backupKeyStore)
+            : null
         setPending({
             kind: 'restore',
             source: { kind: 'file', file: bytes, name: file.name },
-            needsRetirement: isAnotherControllersBackup(bytes, controllerId),
+            needsRetirement,
+            storedKey,
+            askKey:
+                !storedKey &&
+                (needsRetirement ||
+                    olderKey(readBackupHeader(bytes)?.keyGeneration)),
+            keyRefusal: null,
         })
     }
 
-    async function keyFor(source: RestoreSource): Promise<RestoreKey | null> {
-        const typed = recoveryKey.trim()
-        if (typed) return { recoveryKey: typed }
-        if (source.kind === 'file' && backupKeyStore) {
-            return await backupKeyFor(source.file, backupKeyStore)
-        }
-        return null
+    async function pickCloud(entry: BackupEntry) {
+        if (!controllerId) return
+        const storedKey =
+            entry.needsOldKey && backupKeyStore
+                ? await cloudBackupKeyFor(
+                      { controllerId, keyGeneration: entry.keyGeneration },
+                      backupKeyStore
+                  )
+                : null
+        setPending({
+            kind: 'restore',
+            source: {
+                kind: 'cloud',
+                backupId: entry.id,
+                createdAt: entry.createdAt,
+            },
+            needsRetirement: false,
+            storedKey,
+            askKey: entry.needsOldKey && !storedKey,
+            keyRefusal: null,
+        })
     }
 
     async function runRestore(request: Extract<Pending, { kind: 'restore' }>) {
         const { source } = request
         const previousControllerRetired = request.needsRetirement && retired
-        const key = await keyFor(source)
+        const typed = recoveryKey.trim()
+        const key: RestoreKey | null = typed
+            ? { recoveryKey: typed }
+            : request.storedKey
         closeDialog()
         setRestore({
             kind: 'running',
@@ -309,7 +353,24 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
             }
             if (needsRetirementConfirmation(error)) {
                 setRestore({ kind: 'idle' })
-                setPending({ ...request, needsRetirement: true })
+                setPending({
+                    ...request,
+                    needsRetirement: true,
+                    askKey: request.askKey || !request.storedKey,
+                })
+                return
+            }
+            if (needsRestoreKey(error)) {
+                setRestore({ kind: 'idle' })
+                setPending({
+                    ...request,
+                    storedKey: null,
+                    askKey: true,
+                    keyRefusal: errorText(
+                        error,
+                        'The Controller doesn’t hold the key for this backup'
+                    ),
+                })
                 return
             }
             const release = newerReleaseToInstall(error)
@@ -362,9 +423,10 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
         }
     }
 
-    const restoreSource = pending?.kind === 'restore' ? pending.source : null
     const confirmBlocked =
-        pending?.kind === 'restore' && pending.needsRetirement && !retired
+        pending?.kind === 'restore' &&
+        ((pending.needsRetirement && !retired) ||
+            (pending.keyRefusal !== null && !recoveryKey.trim()))
 
     return (
         <Page>
@@ -456,7 +518,9 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
                         >
                             Restore from a file
                         </Button>
+                        {/* Reached only through Restore from a file. */}
                         <input
+                            aria-hidden
                             aria-label="Backup file to restore"
                             className="sr-only"
                             disabled={!actions.restore || restoring}
@@ -686,17 +750,7 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
                                             navigateAway(url)
                                         })
                                     }
-                                    onRestore={() =>
-                                        setPending({
-                                            kind: 'restore',
-                                            source: {
-                                                kind: 'cloud',
-                                                backupId: entry.id,
-                                                createdAt: entry.createdAt,
-                                            },
-                                            needsRetirement: false,
-                                        })
-                                    }
+                                    onRestore={() => void pickCloud(entry)}
                                 />
                             ))}
                         </ul>
@@ -724,31 +778,21 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
                             {pending ? dialogBody(pending) : ''}
                         </AlertDialogDescription>
                     </AlertDialogHeader>
-                    {pending?.kind === 'restore' && pending.needsRetirement ? (
+                    {pending?.kind === 'restore' &&
+                    (pending.needsRetirement || pending.askKey) ? (
                         <div className="space-y-3">
-                            <RetirementConfirmation
-                                checked={retired}
-                                onChange={setRetired}
-                            />
-                            {restoreSource?.kind === 'file' ? (
-                                <div className="space-y-1 text-sm">
-                                    <label
-                                        className="block text-muted-foreground text-xs"
-                                        htmlFor="restore-recovery-key"
-                                    >
-                                        Recovery Key, if this browser doesn’t
-                                        hold that Home’s Backup key
-                                    </label>
-                                    <Input
-                                        autoComplete="off"
-                                        id="restore-recovery-key"
-                                        onChange={(event) =>
-                                            setRecoveryKey(event.target.value)
-                                        }
-                                        placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
-                                        value={recoveryKey}
-                                    />
-                                </div>
+                            {pending.needsRetirement ? (
+                                <RetirementConfirmation
+                                    checked={retired}
+                                    onChange={setRetired}
+                                />
+                            ) : null}
+                            {pending.askKey ? (
+                                <RecoveryKeyField
+                                    onChange={setRecoveryKey}
+                                    refusal={pending.keyRefusal}
+                                    value={recoveryKey}
+                                />
                             ) : null}
                         </div>
                     ) : null}
@@ -772,6 +816,50 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
                 </AlertDialogContent>
             </AlertDialog>
         </Page>
+    )
+}
+
+/**
+ * Asks for the Recovery Key a restore may need, as Restore a Home does:
+ * neither this browser nor, perhaps, the Controller holds the key the
+ * backup was made under. Required once Core refused without it.
+ */
+function RecoveryKeyField(props: {
+    value: string
+    onChange: (value: string) => void
+    refusal: string | null
+}) {
+    return (
+        <div className="space-y-1 text-sm">
+            {props.refusal ? (
+                <p className="text-destructive text-xs" role="alert">
+                    {props.refusal}
+                </p>
+            ) : null}
+            <label
+                className="block text-muted-foreground text-xs"
+                htmlFor="restore-recovery-key"
+            >
+                Recovery Key
+            </label>
+            <Input
+                aria-describedby="restore-recovery-key-hint"
+                autoComplete="off"
+                id="restore-recovery-key"
+                onChange={(event) => props.onChange(event.target.value)}
+                placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
+                value={props.value}
+            />
+            <span
+                className="block text-muted-foreground text-xs"
+                id="restore-recovery-key-hint"
+            >
+                This browser doesn’t hold the Backup key this backup was made
+                under{props.refusal ? ', and neither does the Controller' : ''}.
+                Use the Recovery Key from when it was made, or restore from the
+                Nemu app on an Owner’s phone that holds that key.
+            </span>
+        </div>
     )
 }
 
