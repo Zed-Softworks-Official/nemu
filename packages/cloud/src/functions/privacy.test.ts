@@ -88,8 +88,11 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
     ],
     /** A public network, kept only while the Claim window is open. */
     openClaimWindows: ['controllerId', 'publicNetwork', 'expiresAt'],
-    /** An Account's Clerk Plan (NEM-462). */
-    accountPlans: ['accountId', 'plan', 'updatedAt'],
+    /**
+     * An Account's Clerk Plan (NEM-462), and when Clerk created the event
+     * that set it, so an older event never replaces it (NEM-486).
+     */
+    accountPlans: ['accountId', 'plan', 'eventAt', 'updatedAt'],
     /** Whether an Owner switched Cloud backup on, and when it lapsed. */
     cloudBackupHomes: ['controllerId', 'optedIn', 'lapsedAt'],
     /**

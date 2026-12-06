@@ -12,6 +12,7 @@ import {
     hasServiceLog,
     levelLabel,
     releaseChannelLabel,
+    replacedNotice,
     serviceLabel,
     serviceStatusLabel,
     trustworthyTimeFact,
@@ -160,6 +161,7 @@ function SystemReadings({
 }) {
     const { identity, host, storage } = status
     const clock = trustworthyTimeFact(status.trustworthyTime)
+    const replaced = replacedNotice(status.replaced)
     return (
         <section
             aria-label="System readings"
@@ -169,6 +171,9 @@ function SystemReadings({
             )}
             data-stale={stale}
         >
+            {replaced ? (
+                <p className="text-destructive text-sm">{replaced}</p>
+            ) : null}
             <div className="grid gap-4 md:grid-cols-3">
                 <ReadingCard label="CPU" reading={host.cpu} />
                 <ReadingCard

@@ -37,6 +37,7 @@ dotenvy = "0.15.7"
 ed25519-dalek = { version = "3.0.0", features = ["rand_core"] }
 futures-util = "0.3.31"
 hex = "0.4.3"
+http = "1.4.2"
 hkdf = "0.13.0"
 hmac = "0.13.0"
 hyper = { version = "1", features = ["http1", "server"] }

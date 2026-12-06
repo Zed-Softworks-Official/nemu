@@ -29,6 +29,23 @@ use nemu_home::system::SystemMonitor;
 /// A Controller session this close to expiry is renewed before use.
 const RENEW_BEFORE_MS: i64 = 5 * 60 * 1000;
 
+/// What every Convex call answers once Convex refused this Controller as an
+/// instance a restore retired (NEM-147, NEM-480): another Controller runs
+/// this Home now, so this one stops calling Convex.
+pub const REPLACED: &str =
+    "this Controller was replaced: its Home was restored onto another Controller";
+
+/// Convex's refusal of a Controller instance a restore retired.
+const RETIRED_EPOCH: &str = "retired_epoch";
+
+/// Whether a refusal's body is Convex's `retired_epoch`.
+fn is_retired_reply(body: &[u8]) -> bool {
+    serde_json::from_slice::<JsonValue>(body)
+        .ok()
+        .and_then(|body| body.get("error").cloned())
+        .is_some_and(|code| code == RETIRED_EPOCH)
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ControllerSession {
@@ -172,6 +189,9 @@ impl HttpTransport {
                         .map(str::to_string)
                 })
                 .unwrap_or_default();
+            if code == RETIRED_EPOCH {
+                return Err(REPLACED.to_string());
+            }
             return Err(format!("{path} failed ({status}) {code}"));
         }
         response
@@ -215,6 +235,9 @@ pub struct ControllerSessions {
     current: Mutex<Option<ControllerSession>>,
     /// Convex has accepted a registration from this process.
     accepted: AtomicBool,
+    /// Convex refused this Controller as an instance a restore retired. For
+    /// good: no call reaches Convex after that.
+    retired: AtomicBool,
     /// Hears of every successful Convex call, the passive Convex link signal.
     /// Only the production link has one.
     system: Option<Arc<SystemMonitor>>,
@@ -242,6 +265,7 @@ impl ControllerSessions {
             identity,
             current: Mutex::new(None),
             accepted: AtomicBool::new(false),
+            retired: AtomicBool::new(false),
             system,
             client: http_client(),
         }
@@ -277,9 +301,52 @@ impl ControllerSessions {
         Ok(true)
     }
 
+    /// Whether Convex refused this Controller as an instance a restore
+    /// retired. Every call answers [`REPLACED`] from then on, without
+    /// reaching Convex.
+    pub fn retired(&self) -> bool {
+        self.retired.load(Ordering::Acquire)
+    }
+
+    fn refuse_if_retired(&self) -> Result<(), String> {
+        if self.retired() {
+            Err(REPLACED.to_string())
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Notes Convex's refusal of this Controller as retired, once.
+    fn retire(&self) {
+        if self.retired.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        warn!(
+            controller_id = %self.identity.controller_id,
+            "{REPLACED}; no longer calling Convex"
+        );
+        if let Some(system) = &self.system {
+            system.record_controller_replaced();
+        }
+    }
+
+    /// `result`, noting a refusal that says this Controller was retired.
+    fn noting_retirement<T>(&self, result: Result<T, String>) -> Result<T, String> {
+        if matches!(&result, Err(error) if error == REPLACED) {
+            self.retire();
+        }
+        result
+    }
+
     /// Signs a fresh nonce with the identity key, registers with Convex,
     /// and keeps the Controller session Convex returns.
     pub(crate) async fn register_with_convex(&self) -> Result<(), String> {
+        self.refuse_if_retired()?;
+        let result = self.try_register_with_convex().await;
+        self.noting_retirement(result)
+    }
+
+    async fn try_register_with_convex(&self) -> Result<(), String> {
         let identity = &self.identity;
         let nonce_text = self.transport.challenge(&identity.controller_id).await?;
         let nonce = decode_nonce(&nonce_text)?;
@@ -320,13 +387,15 @@ impl ControllerSessions {
     /// A Controller session that is good for a while yet, renewing it by a
     /// signed challenge when it is missing or close to expiry.
     pub async fn token(&self) -> Result<String, String> {
+        self.refuse_if_retired()?;
         let mut current = self.current.lock().await;
         if let Some(session) = current.as_ref()
             && session.expires_at - RENEW_BEFORE_MS > now_ms()
         {
             return Ok(session.token.clone());
         }
-        let session = self.new_session().await?;
+        let session = self.new_session().await;
+        let session = self.noting_retirement(session)?;
         self.record_convex_success();
         let token = session.token.clone();
         *current = Some(session);
@@ -383,7 +452,9 @@ impl ControllerSessions {
     }
 
     /// POSTs `body` to a Convex endpoint with the Controller session. A 401
-    /// drops the session, so the next call signs a new challenge.
+    /// drops the session, so the next call signs a new challenge; a
+    /// `retired_epoch` refusal retires this Controller and answers
+    /// [`REPLACED`].
     pub async fn post(
         &self,
         url: &str,
@@ -402,8 +473,33 @@ impl ControllerSessions {
             self.invalidate().await;
         } else if response.status().is_success() {
             self.record_convex_success();
+        } else if response.status() == reqwest::StatusCode::CONFLICT {
+            return self.unless_retired(response).await;
         }
         Ok(response)
+    }
+
+    /// A 409 as it came, unless it is Convex's `retired_epoch`, which
+    /// retires this Controller. Reading the body to tell means handing the
+    /// caller a copy.
+    async fn unless_retired(
+        &self,
+        response: reqwest::Response,
+    ) -> Result<reqwest::Response, String> {
+        let status = response.status();
+        let headers = response.headers().clone();
+        let body = response
+            .bytes()
+            .await
+            .map_err(|e| format!("request failed: {e}"))?;
+        if is_retired_reply(&body) {
+            self.invalidate().await;
+            return self.noting_retirement(Err(REPLACED.to_string()));
+        }
+        let mut copy = http::Response::new(body);
+        *copy.status_mut() = status;
+        *copy.headers_mut() = headers;
+        Ok(reqwest::Response::from(copy))
     }
 }
 

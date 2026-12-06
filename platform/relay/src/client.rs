@@ -111,7 +111,8 @@ pub(crate) fn spawn_publishers(
 }
 
 /// Reads `link`'s Relay mailbox and Local link offers, and answers each on
-/// `link`, for as long as the task runs.
+/// `link`, for as long as the task runs, or until Convex refuses this
+/// Controller as one a restore retired.
 pub(crate) async fn run_link(
     state: RelayState,
     link: ConvexLink,
@@ -124,7 +125,7 @@ pub(crate) async fn run_link(
         link: &link,
         deployment,
     };
-    loop {
+    while !link.sessions.retired() {
         match run_subscription_relay(&relay, offers.clone()).await {
             Ok(()) => {
                 warn!(?deployment, "relay subscription ended; reconnecting");
@@ -135,8 +136,16 @@ pub(crate) async fn run_link(
                 run_http_fallback(&relay).await;
             }
         }
+        if link.sessions.retired() {
+            break;
+        }
         tokio::time::sleep(Duration::from_millis(IDLE_BACKOFF_MS)).await;
     }
+    relay.set_health(false);
+    info!(
+        ?deployment,
+        "relay client stopped: this Controller was replaced"
+    );
 }
 
 /// One Relay loop: the Home, and the Convex link it reads and answers on.
@@ -392,6 +401,9 @@ fn spawn_answer(
 async fn run_http_fallback(relay: &Relay<'_>) {
     let mut consecutive_failures: u32 = 0;
     for _ in 0..FALLBACK_ROUNDS_BEFORE_RETRY {
+        if relay.link.sessions.retired() {
+            return;
+        }
         let polled = poll_and_process_http(relay).await;
         relay.set_health(polled.is_ok());
         match polled {
