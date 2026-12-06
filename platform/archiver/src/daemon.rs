@@ -23,6 +23,12 @@
 //! {"event":"done","ok":true,"backup":{...}} | {"event":"done","ok":false,"error":{...}}
 //! ```
 //!
+//! A finished upload's `backup` carries `upload`, what the upload URL
+//! answered (Convex: `{"storageId":S}`); a streamed one carries null.
+//!
+//! ```text
+//! ```
+//!
 //! A streamed restore input follows the request as `{"data":B64}` lines and
 //! a closing `{"end":true}`. The Archiver keeps that ciphertext on disk until
 //! the job ends, because the restore stops Core and the connection with it.
@@ -178,13 +184,14 @@ pub fn handle(stream: UnixStream, host: &Host<'_>) -> io::Result<()> {
                         writer: writer.try_clone()?,
                     };
                     backup(host, &request, &mut core, &mut sink, SIZE_CAP)
+                        .map(|summary| (summary, Value::Null))
                 }
                 Output::Upload { url } => upload(&url, |sink| {
                     backup(host, &request, &mut core, sink, SIZE_CAP)
                 }),
             };
             let done = match result {
-                Ok(summary) => json!({
+                Ok((summary, receipt)) => json!({
                     "event": "done",
                     "ok": true,
                     "backup": {
@@ -192,6 +199,7 @@ pub fn handle(stream: UnixStream, host: &Host<'_>) -> io::Result<()> {
                         "createdAt": summary.created_at,
                         "keyGeneration": summary.key_generation,
                         "platformVersion": summary.platform_version,
+                        "upload": receipt,
                     },
                 }),
                 Err(error) => done_failure(backup_code(&error), &error.to_string(), None),
@@ -502,15 +510,19 @@ fn read_last_restore(controller_dir: &Path) -> Value {
 }
 
 /// Uploads what `job` writes as it writes it. Nothing is staged on disk.
+/// The stream's length isn't known up front, so curl sends it chunked; a
+/// Convex upload URL takes that. Returns what the upload URL answered (a
+/// Convex upload URL answers `{"storageId":S}`), which Core needs to record
+/// the upload, or null when the answer isn't JSON.
 fn upload<T>(
     url: &str,
     job: impl FnOnce(&mut dyn Write) -> Result<T, BackupError>,
-) -> Result<T, BackupError> {
+) -> Result<(T, Value), BackupError> {
     let mut curl = Command::new("curl")
         .args(["-sS", "-f", "-X", "POST", "-T", "-"])
         .args(["-H", "Content-Type: application/octet-stream", "--", url])
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| BackupError::Failed(format!("could not upload: {error}")))?;
@@ -525,7 +537,8 @@ fn upload<T>(
         .map_err(|error| BackupError::Failed(format!("could not upload: {error}")))?;
     let value = result?;
     if output.status.success() {
-        Ok(value)
+        let receipt = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
+        Ok((value, receipt))
     } else {
         Err(BackupError::Failed(format!(
             "the upload failed: {}",

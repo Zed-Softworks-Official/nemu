@@ -429,3 +429,91 @@ fn the_last_restore_outcome_is_kept_for_core_to_read_after_it_restarts() {
     // What the replaced Home handed over waits for the restored Core.
     assert_eq!(last["restore"]["carryOver"], "dG9tYnN0b25lcw==");
 }
+
+/// A stand-in for a Convex upload URL: takes one POST with a chunked body
+/// (as `curl -T -` sends a stream of unknown length), keeps the body and
+/// answers like Convex storage does.
+fn fake_upload_url() -> (String, std::thread::JoinHandle<(String, Vec<u8>)>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!(
+        "http://{}/api/storage/upload?token=t",
+        listener.local_addr().unwrap()
+    );
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut head = Vec::new();
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            if line == "\r\n" {
+                break;
+            }
+            head.push(line.trim_end().to_string());
+        }
+        let mut writer = stream;
+        if head
+            .iter()
+            .any(|h| h.eq_ignore_ascii_case("expect: 100-continue"))
+        {
+            writer.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").unwrap();
+        }
+        assert!(
+            head.iter()
+                .any(|h| h.eq_ignore_ascii_case("transfer-encoding: chunked")),
+            "{head:?}"
+        );
+        let mut body = Vec::new();
+        loop {
+            let mut size = String::new();
+            reader.read_line(&mut size).unwrap();
+            let size = usize::from_str_radix(size.trim(), 16).unwrap();
+            let mut piece = vec![0; size + 2];
+            reader.read_exact(&mut piece).unwrap();
+            if size == 0 {
+                break;
+            }
+            body.extend_from_slice(&piece[..size]);
+        }
+        let answer = r#"{"storageId":"kg2storage"}"#;
+        write!(
+            writer,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+            answer.len()
+        )
+        .unwrap();
+        (head[0].clone(), body)
+    });
+    (url, server)
+}
+
+#[test]
+fn an_uploaded_backup_hands_core_the_receipt_convex_answered_with() {
+    let source = World::new(b"COPY devices FROM stdin;\nlamp\n");
+    let (url, server) = fake_upload_url();
+    let mut request = backup_request(&key());
+    request["output"] = json!({ "kind": "upload", "url": url });
+
+    let (_, streamed, done) = take_backup(&source, request);
+    let (request_line, uploaded) = server.join().unwrap();
+
+    assert!(streamed.is_empty(), "nothing comes back over the socket");
+    assert_eq!(done["ok"], true, "{done}");
+    assert!(
+        request_line.starts_with("POST /api/storage/upload"),
+        "{request_line}"
+    );
+    assert_eq!(done["backup"]["bytes"], uploaded.len());
+    assert_eq!(
+        done["backup"]["upload"],
+        json!({ "storageId": "kg2storage" })
+    );
+
+    let target = World::new(b"other home");
+    let restored = restore_over_socket(&target, &uploaded, 3);
+    assert_eq!(restored["ok"], true, "{restored}");
+    assert_eq!(
+        *target.database.live.lock().unwrap(),
+        b"COPY devices FROM stdin;\nlamp\n"
+    );
+}
