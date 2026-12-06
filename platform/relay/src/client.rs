@@ -30,7 +30,7 @@ use crate::registration::ControllerSessions;
 use crate::state::{ConvexLink, RelayState};
 use crate::watches::{CapabilityPushes, RelayPush};
 use nemu_home::pairing::invitations::InvitationOutbox;
-use nemu_home::pairing::outbox::{ConvexDeployment, spawn_publisher};
+use nemu_home::pairing::outbox::{ConvexDeployment, run_publisher};
 use nemu_home::pairing::routing::RoutingOutbox;
 use nemu_home::relay_crypto::envelope::SealedRequest;
 
@@ -72,6 +72,9 @@ pub fn spawn_relay_loop(state: RelayState, offers: Option<Arc<dyn LinkOffers>>) 
         // A restored Home tells Convex of its new identity epoch only once
         // the Archiver keeps it (NEM-147).
         nemu_home::home_backups::until_restore_commits(&state.home).await;
+        if let Err(error) = link.sessions.keep_retirement_in(&state.home.db).await {
+            warn!(%error, "reading whether this Controller was replaced failed");
+        }
         if let Err(error) = link.sessions.register(&state.home.db).await {
             warn!(%error, "initial Convex registration failed; will retry from relay loop");
         }
@@ -86,27 +89,30 @@ pub fn spawn_relay_loop(state: RelayState, offers: Option<Arc<dyn LinkOffers>>) 
     });
 }
 
-/// Publishes the Membership routing and Invitation outboxes to `link`.
+/// Publishes the Membership routing and Invitation outboxes to `link`,
+/// until Convex refuses this Controller as one a restore retired.
 pub(crate) fn spawn_publishers(
     state: &RelayState,
     link: &ConvexLink,
     deployment: ConvexDeployment,
 ) -> [JoinHandle<()>; 2] {
     [
-        spawn_publisher::<RoutingOutbox>(
-            state.home.clone(),
-            deployment,
-            HttpSink::new(&link.site_url, "/membership/publish", link.sessions.clone()),
-        ),
-        spawn_publisher::<InvitationOutbox>(
-            state.home.clone(),
-            deployment,
-            HttpSink::new(
-                &link.site_url,
-                "/invitations/publish",
-                link.sessions.clone(),
-            ),
-        ),
+        link.sessions
+            .spawn_until_retired(run_publisher::<RoutingOutbox>(
+                state.home.clone(),
+                deployment,
+                HttpSink::new(&link.site_url, "/membership/publish", link.sessions.clone()),
+            )),
+        link.sessions
+            .spawn_until_retired(run_publisher::<InvitationOutbox>(
+                state.home.clone(),
+                deployment,
+                HttpSink::new(
+                    &link.site_url,
+                    "/invitations/publish",
+                    link.sessions.clone(),
+                ),
+            )),
     ]
 }
 
@@ -184,8 +190,10 @@ impl Relay<'_> {
 
 /// Retries recording the registration until the Home holds it, since a
 /// healthy relay never re-registers and the gate stays closed until then.
+/// A replaced Controller is never accepted again, so it stops waiting.
 fn spawn_registration_recorder(state: RelayState, convex: Arc<ControllerSessions>) {
-    tokio::spawn(async move {
+    let sessions = Arc::clone(&convex);
+    sessions.spawn_until_retired(async move {
         loop {
             match convex.record_accepted(&state.home.db).await {
                 Ok(true) => return,

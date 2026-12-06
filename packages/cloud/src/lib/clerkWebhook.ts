@@ -74,7 +74,12 @@ export type PlanEvent =
           /** When Clerk created the event, Unix milliseconds. */
           eventAt: number
       }
-    | { kind: 'forget'; accountId: string }
+    | {
+          kind: 'forget'
+          accountId: string
+          /** When Clerk created the deletion event, Unix milliseconds. */
+          eventAt: number
+      }
     | { kind: 'ignored' }
 
 const SUBSCRIPTION_EVENTS = new Set([
@@ -98,8 +103,14 @@ export function planEvent(event: unknown): PlanEvent | null {
     if (!isRecord(event) || typeof event.type !== 'string') return null
     const data = event.data
     if (event.type === 'user.deleted') {
-        if (!isRecord(data) || typeof data.id !== 'string') return null
-        return { kind: 'forget', accountId: data.id }
+        if (
+            !isRecord(data) ||
+            typeof data.id !== 'string' ||
+            !isEventTime(event.timestamp)
+        ) {
+            return null
+        }
+        return { kind: 'forget', accountId: data.id, eventAt: event.timestamp }
     }
     if (!SUBSCRIPTION_EVENTS.has(event.type)) return { kind: 'ignored' }
     if (

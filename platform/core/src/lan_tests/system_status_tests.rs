@@ -511,6 +511,54 @@ async fn a_controller_a_restore_retired_stops_calling_convex_and_says_it_was_rep
     assert_eq!(member["replaced"], true);
 }
 
+/// NEM-492: the Home keeps that its Controller was replaced, so after Core
+/// restarts it says so at once and calls Convex not even once more.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_replaced_controller_stays_quiet_after_core_restarts() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+    let convex = FakeConvex::start(&household.home).await;
+    convex.retire();
+    let relay_loop = |home: &Home| {
+        nemu_relay::spawn_relay_loop(
+            nemu_relay::RelayState::new(home.state.clone(), Some(convex.reporting_link(home))),
+            None,
+        )
+    };
+    relay_loop(&household.home);
+    let deadline = tokio::time::Instant::now() + StdDuration::from_secs(20);
+    while household.status().await["replaced"] != true {
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(StdDuration::from_millis(50)).await;
+    }
+
+    let restarted = household.home.restarted_on(household.host.clone());
+    assert_eq!(
+        status_with(&restarted, &household.owner).await["replaced"],
+        false
+    );
+    let calls = convex.all_calls();
+    relay_loop(&restarted);
+
+    let deadline = tokio::time::Instant::now() + StdDuration::from_secs(5);
+    let status = loop {
+        let status = status_with(&restarted, &household.owner).await;
+        if status["replaced"] == true {
+            break status;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{status}");
+        tokio::time::sleep(StdDuration::from_millis(50)).await;
+    };
+    assert_eq!(service(&status, "convexLink")["status"], "down", "{status}");
+    tokio::time::sleep(StdDuration::from_secs(2)).await;
+    assert_eq!(
+        convex.all_calls(),
+        calls,
+        "the restarted Core called Convex"
+    );
+}
+
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn the_relay_returns_the_same_system_status_as_a_local_link() {

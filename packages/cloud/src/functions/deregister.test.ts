@@ -15,11 +15,14 @@ const DEVICE_ID = 'zigbee-0x00124b0012345678'
 
 type TableName = keyof typeof schema.tables
 /**
- * Tables keyed by a Controller ID. An Account's Plan belongs to no Home,
- * and a Cloud backup's grants go with the backup.
+ * Tables keyed by a Controller ID. An Account's Plan and its deletion
+ * belong to no Home, and a Cloud backup's grants go with the backup.
  */
 const TABLES = (Object.keys(schema.tables) as TableName[]).filter(
-    (table) => table !== 'accountPlans' && table !== 'cloudBackupGrants'
+    (table) =>
+        table !== 'accountPlans' &&
+        table !== 'deletedAccounts' &&
+        table !== 'cloudBackupGrants'
 )
 /** Spent challenges stay until they expire, so none can be replayed. */
 const DELETED_TABLES = TABLES.filter(

@@ -23,6 +23,8 @@
         "dev:web": "convex dev",
         "convex:dev": "convex dev",
         "convex:deploy": "convex deploy",
+        "backend:start": "bash scripts/local-backend.sh start",
+        "backend:stop": "bash scripts/local-backend.sh stop",
         "check-types": "tsc --noEmit",
         "test": "vitest run"
     },
