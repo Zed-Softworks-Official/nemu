@@ -196,7 +196,8 @@ pub fn with_host_env<T>(controller_dir: &Path, use_env: impl FnOnce(&InstallEnv<
     })
 }
 
-struct SystemClock;
+/// The host's wall clock.
+pub struct SystemClock;
 
 impl Clock for SystemClock {
     fn now(&self) -> u64 {
@@ -249,13 +250,13 @@ impl FreeSpace for PosixFreeSpace {
 }
 
 /// Core's health endpoint, and the Log reader's socket beside it.
-struct HttpCoreHealth {
+pub struct HttpCoreHealth {
     url: String,
     log_reader_socket: PathBuf,
 }
 
 impl HttpCoreHealth {
-    fn from_env(controller_dir: &Path) -> Self {
+    pub fn from_env(controller_dir: &Path) -> Self {
         let url = std::env::var("NEMU_HEALTH_URL")
             .ok()
             .filter(|url| !url.is_empty())
@@ -358,12 +359,13 @@ fn http_get(url: &str) -> Option<String> {
     Some(body.to_string())
 }
 
-struct DockerComposeRuntime {
+/// `docker compose` in the Controller directory.
+pub struct DockerComposeRuntime {
     dir: PathBuf,
 }
 
 impl DockerComposeRuntime {
-    fn new(dir: impl Into<PathBuf>) -> Self {
+    pub fn new(dir: impl Into<PathBuf>) -> Self {
         Self { dir: dir.into() }
     }
 
@@ -501,6 +503,26 @@ impl ContainerRuntime for DockerComposeRuntime {
                 String::from_utf8_lossy(&output.stderr).trim()
             ))
         }
+    }
+
+    fn pause(&self, service: &str) -> Result<(), String> {
+        self.compose(&["pause", service])
+    }
+
+    fn unpause(&self, service: &str) -> Result<(), String> {
+        self.compose(&["unpause", service])
+    }
+
+    fn stop(&self, services: &[&str]) -> Result<(), String> {
+        let mut args = vec!["stop"];
+        args.extend_from_slice(services);
+        self.compose(&args)
+    }
+
+    fn start(&self, services: &[&str]) -> Result<(), String> {
+        let mut args = vec!["start"];
+        args.extend_from_slice(services);
+        self.compose(&args)
     }
 
     fn restart_log_reader(&self) -> Result<(), String> {

@@ -93,7 +93,8 @@ pub struct HealthView {
 }
 
 impl HealthView {
-    fn core_healthy(&self) -> bool {
+    /// Core answers, and PostgreSQL and Mosquitto are up.
+    pub fn core_healthy(&self) -> bool {
         self.answered && self.postgres_ok && self.mosquitto_ok
     }
 }
@@ -124,6 +125,13 @@ pub trait ContainerRuntime {
     /// Installs and enables `nemu-logs.service` as the installer does, then
     /// restarts it.
     fn restart_log_reader(&self) -> Result<(), String>;
+    /// Freezes one service in place, so a Home backup can copy its data
+    /// directory (ADR-0049).
+    fn pause(&self, service: &str) -> Result<(), String>;
+    fn unpause(&self, service: &str) -> Result<(), String>;
+    /// Stops services, so a Home restore can replace their stores.
+    fn stop(&self, services: &[&str]) -> Result<(), String>;
+    fn start(&self, services: &[&str]) -> Result<(), String>;
 }
 
 pub trait CoreHealth {
@@ -191,6 +199,9 @@ pub fn install(
     env: &InstallEnv<'_>,
     confirmed: Option<&str>,
 ) -> Result<(), InstallError> {
+    // Waits for a Home backup or restore to finish (ADR-0049).
+    let _host = crate::HostLock::acquire(controller_dir, crate::HostJob::Update)
+        .map_err(|error| InstallError::Unavailable(error.to_string()))?;
     if maintenance_mode(controller_dir) {
         return Err(InstallError::InMaintenance);
     }
@@ -925,6 +936,12 @@ fn mark_hourly_check(controller_dir: &Path, now: u64) -> Result<(), InstallError
         .map_err(|error| InstallError::Unavailable(error.to_string()))
 }
 
+/// Sets or clears the Maintenance mode flag Core reads through the Updater.
+/// A Home restore holds it too (ADR-0049).
+pub fn set_maintenance_flag(controller_dir: &Path, held: bool) -> Result<(), String> {
+    set_maintenance(controller_dir, held).map_err(|error| error.to_string())
+}
+
 pub(crate) fn set_maintenance(controller_dir: &Path, held: bool) -> Result<(), InstallError> {
     let path = controller_dir.join(MAINTENANCE_FILE);
     if held {
@@ -1345,6 +1362,47 @@ mod tests {
         assert_eq!(
             read_stored(home.path()).platform_version.as_deref(),
             Some(confirmed)
+        );
+    }
+
+    #[test]
+    fn an_install_waits_for_a_backup_holding_the_host_lock() {
+        let home = TempHome::new();
+        seed_home(home.path());
+        let world = std::sync::Arc::new(World::new(home.path()));
+        *world.services.lock().unwrap() = running_like_release(3);
+        let manifest = release_manifest(pinned_services(9), false);
+        let host = std::sync::Arc::new(host_for(signed_with(&manifest, &release_signing_key())));
+        let backup =
+            crate::HostLock::acquire(home.path(), crate::HostJob::Backup).expect("backup lock");
+
+        let dir = home.path().to_path_buf();
+        let installing = {
+            let world = std::sync::Arc::clone(&world);
+            let host = std::sync::Arc::clone(&host);
+            std::thread::spawn(move || run_install(&dir, &world, &host))
+        };
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let quiesced_during_backup = world
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.starts_with("quiesce"));
+        drop(backup);
+        installing
+            .join()
+            .unwrap()
+            .expect("install after the backup");
+
+        assert!(!quiesced_during_backup);
+        assert!(
+            world
+                .log
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|line| line.starts_with("quiesce"))
         );
     }
 

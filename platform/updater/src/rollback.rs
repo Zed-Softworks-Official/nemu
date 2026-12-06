@@ -68,6 +68,9 @@ pub fn rollback_stuck(controller_dir: &Path) -> bool {
 /// finished, is refused. A stuck rollback retries the restore and does not
 /// install the Release that failed.
 pub fn rollback(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), RollbackError> {
+    // Waits for a Home backup or restore to finish (ADR-0049).
+    let _host = crate::HostLock::acquire(controller_dir, crate::HostJob::Update)
+        .map_err(|error| RollbackError::Unavailable(error.to_string()))?;
     if install::maintenance_mode(controller_dir)
         && snapshot_consumed(controller_dir)
         && !rollback_stuck(controller_dir)
