@@ -329,6 +329,7 @@ pub fn home_on_host(pool: DbPool, controller_id: &str, host: Arc<dyn nemu_system
         commands: Arc::new(NullPublisher),
         events: tokio::sync::broadcast::channel(8).0,
         command_outcomes: tokio::sync::broadcast::channel(64).0,
+        command_dispatch_window: crate::ledger::dispatch_ttl(),
         health: Arc::new(HealthFlags::default()),
         system: Arc::new(crate::system::SystemMonitor::new(
             host,
