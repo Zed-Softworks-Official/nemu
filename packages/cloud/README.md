@@ -75,6 +75,32 @@ than the stored Plan is ignored. `user.deleted` forgets the Account's Plan
 but keeps when Clerk deleted the Account (`deletedAccounts`, nothing else
 about it), so a Plan event from before the deletion can't bring it back.
 
+## A local Convex backend
+
+`convex-test` runs the functions in Vitest. For checks that need a real
+deployment, such as the claims of a Controller session JWT, start a
+self-hosted backend in Docker (`convex dev --local` is deprecated, and
+anonymous mode can't create a deployment with Convex CLI 1.51):
+
+```bash
+pnpm --filter @nemu/cloud backend:start   # start it if needed, push the functions
+pnpm --filter @nemu/cloud backend:stop    # remove it and everything it stored
+bash packages/cloud/scripts/local-backend.sh env
+```
+
+`start` can run again after a change to push it. The API listens on
+`127.0.0.1:3210` and HTTP actions on `127.0.0.1:3211`
+(`NEMU_CONVEX_LOCAL_PORT`, `NEMU_CONVEX_LOCAL_SITE_PORT`). `env` prints the
+admin key and site URL, and the deployment's `CLERK_WEBHOOK_SECRET` for
+signing test webhooks; source them to use `npx convex run`, `logs` or
+`data`, but push only through the script. It pushes a copy of the
+functions, kept under `~/.local/state/nemu/convex-local`
+(`NEMU_CONVEX_LOCAL_DIR`), with a throwaway Controller JWT key pair in place
+of the committed JWKS, so the backend accepts the sessions it issues.
+`CLERK_JWT_ISSUER_DOMAIN` is a placeholder unless `NEMU_CLERK_JWT_ISSUER_DOMAIN`
+names a Clerk instance. Core takes only an HTTPS site URL, so only Core's
+loopback test links reach this one.
+
 ## Migrations
 
 Deployments that ran an older release still hold data the current model
