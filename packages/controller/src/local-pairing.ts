@@ -89,7 +89,8 @@ const DEFAULT_POLL_INTERVAL_MS = 2_000
 /** Past the approval's own expiry, the client stops waiting on its own. */
 const APPROVAL_EXPIRY_GRACE_MS = 30_000
 
-function refusal(error: LocalPairingError): ApiError {
+/** What a client tells the Owner when a signed start doesn't verify. */
+export function pairingStartRefusal(error: LocalPairingError): ApiError {
     switch (error.code) {
         case 'wrong_home':
             return new ApiError(
@@ -177,7 +178,7 @@ export async function pairOver(
             controllerId: input.controllerId,
         })
     } catch (error) {
-        if (error instanceof LocalPairingError) throw refusal(error)
+        if (error instanceof LocalPairingError) throw pairingStartRefusal(error)
         throw error
     }
 

@@ -12,6 +12,8 @@ import type {
     AutomationRunsPage,
     AutomationSummary,
     BackupKeyReply,
+    BackupList,
+    BeginRestoreRequest,
     ChannelHandoffRequest,
     CommandResult,
     CommissionRequest,
@@ -29,6 +31,7 @@ import type {
     HomeMeterDesignationSelection,
     HomeTimezone,
     HouseholdMember,
+    LocalBackupPiece,
     LocalReleaseStatus,
     MatterWifiResponse,
     MembershipRole,
@@ -39,6 +42,10 @@ import type {
     ReleaseChannel,
     RenameDeviceRequest,
     RenameRoomRequest,
+    RestoreOutcome,
+    RestorePiece,
+    RestorePieceAnswer,
+    RestoreUpload,
     Room,
     SaveMatterWifiRequest,
     ServiceLogRequest,
@@ -114,6 +121,20 @@ export interface ControllerTransport {
     getBackupKey?(): Promise<BackupKeyReply>
     /** Owners only, on a Local link: the new Recovery Key, shown once. */
     replaceRecoveryKey?(): Promise<string>
+    /** Owners only: the records of local Home backups (NEM-146). */
+    listBackups?(): Promise<BackupList>
+    deleteLocalBackup?(backupId: string): Promise<void>
+    /** Owners only, on a Local link: starts a local backup to pull. */
+    saveLocalBackup?(): Promise<{ downloadId: string }>
+    readLocalBackup?(
+        downloadId: string,
+        offset: number
+    ): Promise<LocalBackupPiece>
+    /** Owners only, on a Local link, once the Owner confirms. */
+    beginRestore?(request: BeginRestoreRequest): Promise<RestoreUpload>
+    uploadRestorePiece?(piece: RestorePiece): Promise<RestorePieceAnswer>
+    /** Owners only: how the last restore ended, or null. */
+    getRestoreOutcome?(): Promise<RestoreOutcome | null>
     /** The Home's Access Clients, by Access Client ID. */
     listAccessClients?(): Promise<AccessClient[]>
     revokeAccessClient?(accessClientId: string): Promise<void>

@@ -19,6 +19,8 @@ import {
     approvedChannelHandoffSchema,
     assignRoomRequestSchema,
     type BackupKeyReply,
+    type BackupList,
+    type BeginRestoreRequest,
     type ChannelHandoffRequest,
     type CommandResult,
     type CommissionRequest,
@@ -48,6 +50,7 @@ import {
     homeMeterDesignationResultSchema,
     householdMemberSchema,
     LOCAL_LINK_ONLY_REQUESTS,
+    type LocalBackupPiece,
     type LocalReleaseStatus,
     localReleaseStatusSchema,
     type MatterWifiResponse,
@@ -63,6 +66,10 @@ import {
     type ReleaseChannel,
     type RenameDeviceRequest,
     type RenameRoomRequest,
+    type RestoreOutcome,
+    type RestorePiece,
+    type RestorePieceAnswer,
+    type RestoreUpload,
     type Room,
     renameDeviceRequestSchema,
     renameRoomRequestSchema,
@@ -199,6 +206,11 @@ const RELAY_READS: ReadonlySet<ControllerRequest['type']> = new Set<
     'getServiceLog',
     'openUpdaterLink',
     'getBackupKey',
+    'listBackups',
+    'getRestoreOutcome',
+    // Pieces go by offset, so sending one again changes nothing.
+    'readLocalBackup',
+    'uploadRestorePiece',
     ...AUTOMATION_READ_REQUESTS,
 ])
 
@@ -824,6 +836,72 @@ export class EnvelopeClient implements ControllerTransport {
             'backupKey',
             'read the Backup key'
         )
+    }
+
+    async listBackups(): Promise<BackupList> {
+        const { type: _, ...list } = await this.expect(
+            { type: 'listBackups' },
+            'backups',
+            'list backups'
+        )
+        return list
+    }
+
+    async deleteLocalBackup(backupId: string): Promise<void> {
+        await this.expect(
+            { type: 'deleteLocalBackup', backupId },
+            'localBackupDeleted',
+            'delete the backup record'
+        )
+    }
+
+    async saveLocalBackup(): Promise<{ downloadId: string }> {
+        const { downloadId } = await this.expect(
+            { type: 'saveLocalBackup' },
+            'localBackupStarted',
+            'save a backup'
+        )
+        return { downloadId }
+    }
+
+    async readLocalBackup(
+        downloadId: string,
+        offset: number
+    ): Promise<LocalBackupPiece> {
+        const { type: _, ...piece } = await this.expect(
+            { type: 'readLocalBackup', downloadId, offset },
+            'localBackupPiece',
+            'read the backup'
+        )
+        return piece
+    }
+
+    async beginRestore(request: BeginRestoreRequest): Promise<RestoreUpload> {
+        const { uploadId, pieceBytes } = await this.expect(
+            { type: 'beginRestore', ...request },
+            'restoreUpload',
+            'start the restore'
+        )
+        return { uploadId, pieceBytes }
+    }
+
+    async uploadRestorePiece(piece: RestorePiece): Promise<RestorePieceAnswer> {
+        const { type: _, ...answer } = await this.expect(
+            { type: 'uploadRestorePiece', ...piece },
+            'restoreProgress',
+            'send the backup'
+        )
+        return answer
+    }
+
+    async getRestoreOutcome(): Promise<RestoreOutcome | null> {
+        return (
+            await this.expect(
+                { type: 'getRestoreOutcome' },
+                'restoreOutcome',
+                'read the restore outcome'
+            )
+        ).restore
     }
 
     async replaceRecoveryKey(): Promise<string> {
