@@ -300,6 +300,28 @@ async fn an_owner_replaces_the_recovery_key_on_a_local_link_and_the_old_one_stop
         .unwrap_err();
     assert_eq!(code(&retried), "recovery_key_not_resent", "{retried}");
 
+    // NEM-475: the replacement is audited once, naming the Owner and the
+    // Access Client that made it, and the record never carries the key.
+    let records = home.audit_records().await;
+    let replaced: Vec<&Value> = records
+        .iter()
+        .filter(|record| {
+            record["kind"] == "recovery_key_replacement"
+                && record["detail"]["accessClientId"] == owner.access_client_id.as_str()
+        })
+        .collect();
+    assert_eq!(replaced.len(), 1, "{records:#?}");
+    assert_eq!(replaced[0]["actorUserId"], "owner-1", "{records:#?}");
+    assert!(
+        replaced[0]["detail"]["accessClientLabel"].is_string(),
+        "{records:#?}"
+    );
+    let compact = |key: &str| key.replace(['-', ' '], "");
+    assert!(
+        !compact(&replaced[0].to_string()).contains(&compact(&new)),
+        "{records:#?}"
+    );
+
     // Only the new one authorizes Owner recovery now.
     let wrong = try_recover(&home, &old, 91, &owner_token())
         .await
