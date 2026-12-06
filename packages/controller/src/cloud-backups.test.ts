@@ -15,6 +15,7 @@ import {
 } from './cloud-backups.ts'
 import { ControllerConnection } from './connection.ts'
 import { FakePairingController } from './fake-pairing-controller.ts'
+import { needsRetirementConfirmation } from './home-backups.ts'
 import {
     FakeCloud,
     FakeController,
@@ -59,6 +60,24 @@ async function connected(via: 'lan' | 'relay', controller: FakeController) {
 }
 
 const fast = { pollIntervalMs: 2, timeoutMs: 2_000 }
+
+/** An archive whose clear header names `controllerId`'s Home. */
+function archiveOf(controllerId: string): Uint8Array {
+    const header = new TextEncoder().encode(
+        JSON.stringify({
+            controllerId,
+            keyGeneration: 1,
+            createdAt: 1_700_000_000,
+            release: { platformVersion: '0.4.0' },
+            publicKey: Buffer.alloc(32).toString('base64'),
+        })
+    )
+    const file = new Uint8Array(12 + header.length + 8)
+    file.set(new TextEncoder().encode('NEMUHOME'))
+    new DataView(file.buffer).setUint32(8, header.length)
+    file.set(header, 12)
+    return file
+}
 
 describe('Cloud backup settings', () => {
     it('an Owner turns it on, sets its time and takes one now, over the Relay too', async () => {
@@ -151,6 +170,30 @@ describe('Restoring a Cloud backup onto the Home’s Controller', () => {
         assert.equal(controller.restores.length, 0)
     })
 
+    it('a Cloud backup of another Controller needs it confirmed retired', async () => {
+        const cloud = new FakeCloud({ plan: 'whale' })
+        const controller = home(cloud)
+        const file = archiveOf('old-home')
+        const connection = await connected('lan', controller)
+        const restore = (previousControllerRetired: boolean) =>
+            restoreCloudBackup(connection, {
+                convex: cloud.convex,
+                api: cloud.api,
+                backupId: cloud.store('old-home', file),
+                previousControllerRetired,
+                onStarted: () =>
+                    setTimeout(() => controller.finishRestart(), 20),
+                ...fast,
+            })
+
+        await assert.rejects(restore(false), needsRetirementConfirmation)
+        assert.equal(controller.restores.length, 0)
+
+        const outcome = await restore(true)
+        assert.equal(outcome.state, 'restored')
+        assert.deepEqual(controller.restores[0]?.file, file)
+    })
+
     it('is refused over the Relay', async () => {
         const cloud = new FakeCloud({ plan: 'whale' })
         const backupId = cloud.store(HOME, new Uint8Array(3))
@@ -197,6 +240,7 @@ describe('Restore a Home from a Cloud backup', () => {
             api: cloud.api,
             backupId,
             key: { backupKey },
+            previousControllerRetired: true,
             ...fast,
         })
 
@@ -225,6 +269,7 @@ describe('Restore a Home from a Cloud backup', () => {
                 api: cloud.api,
                 backupId,
                 key: { recoveryKey: RECOVERY_KEY },
+                previousControllerRetired: true,
                 ...fast,
             }),
             (error: unknown) =>
@@ -246,6 +291,7 @@ describe('Restore a Home from a Cloud backup', () => {
                 api: cloud.api,
                 backupId,
                 key: { recoveryKey: RECOVERY_KEY },
+                previousControllerRetired: true,
                 ...fast,
             }),
             ApiError

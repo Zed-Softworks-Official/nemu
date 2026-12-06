@@ -28,6 +28,7 @@
 //! enforce the Local link. Neither file nor key goes through Convex.
 
 use std::io::Read;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
@@ -39,8 +40,8 @@ use tokio::sync::{Mutex, mpsc};
 use uuid::Uuid;
 
 use crate::archiver_control::{
-    ArchiverError, BackupDestination, BackupSummary, RestoreOutcome, RestoreSource, last_restore,
-    restore_backup, take_backup,
+    ArchiverControl, ArchiverError, BackupDestination, BackupSummary, LastRestore, RestoreOutcome,
+    RestoreSource, last_restore, last_restore_from, restore_backup, take_backup,
 };
 use crate::backup_key::{self, BackupKeyHeader, SuppliedBackupKey};
 use crate::caller::AuthenticatedClient;
@@ -56,16 +57,43 @@ pub const PIECE_BYTES: usize = 4 * 1024 * 1024;
 /// A save or restore nobody touches for this long is abandoned, and the
 /// Archiver's job with it.
 const IDLE_LIMIT: Duration = Duration::from_secs(120);
-const IDLE_CHECK: Duration = Duration::from_secs(15);
 /// What the Archiver may stream ahead of the Owner's reads, in its pieces.
 const STREAM_AHEAD: usize = 256;
 
 /// The save and the restore in progress. Memory only: a restart forgets
 /// them, and the Archiver's job ends with the connection.
-#[derive(Default)]
 pub struct HomeBackups {
     download: Mutex<Option<Download>>,
     upload: Mutex<Option<Upload>>,
+    idle_limit: Duration,
+}
+
+impl Default for HomeBackups {
+    fn default() -> Self {
+        Self::idle_after(IDLE_LIMIT)
+    }
+}
+
+impl HomeBackups {
+    fn idle_after(idle_limit: Duration) -> Self {
+        Self {
+            download: Mutex::default(),
+            upload: Mutex::default(),
+            idle_limit,
+        }
+    }
+
+    /// Abandons a save or restore nobody touches for `idle_limit`, for tests
+    /// that can't wait the two minutes.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_idle_limit(idle_limit: Duration) -> Self {
+        Self::idle_after(idle_limit)
+    }
+
+    /// How often a watcher looks for an abandoned save or restore.
+    fn idle_check(&self) -> Duration {
+        self.idle_limit / 8
+    }
 }
 
 /// A local backup an Owner saved as a file.
@@ -441,6 +469,8 @@ pub async fn read_local_backup(
     };
     download.next_offset = offset + data.len() as u64;
     download.last = Some(piece.clone());
+    // Waiting on the Archiver for the piece isn't idling.
+    download.touched = Instant::now();
     Ok(piece)
 }
 
@@ -449,11 +479,11 @@ pub async fn read_local_backup(
 fn watch_download(home: Home, id: Uuid) {
     tokio::spawn(async move {
         loop {
-            tokio::time::sleep(IDLE_CHECK).await;
+            tokio::time::sleep(home.home_backups.idle_check()).await;
             let mut slot = home.home_backups.download.lock().await;
             match slot.as_ref() {
                 Some(download) if download.id == id => {
-                    if download.touched.elapsed() >= IDLE_LIMIT {
+                    if download.touched.elapsed() >= home.home_backups.idle_limit {
                         *slot = None;
                         return;
                     }
@@ -472,6 +502,8 @@ struct Upload {
     /// Controller, where the upload ID is the credential.
     access_client_id: Option<Uuid>,
     supplied: Option<SuppliedBackupKey>,
+    /// The Owner confirmed the Controller the backup came from is retired.
+    previous_controller_retired: bool,
     received: u64,
     stage: Stage,
     touched: Instant,
@@ -492,34 +524,64 @@ enum Piece {
     End,
 }
 
+/// What the Owner confirmed before a restore.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RestoreConfirmation {
+    /// Restoring replaces this Home.
+    pub confirm: bool,
+    /// The Controller a backup of another Controller came from is retired,
+    /// so it never answers for the restored Home (ADR-0013). Needed only
+    /// for such a backup.
+    pub previous_controller_retired: bool,
+}
+
 /// Starts restoring a backup file onto this Controller, replacing the
 /// Home. Owner-only, after the Owner confirms. `key` is needed only when
 /// this Controller doesn't hold the backup's key.
 pub async fn begin_restore(
     home: &Home,
     auth: &AuthenticatedClient,
-    confirm: bool,
+    confirmation: RestoreConfirmation,
     key: RestoreKey,
 ) -> Result<RestoreUpload> {
     require_owner(home, auth).await?;
-    if !confirm {
+    if !confirmation.confirm {
         return Err(Error::bad_request(
             "confirmation_required",
             "Restoring replaces this Home. Confirm to go on.",
         ));
     }
-    start_upload(home, Some(auth.access_client_id), key.supplied()?).await
+    start_upload(
+        home,
+        Some(auth.access_client_id),
+        key.supplied()?,
+        confirmation.previous_controller_retired,
+    )
+    .await
 }
 
 /// Restore a Home: on an unclaimed Controller whose Claim window is open,
 /// instead of the First-Owner claim. `supplied` came sealed to this
-/// Controller in a pairing run.
+/// Controller in a pairing run. The backup is always another Controller's,
+/// so the Owner must have confirmed that one is retired.
 pub async fn begin_home_restore(
     home: &Home,
     supplied: Option<SuppliedBackupKey>,
+    previous_controller_retired: bool,
 ) -> Result<RestoreUpload> {
     require_claim_window(home).await?;
-    start_upload(home, None, supplied).await
+    if !previous_controller_retired {
+        return Err(retirement_confirmation_required());
+    }
+    start_upload(home, None, supplied, true).await
+}
+
+pub(crate) fn retirement_confirmation_required() -> Error {
+    Error::bad_request(
+        "retirement_confirmation_required",
+        "This backup is of another Controller. Turn that Controller off for good, then confirm \
+         it's retired, so it never answers for this Home again.",
+    )
 }
 
 pub(crate) async fn require_claim_window(home: &Home) -> Result<()> {
@@ -548,6 +610,7 @@ async fn start_upload(
     home: &Home,
     access_client_id: Option<Uuid>,
     supplied: Option<SuppliedBackupKey>,
+    previous_controller_retired: bool,
 ) -> Result<RestoreUpload> {
     let mut slot = home.home_backups.upload.lock().await;
     if slot.is_some() || home.backup_activity.running() || home.cloud_backups.restoring() {
@@ -558,6 +621,7 @@ async fn start_upload(
         id,
         access_client_id,
         supplied,
+        previous_controller_retired,
         received: 0,
         stage: Stage::Header(Vec::new()),
         touched: Instant::now(),
@@ -621,6 +685,8 @@ pub async fn upload_restore_piece(
     match result {
         Ok(RestoreProgress::Received { received }) => {
             upload.received = received;
+            // Waiting on the Archiver to take the piece isn't idling.
+            upload.touched = Instant::now();
             Ok(RestoreProgress::Received { received })
         }
         other => {
@@ -639,20 +705,20 @@ async fn take_piece(
     let received = upload.received + bytes.len() as u64;
     if let Stage::Header(prefix) = &mut upload.stage {
         prefix.extend_from_slice(&bytes);
-        let Some(header) = read_header(prefix)? else {
+        let Some((header, release)) = read_header(prefix)? else {
             if last {
                 return Err(not_a_backup());
             }
             return Ok(RestoreProgress::Received { received });
         };
+        refuse_newer_release(home, release).await?;
+        if header.controller_id != home.identity.controller_id
+            && !upload.previous_controller_retired
+        {
+            return Err(retirement_confirmation_required());
+        }
         let key = backup_key::restore_key(home, &header, upload.supplied.take()).await?;
-        let carry_over = with_conn(home, |conn| {
-            crate::pairing::tombstones::load_tombstones_on(conn)
-        })
-        .await
-        .and_then(|tombstones| {
-            serde_json::to_vec(&tombstones).map_err(|e| Error::internal(e.to_string()))
-        })?;
+        let carry_over = carry_over(home).await?;
         let (archive, pieces) = mpsc::channel(8);
         archive
             .send(Piece::Data(std::mem::take(prefix)))
@@ -698,6 +764,7 @@ pub(crate) async fn restore_from_download(
     home: &Home,
     access_client_id: Option<Uuid>,
     supplied: Option<SuppliedBackupKey>,
+    previous_controller_retired: bool,
     mut download: mpsc::Receiver<std::result::Result<Vec<u8>, String>>,
     progress: impl Fn(u64),
 ) -> Result<RestoreProgress> {
@@ -705,6 +772,7 @@ pub(crate) async fn restore_from_download(
         id: Uuid::new_v4(),
         access_client_id,
         supplied,
+        previous_controller_retired,
         received: 0,
         stage: Stage::Header(Vec::new()),
         touched: Instant::now(),
@@ -744,6 +812,76 @@ pub(crate) async fn require_unclaimed(home: &Home) -> Result<()> {
     Ok(())
 }
 
+/// Refuses a backup from a Release newer than the installed one, from its
+/// header, before the rest of the file is sent. When the Updater can't say
+/// which Release is installed, the Archiver's own check decides.
+async fn refuse_newer_release(home: &Home, platform_version: String) -> Result<()> {
+    let updater = home.updater.clone();
+    let installed = tokio::task::spawn_blocking(move || updater.status_check())
+        .await
+        .ok()
+        .and_then(|status| status.ok())
+        .map(|status| status.platform_version);
+    let newer = installed.is_some_and(|installed| {
+        match (
+            PlatformVersion::parse(&platform_version),
+            PlatformVersion::parse(&installed),
+        ) {
+            (Some(backup), Some(installed)) => backup > installed,
+            _ => false,
+        }
+    });
+    if newer {
+        return Err(archiver_error(&ArchiverError::NewerRelease {
+            platform_version,
+        }));
+    }
+    Ok(())
+}
+
+/// A Platform version, `0.MINOR.PATCH` or `0.MINOR.PATCH-canary.N`, ordered
+/// by semver precedence as the Updater orders them (`updater::version`,
+/// which ADR-0038 keeps out of Core's reach).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct PlatformVersion {
+    minor: u64,
+    patch: u64,
+    /// A Release candidate comes before its plain version.
+    candidate: CandidateStage,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum CandidateStage {
+    Candidate(u64),
+    Plain,
+}
+
+impl PlatformVersion {
+    /// `None` for any other form, which leaves the check to the Archiver.
+    fn parse(version: &str) -> Option<Self> {
+        let number = |text: &str| -> Option<u64> {
+            let digits = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+            if !digits || (text.len() > 1 && text.starts_with('0')) {
+                return None;
+            }
+            text.parse().ok()
+        };
+        let (core, candidate) = match version.split_once('-') {
+            None => (version, CandidateStage::Plain),
+            Some((core, suffix)) => {
+                let n = number(suffix.strip_prefix("canary.")?).filter(|n| *n > 0)?;
+                (core, CandidateStage::Candidate(n))
+            }
+        };
+        let (minor, patch) = core.strip_prefix("0.")?.split_once('.')?;
+        Some(Self {
+            minor: number(minor)?,
+            patch: number(patch)?,
+            candidate,
+        })
+    }
+}
+
 fn access_client_is_unclaimed(upload: &Upload) -> bool {
     upload.access_client_id.is_none()
 }
@@ -765,11 +903,11 @@ async fn finish(upload: &mut Upload) -> Result<RestoreProgress> {
 fn watch_upload(home: Home, id: Uuid) {
     tokio::spawn(async move {
         loop {
-            tokio::time::sleep(IDLE_CHECK).await;
+            tokio::time::sleep(home.home_backups.idle_check()).await;
             let mut slot = home.home_backups.upload.lock().await;
             match slot.as_ref() {
                 Some(upload) if upload.id == id => {
-                    if upload.touched.elapsed() >= IDLE_LIMIT {
+                    if upload.touched.elapsed() >= home.home_backups.idle_limit {
                         *slot = None;
                         return;
                     }
@@ -832,12 +970,66 @@ async fn outcome(home: &Home) -> Result<Option<RestoreOutcome>> {
         .map_err(|error| archiver_error(&error))
 }
 
-/// Applies what the Home a restore replaced handed over: its Access Client
-/// tombstones, so an Access Client revoked after the backup was made stays
-/// revoked. Core runs it at start, before it serves anyone. Applying them
-/// again changes nothing.
+/// What the Home a restore replaces hands to the restored one, through the
+/// Archiver.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CarryOver {
+    /// Tells this restore from any other, so the restored Home raises its
+    /// identity epoch for it once.
+    restore_id: Uuid,
+    /// The replaced Home's identity epoch. The restored Home moves past it.
+    identity_epoch: u64,
+    tombstones: Vec<crate::pairing::tombstones::ArchivedAccessClientTombstone>,
+}
+
+/// The settings key holding the restore the identity epoch was last raised
+/// for. A backup's own copy never names the restore of that backup.
+const EPOCH_RAISED_FOR_RESTORE_SETTING: &str = "identity_epoch_raised_for_restore";
+
+async fn carry_over(home: &Home) -> Result<Vec<u8>> {
+    let conn = home
+        .db
+        .get()
+        .await
+        .map_err(|e| Error::internal(format!("db pool error: {e}")))?;
+    let carried = conn
+        .interact(|conn| -> std::result::Result<CarryOver, String> {
+            Ok(CarryOver {
+                restore_id: Uuid::new_v4(),
+                identity_epoch: crate::identity::identity_epoch_on(conn)?,
+                tombstones: crate::pairing::tombstones::load_tombstones_on(conn)
+                    .map_err(|e| e.to_string())?,
+            })
+        })
+        .await
+        .map_err(|e| Error::internal(format!("db interact error: {e}")))?
+        .map_err(Error::internal)?;
+    serde_json::to_vec(&carried).map_err(|e| Error::internal(e.to_string()))
+}
+
+/// Applies what the Home a restore replaced handed over. Core runs it at
+/// start, before it serves anyone, and running it again changes nothing.
+///
+/// - Its Access Client tombstones, so an Access Client revoked after the
+///   backup was made stays revoked.
+/// - Unless the restore failed and brought the replaced Home back, a new
+///   identity epoch past both the backup's and the replaced Home's
+///   (ADR-0013): the restored Home is a new Controller instance, and Convex
+///   refuses the one it replaced once the restored Home publishes under it.
+///   Access Clients learn it from the republished Membership routing
+///   projections, or from the signed `retired_epoch` refusal.
 pub async fn keep_after_restore(home: &Home) -> std::result::Result<(), String> {
-    let Some(last) = last_restore(home)
+    keep_after_restore_on(&home.db, &home.archiver).await
+}
+
+/// [`keep_after_restore`], before Core has built its Home: the restored
+/// Core loads its identity at the raised epoch.
+pub async fn keep_after_restore_on(
+    db: &crate::DbPool,
+    archiver: &Arc<dyn ArchiverControl>,
+) -> std::result::Result<(), String> {
+    let Some(last) = last_restore_from(archiver)
         .await
         .map_err(|error| error.to_string())?
     else {
@@ -846,16 +1038,68 @@ pub async fn keep_after_restore(home: &Home) -> std::result::Result<(), String> 
     if last.carry_over.is_empty() {
         return Ok(());
     }
-    let tombstones: Vec<crate::pairing::tombstones::ArchivedAccessClientTombstone> =
-        serde_json::from_slice(&last.carry_over)
-            .map_err(|error| format!("the restore's carry-over is unreadable: {error}"))?;
-    with_conn(home, move |conn| {
-        conn.transaction(|conn| {
-            crate::pairing::tombstones::restore_tombstones_on(conn, &tombstones)
+    let carried: CarryOver = serde_json::from_slice(&last.carry_over)
+        .map_err(|error| format!("the restore's carry-over is unreadable: {error}"))?;
+    let restored = !matches!(last.outcome, RestoreOutcome::Failed { .. });
+    let conn = db.get().await.map_err(|e| format!("db pool error: {e}"))?;
+    conn.interact(move |conn| {
+        conn.transaction(|conn| -> std::result::Result<(), anyhow::Error> {
+            crate::pairing::tombstones::restore_tombstones_on(conn, &carried.tombstones)?;
+            if restored {
+                raise_identity_epoch_on(conn, &carried).map_err(anyhow::Error::msg)?;
+            }
+            Ok(())
         })
     })
     .await
-    .map_err(|error| error.message)
+    .map_err(|e| format!("db interact error: {e}"))?
+    .map_err(|error| error.to_string())
+}
+
+/// How often a restored Core asks whether its restore was kept.
+const RESTORE_POLL: Duration = Duration::from_secs(1);
+/// The longest a restore keeps the restored Core running before the
+/// Archiver keeps it or brings the replaced Home back: a little past the
+/// Archiver's ten-minute health gate limit. A restored Core still running
+/// after that was kept, even if the outcome never says so.
+const RESTORE_COMMIT_LIMIT: Duration = Duration::from_secs(11 * 60);
+
+/// Returns once this Core's Home is the one that stays: at once, unless a
+/// restore is still running. The restored Core runs during the Archiver's
+/// health gate, and Convex must not hear of its new identity epoch until the
+/// restore is kept, or a Home brought back after a failed gate would find
+/// itself retired (NEM-147).
+pub async fn until_restore_commits(home: &Home) {
+    let started = Instant::now();
+    while started.elapsed() < RESTORE_COMMIT_LIMIT {
+        match last_restore(home).await {
+            Ok(Some(LastRestore {
+                outcome: RestoreOutcome::Running { .. },
+                ..
+            })) => tokio::time::sleep(RESTORE_POLL).await,
+            _ => return,
+        }
+    }
+    tracing::warn!("the restore never said it finished; going live as the restored Home");
+}
+
+fn raise_identity_epoch_on(
+    conn: &mut PgConnection,
+    carried: &CarryOver,
+) -> std::result::Result<(), String> {
+    use crate::identity::{IDENTITY_EPOCH_SETTING, get_string, identity_epoch_on, set_string};
+    let restore_id = carried.restore_id.to_string();
+    if get_string(conn, EPOCH_RAISED_FOR_RESTORE_SETTING)?.as_deref() == Some(&restore_id) {
+        return Ok(());
+    }
+    let next = identity_epoch_on(conn)?.max(carried.identity_epoch) + 1;
+    set_string(conn, IDENTITY_EPOCH_SETTING, &next.to_string())?;
+    set_string(conn, EPOCH_RAISED_FOR_RESTORE_SETTING, &restore_id)?;
+    tracing::info!(
+        identity_epoch = next,
+        "raised the identity epoch for a restored Home"
+    );
+    Ok(())
 }
 
 /// The last restore's outcome on an unclaimed Controller: a Restore a Home
@@ -917,6 +1161,7 @@ const FORMAT_VERSION: u64 = 1;
 #[serde(rename_all = "camelCase")]
 struct WireHeader {
     format_version: u64,
+    release: WireRelease,
     key_generation: u32,
     controller_id: String,
     public_key: String,
@@ -924,10 +1169,17 @@ struct WireHeader {
     recovery_wrap: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireRelease {
+    platform_version: String,
+}
+
 /// The archive header (ADR-0049) at the start of `prefix`, which the
-/// Archiver writes as `"NEMUHOME" | u32 length | JSON`. `None` until the
-/// whole header has arrived.
-fn read_header(prefix: &[u8]) -> Result<Option<BackupKeyHeader>> {
+/// Archiver writes as `"NEMUHOME" | u32 length | JSON`: the key it names
+/// and the Release it was taken on. `None` until the whole header has
+/// arrived.
+fn read_header(prefix: &[u8]) -> Result<Option<(BackupKeyHeader, String)>> {
     if prefix.len() < MAGIC.len() {
         return if MAGIC.starts_with(prefix) {
             Ok(None)
@@ -961,16 +1213,48 @@ fn read_header(prefix: &[u8]) -> Result<Option<BackupKeyHeader>> {
         .recovery_wrap
         .map(|wrap| BASE64.decode(wrap).map_err(|_| not_a_backup()))
         .transpose()?;
-    Ok(Some(BackupKeyHeader {
-        controller_id: header.controller_id,
-        generation: header.key_generation,
-        public_key,
-        recovery_wrap,
-    }))
+    Ok(Some((
+        BackupKeyHeader {
+            controller_id: header.controller_id,
+            generation: header.key_generation,
+            public_key,
+            recovery_wrap,
+        },
+        header.release.platform_version,
+    )))
 }
 
 impl std::fmt::Debug for HomeBackups {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HomeBackups").finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PlatformVersion;
+
+    fn newer(a: &str, b: &str) -> bool {
+        PlatformVersion::parse(a).unwrap() > PlatformVersion::parse(b).unwrap()
+    }
+
+    #[test]
+    fn platform_versions_order_as_releases_do() {
+        assert!(newer("0.5.0", "0.4.10"));
+        assert!(newer("0.4.10", "0.4.9"));
+        assert!(newer("0.5.0", "0.5.0-canary.3"));
+        assert!(newer("0.5.0-canary.10", "0.5.0-canary.9"));
+        assert!(newer("0.5.0-canary.1", "0.4.10"));
+        assert!(!newer("0.4.10", "0.4.10"));
+        for malformed in [
+            "1.0.0",
+            "0.4",
+            "0.04.1",
+            "0.4.1-beta.1",
+            "0.4.1-canary.0",
+            "",
+        ] {
+            assert_eq!(PlatformVersion::parse(malformed), None, "{malformed}");
+        }
     }
 }

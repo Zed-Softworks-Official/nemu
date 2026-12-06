@@ -30,10 +30,12 @@
 //! ```
 //!
 //! A streamed restore input follows the request as `{"data":B64}` lines and
-//! a closing `{"end":true}`. The Archiver keeps that ciphertext on disk until
-//! the job ends, because the restore stops Core and the connection with it.
-//! Once the header, the Release and the key pass, and before anything
-//! stops, it sends `{"event":"accepted"}`; the job then goes on whether or
+//! a closing `{"end":true}`. The Archiver keeps that ciphertext, or a
+//! downloaded one, on disk until the job ends, because the restore stops
+//! Core and the connection with it, and because every chunk is
+//! authenticated before anything stops. Once the header, the Release, the
+//! key and every chunk pass, and before anything stops, it sends
+//! `{"event":"accepted"}`; the job then goes on whether or
 //! not Core is still there, and ends with one `done` event.
 //!
 //! `lastRestore` answers `{"ok":true,"restore":null | {...}}`: the last
@@ -62,7 +64,7 @@ use crate::archive::ArchiveError;
 use crate::backup::{BackupError, BackupRequest, SIZE_CAP, backup};
 use crate::host::{CoreLink, Host};
 use crate::keys::{BackupPrivateKey, BackupPublicKey};
-use crate::restore::{RestoreError, RestoreRequest, RestoreSummary, restore_with};
+use crate::restore::{RestoreError, RestoreRequest, RestoreSummary, StagedArchive, restore_with};
 use crate::stores::Adapter;
 
 /// Socket path relative to the Controller directory, beside the Updater's.
@@ -243,7 +245,9 @@ pub fn handle(stream: UnixStream, host: &Host<'_>) -> io::Result<()> {
                     })
                 }
                 Input::Download { url } => download(&url, |input| {
-                    restore_with(host, request, input, &mut accepted)
+                    staged(host.controller_dir, input, |staged| {
+                        restore_with(host, request, staged, &mut accepted)
+                    })
                 }),
             };
             let mut outcome = last_restore(&result, started_at, host.clock.now());
@@ -434,7 +438,7 @@ const LAST_RESTORE: &str = "archiver/last-restore.json";
 fn staged<T>(
     controller_dir: &Path,
     input: &mut dyn Read,
-    job: impl FnOnce(&mut dyn Read) -> Result<T, RestoreError>,
+    job: impl FnOnce(&mut dyn StagedArchive) -> Result<T, RestoreError>,
 ) -> Result<T, RestoreError> {
     let path = controller_dir.join(INCOMING_RESTORE);
     let mut stage = || -> io::Result<std::fs::File> {

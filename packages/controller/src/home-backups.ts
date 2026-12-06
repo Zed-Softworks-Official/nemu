@@ -13,6 +13,7 @@ import {
     ApiError,
     BACKUP_NEWER_RELEASE_ERROR_CODE,
     type LocalBackupRecord,
+    RETIREMENT_CONFIRMATION_REQUIRED_ERROR_CODE,
     type RestoreOutcome,
 } from '@nemu/protocol'
 import {
@@ -123,6 +124,31 @@ export async function backupKeyFor(
         return null
     }
     return { backupKey: key.privateKey }
+}
+
+/**
+ * Whether `file` is a backup of a Controller other than `controllerId`.
+ * Restoring it moves that Controller's Home here (NEM-147), so first ask
+ * the Owner to turn that Controller off for good and confirm it is retired,
+ * then restore with `previousControllerRetired`.
+ */
+export function isAnotherControllersBackup(
+    file: Uint8Array,
+    controllerId: string
+): boolean {
+    const header = readBackupHeader(file)
+    return header !== null && header.controllerId !== controllerId
+}
+
+/**
+ * Whether a restore was refused because the Owner hasn't confirmed the
+ * Controller the backup came from is retired.
+ */
+export function needsRetirementConfirmation(error: unknown): boolean {
+    return (
+        error instanceof ApiError &&
+        error.code === RETIREMENT_CONFIRMATION_REQUIRED_ERROR_CODE
+    )
 }
 
 /**
@@ -316,6 +342,12 @@ export type RestoreBackupFileInput = WaitForOutcomeOptions & {
      * see `backupKeyFor`, or the Recovery Key the Owner typed.
      */
     key?: RestoreKey | null
+    /**
+     * The Owner confirmed the Controller the file came from is retired:
+     * needed when `isAnotherControllersBackup`, or Core refuses the restore
+     * (`needsRetirementConfirmation`).
+     */
+    previousControllerRetired?: boolean
     onProgress?: (progress: BackupTransferProgress) => void
     /** Called once the file is with the Controller and Core stops. */
     onStarted?: () => void
@@ -336,6 +368,9 @@ export async function restoreBackupFile(
     const previous = await connection.getRestoreOutcome()
     const { uploadId, pieceBytes } = await connection.beginRestore({
         confirm: true,
+        ...(input.previousControllerRetired
+            ? { previousControllerRetired: true }
+            : {}),
         ...keyFields(input.key),
     })
     await upload(
@@ -409,6 +444,13 @@ export type RestoreHomeInput = WaitForOutcomeOptions & {
      * the Owner typed. It is sealed to the Controller's signed start.
      */
     key: RestoreKey | null
+    /**
+     * The Owner confirmed that the Controller the backup came from is
+     * retired, turned off for good: the restored one takes over its Home
+     * and identity, and Convex refuses the old one (NEM-147). Ask before
+     * calling.
+     */
+    previousControllerRetired: true
     onProgress?: (progress: BackupTransferProgress) => void
     onStarted?: () => void
 }
@@ -453,6 +495,7 @@ export async function restoreHomeOverLocalLink(
             {
                 type: 'beginHomeRestore',
                 runId: start.runId,
+                previousControllerRetired: input.previousControllerRetired,
                 ...(input.key
                     ? { sealedKey: sealRestoreKey(start, input.key) }
                     : {}),

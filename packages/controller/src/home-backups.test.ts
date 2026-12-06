@@ -12,6 +12,8 @@ import { ControllerConnection } from './connection.ts'
 import { FakePairingController } from './fake-pairing-controller.ts'
 import {
     backupKeyFor,
+    isAnotherControllersBackup,
+    needsRetirementConfirmation,
     newerReleaseToInstall,
     readBackupHeader,
     restoreBackupFile,
@@ -161,6 +163,7 @@ describe('Restoring a backup file', () => {
         const outcome = await restoreBackupFile(connection, {
             file,
             key: await backupKeyFor(file, store),
+            previousControllerRetired: true,
             onStarted: () => setTimeout(() => controller.finishRestart(), 20),
             ...fast,
         })
@@ -170,6 +173,38 @@ describe('Restoring a backup file', () => {
         const [restore] = controller.restores
         assert.deepEqual(restore?.file, file)
         assert.deepEqual(b64urlDecode(restore?.key.backupKey ?? ''), privateKey)
+    })
+
+    it('a backup of another Controller needs the Owner to confirm that Controller is retired', async () => {
+        const controller = home()
+        const connection = await connected('lan', controller)
+        const privateKey = crypto.getRandomValues(new Uint8Array(32))
+        const header = {
+            keyGeneration: 3,
+            publicKey: x25519PublicKey(privateKey),
+        }
+        const own = backupFile({ controllerId: HOME, ...header })
+        const other = backupFile({ controllerId: 'old-home', ...header })
+        // Ask before the restore, and only for another Controller's backup.
+        assert.equal(isAnotherControllersBackup(own, HOME), false)
+        assert.equal(isAnotherControllersBackup(other, HOME), true)
+
+        const refusal = await restoreBackupFile(connection, {
+            file: other,
+            key: { backupKey: privateKey },
+            ...fast,
+        }).catch((error: unknown) => error)
+
+        assert.ok(needsRetirementConfirmation(refusal), String(refusal))
+        assert.equal(controller.restores.length, 0)
+        const outcome = await restoreBackupFile(connection, {
+            file: other,
+            key: { backupKey: privateKey },
+            previousControllerRetired: true,
+            onStarted: () => setTimeout(() => controller.finishRestart(), 20),
+            ...fast,
+        })
+        assert.equal(outcome.state, 'restored')
     })
 
     it('still reads the outcome when Core stops before answering the last piece', async () => {
@@ -188,6 +223,38 @@ describe('Restoring a backup file', () => {
         assert.deepEqual(controller.restores[0]?.key, {
             recoveryKey: RECOVERY_KEY,
         })
+    })
+
+    it('reads the outcome once Core is back after its Local link closed as it stopped', async () => {
+        const controller = home()
+        controller.restoreAnswer = 'unanswered'
+        const connection = new ControllerConnection({
+            controllerId: HOME,
+            // Long enough that only the closed link takes the connection
+            // off the Local link while Core is away.
+            reprobeIntervalMs: 60_000,
+            accessClientKeyStore: fakeAccessClientKeyStore({
+                [HOME]: 'client-a',
+            }),
+            connectors: fakeControllerConnectors(controller),
+        })
+        connections.push(connection)
+        await connection.start()
+        const modes: string[] = []
+        connection.subscribeStatus((status) => modes.push(status.mode))
+        let closedWhileAway = false
+        const outcome = await restoreBackupFile(connection, {
+            file: new Uint8Array(12).fill(7),
+            onStarted: () => {
+                closedWhileAway = connection.getStatus().mode !== 'lan'
+                setTimeout(() => controller.finishRestart(), 20)
+            },
+            ...fast,
+        })
+
+        assert.equal(outcome.state, 'restored')
+        assert.ok(closedWhileAway, `the closed link was noticed: ${modes}`)
+        assert.equal(connection.getStatus().mode, 'lan')
     })
 
     it('a backup from a newer Release names the Release to install first', async () => {
@@ -283,6 +350,7 @@ describe('Restore a Home on an unclaimed Controller', () => {
         const backupKey = crypto.getRandomValues(new Uint8Array(32))
 
         const result = await restoreHomeOverLocalLink({
+            previousControllerRetired: true,
             controllerId: pairing.controllerId,
             openLink,
             file,
@@ -299,6 +367,7 @@ describe('Restore a Home on an unclaimed Controller', () => {
         pairing.homeRestoreAnswer = 'unanswered'
 
         const result = await restoreHomeOverLocalLink({
+            previousControllerRetired: true,
             controllerId: pairing.controllerId,
             openLink,
             file,
@@ -317,6 +386,7 @@ describe('Restore a Home on an unclaimed Controller', () => {
         pairing.homeRestoreAnswer = { fail: 'restore_failed' }
 
         const result = await restoreHomeOverLocalLink({
+            previousControllerRetired: true,
             controllerId: pairing.controllerId,
             openLink,
             file,
@@ -334,6 +404,7 @@ describe('Restore a Home on an unclaimed Controller', () => {
 
         await assert.rejects(
             restoreHomeOverLocalLink({
+                previousControllerRetired: true,
                 controllerId: pairing.controllerId,
                 openLink,
                 file,
@@ -347,11 +418,35 @@ describe('Restore a Home on an unclaimed Controller', () => {
         assert.equal(pairing.homeRestores.length, 0)
     })
 
+    it('tells the Controller the Owner confirmed the old Controller is retired', async () => {
+        const { pairing, openLink } = unclaimed()
+
+        await restoreHomeOverLocalLink({
+            previousControllerRetired: true,
+            controllerId: pairing.controllerId,
+            openLink,
+            file,
+            key: null,
+            ...fast,
+        })
+
+        const begin = pairing.handshakes.find(
+            (message) => message.type === 'beginHomeRestore'
+        )
+        assert.equal(
+            begin && 'previousControllerRetired' in begin
+                ? begin.previousControllerRetired
+                : undefined,
+            true
+        )
+    })
+
     it('sends nothing to a Controller that is not the one discovered', async () => {
         const { pairing, openLink } = unclaimed()
 
         await assert.rejects(
             restoreHomeOverLocalLink({
+                previousControllerRetired: true,
                 controllerId: 'ctl_someone_else',
                 openLink,
                 file,

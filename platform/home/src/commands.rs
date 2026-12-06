@@ -154,7 +154,10 @@ pub async fn execute_set(
         payload.clone(),
         available,
         chain_depth,
-        now,
+        ledger::Admitted {
+            now,
+            dispatch_window: state.command_dispatch_window,
+        },
     )
     .await
     .map_err(CommandError::Store)?;

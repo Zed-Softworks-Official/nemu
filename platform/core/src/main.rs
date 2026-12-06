@@ -75,6 +75,17 @@ async fn main() {
         info!("database migrations applied; pool ready");
     }
 
+    // A restored Home takes what the Home it replaced handed over before it
+    // loads its identity or serves anyone: the tombstones, so no Access
+    // Client revoked since the backup comes back, and a new identity epoch
+    // (NEM-147).
+    let archiver: Arc<dyn nemu_home::archiver_control::ArchiverControl> = Arc::new(
+        archiver_control::SocketArchiver::new(config.archiver_socket.clone()),
+    );
+    if let Err(error) = nemu_home::home_backups::keep_after_restore_on(&pool, &archiver).await {
+        warn!(%error, "failed to apply what the replaced Home handed over");
+    }
+
     let identity = load_or_create_identity(&pool, &config.controller_name)
         .await
         .expect("failed to load controller identity");
@@ -101,12 +112,8 @@ async fn main() {
             identity.clone(),
             system.clone(),
         ) {
-            Ok(link) => {
-                if let Err(error) = link.sessions.register(&pool).await {
-                    warn!(%error, "initial Convex registration failed; will retry from relay loop");
-                }
-                Some(link)
-            }
+            // The Relay loop registers it, once a restore is kept.
+            Ok(link) => Some(link),
             Err(error) => {
                 warn!(%error, "NEMU_CONVEX_SITE_URL is unusable; skipping Convex");
                 None
@@ -183,6 +190,7 @@ async fn main() {
         commands: Arc::new(mqtt_handle.clone()),
         events,
         command_outcomes: broadcast::channel(256).0,
+        command_dispatch_window: nemu_home::ledger::dispatch_ttl(),
         health: Arc::new(HealthFlags::default()),
         system,
         identity,
@@ -194,9 +202,7 @@ async fn main() {
         cloud_backups: Arc::default(),
         account_verifier,
         updater: Arc::new(SocketUpdater::new(config.updater_socket.clone())),
-        archiver: Arc::new(archiver_control::SocketArchiver::new(
-            config.archiver_socket.clone(),
-        )),
+        archiver,
         backup_activity: Arc::default(),
         canary_convex: Arc::default(),
         trustworthy_time: Arc::default(),
@@ -210,11 +216,6 @@ async fn main() {
     };
     if let Err(error) = capabilities::history_budget::resolve_data_directory(&home).await {
         warn!(%error, "postgres data directory was not resolved");
-    }
-    // A restored Home takes the tombstones of the Home it replaced before it
-    // serves anyone, so no Access Client revoked since the backup comes back.
-    if let Err(error) = nemu_home::home_backups::keep_after_restore(&home).await {
-        warn!(%error, "failed to keep the replaced Home's tombstones");
     }
     // A Home claimed before Backup keys existed gets its first one here.
     if let Err(error) = nemu_home::backup_key::ensure(&home).await {
@@ -250,8 +251,14 @@ async fn main() {
         move |site_url| ConvexLink::canary(site_url, Arc::clone(&identity))
     });
     home.canary_convex.keep(canary.clone());
-    home.canary_convex
-        .spawn_startup_follow(Arc::clone(&home.updater));
+    {
+        let home = home.clone();
+        tokio::spawn(async move {
+            nemu_home::home_backups::until_restore_commits(&home).await;
+            home.canary_convex
+                .spawn_startup_follow(Arc::clone(&home.updater));
+        });
+    }
     pairing::approvals::spawn_expiry_loop(home.clone());
 
     let link_routes = local_link::routes(relay);

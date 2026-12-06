@@ -135,7 +135,17 @@ async function register(
 
 async function sessionBody(
     t: TestConvex,
-    { secret = controllerSecret, controllerId = CONTROLLER_ID, nonce = '' } = {}
+    {
+        secret = controllerSecret,
+        controllerId = CONTROLLER_ID,
+        nonce = '',
+        identityEpoch,
+    }: {
+        secret?: Uint8Array
+        controllerId?: string
+        nonce?: string
+        identityEpoch?: number
+    } = {}
 ) {
     const challengeNonce = nonce || (await challenge(t, controllerId))
     const signature = await signControllerSession(ed25519Signer(secret), {
@@ -146,7 +156,27 @@ async function sessionBody(
         controllerId,
         nonce: challengeNonce,
         signature: b64urlEncode(signature),
+        ...(identityEpoch === undefined ? {} : { identityEpoch }),
     }
+}
+
+/**
+ * The Controller has signed a Membership routing projection under
+ * `identityEpoch`, as a restored Home does for every Membership.
+ */
+async function publishedUnderEpoch(t: TestConvex, identityEpoch: number) {
+    await t.run(async (ctx) => {
+        await ctx.db.insert('membershipRoutes', {
+            controllerId: CONTROLLER_ID,
+            identityEpoch,
+            membershipId: `membership-${identityEpoch}`,
+            accountId: 'user-1',
+            state: 'active',
+            sequence: 1,
+            accessClientIds: ['access-client-1'],
+            signature: 'signature',
+        })
+    })
 }
 
 async function storedController(t: TestConvex) {
@@ -494,6 +524,95 @@ describe('Getting a Controller session', () => {
         const text = JSON.stringify(attempt.body)
         expect(text).not.toContain(body.nonce)
         expect(text).not.toContain(body.signature)
+    })
+})
+
+describe('A restored Home retires the Controller instance it replaced (NEM-147)', () => {
+    test('a session states the identity epoch it runs at', async () => {
+        const t = setup()
+        await register(t)
+        await publishedUnderEpoch(t, 2)
+
+        const { status, body } = await post(
+            t,
+            '/controllers/session',
+            await sessionBody(t, { identityEpoch: 2 })
+        )
+
+        expect(status).toBe(200)
+        expect(decodeJwt(body.token).identityEpoch).toBe(2)
+    })
+
+    test('an instance at an older epoch than the Controller last signed under gets no session', async () => {
+        const t = setup()
+        await register(t)
+        await publishedUnderEpoch(t, 2)
+
+        for (const identityEpoch of [1, undefined]) {
+            const attempt = await post(
+                t,
+                '/controllers/session',
+                await sessionBody(t, { identityEpoch })
+            )
+            expect(attempt).toEqual({
+                status: 409,
+                body: { error: 'retired_epoch' },
+            })
+        }
+        const registered = await post(t, '/controllers/register', {
+            ...(await registrationBody(t)),
+            identityEpoch: 1,
+        })
+        expect(registered).toEqual({
+            status: 409,
+            body: { error: 'retired_epoch' },
+        })
+    })
+
+    test('an epoch that is not a positive whole number is malformed', async () => {
+        const t = setup()
+        await register(t)
+
+        for (const identityEpoch of [0, 1.5, -1]) {
+            const attempt = await post(
+                t,
+                '/controllers/session',
+                await sessionBody(t, { identityEpoch })
+            )
+            expect(attempt.status).toBe(400)
+        }
+    })
+
+    test('a session the retired instance already holds is refused at every Controller endpoint', async () => {
+        const t = setup()
+        await register(t)
+        await publishedUnderEpoch(t, 2)
+        const retired = t.withIdentity({
+            subject: CONTROLLER_ID,
+            issuer: CONTROLLER_JWT_ISSUER,
+            identityEpoch: 1,
+        })
+        const restored = t.withIdentity({
+            subject: CONTROLLER_ID,
+            issuer: CONTROLLER_JWT_ISSUER,
+            identityEpoch: 2,
+        })
+
+        for (const [path, body] of [
+            ['/relay/pending', {}],
+            ['/relay/respond', { sealed: {} }],
+            ['/membership/publish', { signed: {} }],
+            ['/invitations/publish', { signed: {} }],
+            ['/controllers/claim-window', { open: false }],
+            ['/controllers/deregister', {}],
+        ] as const) {
+            expect(await post(retired, path, body), path).toEqual({
+                status: 409,
+                body: { error: 'retired_epoch' },
+            })
+        }
+        expect((await post(restored, '/relay/pending', {})).status).toBe(200)
+        expect(await storedController(t)).not.toBeNull()
     })
 })
 

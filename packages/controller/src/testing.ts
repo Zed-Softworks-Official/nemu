@@ -59,6 +59,7 @@ import {
     type PatchRoomRequest,
     type PermitJoinResponse,
     RELAY_DISCONNECTED_ERROR_CODE,
+    RETIREMENT_CONFIRMATION_REQUIRED_ERROR_CODE,
     type Reading,
     type ReleaseChannel,
     type RenameDeviceRequest,
@@ -102,6 +103,7 @@ import type { ChannelHandoffGrant } from './channel-handoff.ts'
 import type { ControllerConnectors } from './connection.ts'
 import { FakeAutomations } from './fake-automations.ts'
 import type { FakeCloud } from './fake-cloud.ts'
+import { isAnotherControllersBackup } from './home-backups.ts'
 import type {
     ControllerTransport,
     ServiceLogTail,
@@ -144,6 +146,12 @@ export type FakeClientNetwork = {
     homeNetworkSignal: boolean
     relay: boolean
 }
+
+/** The key fields a restore came with. */
+type RestoreKeyFields = Omit<
+    BeginRestoreRequest,
+    'confirm' | 'previousControllerRetired'
+>
 
 export class FakeController {
     readonly controllerId: string
@@ -274,7 +282,7 @@ export class FakeController {
     backupPieceBytes = 5
     /** Restores this Controller took, with the key fields they came with. */
     readonly restores: Array<{
-        key: Omit<BeginRestoreRequest, 'confirm'>
+        key: RestoreKeyFields
         file: Uint8Array
     }> = []
     /**
@@ -311,7 +319,8 @@ export class FakeController {
         download: null as { id: string; offset: number } | null,
         upload: null as {
             id: string
-            key: Omit<BeginRestoreRequest, 'confirm'>
+            key: RestoreKeyFields
+            previousControllerRetired: boolean
             pieces: Uint8Array[]
             bytes: number
         } | null,
@@ -884,13 +893,19 @@ export class FakeController {
         }
     }
 
-    /** The Controller restarts: nothing answers over LAN or Relay. */
+    /**
+     * The Controller restarts: nothing answers over LAN or Relay, and Core's
+     * Local links close as it stops.
+     */
     restart(): void {
         this.reachableBeforeRestart ??= {
             lan: this.lanReachable,
             relay: this.relayReachable,
         }
         this.goOffline()
+        for (const transport of this.transports) {
+            if (transport.mode === 'lan') transport.close()
+        }
     }
 
     /** The Controller is back, on the transports it answered before. */
@@ -1321,6 +1336,7 @@ export class FakeTransport implements ControllerTransport {
     /** The Access Client this transport acts for, or null without keys. */
     readonly accessClientId: string | null
     private readonly listeners = new Set<(event: DeviceEvent) => void>()
+    private readonly closedListeners = new Set<() => void>()
     private failed = false
 
     constructor(
@@ -1362,6 +1378,19 @@ export class FakeTransport implements ControllerTransport {
     fail(): void {
         this.failed = true
         this.controller.endServiceLogTails(this, 'lanLost')
+    }
+
+    /** Core went away, so the link fails and says it closed. */
+    close(): void {
+        this.fail()
+        for (const listener of [...this.closedListeners]) listener()
+    }
+
+    onClosed(cb: () => void): () => void {
+        this.closedListeners.add(cb)
+        return () => {
+            this.closedListeners.delete(cb)
+        }
     }
 
     async getDevices(): Promise<Device[]> {
@@ -1560,11 +1589,12 @@ export class FakeTransport implements ControllerTransport {
         if (!request.confirm) {
             throw new SignedRefusal('confirmation_required', 'Confirm first')
         }
-        const { confirm: _, ...key } = request
+        const { confirm: _, previousControllerRetired, ...key } = request
         const id = crypto.randomUUID()
         this.controller.backupTransfers.upload = {
             id,
             key,
+            previousControllerRetired: previousControllerRetired === true,
             pieces: [],
             bytes: 0,
         }
@@ -1595,6 +1625,17 @@ export class FakeTransport implements ControllerTransport {
             file.set(part, at)
             at += part.length
         }
+        // Core refuses another Controller's backup once its header arrives,
+        // unless the Owner confirmed that Controller is retired (NEM-147).
+        if (
+            !upload.previousControllerRetired &&
+            isAnotherControllersBackup(file, controller.controllerId)
+        ) {
+            throw new SignedRefusal(
+                RETIREMENT_CONFIRMATION_REQUIRED_ERROR_CODE,
+                'Confirm the other Controller is retired'
+            )
+        }
         this.acceptRestore(upload.key, file)
         if (controller.restoreAnswer === 'unanswered') {
             throw new ApiError('network_error', 'Network Error')
@@ -1606,10 +1647,7 @@ export class FakeTransport implements ControllerTransport {
      * The Archiver takes a file to restore: it records the restore and its
      * outcome and Core stops, or it refuses before anything stops.
      */
-    private acceptRestore(
-        key: Omit<BeginRestoreRequest, 'confirm'>,
-        file: Uint8Array
-    ): void {
+    private acceptRestore(key: RestoreKeyFields, file: Uint8Array): void {
         const controller = this.controller
         const answer = controller.restoreAnswer
         const startedAt = ++controller.backupTransfers.runs
@@ -1703,7 +1741,12 @@ export class FakeTransport implements ControllerTransport {
         if (!request.confirm) {
             throw new SignedRefusal('confirmation_required', 'Confirm first')
         }
-        const { confirm: _, downloadUrl, ...key } = request
+        const {
+            confirm: _,
+            downloadUrl,
+            previousControllerRetired,
+            ...key
+        } = request
         const controller = this.controller
         const download = controller
             .requireCloud()
@@ -1722,6 +1765,20 @@ export class FakeTransport implements ControllerTransport {
             // Core answers once the download starts, then hands it over.
             setTimeout(() => {
                 try {
+                    // Core refuses another Controller's backup once its
+                    // header arrives, unless that one is retired (NEM-147).
+                    if (
+                        !previousControllerRetired &&
+                        isAnotherControllersBackup(
+                            download.file,
+                            controller.controllerId
+                        )
+                    ) {
+                        throw new SignedRefusal(
+                            RETIREMENT_CONFIRMATION_REQUIRED_ERROR_CODE,
+                            'Confirm the other Controller is retired'
+                        )
+                    }
                     this.acceptRestore(key, download.file)
                 } catch (error) {
                     const code = (error as SignedRefusal).code

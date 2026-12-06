@@ -45,6 +45,10 @@ pub struct RegisterBody {
     pub name: String,
     pub nonce: String,
     pub signature: String,
+    /// The identity epoch this instance runs at. Convex refuses a session
+    /// for an epoch older than the newest the Controller has signed a
+    /// projection under: the instance a restore retired (NEM-147).
+    pub identity_epoch: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -53,6 +57,8 @@ pub struct SessionBody {
     pub controller_id: String,
     pub nonce: String,
     pub signature: String,
+    /// As [`RegisterBody::identity_epoch`].
+    pub identity_epoch: u64,
 }
 
 type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
@@ -295,6 +301,7 @@ impl ControllerSessions {
                 name: identity.name.clone(),
                 nonce: nonce_text,
                 signature: b64url_encode(&signature),
+                identity_epoch: identity.identity_epoch,
             })
             .await?;
         info!(controller_id = %identity.controller_id, "registered controller with Convex");
@@ -347,6 +354,7 @@ impl ControllerSessions {
                 controller_id: identity.controller_id.clone(),
                 nonce: nonce_text,
                 signature: b64url_encode(&signature),
+                identity_epoch: identity.identity_epoch,
             })
             .await
     }
@@ -550,6 +558,7 @@ mod tests {
                 if !controller_auth::verify(&key, &message, &signature) {
                     return Err("bad_signature".to_string());
                 }
+                self.0.state.lock().unwrap().last_body = serde_json::to_value(body).ok();
                 Ok(self.0.mint(&body.controller_id))
             })
         }
@@ -565,6 +574,7 @@ mod tests {
             name: "Home".to_string(),
             keypair,
             encryption_key: ControllerEncryptionKey::generate(),
+            identity_epoch: nemu_home::identity::INITIAL_IDENTITY_EPOCH,
         })
     }
 
@@ -606,9 +616,37 @@ mod tests {
         fields.sort();
         assert_eq!(
             fields,
-            ["controllerId", "name", "nonce", "publicKey", "signature"],
+            [
+                "controllerId",
+                "identityEpoch",
+                "name",
+                "nonce",
+                "publicKey",
+                "signature"
+            ],
             "version 2 sends no LAN address"
         );
+    }
+
+    #[tokio::test]
+    async fn the_registration_and_every_session_state_the_controllers_identity_epoch() {
+        let fake = FakeConvex::with_ttl(60 * 60 * 1000);
+        let keypair = ControllerKeypair::generate();
+        // A restored Home, started at its new epoch.
+        let mut restored = (*identity(id_of(&keypair), keypair)).clone();
+        restored.identity_epoch = 3;
+        let core =
+            ControllerSessions::new(Box::new(Shared(fake.clone())), Arc::new(restored), None);
+        let sent_epoch =
+            || fake.state.lock().unwrap().last_body.as_ref().unwrap()["identityEpoch"].clone();
+
+        core.register_with_convex().await.unwrap();
+        assert_eq!(sent_epoch(), 3);
+
+        core.invalidate().await;
+        core.token().await.unwrap();
+        assert_eq!(fake.state.lock().unwrap().sessions, 2);
+        assert_eq!(sent_epoch(), 3);
     }
 
     #[tokio::test]

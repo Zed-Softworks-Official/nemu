@@ -47,7 +47,7 @@ use crate::backup_key::SuppliedBackupKey;
 use crate::caller::AuthenticatedClient;
 use crate::db::schema::cloud_backup_schedule as schedule;
 use crate::error::{Error, ErrorKind, Result};
-use crate::home_backups::{self, RestoreKey, RestoreProgress};
+use crate::home_backups::{self, RestoreConfirmation, RestoreKey, RestoreProgress};
 use crate::members::require_owner;
 use crate::state::Home;
 
@@ -746,31 +746,43 @@ pub enum CloudRestoreProgress {
 pub async fn restore_cloud_backup(
     home: &Home,
     auth: &AuthenticatedClient,
-    confirm: bool,
+    confirmation: RestoreConfirmation,
     download_url: &str,
     key: RestoreKey,
 ) -> Result<CloudRestoreProgress> {
     require_owner(home, auth).await?;
-    if !confirm {
+    if !confirmation.confirm {
         return Err(Error::bad_request(
             "confirmation_required",
             "Restoring replaces this Home. Confirm to go on.",
         ));
     }
     let supplied = key.into_supplied()?;
-    start_restore(home, Some(auth.access_client_id), supplied, download_url).await
+    start_restore(
+        home,
+        Some(auth.access_client_id),
+        supplied,
+        confirmation.previous_controller_retired,
+        download_url,
+    )
+    .await
 }
 
 /// Restore a Home from a Cloud backup, on an unclaimed Controller whose
 /// Claim window is open. `supplied` came sealed to this Controller in a
-/// pairing run.
+/// pairing run. The backup is always another Controller's, so the Owner
+/// must have confirmed that one is retired.
 pub async fn begin_home_cloud_restore(
     home: &Home,
     supplied: Option<SuppliedBackupKey>,
+    previous_controller_retired: bool,
     download_url: &str,
 ) -> Result<CloudRestoreProgress> {
     home_backups::require_claim_window(home).await?;
-    start_restore(home, None, supplied, download_url).await
+    if !previous_controller_retired {
+        return Err(home_backups::retirement_confirmation_required());
+    }
+    start_restore(home, None, supplied, true, download_url).await
 }
 
 /// The Cloud backup restore in progress, or how it failed before the
@@ -803,6 +815,7 @@ async fn start_restore(
     home: &Home,
     access_client_id: Option<Uuid>,
     supplied: Option<SuppliedBackupKey>,
+    previous_controller_retired: bool,
     download_url: &str,
 ) -> Result<CloudRestoreProgress> {
     let link = Arc::clone(home.cloud_backups.link().map_err(|e| cloud_error(&e))?);
@@ -835,6 +848,7 @@ async fn start_restore(
             &job_home,
             access_client_id,
             supplied,
+            previous_controller_retired,
             download,
             move |received| {
                 set_restore(
