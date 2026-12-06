@@ -3,6 +3,7 @@
 import { useUser } from '@clerk/nextjs'
 import { api, useConvexAuth, useQuery } from '@nemu/cloud'
 import {
+    backupKeyChangedSinceSeen,
     clearRememberedControllerId,
     discardLegacyClientTokens,
     formatRequestedAt,
@@ -10,6 +11,7 @@ import {
     OLD_FILES_KEEP_OLD_KEY,
     useAccessClientApprovalDecisions,
     useController,
+    webBackupKeySeenStore,
 } from '@nemu/controller'
 import {
     lastUpdateCopy,
@@ -110,8 +112,12 @@ export default function SettingsPage() {
     const [members, setMembers] = useState<HouseholdMember[]>([])
     const [accessClients, setAccessClients] = useState<AccessClient[]>([])
     const [householdError, setHouseholdError] = useState<string | null>(null)
-    /** The Backup key rotated: an Owner stopped being one (ADR-0050). */
+    /**
+     * The Backup key rotated since this browser last looked: an Owner
+     * stopped being one (ADR-0050), here or on another device.
+     */
     const [backupKeyRotated, setBackupKeyRotated] = useState(false)
+    const backupKeySeen = useMemo(() => webBackupKeySeenStore(), [])
     const [busyRole, setBusyRole] = useState<string | null>(null)
     const [inviteEmail, setInviteEmail] = useState('')
     const [inviteHint, setInviteHint] = useState<string | null>(null)
@@ -156,19 +162,34 @@ export default function SettingsPage() {
         try {
             // Pairing bootstraps the first Owner, so a paired Home always
             // has Members here.
-            const [nextMembers, nextAccessClients] = await Promise.all([
-                getMembers(),
-                listAccessClients(),
-            ])
+            const [nextMembers, nextAccessClients, keyChanged] =
+                await Promise.all([
+                    getMembers(),
+                    listAccessClients(),
+                    status.controllerId
+                        ? backupKeyChangedSinceSeen({
+                              connection,
+                              controllerId: status.controllerId,
+                              store: backupKeySeen,
+                          })
+                        : false,
+                ])
             setMembers(nextMembers)
             setAccessClients(nextAccessClients)
+            if (keyChanged) setBackupKeyRotated(true)
             setHouseholdError(null)
         } catch (err) {
             setHouseholdError(
                 err instanceof Error ? err.message : 'Failed to load household'
             )
         }
-    }, [connected, getMembers, listAccessClients])
+    }, [
+        connected,
+        connection,
+        status.controllerId,
+        getMembers,
+        listAccessClients,
+    ])
 
     useEffect(() => {
         void loadHousehold()

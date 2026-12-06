@@ -315,6 +315,27 @@ describe('Settings page', () => {
         ).toBeInTheDocument()
     })
 
+    it('says older backup files still open with the old key when the Backup key changed since this browser last looked', async () => {
+        const controller = home({ members: [ADA, CLEO, BEN] })
+        controller.role = 'owner'
+        const first = renderWithController(<SettingsPage />, controller)
+        let people = await waitFor(() => card('People'))
+        await within(people).findByText('Cleo Vance')
+        expect(
+            within(people).queryByText(/still open with the old key/)
+        ).toBeNull()
+        first.unmount()
+
+        // Another Owner's device demoted Cleo meanwhile.
+        controller.rotateBackupKey()
+        renderWithController(<SettingsPage />, controller)
+
+        people = await waitFor(() => card('People'))
+        expect(
+            await within(people).findByText(/still open with the old key/)
+        ).toBeInTheDocument()
+    })
+
     it('never offers to make the last Owner a Member', async () => {
         const controller = home()
         controller.role = 'owner'
