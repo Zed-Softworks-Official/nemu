@@ -190,6 +190,7 @@ async fn main() {
         revocations: Arc::default(),
         approvals: Arc::default(),
         backup_keys: Arc::default(),
+        home_backups: Arc::default(),
         account_verifier,
         updater: Arc::new(SocketUpdater::new(config.updater_socket.clone())),
         archiver: Arc::new(archiver_control::SocketArchiver::new(
@@ -208,6 +209,11 @@ async fn main() {
     };
     if let Err(error) = capabilities::history_budget::resolve_data_directory(&home).await {
         warn!(%error, "postgres data directory was not resolved");
+    }
+    // A restored Home takes the tombstones of the Home it replaced before it
+    // serves anyone, so no Access Client revoked since the backup comes back.
+    if let Err(error) = nemu_home::home_backups::keep_after_restore(&home).await {
+        warn!(%error, "failed to keep the replaced Home's tombstones");
     }
     // A Home claimed before Backup keys existed gets its first one here.
     if let Err(error) = nemu_home::backup_key::ensure(&home).await {

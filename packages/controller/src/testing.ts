@@ -24,6 +24,8 @@ import {
     type AutomationRunsPage,
     type AutomationSummary,
     type BackupKeyReply,
+    type BackupList,
+    type BeginRestoreRequest,
     type ChannelHandoffRequest,
     type CommandResult,
     type CommissioningProgress,
@@ -46,6 +48,8 @@ import {
     type IdentifyResponse,
     type LanUpdateStatus,
     LOCAL_LINK_ONLY_REQUESTS,
+    type LocalBackupPiece,
+    type LocalBackupRecord,
     type LocalReleaseStatus,
     MAINTENANCE_ERROR_CODE,
     type MatterWifiResponse,
@@ -57,6 +61,10 @@ import {
     type ReleaseChannel,
     type RenameDeviceRequest,
     type RenameRoomRequest,
+    type RestoreOutcome,
+    type RestorePiece,
+    type RestorePieceAnswer,
+    type RestoreUpload,
     type Room,
     type SaveMatterWifiRequest,
     type ServiceLogRequest,
@@ -73,7 +81,11 @@ import {
     type UpdateStatusResponse,
     type UpdateStep,
 } from '@nemu/protocol'
-import { b64urlEncode, x25519PublicKey } from '@nemu/protocol/relay-crypto'
+import {
+    b64urlDecode,
+    b64urlEncode,
+    x25519PublicKey,
+} from '@nemu/protocol/relay-crypto'
 import {
     type AccessClientKeyStore,
     type AccessClientKeys,
@@ -247,6 +259,44 @@ export class FakeController {
     readonly backupKeyRequests: TransportMode[] = []
     /** Rewrites the `getBackupKey` reply, to fake a Controller sending a bad one. */
     backupKeyReply: (reply: BackupKeyReply) => BackupKeyReply = (reply) => reply
+
+    /** Records of local Home backups, newest first (NEM-146). */
+    localBackups: LocalBackupRecord[] = []
+    /** The file a local backup saves. */
+    homeBackupFile: Uint8Array = new TextEncoder().encode('NEMUHOME fake Home')
+    /** The most one backup piece carries, each way. */
+    backupPieceBytes = 5
+    /** Restores this Controller took, with the key fields they came with. */
+    readonly restores: Array<{
+        key: Omit<BeginRestoreRequest, 'confirm'>
+        file: Uint8Array
+    }> = []
+    /**
+     * How the last piece of a restore is answered: `started`, no answer
+     * because Core stops (`unanswered`), or a refusal before anything stops.
+     */
+    restoreAnswer:
+        | 'started'
+        | 'unanswered'
+        | { refuse: string; platformVersion?: string } = 'started'
+    /**
+     * How the Archiver finishes a restore it accepted; a `failed` outcome's
+     * code and Release when set.
+     */
+    restoreFailure: { code: string; platformVersion?: string } | null = null
+    /** The last restore's outcome, as the Archiver keeps it. */
+    restoreOutcome: RestoreOutcome | null = null
+    /** @internal */
+    backupTransfers = {
+        download: null as { id: string; offset: number } | null,
+        upload: null as {
+            id: string
+            key: Omit<BeginRestoreRequest, 'confirm'>
+            pieces: Uint8Array[]
+            bytes: number
+        } | null,
+        runs: 0,
+    }
 
     /** Makes the next Backup key generation, as Core does when an Owner goes. */
     rotateBackupKey(): void {
@@ -1395,6 +1445,168 @@ export class FakeTransport implements ControllerTransport {
             publicKey: b64urlEncode(x25519PublicKey(privateKey)),
             privateKey: b64urlEncode(privateKey),
         })
+    }
+
+    async listBackups(): Promise<BackupList> {
+        this.ownerRequest('listBackups')
+        return {
+            keyGeneration: this.controller.backupKey.generation,
+            localBackups: structuredClone(this.controller.localBackups),
+        }
+    }
+
+    async deleteLocalBackup(backupId: string): Promise<void> {
+        this.ownerRequest('deleteLocalBackup')
+        const before = this.controller.localBackups.length
+        this.controller.localBackups = this.controller.localBackups.filter(
+            (backup) => backup.id !== backupId
+        )
+        if (this.controller.localBackups.length === before) {
+            throw new SignedRefusal('backup_not_found', 'No such backup')
+        }
+    }
+
+    async saveLocalBackup(): Promise<{ downloadId: string }> {
+        this.ownerRequest('saveLocalBackup')
+        const downloadId = crypto.randomUUID()
+        this.controller.backupTransfers.download = { id: downloadId, offset: 0 }
+        return { downloadId }
+    }
+
+    async readLocalBackup(
+        downloadId: string,
+        offset: number
+    ): Promise<LocalBackupPiece> {
+        this.ownerRequest('readLocalBackup')
+        const controller = this.controller
+        const download = controller.backupTransfers.download
+        if (download?.id !== downloadId) {
+            throw new SignedRefusal('backup_not_found', 'No such backup')
+        }
+        if (offset !== download.offset) {
+            throw new SignedRefusal('backup_offset_mismatch', 'Wrong offset')
+        }
+        const file = controller.homeBackupFile
+        const end = Math.min(offset + controller.backupPieceBytes, file.length)
+        download.offset = end
+        const done = end === file.length
+        let backup: LocalBackupRecord | undefined
+        if (done) {
+            controller.backupTransfers.download = null
+            backup = {
+                id: crypto.randomUUID(),
+                createdAt: new Date().toISOString(),
+                savedBy: { userId: 'user_owner', email: 'owner@example.com' },
+                bytes: file.length,
+                platformVersion: '0.4.0',
+                keyGeneration: controller.backupKey.generation,
+            }
+            controller.localBackups.unshift(backup)
+        }
+        return {
+            downloadId,
+            offset,
+            data: b64urlEncode(file.subarray(offset, end)),
+            done,
+            ...(backup ? { backup: structuredClone(backup) } : {}),
+        }
+    }
+
+    async beginRestore(request: BeginRestoreRequest): Promise<RestoreUpload> {
+        this.ownerRequest('beginRestore')
+        if (!request.confirm) {
+            throw new SignedRefusal('confirmation_required', 'Confirm first')
+        }
+        const { confirm: _, ...key } = request
+        const id = crypto.randomUUID()
+        this.controller.backupTransfers.upload = {
+            id,
+            key,
+            pieces: [],
+            bytes: 0,
+        }
+        return { uploadId: id, pieceBytes: this.controller.backupPieceBytes }
+    }
+
+    async uploadRestorePiece(piece: RestorePiece): Promise<RestorePieceAnswer> {
+        this.ownerRequest('uploadRestorePiece')
+        const controller = this.controller
+        const upload = controller.backupTransfers.upload
+        if (upload?.id !== piece.uploadId) {
+            throw new SignedRefusal('restore_upload_not_found', 'Start again')
+        }
+        const data = b64urlDecode(piece.data)
+        if (!data || data.length > controller.backupPieceBytes) {
+            throw new SignedRefusal('invalid_restore_piece', 'Bad piece')
+        }
+        if (piece.offset !== upload.bytes) {
+            throw new SignedRefusal('restore_offset_mismatch', 'Wrong offset')
+        }
+        upload.pieces.push(data)
+        upload.bytes += data.length
+        if (!piece.last) return { state: 'received', received: upload.bytes }
+        controller.backupTransfers.upload = null
+        const answer = controller.restoreAnswer
+        const startedAt = ++controller.backupTransfers.runs
+        const failure =
+            typeof answer === 'object'
+                ? {
+                      code: answer.refuse,
+                      platformVersion: answer.platformVersion,
+                  }
+                : controller.restoreFailure
+        controller.restoreOutcome = failure
+            ? {
+                  state: 'failed',
+                  startedAt,
+                  finishedAt: startedAt,
+                  code: failure.code,
+                  message: failure.code,
+                  ...(failure.platformVersion
+                      ? { platformVersion: failure.platformVersion }
+                      : {}),
+              }
+            : {
+                  state: 'restored',
+                  startedAt,
+                  finishedAt: startedAt,
+                  platformVersion: '0.4.0',
+                  migrated: false,
+              }
+        if (typeof answer === 'object') {
+            throw new SignedRefusal(
+                answer.refuse,
+                answer.refuse,
+                undefined,
+                answer.platformVersion
+                    ? { platformVersion: answer.platformVersion }
+                    : undefined
+            )
+        }
+        const file = new Uint8Array(upload.bytes)
+        let at = 0
+        for (const part of upload.pieces) {
+            file.set(part, at)
+            at += part.length
+        }
+        controller.restores.push({ key: upload.key, file })
+        // Core stops once the Archiver accepts the file.
+        controller.restart()
+        if (answer === 'unanswered') {
+            throw new ApiError('network_error', 'Network Error')
+        }
+        return { state: 'started' }
+    }
+
+    async getRestoreOutcome(): Promise<RestoreOutcome | null> {
+        this.ownerRequest('getRestoreOutcome')
+        return structuredClone(this.controller.restoreOutcome)
+    }
+
+    private ownerRequest(type: ControllerRequest['type']): void {
+        this.authorize()
+        this.controller.refuseOffLocalLink(type, this.mode)
+        this.controller.requireOwner()
     }
 
     /** Reading saved Wi-Fi is not a commissioning step, so it isn't recorded. */

@@ -1,0 +1,844 @@
+//! NEM-146: Owners save the whole Home as a local backup file and restore
+//! one, on this Controller or, during the Claim window, onto new hardware.
+//! Driven through Core's sealed request handler and pairing handshakes.
+//!
+//! The Archiver is faked, but its archives are real: it writes them with
+//! the `archiver` crate's format, so the header Core reads and the key Core
+//! picks are checked by actually opening the archive. That a restored
+//! archive brings back the same Home is the Archiver's own tests.
+//!
+//! These tests need the isolated test PostgreSQL
+//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
+
+use std::io::{Read, Write};
+use std::sync::Mutex;
+
+use archiver::archive::{ArchiveReader, ArchiveRelease, ArchiveWriter, HeaderFields, read_header};
+use chrono::Utc;
+use serde_json::{Value, json};
+
+use nemu_home::archiver_control::{
+    ArchiverControl, ArchiverError, BackupDestination, BackupEvents, BackupPrivateKey,
+    BackupSummary, LastRestore, RestoreEvents, RestoreOutcome, RestoreSource, RestoreSummary,
+};
+use nemu_home::backup_key::{BackupKeyHeader, wrap_context};
+use nemu_home::pairing::claim;
+use nemu_home::relay_crypto::hpke;
+use nemu_home::relay_crypto::local_pairing::{RestoreKeyPayload, seal_restore_key_with_ikm};
+use nemu_home::relay_crypto::recovery_key::{RecoveryKey, wrap_to_recovery_key};
+use nemu_home::relay_crypto::wire::{b64url_decode, b64url_decode_32, b64url_encode};
+
+use super::fixture::{CONTROLLER_ID, Client, Home, body_of, code};
+use super::local_pairing_tests::start;
+use super::system_status_tests::{Household, household};
+
+const RELEASE: &str = "0.4.10";
+/// What the fake Archiver backs up: enough for a few restore pieces.
+const HOME_BYTES: usize = 1536 * 1024 + 123;
+/// A Home whose saved file spans more than one piece.
+const LARGE_HOME_BYTES: usize = 5 * 1024 * 1024 + 123;
+/// What the client sends per restore piece in these tests.
+const UPLOAD_PIECE: usize = 1024 * 1024;
+
+/// What the fake Archiver restored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Restored {
+    controller_id: String,
+    key_generation: u32,
+    payload: Vec<u8>,
+}
+
+/// The Archiver, writing and reading real archives.
+struct FakeArchiver {
+    /// How big a Home it backs up.
+    home_bytes: std::sync::atomic::AtomicUsize,
+    /// The key each backup was encrypted to.
+    backups: Mutex<Vec<BackupKeyHeader>>,
+    restored: Mutex<Vec<Restored>>,
+    /// The next restore fails with this once it has the archive.
+    refuse: Mutex<Option<ArchiverError>>,
+    last: Mutex<Option<LastRestore>>,
+}
+
+impl Default for FakeArchiver {
+    fn default() -> Self {
+        Self {
+            home_bytes: HOME_BYTES.into(),
+            backups: Mutex::default(),
+            restored: Mutex::default(),
+            refuse: Mutex::default(),
+            last: Mutex::default(),
+        }
+    }
+}
+
+fn home_payload(bytes: usize) -> Vec<u8> {
+    (0..bytes).map(|i| (i % 251) as u8).collect()
+}
+
+/// A real archive of [`home_payload`] for `key`.
+fn archive_for(key: &BackupKeyHeader, bytes: usize) -> Vec<u8> {
+    let mut archive = Vec::new();
+    let mut writer = ArchiveWriter::start(
+        &mut archive,
+        HeaderFields {
+            release: ArchiveRelease {
+                platform_version: RELEASE.into(),
+                services: Vec::new(),
+            },
+            created_at: 1_700_000_000,
+            controller_id: key.controller_id.clone(),
+            recovery_wrap: key.recovery_wrap.clone(),
+        },
+        &archiver::keys::BackupPublicKey {
+            key: key.public_key,
+            generation: key.generation,
+        },
+        u64::MAX,
+    )
+    .unwrap();
+    writer.write_all(&home_payload(bytes)).unwrap();
+    writer.finish().unwrap();
+    archive
+}
+
+impl ArchiverControl for FakeArchiver {
+    fn backup(
+        &self,
+        key: &BackupKeyHeader,
+        destination: &BackupDestination,
+        events: &mut dyn BackupEvents,
+    ) -> Result<BackupSummary, ArchiverError> {
+        assert_eq!(destination, &BackupDestination::Stream);
+        self.backups.lock().unwrap().push(key.clone());
+        events.block_device_management();
+        let archive = archive_for(
+            key,
+            self.home_bytes.load(std::sync::atomic::Ordering::Relaxed),
+        );
+        for piece in archive.chunks(48 * 1024) {
+            events.data(piece).map_err(ArchiverError::Failed)?;
+        }
+        Ok(BackupSummary {
+            bytes: archive.len() as u64,
+            created_at: 1_700_000_000,
+            key_generation: key.generation,
+            platform_version: RELEASE.into(),
+        })
+    }
+
+    fn restore(
+        &self,
+        key: BackupPrivateKey,
+        source: RestoreSource,
+        carry_over: &[u8],
+        events: &mut dyn RestoreEvents,
+    ) -> Result<RestoreSummary, ArchiverError> {
+        let RestoreSource::Stream(mut input) = source else {
+            panic!("a local restore streams its archive");
+        };
+        let mut archive = Vec::new();
+        input
+            .read_to_end(&mut archive)
+            .map_err(|error| ArchiverError::Failed(error.to_string()))?;
+        if let Some(refusal) = self.refuse.lock().unwrap().take() {
+            return Err(refusal);
+        }
+        let mut input = archive.as_slice();
+        let (header, header_bytes) = read_header(&mut input).unwrap();
+        let mut reader = ArchiveReader::open(
+            input,
+            &header,
+            &header_bytes,
+            &archiver::keys::BackupPrivateKey::new(*key.secret(), key.generation()),
+        )
+        .map_err(|_| ArchiverError::WrongKey)?;
+        let mut payload = Vec::new();
+        reader.read_to_end(&mut payload).unwrap();
+        events.accepted();
+        self.restored.lock().unwrap().push(Restored {
+            controller_id: header.controller_id,
+            key_generation: key.generation(),
+            payload,
+        });
+        *self.last.lock().unwrap() = Some(LastRestore {
+            outcome: RestoreOutcome::Restored {
+                started_at: 1,
+                finished_at: 2,
+                platform_version: RELEASE.into(),
+                migrated: false,
+            },
+            carry_over: carry_over.to_vec(),
+        });
+        Ok(RestoreSummary {
+            platform_version: RELEASE.into(),
+            migrated: false,
+        })
+    }
+
+    fn last_restore(&self) -> Result<Option<LastRestore>, ArchiverError> {
+        Ok(self.last.lock().unwrap().clone())
+    }
+}
+
+/// What an archive holds, opened with `key`.
+fn open(archive: &[u8], key: &[u8; 32], generation: u32) -> Vec<u8> {
+    let mut input = archive;
+    let (header, header_bytes) = read_header(&mut input).unwrap();
+    let mut reader = ArchiveReader::open(
+        input,
+        &header,
+        &header_bytes,
+        &archiver::keys::BackupPrivateKey::new(*key, generation),
+    )
+    .unwrap();
+    let mut payload = Vec::new();
+    reader.read_to_end(&mut payload).unwrap();
+    payload
+}
+
+fn with_archiver(mut home: Home) -> (Home, std::sync::Arc<FakeArchiver>) {
+    let archiver = std::sync::Arc::new(FakeArchiver::default());
+    home.state.archiver = archiver.clone();
+    (home.rebuilt(), archiver)
+}
+
+struct Backups {
+    home: Home,
+    owner: Client,
+    member: Client,
+    archiver: std::sync::Arc<FakeArchiver>,
+}
+
+async fn backups() -> Backups {
+    let Household {
+        home,
+        owner,
+        member,
+        ..
+    } = household().await;
+    let (home, archiver) = with_archiver(home);
+    Backups {
+        home,
+        owner,
+        member,
+        archiver,
+    }
+}
+
+impl Backups {
+    /// Saves a local backup on a Local link: the file's bytes and the last
+    /// piece's reply.
+    async fn save(&self) -> (Vec<u8>, Value) {
+        let started = self
+            .home
+            .ask(&self.owner, json!({ "type": "saveLocalBackup" }))
+            .await;
+        let download_id = body_of(started, "localBackupStarted")["downloadId"].clone();
+        let mut file = Vec::new();
+        loop {
+            let piece = self.read(&download_id, file.len()).await;
+            let piece = body_of(piece, "localBackupPiece");
+            file.extend(b64url_decode(piece["data"].as_str().unwrap()).unwrap());
+            if piece["done"] == true {
+                return (file, piece);
+            }
+        }
+    }
+
+    async fn read(&self, download_id: &Value, offset: usize) -> Value {
+        self.home
+            .ask(
+                &self.owner,
+                json!({ "type": "readLocalBackup", "downloadId": download_id, "offset": offset }),
+            )
+            .await
+    }
+
+    async fn list(&self) -> Value {
+        body_of(
+            self.home
+                .ask(&self.owner, json!({ "type": "listBackups" }))
+                .await,
+            "backups",
+        )
+    }
+}
+
+/// Sends `archive` in pieces, starting with a few bytes so the header
+/// arrives split. Returns the last reply, or the first refusal.
+async fn upload(archive: &[u8], mut send: impl AsyncFnMut(usize, &[u8], bool) -> Value) -> Value {
+    let mut offset = 0;
+    let mut sizes = std::iter::once(5).chain(std::iter::repeat(UPLOAD_PIECE));
+    loop {
+        let size = sizes.next().unwrap().min(archive.len() - offset);
+        let last = offset + size == archive.len();
+        let reply = send(offset, &archive[offset..offset + size], last).await;
+        if reply["type"] != "restoreProgress" || last {
+            return reply;
+        }
+        assert_eq!(reply["state"], "received", "{reply}");
+        offset += size;
+        assert_eq!(reply["received"], offset);
+    }
+}
+
+/// Restores `archive` onto the Owner's Home, carrying `key` fields.
+async fn restore_with(backups: &Backups, archive: &[u8], key: Value) -> Value {
+    let mut begin = json!({ "type": "beginRestore", "confirm": true });
+    begin
+        .as_object_mut()
+        .unwrap()
+        .extend(key.as_object().unwrap().clone());
+    let started = backups.home.ask(&backups.owner, begin).await;
+    if started["type"] != "restoreUpload" {
+        return started;
+    }
+    let upload_id = started["uploadId"].clone();
+    upload(archive, async |offset, data, last| {
+        backups
+            .home
+            .ask(
+                &backups.owner,
+                json!({
+                    "type": "uploadRestorePiece",
+                    "uploadId": upload_id,
+                    "offset": offset,
+                    "data": b64url_encode(data),
+                    "last": last,
+                }),
+            )
+            .await
+    })
+    .await
+}
+
+/// The Backup key the Owner's Access Client holds.
+async fn owner_backup_key(backups: &Backups) -> ([u8; 32], u32) {
+    let reply = backups
+        .home
+        .ask(&backups.owner, json!({ "type": "getBackupKey" }))
+        .await;
+    let body = body_of(reply, "backupKey");
+    (
+        b64url_decode_32(body["privateKey"].as_str().unwrap()).unwrap(),
+        u32::try_from(body["generation"].as_u64().unwrap()).unwrap(),
+    )
+}
+
+/// A backup made on another Controller, as new hardware sees it: its key
+/// and the Recovery Key that wraps it.
+struct ForeignBackup {
+    archive: Vec<u8>,
+    key: [u8; 32],
+    recovery_key: RecoveryKey,
+}
+
+fn foreign_backup() -> ForeignBackup {
+    let recovery_key = RecoveryKey::generate();
+    let key = [77u8; 32];
+    let controller_id = "nemu_00000000c0ffee00".to_string();
+    let recovery_wrap = wrap_to_recovery_key(
+        &recovery_key.backup_wrap_key().public_key(),
+        &wrap_context(&controller_id, 4),
+        &key,
+    )
+    .unwrap();
+    let archive = archive_for(
+        &BackupKeyHeader {
+            controller_id,
+            generation: 4,
+            public_key: hpke::public_key(&key),
+            recovery_wrap: Some(recovery_wrap),
+        },
+        HOME_BYTES,
+    );
+    ForeignBackup {
+        archive,
+        key,
+        recovery_key,
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_owner_saves_the_home_as_a_file_and_the_backup_is_recorded() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let backups = backups().await;
+    backups
+        .archiver
+        .home_bytes
+        .store(LARGE_HOME_BYTES, std::sync::atomic::Ordering::Relaxed);
+    let (key, generation) = owner_backup_key(&backups).await;
+
+    let (file, last) = backups.save().await;
+
+    // The file is the Archiver's archive, encrypted to the Home's Backup key.
+    let asked = backups.archiver.backups.lock().unwrap()[0].clone();
+    assert_eq!(asked.controller_id, CONTROLLER_ID);
+    assert_eq!(asked.generation, generation);
+    assert_eq!(asked.public_key, hpke::public_key(&key));
+    assert!(
+        open(&file, &key, generation) == home_payload(LARGE_HOME_BYTES),
+        "the file opens to the Home"
+    );
+    assert!(file.len() > nemu_home::home_backups::PIECE_BYTES);
+
+    let record = last["backup"].clone();
+    assert_eq!(record["bytes"], file.len());
+    assert_eq!(record["platformVersion"], RELEASE);
+    assert_eq!(record["keyGeneration"], generation);
+    assert_eq!(record["savedBy"]["email"], "owner@example.com");
+    assert_eq!(record["createdAt"], "2023-11-14T22:13:20Z");
+
+    // Asking for the last piece again, as a retry does, records nothing new.
+    let again = backups
+        .read(
+            &last["downloadId"],
+            last["offset"].as_u64().unwrap() as usize,
+        )
+        .await;
+    assert_eq!(body_of(again, "localBackupPiece"), last);
+
+    let listed = backups.list().await;
+    assert_eq!(listed["keyGeneration"], generation);
+    assert_eq!(listed["localBackups"], json!([record]));
+
+    // Deleting the record leaves the file alone; it only tidies the list.
+    let deleted = backups
+        .home
+        .ask(
+            &backups.owner,
+            json!({ "type": "deleteLocalBackup", "backupId": record["id"] }),
+        )
+        .await;
+    assert_eq!(
+        body_of(deleted, "localBackupDeleted")["backupId"],
+        record["id"]
+    );
+    assert_eq!(backups.list().await["localBackups"], json!([]));
+    let gone = backups
+        .home
+        .ask(
+            &backups.owner,
+            json!({ "type": "deleteLocalBackup", "backupId": record["id"] }),
+        )
+        .await;
+    assert_eq!(code(&gone), "backup_not_found", "{gone}");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn members_are_refused_every_backup_request() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let backups = backups().await;
+
+    for request in [
+        json!({ "type": "saveLocalBackup" }),
+        json!({ "type": "readLocalBackup", "downloadId": uuid::Uuid::nil(), "offset": 0 }),
+        json!({ "type": "listBackups" }),
+        json!({ "type": "deleteLocalBackup", "backupId": uuid::Uuid::nil() }),
+        json!({ "type": "beginRestore", "confirm": true }),
+        json!({
+            "type": "uploadRestorePiece", "uploadId": uuid::Uuid::nil(),
+            "offset": 0, "data": "", "last": true,
+        }),
+        json!({ "type": "getRestoreOutcome" }),
+    ] {
+        let reply = backups.home.ask(&backups.member, request.clone()).await;
+        assert_eq!(code(&reply), "owner_required", "{request}: {reply}");
+    }
+    assert!(backups.archiver.backups.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn saving_and_restoring_are_refused_over_the_relay() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let backups = backups().await;
+
+    for request in [
+        json!({ "type": "saveLocalBackup" }),
+        json!({ "type": "readLocalBackup", "downloadId": uuid::Uuid::nil(), "offset": 0 }),
+        json!({ "type": "beginRestore", "confirm": true }),
+        json!({
+            "type": "uploadRestorePiece", "uploadId": uuid::Uuid::nil(),
+            "offset": 0, "data": "", "last": true,
+        }),
+    ] {
+        let reply = backups
+            .home
+            .ask_over_relay(&backups.owner, request.clone())
+            .await;
+        assert_eq!(code(&reply), "unsupported_action", "{request}: {reply}");
+        assert!(
+            reply["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("Home network"),
+            "{reply}"
+        );
+    }
+    assert!(backups.archiver.backups.lock().unwrap().is_empty());
+
+    // The records and the outcome are only reads, so the Relay may carry them.
+    let listed = backups
+        .home
+        .ask_over_relay(&backups.owner, json!({ "type": "listBackups" }))
+        .await;
+    assert_eq!(listed["type"], "backups", "{listed}");
+    let outcome = backups
+        .home
+        .ask_over_relay(&backups.owner, json!({ "type": "getRestoreOutcome" }))
+        .await;
+    assert_eq!(
+        body_of(outcome, "restoreOutcome"),
+        json!({ "restore": null })
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn restoring_its_own_backup_needs_no_key_once_the_owner_confirms() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let backups = backups().await;
+    let (file, _) = backups.save().await;
+
+    let unconfirmed = backups
+        .home
+        .ask(
+            &backups.owner,
+            json!({ "type": "beginRestore", "confirm": false }),
+        )
+        .await;
+    assert_eq!(code(&unconfirmed), "confirmation_required", "{unconfirmed}");
+
+    let started = restore_with(&backups, &file, json!({})).await;
+
+    assert_eq!(
+        body_of(started, "restoreProgress"),
+        json!({ "state": "started" })
+    );
+    let restored = backups.archiver.restored.lock().unwrap().clone();
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored[0].controller_id, CONTROLLER_ID);
+    assert!(restored[0].payload == home_payload(HOME_BYTES));
+
+    // Core is stopped by now on a real Controller; once it is back, the
+    // Owner reads how the restore ended.
+    let outcome = backups
+        .home
+        .ask(&backups.owner, json!({ "type": "getRestoreOutcome" }))
+        .await;
+    assert_eq!(
+        body_of(outcome, "restoreOutcome")["restore"],
+        json!({
+            "state": "restored", "startedAt": 1, "finishedAt": 2,
+            "platformVersion": RELEASE, "migrated": false,
+        })
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn new_hardware_needs_an_owner_backup_key_or_the_recovery_key() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let backups = backups().await;
+    let foreign = foreign_backup();
+
+    // This Controller doesn't hold the other Controller's key.
+    let refused = restore_with(&backups, &foreign.archive, json!({})).await;
+    assert_eq!(code(&refused), "backup_key_required", "{refused}");
+
+    let wrong = restore_with(
+        &backups,
+        &foreign.archive,
+        json!({ "backupKey": b64url_encode(&[5u8; 32]) }),
+    )
+    .await;
+    assert_eq!(code(&wrong), "wrong_backup_key", "{wrong}");
+    let wrong = restore_with(
+        &backups,
+        &foreign.archive,
+        json!({ "recoveryKey": RecoveryKey::generate().to_display() }),
+    )
+    .await;
+    assert_eq!(code(&wrong), "wrong_recovery_key", "{wrong}");
+    assert!(backups.archiver.restored.lock().unwrap().is_empty());
+
+    // The key from an Owner's Access Client opens it.
+    let started = restore_with(
+        &backups,
+        &foreign.archive,
+        json!({ "backupKey": b64url_encode(&foreign.key) }),
+    )
+    .await;
+    assert_eq!(started["state"], "started", "{started}");
+
+    // So does the Recovery Key, when no Owner device is left.
+    let started = restore_with(
+        &backups,
+        &foreign.archive,
+        json!({ "recoveryKey": foreign.recovery_key.to_display() }),
+    )
+    .await;
+    assert_eq!(started["state"], "started", "{started}");
+
+    let restored = backups.archiver.restored.lock().unwrap().clone();
+    assert_eq!(restored.len(), 2);
+    assert!(restored.iter().all(|restored| {
+        restored.controller_id == "nemu_00000000c0ffee00"
+            && restored.key_generation == 4
+            && restored.payload == home_payload(HOME_BYTES)
+    }));
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_backup_from_a_newer_release_names_the_release_to_install() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let backups = backups().await;
+    let (file, _) = backups.save().await;
+    *backups.archiver.refuse.lock().unwrap() = Some(ArchiverError::NewerRelease {
+        platform_version: "0.5.0".into(),
+    });
+
+    let refused = restore_with(&backups, &file, json!({})).await;
+
+    assert_eq!(code(&refused), "backup_newer_release", "{refused}");
+    assert_eq!(refused["error"]["details"]["platformVersion"], "0.5.0");
+    // The upload ended with the refusal: trying again starts a new one.
+    let again = restore_with(&backups, &file, json!({})).await;
+    assert_eq!(again["state"], "started", "{again}");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_retried_piece_changes_nothing_and_a_gap_is_refused() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let backups = backups().await;
+    let (file, _) = backups.save().await;
+    let started = backups
+        .home
+        .ask(
+            &backups.owner,
+            json!({ "type": "beginRestore", "confirm": true }),
+        )
+        .await;
+    let upload_id = body_of(started, "restoreUpload")["uploadId"].clone();
+    let piece = |offset: usize, size: usize, last: bool| {
+        json!({
+            "type": "uploadRestorePiece",
+            "uploadId": upload_id,
+            "offset": offset,
+            "data": b64url_encode(&file[offset..offset + size]),
+            "last": last,
+        })
+    };
+
+    let first = backups.home.ask(&backups.owner, piece(0, 100, false)).await;
+    assert_eq!(first["received"], 100, "{first}");
+    let retried = backups.home.ask(&backups.owner, piece(0, 100, false)).await;
+    assert_eq!(retried["received"], 100, "{retried}");
+    let gap = backups
+        .home
+        .ask(&backups.owner, piece(200, 100, false))
+        .await;
+    assert_eq!(code(&gap), "restore_offset_mismatch", "{gap}");
+    assert_eq!(gap["error"]["details"]["received"], 100);
+
+    let oversized = backups
+        .home
+        .ask(
+            &backups.owner,
+            json!({
+                "type": "uploadRestorePiece",
+                "uploadId": upload_id,
+                "offset": 100,
+                "data": b64url_encode(&vec![0u8; nemu_home::home_backups::PIECE_BYTES + 1]),
+                "last": false,
+            }),
+        )
+        .await;
+    assert_eq!(code(&oversized), "invalid_restore_piece", "{oversized}");
+
+    let rest = backups
+        .home
+        .ask(&backups.owner, piece(100, file.len() - 100, true))
+        .await;
+    assert_eq!(rest["state"], "started", "{rest}");
+}
+
+/// A Controller fresh from the box: no Members, its Claim window open.
+async fn unclaimed() -> (Home, std::sync::Arc<FakeArchiver>) {
+    let home = Home::new().await;
+    claim::open_on_boot(&home.state.db, CONTROLLER_ID, Utc::now())
+        .await
+        .unwrap();
+    with_archiver(home)
+}
+
+/// Restore a Home through pairing handshakes, with `key` sealed to the
+/// Controller's signed start.
+async fn restore_home(home: &Home, archive: &[u8], key: Option<RestoreKeyPayload>) -> Value {
+    let started = start(home).await;
+    let mut begin = json!({ "type": "beginHomeRestore", "runId": started.run_id });
+    if let Some(key) = key {
+        let sealed = seal_restore_key_with_ikm(&started.start(), &key, &[3u8; 32]).unwrap();
+        begin["sealedKey"] = serde_json::to_value(sealed).unwrap();
+    }
+    let upload_reply = home.handshake(begin).await;
+    if upload_reply["type"] != "restoreUpload" {
+        return upload_reply;
+    }
+    let upload_id = upload_reply["uploadId"].clone();
+    upload(archive, async |offset, data, last| {
+        home.handshake(json!({
+            "type": "uploadHomeRestorePiece",
+            "uploadId": upload_id,
+            "offset": offset,
+            "data": b64url_encode(data),
+            "last": last,
+        }))
+        .await
+    })
+    .await
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn restore_a_home_on_new_hardware_during_the_claim_window() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let (home, archiver) = unclaimed().await;
+    let foreign = foreign_backup();
+
+    let refused = restore_home(&home, &foreign.archive, None).await;
+    assert_eq!(code(&refused), "backup_key_required", "{refused}");
+
+    let started = restore_home(
+        &home,
+        &foreign.archive,
+        Some(RestoreKeyPayload::BackupKey(foreign.key)),
+    )
+    .await;
+    assert_eq!(started["state"], "started", "{started}");
+    let started = restore_home(
+        &home,
+        &foreign.archive,
+        Some(RestoreKeyPayload::RecoveryKey(
+            foreign.recovery_key.to_display(),
+        )),
+    )
+    .await;
+    assert_eq!(started["state"], "started", "{started}");
+    assert_eq!(archiver.restored.lock().unwrap().len(), 2);
+
+    // The unclaimed Controller tells how the last restore went, to whoever
+    // is on the Home network, until it has a Home.
+    let outcome = home
+        .handshake(json!({ "type": "getHomeRestoreOutcome" }))
+        .await;
+    assert_eq!(
+        body_of(outcome, "restoreOutcome")["restore"]["state"],
+        "restored"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn restore_a_home_needs_an_open_claim_window_on_an_unclaimed_controller() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let foreign = foreign_backup();
+    let key = || Some(RestoreKeyPayload::BackupKey(foreign.key));
+
+    // Never opened.
+    let (home, archiver) = with_archiver(Home::new().await);
+    let refused = restore_home(&home, &foreign.archive, key()).await;
+    assert_eq!(code(&refused), "claim_window_closed", "{refused}");
+
+    // A claimed Home is restored by its Owners, with confirmation.
+    let backups = backups().await;
+    let refused = restore_home(&backups.home, &foreign.archive, key()).await;
+    assert_eq!(code(&refused), "claim_window_closed", "{refused}");
+    let outcome = backups
+        .home
+        .handshake(json!({ "type": "getHomeRestoreOutcome" }))
+        .await;
+    assert_eq!(code(&outcome), "home_claimed", "{outcome}");
+
+    // Over the Relay, never.
+    let over_relay = home
+        .handshake_on(
+            nemu_relay::handler::RequestPath::RELAY,
+            json!({ "type": "beginHomeRestore", "runId": uuid::Uuid::nil() }),
+        )
+        .await;
+    assert_eq!(code(&over_relay), "needs_local_link", "{over_relay}");
+    assert!(archiver.restored.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_access_client_revoked_after_the_backup_stays_revoked_after_the_restore() {
+    use diesel::prelude::*;
+    use nemu_db::models::AccessClient;
+    use nemu_db::schema::access_clients;
+
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let backups = backups().await;
+    let (file, _) = backups.save().await;
+    let member_id = uuid::Uuid::parse_str(&backups.member.access_client_id).unwrap();
+    let conn = backups.home.state.db.get().await.unwrap();
+    let as_backed_up: AccessClient = conn
+        .interact(move |conn| {
+            access_clients::table
+                .find(member_id)
+                .select(AccessClient::as_select())
+                .first(conn)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let revoked = backups
+        .home
+        .ask(
+            &backups.owner,
+            json!({ "type": "revokeAccessClient", "accessClientId": backups.member.access_client_id }),
+        )
+        .await;
+    assert_eq!(revoked["ok"], true, "{revoked}");
+
+    let started = restore_with(&backups, &file, json!({})).await;
+    assert_eq!(started["state"], "started", "{started}");
+
+    // The restored database is the backup's: the Access Client is back and
+    // the tombstone made after the backup is gone.
+    conn.interact(move |conn| {
+        super::fixture::clear_tombstones(conn)?;
+        diesel::insert_into(access_clients::table)
+            .values((
+                access_clients::id.eq(as_backed_up.id),
+                access_clients::member_id.eq(as_backed_up.member_id),
+                access_clients::label.eq(as_backed_up.label),
+                access_clients::signing_key.eq(as_backed_up.signing_key),
+                access_clients::encryption_key.eq(as_backed_up.encryption_key),
+            ))
+            .execute(conn)
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    let session = json!({ "type": "getSession" });
+    let back = backups.home.ask(&backups.member, session.clone()).await;
+    assert_eq!(
+        back["type"], "session",
+        "the backup's Access Client: {back}"
+    );
+
+    // The restored Core starts by taking the replaced Home's tombstones.
+    nemu_home::home_backups::keep_after_restore(&backups.home.state)
+        .await
+        .unwrap();
+    let refused = backups.home.ask(&backups.member, session).await;
+    assert_eq!(refused["ok"], false, "{refused}");
+}

@@ -433,6 +433,18 @@ diesel::table! {
 }
 
 diesel::table! {
+    local_backups (id) {
+        id -> Uuid,
+        created_at -> Timestamptz,
+        saved_by_user_id -> Nullable<Text>,
+        saved_by_email -> Text,
+        bytes -> Int8,
+        platform_version -> Text,
+        key_generation -> Int4,
+    }
+}
+
+diesel::table! {
     members (id) {
         id -> Uuid,
         #[max_length = 255]
@@ -582,6 +594,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     home_meter_designation_periods,
     home_timezone_periods,
     invitation_outbox,
+    local_backups,
     members,
     membership_routing_outbox,
     meter_epochs,

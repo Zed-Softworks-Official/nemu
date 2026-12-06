@@ -112,6 +112,7 @@ cargo test --locked -p nemu lan_tests::state_trigger_tests -- --ignored
 cargo test --locked -p nemu lan_tests::time_trigger_tests -- --ignored
 cargo test --locked -p nemu lan_tests::automation_attention_tests -- --ignored
 cargo test --locked -p nemu lan_tests::backup_tests -- --ignored
+cargo test --locked -p nemu lan_tests::home_backup_tests -- --ignored
 # The Archiver dumps and loads the Home with the local pg_dump and psql, which
 # need the server's major version.
 tools_major="$(pg_dump --version 2>/dev/null | sed -E 's/[^0-9]*([0-9]+).*/\1/')"

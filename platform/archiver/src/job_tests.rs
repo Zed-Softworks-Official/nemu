@@ -120,6 +120,7 @@ impl TestHome {
             &BackupRequest {
                 key: key.public_key(),
                 controller_id: "controller-1".to_string(),
+                recovery_wrap: None,
             },
             core,
             &mut archive,
@@ -268,6 +269,7 @@ fn a_backup_while_an_update_holds_the_host_is_skipped() {
         &BackupRequest {
             key: owner_key().public_key(),
             controller_id: "controller-1".to_string(),
+            recovery_wrap: None,
         },
         &mut core,
         &mut Vec::new(),
@@ -292,6 +294,7 @@ fn a_backup_past_the_size_cap_fails_and_resumes_every_adapter() {
         &BackupRequest {
             key: owner_key().public_key(),
             controller_id: "controller-1".to_string(),
+            recovery_wrap: None,
         },
         &mut core,
         &mut Vec::new(),

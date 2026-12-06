@@ -1854,6 +1854,7 @@ dependencies = [
 name = "nemu"
 version = "0.2.2"
 dependencies = [
+ "archiver",
  "async-trait",
  "axum",
  "base64 0.23.0",

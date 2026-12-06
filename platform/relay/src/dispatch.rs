@@ -16,6 +16,7 @@ use nemu_home::automations;
 use nemu_home::caller::AuthenticatedClient;
 use nemu_home::commands::execute_set;
 use nemu_home::events::DeviceEvent;
+use nemu_home::home_backups;
 use nemu_home::members::{invite_member, list_household_members, remove_member};
 use nemu_home::pairing::approvals::{
     Decision, decide_access_client_approval, list_access_client_approvals,
@@ -325,6 +326,48 @@ pub(crate) enum ControllerRequest {
     /// Key, which is never stored ([`ControllerRequest::outcome_to_store`]).
     #[serde(rename = "replaceRecoveryKey")]
     ReplaceRecoveryKey,
+    /// Owner-only: the records of local Home backups (NEM-146).
+    #[serde(rename = "listBackups")]
+    ListBackups,
+    /// Owner-only. The file stays wherever the Owner saved it.
+    #[serde(rename = "deleteLocalBackup")]
+    DeleteLocalBackup {
+        #[serde(rename = "backupId")]
+        backup_id: String,
+    },
+    /// [`LocalLinkOnly`], Owner-only: starts a local Home backup for this
+    /// Access Client to read.
+    #[serde(rename = "saveLocalBackup")]
+    SaveLocalBackup,
+    /// [`LocalLinkOnly`], Owner-only: one piece of the local backup.
+    #[serde(rename = "readLocalBackup")]
+    ReadLocalBackup {
+        #[serde(rename = "downloadId")]
+        download_id: String,
+        offset: u64,
+    },
+    /// [`LocalLinkOnly`], Owner-only, confirmed: starts restoring a backup
+    /// file onto this Controller, with a key when it holds none for it.
+    #[serde(rename = "beginRestore")]
+    BeginRestore {
+        #[serde(default)]
+        confirm: bool,
+        #[serde(flatten)]
+        key: nemu_home::home_backups::RestoreKey,
+    },
+    /// [`LocalLinkOnly`], Owner-only: one piece of the file being restored.
+    #[serde(rename = "uploadRestorePiece")]
+    UploadRestorePiece {
+        #[serde(rename = "uploadId")]
+        upload_id: String,
+        offset: u64,
+        data: String,
+        #[serde(default)]
+        last: bool,
+    },
+    /// Owner-only: how the last restore ended, read once Core is back.
+    #[serde(rename = "getRestoreOutcome")]
+    GetRestoreOutcome,
 }
 
 impl ControllerRequest {
@@ -362,6 +405,13 @@ impl ControllerRequest {
                 | ControllerRequest::ListAutomationRuns { .. }
                 | ControllerRequest::GetAutomationAttention
                 | ControllerRequest::GetBackupKey
+                | ControllerRequest::ListBackups
+                | ControllerRequest::GetRestoreOutcome
+                // Pieces are megabytes and answer to their offset: a retry
+                // of one gets the same piece, or changes nothing, so no
+                // outcome is stored for them.
+                | ControllerRequest::ReadLocalBackup { .. }
+                | ControllerRequest::UploadRestorePiece { .. }
         )
     }
 
@@ -420,6 +470,10 @@ pub(crate) enum LocalLinkOnly {
     OpenUpdaterLink,
     GetBackupKey,
     ReplaceRecoveryKey,
+    SaveLocalBackup,
+    ReadLocalBackup,
+    BeginRestore,
+    UploadRestorePiece,
 }
 
 impl LocalLinkOnly {
@@ -455,6 +509,14 @@ impl LocalLinkOnly {
             Self::ReplaceRecoveryKey => error_message(
                 relay_error::UNSUPPORTED_ACTION,
                 "Replacing the Recovery Key needs this device on the Home network.",
+            ),
+            Self::SaveLocalBackup | Self::ReadLocalBackup => error_message(
+                relay_error::UNSUPPORTED_ACTION,
+                "Saving a local backup needs this device on the Home network.",
+            ),
+            Self::BeginRestore | Self::UploadRestorePiece => error_message(
+                relay_error::UNSUPPORTED_ACTION,
+                "Restoring a Home needs this device on the Home network.",
             ),
             Self::CommissionMatter | Self::GetMatterWifi | Self::SaveMatterWifi => error_message(
                 relay_error::UNSUPPORTED_ACTION,
@@ -720,6 +782,60 @@ pub(crate) async fn dispatch(
         ControllerRequest::ReplaceRecoveryKey => body_outcome(
             "recoveryKey",
             nemu_home::pairing::recovery_key::replace_recovery_key(&state.home, auth).await,
+        ),
+        ControllerRequest::ListBackups => body_outcome(
+            "backups",
+            home_backups::list_backups(&state.home, auth).await,
+        ),
+        ControllerRequest::DeleteLocalBackup { backup_id } => body_outcome(
+            "localBackupDeleted",
+            home_backups::delete_local_backup(&state.home, auth, &backup_id)
+                .await
+                .map(|backup_id| json!({ "backupId": backup_id })),
+        ),
+        ControllerRequest::SaveLocalBackup => body_outcome(
+            "localBackupStarted",
+            home_backups::save_local_backup(&state.home, auth).await,
+        ),
+        ControllerRequest::ReadLocalBackup {
+            download_id,
+            offset,
+        } => body_outcome(
+            "localBackupPiece",
+            home_backups::read_local_backup(&state.home, auth, &download_id, offset).await,
+        ),
+        ControllerRequest::BeginRestore { confirm, key } => body_outcome(
+            "restoreUpload",
+            home_backups::begin_restore(&state.home, auth, confirm, key).await,
+        ),
+        ControllerRequest::UploadRestorePiece {
+            upload_id,
+            offset,
+            data,
+            last,
+        } => {
+            let owner = nemu_home::members::require_owner(&state.home, auth).await;
+            let progress = match owner {
+                Ok(_) => {
+                    home_backups::upload_restore_piece(
+                        &state.home,
+                        Some(auth.access_client_id),
+                        &upload_id,
+                        offset,
+                        &data,
+                        last,
+                    )
+                    .await
+                }
+                Err(error) => Err(error),
+            };
+            body_outcome("restoreProgress", progress)
+        }
+        ControllerRequest::GetRestoreOutcome => body_outcome(
+            "restoreOutcome",
+            home_backups::restore_outcome(&state.home, auth)
+                .await
+                .map(|restore| json!({ "restore": restore })),
         ),
         ControllerRequest::GetHomeMeterDesignation => {
             match nemu_home::capabilities::home_meter::read_designation_for_client(
@@ -1059,6 +1175,10 @@ mod tests {
             "openUpdaterLink",
             "getBackupKey",
             "replaceRecoveryKey",
+            "saveLocalBackup",
+            "readLocalBackup",
+            "beginRestore",
+            "uploadRestorePiece",
         ] {
             let only = LocalLinkOnly::of(name).expect(name);
             assert_eq!(only.action(), name);

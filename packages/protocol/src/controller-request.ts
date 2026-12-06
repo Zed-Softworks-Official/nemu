@@ -53,6 +53,10 @@ import {
     importHistoryBackupMessageSchema,
 } from './history.ts'
 import {
+    homeBackupReplySchemas,
+    homeBackupRequestSchemas,
+} from './home-backups.ts'
+import {
     accessClientApprovalEventSchema,
     accessClientApprovalRelayReplySchemas,
     accessClientApprovalRelayRequestSchemas,
@@ -213,6 +217,8 @@ export const controllerRequestSchema = z.union([
     ...automationRequestSchemas,
     /** The Backup key, the Recovery Key and Membership roles (NEM-461). */
     ...backupKeyRequestSchemas,
+    /** Home backups: save, list, delete and restore (NEM-146). */
+    ...homeBackupRequestSchemas,
 ])
 
 export type ControllerRequest = z.infer<typeof controllerRequestSchema>
@@ -222,8 +228,9 @@ export type ControllerRequest = z.infer<typeof controllerRequestSchema>
  * as `LocalLinkOnly` in Core: Matter pairing codes and Wi-Fi credentials
  * (ADR-0034, until NEM-98), a Service log tail, which streams, the
  * Updater link, which needs a Local link to Core, and the Backup key and a
- * new Recovery Key, which never go through Convex (ADR-0050). A client
- * never seals one for the Relay.
+ * new Recovery Key, which never go through Convex (ADR-0050), and saving
+ * and restoring a Home backup, whose file and key never do either. A
+ * client never seals one for the Relay.
  */
 export const LOCAL_LINK_ONLY_REQUESTS: ReadonlySet<ControllerRequest['type']> =
     new Set<ControllerRequest['type']>([
@@ -234,6 +241,10 @@ export const LOCAL_LINK_ONLY_REQUESTS: ReadonlySet<ControllerRequest['type']> =
         'openUpdaterLink',
         'getBackupKey',
         'replaceRecoveryKey',
+        'saveLocalBackup',
+        'readLocalBackup',
+        'beginRestore',
+        'uploadRestorePiece',
     ])
 
 /** One reply, as a sealed response's plaintext. */
@@ -300,6 +311,7 @@ export const controllerReplySchema = z.union([
     ...automationReplySchemas,
     backupKeyReplySchema,
     recoveryKeyReplySchema,
+    ...homeBackupReplySchemas,
 ])
 export type ControllerReply = z.infer<typeof controllerReplySchema>
 

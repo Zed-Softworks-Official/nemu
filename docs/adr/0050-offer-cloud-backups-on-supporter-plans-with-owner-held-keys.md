@@ -12,6 +12,10 @@ An Access Client receives the Backup key when it pairs as an Owner or when its A
 
 Decided in NEM-461. Each generation is an X25519 key pair. Core keeps every generation it made, wrapped to the Recovery Key when the Home has one (ADR-0012). It makes generation 1 at the First-Owner claim, or at start for a Home claimed earlier, and the next one in the same transaction that ends an Owner Membership, demotes an Owner (an Owner-only role change, which can't demote the last Owner) or revokes an Owner's Access Client. Owner Access Clients fetch the current key with a Local-link-only request each time they reach the Home on a Local link, and drop it when Core says they are no longer an Owner. Delivery is a request rather than a push in the pair reply, so pairing as an Owner and becoming one later work the same way, and the key never goes through the Relay, even sealed.
 
+### What a Home backup carries of the key
+
+Decided in NEM-146. Core's table of Backup key generations, private halves included, is part of the Home backup like every other table, so a restored Controller holds the generations it held before and still opens its older files without asking. This adds no exposure: the archive opens only with a Backup key, and anyone holding that key already has what the table would give away. The archive's clear header names the Controller, the generation and its public half, and carries that generation's Recovery Key wrap, so Core can apply the restoring rules above before it stops the Home. A restore onto an unclaimed Controller is Restore a Home: it runs in the Claim window instead of the First-Owner claim, over a Local link, with the Backup key or Recovery Key sealed to the Controller's signed pairing start.
+
 ## Considered options
 
 - **A separate backup password.** Rejected. Owners would have one more secret to lose next to the Recovery Key.

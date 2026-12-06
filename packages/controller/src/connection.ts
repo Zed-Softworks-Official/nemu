@@ -12,6 +12,8 @@ import {
     type AutomationRunsPage,
     type AutomationSummary,
     type BackupKeyReply,
+    type BackupList,
+    type BeginRestoreRequest,
     CapabilitySession,
     type CapabilityView,
     type CommandResult,
@@ -32,6 +34,7 @@ import {
     type HomeTimezone,
     type HouseholdMember,
     type LanUpdateStatus,
+    type LocalBackupPiece,
     type LocalReleaseStatus,
     MAINTENANCE_ERROR_CODE,
     type MatterWifiResponse,
@@ -45,6 +48,10 @@ import {
     type ReleaseChannel,
     type RenameDeviceRequest,
     type RenameRoomRequest,
+    type RestoreOutcome,
+    type RestorePiece,
+    type RestorePieceAnswer,
+    type RestoreUpload,
     type Room,
     type SaveMatterWifiRequest,
     type ServiceLogRequest,
@@ -1030,6 +1037,64 @@ export class ControllerConnection {
         const transport = this.requireHomeNetworkTransport('The Backup key')
         if (!transport.getBackupKey) throw unsupported('The Backup key')
         return await transport.getBackupKey()
+    }
+
+    /** Owners only: the records of local Home backups, newest first. */
+    async listBackups(): Promise<BackupList> {
+        const transport = this.requireConnectedTransport('Backups')
+        if (!transport.listBackups) throw unsupported('Backups')
+        return await transport.listBackups()
+    }
+
+    /** Deletes a local backup's record; the file stays where it was saved. */
+    async deleteLocalBackup(backupId: string): Promise<void> {
+        const transport = this.requireConnectedTransport('Backups')
+        if (!transport.deleteLocalBackup) throw unsupported('Backups')
+        await transport.deleteLocalBackup(backupId)
+    }
+
+    /**
+     * Starts a local Home backup for this client to pull with
+     * `readLocalBackup`; see `saveLocalBackup` in `home-backups.ts`. Only on
+     * a Local link: the file never goes through Convex.
+     */
+    async saveLocalBackup(): Promise<{ downloadId: string }> {
+        const transport = this.requireHomeNetworkTransport('Saving a backup')
+        if (!transport.saveLocalBackup) throw unsupported('Saving a backup')
+        return await transport.saveLocalBackup()
+    }
+
+    async readLocalBackup(
+        downloadId: string,
+        offset: number
+    ): Promise<LocalBackupPiece> {
+        const transport = this.requireHomeNetworkTransport('Saving a backup')
+        if (!transport.readLocalBackup) throw unsupported('Saving a backup')
+        return await transport.readLocalBackup(downloadId, offset)
+    }
+
+    /**
+     * Starts restoring a file onto this Controller; see `restoreBackupFile`
+     * in `home-backups.ts`. Only on a Local link: neither the file nor its
+     * key goes through Convex.
+     */
+    async beginRestore(request: BeginRestoreRequest): Promise<RestoreUpload> {
+        const transport = this.requireHomeNetworkTransport('Restoring a Home')
+        if (!transport.beginRestore) throw unsupported('Restoring a Home')
+        return await transport.beginRestore(request)
+    }
+
+    async uploadRestorePiece(piece: RestorePiece): Promise<RestorePieceAnswer> {
+        const transport = this.requireHomeNetworkTransport('Restoring a Home')
+        if (!transport.uploadRestorePiece) throw unsupported('Restoring a Home')
+        return await transport.uploadRestorePiece(piece)
+    }
+
+    /** Owners only: how the last restore ended, or null if none ran. */
+    async getRestoreOutcome(): Promise<RestoreOutcome | null> {
+        const transport = this.requireConnectedTransport('Restoring a Home')
+        if (!transport.getRestoreOutcome) throw unsupported('Restoring a Home')
+        return await transport.getRestoreOutcome()
     }
 
     /**

@@ -43,6 +43,17 @@
 //! lv_cat("nemu-recovery-token-payload-v1", nonce, pairingToken)
 //! ```
 //!
+//! Restore a Home (NEM-146) carries the Backup key or the Recovery Key the
+//! same way after a signed start (info `"nemu-restore-key-v1"`, `start` as
+//! associated data), so it never crosses the Home network in the clear:
+//!
+//! ```text
+//! lv_cat("nemu-restore-key-payload-v1", nonce, kind, key)
+//! ```
+//!
+//! where `kind` is `backupKey` (the 32-byte private key) or `recoveryKey`
+//! (the Recovery Key as typed, UTF-8).
+//!
 //! Each label names one message and nothing else signs or seals under it.
 //! The Controller takes the Account from the `nemu-pairing` token, which it
 //! verifies itself; this module only opens and checks the envelope.
@@ -61,6 +72,12 @@ pub(crate) const PAYLOAD_LABEL: &[u8] = b"nemu-pair-request-payload-v1";
 pub(crate) const PROOF_LABEL: &[u8] = b"nemu-pair-proof-v1";
 pub const RECOVERY_TOKEN_INFO: &[u8] = b"nemu-recovery-token-v1";
 pub(crate) const RECOVERY_TOKEN_LABEL: &[u8] = b"nemu-recovery-token-payload-v1";
+pub const RESTORE_KEY_INFO: &[u8] = b"nemu-restore-key-v1";
+pub(crate) const RESTORE_KEY_LABEL: &[u8] = b"nemu-restore-key-payload-v1";
+const RESTORE_BACKUP_KEY: &[u8] = b"backupKey";
+const RESTORE_RECOVERY_KEY: &[u8] = b"recoveryKey";
+/// A typed Recovery Key, as UTF-8, with room for spacing.
+const MAX_RECOVERY_KEY_BYTES: usize = 256;
 
 /// A run's nonce is this many bytes.
 pub const NONCE_LEN: usize = 32;
@@ -128,6 +145,31 @@ pub struct SealedPairRequest {
 pub struct SealedRecoveryToken {
     pub enc: String,
     pub ciphertext: String,
+}
+
+/// Restore a Home's key, sealed to the run's signed start. Base64url bytes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SealedRestoreKey {
+    pub enc: String,
+    pub ciphertext: String,
+}
+
+/// The key Restore a Home opens a backup with.
+pub enum RestoreKeyPayload {
+    /// The Backup private key from an Owner's Access Client.
+    BackupKey([u8; 32]),
+    /// The Recovery Key as the Owner typed it.
+    RecoveryKey(String),
+}
+
+impl std::fmt::Debug for RestoreKeyPayload {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::BackupKey(_) => f.write_str("BackupKey(redacted)"),
+            Self::RecoveryKey(_) => f.write_str("RecoveryKey(redacted)"),
+        }
+    }
 }
 
 /// What the Access Client asks the Controller to bind.
@@ -356,6 +398,63 @@ pub fn seal_recovery_token_with_ikm(
         enc: b64url_encode(&enc),
         ciphertext: b64url_encode(&ciphertext),
     })
+}
+
+/// The Access Client's side of Restore a Home's key, with the HPKE
+/// ephemeral key derived from `ikm_e`.
+pub fn seal_restore_key_with_ikm(
+    start: &PairingStart<'_>,
+    key: &RestoreKeyPayload,
+    ikm_e: &[u8],
+) -> Result<SealedRestoreKey, PairRequestRejection> {
+    let (enc, mut ctx) =
+        hpke::setup_base_sender_with_ikm(start.encryption_key, RESTORE_KEY_INFO, ikm_e)
+            .map_err(|_| PairRequestRejection::Malformed)?;
+    let (kind, bytes): (&[u8], &[u8]) = match key {
+        RestoreKeyPayload::BackupKey(key) => (RESTORE_BACKUP_KEY, key),
+        RestoreKeyPayload::RecoveryKey(typed) => (RESTORE_RECOVERY_KEY, typed.as_bytes()),
+    };
+    let ciphertext = ctx.seal(
+        &start_message(start),
+        &lv_cat(&[RESTORE_KEY_LABEL, start.nonce, kind, bytes]),
+    );
+    Ok(SealedRestoreKey {
+        enc: b64url_encode(&enc),
+        ciphertext: b64url_encode(&ciphertext),
+    })
+}
+
+/// Opens Restore a Home's sealed key against the run this Controller
+/// started.
+pub(crate) fn open_restore_key(
+    sealed: &SealedRestoreKey,
+    start: &PairingStart<'_>,
+    controller_encryption_secret: &[u8; 32],
+) -> Result<RestoreKeyPayload, PairRequestRejection> {
+    let enc = b64url_decode_32(&sealed.enc).ok_or(PairRequestRejection::Malformed)?;
+    let ciphertext = b64url_decode(&sealed.ciphertext).ok_or(PairRequestRejection::Malformed)?;
+    let payload = hpke::setup_base_receiver(&enc, controller_encryption_secret, RESTORE_KEY_INFO)
+        .and_then(|mut ctx| ctx.open(&start_message(start), &ciphertext))
+        .map_err(|_| PairRequestRejection::DecryptFailed)?;
+    let parts = lv_split(&payload).ok_or(PairRequestRejection::Malformed)?;
+    let [label, nonce, kind, key] = parts[..] else {
+        return Err(PairRequestRejection::Malformed);
+    };
+    if label != RESTORE_KEY_LABEL {
+        return Err(PairRequestRejection::Malformed);
+    }
+    if nonce != start.nonce {
+        return Err(PairRequestRejection::WrongRun);
+    }
+    match kind {
+        RESTORE_BACKUP_KEY => <[u8; 32]>::try_from(key)
+            .map(RestoreKeyPayload::BackupKey)
+            .map_err(|_| PairRequestRejection::Malformed),
+        RESTORE_RECOVERY_KEY if key.len() <= MAX_RECOVERY_KEY_BYTES => std::str::from_utf8(key)
+            .map(|typed| RestoreKeyPayload::RecoveryKey(typed.to_string()))
+            .map_err(|_| PairRequestRejection::Malformed),
+        _ => Err(PairRequestRejection::Malformed),
+    }
 }
 
 /// Opens a Recovery Key run's sealed token against the run this Controller

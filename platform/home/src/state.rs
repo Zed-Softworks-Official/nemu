@@ -66,6 +66,9 @@ pub struct Home {
     pub approvals: Arc<crate::pairing::approvals::ApprovalHub>,
     /// The current Backup key generation, for Cloud backup (ADR-0050).
     pub backup_keys: Arc<crate::backup_key::BackupKeyGenerations>,
+    /// The local backup being saved and the restore being uploaded. Memory
+    /// only.
+    pub home_backups: Arc<crate::home_backups::HomeBackups>,
 }
 
 #[derive(Debug, Default)]

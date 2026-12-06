@@ -17,6 +17,8 @@ pub const SIZE_CAP: u64 = 4 * 1024 * 1024 * 1024;
 pub struct BackupRequest {
     pub key: BackupPublicKey,
     pub controller_id: String,
+    /// The key generation wrapped to the Recovery Key, for the header.
+    pub recovery_wrap: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,6 +90,7 @@ pub fn backup(
             release,
             created_at,
             controller_id: request.controller_id.clone(),
+            recovery_wrap: request.recovery_wrap.clone(),
         },
         &request.key,
         cap,

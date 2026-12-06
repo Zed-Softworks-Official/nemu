@@ -61,6 +61,7 @@ import {
     sealPairRequest,
     sealPairRequestPayload,
     sealRecoveryToken,
+    sealRestoreKey,
     signPairingStart,
 } from './local-pairing.ts'
 import {
@@ -700,6 +701,33 @@ async function localPairingVectors(
                 otherRun,
                 base.pairingToken,
                 seed('local-pairing/ikm/recovery-token')
+            ),
+        },
+        /** Restore a Home's key, sealed to `start` (NEM-146). */
+        restoreKey: {
+            backupKey: {
+                key: hexEncode(seed('local-pairing/restore-key/backup-key')),
+                ikmE: hexEncode(seed('local-pairing/ikm/restore-key')),
+                sealed: sealRestoreKey(
+                    start,
+                    { backupKey: seed('local-pairing/restore-key/backup-key') },
+                    seed('local-pairing/ikm/restore-key')
+                ),
+            },
+            recoveryKey: {
+                typed: 'ABCD EFGH JKMN PQRS TVWX YZ01 2345 6789',
+                ikmE: hexEncode(seed('local-pairing/ikm/restore-key')),
+                sealed: sealRestoreKey(
+                    start,
+                    { recoveryKey: 'ABCD EFGH JKMN PQRS TVWX YZ01 2345 6789' },
+                    seed('local-pairing/ikm/restore-key')
+                ),
+            },
+            /** Sealed to `otherRun`, so `start` refuses it. */
+            otherRun: sealRestoreKey(
+                otherRun,
+                { backupKey: seed('local-pairing/restore-key/backup-key') },
+                seed('local-pairing/ikm/restore-key')
             ),
         },
         /** Proofs by `keys.accessClient`, sealed to `keys.controller`. */
