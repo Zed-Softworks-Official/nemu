@@ -11,6 +11,7 @@ pub mod access_clients;
 pub mod account_proof;
 pub mod audit;
 pub mod automations;
+pub mod backup_key;
 pub mod caller;
 pub mod canary_convex;
 pub mod capabilities;

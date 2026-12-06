@@ -351,6 +351,7 @@ pub fn home_on_host(pool: DbPool, controller_id: &str, host: Arc<dyn nemu_system
         pairing_runs: Arc::default(),
         revocations: Arc::default(),
         approvals: Arc::default(),
+        backup_keys: Arc::default(),
         account_verifier: None,
     }
 }
@@ -628,17 +629,18 @@ pub async fn record_skipped_automation_run_at(
 }
 
 /// Has the Home keep `key` as its Recovery Key, as a First-Owner claim does.
-pub async fn keep_recovery_key(
-    pool: &DbPool,
-    key: &crate::relay_crypto::recovery_key::RecoveryKey,
-) {
+pub async fn keep_recovery_key(home: &Home, key: &crate::relay_crypto::recovery_key::RecoveryKey) {
     let bytes = *key.as_bytes();
-    let conn = pool.get().await.unwrap();
+    let controller_id = home.identity.controller_id.clone();
+    let conn = home.db.get().await.unwrap();
     conn.interact(move |conn| {
-        crate::pairing::recovery_key::keep_on(
-            conn,
-            &crate::relay_crypto::recovery_key::RecoveryKey::from_bytes(bytes),
-        )
+        crate::backup_key::transaction(conn, |conn| {
+            crate::pairing::recovery_key::keep_on(
+                conn,
+                &controller_id,
+                &crate::relay_crypto::recovery_key::RecoveryKey::from_bytes(bytes),
+            )
+        })
     })
     .await
     .unwrap()

@@ -677,7 +677,9 @@ async fn only_a_pending_invitation_activates() {
     let db = &home.state.db;
 
     // An Owner revoked the Invitation after the pairing read it.
-    delete_member(db, invited, None).await.unwrap();
+    delete_member(db, CONTROLLER_ID, invited, None)
+        .await
+        .unwrap();
     assert!(
         activate_member(db, invited, "guest-1", None, None)
             .await

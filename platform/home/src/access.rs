@@ -86,6 +86,7 @@ fn require_active(
 /// what it holds open ends at once.
 pub async fn leave_home(state: &Home, caller: &AuthenticatedClient) -> Result<()> {
     let user_id = caller.user_id.clone();
+    let controller_id = state.identity.controller_id.clone();
     let conn = state
         .db
         .get()
@@ -128,6 +129,11 @@ pub async fn leave_home(state: &Home, caller: &AuthenticatedClient) -> Result<()
                     .get_results::<Uuid>(conn)?;
                     let revoked = access_client_ids.len();
                     diesel::delete(members::table.find(member.id)).execute(conn)?;
+                    if member.role == "owner" {
+                        crate::backup_key::rotate_on(conn, &controller_id).map_err(|error| {
+                            diesel::result::Error::QueryBuilderError(error.into())
+                        })?;
+                    }
                     audit::insert_on(
                         conn,
                         &AuditWrite {
@@ -154,6 +160,9 @@ pub async fn leave_home(state: &Home, caller: &AuthenticatedClient) -> Result<()
     for id in access_client_ids {
         state.drop_access_client(id);
     }
+    crate::backup_key::announce(state)
+        .await
+        .map_err(Error::internal)?;
     Ok(())
 }
 
@@ -171,10 +180,18 @@ pub async fn revoke_current(state: &Home, caller: &AuthenticatedClient) -> Resul
         caller.access_client_id,
         &caller.label,
     ));
-    let deleted = delete_access_client(&state.db, caller.access_client_id, audit)
+    let deleted = delete_access_client(
+        &state.db,
+        &state.identity.controller_id,
+        caller.access_client_id,
+        audit,
+    )
+    .await
+    .map_err(Error::internal)?;
+    state.drop_access_client(caller.access_client_id);
+    crate::backup_key::announce(state)
         .await
         .map_err(Error::internal)?;
-    state.drop_access_client(caller.access_client_id);
     if deleted {
         Ok(())
     } else {

@@ -109,6 +109,16 @@ diesel::table! {
 }
 
 diesel::table! {
+    backup_keys (generation) {
+        generation -> Int4,
+        public_key -> Bytea,
+        private_key -> Bytea,
+        recovery_wrap -> Nullable<Bytea>,
+        created_at -> Timestamptz,
+    }
+}
+
+diesel::table! {
     capability_constraint_revisions (capability_id, revision_id) {
         capability_id -> Uuid,
         #[max_length = 255]
@@ -548,6 +558,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     automation_runs,
     automation_trigger_marks,
     automations,
+    backup_keys,
     capability_constraint_revisions,
     capability_identities,
     capability_observation_keys,

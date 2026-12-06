@@ -59,6 +59,13 @@ pub(crate) enum ControllerRequest {
         #[serde(rename = "memberId")]
         member_id: String,
     },
+    /// Owner-only.
+    #[serde(rename = "setMemberRole")]
+    SetMemberRole {
+        #[serde(rename = "memberId")]
+        member_id: String,
+        role: String,
+    },
     #[serde(rename = "listAccessClients")]
     ListAccessClients,
     #[serde(rename = "revokeAccessClient")]
@@ -310,6 +317,14 @@ pub(crate) enum ControllerRequest {
     },
     #[serde(rename = "getAutomationAttention")]
     GetAutomationAttention,
+    /// [`LocalLinkOnly`], Owner-only: the Backup key never goes through
+    /// Convex (ADR-0050).
+    #[serde(rename = "getBackupKey")]
+    GetBackupKey,
+    /// [`LocalLinkOnly`], Owner-only: its reply carries the new Recovery
+    /// Key, which is never stored ([`ControllerRequest::outcome_to_store`]).
+    #[serde(rename = "replaceRecoveryKey")]
+    ReplaceRecoveryKey,
 }
 
 impl ControllerRequest {
@@ -346,13 +361,30 @@ impl ControllerRequest {
                 | ControllerRequest::GetAutomation { .. }
                 | ControllerRequest::ListAutomationRuns { .. }
                 | ControllerRequest::GetAutomationAttention
+                | ControllerRequest::GetBackupKey
         )
     }
 
     pub(crate) fn is_command(&self) -> bool {
         matches!(self, ControllerRequest::Command { .. })
     }
+
+    /// What a retry of this write gets back. A new Recovery Key is shown
+    /// once: its reply is never written down, so a retry learns only that
+    /// it was sent.
+    pub(crate) fn outcome_to_store(is_recovery_key: bool, reply: &JsonValue) -> JsonValue {
+        if is_recovery_key && reply["type"] == "recoveryKey" {
+            return error_message(
+                RECOVERY_KEY_NOT_RESENT,
+                "The new Recovery Key was shown once and isn't sent again. If you didn't see it, replace the Recovery Key again.",
+            );
+        }
+        reply.clone()
+    }
 }
+
+/// A retried `replaceRecoveryKey` whose new Recovery Key was already sent.
+pub(crate) const RECOVERY_KEY_NOT_RESENT: &str = "recovery_key_not_resent";
 
 /// Why a decrypted request could not become an action (ADR-0016).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -386,6 +418,8 @@ pub(crate) enum LocalLinkOnly {
     SaveMatterWifi,
     TailServiceLog,
     OpenUpdaterLink,
+    GetBackupKey,
+    ReplaceRecoveryKey,
 }
 
 impl LocalLinkOnly {
@@ -413,6 +447,14 @@ impl LocalLinkOnly {
             Self::OpenUpdaterLink => error_message(
                 relay_error::UNSUPPORTED_ACTION,
                 "The Updater link needs a Local link to the Controller.",
+            ),
+            Self::GetBackupKey => error_message(
+                relay_error::UNSUPPORTED_ACTION,
+                "The Backup key is only sent on the Home network.",
+            ),
+            Self::ReplaceRecoveryKey => error_message(
+                relay_error::UNSUPPORTED_ACTION,
+                "Replacing the Recovery Key needs this device on the Home network.",
             ),
             Self::CommissionMatter | Self::GetMatterWifi | Self::SaveMatterWifi => error_message(
                 relay_error::UNSUPPORTED_ACTION,
@@ -525,6 +567,10 @@ pub(crate) async fn dispatch(
         ControllerRequest::RemoveMember { member_id } => {
             done_outcome(remove_member(&state.home, auth, &member_id).await)
         }
+        ControllerRequest::SetMemberRole { member_id, role } => typed_outcome(
+            nemu_home::members::set_member_role(&state.home, auth, &member_id, &role).await,
+            |member| json!({ "type": "member", "member": member }),
+        ),
         ControllerRequest::ListAccessClients => typed_outcome(
             list_household_access_clients(&state.home).await,
             |access_clients| json!({ "type": "accessClients", "accessClients": access_clients }),
@@ -666,6 +712,14 @@ pub(crate) async fn dispatch(
         ControllerRequest::GetAutomationAttention => body_outcome(
             "automationAttention",
             automations::attention_for_client(&state.home, auth).await,
+        ),
+        ControllerRequest::GetBackupKey => body_outcome(
+            "backupKey",
+            nemu_home::backup_key::get_backup_key(&state.home, auth).await,
+        ),
+        ControllerRequest::ReplaceRecoveryKey => body_outcome(
+            "recoveryKey",
+            nemu_home::pairing::recovery_key::replace_recovery_key(&state.home, auth).await,
         ),
         ControllerRequest::GetHomeMeterDesignation => {
             match nemu_home::capabilities::home_meter::read_designation_for_client(
@@ -1003,6 +1057,8 @@ mod tests {
             "saveMatterWifi",
             "tailServiceLog",
             "openUpdaterLink",
+            "getBackupKey",
+            "replaceRecoveryKey",
         ] {
             let only = LocalLinkOnly::of(name).expect(name);
             assert_eq!(only.action(), name);

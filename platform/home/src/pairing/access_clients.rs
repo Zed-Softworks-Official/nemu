@@ -164,22 +164,37 @@ pub(crate) async fn list_access_clients(
     .map_err(|e| format!("db interact error: {e}"))?
 }
 
+/// Deletes (and so tombstones) one Access Client. Revoking an Owner's
+/// Access Client makes the next Backup key generation in the same
+/// transaction (ADR-0050); the caller announces it once this returns.
 pub(crate) async fn delete_access_client(
     pool: &DbPool,
+    controller_id: &str,
     id: Uuid,
     audit: Option<AuditWrite>,
 ) -> Result<bool, String> {
+    let controller_id = controller_id.to_string();
     let conn = pool
         .get()
         .await
         .map_err(|e| format!("db pool error: {e}"))?;
     conn.interact(move |conn| {
         conn.transaction(|conn| -> Result<bool, anyhow::Error> {
+            let owner: Option<Member> = access_clients::table
+                .inner_join(members::table)
+                .filter(access_clients::id.eq(id))
+                .select(members::all_columns)
+                .first::<Member>(conn)
+                .optional()?
+                .filter(|member| member.role == "owner" && member.status == "active");
             let deleted = diesel::delete(access_clients::table.find(id)).execute(conn)?;
             if deleted > 0
                 && let Some(audit) = &audit
             {
                 audit::insert_on(conn, audit)?;
+            }
+            if deleted > 0 && owner.is_some() {
+                crate::backup_key::rotate_on(conn, &controller_id).map_err(anyhow::Error::msg)?;
             }
             Ok(deleted > 0)
         })
