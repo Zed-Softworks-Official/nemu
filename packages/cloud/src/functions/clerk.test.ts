@@ -88,11 +88,14 @@ async function deliver(
 function subscription(
     type: string,
     items: Array<{ status: string; slug: string }>,
-    userId = OWNER
+    userId = OWNER,
+    timestamp = Date.now()
 ) {
     return {
         type,
         object: 'event',
+        // When Clerk created the event, in Unix milliseconds.
+        timestamp,
         data: {
             object: 'commerce_subscription',
             payer: { user_id: userId },
@@ -170,6 +173,44 @@ describe('The Clerk webhook', () => {
         })
 
         expect(await planOf(t)).toBeNull()
+    })
+
+    test('a late event older than the Plan it would replace is ignored', async () => {
+        const t = setup()
+        const earlier = Date.now() - 60_000
+        await deliver(
+            t,
+            subscription(
+                'subscription.updated',
+                [{ status: 'active', slug: 'whale' }],
+                OWNER,
+                Date.now()
+            )
+        )
+
+        expect(
+            await deliver(
+                t,
+                subscription(
+                    'subscription.created',
+                    [{ status: 'active', slug: 'supporter' }],
+                    OWNER,
+                    earlier
+                )
+            )
+        ).toEqual({ status: 200, body: { ok: true } })
+        expect(await planOf(t)).toBe('whale')
+
+        await deliver(
+            t,
+            subscription(
+                'subscription.updated',
+                [{ status: 'ended', slug: 'whale' }],
+                OWNER,
+                Date.now() + 1
+            )
+        )
+        expect(await planOf(t)).toBe('community')
     })
 
     test('ignores other events', async () => {

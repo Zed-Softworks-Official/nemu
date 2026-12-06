@@ -1997,6 +1997,7 @@ dependencies = [
  "ed25519-dalek",
  "futures-util",
  "hex",
+ "http",
  "nemu-home",
  "nemu-protocol",
  "reqwest",

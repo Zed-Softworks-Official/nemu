@@ -12,7 +12,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use nemu_home::archiver_control::{
     ARCHIVER_UNAVAILABLE, ArchiverControl, ArchiverError, BackupDestination, BackupEvents,
     BackupPrivateKey, BackupSummary, LastRestore, RestoreEvents, RestoreOutcome, RestoreSource,
-    RestoreSummary,
+    RestoreSummary, StoredUpload,
 };
 use nemu_home::backup_key::BackupKeyHeader;
 use nemu_home::devices::Protocol;
@@ -327,10 +327,17 @@ fn summary_of(done: &Value) -> Result<BackupSummary, ArchiverError> {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_string(),
-        storage_id: backup
-            .pointer("/upload/storageId")
-            .and_then(Value::as_str)
-            .map(str::to_string),
+        upload: stored_upload(&backup),
+    })
+}
+
+/// Where an upload went and the SHA-256 of what was sent, when both are
+/// there.
+fn stored_upload(backup: &Value) -> Option<StoredUpload> {
+    let text = |pointer: &str| backup.pointer(pointer)?.as_str().map(str::to_string);
+    Some(StoredUpload {
+        storage_id: text("/upload/storageId")?,
+        sha256: text("/sha256")?,
     })
 }
 
@@ -342,7 +349,7 @@ mod tests {
 
     use nemu_home::archiver_control::{
         ArchiverControl, ArchiverError, BackupDestination, BackupEvents, BackupPrivateKey,
-        LastRestore, RestoreEvents, RestoreOutcome, RestoreSource,
+        LastRestore, RestoreEvents, RestoreOutcome, RestoreSource, StoredUpload,
     };
     use nemu_home::backup_key::BackupKeyHeader;
     use nemu_home::devices::Protocol;
@@ -484,6 +491,7 @@ mod tests {
             json!({ "event": "done", "ok": true, "backup": {
                 "bytes": 8, "createdAt": 1_700_000_000u64, "keyGeneration": 3,
                 "platformVersion": "0.4.10", "upload": { "storageId": "kg2storage" },
+                "sha256": "c2hhMjU2",
             }}),
             false,
         )]);
@@ -498,7 +506,13 @@ mod tests {
             )
             .expect("backup");
 
-        assert_eq!(summary.storage_id.as_deref(), Some("kg2storage"));
+        assert_eq!(
+            summary.upload,
+            Some(StoredUpload {
+                storage_id: "kg2storage".into(),
+                sha256: "c2hhMjU2".into(),
+            })
+        );
         let seen = archiver.join().unwrap();
         assert_eq!(
             seen[0]["output"],

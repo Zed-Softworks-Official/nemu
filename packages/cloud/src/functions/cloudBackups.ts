@@ -151,11 +151,18 @@ export const uploadUrl = internalMutation({
  * Plan allows. Retention shrinks only here, after a backup succeeded, and
  * never deletes the one just recorded. Recording the same archive again
  * answers as the first time did.
+ *
+ * The record names the archive's SHA-256, which only the Home that uploaded
+ * it knows: Convex cannot link a storage ID to the upload URL it came
+ * through, so this ties the file to its uploader. Nothing is accepted or
+ * deleted for a record whose hash does not match.
  */
 export const record = internalMutation({
     args: {
         controllerId: v.string(),
         storageId: v.string(),
+        /** The archive's SHA-256, base64, as Convex storage records it. */
+        sha256: v.string(),
         createdAt: v.number(),
         bytes: v.number(),
         platformVersion: v.string(),
@@ -169,7 +176,9 @@ export const record = internalMutation({
         const storageId = ctx.db.system.normalizeId('_storage', args.storageId)
         if (!storageId) return refusal('malformed')
         const stored = await ctx.db.system.get('_storage', storageId)
-        if (!stored) return refusal('malformed')
+        if (!stored || stored.sha256 !== args.sha256) {
+            return refusal('malformed')
+        }
         const recorded = await ctx.db
             .query('cloudBackups')
             .withIndex('by_storage', (q) => q.eq('storageId', storageId))
@@ -373,13 +382,22 @@ export const uploadUrlHttp = backupEndpoint(
 )
 
 /**
- * Body: `{ storageId, createdAt, bytes, platformVersion, keyGeneration }`.
+ * Body: `{ storageId, sha256, createdAt, bytes, platformVersion,
+ * keyGeneration }`, `sha256` the archive's SHA-256 in base64.
  * 200 `{ backupId, deleted }`.
  */
 export const recordHttp = backupEndpoint(async (ctx, controllerId, body) => {
-    const { storageId, createdAt, bytes, platformVersion, keyGeneration } = body
+    const {
+        storageId,
+        sha256,
+        createdAt,
+        bytes,
+        platformVersion,
+        keyGeneration,
+    } = body
     if (
         typeof storageId !== 'string' ||
+        typeof sha256 !== 'string' ||
         !isCount(createdAt) ||
         !isCount(bytes) ||
         typeof platformVersion !== 'string' ||
@@ -392,6 +410,7 @@ export const recordHttp = backupEndpoint(async (ctx, controllerId, body) => {
     return await ctx.runMutation(internal.cloudBackups.record, {
         controllerId,
         storageId,
+        sha256,
         createdAt,
         bytes,
         platformVersion,
@@ -581,6 +600,10 @@ export const downloadGrant = authedMutation({
         const site = process.env.CONVEX_SITE_URL
         if (!site) throw codedError('not_configured')
 
+        // Convex seeds a mutation's randomness from fresh OS entropy for each
+        // execution and draws it from ChaCha12, a CSPRNG; the seed is only
+        // fixed so the execution replays. So the token cannot be predicted
+        // (NEM-486).
         const token = base64url(crypto.getRandomValues(new Uint8Array(32)))
         const expiresAt = Date.now() + GRANT_TTL_MS
         await ctx.db.insert('cloudBackupGrants', {

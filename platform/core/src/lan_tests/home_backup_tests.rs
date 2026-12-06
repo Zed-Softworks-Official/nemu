@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use nemu_home::archiver_control::{
     ArchiverControl, ArchiverError, BackupDestination, BackupEvents, BackupPrivateKey,
     BackupSummary, LastRestore, RestoreEvents, RestoreOutcome, RestoreSource, RestoreSummary,
+    StoredUpload,
 };
 use nemu_home::backup_key::{BackupKeyHeader, wrap_context};
 use nemu_home::pairing::claim;
@@ -62,6 +63,8 @@ pub(super) struct FakeArchiver {
     refuse: Mutex<Option<ArchiverError>>,
     /// The next backup waits this long before its first data.
     slow_start: Mutex<Option<std::time::Duration>>,
+    /// The next restore waits this long before it reads its archive.
+    slow_read: Mutex<Option<std::time::Duration>>,
     last: Mutex<Option<LastRestore>>,
     /// Each uploaded archive, by the URL it went to (Cloud backup).
     pub(super) uploads: Mutex<Vec<(String, Vec<u8>)>>,
@@ -77,6 +80,7 @@ impl Default for FakeArchiver {
             restored: Mutex::default(),
             refuse: Mutex::default(),
             slow_start: Mutex::default(),
+            slow_read: Mutex::default(),
             last: Mutex::default(),
             uploads: Mutex::default(),
             failures: Mutex::default(),
@@ -138,7 +142,7 @@ impl ArchiverControl for FakeArchiver {
             key,
             self.home_bytes.load(std::sync::atomic::Ordering::Relaxed),
         );
-        let storage_id = match destination {
+        let upload = match destination {
             BackupDestination::Stream => {
                 for piece in archive.chunks(48 * 1024) {
                     events.data(piece).map_err(ArchiverError::Failed)?;
@@ -148,7 +152,10 @@ impl ArchiverControl for FakeArchiver {
             BackupDestination::Upload { url } => {
                 let mut uploads = self.uploads.lock().unwrap();
                 uploads.push((url.clone(), archive.clone()));
-                Some(format!("storage-{}", uploads.len()))
+                Some(StoredUpload {
+                    storage_id: format!("storage-{}", uploads.len()),
+                    sha256: format!("sha256-{}", uploads.len()),
+                })
             }
         };
         Ok(BackupSummary {
@@ -156,7 +163,7 @@ impl ArchiverControl for FakeArchiver {
             created_at: 1_700_000_000,
             key_generation: key.generation,
             platform_version: RELEASE.into(),
-            storage_id,
+            upload,
         })
     }
 
@@ -170,6 +177,9 @@ impl ArchiverControl for FakeArchiver {
         let RestoreSource::Stream(mut input) = source else {
             panic!("a local restore streams its archive");
         };
+        if let Some(wait) = self.slow_read.lock().unwrap().take() {
+            std::thread::sleep(wait);
+        }
         let mut archive = Vec::new();
         input
             .read_to_end(&mut archive)
@@ -920,6 +930,56 @@ async fn a_restore_nobody_sends_to_is_abandoned_after_the_idle_limit() {
     assert!(backups.archiver.restored.lock().unwrap().is_empty());
     let again = backups.home.ask(&backups.owner, begin).await;
     assert_eq!(again["type"], "restoreUpload", "{again}");
+}
+
+/// NEM-483: a restore whose pieces wait on a slow Archiver for longer than
+/// the idle limit goes on: waiting for the Archiver to take a piece is not
+/// idling.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_restore_waiting_on_a_slow_archiver_is_not_abandoned() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let backups = backups_idle_after_limit().await;
+    let (file, _) = backups.save().await;
+    *backups.archiver.slow_read.lock().unwrap() = Some(IDLE_LIMIT * 3);
+    let started = backups
+        .home
+        .ask(
+            &backups.owner,
+            json!({ "type": "beginRestore", "confirm": true }),
+        )
+        .await;
+    let upload_id = body_of(started, "restoreUpload")["uploadId"].clone();
+
+    // More pieces than Core queues for the Archiver, so one waits for it.
+    let size = file.len().div_ceil(16);
+    let mut longest_wait = std::time::Duration::ZERO;
+    let mut answer = Value::Null;
+    for offset in (0..file.len()).step_by(size) {
+        let end = (offset + size).min(file.len());
+        let sent = std::time::Instant::now();
+        answer = backups
+            .home
+            .ask(
+                &backups.owner,
+                json!({
+                    "type": "uploadRestorePiece",
+                    "uploadId": upload_id,
+                    "offset": offset,
+                    "data": b64url_encode(&file[offset..end]),
+                    "last": end == file.len(),
+                }),
+            )
+            .await;
+        longest_wait = longest_wait.max(sent.elapsed());
+        if end < file.len() {
+            assert_eq!(answer["received"], end, "{answer}");
+        }
+    }
+
+    assert!(longest_wait > IDLE_LIMIT, "{longest_wait:?}");
+    assert_eq!(answer["state"], "started", "{answer}");
+    assert_eq!(backups.archiver.restored.lock().unwrap().len(), 1);
 }
 
 /// A Controller fresh from the box: no Members, its Claim window open.

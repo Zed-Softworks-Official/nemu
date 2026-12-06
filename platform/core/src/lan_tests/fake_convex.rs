@@ -53,6 +53,9 @@ struct Deployment {
     cloud_records: Vec<Value>,
     /// The archive a download grant leads to.
     cloud_archive: Vec<u8>,
+    /// A restore retired this Controller instance (NEM-147): every call
+    /// with its session, and every session or registration, is refused.
+    retired: bool,
 }
 
 #[derive(Clone)]
@@ -85,6 +88,9 @@ async fn handle(
     let path = uri.path().to_string();
     let mut deployment = fake.deployment.lock().unwrap();
     deployment.calls.push(path.clone());
+    if deployment.retired && path != "/controllers/challenge" {
+        return refuse(StatusCode::CONFLICT, "retired_epoch");
+    }
     match path.as_str() {
         "/controllers/challenge" => {
             Json(json!({ "nonce": b64url_encode(&[7; 32]) })).into_response()
@@ -305,6 +311,21 @@ impl FakeConvex {
 
     pub(super) fn cloud_records(&self) -> Vec<Value> {
         self.read(|deployment| deployment.cloud_records.clone())
+    }
+
+    /// Refuses this Controller from now on as an instance a restore retired.
+    pub(super) fn retire(&self) {
+        self.deployment.lock().unwrap().retired = true;
+    }
+
+    /// Core's link to this deployment, its calls feeding Core's System
+    /// status, as the production link's do.
+    pub(super) fn reporting_link(&self, home: &Home) -> ConvexLink {
+        ConvexLink::loopback(
+            &self.site_url,
+            home.state.identity.clone(),
+            Some(home.state.system.clone()),
+        )
     }
 
     /// Answers the next `times` deregistrations with a 500.

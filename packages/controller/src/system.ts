@@ -54,6 +54,16 @@ export function trustworthyTimeFact(
           }
 }
 
+/**
+ * What every surface says when a restore retired this Controller (NEM-480),
+ * or `null` when it hasn't, or the Controller predates saying so.
+ */
+export function replacedNotice(replaced: boolean | undefined): string | null {
+    return replaced
+        ? 'This Controller was replaced: its Home was restored onto another Controller, so it no longer reaches Nemu’s cloud.'
+        : null
+}
+
 const SERVICE_LABELS: Record<string, string> = {
     core: 'Core',
     postgresql: 'PostgreSQL',

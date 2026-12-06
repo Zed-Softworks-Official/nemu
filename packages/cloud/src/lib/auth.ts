@@ -24,7 +24,12 @@ export type ControllerIdentity = {
     identityEpoch: number
 }
 
-/** The identity epoch a Controller session states (NEM-147). */
+/**
+ * The identity epoch a Controller session states (NEM-147). Convex passes
+ * a custom top-level JWT claim through `getUserIdentity()` under its own
+ * name, a number staying a number: checked against a local Convex backend
+ * with a session `mintControllerSession` signed (NEM-481).
+ */
 function sessionIdentityEpoch(identity: UserIdentity): number {
     return parseIdentityEpoch(identity.identityEpoch) ?? INITIAL_IDENTITY_EPOCH
 }
