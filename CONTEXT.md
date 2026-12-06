@@ -100,7 +100,7 @@ An encrypted archive containing the local identity, local data including retaine
 _Avoid_: Snapshot, export
 
 **Backup key**:
-The key that encrypts a Home's backups. The Controller and every Owner Access Client hold it, and the Recovery Key can unlock it when none of them is left.
+The key that encrypts a Home's backups. It has a generation number, and a new generation replaces it whenever someone stops being an Owner. The Controller and every Owner Access Client hold it, and the Recovery Key can unlock it when none of them is left.
 _Avoid_: Recovery Key, backup password
 
 **Cloud backup**:

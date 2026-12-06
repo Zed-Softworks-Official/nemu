@@ -23,6 +23,7 @@ import {
     type AutomationRun,
     type AutomationRunsPage,
     type AutomationSummary,
+    type BackupKeyReply,
     type ChannelHandoffRequest,
     type CommandResult,
     type CommissioningProgress,
@@ -72,7 +73,7 @@ import {
     type UpdateStatusResponse,
     type UpdateStep,
 } from '@nemu/protocol'
-import { b64urlEncode } from '@nemu/protocol/relay-crypto'
+import { b64urlEncode, x25519PublicKey } from '@nemu/protocol/relay-crypto'
 import {
     type AccessClientKeyStore,
     type AccessClientKeys,
@@ -81,6 +82,7 @@ import {
     createMemoryAccessClientKeyStore,
     SignedRefusal,
 } from './access-client-keys.ts'
+import type { BackupKey } from './backup-key.ts'
 import type { ChannelHandoffGrant } from './channel-handoff.ts'
 import type { ControllerConnectors } from './connection.ts'
 import { FakeAutomations } from './fake-automations.ts'
@@ -239,6 +241,17 @@ export class FakeController {
      * to refuse every Channel handoff with it.
      */
     channelHandoffRefusal: string | null = null
+    /** The Home's current Backup key, which only Owners get on a Local link. */
+    backupKey: BackupKey = newBackupKey(1)
+    /** The path each `getBackupKey` that reached this Controller came on. */
+    readonly backupKeyRequests: TransportMode[] = []
+    /** Rewrites the `getBackupKey` reply, to fake a Controller sending a bad one. */
+    backupKeyReply: (reply: BackupKeyReply) => BackupKeyReply = (reply) => reply
+
+    /** Makes the next Backup key generation, as Core does when an Owner goes. */
+    rotateBackupKey(): void {
+        this.backupKey = newBackupKey(this.backupKey.generation + 1)
+    }
     /** Installed Release status, or null when the Controller cannot read it. */
     releaseStatus: UpdateStatusResponse | null = null
 
@@ -618,7 +631,8 @@ export class FakeController {
         )
     }
 
-    private requireOwner(): void {
+    /** @internal */
+    requireOwner(): void {
         this.requireActiveMembership()
         if (this.role !== 'owner') {
             throw new ApiError(
@@ -1369,6 +1383,20 @@ export class FakeTransport implements ControllerTransport {
         })
     }
 
+    async getBackupKey(): Promise<BackupKeyReply> {
+        this.authorize()
+        this.controller.backupKeyRequests.push(this.mode)
+        this.controller.refuseOffLocalLink('getBackupKey', this.mode)
+        this.controller.requireOwner()
+        const { generation, privateKey } = this.controller.backupKey
+        return this.controller.backupKeyReply({
+            type: 'backupKey',
+            generation,
+            publicKey: b64urlEncode(x25519PublicKey(privateKey)),
+            privateKey: b64urlEncode(privateKey),
+        })
+    }
+
     /** Reading saved Wi-Fi is not a commissioning step, so it isn't recorded. */
     async getMatterWifi(): Promise<MatterWifiResponse> {
         this.authorize()
@@ -1750,6 +1778,13 @@ const CANARY_REGISTRATION_FAILED =
 const FAKE_UPDATE_STEPS: Record<UpdateKind, [UpdateStep, ...UpdateStep[]]> = {
     install: ['preparing', 'installing', 'checkingHealth'],
     rollback: ['rollingBack', 'checkingHealth'],
+}
+
+function newBackupKey(generation: number): BackupKey {
+    return {
+        generation,
+        privateKey: crypto.getRandomValues(new Uint8Array(32)),
+    }
 }
 
 /**

@@ -11,6 +11,7 @@ import {
     type AutomationRun,
     type AutomationRunsPage,
     type AutomationSummary,
+    type BackupKeyReply,
     CapabilitySession,
     type CapabilityView,
     type CommandResult,
@@ -34,6 +35,7 @@ import {
     type LocalReleaseStatus,
     MAINTENANCE_ERROR_CODE,
     type MatterWifiResponse,
+    type MembershipRole,
     NOT_CONNECTED_ERROR_CODE,
     type PatchDeviceRequest,
     type PatchOutletRequest,
@@ -64,6 +66,7 @@ import {
     pairAgainReason,
     SignedRefusal,
 } from './access-client-keys.ts'
+import { type BackupKeyStore, syncBackupKey } from './backup-key.ts'
 import {
     type ChannelHandoffGrant,
     type ChannelHandoffOffer,
@@ -196,6 +199,13 @@ export type ControllerConnectionOptions = {
      * envelope, on a Local link or the Relay (ADR-0001, ADR-0044).
      */
     accessClientKeyStore: AccessClientKeyStore
+    /**
+     * Where this client keeps its Home's Backup key (ADR-0050). With it, the
+     * connection brings the key up to date each time it reaches the Home on
+     * a Local link: an Owner's client keeps the current one, any other
+     * drops what it held.
+     */
+    backupKeyStore?: BackupKeyStore
     /** How often to try again while on the Relay or offline. */
     reprobeIntervalMs?: number
     /**
@@ -1001,6 +1011,42 @@ export class ControllerConnection {
         return await transport.inviteMember(email)
     }
 
+    /** Owners only. Demoting an Owner makes the next Backup key generation. */
+    async setMemberRole(
+        memberId: string,
+        role: MembershipRole
+    ): Promise<HouseholdMember> {
+        const transport = this.requireConnectedTransport('Changing roles')
+        if (!transport.setMemberRole) throw unsupported('Changing roles')
+        return await transport.setMemberRole(memberId, role)
+    }
+
+    /**
+     * The Home's current Backup key, for an Owner's Access Client to keep
+     * (see `syncBackupKey`). Only on a Local link: it never goes through
+     * Convex.
+     */
+    async getBackupKey(): Promise<BackupKeyReply> {
+        const transport = this.requireHomeNetworkTransport('The Backup key')
+        if (!transport.getBackupKey) throw unsupported('The Backup key')
+        return await transport.getBackupKey()
+    }
+
+    /**
+     * Makes a new Recovery Key and returns it, to show the Owner once. Only
+     * on a Local link. The old one stops authorizing Owner recovery, though
+     * backup files made before still open with it.
+     */
+    async replaceRecoveryKey(): Promise<string> {
+        const transport = this.requireHomeNetworkTransport(
+            'Replacing the Recovery Key'
+        )
+        if (!transport.replaceRecoveryKey) {
+            throw unsupported('Replacing the Recovery Key')
+        }
+        return await transport.replaceRecoveryKey()
+    }
+
     async removeMember(memberId: string): Promise<void> {
         const transport = this.requireConnectedTransport('Removing people')
         if (!transport.removeMember) {
@@ -1233,6 +1279,17 @@ export class ControllerConnection {
     }
 
     /** Refuses over Relay before anything is built or sent. */
+    /** Brings the Backup key up to date in the background; see `backupKeyStore`. */
+    private keepBackupKey(controllerId: string): void {
+        const store = this.options.backupKeyStore
+        if (!store) return
+        syncBackupKey({ connection: this, controllerId, store }).catch(
+            (error) => {
+                console.warn('Keeping the Backup key failed', error)
+            }
+        )
+    }
+
     private requireHomeNetworkTransport(
         operation: string
     ): ControllerTransport {
@@ -1296,6 +1353,7 @@ export class ControllerConnection {
         if (!this.attachIfCurrent(link, signal)) return false
         this.setStatus({ ...statusFromMode('lan'), controllerId })
         this.keepUpdaterLink()
+        this.keepBackupKey(controllerId)
         return true
     }
 

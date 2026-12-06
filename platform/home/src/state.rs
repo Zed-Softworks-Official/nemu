@@ -64,6 +64,8 @@ pub struct Home {
     /// Live Access Client approval events and their clock (NEM-166). The
     /// requests themselves are in PostgreSQL.
     pub approvals: Arc<crate::pairing::approvals::ApprovalHub>,
+    /// The current Backup key generation, for Cloud backup (ADR-0050).
+    pub backup_keys: Arc<crate::backup_key::BackupKeyGenerations>,
 }
 
 #[derive(Debug, Default)]

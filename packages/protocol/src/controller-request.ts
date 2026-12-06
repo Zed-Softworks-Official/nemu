@@ -28,6 +28,11 @@ import {
     automationRequestSchemas,
 } from './automations.ts'
 import {
+    backupKeyReplySchema,
+    backupKeyRequestSchemas,
+    recoveryKeyReplySchema,
+} from './backup-key.ts'
+import {
     capabilityChangeEventSchema,
     capabilitySnapshotEventSchema,
 } from './capability.ts'
@@ -206,6 +211,8 @@ export const controllerRequestSchema = z.union([
     ...serviceLogTailRequestSchemas,
     /** Automations, Home timezone and Home location (NEM-410). */
     ...automationRequestSchemas,
+    /** The Backup key, the Recovery Key and Membership roles (NEM-461). */
+    ...backupKeyRequestSchemas,
 ])
 
 export type ControllerRequest = z.infer<typeof controllerRequestSchema>
@@ -213,9 +220,10 @@ export type ControllerRequest = z.infer<typeof controllerRequestSchema>
 /**
  * Controller requests the Controller runs only on a Local link (ADR-0044),
  * as `LocalLinkOnly` in Core: Matter pairing codes and Wi-Fi credentials
- * (ADR-0034, until NEM-98), a Service log tail, which streams, and the
- * Updater link, which needs a Local link to Core. A client never seals one
- * for the Relay.
+ * (ADR-0034, until NEM-98), a Service log tail, which streams, the
+ * Updater link, which needs a Local link to Core, and the Backup key and a
+ * new Recovery Key, which never go through Convex (ADR-0050). A client
+ * never seals one for the Relay.
  */
 export const LOCAL_LINK_ONLY_REQUESTS: ReadonlySet<ControllerRequest['type']> =
     new Set<ControllerRequest['type']>([
@@ -224,6 +232,8 @@ export const LOCAL_LINK_ONLY_REQUESTS: ReadonlySet<ControllerRequest['type']> =
         'saveMatterWifi',
         'tailServiceLog',
         'openUpdaterLink',
+        'getBackupKey',
+        'replaceRecoveryKey',
     ])
 
 /** One reply, as a sealed response's plaintext. */
@@ -288,6 +298,8 @@ export const controllerReplySchema = z.union([
     }),
     ...serviceLogTailReplySchemas,
     ...automationReplySchemas,
+    backupKeyReplySchema,
+    recoveryKeyReplySchema,
 ])
 export type ControllerReply = z.infer<typeof controllerReplySchema>
 

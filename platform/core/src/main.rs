@@ -189,6 +189,7 @@ async fn main() {
         pairing_runs: Arc::default(),
         revocations: Arc::default(),
         approvals: Arc::default(),
+        backup_keys: Arc::default(),
         account_verifier,
         updater: Arc::new(SocketUpdater::new(config.updater_socket.clone())),
         archiver: Arc::new(archiver_control::SocketArchiver::new(
@@ -207,6 +208,10 @@ async fn main() {
     };
     if let Err(error) = capabilities::history_budget::resolve_data_directory(&home).await {
         warn!(%error, "postgres data directory was not resolved");
+    }
+    // A Home claimed before Backup keys existed gets its first one here.
+    if let Err(error) = nemu_home::backup_key::ensure(&home).await {
+        warn!(%error, "failed to make the Home's Backup key");
     }
     home.capabilities.spawn_freshness_loop();
     home.capabilities.spawn_history_loop();

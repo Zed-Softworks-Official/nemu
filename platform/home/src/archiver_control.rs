@@ -2,7 +2,7 @@
 //! how the domain reaches it; `nemu` (core) implements it over the
 //! Archiver's Unix socket, and tests fake it.
 //!
-//! The Backup key (ADR-0050) comes from its own module: a backup takes its
+//! The Backup key (ADR-0050) comes from `backup_key`: a backup takes its
 //! public half and generation, a restore its private half for that one job.
 
 use std::io::Read;
