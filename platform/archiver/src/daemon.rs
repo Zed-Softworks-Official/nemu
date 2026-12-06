@@ -24,7 +24,9 @@
 //! ```
 //!
 //! A finished upload's `backup` carries `upload`, what the upload URL
-//! answered (Convex: `{"storageId":S}`); a streamed one carries null.
+//! answered (Convex: `{"storageId":S}`), and `sha256`, the base64 SHA-256
+//! of what was uploaded, which Core names to record it; a streamed one
+//! carries null for both.
 //!
 //! ```text
 //! ```
@@ -59,6 +61,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::archive::ArchiveError;
 use crate::backup::{BackupError, BackupRequest, SIZE_CAP, backup};
@@ -186,14 +189,14 @@ pub fn handle(stream: UnixStream, host: &Host<'_>) -> io::Result<()> {
                         writer: writer.try_clone()?,
                     };
                     backup(host, &request, &mut core, &mut sink, SIZE_CAP)
-                        .map(|summary| (summary, Value::Null))
+                        .map(|summary| (summary, Value::Null, Value::Null))
                 }
                 Output::Upload { url } => upload(&url, |sink| {
                     backup(host, &request, &mut core, sink, SIZE_CAP)
                 }),
             };
             let done = match result {
-                Ok((summary, receipt)) => json!({
+                Ok((summary, receipt, sha256)) => json!({
                     "event": "done",
                     "ok": true,
                     "backup": {
@@ -202,6 +205,7 @@ pub fn handle(stream: UnixStream, host: &Host<'_>) -> io::Result<()> {
                         "keyGeneration": summary.key_generation,
                         "platformVersion": summary.platform_version,
                         "upload": receipt,
+                        "sha256": sha256,
                     },
                 }),
                 Err(error) => done_failure(backup_code(&error), &error.to_string(), None),
@@ -516,12 +520,13 @@ fn read_last_restore(controller_dir: &Path) -> Value {
 /// Uploads what `job` writes as it writes it. Nothing is staged on disk.
 /// The stream's length isn't known up front, so curl sends it chunked; a
 /// Convex upload URL takes that. Returns what the upload URL answered (a
-/// Convex upload URL answers `{"storageId":S}`), which Core needs to record
-/// the upload, or null when the answer isn't JSON.
+/// Convex upload URL answers `{"storageId":S}`), or null when the answer
+/// isn't JSON, and the base64 SHA-256 of what was uploaded: Core needs both
+/// to record the upload.
 fn upload<T>(
     url: &str,
     job: impl FnOnce(&mut dyn Write) -> Result<T, BackupError>,
-) -> Result<(T, Value), BackupError> {
+) -> Result<(T, Value, Value), BackupError> {
     let mut curl = Command::new("curl")
         .args(["-sS", "-f", "-X", "POST", "-T", "-"])
         .args(["-H", "Content-Type: application/octet-stream", "--", url])
@@ -530,9 +535,13 @@ fn upload<T>(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| BackupError::Failed(format!("could not upload: {error}")))?;
-    let mut stdin = curl.stdin.take().expect("piped stdin");
+    let mut stdin = Hashing {
+        inner: curl.stdin.take().expect("piped stdin"),
+        digest: Sha256::new(),
+    };
     let result = job(&mut stdin);
-    drop(stdin);
+    let sha256 = BASE64.encode(stdin.digest.finalize());
+    drop(stdin.inner);
     if result.is_err() {
         let _ = curl.kill();
     }
@@ -542,12 +551,30 @@ fn upload<T>(
     let value = result?;
     if output.status.success() {
         let receipt = serde_json::from_slice(&output.stdout).unwrap_or(Value::Null);
-        Ok((value, receipt))
+        Ok((value, receipt, Value::String(sha256)))
     } else {
         Err(BackupError::Failed(format!(
             "the upload failed: {}",
             String::from_utf8_lossy(&output.stderr).trim()
         )))
+    }
+}
+
+/// Hashes what passes through to `inner`.
+struct Hashing<W> {
+    inner: W,
+    digest: Sha256,
+}
+
+impl<W: Write> Write for Hashing<W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let written = self.inner.write(bytes)?;
+        self.digest.update(&bytes[..written]);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
     }
 }
 

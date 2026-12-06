@@ -26,10 +26,15 @@ async function planRow(ctx: MutationCtx, accountId: string) {
         .unique()
 }
 
-/** Sets an Account's Plan. */
+/**
+ * Sets an Account's Plan, unless the Plan stored came from a newer event:
+ * Svix may deliver a late retry after a newer event.
+ */
 export const setAccountPlan = internalMutation({
     args: {
         accountId: v.string(),
+        /** When Clerk created the event, Unix milliseconds. */
+        eventAt: v.number(),
         plan: v.union(
             v.literal('community'),
             v.literal('supporter'),
@@ -37,13 +42,19 @@ export const setAccountPlan = internalMutation({
         ),
     },
     returns: v.null(),
-    handler: async (ctx, { accountId, plan }) => {
+    handler: async (ctx, { accountId, plan, eventAt }) => {
         const row = await planRow(ctx, accountId)
+        if (row?.eventAt !== undefined && eventAt < row.eventAt) return null
         const updatedAt = Date.now()
         if (row) {
-            await ctx.db.patch(row._id, { plan, updatedAt })
+            await ctx.db.patch(row._id, { plan, eventAt, updatedAt })
         } else {
-            await ctx.db.insert('accountPlans', { accountId, plan, updatedAt })
+            await ctx.db.insert('accountPlans', {
+                accountId,
+                plan,
+                eventAt,
+                updatedAt,
+            })
         }
         await reevaluateHomesOf(ctx, accountId)
         return null
@@ -91,6 +102,7 @@ export const clerkWebhookHttp = httpAction(async (ctx, req) => {
             await ctx.runMutation(internal.clerk.setAccountPlan, {
                 accountId: event.accountId,
                 plan: event.plan,
+                eventAt: event.eventAt,
             })
         } else if (event.kind === 'forget') {
             await ctx.runMutation(internal.clerk.forgetAccountPlan, {

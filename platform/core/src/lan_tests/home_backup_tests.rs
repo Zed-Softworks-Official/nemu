@@ -20,6 +20,7 @@ use serde_json::{Value, json};
 use nemu_home::archiver_control::{
     ArchiverControl, ArchiverError, BackupDestination, BackupEvents, BackupPrivateKey,
     BackupSummary, LastRestore, RestoreEvents, RestoreOutcome, RestoreSource, RestoreSummary,
+    StoredUpload,
 };
 use nemu_home::backup_key::{BackupKeyHeader, wrap_context};
 use nemu_home::pairing::claim;
@@ -138,7 +139,7 @@ impl ArchiverControl for FakeArchiver {
             key,
             self.home_bytes.load(std::sync::atomic::Ordering::Relaxed),
         );
-        let storage_id = match destination {
+        let upload = match destination {
             BackupDestination::Stream => {
                 for piece in archive.chunks(48 * 1024) {
                     events.data(piece).map_err(ArchiverError::Failed)?;
@@ -148,7 +149,10 @@ impl ArchiverControl for FakeArchiver {
             BackupDestination::Upload { url } => {
                 let mut uploads = self.uploads.lock().unwrap();
                 uploads.push((url.clone(), archive.clone()));
-                Some(format!("storage-{}", uploads.len()))
+                Some(StoredUpload {
+                    storage_id: format!("storage-{}", uploads.len()),
+                    sha256: format!("sha256-{}", uploads.len()),
+                })
             }
         };
         Ok(BackupSummary {
@@ -156,7 +160,7 @@ impl ArchiverControl for FakeArchiver {
             created_at: 1_700_000_000,
             key_generation: key.generation,
             platform_version: RELEASE.into(),
-            storage_id,
+            upload,
         })
     }
 

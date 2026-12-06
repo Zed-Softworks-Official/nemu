@@ -527,6 +527,13 @@ fn an_uploaded_backup_hands_core_the_receipt_convex_answered_with() {
         done["backup"]["upload"],
         json!({ "storageId": "kg2storage" })
     );
+    // Convex records an upload's SHA-256, base64; Core names it to record
+    // the upload, which ties the storage ID to this Home (NEM-486).
+    let digest = {
+        use sha2::Digest;
+        BASE64.encode(sha2::Sha256::digest(&uploaded))
+    };
+    assert_eq!(done["backup"]["sha256"], digest);
 
     let target = World::new(b"other home");
     let restored = restore_over_socket(&target, &uploaded, 3);
