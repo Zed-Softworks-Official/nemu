@@ -219,6 +219,11 @@ export const cloudRestoreProgressReplySchema = z.object({
 export const restoreCloudBackupRequestSchema = z.object({
     type: z.literal('restoreCloudBackup'),
     confirm: z.boolean(),
+    /**
+     * The Owner confirmed the Controller the backup came from is retired.
+     * Needed only for a Cloud backup of another Controller.
+     */
+    previousControllerRetired: z.boolean().optional(),
     downloadUrl: z.string(),
     backupKey: z.string().optional(),
     recoveryKey: z.string().optional(),
@@ -332,6 +337,8 @@ export const homeRestoreHandshakeSchemas = [
         type: z.literal('beginHomeCloudRestore'),
         runId: z.string().min(1),
         sealedKey: sealedRestoreKeySchema.optional(),
+        /** The Owner confirmed the Controller the backup came from is retired. */
+        previousControllerRetired: z.boolean().optional(),
         downloadUrl: z.string(),
     }),
     z.strictObject({ type: z.literal('getHomeCloudRestoreProgress') }),

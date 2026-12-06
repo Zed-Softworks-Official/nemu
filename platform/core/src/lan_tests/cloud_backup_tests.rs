@@ -721,6 +721,22 @@ async fn restore_a_home_on_new_hardware_from_a_cloud_backup() {
     let foreign = foreign_backup();
     cloud.state.lock().unwrap().archive = Some(foreign.archive.clone());
 
+    // The backup is another Controller's: the Owner must confirm that one
+    // is retired (NEM-147) before anything downloads.
+    let unconfirmed = start(&home).await;
+    let refused = home
+        .handshake(json!({
+            "type": "beginHomeCloudRestore",
+            "runId": unconfirmed.run_id,
+            "downloadUrl": GRANT_URL,
+        }))
+        .await;
+    assert_eq!(
+        code(&refused),
+        "retirement_confirmation_required",
+        "{refused}"
+    );
+
     // The Owner's Access Client passes the Backup key, sealed to the
     // Controller's signed start, and the grant's URL; the Controller
     // downloads the archive itself.
@@ -736,6 +752,7 @@ async fn restore_a_home_on_new_hardware_from_a_cloud_backup() {
             "type": "beginHomeCloudRestore",
             "runId": started.run_id,
             "sealedKey": sealed,
+            "previousControllerRetired": true,
             "downloadUrl": GRANT_URL,
         }))
         .await;

@@ -393,6 +393,10 @@ pub(crate) enum ControllerRequest {
     RestoreCloudBackup {
         #[serde(default)]
         confirm: bool,
+        /// The Owner confirms the Controller a backup of another came from
+        /// is retired (NEM-147).
+        #[serde(default, rename = "previousControllerRetired")]
+        previous_controller_retired: bool,
         #[serde(rename = "downloadUrl")]
         download_url: String,
         #[serde(flatten)]
@@ -901,13 +905,23 @@ pub(crate) async fn dispatch(
         ),
         ControllerRequest::RestoreCloudBackup {
             confirm,
+            previous_controller_retired,
             download_url,
             key,
         } => body_outcome(
             "cloudRestoreProgress",
-            cloud_backups::restore_cloud_backup(&state.home, auth, confirm, &download_url, key)
-                .await
-                .map(|progress| json!({ "progress": progress })),
+            cloud_backups::restore_cloud_backup(
+                &state.home,
+                auth,
+                home_backups::RestoreConfirmation {
+                    confirm,
+                    previous_controller_retired,
+                },
+                &download_url,
+                key,
+            )
+            .await
+            .map(|progress| json!({ "progress": progress })),
         ),
         ControllerRequest::GetCloudRestoreProgress => body_outcome(
             "cloudRestoreProgress",

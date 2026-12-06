@@ -73,6 +73,23 @@ pub enum DeviceEvent {
     /// carries only enums (`commissioning_progress.rs`).
     #[serde(rename = "commissioningStep")]
     CommissioningStep(crate::commissioning_progress::CommissioningProgress),
+    /// An Automation was created, changed or deleted (NEM-416). Carries the
+    /// id only; clients read the Automation again.
+    #[serde(rename = "automationChanged")]
+    AutomationChanged {
+        #[serde(rename = "automationId")]
+        automation_id: uuid::Uuid,
+        change: AutomationChange,
+    },
+    /// An Automation run became final, including a skipped run (NEM-417).
+    /// Carries ids only; clients read the runs again.
+    #[serde(rename = "automationRunFinished")]
+    AutomationRunFinished {
+        #[serde(rename = "automationId")]
+        automation_id: uuid::Uuid,
+        #[serde(rename = "runId")]
+        run_id: uuid::Uuid,
+    },
     /// The Home timezone or its waiting change moved. Carries nothing:
     /// clients read it again.
     HomeTimezoneChanged,
@@ -89,6 +106,15 @@ pub enum DeviceEvent {
     /// Automations, their runs, the attention summary and the Home timezone
     /// and location again.
     HomeEventsMissed,
+}
+
+/// What happened to an Automation, as `automationChanged` says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AutomationChange {
+    Created,
+    Updated,
+    Deleted,
 }
 
 impl DeviceEvent {

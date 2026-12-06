@@ -378,7 +378,11 @@ export class FakePairingController {
         sealedKey: Parameters<typeof openRestoreKey>[0] | undefined,
         previousControllerRetired: boolean
     ) {
-        const key = this.openRestoreRun(runId, sealedKey)
+        const key = this.openRestoreRun(
+            runId,
+            sealedKey,
+            previousControllerRetired
+        )
         const id = crypto.randomUUID()
         this.upload = { id, key, received: [], bytes: 0 }
         return {
@@ -392,7 +396,11 @@ export class FakePairingController {
     private beginHomeCloudRestore(
         message: Extract<PairingHandshake, { type: 'beginHomeCloudRestore' }>
     ) {
-        const key = this.openRestoreRun(message.runId, message.sealedKey)
+        const key = this.openRestoreRun(
+            message.runId,
+            message.sealedKey,
+            message.previousControllerRetired === true
+        )
         if (!this.cloud) throw new Refusal('cloud_unavailable')
         const download = this.cloud.redeem(
             message.downloadUrl,
@@ -429,10 +437,15 @@ export class FakePairingController {
         }
     }
 
-    /** The run's start, checked, and the key sealed to it, opened. */
+    /**
+     * The run's start, checked, and the key sealed to it, opened. The
+     * backup is always another Controller's, so the Owner must have
+     * confirmed that one is retired.
+     */
     private openRestoreRun(
         runId: string,
-        sealedKey: Parameters<typeof openRestoreKey>[0] | undefined
+        sealedKey: Parameters<typeof openRestoreKey>[0] | undefined,
+        previousControllerRetired: boolean
     ): RestoreKey | null {
         const start = this.starts.get(runId)
         if (!start) throw new Refusal('pairing_run_not_found')

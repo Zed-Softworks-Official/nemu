@@ -391,7 +391,7 @@ async fn restore_key(
 ) -> Result<[u8; 32], String> {
     backup_key::restore_key(&home.state, header, supplied)
         .await
-        .map(|key| *key.as_bytes())
+        .map(|key| *key.secret())
         .map_err(|error| error.code)
 }
 

@@ -8,7 +8,7 @@ use chrono::{
 use chrono_tz::Tz;
 use thiserror::Error;
 
-use crate::capabilities::TimezonePeriod;
+use crate::capabilities::home_calendar::TimezonePeriod;
 
 /// A Time trigger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

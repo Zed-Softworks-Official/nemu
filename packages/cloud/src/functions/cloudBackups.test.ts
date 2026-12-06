@@ -93,8 +93,13 @@ async function setPlan(t: TestConvex, accountId: string, plan: Plan) {
     })
 }
 
-const asController = (t: TestConvex, controllerId: string) =>
-    t.withIdentity({ subject: controllerId, issuer: CONTROLLER_JWT_ISSUER })
+/** A Controller session; `identityEpoch` is the epoch its instance states. */
+const asController = (t: TestConvex, controllerId: string, identityEpoch = 1) =>
+    t.withIdentity({
+        subject: controllerId,
+        issuer: CONTROLLER_JWT_ISSUER,
+        identityEpoch,
+    })
 
 const asAccount = (t: TestConvex, accountId: string) =>
     t.withIdentity({ subject: accountId, issuer: 'https://clerk.nemu.test' })
@@ -103,9 +108,11 @@ async function post(
     t: TestConvex,
     path: string,
     body: unknown = {},
-    controllerId: string | null = HOME
+    controllerId: string | null = HOME,
+    identityEpoch = 1
 ) {
-    const caller = controllerId === null ? t : asController(t, controllerId)
+    const caller =
+        controllerId === null ? t : asController(t, controllerId, identityEpoch)
     const response = await caller.fetch(path, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -164,8 +171,14 @@ async function backUp(
     )
 }
 
-async function optIn(t: TestConvex, controllerId = HOME) {
-    return await post(t, '/backups/opt-in', { on: true }, controllerId)
+async function optIn(t: TestConvex, controllerId = HOME, identityEpoch = 1) {
+    return await post(
+        t,
+        '/backups/opt-in',
+        { on: true },
+        controllerId,
+        identityEpoch
+    )
 }
 
 async function backups(t: TestConvex, controllerId = HOME) {
@@ -260,11 +273,16 @@ describe('Entitlement', () => {
             await setPlan(t, account, 'whale')
         }
 
-        expect((await optIn(t)).body).toEqual({ error: 'not_entitled' })
+        // The Home was restored: its instance runs at epoch 2.
+        expect((await optIn(t, HOME, 2)).body).toEqual({
+            error: 'not_entitled',
+        })
 
         await setPlan(t, OWNER, 'supporter')
-        expect((await optIn(t)).body).toEqual({ ok: true })
-        expect((await post(t, '/backups/status')).body.retention).toBe(2)
+        expect((await optIn(t, HOME, 2)).body).toEqual({ ok: true })
+        expect(
+            (await post(t, '/backups/status', {}, HOME, 2)).body.retention
+        ).toBe(2)
     })
 
     test('opt-in is refused for a Community-only Home', async () => {

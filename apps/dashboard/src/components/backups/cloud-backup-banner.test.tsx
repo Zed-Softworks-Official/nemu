@@ -21,7 +21,7 @@ function home(role: 'owner' | 'member', nights: number) {
         cloud: new FakeCloud({ plan: 'supporter' }),
     })
     controller.cloudBackup.enabled = true
-    controller.nightsWithoutCloudBackup = nights
+    controller.cloudBackupNightsWithoutSuccess = nights
     return controller
 }
 

@@ -89,6 +89,10 @@ enum Handshake {
         run_id: String,
         #[serde(default)]
         sealed_key: Option<SealedRestoreKey>,
+        /// The Owner confirms the Controller the backup came from is
+        /// retired (NEM-147).
+        #[serde(default)]
+        previous_controller_retired: bool,
         download_url: String,
     },
     /// A Cloud backup restore before the Archiver takes it, while the
@@ -246,6 +250,7 @@ async fn run(state: &RelayState, handshake: Handshake) -> Result<JsonValue, Erro
         Handshake::BeginHomeCloudRestore {
             run_id: raw,
             sealed_key,
+            previous_controller_retired,
             download_url,
         } => {
             let supplied = signed::restore_key_from_run(home, run_id(&raw)?, sealed_key.as_ref())?;
@@ -254,6 +259,7 @@ async fn run(state: &RelayState, handshake: Handshake) -> Result<JsonValue, Erro
                 "progress": nemu_home::cloud_backups::begin_home_cloud_restore(
                     home,
                     supplied,
+                    previous_controller_retired,
                     &download_url,
                 )
                 .await?,
