@@ -747,6 +747,48 @@ describe('Relay rate limits', () => {
     })
 })
 
+describe('Relay stops serving a Controller instance a restore retired (NEM-147)', () => {
+    function instanceAt(t: TestConvex, identityEpoch: number) {
+        return t.withIdentity({
+            subject: CONTROLLER_ID,
+            issuer: CONTROLLER_JWT_ISSUER,
+            identityEpoch,
+        })
+    }
+
+    test('the retired instance neither reads the mailbox nor answers from it', async () => {
+        const { t, client } = setup()
+        await seedController(t)
+        // The restored Home republished every Membership under epoch 2.
+        await seedRoute(t, { identityEpoch: 2 })
+        const sealed = sealedRequest()
+        await client.mutation(api.relay.send, { sealed })
+        const retired = instanceAt(t, 1)
+
+        await expect(retired.query(api.relay.pendingForMe, {})).rejects.toThrow(
+            'retired_epoch'
+        )
+        await expect(
+            retired.mutation(api.relay.respondAsController, {
+                sealed: sealedResponse(),
+            })
+        ).rejects.toThrow('retired_epoch')
+
+        const restored = instanceAt(t, 2)
+        expect(await restored.query(api.relay.pendingForMe, {})).toEqual([
+            sealed,
+        ])
+        await restored.mutation(api.relay.respondAsController, {
+            sealed: sealedResponse(),
+        })
+        const answered = await client.query(
+            api.relay.responses,
+            responsesFor(['req'])
+        )
+        expect(answered).toHaveLength(1)
+    })
+})
+
 describe('Relay HTTP fallback', () => {
     async function post(
         t: TestConvex | ReturnType<TestConvex['withIdentity']>,
