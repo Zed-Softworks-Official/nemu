@@ -15,52 +15,7 @@ use crate::backup_key::BackupKeyHeader;
 use crate::devices::Protocol;
 use crate::state::Home;
 
-/// The Backup public key of one generation. Backups are encrypted to it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BackupPublicKey {
-    /// X25519.
-    pub key: [u8; 32],
-    pub generation: u32,
-}
-
-/// The Backup private key of one generation, given to the Archiver for one
-/// restore. Its bytes are wiped when it is dropped.
-pub struct BackupPrivateKey {
-    secret: [u8; 32],
-    generation: u32,
-}
-
-impl BackupPrivateKey {
-    pub fn new(secret: [u8; 32], generation: u32) -> Self {
-        Self { secret, generation }
-    }
-
-    pub fn secret(&self) -> &[u8; 32] {
-        &self.secret
-    }
-
-    pub fn generation(&self) -> u32 {
-        self.generation
-    }
-}
-
-impl std::fmt::Debug for BackupPrivateKey {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("BackupPrivateKey")
-            .field("generation", &self.generation)
-            .finish_non_exhaustive()
-    }
-}
-
-impl Drop for BackupPrivateKey {
-    fn drop(&mut self) {
-        for byte in self.secret.iter_mut() {
-            // SAFETY: `byte` is a valid, aligned, exclusive reference into `self.secret`.
-            unsafe { std::ptr::write_volatile(byte, 0) };
-        }
-        std::sync::atomic::compiler_fence(std::sync::atomic::Ordering::SeqCst);
-    }
-}
+pub use nemu_backup_format::{BackupPrivateKey, BackupPublicKey};
 
 /// Where the encrypted archive goes.
 #[derive(Debug, Clone, PartialEq, Eq)]

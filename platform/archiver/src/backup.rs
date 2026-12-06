@@ -4,7 +4,7 @@ use std::io::Write;
 
 use updater::{HostJob, HostLock, HostLockError};
 
-use crate::archive::{ArchiveError, ArchiveRelease, ArchiveWriter, HeaderFields};
+use crate::archive::{ArchiveError, ArchiveRelease, ArchiveWriter, HeaderFields, ServiceImage};
 use crate::host::{CoreLink, Host};
 use crate::keys::BackupPublicKey;
 use crate::payload::PayloadWriter;
@@ -198,7 +198,15 @@ fn installed_release(controller_dir: &std::path::Path) -> Result<ArchiveRelease,
         .ok_or(BackupError::ReleaseUnknown)?;
     Ok(ArchiveRelease {
         platform_version: stored.platform_version.ok_or(BackupError::ReleaseUnknown)?,
-        services: stored.services,
+        services: stored
+            .services
+            .into_iter()
+            .map(|image| ServiceImage {
+                service: image.service,
+                image: image.image,
+                digest: image.digest,
+            })
+            .collect(),
     })
 }
 

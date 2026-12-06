@@ -8,6 +8,7 @@ name = "archiver"
 path = "src/main.rs"
 
 [dependencies]
+nemu-backup-format.workspace = true
 nemu-db.workspace = true
 updater = { path = "../updater" }
 

@@ -46,6 +46,7 @@ use crate::archiver_control::{
 use crate::backup_key::{self, BackupKeyHeader, SuppliedBackupKey};
 use crate::caller::AuthenticatedClient;
 use crate::db::schema::local_backups;
+use crate::db_conn::query;
 use crate::error::{Error, Result};
 use crate::members::require_owner;
 use crate::relay_crypto::wire::{b64url_decode, b64url_decode_32, b64url_encode};
@@ -239,23 +240,8 @@ impl From<RecordRow> for LocalBackupRecord {
     }
 }
 
-async fn with_conn<T: Send + 'static>(
-    home: &Home,
-    run: impl FnOnce(&mut PgConnection) -> QueryResult<T> + Send + 'static,
-) -> Result<T> {
-    let conn = home
-        .db
-        .get()
-        .await
-        .map_err(|e| Error::internal(format!("db pool error: {e}")))?;
-    conn.interact(run)
-        .await
-        .map_err(|e| Error::internal(format!("db interact error: {e}")))?
-        .map_err(|e| Error::internal(e.to_string()))
-}
-
 async fn insert_record(home: &Home, record: LocalBackupRecord) -> Result<()> {
-    with_conn(home, move |conn| {
+    query(home, move |conn| {
         diesel::insert_into(local_backups::table)
             .values((
                 local_backups::id.eq(record.id),
@@ -275,7 +261,7 @@ async fn insert_record(home: &Home, record: LocalBackupRecord) -> Result<()> {
 /// The records of local backups, newest first.
 pub async fn list_backups(home: &Home, auth: &AuthenticatedClient) -> Result<BackupList> {
     require_owner(home, auth).await?;
-    let local_backups = with_conn(home, |conn| {
+    let local_backups = query(home, |conn| {
         local_backups::table
             .select((
                 local_backups::id,
@@ -314,7 +300,7 @@ pub async fn delete_local_backup(
     let not_found =
         || Error::not_found("backup_not_found", "There is no such local backup record.");
     let id = Uuid::parse_str(backup_id).map_err(|_| not_found())?;
-    let deleted = with_conn(home, move |conn| {
+    let deleted = query(home, move |conn| {
         diesel::delete(local_backups::table.find(id)).execute(conn)
     })
     .await?;
@@ -1168,57 +1154,19 @@ fn not_a_backup() -> Error {
 
 // ---- The archive header ----
 
-const MAGIC: &[u8; 8] = b"NEMUHOME";
-const MAX_HEADER: usize = 1024 * 1024;
-const FORMAT_VERSION: u64 = 1;
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct WireHeader {
-    format_version: u64,
-    release: WireRelease,
-    key_generation: u32,
-    controller_id: String,
-    public_key: String,
-    #[serde(default)]
-    recovery_wrap: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct WireRelease {
-    platform_version: String,
-}
-
-/// The archive header (ADR-0049) at the start of `prefix`, which the
-/// Archiver writes as `"NEMUHOME" | u32 length | JSON`: the key it names
+/// The archive header (ADR-0049) at the start of `prefix`: the key it names
 /// and the Release it was taken on. `None` until the whole header has
 /// arrived.
 fn read_header(prefix: &[u8]) -> Result<Option<(BackupKeyHeader, String)>> {
-    if prefix.len() < MAGIC.len() {
-        return if MAGIC.starts_with(prefix) {
-            Ok(None)
-        } else {
-            Err(not_a_backup())
-        };
-    }
-    if &prefix[..MAGIC.len()] != MAGIC {
-        return Err(not_a_backup());
-    }
-    let Some(length) = prefix.get(8..12) else {
-        return Ok(None);
+    use nemu_backup_format::ArchiveError;
+    let header = match nemu_backup_format::header_in(prefix) {
+        Ok(Some((header, _))) => header,
+        Ok(None) => return Ok(None),
+        Err(ArchiveError::UnsupportedFormat(_)) => {
+            return Err(archiver_error(&ArchiverError::UnsupportedFormat));
+        }
+        Err(_) => return Err(not_a_backup()),
     };
-    let length = u32::from_be_bytes(length.try_into().expect("four bytes")) as usize;
-    if length > MAX_HEADER {
-        return Err(not_a_backup());
-    }
-    let Some(json) = prefix.get(12..12 + length) else {
-        return Ok(None);
-    };
-    let header: WireHeader = serde_json::from_slice(json).map_err(|_| not_a_backup())?;
-    if header.format_version != FORMAT_VERSION {
-        return Err(archiver_error(&ArchiverError::UnsupportedFormat));
-    }
     let public_key = BASE64
         .decode(&header.public_key)
         .ok()

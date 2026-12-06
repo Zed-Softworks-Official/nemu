@@ -63,6 +63,7 @@ dependencies = [
  "diesel",
  "hkdf",
  "libc",
+ "nemu-backup-format",
  "nemu-db",
  "rand 0.10.2",
  "serde",
@@ -1907,6 +1908,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "nemu-backup-format"
+version = "0.0.0"
+dependencies = [
+ "base64 0.23.0",
+ "chacha20poly1305",
+ "curve25519-dalek",
+ "ed25519-dalek",
+ "hkdf",
+ "rand 0.10.2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "nemu-db"
 version = "0.0.0"
 dependencies = [
@@ -1937,6 +1955,7 @@ dependencies = [
  "hkdf",
  "hmac 0.13.0",
  "libc",
+ "nemu-backup-format",
  "nemu-db",
  "nemu-system",
  "rand 0.10.2",

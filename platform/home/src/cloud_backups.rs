@@ -46,6 +46,7 @@ use crate::archiver_control::{ArchiverError, BackupDestination, take_backup};
 use crate::backup_key::SuppliedBackupKey;
 use crate::caller::AuthenticatedClient;
 use crate::db::schema::cloud_backup_schedule as schedule;
+use crate::db_conn::query;
 use crate::error::{Error, ErrorKind, Result};
 use crate::home_backups::{self, RestoreConfirmation, RestoreKey, RestoreProgress};
 use crate::members::require_owner;
@@ -193,23 +194,8 @@ struct ScheduleRow {
     retry_at: Option<DateTime<Utc>>,
 }
 
-async fn with_conn<T: Send + 'static>(
-    home: &Home,
-    run: impl FnOnce(&mut PgConnection) -> QueryResult<T> + Send + 'static,
-) -> Result<T> {
-    let conn = home
-        .db
-        .get()
-        .await
-        .map_err(|e| Error::internal(format!("db pool error: {e}")))?;
-    conn.interact(run)
-        .await
-        .map_err(|e| Error::internal(format!("db interact error: {e}")))?
-        .map_err(|e| Error::internal(e.to_string()))
-}
-
 async fn load(home: &Home) -> Result<ScheduleRow> {
-    with_conn(home, |conn| {
+    query(home, |conn| {
         let select = || {
             schedule::table.select((
                 schedule::enabled,
@@ -388,7 +374,7 @@ pub async fn set_enabled(
     let link = home.cloud_backups.link().map_err(|e| cloud_error(&e))?;
     link.set_opt_in(on).await.map_err(|e| cloud_error(&e))?;
     load(home).await?;
-    with_conn(home, move |conn| {
+    query(home, move |conn| {
         let row = diesel::update(schedule::table);
         if on {
             row.set(schedule::enabled.eq(true)).execute(conn)
@@ -422,7 +408,7 @@ pub async fn set_time(
         i32::try_from(chrono::Timelike::hour(&parsed) * 60 + chrono::Timelike::minute(&parsed))
             .unwrap_or(0);
     load(home).await?;
-    with_conn(home, move |conn| {
+    query(home, move |conn| {
         diesel::update(schedule::table)
             .set(schedule::backup_minute.eq(minute))
             .execute(conn)
@@ -589,7 +575,7 @@ async fn record(
             Occasion::Retry => true,
             Occasion::OnDemand => false,
         };
-    with_conn(home, move |conn| {
+    query(home, move |conn| {
         conn.transaction(|conn| {
             diesel::update(schedule::table)
                 .set((
@@ -643,7 +629,7 @@ pub async fn run_due(home: &Home, now: DateTime<Utc>) -> Result<Option<Attempt>>
     if row.last_night == Some(today) || local.time() < local_time(row.backup_minute) {
         return Ok(None);
     }
-    with_conn(home, move |conn| {
+    query(home, move |conn| {
         diesel::update(schedule::table)
             .set(schedule::last_night.eq(today))
             .execute(conn)

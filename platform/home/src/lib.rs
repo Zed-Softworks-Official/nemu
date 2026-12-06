@@ -24,6 +24,7 @@ pub mod commissioning;
 pub mod commissioning_progress;
 pub mod config;
 pub mod crypto;
+mod db_conn;
 pub mod devices;
 pub mod diagnostics;
 mod error;
