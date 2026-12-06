@@ -13,7 +13,9 @@ mod restore;
 mod stores;
 
 pub use archive::{ArchiveError, ArchiveHeader, ArchiveRelease, read_header};
-pub use backup::{BackupError, BackupRequest, BackupSummary, SIZE_CAP, backup};
+pub use backup::{
+    BackupError, BackupRequest, BackupSummary, SIZE_CAP, backup, recover_interrupted_backup,
+};
 pub use database::{Database, Postgres};
 pub use host::{CoreLink, Host};
 pub use keys::{BackupPrivateKey, BackupPublicKey};

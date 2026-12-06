@@ -78,6 +78,9 @@ pub fn backup(
     if updater::maintenance_mode(host.controller_dir) {
         return Err(BackupError::InMaintenance);
     }
+    if let Err(error) = recover_interrupted_backup(host) {
+        eprintln!("archiver: could not resume a service an earlier backup paused: {error}");
+    }
     let release = installed_release(host.controller_dir)?;
     let platform_version = release.platform_version.clone();
     let created_at = host.clock.now();
@@ -139,13 +142,12 @@ fn copy_paused<W: Write>(
     if let Some(adapter) = store.adapter {
         core.pausing_adapter(adapter).map_err(BackupError::Failed)?;
     }
-    let copied = host
-        .runtime
-        .pause(service)
-        .map_err(BackupError::Failed)
+    let copied = record_pause(host.controller_dir, service)
+        .map_err(|error| BackupError::Failed(format!("could not record the pause: {error}")))
+        .and_then(|()| host.runtime.pause(service).map_err(BackupError::Failed))
         .and_then(|()| {
             let copied = copy_store(payload, host.controller_dir, store).map_err(io_error);
-            let resumed = host.runtime.unpause(service).map_err(BackupError::Failed);
+            let resumed = resume(host, service).map_err(BackupError::Failed);
             copied.and(resumed)
         });
     if let Some(adapter) = store.adapter {
@@ -154,6 +156,39 @@ fn copy_paused<W: Write>(
         return told;
     }
     copied
+}
+
+/// Names the service a backup has paused, until it runs again, so an
+/// Archiver that dies in between resumes it when it next starts.
+const PAUSED: &str = "archiver/paused-service";
+
+fn record_pause(controller_dir: &std::path::Path, service: &str) -> std::io::Result<()> {
+    let path = controller_dir.join(PAUSED);
+    std::fs::create_dir_all(path.parent().expect("a parent"))?;
+    let mut file = std::fs::File::create(&path)?;
+    file.write_all(service.as_bytes())?;
+    file.sync_all()
+}
+
+/// Unpauses `service` and forgets the pause.
+fn resume(host: &Host<'_>, service: &str) -> Result<(), String> {
+    host.runtime.unpause(service)?;
+    match std::fs::remove_file(host.controller_dir.join(PAUSED)) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("could not forget the pause: {error}")),
+    }
+}
+
+/// Resumes a service a backup paused when the Archiver stopped before it
+/// resumed it. Does nothing when no backup left one paused. The Archiver
+/// runs it at start, and each backup before it pauses anything.
+pub fn recover_interrupted_backup(host: &Host<'_>) -> Result<(), String> {
+    match std::fs::read_to_string(host.controller_dir.join(PAUSED)) {
+        Ok(service) => resume(host, service.trim()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 fn installed_release(controller_dir: &std::path::Path) -> Result<ArchiveRelease, BackupError> {
@@ -188,5 +223,106 @@ impl<W: Write> Write for Remembering<W> {
 
     fn flush(&mut self) -> std::io::Result<()> {
         self.inner.flush()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use updater::fakes::{FakeClock, FakeHealth, FakeRuntime};
+
+    use super::{copy_paused, recover_interrupted_backup};
+    use crate::database::Database;
+    use crate::host::{CoreLink, Host};
+    use crate::payload::PayloadWriter;
+    use crate::stores::{Adapter, STORES};
+
+    struct NoDatabase;
+
+    impl Database for NoDatabase {
+        fn dump(&self, _out: &mut dyn std::io::Write) -> Result<(), String> {
+            unreachable!()
+        }
+        fn set_aside(&self) -> Result<(), String> {
+            unreachable!()
+        }
+        fn load(&self, _input: &mut dyn std::io::Read) -> Result<(), String> {
+            unreachable!()
+        }
+        fn migrate(&self) -> Result<(), String> {
+            unreachable!()
+        }
+        fn bring_back(&self) -> Result<(), String> {
+            unreachable!()
+        }
+        fn discard_set_aside(&self) -> Result<(), String> {
+            unreachable!()
+        }
+    }
+
+    struct QuietCore;
+
+    impl CoreLink for QuietCore {
+        fn block_device_management(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+        fn pausing_adapter(&mut self, _adapter: Adapter) -> Result<(), String> {
+            Ok(())
+        }
+        fn resumed_adapter(&mut self, _adapter: Adapter) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    fn controller_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "nemu-archiver-pause-{label}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("zigbee2mqtt")).unwrap();
+        std::fs::write(dir.join("zigbee2mqtt/database.db"), b"devices").unwrap();
+        dir
+    }
+
+    /// S3: an Archiver that dies while an adapter is paused resumes it when
+    /// it next starts.
+    #[test]
+    fn an_adapter_left_paused_is_resumed_when_the_archiver_next_starts() {
+        let dir = controller_dir("left");
+        let runtime = FakeRuntime::new();
+        let (database, health, clock) = (NoDatabase, FakeHealth::healthy(), FakeClock::at(1));
+        let host = Host {
+            controller_dir: &dir,
+            runtime: &runtime,
+            database: &database,
+            health: &health,
+            clock: &clock,
+        };
+        let zigbee = STORES
+            .iter()
+            .find(|store| store.name == "zigbee2mqtt")
+            .unwrap();
+        // The Archiver dies before it resumes the adapter.
+        runtime.fail_next("unpause zigbee2mqtt");
+        let mut payload = PayloadWriter::new(Vec::new());
+        assert!(copy_paused(&host, &mut QuietCore, &mut payload, zigbee).is_err());
+        assert_eq!(runtime.paused(), ["zigbee2mqtt"]);
+
+        recover_interrupted_backup(&host).expect("recover");
+
+        assert!(runtime.paused().is_empty(), "the adapter runs again");
+        recover_interrupted_backup(&host).expect("a second recovery");
+        assert_eq!(
+            runtime
+                .log()
+                .iter()
+                .filter(|call| call.starts_with("unpause"))
+                .count(),
+            2,
+            "nothing is left to resume after the first recovery"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -708,3 +708,93 @@ INSERT INTO capability_observations (observation_id, capability_id, kind, unit, 
         capability = id(8),
     )
 }
+
+/// A database whose next `bring_back` fails, as if the Archiver died there.
+struct FailingBringBack<'a> {
+    inner: &'a Postgres,
+    fail: std::sync::atomic::AtomicBool,
+}
+
+impl Database for FailingBringBack<'_> {
+    fn dump(&self, out: &mut dyn std::io::Write) -> Result<(), String> {
+        self.inner.dump(out)
+    }
+    fn set_aside(&self) -> Result<(), String> {
+        self.inner.set_aside()
+    }
+    fn load(&self, input: &mut dyn std::io::Read) -> Result<(), String> {
+        self.inner.load(input)
+    }
+    fn migrate(&self) -> Result<(), String> {
+        self.inner.migrate()
+    }
+    fn bring_back(&self) -> Result<(), String> {
+        if self.fail.swap(false, Ordering::SeqCst) {
+            return Err("the database did not come back".to_string());
+        }
+        self.inner.bring_back()
+    }
+    fn discard_set_aside(&self) -> Result<(), String> {
+        self.inner.discard_set_aside()
+    }
+}
+
+/// S1: a rollback that stops after bringing the stores back, but before the
+/// database, must not delete those stores when it is retried.
+#[test]
+#[ignore = "needs CAPABILITY_TEST_DATABASE_URL"]
+fn a_retried_rollback_keeps_the_stores_it_already_brought_back() {
+    let source = TestHome::populated("retry_source", 1);
+    let key = owner_key();
+    let (archive, _) = source.back_up(&key, &mut FakeCore::default());
+    let target = TestHome::populated("retry_target", 2);
+    let previous = target.contents();
+    target.runtime.fail_next("start");
+    let database = FailingBringBack {
+        inner: &target.database,
+        fail: std::sync::atomic::AtomicBool::new(true),
+    };
+    let host = Host {
+        database: &database,
+        ..target.host()
+    };
+
+    let result = restore(
+        &host,
+        RestoreRequest {
+            key: BackupPrivateKey::new(key_bytes(&key), key.generation()),
+        },
+        &mut std::io::Cursor::new(archive),
+    );
+
+    assert!(
+        matches!(result, Err(RestoreError::RollbackFailed(_))),
+        "{result:?}"
+    );
+    crate::restore::recover_interrupted_restore(&target.host()).expect("recover");
+
+    assert_same(&target.contents(), &previous, "retried rollback");
+    assert!(!updater::maintenance_mode(&target.dir));
+    assert!(target.runtime.stopped().is_empty());
+}
+
+/// S2: when the restore journal can't be written, nothing has changed yet:
+/// no Maintenance mode is left behind and no service is stopped.
+#[test]
+#[ignore = "needs CAPABILITY_TEST_DATABASE_URL"]
+fn a_restore_that_cannot_keep_its_journal_changes_nothing() {
+    let source = TestHome::populated("journal_source", 1);
+    let key = owner_key();
+    let (archive, _) = source.back_up(&key, &mut FakeCore::default());
+    let target = TestHome::populated("journal_target", 2);
+    let previous = target.contents();
+    // A directory where the journal's staged copy goes.
+    fs::create_dir_all(target.dir.join("archiver/restore-journal.next/blocked")).unwrap();
+
+    let result = target.restore_from(&archive, &key);
+
+    assert!(result.is_err(), "{result:?}");
+    assert!(!updater::maintenance_mode(&target.dir));
+    assert!(target.runtime.log().is_empty(), "nothing was stopped");
+    assert_same(&target.contents(), &previous, "journal");
+}
