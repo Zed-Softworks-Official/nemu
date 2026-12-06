@@ -907,6 +907,44 @@ describe('Deleting older key generations', () => {
     })
 })
 
+describe("Restoring another Controller's backup", () => {
+    test('a Controller learns the identity epoch another Controller runs at', async () => {
+        const t = setup()
+        await seedHome(t, [
+            { accountId: OWNER, role: 'owner', epoch: 2 },
+            { accountId: CO_OWNER, role: 'owner', epoch: 3 },
+        ])
+
+        expect(
+            await post(
+                t,
+                '/backups/identity-epoch',
+                { controllerId: HOME },
+                NEW_HARDWARE
+            )
+        ).toEqual({ status: 200, body: { identityEpoch: 3 } })
+        expect(
+            await post(
+                t,
+                '/backups/identity-epoch',
+                { controllerId: OTHER_HOME },
+                NEW_HARDWARE
+            )
+        ).toEqual({ status: 200, body: { identityEpoch: null } })
+        expect(
+            await post(t, '/backups/identity-epoch', {}, NEW_HARDWARE)
+        ).toEqual({ status: 400, body: { error: 'malformed' } })
+        expect(
+            await post(
+                t,
+                '/backups/identity-epoch',
+                { controllerId: HOME },
+                null
+            )
+        ).toMatchObject({ status: 401 })
+    })
+})
+
 describe('Account functions', () => {
     async function homeWithBackup() {
         const t = setup()

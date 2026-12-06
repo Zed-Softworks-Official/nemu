@@ -79,6 +79,12 @@ struct UploadUrl {
     upload_url: String,
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IdentityEpoch {
+    identity_epoch: Option<u64>,
+}
+
 impl CloudBackupLink for ConvexCloudBackups {
     fn set_opt_in(&self, on: bool) -> Pending<'_, Result<(), CloudError>> {
         Box::pin(async move {
@@ -118,6 +124,20 @@ impl CloudBackupLink for ConvexCloudBackups {
             )
             .await
             .map(|_| ())
+        })
+    }
+
+    fn identity_epoch<'a>(
+        &'a self,
+        controller_id: &'a str,
+    ) -> Pending<'a, Result<Option<u64>, CloudError>> {
+        Box::pin(async move {
+            self.call::<IdentityEpoch>(
+                "/backups/identity-epoch",
+                json!({ "controllerId": controller_id }),
+            )
+            .await
+            .map(|reply| reply.identity_epoch)
         })
     }
 

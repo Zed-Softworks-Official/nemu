@@ -720,7 +720,7 @@ async fn take_piece(
             return Err(retirement_confirmation_required());
         }
         let key = backup_key::restore_key(home, &header, upload.supplied.take()).await?;
-        let carry_over = carry_over(home).await?;
+        let carry_over = carry_over(home, &header.controller_id).await?;
         let (archive, pieces) = mpsc::channel(8);
         archive
             .send(Piece::Data(std::mem::take(prefix)))
@@ -1000,7 +1000,9 @@ struct CarryOver {
     /// Tells this restore from any other, so the restored Home raises its
     /// identity epoch for it once.
     restore_id: Uuid,
-    /// The replaced Home's identity epoch. The restored Home moves past it.
+    /// The replaced Home's identity epoch, or for another Controller's
+    /// backup the epoch Convex says that Controller runs at, if higher. The
+    /// restored Home moves past it.
     identity_epoch: u64,
     tombstones: Vec<crate::pairing::tombstones::ArchivedAccessClientTombstone>,
 }
@@ -1009,17 +1011,27 @@ struct CarryOver {
 /// for. A backup's own copy never names the restore of that backup.
 const EPOCH_RAISED_FOR_RESTORE_SETTING: &str = "identity_epoch_raised_for_restore";
 
-async fn carry_over(home: &Home) -> Result<Vec<u8>> {
+/// What this Home hands the one a restore of `controller_id`'s backup
+/// makes. For another Controller's backup the restored Home must move past
+/// the epoch that Controller runs at now, which only Convex knows: the
+/// backup may be older than its last restore in place (P3). Refuses rather
+/// than guess when Convex can't say.
+async fn carry_over(home: &Home, controller_id: &str) -> Result<Vec<u8>> {
+    let retired_epoch = if controller_id == home.identity.controller_id {
+        0
+    } else {
+        retired_epoch(home, controller_id).await?
+    };
     let conn = home
         .db
         .get()
         .await
         .map_err(|e| Error::internal(format!("db pool error: {e}")))?;
     let carried = conn
-        .interact(|conn| -> std::result::Result<CarryOver, String> {
+        .interact(move |conn| -> std::result::Result<CarryOver, String> {
             Ok(CarryOver {
                 restore_id: Uuid::new_v4(),
-                identity_epoch: crate::identity::identity_epoch_on(conn)?,
+                identity_epoch: crate::identity::identity_epoch_on(conn)?.max(retired_epoch),
                 tombstones: crate::pairing::tombstones::load_tombstones_on(conn)
                     .map_err(|e| e.to_string())?,
             })
@@ -1028,6 +1040,27 @@ async fn carry_over(home: &Home) -> Result<Vec<u8>> {
         .map_err(|e| Error::internal(format!("db interact error: {e}")))?
         .map_err(Error::internal)?;
     serde_json::to_vec(&carried).map_err(|e| Error::internal(e.to_string()))
+}
+
+async fn retired_epoch(home: &Home, controller_id: &str) -> Result<u64> {
+    let unknown = |why: String| {
+        Error::service_unavailable(
+            "retired_epoch_unknown",
+            format!(
+                "Convex couldn't say which identity epoch the backup's Controller runs at \
+                 ({why}), so the restored Home might not replace it. Connect this \
+                 Controller to the internet and try again."
+            ),
+        )
+    };
+    let link = home
+        .cloud_backups
+        .link()
+        .map_err(|error| unknown(error.to_string()))?;
+    link.identity_epoch(controller_id)
+        .await
+        .map(|epoch| epoch.unwrap_or(0))
+        .map_err(|error| unknown(error.to_string()))
 }
 
 /// Applies what the Home a restore replaced handed over. Core runs it at
