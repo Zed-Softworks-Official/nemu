@@ -51,6 +51,8 @@ INSTALLED_RELEASE="${UPDATER_DIR}/installed-release.json"
 UNIT_FILE="/etc/systemd/system/nemu-updater.service"
 LOG_READER_BIN="${INSTALL_DIR}/log-reader/nemu-logs"
 LOG_READER_UNIT_FILE="/etc/systemd/system/nemu-logs.service"
+ARCHIVER_BIN="${INSTALL_DIR}/archiver/nemu-archiver"
+ARCHIVER_UNIT_FILE="/etc/systemd/system/nemu-archiver.service"
 
 # Release-signing public key (base64 of the 32-byte ed25519 key). It is the
 # first wrapper pin on a new Home. A Home that already has a pin keeps it: a
@@ -584,15 +586,23 @@ fetch_release() {
     die "The ${channel} Release (${RELEASE_VERSION}) predates the host Updater and cannot be installed by this script. Wait for a newer ${channel} Release."
   fi
 
-  # The Log reader rides as a stack file that no Updater writes to disk.
-  # A Release published before it existed has none.
-  log_reader_path="log-reader/${arch}.base64"
-  if jq -e --arg path "${log_reader_path}" \
+  # The Log reader and the Archiver ride as stack files that no Updater
+  # writes to disk. A Release published before one existed has none.
+  extract_host_binary "${work}" "log-reader/${arch}.base64" log-reader "Log reader"
+  extract_host_binary "${work}" "archiver/${arch}.base64" archiver Archiver
+}
+
+# Decodes the host daemon the Release carries at stack path $2 into
+# ${work}/$3. Leaves nothing when the Release has none.
+extract_host_binary() {
+  work="$1"
+  path="$2"
+  if jq -e --arg path "${path}" \
     'any(.stackFiles[]; .path == $path and (.contents | length > 0))' "${work}/signed.json" >/dev/null; then
-    jq -jer --arg path "${log_reader_path}" \
+    jq -jer --arg path "${path}" \
       'first(.stackFiles[] | select(.path == $path)) | .contents' "${work}/signed.json" \
-      | base64 -d >"${work}/log-reader" 2>/dev/null \
-      || die "the ${channel} Release has an unreadable Log reader for ${arch}"
+      | base64 -d >"${work}/$3" 2>/dev/null \
+      || die "the ${channel} Release has an unreadable $4 at ${path}"
   fi
 }
 
@@ -785,6 +795,39 @@ UNIT
   systemctl daemon-reload
   systemctl enable nemu-logs.service >/dev/null 2>&1
   systemctl restart nemu-logs.service
+}
+
+# Installs the Archiver the Release carries and (re)starts
+# nemu-archiver.service. It runs as root to pause adapter containers and read
+# Home stores, and hands its socket under run/ to nemu-core's uid (ADR-0049).
+install_archiver() {
+  work="$1"
+  if [ ! -s "${work}/archiver" ]; then
+    warn "The ${CHANNEL} Release (${RELEASE_VERSION}) has no Archiver; the Updater installs it with a later Release."
+    return 0
+  fi
+  log "Installing nemu-archiver.service"
+  mkdir -p "$(dirname "${ARCHIVER_BIN}")"
+  install -m 0755 "${work}/archiver" "${ARCHIVER_BIN}"
+  cat >"${ARCHIVER_UNIT_FILE}" <<UNIT
+[Unit]
+Description=Nemu Archiver
+Documentation=https://github.com/Zed-Softworks-Official/nemu/blob/master/docs/deployment/install.md
+After=docker.service
+
+[Service]
+Type=simple
+Environment=NEMU_DIR=${INSTALL_DIR}
+ExecStart=${ARCHIVER_BIN}
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  systemctl daemon-reload
+  systemctl enable nemu-archiver.service >/dev/null 2>&1
+  systemctl restart nemu-archiver.service
 }
 
 install_matter_trust_roots() {
@@ -1049,6 +1092,7 @@ main() {
   prepare_home_data
   install_updater "${work}" "${CHANNEL}"
   install_log_reader "${work}"
+  install_archiver "${work}"
   INSTALLED_VERSION="$(jq -r '.platformVersion // empty' "${INSTALLED_RELEASE}" 2>/dev/null || true)"
   install_matter_trust_roots
   start_stack
@@ -1058,6 +1102,9 @@ main() {
   wait_for_socket updater.sock Updater nemu-updater || true
   if [ -s "${work}/log-reader" ]; then
     wait_for_socket logs.sock "Log reader" nemu-logs || true
+  fi
+  if [ -s "${work}/archiver" ]; then
+    wait_for_socket archiver.sock Archiver nemu-archiver || true
   fi
   print_next_steps
   print_claim || true

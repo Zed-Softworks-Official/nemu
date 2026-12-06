@@ -11,6 +11,7 @@ mod daemon;
 #[cfg(any(test, feature = "test-support"))]
 pub mod fakes;
 mod host;
+mod host_binary;
 mod host_lock;
 mod install;
 mod lan_status;
@@ -43,6 +44,7 @@ pub use host::{
     RemoteManifestHost, SystemClock, load_release_key, run_install, run_rollback,
     run_switch_channel, with_host_env,
 };
+pub use host_binary::HostBinary;
 pub use host_lock::{HOST_LOCK_FILE, HostJob, HostLock, HostLockError};
 pub use install::{
     Clock, ContainerRuntime, CoreHealth, HealthView, ImagePull, RunningService, UpdaterArch,
@@ -61,7 +63,7 @@ pub use manifest::{
 };
 
 pub use publish::{
-    BuildInputs, ChannelVersions, CutRelease, ImageTag, LogReaderBinaries, PublishAction,
+    BuildInputs, ChannelVersions, CutRelease, HostBinaries, ImageTag, PublishAction,
     PublishDecision, PublishError, PublishPlan, PublishRequest, PublishSource, ReleaseRequest,
     ResolvedService, decide, plan_publish, signing_key_from_base64,
 };

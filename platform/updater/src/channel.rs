@@ -248,7 +248,7 @@ mod tests {
             Ok(())
         }
 
-        fn restart_log_reader(&self) -> Result<(), String> {
+        fn restart_host_binary(&self, _binary: crate::HostBinary) -> Result<(), String> {
             Ok(())
         }
 
