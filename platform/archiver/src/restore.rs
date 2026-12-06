@@ -1,7 +1,7 @@
 //! Restoring a Home backup in Maintenance mode (ADR-0049).
 
 use std::cmp::Ordering;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -48,24 +48,31 @@ pub enum RestoreError {
     RollbackFailed(String),
 }
 
-/// Replaces the Home with the backup read from `input`, in Maintenance
-/// mode. The header, the Release and the key are checked before anything
-/// stops. Any failure after that brings the previous Home back.
+/// A whole archive, kept where it can be read twice: once to authenticate
+/// it, then to restore it.
+pub trait StagedArchive: Read + Seek {}
+
+impl<T: Read + Seek> StagedArchive for T {}
+
+/// Replaces the Home with the backup staged in `input`, in Maintenance
+/// mode. The header, the Release, the key and every chunk are checked
+/// before anything stops. Any failure after that brings the previous Home
+/// back.
 pub fn restore(
     host: &Host<'_>,
     request: RestoreRequest,
-    input: &mut dyn Read,
+    input: &mut dyn StagedArchive,
 ) -> Result<RestoreSummary, RestoreError> {
     restore_with(host, request, input, &mut || {})
 }
 
-/// [`restore`], calling `accepted` once the header, the Release and the key
-/// have passed and just before the Home stops: the last moment Core can
-/// still tell its Owner, because the restore stops Core.
+/// [`restore`], calling `accepted` once the header, the Release, the key
+/// and every chunk have passed and just before the Home stops: the last
+/// moment Core can still tell its Owner, because the restore stops Core.
 pub fn restore_with(
     host: &Host<'_>,
     request: RestoreRequest,
-    input: &mut dyn Read,
+    input: &mut dyn StagedArchive,
     accepted: &mut dyn FnMut(),
 ) -> Result<RestoreSummary, RestoreError> {
     let _lock =
@@ -81,6 +88,9 @@ pub fn restore_with(
     }
     let (header, header_bytes) = read_header(input)?;
     let migrated = check_release(host.controller_dir, &header.release.platform_version)?;
+    let payload = input.stream_position().map_err(io_error)?;
+    ArchiveReader::open(&mut *input, &header, &header_bytes, &request.key)?.finish()?;
+    input.seek(SeekFrom::Start(payload)).map_err(io_error)?;
     let reader = ArchiveReader::open(input, &header, &header_bytes, &request.key)?;
     drop(request);
     accepted();
@@ -303,6 +313,10 @@ fn remove_journal(dir: &Path) -> Result<(), String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error.to_string()),
     }
+}
+
+fn io_error(error: std::io::Error) -> RestoreError {
+    RestoreError::Archive(ArchiveError::from_io(&error))
 }
 
 fn describe(error: std::io::Error) -> String {

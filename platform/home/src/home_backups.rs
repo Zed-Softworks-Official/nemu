@@ -57,16 +57,43 @@ pub const PIECE_BYTES: usize = 4 * 1024 * 1024;
 /// A save or restore nobody touches for this long is abandoned, and the
 /// Archiver's job with it.
 const IDLE_LIMIT: Duration = Duration::from_secs(120);
-const IDLE_CHECK: Duration = Duration::from_secs(15);
 /// What the Archiver may stream ahead of the Owner's reads, in its pieces.
 const STREAM_AHEAD: usize = 256;
 
 /// The save and the restore in progress. Memory only: a restart forgets
 /// them, and the Archiver's job ends with the connection.
-#[derive(Default)]
 pub struct HomeBackups {
     download: Mutex<Option<Download>>,
     upload: Mutex<Option<Upload>>,
+    idle_limit: Duration,
+}
+
+impl Default for HomeBackups {
+    fn default() -> Self {
+        Self::idle_after(IDLE_LIMIT)
+    }
+}
+
+impl HomeBackups {
+    fn idle_after(idle_limit: Duration) -> Self {
+        Self {
+            download: Mutex::default(),
+            upload: Mutex::default(),
+            idle_limit,
+        }
+    }
+
+    /// Abandons a save or restore nobody touches for `idle_limit`, for tests
+    /// that can't wait the two minutes.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_idle_limit(idle_limit: Duration) -> Self {
+        Self::idle_after(idle_limit)
+    }
+
+    /// How often a watcher looks for an abandoned save or restore.
+    fn idle_check(&self) -> Duration {
+        self.idle_limit / 8
+    }
 }
 
 /// A local backup an Owner saved as a file.
@@ -437,6 +464,8 @@ pub async fn read_local_backup(
     };
     download.next_offset = offset + data.len() as u64;
     download.last = Some(piece.clone());
+    // Waiting on the Archiver for the piece isn't idling.
+    download.touched = Instant::now();
     Ok(piece)
 }
 
@@ -445,11 +474,11 @@ pub async fn read_local_backup(
 fn watch_download(home: Home, id: Uuid) {
     tokio::spawn(async move {
         loop {
-            tokio::time::sleep(IDLE_CHECK).await;
+            tokio::time::sleep(home.home_backups.idle_check()).await;
             let mut slot = home.home_backups.download.lock().await;
             match slot.as_ref() {
                 Some(download) if download.id == id => {
-                    if download.touched.elapsed() >= IDLE_LIMIT {
+                    if download.touched.elapsed() >= home.home_backups.idle_limit {
                         *slot = None;
                         return;
                     }
@@ -643,6 +672,8 @@ pub async fn upload_restore_piece(
     match result {
         Ok(RestoreProgress::Received { received }) => {
             upload.received = received;
+            // Waiting on the Archiver to take the piece isn't idling.
+            upload.touched = Instant::now();
             Ok(RestoreProgress::Received { received })
         }
         other => {
@@ -661,12 +692,13 @@ async fn take_piece(
     let received = upload.received + bytes.len() as u64;
     if let Stage::Header(prefix) = &mut upload.stage {
         prefix.extend_from_slice(&bytes);
-        let Some(header) = read_header(prefix)? else {
+        let Some((header, release)) = read_header(prefix)? else {
             if last {
                 return Err(not_a_backup());
             }
             return Ok(RestoreProgress::Received { received });
         };
+        refuse_newer_release(home, release).await?;
         if header.controller_id != home.identity.controller_id
             && !upload.previous_controller_retired
         {
@@ -710,6 +742,76 @@ async fn take_piece(
     finish(upload).await
 }
 
+/// Refuses a backup from a Release newer than the installed one, from its
+/// header, before the rest of the file is sent. When the Updater can't say
+/// which Release is installed, the Archiver's own check decides.
+async fn refuse_newer_release(home: &Home, platform_version: String) -> Result<()> {
+    let updater = home.updater.clone();
+    let installed = tokio::task::spawn_blocking(move || updater.status_check())
+        .await
+        .ok()
+        .and_then(|status| status.ok())
+        .map(|status| status.platform_version);
+    let newer = installed.is_some_and(|installed| {
+        match (
+            PlatformVersion::parse(&platform_version),
+            PlatformVersion::parse(&installed),
+        ) {
+            (Some(backup), Some(installed)) => backup > installed,
+            _ => false,
+        }
+    });
+    if newer {
+        return Err(archiver_error(&ArchiverError::NewerRelease {
+            platform_version,
+        }));
+    }
+    Ok(())
+}
+
+/// A Platform version, `0.MINOR.PATCH` or `0.MINOR.PATCH-canary.N`, ordered
+/// by semver precedence as the Updater orders them (`updater::version`,
+/// which ADR-0038 keeps out of Core's reach).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct PlatformVersion {
+    minor: u64,
+    patch: u64,
+    /// A Release candidate comes before its plain version.
+    candidate: CandidateStage,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum CandidateStage {
+    Candidate(u64),
+    Plain,
+}
+
+impl PlatformVersion {
+    /// `None` for any other form, which leaves the check to the Archiver.
+    fn parse(version: &str) -> Option<Self> {
+        let number = |text: &str| -> Option<u64> {
+            let digits = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
+            if !digits || (text.len() > 1 && text.starts_with('0')) {
+                return None;
+            }
+            text.parse().ok()
+        };
+        let (core, candidate) = match version.split_once('-') {
+            None => (version, CandidateStage::Plain),
+            Some((core, suffix)) => {
+                let n = number(suffix.strip_prefix("canary.")?).filter(|n| *n > 0)?;
+                (core, CandidateStage::Candidate(n))
+            }
+        };
+        let (minor, patch) = core.strip_prefix("0.")?.split_once('.')?;
+        Some(Self {
+            minor: number(minor)?,
+            patch: number(patch)?,
+            candidate,
+        })
+    }
+}
+
 fn access_client_is_unclaimed(upload: &Upload) -> bool {
     upload.access_client_id.is_none()
 }
@@ -731,11 +833,11 @@ async fn finish(upload: &mut Upload) -> Result<RestoreProgress> {
 fn watch_upload(home: Home, id: Uuid) {
     tokio::spawn(async move {
         loop {
-            tokio::time::sleep(IDLE_CHECK).await;
+            tokio::time::sleep(home.home_backups.idle_check()).await;
             let mut slot = home.home_backups.upload.lock().await;
             match slot.as_ref() {
                 Some(upload) if upload.id == id => {
-                    if upload.touched.elapsed() >= IDLE_LIMIT {
+                    if upload.touched.elapsed() >= home.home_backups.idle_limit {
                         *slot = None;
                         return;
                     }
@@ -997,6 +1099,7 @@ const FORMAT_VERSION: u64 = 1;
 #[serde(rename_all = "camelCase")]
 struct WireHeader {
     format_version: u64,
+    release: WireRelease,
     key_generation: u32,
     controller_id: String,
     public_key: String,
@@ -1004,10 +1107,17 @@ struct WireHeader {
     recovery_wrap: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WireRelease {
+    platform_version: String,
+}
+
 /// The archive header (ADR-0049) at the start of `prefix`, which the
-/// Archiver writes as `"NEMUHOME" | u32 length | JSON`. `None` until the
-/// whole header has arrived.
-fn read_header(prefix: &[u8]) -> Result<Option<BackupKeyHeader>> {
+/// Archiver writes as `"NEMUHOME" | u32 length | JSON`: the key it names
+/// and the Release it was taken on. `None` until the whole header has
+/// arrived.
+fn read_header(prefix: &[u8]) -> Result<Option<(BackupKeyHeader, String)>> {
     if prefix.len() < MAGIC.len() {
         return if MAGIC.starts_with(prefix) {
             Ok(None)
@@ -1041,16 +1151,48 @@ fn read_header(prefix: &[u8]) -> Result<Option<BackupKeyHeader>> {
         .recovery_wrap
         .map(|wrap| BASE64.decode(wrap).map_err(|_| not_a_backup()))
         .transpose()?;
-    Ok(Some(BackupKeyHeader {
-        controller_id: header.controller_id,
-        generation: header.key_generation,
-        public_key,
-        recovery_wrap,
-    }))
+    Ok(Some((
+        BackupKeyHeader {
+            controller_id: header.controller_id,
+            generation: header.key_generation,
+            public_key,
+            recovery_wrap,
+        },
+        header.release.platform_version,
+    )))
 }
 
 impl std::fmt::Debug for HomeBackups {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HomeBackups").finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PlatformVersion;
+
+    fn newer(a: &str, b: &str) -> bool {
+        PlatformVersion::parse(a).unwrap() > PlatformVersion::parse(b).unwrap()
+    }
+
+    #[test]
+    fn platform_versions_order_as_releases_do() {
+        assert!(newer("0.5.0", "0.4.10"));
+        assert!(newer("0.4.10", "0.4.9"));
+        assert!(newer("0.5.0", "0.5.0-canary.3"));
+        assert!(newer("0.5.0-canary.10", "0.5.0-canary.9"));
+        assert!(newer("0.5.0-canary.1", "0.4.10"));
+        assert!(!newer("0.4.10", "0.4.10"));
+        for malformed in [
+            "1.0.0",
+            "0.4",
+            "0.04.1",
+            "0.4.1-beta.1",
+            "0.4.1-canary.0",
+            "",
+        ] {
+            assert_eq!(PlatformVersion::parse(malformed), None, "{malformed}");
+        }
     }
 }

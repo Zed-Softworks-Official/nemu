@@ -248,6 +248,25 @@ fn a_restore_with_the_wrong_generation_says_so_and_leaves_the_home() {
     assert!(target.runtime.log().is_empty());
 }
 
+/// NEM-477: Core hears `damaged` before the Home stops, not a rollback.
+#[test]
+fn a_damaged_restore_says_so_and_leaves_the_home() {
+    // Several chunks, so the damage is past the one opening the archive.
+    let dump = vec![b'x'; 300_000];
+    let source = World::new(&dump);
+    let (_, mut archive, _) = take_backup(&source, backup_request(&key()));
+    let at = archive.len() - 10;
+    archive[at] ^= 0x01;
+    let target = World::new(b"other home");
+
+    let done = restore_over_socket(&target, &archive, 3);
+
+    assert_eq!(done["ok"], false, "{done}");
+    assert_eq!(done["error"]["code"], "damaged", "{done}");
+    assert_eq!(*target.database.live.lock().unwrap(), b"other home");
+    assert!(target.runtime.log().is_empty());
+}
+
 #[test]
 fn a_backup_during_an_update_is_skipped_with_its_reason() {
     let world = World::new(b"dump");

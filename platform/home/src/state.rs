@@ -33,6 +33,9 @@ pub struct Home {
     pub events: broadcast::Sender<DeviceEvent>,
     /// Each Command's final outcome once the ledger settles it.
     pub command_outcomes: broadcast::Sender<crate::commands::FinalCommandOutcome>,
+    /// How long a Command may wait to be sent, such as while a backup holds
+    /// its adapter paused: [`crate::ledger::dispatch_ttl`] outside tests.
+    pub command_dispatch_window: chrono::Duration,
     pub health: Arc<HealthFlags>,
     pub system: Arc<crate::system::SystemMonitor>,
     pub identity: Arc<ControllerIdentity>,

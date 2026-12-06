@@ -345,7 +345,11 @@ async fn a_failed_backup_releases_device_management_and_paused_adapters() {
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_command_expires_when_its_adapter_stays_paused_past_its_dispatch_window() {
     let _home = nemu_db::HOME_TABLES.lock().await;
-    let backing = backing().await;
+    let mut backing = backing().await;
+    // A short dispatch window, so the test needn't wait the usual one out.
+    // Paused Tokio time can't stand in: the backup runs on a blocking thread.
+    backing.home.state.command_dispatch_window = chrono::Duration::milliseconds(300);
+    backing.home = backing.home.rebuilt();
 
     let script = async {
         backing.until_paused().await;
