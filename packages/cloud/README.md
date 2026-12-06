@@ -43,6 +43,33 @@ header. An IPv4 address must match exactly; IPv6 matches on the /64 prefix.
 This header behaviour is not yet checked on a real deployment: confirm it on
 Canary before the dashboard relies on the listing.
 
+## Cloud backups and Plans (ADR-0050, NEM-462)
+
+A Home may keep Cloud backups while one of its Owners (an active `owner`
+route at the Home's current identity epoch) is on the Supporter or Whale
+Plan: Convex keeps the newest 2 or 7. Members' Plans never count. A Home
+that loses its entitlement stops uploading at once and keeps its backups
+restorable for 30 days; the hourly `sweep Cloud backups` cron deletes them
+after that. Opting out or deregistering deletes them at once.
+
+The Controller uploads the sealed archive straight to a Convex upload URL
+(`/backups/upload-url`), then records it (`/backups/record`). Owners list
+backups and get one-time, 10-minute download grants over the websocket
+(`cloudBackups:*`); `/backups/download?grant=` redirects to the stored file,
+so no archive streams through an HTTP action. Convex stores only a
+SHA-256 of a grant's token.
+
+Plans come from Clerk Billing webhooks at `/clerk/webhook`:
+
+1. In the Clerk dashboard, add a webhook endpoint
+   `https://<deployment>.convex.site/clerk/webhook` subscribed to
+   `subscription.created`, `subscription.updated`, `subscription.active`,
+   `subscription.pastDue` and `user.deleted`.
+2. `npx convex env set CLERK_WEBHOOK_SECRET whsec_…` with its signing
+   secret. Until it is set the endpoint answers 503, so Svix retries.
+3. Check the plan slugs in `CLERK_PLAN_SLUGS` (`src/lib/plans.ts`) match
+   the Clerk plans; any other slug counts as Community.
+
 ## Migrations
 
 Deployments that ran an older release still hold data the current model

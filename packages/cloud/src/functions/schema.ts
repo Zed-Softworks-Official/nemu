@@ -166,4 +166,68 @@ export default defineSchema({
         .index('by_controller', ['controllerId'])
         .index('by_public_network', ['publicNetwork'])
         .index('by_expires_at', ['expiresAt']),
+
+    /**
+     * An Account's Plan (NEM-462), from Clerk Billing webhooks. A Home's
+     * Cloud backup entitlement is the best Plan among its Owners. No row
+     * means Community.
+     */
+    accountPlans: defineTable({
+        /** The Account's identity reference (its Clerk subject). */
+        accountId: v.string(),
+        plan: v.union(
+            v.literal('community'),
+            v.literal('supporter'),
+            v.literal('whale')
+        ),
+        updatedAt: v.number(),
+    }).index('by_account', ['accountId']),
+
+    /**
+     * A Home's Cloud backup setting (ADR-0050, NEM-462): whether an Owner
+     * switched Cloud backup on, and since when no Owner's Plan entitles the
+     * Home to it. Its backups are deleted 30 days after `lapsedAt`.
+     */
+    cloudBackupHomes: defineTable({
+        controllerId: v.string(),
+        optedIn: v.boolean(),
+        lapsedAt: v.optional(v.number()),
+    })
+        .index('by_controller', ['controllerId'])
+        .index('by_lapsed_at', ['lapsedAt']),
+
+    /**
+     * Cloud backups (ADR-0050, which amends ADR-0011): an archive Convex
+     * cannot open, and the four facts about it Convex may read.
+     */
+    cloudBackups: defineTable({
+        controllerId: v.string(),
+        /** When the Controller took it, in ms. */
+        createdAt: v.number(),
+        bytes: v.number(),
+        /** The Release that took it. */
+        platformVersion: v.string(),
+        /** The Backup key generation it is sealed under; not the key. */
+        keyGeneration: v.number(),
+        storageId: v.id('_storage'),
+    })
+        .index('by_controller_and_created_at', ['controllerId', 'createdAt'])
+        .index('by_storage', ['storageId']),
+
+    /**
+     * One-time download grants for a Cloud backup (NEM-462). Only a SHA-256
+     * of the grant's token is kept, so a database read cannot redeem one.
+     */
+    cloudBackupGrants: defineTable({
+        /** SHA-256 of the token, base64url. */
+        tokenHash: v.string(),
+        backupId: v.id('cloudBackups'),
+        /** Set when only this Controller's session may redeem it. */
+        forControllerId: v.optional(v.string()),
+        expiresAt: v.number(),
+        usedAt: v.optional(v.number()),
+    })
+        .index('by_token_hash', ['tokenHash'])
+        .index('by_backup', ['backupId'])
+        .index('by_expires_at', ['expiresAt']),
 })
