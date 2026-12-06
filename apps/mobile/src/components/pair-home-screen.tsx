@@ -1,5 +1,6 @@
 import type { AccessClientPairingState } from '@nemu/controller'
 import { styled } from 'nativewind'
+import { useState } from 'react'
 import { ActivityIndicator, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 
@@ -9,6 +10,7 @@ import {
     useHomeSession,
 } from '~/components/home-session'
 import { LinkAttemptList, TypedAddressField } from '~/components/local-address'
+import { RestoreHomeScreen } from '~/components/restore-home-screen'
 import { Button } from '~/components/ui/button'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
@@ -26,11 +28,24 @@ export function PairHomeScreen() {
         linkAttempts,
         typedAddress,
         setTypedAddress,
+        homeRestore,
     } = useHomeSession()
     const { home, state, pairing } = useAccessClientPairing()
+    // Restore a Home instead of claiming this Controller (NEM-464).
+    const [restoring, setRestoring] = useState(false)
 
     if (!home || !pairing) return null
     const homeName = home.name
+
+    if (restoring && homeRestore) {
+        return (
+            <RestoreHomeScreen
+                controllerName={homeName}
+                onBack={() => setRestoring(false)}
+                restore={homeRestore}
+            />
+        )
+    }
 
     const start = () => {
         void pairing.start()
@@ -81,6 +96,16 @@ export function PairHomeScreen() {
                             onPress={start}
                             size="lg"
                             title={startTitle(joining, homeName)}
+                        />
+                    ) : null}
+                    {state.phase === 'idle' &&
+                    joining === 'claim' &&
+                    homeRestore ? (
+                        <Button
+                            onPress={() => setRestoring(true)}
+                            size="lg"
+                            title="Restore a Home instead"
+                            variant="outline"
                         />
                     ) : null}
                     {inFlight(state) ? (

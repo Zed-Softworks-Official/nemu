@@ -40,6 +40,8 @@ export class FakeCloud {
     }
     readonly convex: CloudBackupConvex
 
+    /** Each Home's name, as Convex keeps it; the Controller ID by default. */
+    readonly homeNames = new Map<string, string>()
     private readonly optedIn = new Set<string>()
     private readonly backups: Stored[] = []
     private nextId = 0
@@ -144,7 +146,7 @@ export class FakeCloud {
                     ...new Set(this.backups.map((b) => b.controllerId)),
                 ].map((controllerId) => ({
                     controllerId,
-                    name: controllerId,
+                    name: this.homeNames.get(controllerId) ?? controllerId,
                     backups: this.backupsOf(controllerId),
                 }))
             case 'cloudBackups:downloadGrant': {
