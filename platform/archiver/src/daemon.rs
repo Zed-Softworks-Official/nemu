@@ -1,0 +1,419 @@
+//! The Archiver's Unix socket (ADR-0049). Only `nemu-core` mounts it.
+//!
+//! One job per connection, as JSON lines. Core sends the request:
+//!
+//! ```text
+//! {"op":"backup","publicKey":B64,"keyGeneration":N,"controllerId":S,
+//!  "output":{"kind":"stream"} | {"kind":"upload","url":S}}
+//! {"op":"restore","privateKey":B64,"keyGeneration":N,
+//!  "input":{"kind":"stream"} | {"kind":"download","url":S}}
+//! {"op":"ping"}
+//! ```
+//!
+//! During a backup the Archiver sends events. Core answers each of the
+//! first three with `{"ack":true}` before the Archiver goes on:
+//!
+//! ```text
+//! {"event":"blockDeviceManagement"}
+//! {"event":"pausingAdapter","adapter":"zigbee"|"matter"}
+//! {"event":"resumedAdapter","adapter":"zigbee"|"matter"}
+//! {"event":"data","bytes":B64}          (stream output only)
+//! {"event":"done","ok":true,"backup":{...}} | {"event":"done","ok":false,"error":{...}}
+//! ```
+//!
+//! A streamed restore input follows the request as `{"data":B64}` lines and
+//! a closing `{"end":true}`. The Archiver answers with one `done` event.
+//! A private Backup key arrives only in a restore request and lives only for
+//! that job.
+
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::archive::ArchiveError;
+use crate::backup::{BackupError, BackupRequest, SIZE_CAP, backup};
+use crate::host::{CoreLink, Host};
+use crate::keys::{BackupPrivateKey, BackupPublicKey};
+use crate::restore::{RestoreError, RestoreRequest, restore};
+use crate::stores::Adapter;
+
+/// Socket path relative to the Controller directory, beside the Updater's.
+pub const SOCKET_PATH: &str = "run/archiver.sock";
+const DATA_PIECE: usize = 48 * 1024;
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
+enum Request {
+    #[serde(rename_all = "camelCase")]
+    Backup {
+        public_key: String,
+        key_generation: u32,
+        controller_id: String,
+        output: Output,
+    },
+    #[serde(rename_all = "camelCase")]
+    Restore {
+        private_key: String,
+        key_generation: u32,
+        input: Input,
+    },
+    Ping,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+enum Output {
+    Stream,
+    Upload { url: String },
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+enum Input {
+    Stream,
+    Download { url: String },
+}
+
+/// Serves connections until the process exits, each on its own thread. The
+/// host lock keeps their jobs apart.
+pub fn serve<H>(listener: UnixListener, host: Arc<H>)
+where
+    H: for<'a> HostSource<'a> + Send + Sync + 'static,
+{
+    for stream in listener.incoming() {
+        let Ok(stream) = stream else { continue };
+        let host = Arc::clone(&host);
+        std::thread::spawn(move || {
+            let host = host.host();
+            if let Err(error) = handle(stream, &host) {
+                eprintln!("archiver: connection ended: {error}");
+            }
+        });
+    }
+}
+
+/// Builds the [`Host`] a job runs against.
+pub trait HostSource<'a> {
+    fn host(&'a self) -> Host<'a>;
+}
+
+/// Runs the one job a connection asks for.
+pub fn handle(stream: UnixStream, host: &Host<'_>) -> io::Result<()> {
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let mut writer = stream;
+    let mut line = String::new();
+    reader.read_line(&mut line)?;
+    let request = match serde_json::from_str::<Request>(&line) {
+        Ok(request) => request,
+        Err(error) => return send(&mut writer, &failure("badRequest", &error.to_string())),
+    };
+    match request {
+        Request::Ping => send(&mut writer, &json!({ "ok": true })),
+        Request::Backup {
+            public_key,
+            key_generation,
+            controller_id,
+            output,
+        } => {
+            let Some(key) = decode_key(&public_key) else {
+                return send(&mut writer, &failure("badRequest", "invalid public key"));
+            };
+            let request = BackupRequest {
+                key: BackupPublicKey {
+                    key,
+                    generation: key_generation,
+                },
+                controller_id,
+            };
+            crate::priority::lower_this_thread();
+            let mut core = SocketCore {
+                reader: &mut reader,
+                writer: writer.try_clone()?,
+            };
+            let result = match output {
+                Output::Stream => {
+                    let mut sink = DataEvents {
+                        writer: writer.try_clone()?,
+                    };
+                    backup(host, &request, &mut core, &mut sink, SIZE_CAP)
+                }
+                Output::Upload { url } => upload(&url, |sink| {
+                    backup(host, &request, &mut core, sink, SIZE_CAP)
+                }),
+            };
+            let done = match result {
+                Ok(summary) => json!({
+                    "event": "done",
+                    "ok": true,
+                    "backup": {
+                        "bytes": summary.bytes,
+                        "createdAt": summary.created_at,
+                        "keyGeneration": summary.key_generation,
+                        "platformVersion": summary.platform_version,
+                    },
+                }),
+                Err(error) => done_failure(backup_code(&error), &error.to_string(), None),
+            };
+            send(&mut writer, &done)
+        }
+        Request::Restore {
+            private_key,
+            key_generation,
+            input,
+        } => {
+            let Some(mut secret) = decode_key(&private_key) else {
+                return send(&mut writer, &failure("badRequest", "invalid private key"));
+            };
+            drop(private_key);
+            let request = RestoreRequest {
+                key: BackupPrivateKey::new(secret, key_generation),
+            };
+            secret.fill(0);
+            let result = match input {
+                Input::Stream => {
+                    let mut input = DataLines {
+                        reader: &mut reader,
+                        piece: Vec::new(),
+                        position: 0,
+                        ended: false,
+                    };
+                    restore(host, request, &mut input)
+                }
+                Input::Download { url } => download(&url, |input| restore(host, request, input)),
+            };
+            let done = match result {
+                Ok(summary) => json!({
+                    "event": "done",
+                    "ok": true,
+                    "restore": {
+                        "platformVersion": summary.platform_version,
+                        "migrated": summary.migrated,
+                    },
+                }),
+                Err(error) => {
+                    let release = match &error {
+                        RestoreError::NewerRelease { platform_version } => {
+                            Some(platform_version.clone())
+                        }
+                        _ => None,
+                    };
+                    done_failure(restore_code(&error), &error.to_string(), release)
+                }
+            };
+            send(&mut writer, &done)
+        }
+    }
+}
+
+fn decode_key(text: &str) -> Option<[u8; 32]> {
+    BASE64
+        .decode(text)
+        .ok()
+        .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
+}
+
+fn send(writer: &mut UnixStream, value: &Value) -> io::Result<()> {
+    let mut line = serde_json::to_vec(value).map_err(io::Error::other)?;
+    line.push(b'\n');
+    writer.write_all(&line)?;
+    writer.flush()
+}
+
+fn failure(code: &str, message: &str) -> Value {
+    json!({ "ok": false, "error": { "code": code, "message": message } })
+}
+
+fn done_failure(code: &str, message: &str, platform_version: Option<String>) -> Value {
+    let mut error = json!({ "code": code, "message": message });
+    if let Some(version) = platform_version {
+        error["platformVersion"] = Value::String(version);
+    }
+    json!({ "event": "done", "ok": false, "error": error })
+}
+
+fn backup_code(error: &BackupError) -> &'static str {
+    match error {
+        BackupError::UpdateRunning => "updateRunning",
+        BackupError::Busy => "busy",
+        BackupError::InMaintenance => "inMaintenance",
+        BackupError::TooLarge(_) => "tooLarge",
+        BackupError::ReleaseUnknown => "releaseUnknown",
+        BackupError::Failed(_) => "failed",
+    }
+}
+
+fn restore_code(error: &RestoreError) -> &'static str {
+    match error {
+        RestoreError::Busy => "busy",
+        RestoreError::NewerRelease { .. } => "newerRelease",
+        RestoreError::ReleaseUnknown => "releaseUnknown",
+        RestoreError::Archive(ArchiveError::WrongKey) => "wrongKey",
+        RestoreError::Archive(ArchiveError::NotAnArchive) => "notAnArchive",
+        RestoreError::Archive(ArchiveError::UnsupportedFormat(_)) => "unsupportedFormat",
+        RestoreError::Archive(_) => "damaged",
+        RestoreError::RolledBack(_) => "rolledBack",
+        RestoreError::RollbackFailed(_) => "rollbackFailed",
+    }
+}
+
+/// Tells Core over the socket, and waits for each answer.
+struct SocketCore<'a> {
+    reader: &'a mut BufReader<UnixStream>,
+    writer: UnixStream,
+}
+
+impl SocketCore<'_> {
+    fn tell(&mut self, event: Value) -> Result<(), String> {
+        send(&mut self.writer, &event).map_err(|error| format!("Core is gone: {error}"))?;
+        let mut line = String::new();
+        self.reader
+            .read_line(&mut line)
+            .map_err(|error| format!("Core is gone: {error}"))?;
+        let answer: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+        if answer.get("ack").and_then(Value::as_bool) == Some(true) {
+            Ok(())
+        } else {
+            Err(answer
+                .get("error")
+                .and_then(Value::as_str)
+                .map_or_else(|| "Core refused".to_string(), str::to_string))
+        }
+    }
+}
+
+impl CoreLink for SocketCore<'_> {
+    fn block_device_management(&mut self) -> Result<(), String> {
+        self.tell(json!({ "event": "blockDeviceManagement" }))
+    }
+
+    fn pausing_adapter(&mut self, adapter: Adapter) -> Result<(), String> {
+        self.tell(json!({ "event": "pausingAdapter", "adapter": adapter }))
+    }
+
+    fn resumed_adapter(&mut self, adapter: Adapter) -> Result<(), String> {
+        self.tell(json!({ "event": "resumedAdapter", "adapter": adapter }))
+    }
+}
+
+/// Streams the ciphertext to Core as `data` events.
+struct DataEvents {
+    writer: UnixStream,
+}
+
+impl Write for DataEvents {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let taken = bytes.len().min(DATA_PIECE);
+        send(
+            &mut self.writer,
+            &json!({ "event": "data", "bytes": BASE64.encode(&bytes[..taken]) }),
+        )?;
+        Ok(taken)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.writer.flush()
+    }
+}
+
+/// Reads the archive Core streams as `data` lines.
+struct DataLines<'a> {
+    reader: &'a mut BufReader<UnixStream>,
+    piece: Vec<u8>,
+    position: usize,
+    ended: bool,
+}
+
+impl Read for DataLines<'_> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        while self.position == self.piece.len() {
+            if self.ended {
+                return Ok(0);
+            }
+            let mut line = String::new();
+            if self.reader.read_line(&mut line)? == 0 {
+                return Err(io::ErrorKind::UnexpectedEof.into());
+            }
+            let value: Value = serde_json::from_str(&line)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            if value.get("end").and_then(Value::as_bool) == Some(true) {
+                self.ended = true;
+                continue;
+            }
+            let data = value
+                .get("data")
+                .and_then(Value::as_str)
+                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "expected data"))?;
+            self.piece = BASE64
+                .decode(data)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            self.position = 0;
+        }
+        let taken = out.len().min(self.piece.len() - self.position);
+        out[..taken].copy_from_slice(&self.piece[self.position..self.position + taken]);
+        self.position += taken;
+        Ok(taken)
+    }
+}
+
+/// Uploads what `job` writes as it writes it. Nothing is staged on disk.
+fn upload<T>(
+    url: &str,
+    job: impl FnOnce(&mut dyn Write) -> Result<T, BackupError>,
+) -> Result<T, BackupError> {
+    let mut curl = Command::new("curl")
+        .args(["-sS", "-f", "-X", "POST", "-T", "-"])
+        .args(["-H", "Content-Type: application/octet-stream", "--", url])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| BackupError::Failed(format!("could not upload: {error}")))?;
+    let mut stdin = curl.stdin.take().expect("piped stdin");
+    let result = job(&mut stdin);
+    drop(stdin);
+    if result.is_err() {
+        let _ = curl.kill();
+    }
+    let output = curl
+        .wait_with_output()
+        .map_err(|error| BackupError::Failed(format!("could not upload: {error}")))?;
+    let value = result?;
+    if output.status.success() {
+        Ok(value)
+    } else {
+        Err(BackupError::Failed(format!(
+            "the upload failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )))
+    }
+}
+
+/// Feeds `job` the archive at `url` as it downloads.
+fn download<T>(
+    url: &str,
+    job: impl FnOnce(&mut dyn Read) -> Result<T, RestoreError>,
+) -> Result<T, RestoreError> {
+    let mut curl = Command::new("curl")
+        .args(["-sS", "-f", "-L", "--", url])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| RestoreError::Archive(ArchiveError::Io(error.to_string())))?;
+    let mut stdout = curl.stdout.take().expect("piped stdout");
+    let result = job(&mut stdout);
+    drop(stdout);
+    let _ = curl.kill();
+    let _ = curl.wait();
+    result
+}
+
+#[cfg(test)]
+#[path = "daemon_tests.rs"]
+mod tests;

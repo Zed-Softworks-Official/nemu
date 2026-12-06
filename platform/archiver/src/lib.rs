@@ -3,10 +3,12 @@
 
 pub mod archive;
 mod backup;
+pub mod daemon;
 mod database;
 mod host;
 pub mod keys;
 mod payload;
+mod priority;
 mod restore;
 mod stores;
 

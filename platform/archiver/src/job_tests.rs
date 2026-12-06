@@ -306,7 +306,8 @@ fn a_restore_that_fails_partway_leaves_the_previous_home_running() {
     let key = owner_key();
     let (archive, _) = source.back_up(&key, &mut FakeCore::default());
 
-    let failures: [(&str, fn(&TestHome, &[u8]) -> Vec<u8>); 3] = [
+    type Failure = fn(&TestHome, &[u8]) -> Vec<u8>;
+    let failures: [(&str, Failure); 3] = [
         ("start", |home, archive| {
             home.runtime.fail_next("start");
             archive.to_vec()
@@ -497,9 +498,7 @@ fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     for store in crate::stores::STORES {
         collect(dir, &dir.join(store.dir), &mut found);
     }
-    for extra in ["updater"] {
-        collect(dir, &dir.join(extra), &mut found);
-    }
+    collect(dir, &dir.join("updater"), &mut found);
     found.remove(updater::HOST_LOCK_FILE);
     found
 }
