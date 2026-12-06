@@ -247,6 +247,48 @@ describe('Restore a Home on new hardware', () => {
         ).toBeTruthy()
     })
 
+    it('asks for the Recovery Key when this phone keeps only a newer Backup key than the backup’s', async () => {
+        // An Owner went after the backup, so Core rotated the key and this
+        // phone replaced its copy; only the Recovery Key opens the backup.
+        const { network, cloud, target } = world(1)
+        const backupKeyStore = createMemoryBackupKeyStore()
+        await backupKeyStore.save(LAKE, {
+            generation: 2,
+            privateKey: crypto.getRandomValues(new Uint8Array(32)),
+        })
+        await render(
+            setup(network, cloud, {
+                keyStore: fakeAccessClientKeyStore({ [LAKE]: 'phone' }),
+                backupKeyStore,
+                restored: new FakeController({
+                    controllerId: LAKE,
+                    acceptedAccessClients: ['phone'],
+                    role: 'owner',
+                }),
+            })
+        )
+
+        await chooseLakeBackup()
+        await confirmRetiredAndRestore()
+
+        expect(
+            await screen.findByText(/doesn’t keep the key for this backup/)
+        ).toBeTruthy()
+        expect(target.homeRestores).toEqual([])
+        await fireEvent.changeText(
+            screen.getByLabelText('Recovery Key'),
+            RECOVERY_KEY
+        )
+        await fireEvent.press(
+            screen.getByRole('button', {
+                name: 'Restore with the Recovery Key',
+            })
+        )
+
+        expect(await screen.findByText('Lake House is back')).toBeTruthy()
+        expect(restoredKey(target)).toEqual([{ recoveryKey: RECOVERY_KEY }])
+    })
+
     it('asks this phone to pair again when it was paired after the backup was taken', async () => {
         const { network, cloud } = world()
         const backupKeyStore = createMemoryBackupKeyStore()
