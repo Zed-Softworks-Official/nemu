@@ -316,10 +316,23 @@ pub async fn last_restore(home: &Home) -> Result<Option<LastRestore>, ArchiverEr
 /// when its socket never lets the connection through.
 const ANSWER_DEADLINE: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// Whether the Archiver answers its ping, asked off the runtime.
+/// Set while a ping is out. A ping stuck past its deadline keeps its
+/// blocking thread, so no other starts until it returns.
+static PING_OUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether the Archiver answers its ping, asked off the runtime. While an
+/// earlier ping is still stuck, it doesn't.
 pub async fn answers(archiver: &Arc<dyn ArchiverControl>) -> bool {
+    use std::sync::atomic::Ordering;
+    if PING_OUT.swap(true, Ordering::AcqRel) {
+        return false;
+    }
     let archiver = Arc::clone(archiver);
-    let ping = tokio::task::spawn_blocking(move || archiver.answers());
+    let ping = tokio::task::spawn_blocking(move || {
+        let answered = archiver.answers();
+        PING_OUT.store(false, Ordering::Release);
+        answered
+    });
     matches!(
         tokio::time::timeout(ANSWER_DEADLINE, ping).await,
         Ok(Ok(true))
@@ -411,6 +424,13 @@ mod answer_tests {
         let archiver: Arc<dyn ArchiverControl> = Arc::new(StuckArchiver(Mutex::new(stuck)));
 
         assert!(!answers(&archiver).await);
+        let stuck = Arc::strong_count(&archiver);
+        assert!(!answers(&archiver).await, "still stuck");
+        assert_eq!(
+            Arc::strong_count(&archiver),
+            stuck,
+            "no second ping while the first is stuck"
+        );
         release.send(()).unwrap();
     }
 }
