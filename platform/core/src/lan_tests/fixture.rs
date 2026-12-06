@@ -38,9 +38,7 @@ use nemu_home::relay_crypto::envelope::{
 use nemu_home::relay_crypto::hpke;
 use nemu_home::{DbPool, Home as HomeState};
 use nemu_relay::RelayState;
-use nemu_relay::handler::{
-    INITIAL_IDENTITY_EPOCH, RequestPath, handle_handshake, handle_sealed_request,
-};
+use nemu_relay::handler::{RequestPath, handle_handshake, handle_sealed_request};
 
 pub(super) const CONTROLLER_ID: &str = "nemu_00000000feedbeef";
 
@@ -228,7 +226,8 @@ impl Home {
         request_id: &str,
         action: Value,
     ) -> Value {
-        let (sealed, keys) = self.seal_as(client, request_id, action).await;
+        let epoch = self.identity_epoch().await;
+        let (sealed, keys) = self.seal_as(client, request_id, epoch, action).await;
         let reply = handle_sealed_request(&self.relay(), path, &sealed)
             .await
             .expect("Core answers");
@@ -242,19 +241,47 @@ impl Home {
         action: Value,
     ) -> (SealedRequest, RequestKeys) {
         let request_id = uuid::Uuid::new_v4().to_string();
-        self.seal_as(client, &request_id, action).await
+        let epoch = self.identity_epoch().await;
+        self.seal_as(client, &request_id, epoch, action).await
+    }
+
+    /// The Home's identity epoch, which a client learns from its signed
+    /// Membership routing projection.
+    pub(super) async fn identity_epoch(&self) -> u64 {
+        nemu_home::identity::current_identity_epoch(&self.state)
+            .await
+            .unwrap()
+    }
+
+    /// `action` addressed to `identity_epoch` rather than the Home's own, on
+    /// a Local link.
+    pub(super) async fn ask_at_epoch(
+        &self,
+        identity_epoch: u64,
+        client: &Client,
+        action: Value,
+    ) -> Value {
+        let request_id = uuid::Uuid::new_v4().to_string();
+        let (sealed, keys) = self
+            .seal_as(client, &request_id, identity_epoch, action)
+            .await;
+        let reply = handle_sealed_request(&self.relay(), self.link(), &sealed)
+            .await
+            .expect("Core answers");
+        open(client, &sealed, &keys, &reply)
     }
 
     async fn seal_as(
         &self,
         client: &Client,
         request_id: &str,
+        identity_epoch: u64,
         action: Value,
     ) -> (SealedRequest, RequestKeys) {
         let counter = self.next_counter(client).await;
         let header = RequestHeader {
             controller_id: CONTROLLER_ID.into(),
-            identity_epoch: INITIAL_IDENTITY_EPOCH,
+            identity_epoch,
             access_client_id: client.access_client_id.clone(),
             request_id: request_id.to_owned(),
             counter,

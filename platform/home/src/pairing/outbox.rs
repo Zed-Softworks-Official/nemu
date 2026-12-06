@@ -24,7 +24,7 @@ use diesel::prelude::*;
 use serde::{Deserialize, Serialize};
 use tracing::{info, warn};
 
-use crate::identity::{IDENTITY_EPOCH_SETTING, INITIAL_IDENTITY_EPOCH, get_string, set_string};
+use crate::identity::{get_string, identity_epoch_on, set_string};
 use crate::state::Home;
 
 const PUBLISH_BATCH: i64 = 32;
@@ -109,12 +109,6 @@ pub trait Outbox: Send + Sync + 'static {
     fn settle_canary(conn: &mut PgConnection) -> QueryResult<usize>;
     /// `None` for a row nothing can ever project; it is skipped.
     fn sign(state: &Home, identity_epoch: u64, pending: Self::Pending) -> Option<Self::Signed>;
-}
-
-fn identity_epoch_on(conn: &mut PgConnection) -> Result<u64, String> {
-    Ok(get_string(conn, IDENTITY_EPOCH_SETTING)?
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(INITIAL_IDENTITY_EPOCH))
 }
 
 /// Enqueues every current row when the outbox has not covered the current

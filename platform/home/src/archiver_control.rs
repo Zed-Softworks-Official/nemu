@@ -333,7 +333,14 @@ impl RestoreEvents for AcceptedEvent {
 
 /// The last restore. `None` when there was none.
 pub async fn last_restore(home: &Home) -> Result<Option<LastRestore>, ArchiverError> {
-    let archiver = Arc::clone(&home.archiver);
+    last_restore_from(&home.archiver).await
+}
+
+/// [`last_restore`], from `archiver`.
+pub async fn last_restore_from(
+    archiver: &Arc<dyn ArchiverControl>,
+) -> Result<Option<LastRestore>, ArchiverError> {
+    let archiver = Arc::clone(archiver);
     tokio::task::spawn_blocking(move || archiver.last_restore())
         .await
         .unwrap_or_else(|error| Err(ArchiverError::Failed(error.to_string())))

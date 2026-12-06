@@ -339,6 +339,7 @@ pub fn home_on_host(pool: DbPool, controller_id: &str, host: Arc<dyn nemu_system
             name: "Test Home".to_string(),
             keypair: ControllerKeypair::generate(),
             encryption_key: ControllerEncryptionKey::generate(),
+            identity_epoch: crate::identity::INITIAL_IDENTITY_EPOCH,
         }),
         updater: Arc::new(MissingUpdater),
         archiver: Arc::new(crate::archiver_control::MissingArchiver),

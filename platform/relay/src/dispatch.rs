@@ -353,6 +353,10 @@ pub(crate) enum ControllerRequest {
     BeginRestore {
         #[serde(default)]
         confirm: bool,
+        /// The Owner confirms the Controller a backup of another came from
+        /// is retired (NEM-147).
+        #[serde(default, rename = "previousControllerRetired")]
+        previous_controller_retired: bool,
         #[serde(flatten)]
         key: nemu_home::home_backups::RestoreKey,
     },
@@ -837,9 +841,22 @@ pub(crate) async fn dispatch(
             "localBackupPiece",
             home_backups::read_local_backup(&state.home, auth, &download_id, offset).await,
         ),
-        ControllerRequest::BeginRestore { confirm, key } => body_outcome(
+        ControllerRequest::BeginRestore {
+            confirm,
+            previous_controller_retired,
+            key,
+        } => body_outcome(
             "restoreUpload",
-            home_backups::begin_restore(&state.home, auth, confirm, key).await,
+            home_backups::begin_restore(
+                &state.home,
+                auth,
+                home_backups::RestoreConfirmation {
+                    confirm,
+                    previous_controller_retired,
+                },
+                key,
+            )
+            .await,
         ),
         ControllerRequest::UploadRestorePiece {
             upload_id,
