@@ -16,6 +16,14 @@ Decided in NEM-461. Each generation is an X25519 key pair. Core keeps every gene
 
 Decided in NEM-146. Core's table of Backup key generations, private halves included, is part of the Home backup like every other table, so a restored Controller holds the generations it held before and still opens its older files without asking. This adds no exposure: the archive opens only with a Backup key, and anyone holding that key already has what the table would give away. The archive's clear header names the Controller, the generation and its public half, and carries that generation's Recovery Key wrap, so Core can apply the restoring rules above before it stops the Home. A restore onto an unclaimed Controller is Restore a Home: it runs in the Claim window instead of the First-Owner claim, over a Local link, with the Backup key or Recovery Key sealed to the Controller's signed pairing start.
 
+### Hardening decided in the NEM-144 review
+
+- **The backup a rotation owes survives failure.** The schedule keeps the generation the older Cloud backups were last deleted for. A newer current generation owes a Cloud backup, which Core takes before anything else, an hour after a failure, until Convex has deleted the Cloud backups under older generations. A restart doesn't lose it.
+- **Uploads nobody recorded are deleted.** Convex storage holds only Cloud backup archives. The hourly sweep deletes any file older than six hours that no Cloud backup records: an upload whose record failed, or whose Core stopped before recording it.
+- **Restoring another Controller's backup moves past its live epoch.** That backup's own epoch may be older than its Controller's last restore in place. Before the Archiver starts, Core asks Convex (`/backups/identity-epoch`) for the newest epoch that Controller signed a projection under, and the restored Home moves past it as well as past the backup's and its own. When Convex can't be reached, Core refuses the restore with `retired_epoch_unknown` instead of guessing. Any Controller session may ask about any Controller ID: an epoch only counts a Home's restores, and stating one retires nothing.
+- **A replaced Controller stops backing up.** Once Convex refuses this Controller as one a restore retired, Core takes no more Cloud backups.
+- **How long a download lasts.** A download grant is one-time, but redeeming it redirects to the storage URL Convex gives for the archive, and Convex doesn't expire those. The URL works until the archive is deleted by retention, switching Cloud backup off, or deleting the Home. Anyone who copies it can fetch the archive, which still opens only with a Backup key or the Recovery Key. Convex HTTP actions can't stream multi-GiB bodies, so the grant can't serve the archive itself; URLs that expire would need storage outside Convex.
+
 ## Considered options
 
 - **A separate backup password.** Rejected. Owners would have one more secret to lose next to the Recovery Key.
