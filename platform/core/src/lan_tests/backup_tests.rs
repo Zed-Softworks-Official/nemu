@@ -1,5 +1,7 @@
 //! NEM-460: while the Archiver takes a Home backup, Core refuses Device
-//! management and holds Commands to a paused adapter until it resumes.
+//! management and holds Commands to a paused adapter until it resumes, or
+//! fails them as `dispatch_expired` when the pause outlasts their dispatch
+//! window (NEM-474).
 //!
 //! The Archiver is faked: it reports the steps a real backup reports, in
 //! the order the test lets it. The Owner request that starts a backup comes
@@ -329,4 +331,31 @@ async fn a_failed_backup_releases_device_management_and_paused_adapters() {
     );
     let reply = backing.command(&backing.owner, &backing.lamp).await;
     assert_eq!(reply["ok"], true, "{reply}");
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_command_expires_when_its_adapter_stays_paused_past_its_dispatch_window() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let backing = backing().await;
+
+    let script = async {
+        backing.until_paused().await;
+        let reply = backing.command(&backing.owner, &backing.lamp).await;
+        let while_paused = backing.published_to(&backing.lamp);
+        backing.step(Step::Resume);
+        backing.step(Step::Finish);
+        (reply, while_paused)
+    };
+    let (summary, (reply, while_paused)) = tokio::join!(backing.backup(), script);
+
+    summary.unwrap();
+    assert_eq!(reply["ok"], false, "{reply}");
+    assert_eq!(code(&reply), "dispatch_expired", "{reply}");
+    assert_eq!(while_paused, 0, "never sent while Zigbee is paused");
+    assert_eq!(
+        backing.published_to(&backing.lamp),
+        0,
+        "not sent once Zigbee resumes"
+    );
 }

@@ -10,7 +10,8 @@
 //! ephemeral X25519 key agrees a secret with it, HKDF-SHA256 turns that into
 //! the chunk key, and each chunk's nonce is its index plus a last-chunk flag,
 //! so reordered, dropped or appended chunks fail. Every chunk authenticates
-//! the header too.
+//! the header too. The header's key check, derived from the same secret but
+//! not from the header, tells a wrong key from a damaged header.
 
 use std::io::{self, Read, Write};
 
@@ -22,6 +23,7 @@ use hkdf::Hkdf;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
 
 use crate::keys::{BackupPrivateKey, BackupPublicKey, agree, public_of};
 
@@ -31,6 +33,7 @@ const CHUNK: usize = 64 * 1024;
 const TAG: usize = 16;
 const MAX_HEADER: u32 = 1024 * 1024;
 const KEY_INFO: &[u8] = b"nemu home backup v1";
+const KEY_CHECK_INFO: &[u8] = b"nemu home backup key check v1";
 
 /// The Release a backup was taken on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,6 +60,9 @@ pub struct ArchiveHeader {
     /// HKDF salt, base64.
     pub ephemeral_public_key: String,
     pub salt: String,
+    /// Proves a key agrees the chunk secret without depending on the rest
+    /// of the header, base64.
+    pub key_check: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -140,6 +146,7 @@ impl<W: Write> ArchiveWriter<W> {
             controller_id: fields.controller_id,
             ephemeral_public_key: BASE64.encode(ephemeral_public),
             salt: BASE64.encode(salt),
+            key_check: BASE64.encode(key_check(&shared, &salt, &ephemeral_public, &recipient.key)),
         };
         let header_bytes =
             serde_json::to_vec(&header).map_err(|error| ArchiveError::Io(error.to_string()))?;
@@ -266,8 +273,9 @@ pub struct ArchiveReader<R: Read> {
 }
 
 impl<R: Read> ArchiveReader<R> {
-    /// Opens the payload after [`read_header`]. Decrypts the first chunk now,
-    /// so a wrong key fails before anything else happens.
+    /// Opens the payload after [`read_header`]. Checks the key and decrypts
+    /// the first chunk now, so a wrong key or a damaged header fails before
+    /// anything else happens.
     pub fn open(
         inner: R,
         header: &ArchiveHeader,
@@ -279,8 +287,13 @@ impl<R: Read> ArchiveReader<R> {
         }
         let ephemeral = decode_32(&header.ephemeral_public_key)?;
         let salt = decode_32(&header.salt)?;
+        let kept_check = decode_32(&header.key_check)?;
         let shared = key.agree(&ephemeral).ok_or(ArchiveError::WrongKey)?;
         let recipient = key.public_key().key;
+        let check = key_check(&shared, &salt, &ephemeral, &recipient);
+        if !bool::from(check.ct_eq(&kept_check)) {
+            return Err(ArchiveError::WrongKey);
+        }
         let mut reader = Self {
             inner,
             cipher: chunk_cipher(&shared, &salt, &ephemeral, &recipient),
@@ -290,10 +303,7 @@ impl<R: Read> ArchiveReader<R> {
             position: 0,
             finished: false,
         };
-        reader.next_chunk().map_err(|error| match error {
-            ArchiveError::Corrupt => ArchiveError::WrongKey,
-            other => other,
-        })?;
+        reader.next_chunk()?;
         Ok(reader)
     }
 
@@ -382,17 +392,40 @@ fn chunk_cipher(
     ephemeral: &[u8; 32],
     recipient: &[u8; 32],
 ) -> ChaCha20Poly1305 {
-    let mut info = Vec::with_capacity(KEY_INFO.len() + 64);
-    info.extend_from_slice(KEY_INFO);
-    info.extend_from_slice(ephemeral);
-    info.extend_from_slice(recipient);
-    let mut key = [0u8; 32];
-    Hkdf::<Sha256>::new(Some(salt), shared)
-        .expand(&info, &mut key)
-        .expect("one block of output");
+    let mut key = expand(KEY_INFO, shared, salt, ephemeral, recipient);
     let cipher = ChaCha20Poly1305::new(&key.into());
     key.fill(0);
     cipher
+}
+
+fn expand(
+    info_label: &[u8],
+    shared: &[u8; 32],
+    salt: &[u8; 32],
+    ephemeral: &[u8; 32],
+    recipient: &[u8; 32],
+) -> [u8; 32] {
+    let mut info = Vec::with_capacity(info_label.len() + 64);
+    info.extend_from_slice(info_label);
+    info.extend_from_slice(ephemeral);
+    info.extend_from_slice(recipient);
+    let mut out = [0u8; 32];
+    Hkdf::<Sha256>::new(Some(salt), shared)
+        .expand(&info, &mut out)
+        .expect("one block of output");
+    out
+}
+
+/// What the header records to tell a wrong key from a damaged header. It
+/// comes from the shared secret by its own HKDF label, so it says nothing
+/// about the chunk key.
+fn key_check(
+    shared: &[u8; 32],
+    salt: &[u8; 32],
+    ephemeral: &[u8; 32],
+    recipient: &[u8; 32],
+) -> [u8; 32] {
+    expand(KEY_CHECK_INFO, shared, salt, ephemeral, recipient)
 }
 
 fn nonce(counter: u64, last: bool) -> Nonce {
@@ -495,11 +528,26 @@ mod tests {
         let mut extended = archive.clone();
         extended.push(0);
         assert_eq!(open(&extended, &owner), Err(ArchiveError::Corrupt));
+    }
 
-        let mut renamed = archive.clone();
-        let at = renamed.windows(6).position(|w| w == b"ctrl-1").unwrap();
-        renamed[at + 5] = b'2';
-        assert_eq!(open(&renamed, &owner), Err(ArchiveError::WrongKey));
+    #[test]
+    fn a_tampered_header_is_damaged_not_a_wrong_key() {
+        let owner = key(7, 1);
+        let archive = seal(b"home", &owner);
+        let tamper = |from: &[u8], to: &[u8]| {
+            let at = archive.windows(from.len()).position(|w| w == from).unwrap();
+            let mut tampered = archive.clone();
+            tampered[at..at + from.len()].copy_from_slice(to);
+            tampered
+        };
+
+        let renamed = tamper(b"ctrl-1", b"ctrl-2");
+        assert_eq!(open(&renamed, &owner), Err(ArchiveError::Corrupt));
+        let redated = tamper(b"1700000000", b"1700000001");
+        assert_eq!(open(&redated, &owner), Err(ArchiveError::Corrupt));
+        let rereleased = tamper(b"0.4.10", b"0.4.11");
+        assert_eq!(open(&rereleased, &owner), Err(ArchiveError::Corrupt));
+        assert_eq!(open(&renamed, &key(8, 1)), Err(ArchiveError::WrongKey));
     }
 
     #[test]
