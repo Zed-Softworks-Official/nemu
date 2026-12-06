@@ -20,6 +20,7 @@ import {
     FakeCloud,
     FakeController,
     fakeAccessClientKeyStore,
+    fakeBackupFile,
     fakeControllerConnectors,
 } from './testing.ts'
 import { FakeLinkController } from './transports/fake-local-link.ts'
@@ -62,22 +63,7 @@ async function connected(via: 'lan' | 'relay', controller: FakeController) {
 const fast = { pollIntervalMs: 2, timeoutMs: 2_000 }
 
 /** An archive whose clear header names `controllerId`'s Home. */
-function archiveOf(controllerId: string): Uint8Array {
-    const header = new TextEncoder().encode(
-        JSON.stringify({
-            controllerId,
-            keyGeneration: 1,
-            createdAt: 1_700_000_000,
-            release: { platformVersion: '0.4.0' },
-            publicKey: Buffer.alloc(32).toString('base64'),
-        })
-    )
-    const file = new Uint8Array(12 + header.length + 8)
-    file.set(new TextEncoder().encode('NEMUHOME'))
-    new DataView(file.buffer).setUint32(8, header.length)
-    file.set(header, 12)
-    return file
-}
+const archiveOf = (controllerId: string) => fakeBackupFile({ controllerId })
 
 describe('Cloud backup settings', () => {
     it('an Owner turns it on, sets its time and takes one now, over the Relay too', async () => {

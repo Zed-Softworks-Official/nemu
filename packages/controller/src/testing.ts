@@ -2440,6 +2440,47 @@ function fakeRecord(
  * `home-a` as Access Client `client-a`. Give the fake Controller the same ID
  * in `acceptedAccessClients`.
  */
+/**
+ * A Home backup file whose clear header says what `header` does, as
+ * `readBackupHeader` reads it, followed by `payloadBytes` random bytes.
+ */
+export function fakeBackupFile(header: {
+    controllerId: string
+    keyGeneration?: number
+    /** The Backup public key, 32 bytes; zeros by default. */
+    publicKey?: Uint8Array
+    platformVersion?: string
+    createdAt?: number
+    payloadBytes?: number
+}): Uint8Array<ArrayBuffer> {
+    const base64 = (bytes: Uint8Array) => {
+        let text = ''
+        for (const byte of bytes) text += String.fromCharCode(byte)
+        return btoa(text)
+    }
+    const json = new TextEncoder().encode(
+        JSON.stringify({
+            formatVersion: 1,
+            release: { platformVersion: header.platformVersion ?? '0.4.0' },
+            keyGeneration: header.keyGeneration ?? 1,
+            createdAt: header.createdAt ?? 1_700_000_000,
+            controllerId: header.controllerId,
+            identityKey: base64(new Uint8Array(32).fill(21)),
+            publicKey: base64(header.publicKey ?? new Uint8Array(32)),
+            ephemeralPublicKey: base64(new Uint8Array(32)),
+            salt: base64(new Uint8Array(32)),
+            keyCheck: base64(new Uint8Array(32)),
+        })
+    )
+    const payload = header.payloadBytes ?? 8
+    const file = new Uint8Array(12 + json.length + payload)
+    file.set(new TextEncoder().encode('NEMUHOME'))
+    new DataView(file.buffer).setUint32(8, json.length)
+    file.set(json, 12)
+    file.set(crypto.getRandomValues(new Uint8Array(payload)), 12 + json.length)
+    return file
+}
+
 export function fakeAccessClientKeyStore(
     enrolled: Record<string, string> = {}
 ): AccessClientKeyStore {

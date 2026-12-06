@@ -23,6 +23,7 @@ import {
 import {
     FakeController,
     fakeAccessClientKeyStore,
+    fakeBackupFile,
     fakeControllerConnectors,
 } from './testing.ts'
 import { FakeLinkController } from './transports/fake-local-link.ts'
@@ -62,30 +63,11 @@ async function connected(via: 'lan' | 'relay', controller: FakeController) {
 }
 
 /** A backup file as the Archiver writes it: its clear header, then sealed bytes. */
-function backupFile(header: {
+const backupFile = (header: {
     controllerId: string
     keyGeneration: number
     publicKey: Uint8Array
-}): Uint8Array {
-    const json = new TextEncoder().encode(
-        JSON.stringify({
-            formatVersion: 1,
-            release: { platformVersion: '0.4.0' },
-            keyGeneration: header.keyGeneration,
-            createdAt: 1_700_000_000,
-            controllerId: header.controllerId,
-            publicKey: Buffer.from(header.publicKey).toString('base64'),
-            ephemeralPublicKey: 'AAAA',
-            salt: 'AAAA',
-        })
-    )
-    const file = new Uint8Array(12 + json.length + 23)
-    file.set(new TextEncoder().encode('NEMUHOME'))
-    new DataView(file.buffer).setUint32(8, json.length)
-    file.set(json, 12)
-    file.set(crypto.getRandomValues(new Uint8Array(23)), 12 + json.length)
-    return file
-}
+}) => fakeBackupFile({ ...header, payloadBytes: 23 })
 
 const fast = { pollIntervalMs: 2, timeoutMs: 2_000 }
 

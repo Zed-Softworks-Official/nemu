@@ -344,7 +344,13 @@ fn parse_header(bytes: &[u8]) -> Result<ArchiveHeader, ArchiveError> {
             u32::try_from(format).unwrap_or(u32::MAX),
         ));
     }
-    serde_json::from_value(version).map_err(|_| ArchiveError::NotAnArchive)
+    let header: ArchiveHeader =
+        serde_json::from_value(version).map_err(|_| ArchiveError::NotAnArchive)?;
+    let is_key = |text: &str| BASE64.decode(text).is_ok_and(|key| key.len() == 32);
+    if !is_key(&header.public_key) || !is_key(&header.identity_key) {
+        return Err(ArchiveError::NotAnArchive);
+    }
+    Ok(header)
 }
 
 /// Decrypts as it reads. Fails on a chunk that does not authenticate, and
@@ -718,5 +724,57 @@ mod tests {
             read_header(&mut b"PK\x03\x04 not a backup".as_slice()).unwrap_err(),
             ArchiveError::NotAnArchive
         );
+    }
+}
+
+/// The clear-header vectors `packages/controller` reads too (S11), so the
+/// two readers cannot drift apart.
+#[cfg(test)]
+mod header_vectors {
+    use super::*;
+
+    fn vectors() -> serde_json::Value {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../packages/protocol/testdata/home-backup/header-vectors.json"
+        );
+        let text = std::fs::read_to_string(path).expect("header vectors are checked in");
+        serde_json::from_str(&text).expect("header vectors are JSON")
+    }
+
+    fn file(vector: &serde_json::Value) -> Vec<u8> {
+        BASE64
+            .decode(vector["file"].as_str().expect("file"))
+            .expect("file is base64")
+    }
+
+    #[test]
+    fn every_valid_header_reads_as_its_fields() {
+        for vector in vectors()["valid"].as_array().expect("valid") {
+            let name = &vector["name"];
+            let (header, _) = header_in(&file(vector))
+                .unwrap_or_else(|e| panic!("{name}: {e}"))
+                .unwrap_or_else(|| panic!("{name}: incomplete"));
+            let expected = &vector["header"];
+            assert_eq!(header.controller_id, expected["controllerId"], "{name}");
+            assert_eq!(header.key_generation, expected["keyGeneration"], "{name}");
+            assert_eq!(header.public_key, expected["publicKey"], "{name}");
+            assert_eq!(
+                header.release.platform_version, expected["platformVersion"],
+                "{name}"
+            );
+            assert_eq!(header.created_at, expected["createdAt"], "{name}");
+        }
+    }
+
+    #[test]
+    fn no_invalid_header_reads_as_a_backup() {
+        for vector in vectors()["invalid"].as_array().expect("invalid") {
+            let name = &vector["name"];
+            assert!(
+                !matches!(header_in(&file(vector)), Ok(Some(_))),
+                "{name} read as a backup"
+            );
+        }
     }
 }

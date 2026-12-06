@@ -2,6 +2,7 @@ import { createMemoryBackupKeyStore } from '@nemu/controller'
 import {
     FakeCloud,
     FakePairingController,
+    fakeBackupFile,
     fakeLocalLinkTo,
 } from '@nemu/controller/testing'
 import { b64urlEncode, x25519PublicKey } from '@nemu/protocol/relay-crypto'
@@ -11,29 +12,15 @@ import { RestoreHome } from './restore-home'
 
 const RECOVERY_KEY = '765C-3ERV-BDBS-J98F-43XC-4NJB-JYVR-8GV1' // gitleaks:allow (a fixed test Recovery Key)
 
-function base64(bytes: Uint8Array): string {
-    return btoa(String.fromCharCode(...bytes))
-}
-
 /** A backup file whose clear header names `controllerId`'s Home. */
 function backupFile(
     controllerId: string,
     publicKey: Uint8Array = new Uint8Array(32)
 ): File {
-    const header = new TextEncoder().encode(
-        JSON.stringify({
-            controllerId,
-            keyGeneration: 1,
-            createdAt: 1_700_000_000,
-            release: { platformVersion: '0.4.0' },
-            publicKey: base64(publicKey),
-        })
+    return new File(
+        [fakeBackupFile({ controllerId, publicKey })],
+        'lake.nemubackup'
     )
-    const bytes = new Uint8Array(12 + header.length + 8)
-    bytes.set(new TextEncoder().encode('NEMUHOME'))
-    new DataView(bytes.buffer).setUint32(8, header.length)
-    bytes.set(header, 12)
-    return new File([bytes], 'lake.nemubackup')
 }
 
 function setup(options?: { cloud?: FakeCloud }) {
