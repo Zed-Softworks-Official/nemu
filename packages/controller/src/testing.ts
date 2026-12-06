@@ -55,7 +55,6 @@ import {
     type LocalReleaseStatus,
     MAINTENANCE_ERROR_CODE,
     type MatterWifiResponse,
-    type MembershipRole,
     type PatchDeviceRequest,
     type PatchRoomRequest,
     type PermitJoinResponse,
@@ -104,11 +103,7 @@ import type { ChannelHandoffGrant } from './channel-handoff.ts'
 import type { ControllerConnectors } from './connection.ts'
 import { FakeAutomations } from './fake-automations.ts'
 import type { FakeCloud } from './fake-cloud.ts'
-import type { FakePairingController } from './fake-pairing-controller.ts'
 import { isAnotherControllersBackup } from './home-backups.ts'
-import { FakeLinkController } from './transports/fake-local-link.ts'
-import { dataChannelPipe } from './transports/link-pipes.ts'
-import { LocalLink } from './transports/local-link.ts'
 import type {
     ControllerTransport,
     ServiceLogTail,
@@ -279,8 +274,6 @@ export class FakeController {
     /** Rewrites the `getBackupKey` reply, to fake a Controller sending a bad one. */
     backupKeyReply: (reply: BackupKeyReply) => BackupKeyReply = (reply) => reply
 
-    /** How many Recovery Keys `replaceRecoveryKey` made. */
-    recoveryKeysIssued = 0
     /** Records of local Home backups, newest first (NEM-146). */
     localBackups: LocalBackupRecord[] = []
     /** The file a local backup saves. */
@@ -319,8 +312,8 @@ export class FakeController {
         lastBackup: null,
         lastSuccessAt: null,
     }
-    /** Nights in a row without a Cloud backup; Owners see a banner at 3. */
-    nightsWithoutCloudBackup = 0
+    /** Nights in a row without a successful Cloud backup; Owners see a banner at 3. */
+    cloudBackupNightsWithoutSuccess = 0
     /** A Cloud backup restore before the Archiver took it; Core forgets it on restart. */
     cloudRestoreProgress: CloudRestoreProgress | null = null
     /** @internal */
@@ -502,15 +495,6 @@ export class FakeController {
     /** Revokes an Access Client from the Controller's side; it is tombstoned. */
     revokeAccessClient(accessClientId: string): void {
         this.active.delete(accessClientId)
-    }
-
-    /**
-     * Forgets an Access Client without a tombstone, as a restored Home does
-     * one paired after its backup was taken.
-     */
-    forgetAccessClient(accessClientId: string): void {
-        this.active.delete(accessClientId)
-        this.paired.delete(accessClientId)
     }
 
     private nextAccessClientId(): string {
@@ -905,8 +889,8 @@ export class FakeController {
             timezone: null,
             nextBackupAt: null,
             running: false,
-            nightsWithoutSuccess: this.nightsWithoutCloudBackup,
-            banner: this.nightsWithoutCloudBackup >= 3,
+            nightsWithoutSuccess: this.cloudBackupNightsWithoutSuccess,
+            banner: this.cloudBackupNightsWithoutSuccess >= 3,
             cloud: this.cloud?.status(this.controllerId) ?? null,
         }
     }
@@ -1749,6 +1733,7 @@ export class FakeTransport implements ControllerTransport {
         const at = new Date().toISOString()
         controller.cloudBackup.lastBackup = { state: 'succeeded', at }
         controller.cloudBackup.lastSuccessAt = at
+        controller.cloudBackupNightsWithoutSuccess = 0
         return controller.cloudBackupStatus()
     }
 
@@ -2022,49 +2007,6 @@ export class FakeTransport implements ControllerTransport {
     async getMembers(): Promise<HouseholdMember[]> {
         this.authorize()
         return structuredClone(this.controller.members)
-    }
-
-    /** Owners only; demoting an Owner rotates the Backup key, as Core does. */
-    async setMemberRole(
-        memberId: string,
-        role: MembershipRole
-    ): Promise<HouseholdMember> {
-        this.authorize()
-        this.controller.requireOwner()
-        const members = this.controller.members
-        const member = members.find((m) => m.id === memberId)
-        if (!member) {
-            throw new SignedRefusal('member_not_found', 'No such member', 404)
-        }
-        const owners = members.filter((m) => m.role === 'owner')
-        if (
-            member.role === 'owner' &&
-            role === 'member' &&
-            owners.length === 1
-        ) {
-            throw new SignedRefusal(
-                'last_owner',
-                'The Home needs at least one Owner',
-                409
-            )
-        }
-        const changed = { ...member, role }
-        this.controller.members = members.map((m) =>
-            m.id === memberId ? changed : m
-        )
-        if (member.role === 'owner' && role === 'member') {
-            this.controller.rotateBackupKey()
-        }
-        return structuredClone(changed)
-    }
-
-    /** Owners only, on a Local link: a new Recovery Key, shown once. */
-    async replaceRecoveryKey(): Promise<string> {
-        this.authorize()
-        this.controller.refuseOffLocalLink('replaceRecoveryKey', this.mode)
-        this.controller.requireOwner()
-        this.controller.recoveryKeysIssued += 1
-        return `NEW0-KEY0-${String(this.controller.recoveryKeysIssued).padStart(4, '0')}-AAAA-BBBB-CCCC-DDDD-EEEE`
     }
 
     async listAccessClients(): Promise<AccessClient[]> {
@@ -2414,14 +2356,3 @@ export { FakeAutomations } from './fake-automations.ts'
 export { FakeCloud, type FakeCloudGrant } from './fake-cloud.ts'
 export type { FakePairingControllerOptions } from './fake-pairing-controller.ts'
 export { FakePairingController } from './fake-pairing-controller.ts'
-
-/**
- * Opens a Local link to an unclaimed fake Controller, as Restore a Home
- * does: each call is a new link, since Core restarts during the restore.
- */
-export function fakeLocalLinkTo(
-    pairing: FakePairingController
-): (signal?: AbortSignal) => Promise<LocalLink> {
-    const core = new FakeLinkController({ pairing })
-    return async () => new LocalLink(dataChannelPipe(core.connect()))
-}
