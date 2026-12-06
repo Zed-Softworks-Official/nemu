@@ -8,9 +8,11 @@
 
 use std::io::Read;
 use std::sync::Arc;
+use std::sync::PoisonError;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde::Serialize;
+use tokio::sync::watch;
 
 use crate::backup_key::BackupKeyHeader;
 use crate::devices::Protocol;
@@ -317,9 +319,10 @@ pub async fn last_restore(home: &Home) -> Result<Option<LastRestore>, ArchiverEr
 /// when its socket never lets the connection through.
 const ANSWER_DEADLINE: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// One reader pings at a time. A reader that overlaps a ping waits its turn,
-/// at most that ping's deadline, then pings for itself.
-static PING_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// The ping that is out, if any. A reader that arrives while one is out
+/// waits for its answer instead of starting another.
+static IN_FLIGHT: std::sync::Mutex<Option<watch::Receiver<Option<bool>>>> =
+    std::sync::Mutex::new(None);
 /// Set while a ping's blocking job runs. A ping stuck past its deadline
 /// keeps its thread, so no other starts until it returns.
 static PING_OUT: AtomicBool = AtomicBool::new(false);
@@ -333,23 +336,49 @@ impl Drop for PingOut {
     }
 }
 
-/// Whether the Archiver answers its ping, asked off the runtime. While an
-/// earlier ping is still stuck, it doesn't.
+/// Whether the Archiver answers its ping, asked off the runtime. Readers
+/// that overlap share one ping, so each waits at most its deadline. While
+/// an earlier ping is still stuck, it doesn't answer.
 pub async fn answers(archiver: &Arc<dyn ArchiverControl>) -> bool {
-    let _turn = PING_TURN.lock().await;
-    if PING_OUT.swap(true, Ordering::AcqRel) {
-        return false;
-    }
-    let out = PingOut;
-    let archiver = Arc::clone(archiver);
-    let ping = tokio::task::spawn_blocking(move || {
-        let _out = out;
-        archiver.answers()
-    });
+    let mut answer = {
+        let mut in_flight = IN_FLIGHT.lock().unwrap_or_else(PoisonError::into_inner);
+        match in_flight.as_ref() {
+            Some(answer) => answer.clone(),
+            None => {
+                let (send, answer) = watch::channel(None);
+                *in_flight = Some(answer.clone());
+                // Spawned, so a reader that goes away doesn't end the ping.
+                tokio::spawn(ping(Arc::clone(archiver), send));
+                answer
+            }
+        }
+    };
     matches!(
-        tokio::time::timeout(ANSWER_DEADLINE, ping).await,
-        Ok(Ok(true))
+        answer
+            .wait_for(Option::is_some)
+            .await
+            .map(|answered| *answered),
+        Ok(Some(true))
     )
+}
+
+async fn ping(archiver: Arc<dyn ArchiverControl>, send: watch::Sender<Option<bool>>) {
+    let answered = if PING_OUT.swap(true, Ordering::AcqRel) {
+        false
+    } else {
+        let out = PingOut;
+        let ping = tokio::task::spawn_blocking(move || {
+            let _out = out;
+            archiver.answers()
+        });
+        matches!(
+            tokio::time::timeout(ANSWER_DEADLINE, ping).await,
+            Ok(Ok(true))
+        )
+    };
+    // Readers from now on start a fresh ping.
+    *IN_FLIGHT.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    let _ = send.send(Some(answered));
 }
 
 /// [`last_restore`], from `archiver`.
@@ -436,9 +465,9 @@ mod answer_tests {
 
     /// The statics are shared, so the cases run in order.
     #[tokio::test]
-    async fn one_ping_is_out_at_a_time_and_overlapping_readers_get_a_fresh_answer() {
+    async fn overlapping_readers_share_one_ping_and_a_stuck_one_is_not_repeated() {
         // The first ping since start, slow but healthy: a reader that
-        // overlaps it waits its turn and gets up, not a false down.
+        // overlaps it gets its answer, up, and starts no second ping.
         let (release, archiver) = gated();
         let first = tokio::spawn({
             let archiver = Arc::clone(&archiver);
@@ -451,9 +480,7 @@ mod answer_tests {
             let archiver = Arc::clone(&archiver);
             async move { answers(&archiver).await }
         });
-        // Let it reach its turn while the first ping is still out.
         tokio::task::yield_now().await;
-        release.send(()).unwrap();
         release.send(()).unwrap();
         assert!(first.await.unwrap(), "the first reader");
         assert!(second.await.unwrap(), "the overlapping reader");
