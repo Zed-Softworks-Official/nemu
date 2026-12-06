@@ -3,6 +3,7 @@ import { ScrollView, View } from 'react-native'
 import { SafeAreaView } from 'react-native-safe-area-context'
 
 import { AccessClientApprovals } from '~/components/access-client-approvals'
+import { BackupSettings } from '~/components/backup-settings'
 import { HomeAccessSettings } from '~/components/home-access-settings'
 import { HomeTimeAndPlace } from '~/components/home-time-and-place'
 import { MembershipRoleProvider } from '~/components/membership-role'
@@ -22,6 +23,7 @@ export default function SettingsScreen() {
                         <ReleaseSettings />
                         <AccessClientApprovals />
                         <HomeTimeAndPlace />
+                        <BackupSettings />
                         <HomeAccessSettings />
                     </ScrollView>
                 </StyledSafeAreaView>
