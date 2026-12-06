@@ -57,6 +57,7 @@ import {
     type PatchRoomRequest,
     type PermitJoinResponse,
     RELAY_DISCONNECTED_ERROR_CODE,
+    RETIREMENT_CONFIRMATION_REQUIRED_ERROR_CODE,
     type Reading,
     type ReleaseChannel,
     type RenameDeviceRequest,
@@ -98,6 +99,7 @@ import type { BackupKey } from './backup-key.ts'
 import type { ChannelHandoffGrant } from './channel-handoff.ts'
 import type { ControllerConnectors } from './connection.ts'
 import { FakeAutomations } from './fake-automations.ts'
+import { isAnotherControllersBackup } from './home-backups.ts'
 import type {
     ControllerTransport,
     ServiceLogTail,
@@ -138,6 +140,12 @@ export type FakeClientNetwork = {
     homeNetworkSignal: boolean
     relay: boolean
 }
+
+/** The key fields a restore came with. */
+type RestoreKeyFields = Omit<
+    BeginRestoreRequest,
+    'confirm' | 'previousControllerRetired'
+>
 
 export class FakeController {
     readonly controllerId: string
@@ -268,7 +276,7 @@ export class FakeController {
     backupPieceBytes = 5
     /** Restores this Controller took, with the key fields they came with. */
     readonly restores: Array<{
-        key: Omit<BeginRestoreRequest, 'confirm'>
+        key: RestoreKeyFields
         file: Uint8Array
     }> = []
     /**
@@ -291,7 +299,8 @@ export class FakeController {
         download: null as { id: string; offset: number } | null,
         upload: null as {
             id: string
-            key: Omit<BeginRestoreRequest, 'confirm'>
+            key: RestoreKeyFields
+            previousControllerRetired: boolean
             pieces: Uint8Array[]
             bytes: number
         } | null,
@@ -1517,11 +1526,12 @@ export class FakeTransport implements ControllerTransport {
         if (!request.confirm) {
             throw new SignedRefusal('confirmation_required', 'Confirm first')
         }
-        const { confirm: _, ...key } = request
+        const { confirm: _, previousControllerRetired, ...key } = request
         const id = crypto.randomUUID()
         this.controller.backupTransfers.upload = {
             id,
             key,
+            previousControllerRetired: previousControllerRetired === true,
             pieces: [],
             bytes: 0,
         }
@@ -1546,6 +1556,23 @@ export class FakeTransport implements ControllerTransport {
         upload.bytes += data.length
         if (!piece.last) return { state: 'received', received: upload.bytes }
         controller.backupTransfers.upload = null
+        const file = new Uint8Array(upload.bytes)
+        let at = 0
+        for (const part of upload.pieces) {
+            file.set(part, at)
+            at += part.length
+        }
+        // Core refuses another Controller's backup once its header arrives,
+        // unless the Owner confirmed that Controller is retired (NEM-147).
+        if (
+            !upload.previousControllerRetired &&
+            isAnotherControllersBackup(file, controller.controllerId)
+        ) {
+            throw new SignedRefusal(
+                RETIREMENT_CONFIRMATION_REQUIRED_ERROR_CODE,
+                'Confirm the other Controller is retired'
+            )
+        }
         const answer = controller.restoreAnswer
         const startedAt = ++controller.backupTransfers.runs
         const failure =
@@ -1582,12 +1609,6 @@ export class FakeTransport implements ControllerTransport {
                     ? { platformVersion: answer.platformVersion }
                     : undefined
             )
-        }
-        const file = new Uint8Array(upload.bytes)
-        let at = 0
-        for (const part of upload.pieces) {
-            file.set(part, at)
-            at += part.length
         }
         controller.restores.push({ key: upload.key, file })
         // Core stops once the Archiver accepts the file.
