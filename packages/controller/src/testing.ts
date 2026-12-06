@@ -319,8 +319,8 @@ export class FakeController {
         lastBackup: null,
         lastSuccessAt: null,
     }
-    /** Nights in a row without a Cloud backup; Owners see a banner at 3. */
-    nightsWithoutCloudBackup = 0
+    /** Nights in a row without a successful Cloud backup; Owners see a banner at 3. */
+    cloudBackupNightsWithoutSuccess = 0
     /** A Cloud backup restore before the Archiver took it; Core forgets it on restart. */
     cloudRestoreProgress: CloudRestoreProgress | null = null
     /** @internal */
@@ -905,8 +905,8 @@ export class FakeController {
             timezone: null,
             nextBackupAt: null,
             running: false,
-            nightsWithoutSuccess: this.nightsWithoutCloudBackup,
-            banner: this.nightsWithoutCloudBackup >= 3,
+            nightsWithoutSuccess: this.cloudBackupNightsWithoutSuccess,
+            banner: this.cloudBackupNightsWithoutSuccess >= 3,
             cloud: this.cloud?.status(this.controllerId) ?? null,
         }
     }
@@ -1749,6 +1749,7 @@ export class FakeTransport implements ControllerTransport {
         const at = new Date().toISOString()
         controller.cloudBackup.lastBackup = { state: 'succeeded', at }
         controller.cloudBackup.lastSuccessAt = at
+        controller.cloudBackupNightsWithoutSuccess = 0
         return controller.cloudBackupStatus()
     }
 

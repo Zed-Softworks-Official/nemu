@@ -420,7 +420,7 @@ describe('Cloud backup settings', () => {
     it('shows the banner after 3 nights without a Cloud backup', async () => {
         const { controller, cloud } = home()
         controller.cloudBackup.enabled = true
-        controller.nightsWithoutCloudBackup = 3
+        controller.cloudBackupNightsWithoutSuccess = 3
         show(controller, cloud)
 
         expect(
