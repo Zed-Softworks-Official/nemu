@@ -180,6 +180,17 @@ pub enum StatusError {
     Manifest(String),
 }
 
+/// Orders two Platform versions by semver precedence. `None` when either is
+/// not a Platform version.
+pub fn compare_platform_versions(a: &str, b: &str) -> Option<std::cmp::Ordering> {
+    Some(PlatformVersion::parse(a)?.cmp(&PlatformVersion::parse(b)?))
+}
+
+/// The installed Release home data. `None` before the first install.
+pub fn installed_release(controller_dir: &Path) -> Result<Option<StoredRelease>, StatusError> {
+    read_stored_release(controller_dir)
+}
+
 pub fn installed_release_path(controller_dir: &Path) -> PathBuf {
     controller_dir.join(INSTALLED_RELEASE_FILE)
 }
