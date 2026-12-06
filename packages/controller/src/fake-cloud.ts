@@ -29,6 +29,8 @@ const RETENTION: Record<Plan, number> = { community: 0, supporter: 2, whale: 7 }
 export class FakeCloud {
     /** The best Plan among the Homes' Owners. */
     plan: Plan
+    /** When the Home stopped being entitled, in ms; deletion is 30 days on. */
+    lapsedAt: number | null = null
     /** Every download fails with this code, as when Convex can't be reached. */
     failDownloads: string | null = null
     readonly grants: FakeCloudGrant[] = []
@@ -40,6 +42,8 @@ export class FakeCloud {
     }
     readonly convex: CloudBackupConvex
 
+    /** Each Home's name, as Convex keeps it; the Controller ID by default. */
+    readonly homeNames = new Map<string, string>()
     private readonly optedIn = new Set<string>()
     private readonly backups: Stored[] = []
     private nextId = 0
@@ -103,8 +107,9 @@ export class FakeCloud {
             plan: this.plan,
             retention: RETENTION[this.plan],
             backups: this.backupsOf(controllerId).length,
-            lapsedAt: null,
-            deleteAt: null,
+            lapsedAt: this.lapsedAt,
+            deleteAt:
+                this.lapsedAt === null ? null : this.lapsedAt + 30 * 86_400_000,
         }
     }
 
@@ -144,7 +149,7 @@ export class FakeCloud {
                     ...new Set(this.backups.map((b) => b.controllerId)),
                 ].map((controllerId) => ({
                     controllerId,
-                    name: controllerId,
+                    name: this.homeNames.get(controllerId) ?? controllerId,
                     backups: this.backupsOf(controllerId),
                 }))
             case 'cloudBackups:downloadGrant': {

@@ -52,6 +52,25 @@ export {
     createSecretBackupKeyStore,
     syncBackupKey,
 } from './backup-key.ts'
+export {
+    type BackupActions,
+    type BackupEntry,
+    type BackupsOverview,
+    backupActionsOver,
+    type CloudBackupPlanState,
+    type CloudBackupSource,
+    cloudBackupPlanState,
+    deleteCloudBackup,
+    downloadCloudBackup,
+    isLastCloudBackup,
+    LOCAL_LINK_ONLY_BACKUP_ACTIONS,
+    lastBackupSummary,
+    loadBackups,
+    OLD_FILES_KEEP_OLD_KEY,
+    PAIR_AGAIN_AFTER_RESTORE,
+    restoreDroppedThisClient,
+    retentionLabel,
+} from './backups.ts'
 export type {
     ChannelHandoffGrant,
     ChannelHandoffOffer,
@@ -80,6 +99,14 @@ export {
     restoreCloudBackup,
     restoreHomeFromCloudBackup,
 } from './cloud-backups.ts'
+export {
+    listRestorableCloudBackups,
+    type OwnedHomeRestoreResult,
+    type RecoveryKeyNeed,
+    type RestorableCloudBackup,
+    type RestoreOwnedCloudBackupInput,
+    restoreHomeFromOwnedCloudBackup,
+} from './cloud-home-restore.ts'
 export {
     COMMISSIONING_STEP_LABELS,
     commissioningFailedStepLabel,

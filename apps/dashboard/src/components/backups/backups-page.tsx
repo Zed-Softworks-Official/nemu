@@ -1,0 +1,25 @@
+'use client'
+
+import { api, useConvex } from '@nemu/cloud'
+import type { CloudBackupApi, CloudBackupSource } from '@nemu/controller'
+import { useMemo } from 'react'
+import { dashboardBackupKeyStore } from '~/lib/access-client-keys'
+import { BackupsManager } from './backups-manager'
+
+/** The Convex functions behind Cloud backup, as the controller package types them. */
+export const cloudBackupApi: CloudBackupApi = api.cloudBackups
+
+/** The Backups page with this dashboard's Convex client and Backup keys. */
+export function BackupsPage() {
+    const convex = useConvex()
+    const cloud = useMemo<CloudBackupSource>(
+        () => ({ convex, api: cloudBackupApi }),
+        [convex]
+    )
+    return (
+        <BackupsManager
+            backupKeyStore={dashboardBackupKeyStore}
+            cloud={cloud}
+        />
+    )
+}

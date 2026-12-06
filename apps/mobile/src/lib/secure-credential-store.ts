@@ -10,11 +10,10 @@ import {
     type UpdateMemoryStore,
 } from '@nemu/controller'
 import { isControllerId } from '@nemu/protocol/relay-crypto'
-import * as SecureStore from 'expo-secure-store'
-
 import type { MobileHome } from '~/components/home-session'
 import type { HomeSubnetStore } from '~/lib/home-network'
 import type { TypedAddressStore } from '~/lib/local-link-reach'
+import * as SecureStore from '~/lib/secure-store'
 
 /** SecureStore keys allow only alphanumerics, `.`, `-`, and `_`. */
 function secureSegment(value: string): string {
@@ -29,13 +28,7 @@ function accountKey(accountId: string, name: string): string {
     return `nemu.${secureSegment(accountId)}.${name}`
 }
 
-/**
- * Keys never leave this phone: not into iCloud or Google backups, and not
- * onto a new phone restored from one (ADR-0001). A restored phone pairs again.
- */
-const KEY_OPTIONS: SecureStore.SecureStoreOptions = {
-    keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
-}
+const { KEY_OPTIONS } = SecureStore
 
 /**
  * This phone's Access Client keys and Access grant, one record per Account

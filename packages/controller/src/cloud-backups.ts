@@ -30,6 +30,7 @@ import {
     HandshakeRefusal,
     type HomeRestoreResult,
     keyFields,
+    refuseIfUnpaired,
     signedRefusal,
     type WaitForOutcomeOptions,
     waitForOutcome,
@@ -184,6 +185,7 @@ export async function restoreCloudBackup(
     input.onStarted?.()
     return await waitForOutcome(
         async () => {
+            refuseIfUnpaired(connection)
             refusedDownload(await connection.getCloudRestoreProgress())
             return await connection.getRestoreOutcome()
         },

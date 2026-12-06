@@ -4,6 +4,7 @@ import { useAuth } from '@clerk/nextjs'
 import { api, useConvex, useQuery } from '@nemu/cloud'
 import {
     type AccessClientPairingState,
+    type CloudBackupSource,
     type ControllerOnYourNetwork,
     claimLinkControllerId,
     controllersOnYourNetwork,
@@ -23,10 +24,15 @@ import { Input } from '@nemu/ui/components/input'
 import { ArrowLeftIcon } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
+import { cloudBackupApi } from '~/components/backups/backups-page'
+import { RestoreHome } from '~/components/backups/restore-home'
 import { opensRememberedHome } from '~/components/pairing-gate'
-import { dashboardKeyStore } from '~/lib/access-client-keys'
+import {
+    dashboardBackupKeyStore,
+    dashboardKeyStore,
+} from '~/lib/access-client-keys'
 import { CONVEX_SITE_URL, localLinkSetupApi } from '~/lib/local-link'
 
 /** The Controller this browser pairs with over a Local link. */
@@ -35,7 +41,13 @@ type Target = {
     name: string
 }
 
-type Phase = 'discover' | 'pairing' | 'recoveryKey' | 'finish' | 'saving'
+type Phase =
+    | 'discover'
+    | 'pairing'
+    | 'recoveryKey'
+    | 'finish'
+    | 'saving'
+    | 'restore'
 
 /** The Controller a claim link names (`/setup?controller=<Controller ID>`). */
 type Claim =
@@ -212,6 +224,8 @@ function OnYourNetworkList(props: {
     /** The Account can pair another way, so no claim is nothing to report. */
     hideWhenEmpty: boolean
     onClaim: (target: Target) => void
+    /** Restore a Home onto the Controller instead of claiming it. */
+    onRestore: (target: Target) => void
     onLookAgain: () => void
 }) {
     const { listing } = props
@@ -269,14 +283,24 @@ function OnYourNetworkList(props: {
                             Waiting to be claimed
                         </p>
                     </div>
-                    <Button
-                        aria-label={`Claim ${controller.name}`}
-                        disabled={props.disabled}
-                        onClick={() => props.onClaim(controller)}
-                        type="button"
-                    >
-                        Claim
-                    </Button>
+                    <div className="flex shrink-0 gap-2">
+                        <Button
+                            aria-label={`Restore a Home onto ${controller.name}`}
+                            onClick={() => props.onRestore(controller)}
+                            type="button"
+                            variant="outline"
+                        >
+                            Restore a Home
+                        </Button>
+                        <Button
+                            aria-label={`Claim ${controller.name}`}
+                            disabled={props.disabled}
+                            onClick={() => props.onClaim(controller)}
+                            type="button"
+                        >
+                            Claim
+                        </Button>
+                    </div>
                 </div>
             ))}
         </div>
@@ -471,6 +495,29 @@ export default function SetupPage() {
         [convex, finish, label]
     )
 
+    /** Restore a Home (NEM-463) onto an unclaimed Controller. */
+    function startRestore(next: Target) {
+        machine.current?.cancel()
+        setError(null)
+        setTarget(next)
+        setPhase('restore')
+    }
+
+    const restoreCloud = useMemo<CloudBackupSource>(
+        () => ({ convex, api: cloudBackupApi }),
+        [convex]
+    )
+
+    async function finishRestore(homeControllerId: string) {
+        // The restored Controller is that Home's, under its Controller ID.
+        // This browser opens it if it was paired before the backup;
+        // otherwise the Home asks it to pair again.
+        setRememberedControllerId(homeControllerId)
+        await reprobe().catch(() => {})
+        router.replace('/')
+        router.refresh()
+    }
+
     function handleBack() {
         machine.current?.cancel()
         machine.current = null
@@ -575,6 +622,19 @@ export default function SetupPage() {
                             >
                                 Claim controller
                             </Button>
+                            <Button
+                                className="w-full"
+                                onClick={() =>
+                                    startRestore({
+                                        controllerId: claim.controllerId,
+                                        name: NEW_CONTROLLER_NAME,
+                                    })
+                                }
+                                type="button"
+                                variant="outline"
+                            >
+                                Restore a Home instead
+                            </Button>
                         </div>
                     ) : null}
                     {homesToPair.map((home) => (
@@ -610,6 +670,7 @@ export default function SetupPage() {
                             listing={listing}
                             onClaim={startPairing}
                             onLookAgain={() => void lookOnYourNetwork()}
+                            onRestore={startRestore}
                         />
                     ) : null}
                     {invitations?.map((invitation) => (
@@ -652,6 +713,28 @@ export default function SetupPage() {
                         />
                     </div>
                 </div>
+            ) : null}
+
+            {browserSupported && phase === 'restore' && target ? (
+                <RestoreHome
+                    backupKeyStore={dashboardBackupKeyStore}
+                    cloud={restoreCloud}
+                    controllerId={target.controllerId}
+                    onCancel={handleBack}
+                    onRestored={(homeControllerId) =>
+                        void finishRestore(homeControllerId)
+                    }
+                    openLink={(signal) =>
+                        openWebRtcLink({
+                            controllerId: target.controllerId,
+                            setup: convexLocalLinkSetup(
+                                convex,
+                                localLinkSetupApi
+                            ),
+                            signal: signal ?? new AbortController().signal,
+                        })
+                    }
+                />
             ) : null}
 
             {browserSupported && phase === 'pairing' && target ? (
