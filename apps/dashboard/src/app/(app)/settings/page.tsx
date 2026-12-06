@@ -114,7 +114,8 @@ export default function SettingsPage() {
     const [householdError, setHouseholdError] = useState<string | null>(null)
     /**
      * The Backup key rotated since this browser last looked: an Owner
-     * stopped being one (ADR-0050), here or on another device.
+     * stopped being one (ADR-0050), here or on another device. Every
+     * household change reloads, so the reload notices it either way.
      */
     const [backupKeyRotated, setBackupKeyRotated] = useState(false)
     const backupKeySeen = useMemo(() => webBackupKeySeenStore(), [])
@@ -358,10 +359,6 @@ export default function SettingsPage() {
             // Removing a Member ends its Membership, and revoking a pending
             // one revokes the Invitation; the Controller publishes both.
             await removeMember(member.id)
-            // An Owner leaving makes the next Backup key generation.
-            if (member.role === 'owner' && member.status === 'active') {
-                setBackupKeyRotated(true)
-            }
             await loadHousehold()
         } catch (err) {
             setHouseholdError(
@@ -377,10 +374,6 @@ export default function SettingsPage() {
         setBusyRole(member.id)
         try {
             await connection.setMemberRole(member.id, role)
-            // Demoting an Owner makes the next Backup key generation.
-            if (member.role === 'owner' && role === 'member') {
-                setBackupKeyRotated(true)
-            }
             await loadHousehold()
         } catch (err) {
             setHouseholdError(
@@ -394,20 +387,6 @@ export default function SettingsPage() {
     async function handleRevoke(accessClientId: string) {
         try {
             await revokeAccessClient(accessClientId)
-            // So does revoking an Owner's Access Client.
-            const owner = accessClients.find(
-                (client) => client.id === accessClientId
-            )?.userId
-            if (
-                members.some(
-                    (member) =>
-                        member.role === 'owner' &&
-                        member.userId !== null &&
-                        member.userId === owner
-                )
-            ) {
-                setBackupKeyRotated(true)
-            }
             await loadHousehold()
         } catch (err) {
             setHouseholdError(
