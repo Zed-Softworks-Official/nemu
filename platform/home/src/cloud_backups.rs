@@ -848,9 +848,10 @@ pub async fn restore_progress(
         .clone())
 }
 
-/// [`restore_progress`] on an unclaimed Controller.
+/// [`restore_progress`] on an unclaimed Controller, or on the Home a
+/// Restore a Home just brought.
 pub async fn home_restore_progress(home: &Home) -> Result<Option<CloudRestoreProgress>> {
-    home_backups::require_unclaimed(home).await?;
+    home_backups::require_unclaimed_or_home_restored(home).await?;
     Ok(home
         .cloud_backups
         .restore
