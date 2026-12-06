@@ -98,6 +98,7 @@ pub async fn commission_matter(
     request: CommissionRequest,
 ) -> Result<(), Error> {
     let member = authorize_caller(state, auth).await?;
+    state.backup_activity.device_management()?;
     let code = request.code.trim().to_string();
     if code.is_empty() {
         return Err(Error::bad_request(
@@ -204,6 +205,7 @@ pub async fn permit_zigbee_join(
     let member = authorize_caller(state, auth).await?;
     let seconds = permit_join_seconds(seconds);
     if seconds > 0 {
+        state.backup_activity.device_management()?;
         audit_relay_start(&state.db, via, &member, auth, Protocol::Zigbee).await?;
     }
     state

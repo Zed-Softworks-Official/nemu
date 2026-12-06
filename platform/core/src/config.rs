@@ -25,6 +25,8 @@ pub struct Config {
     pub updater_socket: PathBuf,
     /// The host Log reader's socket (ADR-0042).
     pub log_reader_socket: PathBuf,
+    /// The host Archiver's socket (ADR-0049).
+    pub archiver_socket: PathBuf,
     /// `NEMU_HOST_FIRMWARE`: the host's `/sys/firmware`, mounted where
     /// Docker doesn't mask it, for the device-tree model.
     pub host_firmware: Option<PathBuf>,
@@ -72,6 +74,11 @@ impl Config {
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from(crate::log_reader::DEFAULT_LOG_READER_SOCKET)),
+            archiver_socket: env::var("NEMU_ARCHIVER_SOCKET")
+                .ok()
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(crate::archiver_control::DEFAULT_ARCHIVER_SOCKET)),
             host_firmware: env::var_os("NEMU_HOST_FIRMWARE")
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from),

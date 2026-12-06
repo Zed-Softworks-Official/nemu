@@ -4,6 +4,7 @@ version = "0.2.2"
 edition.workspace = true
 
 [dependencies]
+base64.workspace = true
 nemu-api.workspace = true
 nemu-db.workspace = true
 nemu-home.workspace = true

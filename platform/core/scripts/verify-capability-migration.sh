@@ -110,3 +110,13 @@ cargo test --locked -p nemu lan_tests::automation_tests -- --ignored
 cargo test --locked -p nemu lan_tests::automation_run_tests -- --ignored
 cargo test --locked -p nemu lan_tests::time_trigger_tests -- --ignored
 cargo test --locked -p nemu lan_tests::automation_attention_tests -- --ignored
+cargo test --locked -p nemu lan_tests::backup_tests -- --ignored
+# The Archiver dumps and loads the Home with the local pg_dump and psql, which
+# need the server's major version.
+tools_major="$(pg_dump --version 2>/dev/null | sed -E 's/[^0-9]*([0-9]+).*/\1/')"
+server_major="$(psql "${database_url}" -Atc 'SHOW server_version_num' | cut -c1-2)"
+if [ "${tools_major}" = "${server_major}" ]; then
+    cargo test --locked -p archiver -- --ignored
+else
+    echo "Skipping the Archiver database tests: pg_dump ${tools_major:-missing}, server ${server_major}" >&2
+fi

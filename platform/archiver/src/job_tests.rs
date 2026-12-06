@@ -28,6 +28,7 @@ const LATEST_MIGRATION: &str = "2026-12-05-00041008-0000_automation_trigger_mark
 /// A Controller directory with its own database.
 struct TestHome {
     dir: PathBuf,
+    name: String,
     url: String,
     database: Postgres,
     runtime: FakeRuntime,
@@ -57,6 +58,7 @@ impl TestHome {
         install_release(&dir, INSTALLED);
         Self {
             dir,
+            name,
             url,
             database,
             runtime: FakeRuntime::new(),
@@ -147,6 +149,13 @@ impl TestHome {
 impl Drop for TestHome {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.dir);
+        let server = server_url();
+        for name in [self.name.clone(), format!("{}_before_restore", self.name)] {
+            let _ = Command::new("psql")
+                .args([&server, "-X", "-q", "-c"])
+                .arg(format!("DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)"))
+                .output();
+        }
     }
 }
 

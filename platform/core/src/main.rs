@@ -10,6 +10,7 @@ use tokio::sync::broadcast;
 use tracing::{info, level_filters::LevelFilter, warn};
 use tracing_subscriber::EnvFilter;
 
+mod archiver_control;
 mod cli;
 mod config;
 #[cfg(test)]
@@ -191,6 +192,10 @@ async fn main() {
         backup_keys: Arc::default(),
         account_verifier,
         updater: Arc::new(SocketUpdater::new(config.updater_socket.clone())),
+        archiver: Arc::new(archiver_control::SocketArchiver::new(
+            config.archiver_socket.clone(),
+        )),
+        backup_activity: Arc::default(),
         canary_convex: Arc::default(),
         trustworthy_time: Arc::default(),
         automations: Arc::default(),
