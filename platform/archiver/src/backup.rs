@@ -17,6 +17,8 @@ pub const SIZE_CAP: u64 = 4 * 1024 * 1024 * 1024;
 pub struct BackupRequest {
     pub key: BackupPublicKey,
     pub controller_id: String,
+    /// The Controller's Ed25519 identity public key, which signs the archive.
+    pub identity_key: [u8; 32],
     /// The key generation wrapped to the Recovery Key, for the header.
     pub recovery_wrap: Option<Vec<u8>>,
 }
@@ -93,6 +95,7 @@ pub fn backup(
             release,
             created_at,
             controller_id: request.controller_id.clone(),
+            identity_key: request.identity_key,
             recovery_wrap: request.recovery_wrap.clone(),
         },
         &request.key,
@@ -113,7 +116,7 @@ pub fn backup(
         copy_paused(host, core, &mut payload, store)?;
     }
     let writer = payload.finish().map_err(io_error)?;
-    let (_, bytes) = writer.finish()?;
+    let (_, bytes) = writer.finish(&mut |digest| core.sign_archive(digest))?;
     Ok(BackupSummary {
         bytes,
         created_at,
@@ -280,6 +283,9 @@ mod tests {
         }
         fn resumed_adapter(&mut self, _adapter: Adapter) -> Result<(), String> {
             Ok(())
+        }
+        fn sign_archive(&mut self, _digest: &[u8; 32]) -> Result<[u8; 64], String> {
+            unreachable!()
         }
     }
 

@@ -162,6 +162,10 @@ pub trait BackupEvents: Send {
     fn resumed_adapter(&mut self, adapter: Protocol);
     /// A piece of the encrypted archive, for [`BackupDestination::Stream`].
     fn data(&mut self, bytes: &[u8]) -> Result<(), String>;
+    /// Signs the finished archive's digest with the Controller's identity
+    /// key (S5): only this Controller can make an archive it will restore
+    /// with its own Backup key.
+    fn sign_archive(&mut self, digest: &[u8; 32]) -> [u8; 64];
 }
 
 /// What the Archiver tells Core while a restore runs.
@@ -245,10 +249,12 @@ pub async fn take_backup(
     }
     let archiver = Arc::clone(&home.archiver);
     let held = Arc::clone(&activity);
+    let identity = home.identity.keypair.signing_key.clone();
     let result = tokio::task::spawn_blocking(move || {
         let mut events = HomeBackupEvents {
             activity: held,
             sink,
+            identity,
         };
         archiver.backup(&key, &destination, &mut events)
     })
@@ -311,6 +317,7 @@ pub async fn last_restore_from(
 struct HomeBackupEvents {
     activity: Arc<crate::backup_activity::BackupActivity>,
     sink: BackupSink,
+    identity: ed25519_dalek::SigningKey,
 }
 
 impl BackupEvents for HomeBackupEvents {
@@ -328,5 +335,12 @@ impl BackupEvents for HomeBackupEvents {
 
     fn data(&mut self, bytes: &[u8]) -> Result<(), String> {
         (self.sink)(bytes)
+    }
+
+    fn sign_archive(&mut self, digest: &[u8; 32]) -> [u8; 64] {
+        use ed25519_dalek::Signer;
+        self.identity
+            .sign(&nemu_backup_format::signed_message(digest))
+            .to_bytes()
     }
 }

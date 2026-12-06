@@ -92,13 +92,22 @@ pub(super) fn home_payload(bytes: usize) -> Vec<u8> {
     (0..bytes).map(|i| (i % 251) as u8).collect()
 }
 
-/// A real archive of [`home_payload`] for `key`.
-pub(super) fn archive_for(key: &BackupKeyHeader, bytes: usize) -> Vec<u8> {
-    archive_on(RELEASE, key, bytes)
+/// A real archive of [`home_payload`] for `key`, signed by `sign`.
+pub(super) fn archive_for(
+    key: &BackupKeyHeader,
+    bytes: usize,
+    sign: &mut archiver::archive::Signer<'_>,
+) -> Vec<u8> {
+    archive_on(RELEASE, key, bytes, sign)
 }
 
 /// [`archive_for`], taken on Release `platform_version`.
-fn archive_on(platform_version: &str, key: &BackupKeyHeader, bytes: usize) -> Vec<u8> {
+fn archive_on(
+    platform_version: &str,
+    key: &BackupKeyHeader,
+    bytes: usize,
+    sign: &mut archiver::archive::Signer<'_>,
+) -> Vec<u8> {
     let mut archive = Vec::new();
     let mut writer = ArchiveWriter::start(
         &mut archive,
@@ -109,6 +118,7 @@ fn archive_on(platform_version: &str, key: &BackupKeyHeader, bytes: usize) -> Ve
             },
             created_at: 1_700_000_000,
             controller_id: key.controller_id.clone(),
+            identity_key: key.identity_key,
             recovery_wrap: key.recovery_wrap.clone(),
         },
         &archiver::keys::BackupPublicKey {
@@ -119,8 +129,18 @@ fn archive_on(platform_version: &str, key: &BackupKeyHeader, bytes: usize) -> Ve
     )
     .unwrap();
     writer.write_all(&home_payload(bytes)).unwrap();
-    writer.finish().unwrap();
+    writer.finish(sign).unwrap();
     archive
+}
+
+/// Signs as the Home `home` does.
+pub(super) fn signed_by(home: &Home) -> impl FnMut(&[u8; 32]) -> Result<[u8; 64], String> {
+    archiver::archive::signer(&home.state.identity.keypair.signing_key.to_bytes())
+}
+
+/// An archive for `key` that this Controller never made.
+fn forged_archive(key: &BackupKeyHeader) -> Vec<u8> {
+    archive_for(key, HOME_BYTES, &mut archiver::archive::signer(&[66; 32]))
 }
 
 impl ArchiverControl for FakeArchiver {
@@ -141,6 +161,7 @@ impl ArchiverControl for FakeArchiver {
         let archive = archive_for(
             key,
             self.home_bytes.load(std::sync::atomic::Ordering::Relaxed),
+            &mut |digest| Ok(events.sign_archive(digest)),
         );
         let upload = match destination {
             BackupDestination::Stream => {
@@ -195,6 +216,7 @@ impl ArchiverControl for FakeArchiver {
         .map_err(|_| ArchiverError::WrongKey)?;
         let mut payload = Vec::new();
         reader.read_to_end(&mut payload).unwrap();
+        reader.finish().map_err(|_| ArchiverError::Damaged)?;
         events.accepted();
         self.restored.lock().unwrap().push(Restored {
             controller_id: header.controller_id,
@@ -399,7 +421,9 @@ pub(super) struct ForeignBackup {
 pub(super) fn foreign_backup() -> ForeignBackup {
     let recovery_key = RecoveryKey::generate();
     let key = [77u8; 32];
-    let controller_id = "nemu_00000000c0ffee00".to_string();
+    let identity = ed25519_dalek::SigningKey::from_bytes(&FOREIGN_IDENTITY);
+    let identity_key = identity.verifying_key().to_bytes();
+    let controller_id = nemu_home::crypto::derive_controller_id(&identity_key);
     let recovery_wrap = wrap_to_recovery_key(
         &recovery_key.backup_wrap_key().public_key(),
         &wrap_context(&controller_id, 4),
@@ -409,11 +433,13 @@ pub(super) fn foreign_backup() -> ForeignBackup {
     let archive = archive_for(
         &BackupKeyHeader {
             controller_id,
+            identity_key,
             generation: 4,
             public_key: hpke::public_key(&key),
             recovery_wrap: Some(recovery_wrap),
         },
         HOME_BYTES,
+        &mut archiver::archive::signer(&FOREIGN_IDENTITY),
     );
     ForeignBackup {
         archive,
@@ -649,7 +675,7 @@ async fn new_hardware_needs_an_owner_backup_key_or_the_recovery_key() {
     let restored = backups.archiver.restored.lock().unwrap().clone();
     assert_eq!(restored.len(), 2);
     assert!(restored.iter().all(|restored| {
-        restored.controller_id == "nemu_00000000c0ffee00"
+        restored.controller_id == foreign_controller_id()
             && restored.key_generation == 4
             && restored.payload == home_payload(HOME_BYTES)
     }));
@@ -738,11 +764,13 @@ async fn a_backup_from_a_newer_release_is_refused_once_its_header_arrives() {
         "0.5.0",
         &BackupKeyHeader {
             controller_id: CONTROLLER_ID.into(),
+            identity_key: own_identity_key(&backups.home),
             generation,
             public_key: hpke::public_key(&own_key),
             recovery_wrap: None,
         },
         HOME_BYTES,
+        &mut signed_by(&backups.home),
     );
 
     let mut pieces = 0;
@@ -1436,4 +1464,92 @@ async fn a_restore_larger_than_any_backup_is_refused_while_it_streams() {
 
     assert_eq!(code(&refused), "backup_too_large", "{refused}");
     assert!(backups.archiver.restored.lock().unwrap().is_empty());
+}
+
+/// S5: an archive this Controller holds the key for, but which it didn't
+/// sign, is refused. Anyone can encrypt to the Backup public key a header
+/// names; only the Controller can sign with its identity key.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_backup_this_controller_did_not_sign_is_refused() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let backups = backups().await;
+    let (private, generation) = owner_backup_key(&backups).await;
+    let header = |identity_key| BackupKeyHeader {
+        controller_id: CONTROLLER_ID.into(),
+        identity_key,
+        generation,
+        public_key: hpke::public_key(&private),
+        recovery_wrap: None,
+    };
+    let forger = ed25519_dalek::SigningKey::from_bytes(&[66; 32])
+        .verifying_key()
+        .to_bytes();
+    // Naming the forger's own identity key, or this Controller's while the
+    // forger signs.
+    for identity_key in [forger, own_identity_key(&backups.home)] {
+        let forged = forged_archive(&header(identity_key));
+
+        let refused = restore_with(&backups, &forged, json!({})).await;
+
+        assert_eq!(code(&refused), "backup_damaged", "{refused}");
+        assert!(backups.archiver.restored.lock().unwrap().is_empty());
+    }
+}
+
+/// S5: another Controller's backup must name the identity key its
+/// Controller ID derives from.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn another_controllers_backup_must_name_the_key_its_id_derives_from() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let backups = backups().await;
+    let foreign = foreign_backup();
+    let (header, _) = archiver::archive::read_header(&mut foreign.archive.as_slice()).unwrap();
+    let forger_secret = [66; 32];
+    let forger = ed25519_dalek::SigningKey::from_bytes(&forger_secret)
+        .verifying_key()
+        .to_bytes();
+    let forged = archive_for(
+        &BackupKeyHeader {
+            controller_id: header.controller_id,
+            identity_key: forger,
+            generation: 4,
+            public_key: hpke::public_key(&foreign.key),
+            recovery_wrap: None,
+        },
+        HOME_BYTES,
+        &mut archiver::archive::signer(&forger_secret),
+    );
+
+    let refused = restore_with(
+        &backups,
+        &forged,
+        retired(json!({ "backupKey": b64url_encode(&foreign.key) })),
+    )
+    .await;
+
+    assert_eq!(code(&refused), "backup_damaged", "{refused}");
+    assert!(backups.archiver.restored.lock().unwrap().is_empty());
+}
+
+fn own_identity_key(home: &Home) -> [u8; 32] {
+    home.state
+        .identity
+        .keypair
+        .signing_key
+        .verifying_key()
+        .to_bytes()
+}
+
+/// The identity secret of the Controller [`foreign_backup`]s come from.
+const FOREIGN_IDENTITY: [u8; 32] = [55; 32];
+
+/// The ID of the Controller [`foreign_backup`]s come from.
+pub(super) fn foreign_controller_id() -> String {
+    nemu_home::crypto::derive_controller_id(
+        &ed25519_dalek::SigningKey::from_bytes(&FOREIGN_IDENTITY)
+            .verifying_key()
+            .to_bytes(),
+    )
 }

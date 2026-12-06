@@ -1,8 +1,9 @@
 //! The Home backup archive format (ADR-0049).
 //!
 //! ```text
-//! "NEMUHOME" | u32 header length | header JSON | chunk*
+//! "NEMUHOME" | u32 header length | header JSON | chunk* | signature
 //! chunk = u32 ciphertext length | ChaCha20-Poly1305(plaintext <= 64 KiB)
+//! signature = Ed25519(identity key, "nemu home backup signature v1" | SHA-256(all before it))
 //! ```
 //!
 //! The header is readable without a key: it carries everything needed to
@@ -12,6 +13,12 @@
 //! so reordered, dropped or appended chunks fail. Every chunk authenticates
 //! the header too. The header's key check, derived from the same secret but
 //! not from the header, tells a wrong key from a damaged header.
+//!
+//! Anyone can encrypt to a Backup public key, which every header shows, so
+//! the archive ends with the Controller's identity-key signature over
+//! everything before it (S5). The header names that key; Core checks it
+//! derives the header's Controller ID (ADR-0041), and a reader refuses an
+//! archive whose signature doesn't verify under it.
 
 use std::io::{self, Read, Write};
 
@@ -19,6 +26,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Nonce};
+use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
 use hkdf::Hkdf;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
@@ -34,6 +42,9 @@ const TAG: usize = 16;
 const MAX_HEADER: u32 = 1024 * 1024;
 const KEY_INFO: &[u8] = b"nemu home backup v1";
 const KEY_CHECK_INFO: &[u8] = b"nemu home backup key check v1";
+const SIGNATURE_LABEL: &[u8] = b"nemu home backup signature v1";
+/// An Ed25519 signature.
+pub const SIGNATURE_BYTES: usize = 64;
 
 /// The Release a backup was taken on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +77,9 @@ pub struct ArchiveHeader {
     /// Unix seconds.
     pub created_at: u64,
     pub controller_id: String,
+    /// The Controller's Ed25519 identity key, base64: the archive's
+    /// signature verifies under it, and it derives `controller_id`.
+    pub identity_key: String,
     /// The Backup public key of that generation, base64: Core checks a
     /// supplied private key against it before the restore starts.
     pub public_key: String,
@@ -97,6 +111,9 @@ pub enum ArchiveError {
     Truncated,
     #[error("the backup is larger than {0} bytes")]
     TooLarge(u64),
+    /// The archive isn't signed by the identity key its header names.
+    #[error("the backup is not signed by the Controller it names")]
+    BadSignature,
     #[error("{0}")]
     Io(String),
 }
@@ -128,9 +145,20 @@ pub struct HeaderFields {
     pub release: ArchiveRelease,
     pub created_at: u64,
     pub controller_id: String,
+    /// The Controller's Ed25519 identity public key, which signs it.
+    pub identity_key: [u8; 32],
     /// The Backup key generation wrapped to the Recovery Key, if any.
     pub recovery_wrap: Option<Vec<u8>>,
 }
+
+/// What the Controller's identity key signs to sign an archive whose bytes
+/// before the signature hash to `digest`.
+pub fn signed_message(digest: &[u8; 32]) -> Vec<u8> {
+    [SIGNATURE_LABEL, digest.as_slice()].concat()
+}
+
+/// Signs an archive's digest with the Controller's identity key.
+pub type Signer<'a> = dyn FnMut(&[u8; 32]) -> Result<[u8; SIGNATURE_BYTES], String> + 'a;
 
 /// Encrypts as it writes. Nothing is buffered beyond one chunk.
 pub struct ArchiveWriter<W: Write> {
@@ -141,6 +169,7 @@ pub struct ArchiveWriter<W: Write> {
     buffer: Vec<u8>,
     written: u64,
     cap: u64,
+    digest: Sha256,
 }
 
 impl<W: Write> ArchiveWriter<W> {
@@ -165,6 +194,7 @@ impl<W: Write> ArchiveWriter<W> {
             key_generation: recipient.generation,
             created_at: fields.created_at,
             controller_id: fields.controller_id,
+            identity_key: BASE64.encode(fields.identity_key),
             public_key: BASE64.encode(recipient.key),
             recovery_wrap: fields.recovery_wrap.map(|wrap| BASE64.encode(wrap)),
             ephemeral_public_key: BASE64.encode(ephemeral_public),
@@ -187,23 +217,34 @@ impl<W: Write> ArchiveWriter<W> {
             buffer: Vec::with_capacity(CHUNK),
             written: 0,
             cap,
+            digest: Sha256::new(),
             inner,
         };
-        writer.count(prefix.len())?;
-        writer
-            .inner
-            .write_all(&prefix)
-            .map_err(|error| ArchiveError::from_io(&error))?;
+        writer.emit(&prefix)?;
         Ok(writer)
     }
 
-    /// Seals the last chunk. Returns the sink and the bytes written.
-    pub fn finish(mut self) -> Result<(W, u64), ArchiveError> {
+    /// Seals the last chunk and signs the archive with `sign`. Returns the
+    /// sink and the bytes written.
+    pub fn finish(mut self, sign: &mut Signer<'_>) -> Result<(W, u64), ArchiveError> {
         self.seal(true)?;
+        let digest: [u8; 32] = self.digest.clone().finalize().into();
+        let signature = sign(&digest).map_err(ArchiveError::Io)?;
+        self.count(signature.len())?;
         self.inner
-            .flush()
+            .write_all(&signature)
+            .and_then(|()| self.inner.flush())
             .map_err(|error| ArchiveError::from_io(&error))?;
         Ok((self.inner, self.written))
+    }
+
+    /// Writes bytes the signature covers.
+    fn emit(&mut self, bytes: &[u8]) -> Result<(), ArchiveError> {
+        self.count(bytes.len())?;
+        self.digest.update(bytes);
+        self.inner
+            .write_all(bytes)
+            .map_err(|error| ArchiveError::from_io(&error))
     }
 
     fn count(&mut self, bytes: usize) -> Result<(), ArchiveError> {
@@ -228,12 +269,8 @@ impl<W: Write> ArchiveWriter<W> {
             .map_err(|_| ArchiveError::Corrupt)?;
         self.counter += 1;
         self.buffer.clear();
-        let length = (sealed.len() as u32).to_be_bytes();
-        self.count(length.len() + sealed.len())?;
-        self.inner
-            .write_all(&length)
-            .and_then(|()| self.inner.write_all(&sealed))
-            .map_err(|error| ArchiveError::from_io(&error))
+        self.emit(&(sealed.len() as u32).to_be_bytes())?;
+        self.emit(&sealed)
     }
 }
 
@@ -320,6 +357,8 @@ pub struct ArchiveReader<R: Read> {
     plain: Vec<u8>,
     position: usize,
     finished: bool,
+    digest: Sha256,
+    signer: VerifyingKey,
 }
 
 impl<R: Read> ArchiveReader<R> {
@@ -335,6 +374,8 @@ impl<R: Read> ArchiveReader<R> {
         if header.key_generation != key.generation() {
             return Err(ArchiveError::WrongKey);
         }
+        let signer = VerifyingKey::from_bytes(&decode_32(&header.identity_key)?)
+            .map_err(|_| ArchiveError::BadSignature)?;
         let ephemeral = decode_32(&header.ephemeral_public_key)?;
         let salt = decode_32(&header.salt)?;
         let kept_check = decode_32(&header.key_check)?;
@@ -354,22 +395,31 @@ impl<R: Read> ArchiveReader<R> {
             plain: Vec::new(),
             position: 0,
             finished: false,
+            digest: header_prefix_digest(header_bytes),
+            signer,
         };
         reader.next_chunk()?;
         Ok(reader)
     }
 
-    /// Confirms nothing follows the last chunk.
+    /// Reads to the end, and confirms the signature follows the last chunk,
+    /// verifies under the header's identity key, and ends the archive.
     pub fn finish(mut self) -> Result<(), ArchiveError> {
         let mut rest = Vec::new();
         self.read_to_end(&mut rest)
             .map_err(|error| ArchiveError::from_io(&error))?;
+        let mut signature = [0u8; SIGNATURE_BYTES];
+        read_exact(&mut self.inner, &mut signature)?;
         let mut extra = [0u8; 1];
         match self.inner.read(&mut extra) {
-            Ok(0) => Ok(()),
-            Ok(_) => Err(ArchiveError::Corrupt),
-            Err(error) => Err(ArchiveError::from_io(&error)),
+            Ok(0) => {}
+            Ok(_) => return Err(ArchiveError::Corrupt),
+            Err(error) => return Err(ArchiveError::from_io(&error)),
         }
+        let digest: [u8; 32] = self.digest.finalize().into();
+        self.signer
+            .verify_strict(&signed_message(&digest), &Signature::from_bytes(&signature))
+            .map_err(|_| ArchiveError::BadSignature)
     }
 
     fn next_chunk(&mut self) -> Result<(), ArchiveError> {
@@ -381,6 +431,8 @@ impl<R: Read> ArchiveReader<R> {
         }
         let mut sealed = vec![0u8; length];
         read_exact(&mut self.inner, &mut sealed)?;
+        self.digest.update((length as u32).to_be_bytes());
+        self.digest.update(&sealed);
         let open = |last| {
             self.cipher.decrypt(
                 &nonce(self.counter, last),
@@ -429,6 +481,15 @@ fn decode_32(text: &str) -> Result<[u8; 32], ArchiveError> {
         .ok()
         .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
         .ok_or(ArchiveError::Corrupt)
+}
+
+/// The signature's running digest, once the magic, length and header are in.
+fn header_prefix_digest(header_bytes: &[u8]) -> Sha256 {
+    let mut digest = Sha256::new();
+    digest.update(MAGIC);
+    digest.update((header_bytes.len() as u32).to_be_bytes());
+    digest.update(header_bytes);
+    digest
 }
 
 fn header_digest(header_bytes: &[u8]) -> [u8; 32] {
@@ -487,14 +548,26 @@ fn nonce(counter: u64, last: bool) -> Nonce {
     bytes.into()
 }
 
+/// A [`Signer`] holding an Ed25519 identity secret, for tests and tools
+/// that sign without Core.
+pub fn signer(
+    identity_secret: &[u8; 32],
+) -> impl FnMut(&[u8; 32]) -> Result<[u8; SIGNATURE_BYTES], String> + use<> {
+    let key = SigningKey::from_bytes(identity_secret);
+    move |digest| Ok(key.sign(&signed_message(digest)).to_bytes())
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::{Read, Write};
 
     use super::{
         ArchiveError, ArchiveReader, ArchiveRelease, ArchiveWriter, HeaderFields, read_header,
+        signer,
     };
     use crate::keys::BackupPrivateKey;
+
+    const IDENTITY: [u8; 32] = [9; 32];
 
     fn key(byte: u8, generation: u32) -> BackupPrivateKey {
         BackupPrivateKey::new([byte; 32], generation)
@@ -508,15 +581,22 @@ mod tests {
             },
             created_at: 1_700_000_000,
             controller_id: "ctrl-1".to_string(),
+            identity_key: ed25519_dalek::SigningKey::from_bytes(&IDENTITY)
+                .verifying_key()
+                .to_bytes(),
             recovery_wrap: None,
         }
     }
 
-    fn seal(plain: &[u8], key: &BackupPrivateKey) -> Vec<u8> {
+    fn seal_signed_by(plain: &[u8], key: &BackupPrivateKey, identity: [u8; 32]) -> Vec<u8> {
         let mut writer =
             ArchiveWriter::start(Vec::new(), fields(), &key.public_key(), u64::MAX).unwrap();
         writer.write_all(plain).unwrap();
-        writer.finish().unwrap().0
+        writer.finish(&mut signer(&identity)).unwrap().0
+    }
+
+    fn seal(plain: &[u8], key: &BackupPrivateKey) -> Vec<u8> {
+        seal_signed_by(plain, key, IDENTITY)
     }
 
     fn open(archive: &[u8], key: &BackupPrivateKey) -> Result<Vec<u8>, ArchiveError> {
@@ -570,13 +650,16 @@ mod tests {
         let plain = vec![5u8; 150_000];
         let archive = seal(&plain, &owner);
 
+        // The last chunk's tag, just before the signature.
         let mut flipped = archive.clone();
-        let last = flipped.len() - 1;
+        let last = flipped.len() - super::SIGNATURE_BYTES - 1;
         flipped[last] ^= 1;
         assert_eq!(open(&flipped, &owner), Err(ArchiveError::Corrupt));
 
         let cut = &archive[..archive.len() - 70_000];
         assert_eq!(open(cut, &owner), Err(ArchiveError::Truncated));
+        let unsigned = &archive[..archive.len() - super::SIGNATURE_BYTES];
+        assert_eq!(open(unsigned, &owner), Err(ArchiveError::Truncated));
 
         let mut extended = archive.clone();
         extended.push(0);
@@ -601,6 +684,20 @@ mod tests {
         let rereleased = tamper(b"0.4.10", b"0.4.11");
         assert_eq!(open(&rereleased, &owner), Err(ArchiveError::Corrupt));
         assert_eq!(open(&renamed, &key(8, 1)), Err(ArchiveError::WrongKey));
+    }
+
+    /// S5: an archive signed by any key but the one its header names is
+    /// refused, however well it decrypts.
+    #[test]
+    fn an_archive_signed_by_another_key_is_refused() {
+        let owner = key(7, 1);
+        let forged = seal_signed_by(b"home", &owner, [10; 32]);
+        assert_eq!(open(&forged, &owner), Err(ArchiveError::BadSignature));
+
+        let mut flipped = seal(b"home", &owner);
+        let last = flipped.len() - 1;
+        flipped[last] ^= 1;
+        assert_eq!(open(&flipped, &owner), Err(ArchiveError::BadSignature));
     }
 
     #[test]

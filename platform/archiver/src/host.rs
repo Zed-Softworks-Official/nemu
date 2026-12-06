@@ -25,4 +25,7 @@ pub trait CoreLink {
     fn pausing_adapter(&mut self, adapter: Adapter) -> Result<(), String>;
     /// The adapter runs again; Core sends what it queued.
     fn resumed_adapter(&mut self, adapter: Adapter) -> Result<(), String>;
+    /// Signs the finished archive's digest with the Controller's identity
+    /// key, which only Core holds (S5).
+    fn sign_archive(&mut self, digest: &[u8; 32]) -> Result<[u8; 64], String>;
 }

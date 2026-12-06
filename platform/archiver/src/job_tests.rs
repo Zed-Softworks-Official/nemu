@@ -120,6 +120,7 @@ impl TestHome {
             &BackupRequest {
                 key: key.public_key(),
                 controller_id: "controller-1".to_string(),
+                identity_key: identity_key(),
                 recovery_wrap: None,
             },
             core,
@@ -198,6 +199,19 @@ impl CoreLink for FakeCore {
         self.note(format!("resumed {adapter:?}"));
         Ok(())
     }
+
+    fn sign_archive(&mut self, digest: &[u8; 32]) -> Result<[u8; 64], String> {
+        crate::archive::signer(&IDENTITY)(digest)
+    }
+}
+
+/// The test Controller's identity secret.
+const IDENTITY: [u8; 32] = [21; 32];
+
+fn identity_key() -> [u8; 32] {
+    ed25519_dalek::SigningKey::from_bytes(&IDENTITY)
+        .verifying_key()
+        .to_bytes()
 }
 
 fn owner_key() -> BackupPrivateKey {
@@ -269,6 +283,7 @@ fn a_backup_while_an_update_holds_the_host_is_skipped() {
         &BackupRequest {
             key: owner_key().public_key(),
             controller_id: "controller-1".to_string(),
+            identity_key: identity_key(),
             recovery_wrap: None,
         },
         &mut core,
@@ -294,6 +309,7 @@ fn a_backup_past_the_size_cap_fails_and_resumes_every_adapter() {
         &BackupRequest {
             key: owner_key().public_key(),
             controller_id: "controller-1".to_string(),
+            identity_key: identity_key(),
             recovery_wrap: None,
         },
         &mut core,
@@ -824,6 +840,7 @@ fn forged(
             },
             created_at: 1_700_000_000,
             controller_id: "controller-1".to_string(),
+            identity_key: identity_key(),
             recovery_wrap: None,
         },
         &key.public_key(),
@@ -831,7 +848,9 @@ fn forged(
     )
     .unwrap();
     writer.write_all(&plain).unwrap();
-    writer.finish().unwrap();
+    writer
+        .finish(&mut crate::archive::signer(&IDENTITY))
+        .unwrap();
     archive
 }
 
