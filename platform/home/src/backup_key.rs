@@ -195,11 +195,15 @@ pub(crate) fn rotate_on(conn: &mut PgConnection, controller_id: &str) -> Result<
     create_next_on(conn, controller_id)
 }
 
-/// Keeps `key` as what new generations are wrapped to, and wraps the
-/// current generation to it, inside the transaction that replaces the
-/// Recovery Key. Older generations keep their wraps: backups made with them
-/// already carry those.
-pub(crate) fn rewrap_on(
+/// Keeps `key` as what new generations are wrapped to, inside the
+/// transaction that makes or replaces the Recovery Key, and starts the next
+/// generation (the first, for a Home without one) wrapped to it. The
+/// current generation is never rewrapped: backups made with it carry the
+/// old Recovery Key's wrap in their clear headers, so the old Recovery Key
+/// must never unwrap the generation new backups use (NEM-461). Older
+/// generations keep their wraps, and their backups open with the old
+/// Recovery Key or an Owner device.
+pub(crate) fn wrap_new_generations_to_on(
     conn: &mut PgConnection,
     controller_id: &str,
     key: &RecoveryKey,
@@ -209,19 +213,7 @@ pub(crate) fn rewrap_on(
         RECOVERY_WRAP_PUBLIC_KEY_SETTING,
         &b64url_encode(&key.backup_wrap_key().public_key()),
     )?;
-    ensure_on(conn, controller_id)?;
-    let current = current_on(conn)
-        .map_err(|e| format!("reading the Backup key failed: {e}"))?
-        .and_then(|row| row.private_key())
-        .ok_or_else(|| "the Home has no readable Backup key".to_string())?;
-    let wrap = wrap_on(conn, controller_id, &current)?;
-    diesel::update(
-        backup_keys::table.find(i32::try_from(current.generation()).map_err(|e| e.to_string())?),
-    )
-    .set(backup_keys::recovery_wrap.eq(wrap))
-    .execute(conn)
-    .map_err(|e| format!("rewrapping the Backup key failed: {e}"))?;
-    Ok(())
+    create_next_on(conn, controller_id).map(|_| ())
 }
 
 /// A transaction whose steps report errors as text.
