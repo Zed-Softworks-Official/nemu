@@ -118,7 +118,7 @@ fn locked_window(conn: &mut Conn) -> QueryResult<Option<WindowRow>> {
         .optional()
 }
 
-fn member_count(conn: &mut Conn) -> QueryResult<i64> {
+pub(crate) fn member_count(conn: &mut Conn) -> QueryResult<i64> {
     members::table.count().get_result(conn)
 }
 

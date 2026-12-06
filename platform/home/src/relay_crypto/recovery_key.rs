@@ -9,8 +9,10 @@
 //!   the CPace password of Recovery Key Owner authorization. The Controller
 //!   keeps this, and only this, to check the Recovery Key.
 //! - [`RecoveryKey::backup_wrap_key`] (`"nemu-recovery-key-backup-wrap-v1"`):
-//!   the ChaCha20-Poly1305 key that wraps the Home's Backup key. The
-//!   Controller never keeps it; it derives it from a typed Recovery Key.
+//!   the seed of the X25519 key pair the Home's Backup key is wrapped to
+//!   (HPKE base mode). The Controller keeps only its public half, so it can
+//!   wrap each new Backup key generation; it derives the private half only
+//!   from a Recovery Key an Owner types.
 //!
 //! The Recovery Key reaches the first Owner in the pair reply of the claim,
 //! encrypted under a key exported from that pair request's HPKE context
@@ -151,7 +153,7 @@ impl RecoveryKey {
         OwnerRecoverySecret(self.derive(OWNER_RECOVERY_INFO))
     }
 
-    /// The key that wraps the Home's Backup key.
+    /// The derivation the Home's Backup key is wrapped to.
     pub fn backup_wrap_key(&self) -> BackupWrapKey {
         BackupWrapKey(self.derive(BACKUP_WRAP_INFO))
     }
@@ -201,45 +203,46 @@ impl BackupWrapKey {
         &self.0
     }
 
-    /// Wraps `secret` (a Backup private key) with a fresh nonce, bound to
-    /// `context` (for example the Controller ID and key generation). The
-    /// result is `nonce || ciphertext`.
-    pub fn wrap(&self, context: &[u8], secret: &[u8]) -> Vec<u8> {
-        let mut nonce = [0u8; NONCE_LEN];
-        rand::rng().fill_bytes(&mut nonce);
-        self.wrap_with_nonce(&nonce, context, secret)
+    /// The X25519 key pair this derivation names (RFC 9180 `DeriveKeyPair`).
+    fn key_pair(&self) -> ([u8; 32], [u8; 32]) {
+        hpke::derive_key_pair(&self.0)
     }
 
-    pub(crate) fn wrap_with_nonce(
-        &self,
-        nonce: &[u8; NONCE_LEN],
-        context: &[u8],
-        secret: &[u8],
-    ) -> Vec<u8> {
-        let mut out = nonce.to_vec();
-        out.extend(hpke::aead_seal(
-            &self.0,
-            nonce,
-            &lv_cat(&[BACKUP_WRAP_LABEL, context]),
-            secret,
-        ));
-        out
+    /// What the Controller keeps to wrap each new Backup key generation
+    /// ([`wrap_to_recovery_key`]) without being able to unwrap one.
+    pub fn public_key(&self) -> [u8; 32] {
+        self.key_pair().1
     }
 
-    /// Unwraps what [`Self::wrap`] made under the same `context`.
+    /// Unwraps what [`wrap_to_recovery_key`] made to this key's public half
+    /// under the same `context`.
     pub fn unwrap(&self, context: &[u8], wrapped: &[u8]) -> Result<Vec<u8>, HpkeError> {
-        if wrapped.len() < NONCE_LEN {
+        if wrapped.len() < KEY_LEN {
             return Err(HpkeError::DecryptFailed);
         }
-        let (nonce, ciphertext) = wrapped.split_at(NONCE_LEN);
-        let nonce: [u8; NONCE_LEN] = nonce.try_into().expect("split at NONCE_LEN");
-        hpke::aead_open(
-            &self.0,
-            &nonce,
-            &lv_cat(&[BACKUP_WRAP_LABEL, context]),
-            ciphertext,
-        )
+        let (enc, ciphertext) = wrapped.split_at(KEY_LEN);
+        let enc: [u8; KEY_LEN] = enc.try_into().expect("split at KEY_LEN");
+        let (mut secret, _) = self.key_pair();
+        let opened = hpke::setup_base_receiver(&enc, &secret, BACKUP_WRAP_LABEL)
+            .and_then(|mut ctx| ctx.open(context, ciphertext));
+        secret.fill(0);
+        opened
     }
+}
+
+/// Wraps `secret` (a Backup private key) to the public half of a Recovery
+/// Key's Backup-wrap derivation ([`BackupWrapKey::public_key`]), bound to
+/// `context` (the Controller ID and key generation). HPKE base mode, so only
+/// a typed Recovery Key unwraps it. The result is `enc || ciphertext`.
+pub fn wrap_to_recovery_key(
+    recovery_public_key: &[u8; KEY_LEN],
+    context: &[u8],
+    secret: &[u8],
+) -> Result<Vec<u8>, HpkeError> {
+    let (enc, mut ctx) = hpke::setup_base_sender(recovery_public_key, BACKUP_WRAP_LABEL)?;
+    let mut out = enc.to_vec();
+    out.extend(ctx.seal(context, secret));
+    Ok(out)
 }
 
 /// Whether `typed` is the Recovery Key `kept` was derived from, in constant time.
@@ -345,7 +348,8 @@ mod tests {
 
     #[test]
     fn the_backup_wrap_key_wraps_a_secret_only_its_own_recovery_key_unwraps() {
-        let wrapped = key().backup_wrap_key().wrap(b"ctx", b"backup private key");
+        let public = key().backup_wrap_key().public_key();
+        let wrapped = wrap_to_recovery_key(&public, b"ctx", b"backup private key").unwrap();
         assert_eq!(
             key().backup_wrap_key().unwrap(b"ctx", &wrapped).unwrap(),
             b"backup private key"

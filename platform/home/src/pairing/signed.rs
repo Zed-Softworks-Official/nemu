@@ -206,6 +206,7 @@ pub async fn authorize_and_bind(
         .map_err(|error| Error::internal(format!("db pool error: {error}")))?;
     let authorized = {
         let binding = binding.clone();
+        let controller_id = state.identity.controller_id.clone();
         conn.interact(move |conn| {
             conn.transaction(|conn| -> Result<Authorized, PairingError> {
                 let (member, method) =
@@ -220,7 +221,7 @@ pub async fn authorize_and_bind(
                 let access_client_id =
                     bind_access_client_on(conn, &member, &binding, &serde_json::json!(method))?;
                 let recovery_key = if method == "first_owner_claim" {
-                    Some(recovery_key::create_on(conn).map_err(Error::internal)?)
+                    Some(recovery_key::create_on(conn, &controller_id).map_err(Error::internal)?)
                 } else {
                     None
                 };

@@ -128,6 +128,7 @@ pub async fn remove_member(
         .collect();
     let deleted = delete_member(
         &state.db,
+        &state.identity.controller_id,
         id,
         Some(AuditWrite {
             kind: AuditKind::MembershipChange,
@@ -146,11 +147,102 @@ pub async fn remove_member(
     for access_client in access_clients {
         state.drop_access_client(access_client);
     }
+    crate::backup_key::announce(state)
+        .await
+        .map_err(Error::internal)?;
     if deleted {
         Ok(())
     } else {
         Err(Error::not_found("not_found", "Member not found"))
     }
+}
+
+/// Makes a Membership an Owner or a Member (ADR-0006). Owner-only. The last
+/// Owner can't be demoted. Demoting an Owner makes the next Backup key
+/// generation in the same transaction, so the demoted Account's Access
+/// Clients never hold the key new backups use (ADR-0050). Promoting one
+/// changes no key: the new Owner's Access Clients fetch the current one.
+pub async fn set_member_role(
+    state: &Home,
+    auth: &AuthenticatedClient,
+    member_id: &str,
+    role: &str,
+) -> Result<MemberResource> {
+    use crate::db::schema::members;
+    use diesel::prelude::*;
+
+    let actor = require_owner(state, auth).await?;
+    let id = Uuid::parse_str(member_id)
+        .map_err(|_| Error::bad_request("invalid_id", "member id must be a UUID"))?;
+    if role != "owner" && role != "member" {
+        return Err(Error::bad_request(
+            "invalid_role",
+            "A Membership's role is owner or member",
+        ));
+    }
+    let role = role.to_string();
+    let controller_id = state.identity.controller_id.clone();
+    let conn = state
+        .db
+        .get()
+        .await
+        .map_err(|e| Error::internal(format!("db pool error: {e}")))?;
+    let updated = conn
+        .interact(move |conn| {
+            conn.transaction(|conn| -> Result<Member, PairingError> {
+                // Locked so two Owners demoting each other can't both pass
+                // the last-Owner check.
+                let owners = members::table
+                    .filter(members::role.eq("owner"))
+                    .filter(members::status.eq("active"))
+                    .select(members::id)
+                    .for_update()
+                    .load::<Uuid>(conn)?;
+                let target = members::table
+                    .find(id)
+                    .for_update()
+                    .first::<Member>(conn)
+                    .optional()?
+                    .ok_or_else(|| Error::not_found("not_found", "Member not found"))?;
+                if target.role == role {
+                    return Ok(target);
+                }
+                let demoting = target.role == "owner";
+                if demoting && owners.iter().all(|owner| *owner == target.id) {
+                    return Err(
+                        Error::forbidden("last_owner", "Cannot demote the last owner").into(),
+                    );
+                }
+                let updated = diesel::update(members::table.find(id))
+                    .set(members::role.eq(&role))
+                    .get_result::<Member>(conn)?;
+                audit::insert_on(
+                    conn,
+                    &AuditWrite {
+                        kind: AuditKind::MembershipChange,
+                        actor_user_id: actor.user_id.clone(),
+                        summary: format!("made {} {}", target.email, role),
+                        detail: serde_json::json!({
+                            "action": "set_role",
+                            "memberId": target.id,
+                            "email": target.email,
+                            "from": target.role,
+                            "role": role,
+                        }),
+                    },
+                )?;
+                if demoting {
+                    crate::backup_key::rotate_on(conn, &controller_id).map_err(Error::internal)?;
+                }
+                Ok(updated)
+            })
+        })
+        .await
+        .map_err(|e| Error::internal(format!("db interact error: {e}")))??;
+    crate::backup_key::announce(state)
+        .await
+        .map_err(Error::internal)?;
+    Ok(MemberResource::from(&updated))
 }
 
 /// Where a pairing without a Pairing code gets its authority (ADR-0039).

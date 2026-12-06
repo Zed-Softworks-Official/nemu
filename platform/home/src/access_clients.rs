@@ -70,10 +70,13 @@ pub async fn revoke_household_access_client(
     }
 
     let audit = Some(revocation_audit(auth, id, &target.label));
-    let deleted = delete_access_client(&state.db, id, audit)
+    let deleted = delete_access_client(&state.db, &state.identity.controller_id, id, audit)
         .await
         .map_err(Error::internal)?;
     state.drop_access_client(id);
+    crate::backup_key::announce(state)
+        .await
+        .map_err(Error::internal)?;
 
     if deleted { Ok(()) } else { Err(not_found()) }
 }

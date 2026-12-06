@@ -8,6 +8,10 @@ The Backup key is held by the Controller, by every Owner Access Client, and in a
 
 An Access Client receives the Backup key when it pairs as an Owner or when its Account becomes an Owner. When an Owner Membership ends or an Owner Access Client is revoked, the Controller generates a new Backup key, takes a Cloud backup with it straight away, and then deletes the Cloud backups under the old key. Local backup files already saved stay readable with the old key, and the dashboard says so. An Owner can replace the Recovery Key over a Local link. New backups then open only with the new key, and old files still open with the old one.
 
+### How Core keeps and hands out the Backup key
+
+Decided in NEM-461. Each generation is an X25519 key pair. Core keeps every generation it made, wrapped to the Recovery Key when the Home has one (ADR-0012). It makes generation 1 at the First-Owner claim, or at start for a Home claimed earlier, and the next one in the same transaction that ends an Owner Membership, demotes an Owner (an Owner-only role change, which can't demote the last Owner) or revokes an Owner's Access Client. Owner Access Clients fetch the current key with a Local-link-only request each time they reach the Home on a Local link, and drop it when Core says they are no longer an Owner. Delivery is a request rather than a push in the pair reply, so pairing as an Owner and becoming one later work the same way, and the key never goes through the Relay, even sealed.
+
 ## Considered options
 
 - **A separate backup password.** Rejected. Owners would have one more secret to lose next to the Recovery Key.

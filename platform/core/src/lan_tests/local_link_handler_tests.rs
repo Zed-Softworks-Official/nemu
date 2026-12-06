@@ -146,7 +146,11 @@ async fn the_first_account_on_a_local_link_claims_the_home_while_its_window_is_o
 
 /// A signed run on a Local link that keeps the pair request's reply key, as
 /// the Access Client does: Core's whole reply, and the key.
-async fn pair_keeping_reply_key(home: &Home, seed: u8, token: &str) -> (Value, [u8; 32]) {
+pub(super) async fn pair_keeping_reply_key(
+    home: &Home,
+    seed: u8,
+    token: &str,
+) -> (Value, [u8; 32]) {
     let (signing, keys) = new_keys(seed);
     let start = handshake(home, json!({ "type": "startPairing" })).await;
     let started = started_from(home, &start);
@@ -156,7 +160,7 @@ async fn pair_keeping_reply_key(home: &Home, seed: u8, token: &str) -> (Value, [
 }
 
 /// Every setting the Controller keeps, as text.
-async fn kept_settings(home: &Home) -> String {
+pub(super) async fn kept_settings(home: &Home) -> String {
     use diesel::prelude::*;
     use nemu_db::schema::settings;
     let conn = home.state.db.get().await.unwrap();
@@ -175,7 +179,7 @@ async fn kept_settings(home: &Home) -> String {
 }
 
 /// Every way a key's bytes might be written down.
-fn spellings(bytes: &[u8]) -> Vec<String> {
+pub(super) fn spellings(bytes: &[u8]) -> Vec<String> {
     vec![hex::encode(bytes), b64url_encode(bytes)]
 }
 
@@ -390,8 +394,8 @@ fn known_recovery_key() -> String {
 }
 
 /// Has the Home keep [`known_recovery_key`], as a First-Owner claim would.
-async fn keep_recovery_key(home: &Home) -> String {
-    nemu_home::test_support::keep_recovery_key(&home.state.db, &RecoveryKey::from_bytes([7; 20]))
+pub(super) async fn keep_recovery_key(home: &Home) -> String {
+    nemu_home::test_support::keep_recovery_key(&home.state, &RecoveryKey::from_bytes([7; 20]))
         .await;
     known_recovery_key()
 }
@@ -399,7 +403,7 @@ async fn keep_recovery_key(home: &Home) -> String {
 /// Recovery Key recovery on a Local link: a CPace run, then its key
 /// exchange with the Account's token sealed to the run's signed start, then
 /// its confirmation.
-async fn try_recover(
+pub(super) async fn try_recover(
     home: &Home,
     recovery_key: &str,
     seed: u8,
