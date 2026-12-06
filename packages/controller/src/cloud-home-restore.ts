@@ -65,7 +65,7 @@ export type OwnedHomeRestoreResult =
 
 export type RestoreOwnedCloudBackupInput = Omit<
     RestoreHomeFromCloudInput,
-    'backupId' | 'key'
+    'backupId' | 'homeControllerId' | 'key'
 > & {
     backup: RestorableCloudBackup
     /** This device's Backup keys; see `syncBackupKey`. */
@@ -100,6 +100,7 @@ export async function restoreHomeFromOwnedCloudBackup(
         const result = await restoreHomeFromCloudBackup({
             ...rest,
             backupId: backup.backupId,
+            homeControllerId: backup.controllerId,
             key,
         })
         if (result.state === 'restored') {

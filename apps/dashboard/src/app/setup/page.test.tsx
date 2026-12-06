@@ -499,8 +499,11 @@ describe('SetupPage', () => {
             expect(input?.controllerId).toBe(HOME)
             expect(input?.previousControllerRetired).toBe(true)
             expect(input?.key).toEqual({ recoveryKey: 'KEY0-KEY0' })
-            await input?.openLink()
+            await input?.openLink(HOME)
             expect(linkedTo()).toEqual([HOME])
+            // The restored Home answers as the backup's Controller.
+            await input?.openLink(GARAGE)
+            expect(linkedTo()).toEqual([HOME, GARAGE])
             // The restored Controller is the old Home's, under its ID.
             expect(getRememberedControllerId()).toBe(GARAGE)
             expect(network.pair).not.toHaveBeenCalled()

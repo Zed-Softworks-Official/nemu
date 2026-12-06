@@ -29,6 +29,7 @@ import {
     x25519PublicKey,
 } from '@nemu/protocol/relay-crypto'
 import type { FakeCloud } from './fake-cloud.ts'
+import { readBackupHeader } from './home-backups.ts'
 
 type Keys = { signingKey: Uint8Array; encryptionKey: Uint8Array }
 
@@ -91,6 +92,21 @@ export type FakeHomeRestoreAnswer =
     | { refuse: string; platformVersion?: string }
     /** Accepts it, then the restore fails and the Controller comes back unclaimed. */
     | { fail: string }
+    /**
+     * Accepts it, and the restored Home starts, then fails the Archiver's
+     * health gate: the unclaimed Controller comes back.
+     */
+    | { gateFails: string }
+
+function failedRestore(startedAt: number, code: string): RestoreOutcome {
+    return {
+        state: 'failed',
+        startedAt,
+        finishedAt: startedAt,
+        code,
+        message: code,
+    }
+}
 
 function bytes(value: unknown): Uint8Array {
     const decoded = typeof value === 'string' ? b64urlDecode(value) : null
@@ -138,6 +154,21 @@ export class FakePairingController {
     readonly homeRestores: FakeHomeRestore[] = []
     /** The last restore's outcome, as the Archiver keeps it. */
     homeRestoreOutcome: RestoreOutcome | null = null
+    /**
+     * The Controller a new link reaches: once a restore restarts Core, the
+     * restored Home answers as the backup's Controller.
+     */
+    answersAs: string
+    /**
+     * How many outcome reads a restored Home answers `running` for, during
+     * the Archiver's health gate.
+     */
+    healthGateReads = 0
+    private gate: {
+        reads: number
+        startedAt: number
+        end: RestoreOutcome
+    } | null = null
     private upload: {
         id: string
         key: RestoreKey | null
@@ -159,6 +190,7 @@ export class FakePairingController {
         this.signingKey = ed25519PublicKey(this.signingSecret)
         this.controllerId =
             options.controllerId ?? deriveControllerId(this.signingKey)
+        this.answersAs = this.controllerId
         this.encryptionKey = x25519PublicKey(this.encryptionSecret)
         this.advertised = options.advertisedKeys ?? {
             signingKey: this.signingKey,
@@ -219,15 +251,15 @@ export class FakePairingController {
             case 'uploadHomeRestorePiece':
                 return this.uploadHomeRestorePiece(message)
             case 'getHomeRestoreOutcome':
-                if (this.claimed) throw new Refusal('home_claimed')
+                this.requireUnclaimedOrHomeRestored()
                 return {
                     type: 'restoreOutcome',
-                    restore: this.homeRestoreOutcome,
+                    restore: this.readRestoreOutcome(),
                 }
             case 'beginHomeCloudRestore':
                 return this.beginHomeCloudRestore(message)
             case 'getHomeCloudRestoreProgress':
-                if (this.claimed) throw new Refusal('home_claimed')
+                this.requireUnclaimedOrHomeRestored()
                 return {
                     type: 'cloudRestoreProgress',
                     progress: this.cloudRestoreProgress,
@@ -318,6 +350,29 @@ export class FakePairingController {
         }
     }
 
+    /** A Home a Restore a Home brought tells how it went to anyone. */
+    private requireUnclaimedOrHomeRestored() {
+        if (this.claimed && this.homeRestoreOutcome === null) {
+            throw new Refusal('home_claimed')
+        }
+    }
+
+    /** The outcome, ending the health gate once its reads are up. */
+    private readRestoreOutcome(): RestoreOutcome | null {
+        const gate = this.gate
+        if (!gate) return this.homeRestoreOutcome
+        gate.reads -= 1
+        if (gate.reads <= 0) {
+            this.gate = null
+            this.homeRestoreOutcome = gate.end
+            if (gate.end.state === 'failed') {
+                this.claimed = false
+                this.answersAs = this.controllerId
+            }
+        }
+        return { state: 'running', startedAt: gate.startedAt }
+    }
+
     private beginHomeRestore(
         runId: string,
         sealedKey: Parameters<typeof openRestoreKey>[0] | undefined,
@@ -353,7 +408,11 @@ export class FakePairingController {
             this.cloudRestoreProgress = { state: 'downloading', received: 0 }
             setTimeout(() => {
                 try {
-                    this.finishHomeRestore(key, download.file)
+                    this.finishHomeRestore(
+                        key,
+                        download.file,
+                        download.controllerId
+                    )
                 } catch (error) {
                     const code = (error as Refusal).code
                     this.cloudRestoreProgress = {
@@ -426,7 +485,9 @@ export class FakePairingController {
             at += piece.length
         }
         const answer = this.homeRestoreAnswer
-        this.finishHomeRestore(upload.key, file)
+        const header = readBackupHeader(file)
+        if (!header) throw new Refusal('not_a_backup')
+        this.finishHomeRestore(upload.key, file, header.controllerId)
         // Core stops before it answers: the link gives up waiting.
         if (answer === 'unanswered') return await new Promise(() => {})
         return { type: 'restoreProgress', state: 'started' }
@@ -436,7 +497,11 @@ export class FakePairingController {
      * The Archiver takes a Home to restore: it records the restore and its
      * outcome, or refuses before anything stops.
      */
-    private finishHomeRestore(key: RestoreKey | null, file: Uint8Array) {
+    private finishHomeRestore(
+        key: RestoreKey | null,
+        file: Uint8Array,
+        homeControllerId: string
+    ) {
         const answer = this.homeRestoreAnswer
         const startedAt = ++this.restoreRuns
         if (typeof answer === 'object' && 'refuse' in answer) {
@@ -447,23 +512,32 @@ export class FakePairingController {
             )
         }
         this.homeRestores.push({ key, file })
-        if (typeof answer === 'object') {
-            this.homeRestoreOutcome = {
-                state: 'failed',
+        if (typeof answer === 'object' && 'fail' in answer) {
+            this.homeRestoreOutcome = failedRestore(startedAt, answer.fail)
+            this.cloudRestoreProgress = null
+            return
+        }
+        // Core restarts as the restored Home.
+        this.claimed = true
+        this.answersAs = homeControllerId
+        const restored: RestoreOutcome = {
+            state: 'restored',
+            startedAt,
+            finishedAt: startedAt,
+            platformVersion: '0.4.0',
+            migrated: false,
+        }
+        const gateFails = typeof answer === 'object' ? answer.gateFails : null
+        const reads = Math.max(this.healthGateReads, gateFails ? 1 : 0)
+        if (reads > 0) {
+            this.gate = {
+                reads,
                 startedAt,
-                finishedAt: startedAt,
-                code: answer.fail,
-                message: answer.fail,
+                end: gateFails ? failedRestore(startedAt, gateFails) : restored,
             }
+            this.homeRestoreOutcome = { state: 'running', startedAt }
         } else {
-            this.claimed = true
-            this.homeRestoreOutcome = {
-                state: 'restored',
-                startedAt,
-                finishedAt: startedAt,
-                platformVersion: '0.4.0',
-                migrated: false,
-            }
+            this.homeRestoreOutcome = restored
         }
         this.cloudRestoreProgress = null
     }

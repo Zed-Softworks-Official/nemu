@@ -120,7 +120,7 @@ export class FakeCloud {
     redeem(
         url: string,
         controllerId: string
-    ): { file: Uint8Array } | { code: string } {
+    ): { file: Uint8Array; controllerId: string } | { code: string } {
         if (this.failDownloads) return { code: this.failDownloads }
         const grant =
             this.grants[Number(new URL(url).searchParams.get('grant'))]
@@ -134,7 +134,9 @@ export class FakeCloud {
         }
         grant.redeemedBy = controllerId
         const stored = this.backups.find((b) => b.backupId === grant.backupId)
-        return stored ? { file: stored.file } : { code: 'grant_not_found' }
+        return stored
+            ? { file: stored.file, controllerId: stored.controllerId }
+            : { code: 'grant_not_found' }
     }
 
     private call(name: string, args: Record<string, string | undefined>) {

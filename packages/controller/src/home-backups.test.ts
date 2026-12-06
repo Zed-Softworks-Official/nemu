@@ -315,7 +315,12 @@ describe('Restore a Home on an unclaimed Controller', () => {
     function unclaimed() {
         const pairing = new FakePairingController()
         const core = new FakeLinkController({ pairing })
-        const openLink = async () => {
+        // As on a real Local link, a link opens only to the Controller asked
+        // for: the restored Home answers as the backup's.
+        const openLink = async (controllerId: string) => {
+            if (controllerId !== pairing.answersAs) {
+                throw new ApiError('not_on_home_network', 'Not on this network')
+            }
             const link = new LocalLink(dataChannelPipe(core.connect()), {
                 handshakeTimeoutMs: 50,
             })
@@ -325,9 +330,13 @@ describe('Restore a Home on an unclaimed Controller', () => {
         return { pairing, openLink }
     }
 
-    const file = new Uint8Array(17).map((_, i) => i)
+    const file = backupFile({
+        controllerId: 'old-home',
+        keyGeneration: 1,
+        publicKey: x25519PublicKey(crypto.getRandomValues(new Uint8Array(32))),
+    })
 
-    it('restores the file with the key sealed to the Controller', async () => {
+    it('restores the file with the key sealed to the Controller, and reads the outcome from the restored Home', async () => {
         const { pairing, openLink } = unclaimed()
         const backupKey = crypto.getRandomValues(new Uint8Array(32))
 
@@ -361,6 +370,45 @@ describe('Restore a Home on an unclaimed Controller', () => {
         assert.deepEqual(pairing.homeRestores[0]?.key, {
             recoveryKey: RECOVERY_KEY,
         })
+    })
+
+    it('waits out the restored Home’s health gate before calling it restored', async () => {
+        const { pairing, openLink } = unclaimed()
+        pairing.healthGateReads = 3
+
+        const result = await restoreHomeOverLocalLink({
+            previousControllerRetired: true,
+            controllerId: pairing.controllerId,
+            openLink,
+            file,
+            key: null,
+            ...fast,
+        })
+
+        assert.deepEqual(result, { state: 'restored' })
+        assert.equal(pairing.homeRestoreOutcome?.state, 'restored')
+    })
+
+    it('reports a restored Home that failed its health gate and brought the unclaimed Controller back', async () => {
+        const { pairing, openLink } = unclaimed()
+        pairing.homeRestoreAnswer = { gateFails: 'health_gate_failed' }
+        pairing.healthGateReads = 2
+
+        const result = await restoreHomeOverLocalLink({
+            previousControllerRetired: true,
+            controllerId: pairing.controllerId,
+            openLink,
+            file,
+            key: null,
+            ...fast,
+        })
+
+        assert.equal(result.state, 'failed')
+        assert.equal(
+            result.state === 'failed' ? result.code : null,
+            'health_gate_failed'
+        )
+        assert.equal(pairing.answersAs, pairing.controllerId)
     })
 
     it('reports a restore that failed and left the Controller unclaimed', async () => {
@@ -430,7 +478,8 @@ describe('Restore a Home on an unclaimed Controller', () => {
             restoreHomeOverLocalLink({
                 previousControllerRetired: true,
                 controllerId: 'ctl_someone_else',
-                openLink,
+                // A link that reaches another Controller than the one asked for.
+                openLink: () => openLink(pairing.answersAs),
                 file,
                 key: { recoveryKey: RECOVERY_KEY },
                 ...fast,
