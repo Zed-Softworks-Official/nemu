@@ -313,6 +313,14 @@ pub async fn last_restore(home: &Home) -> Result<Option<LastRestore>, ArchiverEr
 }
 
 /// [`last_restore`], from `archiver`.
+/// Whether the Archiver answers its ping, asked off the runtime.
+pub async fn answers(archiver: &Arc<dyn ArchiverControl>) -> bool {
+    let archiver = Arc::clone(archiver);
+    tokio::task::spawn_blocking(move || archiver.answers())
+        .await
+        .unwrap_or(false)
+}
+
 pub async fn last_restore_from(
     archiver: &Arc<dyn ArchiverControl>,
 ) -> Result<Option<LastRestore>, ArchiverError> {
