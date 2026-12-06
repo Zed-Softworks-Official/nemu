@@ -18,7 +18,7 @@ import { FakeLinkController } from './transports/fake-local-link.ts'
 import { dataChannelPipe } from './transports/link-pipes.ts'
 import { LocalLink } from './transports/local-link.ts'
 
-const RECOVERY_KEY = 'test-recovery-key'
+const RECOVERY_KEY = '765C-3ERV-BDBS-J98F-43XC-4NJB-JYVR-8GV1' // gitleaks:allow (a fixed test Recovery Key)
 const TOKEN = 'user_owner'
 
 const links: LocalLink[] = []
@@ -147,8 +147,26 @@ describe('Recovery Key pairing on a Local link', () => {
         assert.ok(!sent(lan).includes('exchangePairingKeys'))
     })
 
+    it('refuses what is not a Recovery Key before it starts a run', async () => {
+        const lan = await home()
+        const keyStore = createMemoryAccessClientKeyStore()
+
+        await assert.rejects(
+            pairWithRecoveryKey(lan, {
+                ...identity,
+                recoveryKey: 'not a recovery key',
+                keyStore,
+            }),
+            { code: 'invalid_recovery_key' }
+        )
+        // No run, so no guess spent.
+        assert.deepEqual(sent(lan), [])
+    })
+
     it('refuses a Controller that does not know the key, and keeps nothing', async () => {
-        const lan = await home({ recoveryKey: 'another-recovery-key' })
+        const lan = await home({
+            recoveryKey: '0000-0000-0000-0000-0000-0000-0000-0000',
+        })
         const keyStore = createMemoryAccessClientKeyStore()
 
         await assert.rejects(

@@ -296,8 +296,9 @@ const IDENTITY_EPOCH = 3
 
 function pairingVectors(controller: Party, accessClient: Party) {
     const sid = seed('pairing/sid').slice(0, 16)
+    const code = '482019'
     const ctx: PairingContext = {
-        code: '482019',
+        prs: utf8Encode(code),
         controllerId: CONTROLLER_ID,
         sid,
     }
@@ -318,7 +319,7 @@ function pairingVectors(controller: Party, accessClient: Party) {
     responder.confirm(outcome.tagA)
 
     const wrongCode = new CpaceResponder(
-        { ...ctx, code: '482018' },
+        { ...ctx, prs: utf8Encode('482018') },
         publicKeys(controller),
         initiator.message,
         responderScalar
@@ -328,7 +329,7 @@ function pairingVectors(controller: Party, accessClient: Party) {
     // An Access Client that guessed the wrong code computes its tag from its
     // own view of the run; the Controller must refuse it.
     const guesser = new CpaceInitiator(
-        { ...ctx, code: '000000' },
+        { ...ctx, prs: utf8Encode('000000') },
         publicKeys(accessClient),
         initiatorScalar
     )
@@ -356,7 +357,7 @@ function pairingVectors(controller: Party, accessClient: Party) {
 
     return {
         accepted: {
-            code: ctx.code,
+            code,
             controllerId: ctx.controllerId,
             sid: hexEncode(sid),
             initiatorScalar: hexEncode(initiatorScalar),

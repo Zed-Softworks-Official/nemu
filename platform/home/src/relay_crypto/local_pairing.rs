@@ -52,6 +52,7 @@ use serde::{Deserialize, Serialize};
 
 use super::hpke;
 use super::public_keys::{acceptable_encryption_key, acceptable_signing_key};
+use super::recovery_key;
 use super::wire::{b64url_decode, b64url_decode_32, b64url_encode, lv_cat, lv_split};
 
 pub(crate) const START_LABEL: &[u8] = b"nemu-pairing-start-v1";
@@ -207,6 +208,20 @@ pub fn seal_with_ikm(
     access_client_key: &SigningKey,
     ikm_e: &[u8],
 ) -> Result<SealedPairRequest, PairRequestRejection> {
+    seal_keeping_reply_key_with_ikm(start, request, access_client_key, ikm_e)
+        .map(|(sealed, _)| sealed)
+}
+
+/// [`seal_with_ikm`], also returning the key the Controller encrypts the
+/// First-Owner claim's Recovery Key under: exported from the request's HPKE
+/// context ([`recovery_key::FIRST_OWNER_EXPORT`]), so only this Access
+/// Client and the Controller know it.
+pub fn seal_keeping_reply_key_with_ikm(
+    start: &PairingStart<'_>,
+    request: &PairRequest,
+    access_client_key: &SigningKey,
+    ikm_e: &[u8],
+) -> Result<(SealedPairRequest, [u8; 32]), PairRequestRejection> {
     if !request.in_bounds() {
         return Err(PairRequestRejection::Malformed);
     }
@@ -220,11 +235,16 @@ pub fn seal_with_ikm(
         &start_message(start),
         &encode_payload(start, request, &proof),
     );
-    Ok(SealedPairRequest {
-        run_id: start.run_id.to_string(),
-        enc: b64url_encode(&enc),
-        ciphertext: b64url_encode(&ciphertext),
-    })
+    let mut reply_key = [0u8; 32];
+    ctx.export(recovery_key::FIRST_OWNER_EXPORT, &mut reply_key);
+    Ok((
+        SealedPairRequest {
+            run_id: start.run_id.to_string(),
+            enc: b64url_encode(&enc),
+            ciphertext: b64url_encode(&ciphertext),
+        },
+        reply_key,
+    ))
 }
 
 /// Opens an untrusted request against the run this Controller started and
@@ -235,6 +255,16 @@ pub(crate) fn open(
     start: &PairingStart<'_>,
     controller_encryption_secret: &[u8; 32],
 ) -> Result<PairRequest, PairRequestRejection> {
+    open_keeping_reply_key(sealed, start, controller_encryption_secret).map(|(request, _)| request)
+}
+
+/// [`open`], also returning the reply key of
+/// [`seal_keeping_reply_key_with_ikm`].
+pub(crate) fn open_keeping_reply_key(
+    sealed: &SealedPairRequest,
+    start: &PairingStart<'_>,
+    controller_encryption_secret: &[u8; 32],
+) -> Result<(PairRequest, [u8; 32]), PairRequestRejection> {
     if !(1..=MAX_ID_BYTES).contains(&sealed.run_id.len()) {
         return Err(PairRequestRejection::Malformed);
     }
@@ -243,8 +273,13 @@ pub(crate) fn open(
     }
     let enc = b64url_decode_32(&sealed.enc).ok_or(PairRequestRejection::Malformed)?;
     let ciphertext = b64url_decode(&sealed.ciphertext).ok_or(PairRequestRejection::Malformed)?;
+    let mut reply_key = [0u8; 32];
     let payload = hpke::setup_base_receiver(&enc, controller_encryption_secret, REQUEST_INFO)
-        .and_then(|mut ctx| ctx.open(&start_message(start), &ciphertext))
+        .and_then(|mut ctx| {
+            let payload = ctx.open(&start_message(start), &ciphertext)?;
+            ctx.export(recovery_key::FIRST_OWNER_EXPORT, &mut reply_key);
+            Ok(payload)
+        })
         .map_err(|_| PairRequestRejection::DecryptFailed)?;
 
     let parts = lv_split(&payload).ok_or(PairRequestRejection::Malformed)?;
@@ -299,7 +334,7 @@ pub(crate) fn open(
             &Signature::from_bytes(&proof),
         )
         .map_err(|_| PairRequestRejection::BadSignature)?;
-    Ok(request)
+    Ok((request, reply_key))
 }
 
 /// The Access Client's side of a Recovery Key run's token, with the HPKE

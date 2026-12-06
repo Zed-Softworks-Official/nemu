@@ -11,15 +11,18 @@ use chrono::{Duration, Utc};
 use serde_json::{Value, json};
 
 use super::fixture::{CONTROLLER_ID, Client, Home, identity_body, new_keys, pair};
-use super::local_pairing_tests::{Started, expired_token, seal, started_from, token};
+use super::local_pairing_tests::{
+    Started, expired_token, seal, seal_keeping_reply_key, started_from, token,
+};
 use super::routing_tests::{FakeConvex, drain, routed_home, routing};
 use super::system_status_tests::{household, request_on};
 use nemu_home::pairing::claim::{self, ClaimStatus};
-use nemu_home::pairing::exchange::{MAX_RECOVERY_ATTEMPTS, RECOVERY_KEY_SETTING};
+use nemu_home::pairing::exchange::MAX_RECOVERY_ATTEMPTS;
 use nemu_home::relay_crypto::cpace::{CpaceError, Initiator, PairingContext, PartyKeys};
 use nemu_home::relay_crypto::grant::verify_grant;
 use nemu_home::relay_crypto::local_pairing;
 use nemu_home::relay_crypto::projection::MembershipRoutingState;
+use nemu_home::relay_crypto::recovery_key::{self, RecoveryKey};
 use nemu_home::relay_crypto::wire::{b64url_decode, b64url_encode};
 use nemu_relay::handler::{RequestPath, handle_handshake};
 
@@ -139,6 +142,111 @@ async fn the_first_account_on_a_local_link_claims_the_home_while_its_window_is_o
         .err()
         .unwrap();
     assert_eq!(code(&refused), "not_a_member", "{refused}");
+}
+
+/// A signed run on a Local link that keeps the pair request's reply key, as
+/// the Access Client does: Core's whole reply, and the key.
+async fn pair_keeping_reply_key(home: &Home, seed: u8, token: &str) -> (Value, [u8; 32]) {
+    let (signing, keys) = new_keys(seed);
+    let start = handshake(home, json!({ "type": "startPairing" })).await;
+    let started = started_from(home, &start);
+    let (request, reply_key) = seal_keeping_reply_key(&started, &signing, &keys, token);
+    let paired = handshake(home, json!({ "type": "pair", "request": request })).await;
+    (paired, reply_key)
+}
+
+/// Every setting the Controller keeps, as text.
+async fn kept_settings(home: &Home) -> String {
+    use diesel::prelude::*;
+    use nemu_db::schema::settings;
+    let conn = home.state.db.get().await.unwrap();
+    conn.interact(|conn| {
+        settings::table
+            .select((settings::key, settings::value))
+            .load::<(String, Value)>(conn)
+    })
+    .await
+    .unwrap()
+    .unwrap()
+    .iter()
+    .map(|(key, value)| format!("{key}={value}"))
+    .collect::<Vec<_>>()
+    .join("\n")
+}
+
+/// Every way a key's bytes might be written down.
+fn spellings(bytes: &[u8]) -> Vec<String> {
+    vec![hex::encode(bytes), b64url_encode(bytes)]
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn the_first_owner_claim_shows_a_recovery_key_once_and_it_recovers_the_owner() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = routed_home().await;
+    let convex = FakeConvex::for_home(&home);
+    claim::open_on_boot(&home.state.db, CONTROLLER_ID, Utc::now())
+        .await
+        .unwrap()
+        .expect("first boot opens the window");
+    let owner_token = token("owner-1", "owner@example.com");
+
+    // The claim's reply carries the Recovery Key, sealed to this pair
+    // request, and opens only for this Access Client.
+    let (claimed, reply_key) = pair_keeping_reply_key(&home, 92, &owner_token).await;
+    assert_eq!(claimed["outcome"], "paired", "{claimed}");
+    let access_client_id = claimed["accessClientId"].as_str().unwrap();
+    let sealed = b64url_decode(claimed["recoveryKey"].as_str().expect("a Recovery Key")).unwrap();
+    let recovery_key =
+        recovery_key::open_for_first_owner(&reply_key, CONTROLLER_ID, access_client_id, &sealed)
+            .expect("the Recovery Key opens under the pair request's reply key");
+    assert!(
+        recovery_key::open_for_first_owner(&[0; 32], CONTROLLER_ID, access_client_id, &sealed)
+            .is_err()
+    );
+    let shown = recovery_key.to_display();
+
+    // The Controller keeps neither the Recovery Key nor its Backup wrap key,
+    // and nothing it sends Convex carries anything derived from it.
+    drain(&home, &convex).await;
+    let sent_to_convex = format!("{:?}", convex.received());
+    let kept = kept_settings(&home).await;
+    let mut secrets = vec![shown.clone(), shown.replace('-', "")];
+    secrets.extend(spellings(recovery_key.as_bytes()));
+    secrets.extend(spellings(recovery_key.backup_wrap_key().expose_for_test()));
+    for secret in &secrets {
+        assert!(
+            !kept.contains(secret.as_str()),
+            "the Controller keeps {secret}"
+        );
+    }
+    secrets.extend(spellings(recovery_key.owner_recovery_secret().as_bytes()));
+    for secret in &secrets {
+        assert!(
+            !sent_to_convex.contains(secret.as_str()),
+            "Convex received {secret}"
+        );
+    }
+
+    // It is shown once: the Owner's next Access Client gets none.
+    let (again, _) = pair_keeping_reply_key(&home, 93, &owner_token).await;
+    assert_eq!(again["outcome"], "paired", "{again}");
+    assert!(again.get("recoveryKey").is_none(), "{again}");
+
+    // From the home network, it authorizes a new Owner Access Client.
+    let wrong = try_recover(
+        &home,
+        &RecoveryKey::generate().to_display(),
+        94,
+        &owner_token,
+    )
+    .await
+    .unwrap_err();
+    assert!(wrong.get("client").is_some(), "{wrong}");
+    let recovered = try_recover(&home, &shown.to_lowercase(), 95, &owner_token)
+        .await
+        .expect("the Recovery Key recovers the Owner");
+    assert_eq!(recovered["membershipId"], claimed["membershipId"]);
 }
 
 #[tokio::test]
@@ -276,6 +384,18 @@ async fn a_members_new_access_client_waits_on_a_local_link_until_their_other_one
     assert_eq!(grant.membership_id, laptop.membership_id);
 }
 
+/// The Recovery Key these tests keep, as the Owner types it.
+fn known_recovery_key() -> String {
+    RecoveryKey::from_bytes([7; 20]).to_display()
+}
+
+/// Has the Home keep [`known_recovery_key`], as a First-Owner claim would.
+async fn keep_recovery_key(home: &Home) -> String {
+    nemu_home::test_support::keep_recovery_key(&home.state.db, &RecoveryKey::from_bytes([7; 20]))
+        .await;
+    known_recovery_key()
+}
+
 /// Recovery Key recovery on a Local link: a CPace run, then its key
 /// exchange with the Account's token sealed to the run's signed start, then
 /// its confirmation.
@@ -323,8 +443,13 @@ async fn try_recover_with(
     assert_eq!(started.run_id, run_id);
     let claims = claims(&started);
     let sid = b64url_decode(run["sid"].as_str().unwrap()).unwrap();
+    // A typed key that doesn't parse still runs, with its text as the
+    // password, so it fails as a wrong key does.
+    let prs = RecoveryKey::parse(recovery_key)
+        .map(|key| key.owner_recovery_secret().as_bytes().to_vec())
+        .unwrap_or_else(|_| recovery_key.as_bytes().to_vec());
     let context = PairingContext {
-        code: recovery_key,
+        prs: &prs,
         controller_id: CONTROLLER_ID,
         sid: &sid,
     };
@@ -375,16 +500,13 @@ async fn the_recovery_key_pairs_only_a_new_owner_access_client_on_a_local_link()
         .await;
     home.member(Some("member-1"), "member@example.com", "member", "active")
         .await;
-    let recovery_key = "ABCD-EFGH-JKLM-NPQR";
     let owner_token = token("owner-1", "owner@example.com");
 
-    let unavailable = try_recover(&home, recovery_key, 18, &owner_token)
+    let unavailable = try_recover(&home, &known_recovery_key(), 18, &owner_token)
         .await
         .unwrap_err();
     assert_eq!(code(&unavailable), "recovery_unavailable", "{unavailable}");
-    nemu_home::identity::write_setting(&home.state.db, RECOVERY_KEY_SETTING, recovery_key)
-        .await
-        .unwrap();
+    let recovery_key = &keep_recovery_key(&home).await;
 
     let member = try_recover(
         &home,
@@ -414,10 +536,7 @@ async fn a_recovery_run_takes_the_pairing_token_only_sealed_to_its_own_start() {
     let home = Home::new().await;
     home.member(Some("owner-1"), "owner@example.com", "owner", "active")
         .await;
-    let recovery_key = "ABCD-EFGH-JKLM-NPQR";
-    nemu_home::identity::write_setting(&home.state.db, RECOVERY_KEY_SETTING, recovery_key)
-        .await
-        .unwrap();
+    let recovery_key = &keep_recovery_key(&home).await;
     let owner_token = token("owner-1", "owner@example.com");
 
     // A token in the clear, as a passive listener on the Local link would
@@ -465,10 +584,7 @@ async fn a_recovery_run_without_a_verified_account_takes_no_guess() {
         .await;
     home.member(Some("member-1"), "member@example.com", "member", "active")
         .await;
-    let recovery_key = "ABCD-EFGH-JKLM-NPQR";
-    nemu_home::identity::write_setting(&home.state.db, RECOVERY_KEY_SETTING, recovery_key)
-        .await
-        .unwrap();
+    let recovery_key = &keep_recovery_key(&home).await;
 
     // The Account is the verified token's, never one the client names. A
     // missing, empty, forged or expired token is refused however often it
@@ -516,10 +632,7 @@ async fn a_wrong_recovery_key_fails_on_the_client_and_runs_out_of_guesses() {
     let home = Home::new().await;
     home.member(Some("owner-1"), "owner@example.com", "owner", "active")
         .await;
-    let recovery_key = "ABCD-EFGH-JKLM-NPQR";
-    nemu_home::identity::write_setting(&home.state.db, RECOVERY_KEY_SETTING, recovery_key)
-        .await
-        .unwrap();
+    let recovery_key = &keep_recovery_key(&home).await;
     let owner_token = token("owner-1", "owner@example.com");
 
     for _ in 0..MAX_RECOVERY_ATTEMPTS {

@@ -41,6 +41,7 @@ pub mod local_link_answer;
 pub mod local_pairing;
 pub mod projection;
 pub mod public_keys;
+pub mod recovery_key;
 pub mod replay;
 pub mod wire;
 

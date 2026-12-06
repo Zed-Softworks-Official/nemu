@@ -12,10 +12,13 @@ import {
     deriveControllerId,
     ed25519PublicKey,
     ed25519Signer,
+    formatRecoveryKey,
     issueGrant,
-    openPairRequest,
+    openPairRequestKeepingReplyKey,
     openRecoveryToken,
+    ownerRecoverySecret,
     type PairingStart,
+    sealFirstOwnerRecoveryKey,
     signPairingStart,
     x25519PublicKey,
 } from '@nemu/protocol/relay-crypto'
@@ -25,8 +28,16 @@ type Keys = { signingKey: Uint8Array; encryptionKey: Uint8Array }
 export type FakePairingControllerOptions = {
     /** Claim this ID instead of the one its key derives. */
     controllerId?: string
-    /** The Recovery Key this Controller's CPace runs are keyed by. */
+    /**
+     * The Recovery Key this Controller's CPace runs are keyed by, as the
+     * Owner types it. A new random one by default.
+     */
     recoveryKey?: string
+    /**
+     * Whether a paired sealed request is a First-Owner claim, whose reply
+     * carries the Recovery Key sealed under the request's reply key.
+     */
+    firstOwnerClaim?: boolean
     /** Answer pairing with these keys instead of the ones it signs with. */
     advertisedKeys?: Keys
     /**
@@ -69,8 +80,10 @@ export class FakePairingController {
     /** Every handshake a Local link carried, in order. */
     readonly handshakes: PairingHandshake[] = []
     pairOutcome: NonNullable<FakePairingControllerOptions['pairOutcome']>
+    /** The Recovery Key, as the Owner types it. */
+    readonly recoveryKey: string
+    firstOwnerClaim: boolean
 
-    private readonly recoveryKey: string
     private readonly advertised: Keys
     private readonly runs = new Map<
         string,
@@ -85,7 +98,10 @@ export class FakePairingController {
     private readonly approvals = new Map<string, FakeApproval>()
 
     constructor(options: FakePairingControllerOptions = {}) {
-        this.recoveryKey = options.recoveryKey ?? 'fake-recovery-key'
+        this.recoveryKey =
+            options.recoveryKey ??
+            formatRecoveryKey(crypto.getRandomValues(new Uint8Array(20)))
+        this.firstOwnerClaim = options.firstOwnerClaim ?? false
         this.pairOutcome = options.pairOutcome ?? 'paired'
         this.signingKey = ed25519PublicKey(this.signingSecret)
         this.controllerId =
@@ -170,9 +186,14 @@ export class FakePairingController {
         const start = this.starts.get(request.runId)
         if (!start) throw new Refusal('pairing_run_not_found')
         this.starts.delete(start.runId)
-        let opened: ReturnType<typeof openPairRequest>
+        let opened: ReturnType<typeof openPairRequestKeepingReplyKey>['request']
+        let replyKey: Uint8Array
         try {
-            opened = openPairRequest(request, start, this.encryptionSecret)
+            ;({ request: opened, replyKey } = openPairRequestKeepingReplyKey(
+                request,
+                start,
+                this.encryptionSecret
+            ))
         } catch {
             throw new Refusal('invalid_pair_request')
         }
@@ -187,10 +208,22 @@ export class FakePairingController {
         const outcome = this.pairOutcome
         if (typeof outcome === 'object') throw new Refusal(outcome.refuse)
         if (outcome === 'paired') {
+            const grant = await this.grantFor(keys, userId)
+            const recoveryKey = this.firstOwnerClaim
+                ? b64urlEncode(
+                      sealFirstOwnerRecoveryKey({
+                          replyKey,
+                          controllerId: this.controllerId,
+                          accessClientId: grant.accessClientId,
+                          recoveryKey: this.recoveryKey,
+                      })
+                  )
+                : undefined
             return {
                 type: 'pairOutcome',
                 outcome: 'paired',
-                ...(await this.grantFor(keys, userId)),
+                ...grant,
+                ...(recoveryKey ? { recoveryKey } : {}),
             }
         }
         const approvalId = crypto.randomUUID()
@@ -275,7 +308,7 @@ export class FakePairingController {
         this.pairingTokens.push(pairingToken)
         run.responder = new CpaceResponder(
             {
-                code: this.recoveryKey,
+                prs: ownerRecoverySecret(this.recoveryKey),
                 controllerId: this.controllerId,
                 sid: run.sid,
             },

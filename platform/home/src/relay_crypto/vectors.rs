@@ -236,7 +236,7 @@ fn pairing_transcript_and_rejections() {
     let v = &vectors["pairing"]["accepted"];
     let sid = h(&v["sid"]);
     let ctx = PairingContext {
-        code: s(&v["code"]),
+        prs: s(&v["code"]).as_bytes(),
         controller_id: s(&v["controllerId"]),
         sid: &sid,
     };

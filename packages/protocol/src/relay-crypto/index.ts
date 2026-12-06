@@ -132,6 +132,7 @@ export {
     MAX_PAIRING_LABEL_BYTES,
     MAX_PAIRING_TOKEN_BYTES,
     openPairRequest,
+    openPairRequestKeepingReplyKey,
     openRecoveryToken,
     PAIR_PROOF_LABEL,
     PAIR_REQUEST_INFO,
@@ -152,6 +153,7 @@ export {
     sealedPairRequestSchema,
     sealedRecoveryTokenSchema,
     sealPairRequest,
+    sealPairRequestKeepingReplyKey,
     sealRecoveryToken,
     signedPairingStartSchema,
     signPairingStart,
@@ -171,6 +173,17 @@ export {
     supersedesProjection,
     verifyMembershipProjection,
 } from './projection.ts'
+export {
+    FIRST_OWNER_EXPORT,
+    formatRecoveryKey,
+    OWNER_RECOVERY_INFO,
+    openFirstOwnerRecoveryKey,
+    ownerRecoverySecret,
+    parseRecoveryKey,
+    RECOVERY_KEY_LENGTH,
+    RecoveryKeyError,
+    sealFirstOwnerRecoveryKey,
+} from './recovery-key.ts'
 export {
     acceptCounter,
     EMPTY_REPLAY_WINDOW,

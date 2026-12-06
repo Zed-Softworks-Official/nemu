@@ -57,9 +57,6 @@ pub(crate) const SID_LEN: usize = 16;
 /// Recovery Key guesses allowed per [`RECOVERY_WINDOW`].
 pub const MAX_RECOVERY_ATTEMPTS: usize = 5;
 pub(crate) const RECOVERY_WINDOW: Duration = Duration::from_secs(60 * 60);
-/// Settings key holding the Recovery Key. Nothing writes it yet: generating
-/// the offline Recovery Key at first-Owner setup is its own roadmap item.
-pub const RECOVERY_KEY_SETTING: &str = "recovery_key";
 
 /// The secret a CPace run is keyed by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
@@ -372,7 +369,10 @@ pub async fn exchange(
     let account = verify_account(state, &pairing_token).await?;
     let secret = match run.secret {
         PairingSecret::RecoveryKey => {
-            let recovery_key = crate::identity::read_setting(&state.db, RECOVERY_KEY_SETTING)
+            // Only the Recovery Key's Owner-recovery derivation is kept
+            // (`pairing::recovery_key`); it is the CPace password both
+            // sides use.
+            let kept = super::recovery_key::owner_recovery_secret(&state.db)
                 .await
                 .map_err(Error::internal)?
                 .ok_or_else(|| {
@@ -385,12 +385,12 @@ pub async fn exchange(
                     "Too many Recovery Key attempts. Try again later.",
                 ));
             }
-            recovery_key
+            kept
         }
     };
 
     let ctx = PairingContext {
-        code: &secret,
+        prs: secret.as_bytes(),
         controller_id: &state.identity.controller_id,
         sid: &run.sid,
     };

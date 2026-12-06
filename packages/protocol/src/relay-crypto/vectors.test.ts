@@ -260,7 +260,11 @@ describe('CPace (draft-irtf-cfrg-cpace-21 B.3)', () => {
 
 describe('pairing', () => {
     const v = fixture.pairing.accepted
-    const ctx = { code: v.code, controllerId: v.controllerId, sid: h(v.sid) }
+    const ctx = {
+        prs: utf8Encode(v.code),
+        controllerId: v.controllerId,
+        sid: h(v.sid),
+    }
 
     it('produces the transcript and confirms both directions', () => {
         const initiator = new CpaceInitiator(

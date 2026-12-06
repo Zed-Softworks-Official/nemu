@@ -1,0 +1,13 @@
+{
+    "key": "398ac1bb1b5b5799250f20fac2564b97b7844361",
+    "shown": "765C-3ERV-BDBS-J98F-43XC-4NJB-JYVR-8GV1",
+    "typed": "765c 3erv bdbs j98f 43xc 4njb jyvr 8gv1",
+    "ownerRecoverySecret": "653a094c12b44ea5b3c87da0c83ac7b6f6f69819f7357f9db205804cfcb2f08f",
+    "backupWrapKey": "982ca0f1712a859ef48e77575a2d7a6f502d5e5ac754aa3f8d752d3fe9522934",
+    "firstOwner": {
+        "replyKey": "d1cb6b6a1d5d2ccbc3f46e5d77fafa802f1a8f2893a5d67128ef8537de0c47a7",
+        "controllerId": "nemu_00000000feedbeef",
+        "accessClientId": "6f1c1d2e-8a39-4c55-9a43-0b1f2c3d4e5f",
+        "sealed": "09e4752036db31af9bdf005a52f2e247a024b2b2e1268b4080c5789471822841f80bc596"
+    }
+}

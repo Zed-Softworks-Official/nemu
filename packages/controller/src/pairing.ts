@@ -17,6 +17,8 @@ import {
     equalBytes,
     GrantError,
     LocalPairingError,
+    ownerRecoverySecret,
+    RecoveryKeyError,
     sealRecoveryToken,
     verifyGrant,
     verifyPairingStart,
@@ -185,6 +187,15 @@ export async function recoverOver(
     input: PairWithRecoveryKeyInput
 ): Promise<AccessClientEnrollment> {
     const { controllerId } = input
+    // The CPace password is the typed key's Owner-recovery derivation. A
+    // typo is refused here, before a run spends one of the Home's guesses.
+    let prs: Uint8Array
+    try {
+        prs = ownerRecoverySecret(input.recoveryKey)
+    } catch (error) {
+        if (error instanceof RecoveryKeyError) throw invalidRecoveryKey()
+        throw error
+    }
     const keys = await input.keyStore.generate()
 
     // A start that names no secret is a signed run (ADR-0039), so a CPace
@@ -204,7 +215,7 @@ export async function recoverOver(
         await requestPairingToken(input.getToken)
     )
     const initiator = new CpaceInitiator(
-        { code: input.recoveryKey, controllerId, sid: decode(run.sid) },
+        { prs, controllerId, sid: decode(run.sid) },
         { signingKey: keys.signingKey, encryptionKey: keys.encryptionKey }
     )
 
