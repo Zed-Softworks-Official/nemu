@@ -1,6 +1,6 @@
 # External crypto review packet
 
-This packet is for the outside reviewer of NEM-124. It covers what to review, the threat model, where each piece lives, the evidence that already passes, and the decisions we want challenged. Everything here describes the code at commit [`85e9801`](https://github.com/Zed-Softworks-Official/nemu/tree/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c). Line numbers and file contents may differ on later commits. The addenda at the end describe later changes: the [Controller registration format](#addendum-controller-registration-v2-nem-338) and [Local links](#addendum-local-links-and-the-signed-answer-nem-332-nem-337).
+This packet is for the outside reviewer of NEM-124. It covers what to review, the threat model, where each piece lives, the evidence that already passes, and the decisions we want challenged. Everything here describes the code at commit [`85e9801`](https://github.com/Zed-Softworks-Official/nemu/tree/85e9801a5b506c6f2fbc9f7cb58ca391cf9d769c). Line numbers and file contents may differ on later commits. The addenda at the end describe later changes: the [Controller registration format](#addendum-controller-registration-v2-nem-338), [Local links](#addendum-local-links-and-the-signed-answer-nem-332-nem-337), [Channel handoff](#addendum-channel-handoff-nem-371-nem-379) and [the Recovery Key and the Backup key](#addendum-the-recovery-key-and-the-backup-key-nem-145-nem-461).
 
 Nemu is a self-hosted smart-home **Controller** (Rust, "Core") on the home network, plus **Access Clients** (a Next.js dashboard and an Expo mobile app) that pair with it. When an Access Client is away from home it reaches the Controller through **Relay**, a mailbox in Convex, a hosted backend. The Controller is the authority for the Home. Convex only routes. The terms used here are defined in [`CONTEXT.md`](../../CONTEXT.md).
 
@@ -249,3 +249,56 @@ Before saving anything, the new dashboard checks that the identity key derives t
 **Code.** Rust: `platform/home/src/relay_crypto/controller_encryption_key.rs`, used by `platform/home/src/pairing/channel_handoff.rs`. TypeScript: `packages/protocol/src/relay-crypto/controller-encryption-key.ts`, checked in `collectChannelHandoff` (`packages/controller`).
 
 **Evidence.** Shared vectors in `packages/protocol/testdata/relay-crypto/vectors.json`: one signed key and four rejections, checked by both languages. The Core LAN tests (`channel_handoff_tests`) cover a swapped key and a wrong identity key.
+
+## Addendum: the Recovery Key and the Backup key (NEM-145, NEM-461)
+
+ADR-0012 and ADR-0050 add two keys the review should cover. The **Recovery Key** is the Owner's offline secret: it authorizes a new Owner Access Client when every Access Client is lost, and it unwraps the Home's Backup key when no Owner device is left. The **Backup key** is the X25519 key pair every Home backup is encrypted to.
+
+**The Recovery Key.** 160 random bits from the OS RNG, shown to the Owner once as 32 Crockford base32 characters in groups of four. Two keys come from it by HKDF-SHA256, with salt `nemu-recovery-key-v1` and the 20 key bytes as input key material:
+
+| Derivation | `info` | Use | What the Controller keeps |
+| --- | --- | --- | --- |
+| Owner recovery | `nemu-recovery-key-owner-recovery-v1` | The CPace password of a Recovery Key recovery run, in place of the Pairing code. The Access Client derives it from the typed key, so the Recovery Key never crosses the wire. Core compares a typed key against it in constant time. | The 32-byte derivation itself, in the `settings` table (`owner_recovery_secret`). |
+| Backup-key wrap | `nemu-recovery-key-backup-wrap-v1` | The IKM of RFC 9180 `DeriveKeyPair` for an X25519 key pair the Backup key is wrapped to. | Only the public half (`recovery_wrap_public_key`). |
+
+A recovery run allows 5 attempts per hour (`MAX_RECOVERY_ATTEMPTS`, `RECOVERY_WINDOW`). The Recovery Key isn't a password, so it has no slow hash: 160 random bits can't be guessed offline.
+
+**Carrying the Recovery Key to the first Owner.** Core makes the Recovery Key inside the First-Owner claim's transaction and sends it once, in the claim's pair reply. A Local link's handshakes aren't sealed (see the Local links addendum), so the reply encrypts it under a key both sides export from the pair request's HPKE context (exporter context `nemu-first-owner-recovery-key-v1`, 32 bytes). The AEAD is ChaCha20-Poly1305 with a zero nonce, since the key is used once, and the AAD is:
+
+```
+lv_cat("nemu-first-owner-recovery-key-payload-v1", controllerId, accessClientId)
+```
+
+Only the Access Client that sealed the pair request and the Controller hold the exported key. Core never stores the reply: a retry is told the key was already sent, and an Owner who lost it replaces the Recovery Key over a Local link.
+
+**The Backup key.** Each generation is an X25519 key pair from the OS RNG. Core keeps every generation's private half in its database, so a Controller with its identity intact restores its own backups. Owner Access Clients fetch the current generation with a Local-link-only request, never over Relay. Core makes the next generation in the same transaction that ends an Owner Membership, demotes an Owner or revokes an Owner Access Client.
+
+**The Backup key's wrap under the Recovery Key.** Each generation's private key is wrapped to the public half of the Backup-key-wrap derivation, with HPKE base mode (the item 2 suite) and `info` `nemu-backup-key-wrap-v1`. The single sealed message has the wrap context as its AAD:
+
+```
+lv_cat("nemu-backup-key-v1", controllerId, u32be(generation))
+```
+
+The wrap is `enc || ciphertext`. Core wraps each new generation as it makes it, and replacing the Recovery Key rewraps the current generation in the same transaction. Older generations keep their old wraps, so backups made before still open with the old Recovery Key. To restore onto new or wiped hardware, Core unwraps with a Recovery Key an Owner types, then checks the unwrapped key against the backup's recorded public key before using it.
+
+**What the Controller can open.** Nothing Core keeps derives the Recovery Key or the wrap's private half, so a copy of Core's database can't unwrap a Backup key wrap. It doesn't need to: Core keeps every Backup key generation in the same database.
+
+**Code.**
+
+| | Rust | TypeScript |
+| --- | --- | --- |
+| Encoding, derivations, the wrap, the first-Owner seal | `platform/home/src/relay_crypto/recovery_key.rs` | `packages/protocol/src/relay-crypto/recovery-key.ts` (`parseRecoveryKey`, `formatRecoveryKey`, `ownerRecoverySecret`, `sealFirstOwnerRecoveryKey`, `openFirstOwnerRecoveryKey`). No wrap: Access Clients never unwrap. |
+| The exported reply key | `platform/home/src/relay_crypto/local_pairing.rs`: `seal_keeping_reply_key_with_ikm`, `open_keeping_reply_key` | `packages/protocol/src/relay-crypto/local-pairing.ts`: `sealPairRequestKeepingReplyKey`, `openPairRequestKeepingReplyKey` |
+| What Core keeps, replacing the Recovery Key | `platform/home/src/pairing/recovery_key.rs` | |
+| Backup key generations, wraps, the restore-key rule | `platform/home/src/backup_key.rs`: `create_next_on`, `rewrap_on`, `restore_key` | |
+
+**Evidence.**
+
+- Shared vectors in `packages/protocol/testdata/relay-crypto/recovery-keys.json`, built by `build-recovery-key-vectors.ts` and checked by both languages: the key's written and typed forms, both derivations and the first-Owner seal.
+- `recovery_key.rs` unit tests: the two derivations differ, a wrap opens only under its own Recovery Key and context, and the first-Owner reply opens only for its Access Client.
+- Core LAN tests (PostgreSQL): `local_link_handler_tests` covers the claim's reply and the recovery attempt limit; `backup_key_tests` covers Owner-only delivery, rotation when an Owner loses access, replacing the Recovery Key, the restore-key rule, and a check that Convex never receives the Backup key or anything derived from the Recovery Key.
+
+**Open items for the review.**
+
+- **An augmented PAKE.** Core keeps the Owner-recovery derivation, which is the CPace password itself. Someone with a copy of Core's database can therefore run a recovery from the Home network, for an Owner Account they can sign in as, without knowing the Recovery Key. ADR-0012 accepts this for now, since database access already gives them the Home, and rejected OPAQUE or SPAKE2+ because it needs a second PAKE implementation in both languages. We want the reviewer's view on whether that holds.
+- **The zero nonce of the first-Owner seal.** It relies on the exported key being used for exactly one message per pair request.
