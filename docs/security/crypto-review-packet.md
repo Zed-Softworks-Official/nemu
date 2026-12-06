@@ -283,6 +283,8 @@ The wrap is `enc || ciphertext`. Core wraps each new generation as it makes it, 
 
 **What the Controller can open.** Nothing Core keeps derives the Recovery Key or the wrap's private half, so a copy of Core's database can't unwrap a Backup key wrap. It doesn't need to: Core keeps every Backup key generation in the same database.
 
+**Restore a Home's key (NEM-146).** Restoring onto an unclaimed Controller runs in its Claim window over a Local link, with no Access grant to seal requests under. The client takes a signed pairing start, verifies it against the Controller ID it discovered, and seals the Backup key or the typed Recovery Key to the start's encryption key with HPKE base mode (the item 2 suite), `info` `nemu-restore-key-v1`, and the start message (the bytes the start's signature covers) as AAD. The plaintext is `lv_cat("nemu-restore-key-payload-v1", nonce, kind, key)`, where `nonce` is the start's and `kind` is `backupKey` or `recoveryKey`. The run is consumed when the key opens. A local backup's file and a restore's file travel over the Local link in pieces under the ordinary sealed requests; Core refuses all of them over the Relay.
+
 **Code.**
 
 | | Rust | TypeScript |
@@ -291,10 +293,12 @@ The wrap is `enc || ciphertext`. Core wraps each new generation as it makes it, 
 | The exported reply key | `platform/home/src/relay_crypto/local_pairing.rs`: `seal_keeping_reply_key_with_ikm`, `open_keeping_reply_key` | `packages/protocol/src/relay-crypto/local-pairing.ts`: `sealPairRequestKeepingReplyKey`, `openPairRequestKeepingReplyKey` |
 | What Core keeps, replacing the Recovery Key | `platform/home/src/pairing/recovery_key.rs` | |
 | Backup key generations, wraps, the restore-key rule | `platform/home/src/backup_key.rs`: `create_next_on`, `rewrap_on`, `restore_key` | |
+| Restore a Home's sealed key | `platform/home/src/relay_crypto/local_pairing.rs`: `seal_restore_key_with_ikm`, `open_restore_key` | `packages/protocol/src/relay-crypto/local-pairing.ts`: `sealRestoreKey`, `openRestoreKey` |
 
 **Evidence.**
 
 - Shared vectors in `packages/protocol/testdata/relay-crypto/recovery-keys.json`, built by `build-recovery-key-vectors.ts` and checked by both languages: the key's written and typed forms, both derivations and the first-Owner seal.
+- Shared vectors in `packages/protocol/testdata/relay-crypto/vectors.json` (`restoreKey`), checked by both languages: a sealed Backup key and Recovery Key open under their own start and fail under another run's.
 - `recovery_key.rs` unit tests: the two derivations differ, a wrap opens only under its own Recovery Key and context, and the first-Owner reply opens only for its Access Client.
 - Core LAN tests (PostgreSQL): `local_link_handler_tests` covers the claim's reply and the recovery attempt limit; `backup_key_tests` covers Owner-only delivery, rotation when an Owner loses access, replacing the Recovery Key, the restore-key rule, and a check that Convex never receives the Backup key or anything derived from the Recovery Key.
 
