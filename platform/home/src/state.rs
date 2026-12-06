@@ -72,6 +72,9 @@ pub struct Home {
     /// The local backup being saved and the restore being uploaded. Memory
     /// only.
     pub home_backups: Arc<crate::home_backups::HomeBackups>,
+    /// Cloud backup's link to Convex, and the Cloud backup or restore in
+    /// progress (NEM-462). The schedule is in PostgreSQL.
+    pub cloud_backups: Arc<crate::cloud_backups::CloudBackups>,
 }
 
 #[derive(Debug, Default)]

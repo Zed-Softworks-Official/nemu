@@ -25,4 +25,5 @@ Decided in NEM-146. Core's table of Backup key generations, private halves inclu
 ## Consequences
 
 - Convex can read four fields of each Cloud backup: creation time, size, Release and Backup key generation (amends ADR-0011).
+- Convex learns which Members of a Home are Owners: the Membership routing projection carries the role, signed by the Controller, and a role change republishes it (amends ADR-0011).
 - Restoring a Cloud backup needs a signed-in Owner Account of that Home to list and fetch it. The Recovery Key decrypts the archive but doesn't stand in for the Account.

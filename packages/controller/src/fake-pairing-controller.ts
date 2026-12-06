@@ -4,7 +4,11 @@
 // core. Core answers the same handshakes; the shared wire vectors tie the
 // two crypto implementations together.
 
-import type { PairingHandshake, RestoreOutcome } from '@nemu/protocol'
+import type {
+    CloudRestoreProgress,
+    PairingHandshake,
+    RestoreOutcome,
+} from '@nemu/protocol'
 import {
     b64urlDecode,
     b64urlEncode,
@@ -24,10 +28,13 @@ import {
     signPairingStart,
     x25519PublicKey,
 } from '@nemu/protocol/relay-crypto'
+import type { FakeCloud } from './fake-cloud.ts'
 
 type Keys = { signingKey: Uint8Array; encryptionKey: Uint8Array }
 
 export type FakePairingControllerOptions = {
+    /** Convex's Cloud backup, for Restore a Home from a Cloud backup. */
+    cloud?: FakeCloud
     /** Claim this ID instead of the one its key derives. */
     controllerId?: string
     /**
@@ -138,12 +145,16 @@ export class FakePairingController {
         bytes: number
     } | null = null
     private restoreRuns = 0
+    private readonly cloud: FakeCloud | null
+    /** A Cloud backup restore before the Archiver took it. */
+    private cloudRestoreProgress: CloudRestoreProgress | null = null
 
     constructor(options: FakePairingControllerOptions = {}) {
         this.recoveryKey =
             options.recoveryKey ??
             formatRecoveryKey(crypto.getRandomValues(new Uint8Array(20)))
         this.firstOwnerClaim = options.firstOwnerClaim ?? false
+        this.cloud = options.cloud ?? null
         this.pairOutcome = options.pairOutcome ?? 'paired'
         this.signingKey = ed25519PublicKey(this.signingSecret)
         this.controllerId =
@@ -212,6 +223,14 @@ export class FakePairingController {
                 return {
                     type: 'restoreOutcome',
                     restore: this.homeRestoreOutcome,
+                }
+            case 'beginHomeCloudRestore':
+                return this.beginHomeCloudRestore(message)
+            case 'getHomeCloudRestoreProgress':
+                if (this.claimed) throw new Refusal('home_claimed')
+                return {
+                    type: 'cloudRestoreProgress',
+                    progress: this.cloudRestoreProgress,
                 }
             default: {
                 const _exhaustive: never = message
@@ -304,6 +323,71 @@ export class FakePairingController {
         sealedKey: Parameters<typeof openRestoreKey>[0] | undefined,
         previousControllerRetired: boolean
     ) {
+        const key = this.openRestoreRun(
+            runId,
+            sealedKey,
+            previousControllerRetired
+        )
+        const id = crypto.randomUUID()
+        this.upload = { id, key, received: [], bytes: 0 }
+        return {
+            type: 'restoreUpload',
+            uploadId: id,
+            pieceBytes: this.restorePieceBytes,
+        }
+    }
+
+    /** Core downloads the Cloud backup itself, then hands it over. */
+    private beginHomeCloudRestore(
+        message: Extract<PairingHandshake, { type: 'beginHomeCloudRestore' }>
+    ) {
+        const key = this.openRestoreRun(
+            message.runId,
+            message.sealedKey,
+            message.previousControllerRetired === true
+        )
+        if (!this.cloud) throw new Refusal('cloud_unavailable')
+        const download = this.cloud.redeem(
+            message.downloadUrl,
+            this.controllerId
+        )
+        if ('code' in download) {
+            this.cloudRestoreProgress = {
+                state: 'failed',
+                code: download.code,
+                message: download.code,
+            }
+        } else {
+            this.cloudRestoreProgress = { state: 'downloading', received: 0 }
+            setTimeout(() => {
+                try {
+                    this.finishHomeRestore(key, download.file)
+                } catch (error) {
+                    const code = (error as Refusal).code
+                    this.cloudRestoreProgress = {
+                        state: 'failed',
+                        code,
+                        message: code,
+                    }
+                }
+            }, 0)
+        }
+        return {
+            type: 'cloudRestoreProgress',
+            progress: { state: 'downloading', received: 0 },
+        }
+    }
+
+    /**
+     * The run's start, checked, and the key sealed to it, opened. The
+     * backup is always another Controller's, so the Owner must have
+     * confirmed that one is retired.
+     */
+    private openRestoreRun(
+        runId: string,
+        sealedKey: Parameters<typeof openRestoreKey>[0] | undefined,
+        previousControllerRetired: boolean
+    ): RestoreKey | null {
         const start = this.starts.get(runId)
         if (!start) throw new Refusal('pairing_run_not_found')
         this.starts.delete(runId)
@@ -321,13 +405,7 @@ export class FakePairingController {
                 throw new Refusal('invalid_restore_key')
             }
         }
-        const id = crypto.randomUUID()
-        this.upload = { id, key, received: [], bytes: 0 }
-        return {
-            type: 'restoreUpload',
-            uploadId: id,
-            pieceBytes: this.restorePieceBytes,
-        }
+        return key
     }
 
     private async uploadHomeRestorePiece(
@@ -361,6 +439,18 @@ export class FakePairingController {
             at += piece.length
         }
         const answer = this.homeRestoreAnswer
+        this.finishHomeRestore(upload.key, file)
+        // Core stops before it answers: the link gives up waiting.
+        if (answer === 'unanswered') return await new Promise(() => {})
+        return { type: 'restoreProgress', state: 'started' }
+    }
+
+    /**
+     * The Archiver takes a Home to restore: it records the restore and its
+     * outcome, or refuses before anything stops.
+     */
+    private finishHomeRestore(key: RestoreKey | null, file: Uint8Array) {
+        const answer = this.homeRestoreAnswer
         const startedAt = ++this.restoreRuns
         if (typeof answer === 'object' && 'refuse' in answer) {
             const { refuse, platformVersion } = answer
@@ -369,7 +459,7 @@ export class FakePairingController {
                 platformVersion ? { platformVersion } : undefined
             )
         }
-        this.homeRestores.push({ key: upload.key, file })
+        this.homeRestores.push({ key, file })
         if (typeof answer === 'object') {
             this.homeRestoreOutcome = {
                 state: 'failed',
@@ -388,9 +478,7 @@ export class FakePairingController {
                 migrated: false,
             }
         }
-        // Core stops before it answers: the link gives up waiting.
-        if (answer === 'unanswered') return await new Promise(() => {})
-        return { type: 'restoreProgress', state: 'started' }
+        this.cloudRestoreProgress = null
     }
 
     private async approvalStatus(approvalId: string) {

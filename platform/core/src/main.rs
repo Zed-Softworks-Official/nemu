@@ -199,6 +199,7 @@ async fn main() {
         approvals: Arc::default(),
         backup_keys: Arc::default(),
         home_backups: Arc::default(),
+        cloud_backups: Arc::default(),
         account_verifier,
         updater: Arc::new(SocketUpdater::new(config.updater_socket.clone())),
         archiver,
@@ -227,6 +228,16 @@ async fn main() {
     nemu_home::trustworthy_time::spawn(home.clone());
     // Before the MQTT loop, so State triggers see the first state report.
     nemu_home::automations::spawn(home.clone());
+    // Cloud backup goes to the Home's own Convex, never a Canary one.
+    if let Some(link) = &convex {
+        home.cloud_backups.keep(Arc::new(
+            nemu_relay::cloud_backup_link::ConvexCloudBackups::new(
+                &link.site_url,
+                Arc::clone(&link.sessions),
+            ),
+        ));
+    }
+    nemu_home::cloud_backups::spawn(home.clone());
     let relay = RelayState::new(home.clone(), convex);
 
     spawn_mqtt_loop(home.clone(), mqtt_handle, eventloop);

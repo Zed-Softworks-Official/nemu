@@ -5,3 +5,5 @@ Convex may persist identity, Membership routing projections, Controller public i
 Amended by ADR-0044: Convex no longer keeps ACME records, because the Controller has no LAN certificate. It holds short-lived Local link setup offers, which are traffic metadata like Relay envelopes, and an unclaimed Controller's public network only while its Claim window is open.
 
 Amended by ADR-0050: Convex stores encrypted Cloud backups for opted-in Homes on the Supporter Plan or above. It can read each backup's creation time, size, Release and Backup key generation, and nothing about the Home's contents. It issues short-lived grants for uploading and downloading an archive.
+
+Amended by ADR-0050: a Membership routing projection carries the Membership's role, Owner or Member, signed by the Controller like the rest of the projection, so Convex can tell which Accounts' Plans entitle a Home to Cloud backup.

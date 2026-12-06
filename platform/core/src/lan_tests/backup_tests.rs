@@ -81,6 +81,7 @@ impl ArchiverControl for ScriptedArchiver {
                     created_at: 1_700_000_000,
                     key_generation: key.generation,
                     platform_version: "0.4.10".into(),
+                    storage_id: None,
                 })
             }
             _ => Err(ArchiverError::Failed("the disk is full".into())),

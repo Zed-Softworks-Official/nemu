@@ -17,8 +17,8 @@ import {
 // Signed Membership routing projections (ADR-0005, ADR-0011, NEM-133). The
 // Controller is the Membership authority; Convex keeps only the latest
 // signed projection per Membership and routes Relay traffic on it. A row is
-// routing facts plus the Controller's signature, nothing else: no role, name
-// or email. Clients never trust it unsigned; they verify the signature
+// routing facts, the role and the Controller's signature, nothing else: no
+// name or email. Clients never trust it unsigned; they verify the signature
 // against the Controller key they pinned at pairing.
 
 export const membershipRoutingStateValidator = v.union(
@@ -33,15 +33,21 @@ export const signedMembershipProjectionValidator = v.object({
         membershipId: v.string(),
         accountId: v.string(),
         state: membershipRoutingStateValidator,
+        role: v.union(v.literal('owner'), v.literal('member')),
         sequence: v.number(),
         accessClientIds: v.array(v.string()),
     }),
     signature: v.string(),
 })
 
+/**
+ * The route as the Controller signed it, or null for a row signed before
+ * projections named the role, which no longer verifies.
+ */
 export function toSignedProjection(
     route: Doc<'membershipRoutes'>
-): SignedMembershipProjection {
+): SignedMembershipProjection | null {
+    if (route.role === undefined) return null
     return {
         projection: {
             controllerId: route.controllerId,
@@ -49,6 +55,7 @@ export function toSignedProjection(
             membershipId: route.membershipId,
             accountId: route.accountId,
             state: route.state,
+            role: route.role,
             sequence: route.sequence,
             accessClientIds: route.accessClientIds,
         },

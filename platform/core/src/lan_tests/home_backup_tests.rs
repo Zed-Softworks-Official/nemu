@@ -35,9 +35,9 @@ use super::fixture::{CONTROLLER_ID, Client, Home, body_of, code, identity_body, 
 use super::local_pairing_tests::start;
 use super::system_status_tests::{Household, household};
 
-const RELEASE: &str = "0.4.10";
+pub(super) const RELEASE: &str = "0.4.10";
 /// What the fake Archiver backs up: enough for a few restore pieces.
-const HOME_BYTES: usize = 1536 * 1024 + 123;
+pub(super) const HOME_BYTES: usize = 1536 * 1024 + 123;
 /// A Home whose saved file spans more than one piece.
 const LARGE_HOME_BYTES: usize = 5 * 1024 * 1024 + 123;
 /// What the client sends per restore piece in these tests.
@@ -45,24 +45,28 @@ const UPLOAD_PIECE: usize = 1024 * 1024;
 
 /// What the fake Archiver restored.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Restored {
-    controller_id: String,
-    key_generation: u32,
-    payload: Vec<u8>,
+pub(super) struct Restored {
+    pub(super) controller_id: String,
+    pub(super) key_generation: u32,
+    pub(super) payload: Vec<u8>,
 }
 
 /// The Archiver, writing and reading real archives.
-struct FakeArchiver {
+pub(super) struct FakeArchiver {
     /// How big a Home it backs up.
-    home_bytes: std::sync::atomic::AtomicUsize,
+    pub(super) home_bytes: std::sync::atomic::AtomicUsize,
     /// The key each backup was encrypted to.
-    backups: Mutex<Vec<BackupKeyHeader>>,
-    restored: Mutex<Vec<Restored>>,
+    pub(super) backups: Mutex<Vec<BackupKeyHeader>>,
+    pub(super) restored: Mutex<Vec<Restored>>,
     /// The next restore fails with this once it has the archive.
     refuse: Mutex<Option<ArchiverError>>,
     /// The next backup waits this long before its first data.
     slow_start: Mutex<Option<std::time::Duration>>,
     last: Mutex<Option<LastRestore>>,
+    /// Each uploaded archive, by the URL it went to (Cloud backup).
+    pub(super) uploads: Mutex<Vec<(String, Vec<u8>)>>,
+    /// The next backups fail with these, in order.
+    pub(super) failures: Mutex<std::collections::VecDeque<ArchiverError>>,
 }
 
 impl Default for FakeArchiver {
@@ -74,16 +78,18 @@ impl Default for FakeArchiver {
             refuse: Mutex::default(),
             slow_start: Mutex::default(),
             last: Mutex::default(),
+            uploads: Mutex::default(),
+            failures: Mutex::default(),
         }
     }
 }
 
-fn home_payload(bytes: usize) -> Vec<u8> {
+pub(super) fn home_payload(bytes: usize) -> Vec<u8> {
     (0..bytes).map(|i| (i % 251) as u8).collect()
 }
 
 /// A real archive of [`home_payload`] for `key`.
-fn archive_for(key: &BackupKeyHeader, bytes: usize) -> Vec<u8> {
+pub(super) fn archive_for(key: &BackupKeyHeader, bytes: usize) -> Vec<u8> {
     archive_on(RELEASE, key, bytes)
 }
 
@@ -120,7 +126,9 @@ impl ArchiverControl for FakeArchiver {
         destination: &BackupDestination,
         events: &mut dyn BackupEvents,
     ) -> Result<BackupSummary, ArchiverError> {
-        assert_eq!(destination, &BackupDestination::Stream);
+        if let Some(failure) = self.failures.lock().unwrap().pop_front() {
+            return Err(failure);
+        }
         self.backups.lock().unwrap().push(key.clone());
         events.block_device_management();
         if let Some(wait) = self.slow_start.lock().unwrap().take() {
@@ -130,14 +138,25 @@ impl ArchiverControl for FakeArchiver {
             key,
             self.home_bytes.load(std::sync::atomic::Ordering::Relaxed),
         );
-        for piece in archive.chunks(48 * 1024) {
-            events.data(piece).map_err(ArchiverError::Failed)?;
-        }
+        let storage_id = match destination {
+            BackupDestination::Stream => {
+                for piece in archive.chunks(48 * 1024) {
+                    events.data(piece).map_err(ArchiverError::Failed)?;
+                }
+                None
+            }
+            BackupDestination::Upload { url } => {
+                let mut uploads = self.uploads.lock().unwrap();
+                uploads.push((url.clone(), archive.clone()));
+                Some(format!("storage-{}", uploads.len()))
+            }
+        };
         Ok(BackupSummary {
             bytes: archive.len() as u64,
             created_at: 1_700_000_000,
             key_generation: key.generation,
             platform_version: RELEASE.into(),
+            storage_id,
         })
     }
 
@@ -211,20 +230,20 @@ fn open(archive: &[u8], key: &[u8; 32], generation: u32) -> Vec<u8> {
     payload
 }
 
-fn with_archiver(mut home: Home) -> (Home, std::sync::Arc<FakeArchiver>) {
+pub(super) fn with_archiver(mut home: Home) -> (Home, std::sync::Arc<FakeArchiver>) {
     let archiver = std::sync::Arc::new(FakeArchiver::default());
     home.state.archiver = archiver.clone();
     (home.rebuilt(), archiver)
 }
 
-struct Backups {
-    home: Home,
-    owner: Client,
-    member: Client,
-    archiver: std::sync::Arc<FakeArchiver>,
+pub(super) struct Backups {
+    pub(super) home: Home,
+    pub(super) owner: Client,
+    pub(super) member: Client,
+    pub(super) archiver: std::sync::Arc<FakeArchiver>,
 }
 
-async fn backups() -> Backups {
+pub(super) async fn backups() -> Backups {
     let Household {
         home,
         owner,
@@ -350,7 +369,7 @@ fn retired(mut fields: Value) -> Value {
 }
 
 /// The Backup key the Owner's Access Client holds.
-async fn owner_backup_key(backups: &Backups) -> ([u8; 32], u32) {
+pub(super) async fn owner_backup_key(backups: &Backups) -> ([u8; 32], u32) {
     let reply = backups
         .home
         .ask(&backups.owner, json!({ "type": "getBackupKey" }))
@@ -364,13 +383,13 @@ async fn owner_backup_key(backups: &Backups) -> ([u8; 32], u32) {
 
 /// A backup made on another Controller, as new hardware sees it: its key
 /// and the Recovery Key that wraps it.
-struct ForeignBackup {
-    archive: Vec<u8>,
-    key: [u8; 32],
-    recovery_key: RecoveryKey,
+pub(super) struct ForeignBackup {
+    pub(super) archive: Vec<u8>,
+    pub(super) key: [u8; 32],
+    pub(super) recovery_key: RecoveryKey,
 }
 
-fn foreign_backup() -> ForeignBackup {
+pub(super) fn foreign_backup() -> ForeignBackup {
     let recovery_key = RecoveryKey::generate();
     let key = [77u8; 32];
     let controller_id = "nemu_00000000c0ffee00".to_string();
@@ -904,7 +923,7 @@ async fn a_restore_nobody_sends_to_is_abandoned_after_the_idle_limit() {
 }
 
 /// A Controller fresh from the box: no Members, its Claim window open.
-async fn unclaimed() -> (Home, std::sync::Arc<FakeArchiver>) {
+pub(super) async fn unclaimed() -> (Home, std::sync::Arc<FakeArchiver>) {
     let home = Home::new().await;
     claim::open_on_boot(&home.state.db, CONTROLLER_ID, Utc::now())
         .await

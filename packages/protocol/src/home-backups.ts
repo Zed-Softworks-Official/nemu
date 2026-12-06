@@ -134,6 +134,119 @@ export type RestorePiece = Omit<
     'type'
 >
 
+/**
+ * Cloud backup (NEM-462): Core uploads a nightly Home backup to Convex for
+ * a Home whose best Owner Plan is Supporter or Whale. Convex keeps only the
+ * sealed archive; the key stays with the Owners.
+ */
+
+/** What Convex says about the Home's Cloud backup. */
+export const cloudBackupAccountSchema = z.object({
+    optedIn: z.boolean(),
+    /** The best Plan among the Home's Owners. */
+    plan: z.enum(['community', 'supporter', 'whale']),
+    /** How many Cloud backups Convex keeps: 0, 2 or 7. */
+    retention: z.number().int().nonnegative(),
+    backups: z.number().int().nonnegative(),
+    /** When the Home stopped being entitled, in ms. */
+    lapsedAt: z.number().nullable(),
+    /** When Convex deletes the Cloud backups, 30 days after that, in ms. */
+    deleteAt: z.number().nullable(),
+})
+
+/** How the last Cloud backup went. */
+export const lastCloudBackupSchema = z.object({
+    state: z.enum(['succeeded', 'failed', 'skipped']),
+    code: z.string().optional(),
+    /** Why it failed or was skipped, to show the Owner. */
+    reason: z.string().optional(),
+    at: z.string(),
+})
+
+export const cloudBackupStatusReplySchema = z.object({
+    type: z.literal('cloudBackupStatus'),
+    enabled: z.boolean(),
+    /** `HH:MM` in the Home timezone. */
+    backupTime: z.string(),
+    /** The Home timezone; null means UTC. */
+    timezone: z.string().nullable(),
+    /** When the next nightly backup, or its retry, runs while on. */
+    nextBackupAt: z.string().nullable(),
+    /** A Cloud backup is running now. */
+    running: z.boolean(),
+    lastBackup: lastCloudBackupSchema.nullable(),
+    lastSuccessAt: z.string().nullable(),
+    nightsWithoutSuccess: z.number().int().nonnegative(),
+    /** Show Owners the banner: three nights without a Cloud backup. */
+    banner: z.boolean(),
+    /** Null when Convex couldn't be asked. */
+    cloud: cloudBackupAccountSchema.nullable(),
+})
+export type CloudBackupStatus = Omit<
+    z.infer<typeof cloudBackupStatusReplySchema>,
+    'type'
+>
+
+/**
+ * A Cloud backup restore before the Archiver takes it: Core downloads the
+ * archive itself. Once the Archiver has it Core stops, and the restore's
+ * outcome is read like any other (`getRestoreOutcome`).
+ */
+export const cloudRestoreProgressSchema = z.discriminatedUnion('state', [
+    z.object({
+        state: z.literal('downloading'),
+        received: z.number().int().nonnegative(),
+    }),
+    z.object({
+        state: z.literal('failed'),
+        code: z.string(),
+        message: z.string(),
+    }),
+])
+export type CloudRestoreProgress = z.infer<typeof cloudRestoreProgressSchema>
+
+export const cloudRestoreProgressReplySchema = z.object({
+    type: z.literal('cloudRestoreProgress'),
+    /** None while no Cloud backup restore has run since Core started. */
+    progress: cloudRestoreProgressSchema.nullable(),
+})
+
+/**
+ * Restores a Cloud backup onto this Controller. `downloadUrl` is a grant
+ * Convex made for this Controller (`cloudBackups:downloadGrant` with
+ * `forControllerId`); the key is as for `beginRestore`.
+ */
+export const restoreCloudBackupRequestSchema = z.object({
+    type: z.literal('restoreCloudBackup'),
+    confirm: z.boolean(),
+    /**
+     * The Owner confirmed the Controller the backup came from is retired.
+     * Needed only for a Cloud backup of another Controller.
+     */
+    previousControllerRetired: z.boolean().optional(),
+    downloadUrl: z.string(),
+    backupKey: z.string().optional(),
+    recoveryKey: z.string().optional(),
+})
+export type RestoreCloudBackupRequest = Omit<
+    z.infer<typeof restoreCloudBackupRequestSchema>,
+    'type'
+>
+
+/** Owner requests for Cloud backup; the settings answer `cloudBackupStatus`. */
+const cloudBackupRequestSchemas = [
+    z.object({ type: z.literal('getCloudBackupStatus') }),
+    /** Off deletes the Home's Cloud backups. */
+    z.object({ type: z.literal('setCloudBackup'), on: z.boolean() }),
+    /** `HH:MM` in the Home timezone. */
+    z.object({ type: z.literal('setCloudBackupTime'), time: z.string() }),
+    /** Takes a Cloud backup now, in the background. */
+    z.object({ type: z.literal('backUpNow') }),
+    /** Local link only; answers `cloudRestoreProgress`. */
+    restoreCloudBackupRequestSchema,
+    z.object({ type: z.literal('getCloudRestoreProgress') }),
+] as const
+
 /** Owner requests for Home backups on a Home the client belongs to. */
 export const homeBackupRequestSchemas = [
     z.object({ type: z.literal('listBackups') }),
@@ -152,6 +265,7 @@ export const homeBackupRequestSchemas = [
     /** Local link only: one piece of the file being restored. */
     uploadRestorePieceRequestSchema,
     z.object({ type: z.literal('getRestoreOutcome') }),
+    ...cloudBackupRequestSchemas,
 ] as const
 
 export const backupListReplySchema = z.object({
@@ -192,6 +306,8 @@ export const homeBackupReplySchemas = [
     restoreUploadReplySchema,
     ...restoreProgressReplySchemas,
     restoreOutcomeReplySchema,
+    cloudBackupStatusReplySchema,
+    cloudRestoreProgressReplySchema,
 ] as const
 
 /**
@@ -213,10 +329,24 @@ export const homeRestoreHandshakeSchemas = [
         ...pieceFields,
     }),
     z.strictObject({ type: z.literal('getHomeRestoreOutcome') }),
+    /**
+     * As `beginHomeRestore`, but Core downloads a Cloud backup from a grant
+     * Convex made for this Controller. Answers `cloudRestoreProgress`.
+     */
+    z.strictObject({
+        type: z.literal('beginHomeCloudRestore'),
+        runId: z.string().min(1),
+        sealedKey: sealedRestoreKeySchema.optional(),
+        /** The Owner confirmed the Controller the backup came from is retired. */
+        previousControllerRetired: z.boolean().optional(),
+        downloadUrl: z.string(),
+    }),
+    z.strictObject({ type: z.literal('getHomeCloudRestoreProgress') }),
 ] as const
 
 export const homeRestoreHandshakeReplySchemas = [
     restoreUploadReplySchema,
     ...restoreProgressReplySchemas,
     restoreOutcomeReplySchema,
+    cloudRestoreProgressReplySchema,
 ] as const

@@ -86,6 +86,9 @@ pub struct BackupSummary {
     pub created_at: u64,
     pub key_generation: u32,
     pub platform_version: String,
+    /// For an upload: where the upload URL stored it (Convex's
+    /// `storageId`), which Core records the Cloud backup by.
+    pub storage_id: Option<String>,
 }
 
 /// The last restore the Archiver ran, which Core reads after it restarts:

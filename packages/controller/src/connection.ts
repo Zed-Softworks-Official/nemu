@@ -16,6 +16,8 @@ import {
     type BeginRestoreRequest,
     CapabilitySession,
     type CapabilityView,
+    type CloudBackupStatus,
+    type CloudRestoreProgress,
     type CommandResult,
     type CommissionRequest,
     type CommissionResponse,
@@ -48,6 +50,7 @@ import {
     type ReleaseChannel,
     type RenameDeviceRequest,
     type RenameRoomRequest,
+    type RestoreCloudBackupRequest,
     type RestoreOutcome,
     type RestorePiece,
     type RestorePieceAnswer,
@@ -1095,6 +1098,59 @@ export class ControllerConnection {
         const transport = this.requireConnectedTransport('Restoring a Home')
         if (!transport.getRestoreOutcome) throw unsupported('Restoring a Home')
         return await transport.getRestoreOutcome()
+    }
+
+    /**
+     * Owners only: Cloud backup's settings, its Last backup, and what
+     * Convex keeps (NEM-462). Over the Relay too.
+     */
+    async getCloudBackupStatus(): Promise<CloudBackupStatus> {
+        const transport = this.requireConnectedTransport('Cloud backup')
+        if (!transport.getCloudBackupStatus) throw unsupported('Cloud backup')
+        return await transport.getCloudBackupStatus()
+    }
+
+    /** Turns the nightly Cloud backup on or off; off deletes its backups. */
+    async setCloudBackup(on: boolean): Promise<CloudBackupStatus> {
+        const transport = this.requireConnectedTransport('Cloud backup')
+        if (!transport.setCloudBackup) throw unsupported('Cloud backup')
+        return await transport.setCloudBackup(on)
+    }
+
+    /** The nightly time, `HH:MM` in the Home timezone. */
+    async setCloudBackupTime(time: string): Promise<CloudBackupStatus> {
+        const transport = this.requireConnectedTransport('Cloud backup')
+        if (!transport.setCloudBackupTime) throw unsupported('Cloud backup')
+        return await transport.setCloudBackupTime(time)
+    }
+
+    /** Starts a Cloud backup now; it runs in the background. */
+    async backUpNow(): Promise<CloudBackupStatus> {
+        const transport = this.requireConnectedTransport('Cloud backup')
+        if (!transport.backUpNow) throw unsupported('Cloud backup')
+        return await transport.backUpNow()
+    }
+
+    /**
+     * Starts restoring a Cloud backup onto this Controller from a download
+     * grant made for it; see `restoreCloudBackup` in `cloud-backups.ts`.
+     * Only on a Local link: the key never goes through Convex.
+     */
+    async restoreCloudBackup(
+        request: RestoreCloudBackupRequest
+    ): Promise<CloudRestoreProgress | null> {
+        const transport = this.requireHomeNetworkTransport('Restoring a Home')
+        if (!transport.restoreCloudBackup) throw unsupported('Restoring a Home')
+        return await transport.restoreCloudBackup(request)
+    }
+
+    /** A Cloud backup restore before the Archiver takes it, or null. */
+    async getCloudRestoreProgress(): Promise<CloudRestoreProgress | null> {
+        const transport = this.requireConnectedTransport('Restoring a Home')
+        if (!transport.getCloudRestoreProgress) {
+            throw unsupported('Restoring a Home')
+        }
+        return await transport.getCloudRestoreProgress()
     }
 
     /**

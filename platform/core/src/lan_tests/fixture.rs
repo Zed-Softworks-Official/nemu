@@ -56,6 +56,7 @@ pub(super) async fn empty_home() -> DbPool {
         diesel::delete(settings::table.find(OWNER_RECOVERY_SECRET_SETTING)).execute(conn)?;
         diesel::delete(settings::table.find(RECOVERY_WRAP_PUBLIC_KEY_SETTING)).execute(conn)?;
         diesel::delete(nemu_db::schema::local_backups::table).execute(conn)?;
+        diesel::delete(nemu_db::schema::cloud_backup_schedule::table).execute(conn)?;
         diesel::delete(nemu_db::schema::backup_keys::table).execute(conn)
     })
     .await

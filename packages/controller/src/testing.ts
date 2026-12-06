@@ -27,6 +27,8 @@ import {
     type BackupList,
     type BeginRestoreRequest,
     type ChannelHandoffRequest,
+    type CloudBackupStatus,
+    type CloudRestoreProgress,
     type CommandResult,
     type CommissioningProgress,
     type CommissionRequest,
@@ -62,6 +64,7 @@ import {
     type ReleaseChannel,
     type RenameDeviceRequest,
     type RenameRoomRequest,
+    type RestoreCloudBackupRequest,
     type RestoreOutcome,
     type RestorePiece,
     type RestorePieceAnswer,
@@ -99,6 +102,7 @@ import type { BackupKey } from './backup-key.ts'
 import type { ChannelHandoffGrant } from './channel-handoff.ts'
 import type { ControllerConnectors } from './connection.ts'
 import { FakeAutomations } from './fake-automations.ts'
+import type { FakeCloud } from './fake-cloud.ts'
 import { isAnotherControllersBackup } from './home-backups.ts'
 import type {
     ControllerTransport,
@@ -129,6 +133,8 @@ export type FakeControllerOptions = {
      * `[]` acts as an older Controller.
      */
     features?: string[]
+    /** Convex's Cloud backup, which Core uploads to and downloads from. */
+    cloud?: FakeCloud
 }
 
 type TransportMode = 'lan' | 'relay'
@@ -294,6 +300,20 @@ export class FakeController {
     restoreFailure: { code: string; platformVersion?: string } | null = null
     /** The last restore's outcome, as the Archiver keeps it. */
     restoreOutcome: RestoreOutcome | null = null
+    /** Convex's Cloud backup, when this Controller has a Convex link. */
+    readonly cloud: FakeCloud | null
+    /** Cloud backup's settings and Last backup, as Core keeps them. */
+    cloudBackup: Pick<
+        CloudBackupStatus,
+        'enabled' | 'backupTime' | 'lastBackup' | 'lastSuccessAt'
+    > = {
+        enabled: false,
+        backupTime: '03:30',
+        lastBackup: null,
+        lastSuccessAt: null,
+    }
+    /** A Cloud backup restore before the Archiver took it; Core forgets it on restart. */
+    cloudRestoreProgress: CloudRestoreProgress | null = null
     /** @internal */
     backupTransfers = {
         download: null as { id: string; offset: number } | null,
@@ -422,6 +442,7 @@ export class FakeController {
     constructor(options: FakeControllerOptions) {
         this.controllerId = options.controllerId
         this.name = options.name ?? options.controllerId
+        this.cloud = options.cloud ?? null
         this.baseUrl = options.baseUrl ?? 'http://nemu.local:6368'
         this.lanReachable = options.lanReachable ?? true
         this.relayReachable = options.relayReachable ?? true
@@ -851,6 +872,27 @@ export class FakeController {
             : { updating: false, kind: null, step: null, stepProgress: null }
     }
 
+    /** @internal Convex's Cloud backup, which this fake needs a `cloud` for. */
+    requireCloud(): FakeCloud {
+        if (!this.cloud) {
+            throw new ApiError('cloud_unavailable', 'No Convex link', 503)
+        }
+        return this.cloud
+    }
+
+    /** @internal What `getCloudBackupStatus` answers. */
+    cloudBackupStatus(): CloudBackupStatus {
+        return {
+            ...structuredClone(this.cloudBackup),
+            timezone: null,
+            nextBackupAt: null,
+            running: false,
+            nightsWithoutSuccess: 0,
+            banner: false,
+            cloud: this.cloud?.status(this.controllerId) ?? null,
+        }
+    }
+
     /**
      * The Controller restarts: nothing answers over LAN or Relay, and Core's
      * Local links close as it stops.
@@ -869,6 +911,7 @@ export class FakeController {
     /** The Controller is back, on the transports it answered before. */
     finishRestart(): void {
         if (!this.reachableBeforeRestart) return
+        this.cloudRestoreProgress = null
         this.lanReachable = this.reachableBeforeRestart.lan
         this.relayReachable = this.reachableBeforeRestart.relay
         this.reachableBeforeRestart = null
@@ -1593,6 +1636,19 @@ export class FakeTransport implements ControllerTransport {
                 'Confirm the other Controller is retired'
             )
         }
+        this.acceptRestore(upload.key, file)
+        if (controller.restoreAnswer === 'unanswered') {
+            throw new ApiError('network_error', 'Network Error')
+        }
+        return { state: 'started' }
+    }
+
+    /**
+     * The Archiver takes a file to restore: it records the restore and its
+     * outcome and Core stops, or it refuses before anything stops.
+     */
+    private acceptRestore(key: RestoreKeyFields, file: Uint8Array): void {
+        const controller = this.controller
         const answer = controller.restoreAnswer
         const startedAt = ++controller.backupTransfers.runs
         const failure =
@@ -1630,13 +1686,116 @@ export class FakeTransport implements ControllerTransport {
                     : undefined
             )
         }
-        controller.restores.push({ key: upload.key, file })
+        controller.restores.push({ key, file })
         // Core stops once the Archiver accepts the file.
         controller.restart()
-        if (answer === 'unanswered') {
-            throw new ApiError('network_error', 'Network Error')
+    }
+
+    async getCloudBackupStatus(): Promise<CloudBackupStatus> {
+        this.ownerRequest('getCloudBackupStatus')
+        return this.controller.cloudBackupStatus()
+    }
+
+    async setCloudBackup(on: boolean): Promise<CloudBackupStatus> {
+        this.ownerRequest('setCloudBackup')
+        this.controller
+            .requireCloud()
+            .setOptIn(this.controller.controllerId, on)
+        this.controller.cloudBackup.enabled = on
+        return this.controller.cloudBackupStatus()
+    }
+
+    async setCloudBackupTime(time: string): Promise<CloudBackupStatus> {
+        this.ownerRequest('setCloudBackupTime')
+        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
+            throw new SignedRefusal('invalid_backup_time', 'Use HH:MM')
         }
-        return { state: 'started' }
+        this.controller.cloudBackup.backupTime = time
+        return this.controller.cloudBackupStatus()
+    }
+
+    /** Takes the Cloud backup at once, where Core runs it in the background. */
+    async backUpNow(): Promise<CloudBackupStatus> {
+        this.ownerRequest('backUpNow')
+        const controller = this.controller
+        if (!controller.cloudBackup.enabled) {
+            throw new SignedRefusal('cloud_backup_off', 'Turn it on first')
+        }
+        controller
+            .requireCloud()
+            .store(
+                controller.controllerId,
+                controller.homeBackupFile,
+                controller.backupKey.generation
+            )
+        const at = new Date().toISOString()
+        controller.cloudBackup.lastBackup = { state: 'succeeded', at }
+        controller.cloudBackup.lastSuccessAt = at
+        return controller.cloudBackupStatus()
+    }
+
+    async restoreCloudBackup(
+        request: RestoreCloudBackupRequest
+    ): Promise<CloudRestoreProgress | null> {
+        this.ownerRequest('restoreCloudBackup')
+        if (!request.confirm) {
+            throw new SignedRefusal('confirmation_required', 'Confirm first')
+        }
+        const {
+            confirm: _,
+            downloadUrl,
+            previousControllerRetired,
+            ...key
+        } = request
+        const controller = this.controller
+        const download = controller
+            .requireCloud()
+            .redeem(downloadUrl, controller.controllerId)
+        if ('code' in download) {
+            controller.cloudRestoreProgress = {
+                state: 'failed',
+                code: download.code,
+                message: download.code,
+            }
+        } else {
+            controller.cloudRestoreProgress = {
+                state: 'downloading',
+                received: 0,
+            }
+            // Core answers once the download starts, then hands it over.
+            setTimeout(() => {
+                try {
+                    // Core refuses another Controller's backup once its
+                    // header arrives, unless that one is retired (NEM-147).
+                    if (
+                        !previousControllerRetired &&
+                        isAnotherControllersBackup(
+                            download.file,
+                            controller.controllerId
+                        )
+                    ) {
+                        throw new SignedRefusal(
+                            RETIREMENT_CONFIRMATION_REQUIRED_ERROR_CODE,
+                            'Confirm the other Controller is retired'
+                        )
+                    }
+                    this.acceptRestore(key, download.file)
+                } catch (error) {
+                    const code = (error as SignedRefusal).code
+                    controller.cloudRestoreProgress = {
+                        state: 'failed',
+                        code,
+                        message: code,
+                    }
+                }
+            }, 0)
+        }
+        return { state: 'downloading', received: 0 }
+    }
+
+    async getCloudRestoreProgress(): Promise<CloudRestoreProgress | null> {
+        this.ownerRequest('getCloudRestoreProgress')
+        return structuredClone(this.controller.cloudRestoreProgress)
     }
 
     async getRestoreOutcome(): Promise<RestoreOutcome | null> {
@@ -2191,5 +2350,6 @@ export function fakeAccessClientKeyStore(
 
 export { createMemoryAccessClientKeyStore } from './access-client-keys.ts'
 export { FakeAutomations } from './fake-automations.ts'
+export { FakeCloud, type FakeCloudGrant } from './fake-cloud.ts'
 export type { FakePairingControllerOptions } from './fake-pairing-controller.ts'
 export { FakePairingController } from './fake-pairing-controller.ts'

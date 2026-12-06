@@ -176,6 +176,11 @@ pub struct RestoreKey {
 }
 
 impl RestoreKey {
+    /// The key this request carries, if any.
+    pub fn into_supplied(self) -> Result<Option<SuppliedBackupKey>> {
+        self.supplied()
+    }
+
     fn supplied(self) -> Result<Option<SuppliedBackupKey>> {
         match (self.backup_key, self.recovery_key) {
             (None, None) => Ok(None),
@@ -571,7 +576,7 @@ pub async fn begin_home_restore(
     start_upload(home, None, supplied, true).await
 }
 
-fn retirement_confirmation_required() -> Error {
+pub(crate) fn retirement_confirmation_required() -> Error {
     Error::bad_request(
         "retirement_confirmation_required",
         "This backup is of another Controller. Turn that Controller off for good, then confirm \
@@ -579,7 +584,7 @@ fn retirement_confirmation_required() -> Error {
     )
 }
 
-async fn require_claim_window(home: &Home) -> Result<()> {
+pub(crate) async fn require_claim_window(home: &Home) -> Result<()> {
     if crate::pairing::claim::is_claimable(&home.db, Utc::now())
         .await
         .map_err(Error::internal)?
@@ -593,6 +598,14 @@ async fn require_claim_window(home: &Home) -> Result<()> {
     }
 }
 
+/// Whether a file restore is being uploaded.
+pub(crate) fn restoring(home: &Home) -> bool {
+    home.home_backups
+        .upload
+        .try_lock()
+        .map_or(true, |slot| slot.is_some())
+}
+
 async fn start_upload(
     home: &Home,
     access_client_id: Option<Uuid>,
@@ -600,7 +613,7 @@ async fn start_upload(
     previous_controller_retired: bool,
 ) -> Result<RestoreUpload> {
     let mut slot = home.home_backups.upload.lock().await;
-    if slot.is_some() || home.backup_activity.running() {
+    if slot.is_some() || home.backup_activity.running() || home.cloud_backups.restoring() {
         return Err(busy());
     }
     let id = Uuid::new_v4();
@@ -740,6 +753,63 @@ async fn take_piece(
         let _ = archive.send(Piece::End).await;
     }
     finish(upload).await
+}
+
+/// Restores an archive as it downloads (a Cloud backup), as if an Owner's
+/// client sent it in pieces: the header picks the key, then the archive
+/// streams to the Archiver. `progress` hears how much has arrived. Answers
+/// once the Archiver accepts it; a download that breaks off fails, and the
+/// Archiver, missing the archive's end, stops nothing.
+pub(crate) async fn restore_from_download(
+    home: &Home,
+    access_client_id: Option<Uuid>,
+    supplied: Option<SuppliedBackupKey>,
+    previous_controller_retired: bool,
+    mut download: mpsc::Receiver<std::result::Result<Vec<u8>, String>>,
+    progress: impl Fn(u64),
+) -> Result<RestoreProgress> {
+    let mut upload = Upload {
+        id: Uuid::new_v4(),
+        access_client_id,
+        supplied,
+        previous_controller_retired,
+        received: 0,
+        stage: Stage::Header(Vec::new()),
+        touched: Instant::now(),
+    };
+    loop {
+        match download.recv().await {
+            Some(Ok(bytes)) => {
+                if let RestoreProgress::Received { received } =
+                    take_piece(home, &mut upload, bytes, false).await?
+                {
+                    upload.received = received;
+                    progress(received);
+                }
+            }
+            Some(Err(error)) => {
+                return Err(Error::service_unavailable(
+                    "cloud_download_failed",
+                    format!("The Cloud backup's download broke off: {error}"),
+                ));
+            }
+            None => return take_piece(home, &mut upload, Vec::new(), true).await,
+        }
+    }
+}
+
+/// Refuses on a claimed Controller.
+pub(crate) async fn require_unclaimed(home: &Home) -> Result<()> {
+    let claimed = crate::pairing::claim::status(&home.db, Utc::now())
+        .await
+        .map_err(Error::internal)?;
+    if matches!(claimed, crate::pairing::claim::ClaimStatus::Claimed { .. }) {
+        return Err(Error::forbidden(
+            "home_claimed",
+            "This Controller has a Home. Ask it as an Owner.",
+        ));
+    }
+    Ok(())
 }
 
 /// Refuses a backup from a Release newer than the installed one, from its
@@ -1035,15 +1105,7 @@ fn raise_identity_epoch_on(
 /// The last restore's outcome on an unclaimed Controller: a Restore a Home
 /// that failed brought the unclaimed Controller back.
 pub async fn home_restore_outcome(home: &Home) -> Result<Option<RestoreOutcome>> {
-    let claimed = crate::pairing::claim::status(&home.db, Utc::now())
-        .await
-        .map_err(Error::internal)?;
-    if matches!(claimed, crate::pairing::claim::ClaimStatus::Claimed { .. }) {
-        return Err(Error::forbidden(
-            "home_claimed",
-            "This Controller has a Home. Ask it as an Owner.",
-        ));
-    }
+    require_unclaimed(home).await?;
     outcome(home).await
 }
 

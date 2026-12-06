@@ -286,7 +286,7 @@ export type WaitForOutcomeOptions = {
  * Asks `read` until it gives a finished outcome that isn't `previous`,
  * ignoring errors while Core is away.
  */
-async function waitForOutcome<T, U extends T>(
+export async function waitForOutcome<T, U extends T>(
     read: () => Promise<T>,
     finished: (value: T) => value is U,
     options: WaitOptions,
@@ -313,9 +313,9 @@ async function waitForOutcome<T, U extends T>(
     }
 }
 
-type FinishedRestore = Exclude<RestoreOutcome, { state: 'running' }>
+export type FinishedRestore = Exclude<RestoreOutcome, { state: 'running' }>
 
-function differs(
+export function differs(
     outcome: RestoreOutcome | null,
     previous: RestoreOutcome | null
 ): outcome is FinishedRestore {
@@ -326,14 +326,14 @@ function differs(
     )
 }
 
-function keyFields(key: RestoreKey | null | undefined) {
+export function keyFields(key: RestoreKey | null | undefined) {
     if (!key) return {}
     return 'backupKey' in key
         ? { backupKey: b64urlEncode(key.backupKey) }
         : { recoveryKey: key.recoveryKey }
 }
 
-const signedRefusal = (error: unknown) => error instanceof SignedRefusal
+export const signedRefusal = (error: unknown) => error instanceof SignedRefusal
 
 export type RestoreBackupFileInput = WaitForOutcomeOptions & {
     file: Uint8Array
@@ -391,12 +391,12 @@ export async function restoreBackupFile(
 }
 
 /** A Restore a Home handshake Core refused. */
-class HandshakeRefusal extends ApiError {}
+export class HandshakeRefusal extends ApiError {}
 
 const handshakeRefusal = (error: unknown) => error instanceof HandshakeRefusal
 
 /** Sends one handshake and returns Core's answer, or throws its refusal. */
-async function ask<T extends string>(
+export async function askHandshake<T extends string>(
     link: LocalLink,
     message: Parameters<LocalLink['handshake']>[0],
     expected: T
@@ -467,9 +467,13 @@ export async function restoreHomeOverLocalLink(
     let previous: RestoreOutcome | null
     try {
         previous = (
-            await ask(link, { type: 'getHomeRestoreOutcome' }, 'restoreOutcome')
+            await askHandshake(
+                link,
+                { type: 'getHomeRestoreOutcome' },
+                'restoreOutcome'
+            )
         ).restore
-        const started = await ask(
+        const started = await askHandshake(
             link,
             { type: 'startPairing' },
             'signedPairingStart'
@@ -486,7 +490,7 @@ export async function restoreHomeOverLocalLink(
             }
             throw error
         }
-        const { uploadId, pieceBytes } = await ask(
+        const { uploadId, pieceBytes } = await askHandshake(
             link,
             {
                 type: 'beginHomeRestore',
@@ -502,7 +506,7 @@ export async function restoreHomeOverLocalLink(
             input.file,
             pieceBytes,
             (piece) =>
-                ask(
+                askHandshake(
                     link,
                     { type: 'uploadHomeRestorePiece', uploadId, ...piece },
                     'restoreProgress'
@@ -518,7 +522,7 @@ export async function restoreHomeOverLocalLink(
         async (): Promise<HomeRestoreResult | null> => {
             const next = await input.openLink(input.signal)
             try {
-                const { restore } = await ask(
+                const { restore } = await askHandshake(
                     next,
                     { type: 'getHomeRestoreOutcome' },
                     'restoreOutcome'

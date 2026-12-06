@@ -22,6 +22,8 @@ import {
     type BackupList,
     type BeginRestoreRequest,
     type ChannelHandoffRequest,
+    type CloudBackupStatus,
+    type CloudRestoreProgress,
     type CommandResult,
     type CommissionRequest,
     type CommissionResponse,
@@ -66,6 +68,7 @@ import {
     type ReleaseChannel,
     type RenameDeviceRequest,
     type RenameRoomRequest,
+    type RestoreCloudBackupRequest,
     type RestoreOutcome,
     type RestorePiece,
     type RestorePieceAnswer,
@@ -208,6 +211,8 @@ const RELAY_READS: ReadonlySet<ControllerRequest['type']> = new Set<
     'getBackupKey',
     'listBackups',
     'getRestoreOutcome',
+    'getCloudBackupStatus',
+    'getCloudRestoreProgress',
     // Pieces go by offset, so sending one again changes nothing.
     'readLocalBackup',
     'uploadRestorePiece',
@@ -902,6 +907,77 @@ export class EnvelopeClient implements ControllerTransport {
                 'read the restore outcome'
             )
         ).restore
+    }
+
+    async getCloudBackupStatus(): Promise<CloudBackupStatus> {
+        return await this.cloudBackupStatus(
+            { type: 'getCloudBackupStatus' },
+            'read Cloud backup'
+        )
+    }
+
+    async setCloudBackup(on: boolean): Promise<CloudBackupStatus> {
+        return await this.cloudBackupStatus(
+            { type: 'setCloudBackup', on },
+            'turn Cloud backup on or off'
+        )
+    }
+
+    async setCloudBackupTime(time: string): Promise<CloudBackupStatus> {
+        return await this.cloudBackupStatus(
+            { type: 'setCloudBackupTime', time },
+            'set the Cloud backup time'
+        )
+    }
+
+    async backUpNow(): Promise<CloudBackupStatus> {
+        return await this.cloudBackupStatus(
+            { type: 'backUpNow' },
+            'take a Cloud backup'
+        )
+    }
+
+    private async cloudBackupStatus(
+        request: Extract<
+            ControllerRequest,
+            {
+                type:
+                    | 'getCloudBackupStatus'
+                    | 'setCloudBackup'
+                    | 'setCloudBackupTime'
+                    | 'backUpNow'
+            }
+        >,
+        action: string
+    ): Promise<CloudBackupStatus> {
+        const { type: _, ...status } = await this.expect(
+            request,
+            'cloudBackupStatus',
+            action
+        )
+        return status
+    }
+
+    async restoreCloudBackup(
+        request: RestoreCloudBackupRequest
+    ): Promise<CloudRestoreProgress | null> {
+        return (
+            await this.expect(
+                { type: 'restoreCloudBackup', ...request },
+                'cloudRestoreProgress',
+                'restore the Cloud backup'
+            )
+        ).progress
+    }
+
+    async getCloudRestoreProgress(): Promise<CloudRestoreProgress | null> {
+        return (
+            await this.expect(
+                { type: 'getCloudRestoreProgress' },
+                'cloudRestoreProgress',
+                'read the Cloud backup restore'
+            )
+        ).progress
     }
 
     async replaceRecoveryKey(): Promise<string> {
