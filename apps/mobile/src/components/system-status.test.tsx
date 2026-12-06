@@ -115,6 +115,18 @@ describe('System screen readings', () => {
         ).toBeTruthy()
     })
 
+    it('says when a restore replaced this Controller', async () => {
+        const controller = lake('owner', { lanReachable: true })
+        controller.systemStatus.replaced = true
+        await renderSystem(controller)
+
+        expect(
+            await screen.findByText(
+                'This Controller was replaced: its Home was restored onto another Controller, so it no longer reaches Nemu’s cloud.'
+            )
+        ).toBeTruthy()
+    })
+
     it('leaves the clock out for a Controller that predates Trustworthy time', async () => {
         const controller = lake('member', { lanReachable: true })
         delete controller.systemStatus.trustworthyTime

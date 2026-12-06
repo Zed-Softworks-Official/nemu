@@ -16,6 +16,7 @@ use nemu_home::updater_control::{
 use nemu_system::{Celsius, CpuTimes, FilesystemUsage, HostModel, Memory};
 use serde_json::{Value, json};
 
+use super::fake_convex::FakeConvex;
 use super::fixture::{CONTROLLER_ID, Client, Home, body_of, identity_body, pair};
 use nemu_home::relay_crypto::envelope::{RequestHeader, open_response, seal_request};
 use nemu_relay::handler::{INITIAL_IDENTITY_EPOCH, RequestPath, handle_sealed_request};
@@ -471,6 +472,43 @@ async fn system_status_says_whether_the_controller_clock_is_trustworthy() {
 
     time.check(&ClockUpdater(ClockSync::NotSynchronized));
     assert_eq!(household.status().await["trustworthyTime"], false);
+}
+
+/// NEM-480: once Convex says a restore retired this Controller instance,
+/// Core stops calling Convex, and System status says it was replaced.
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_controller_a_restore_retired_stops_calling_convex_and_says_it_was_replaced() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+    assert_eq!(household.status().await["replaced"], false);
+    let convex = FakeConvex::start(&household.home).await;
+    convex.retire();
+
+    nemu_relay::spawn_relay_loop(
+        nemu_relay::RelayState::new(
+            household.home.state.clone(),
+            Some(convex.reporting_link(&household.home)),
+        ),
+        None,
+    );
+
+    let deadline = tokio::time::Instant::now() + StdDuration::from_secs(20);
+    let status = loop {
+        let status = household.status().await;
+        if status["replaced"] == true {
+            break status;
+        }
+        assert!(tokio::time::Instant::now() < deadline, "{status}");
+        tokio::time::sleep(StdDuration::from_millis(50)).await;
+    };
+    assert_eq!(service(&status, "convexLink")["status"], "down", "{status}");
+    let calls = convex.all_calls();
+    // Longer than the Relay loop waits before it tries Convex again.
+    tokio::time::sleep(StdDuration::from_secs(7)).await;
+    assert_eq!(convex.all_calls(), calls);
+    let member = status_with(&household.home, &household.member).await;
+    assert_eq!(member["replaced"], true);
 }
 
 #[tokio::test]

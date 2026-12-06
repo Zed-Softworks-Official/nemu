@@ -74,5 +74,11 @@ export const systemStatusSchema = z.object({
      * pause while it isn't. Absent from a Controller that predates it.
      */
     trustworthyTime: z.boolean().optional(),
+    /**
+     * A restore put this Home on another Controller, which retired this one
+     * (NEM-480): it no longer calls Convex. Absent from a Controller that
+     * predates it.
+     */
+    replaced: z.boolean().optional(),
 })
 export type SystemStatus = z.infer<typeof systemStatusSchema>
