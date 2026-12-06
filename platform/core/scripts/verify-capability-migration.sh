@@ -45,7 +45,7 @@ start_container_postgres() {
     container="nemu-capability-$$-${RANDOM}"
     docker run -d --name "${container}" --label nemu.verify-capability-migration \
         -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB="${database_name}" \
-        -p 127.0.0.1::5432 postgres:16-alpine >/dev/null
+        -p 127.0.0.1::5432 postgres:18-alpine >/dev/null
     local attempt
     for ((attempt = 0; attempt < 60; attempt++)); do
         if docker exec "${container}" pg_isready -q -h 127.0.0.1 -U postgres; then
