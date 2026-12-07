@@ -13,8 +13,9 @@ export const cloudBackupApi: CloudBackupApi = api.cloudBackups
 /** The Backups page with the Cloud backup Convex client and Backup keys. */
 export function BackupsPage() {
     const convex = useCloudBackupConvex()
-    const cloud = useMemo<CloudBackupSource>(
-        () => ({ convex, api: cloudBackupApi }),
+    // Null while the Cloud backup client signs in; the page lists again then.
+    const cloud = useMemo<CloudBackupSource | null>(
+        () => (convex ? { convex, api: cloudBackupApi } : null),
         [convex]
     )
     return (
