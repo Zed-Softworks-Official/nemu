@@ -1,8 +1,8 @@
 //! Pairing handshakes on the handler (ADR-0039, ADR-0044): the messages a
 //! client with no Access grant yet sends, so they are not sealed. The
-//! First-Owner claim, Local pairing (an Owner's new Access Client, an
-//! accepted Invitation, and a Member's approval request) and Recovery Key
-//! recovery are Presence checks: they run only on a Local link.
+//! First-Owner claim, Local pairing (an Owner's or a Member's new Access
+//! Client, and an accepted Invitation) and Recovery Key recovery are
+//! Presence checks: they run only on a Local link.
 //!
 //! What protects them is unchanged. A signed run starts with a nonce the
 //! Controller's identity key signs, and its pair request is sealed to the

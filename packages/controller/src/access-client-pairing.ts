@@ -227,7 +227,8 @@ function linkRefusal(err: unknown): PairingFailureReason {
 /**
  * Access Client pairing for one selected Home, as a platform-free state
  * machine: discovering → verifyingController → pairing → awaitingApproval
- * (only for a Member's new Access Client) → paired. Apps drive it from UI;
+ * (only when the Controller answers with an approval request, which Core
+ * keeps for pairing over the Relay) → paired. Apps drive it from UI;
  * the Controller stays the authority that issues the credential.
  */
 export function createAccessClientPairing(
