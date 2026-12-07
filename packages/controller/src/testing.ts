@@ -595,7 +595,7 @@ export class FakeController {
         }
     }
 
-    /** A Member's new Access Client asks for approval, as Core announces it. */
+    /** A new Access Client asks for approval, as Core announces it. */
     requestApproval(approval: AccessClientApproval): void {
         this.approvals = [...this.approvals, structuredClone(approval)]
         this.emit({ type: 'accessClientApproval', approval })

@@ -82,7 +82,7 @@ The period after a new Controller first registers, or after an OS-level reset, d
 A signed-in Account on the Home network taking ownership of an unclaimed Controller during its Claim window.
 
 **Access Client approval**:
-An existing Access Client of the same Membership, or an Owner, allowing a new Access Client to pair. Only a pairing request made over the Relay needs one, and Core does not accept those yet: Local pairing needs no approval, and neither does accepting an Invitation, because the Invitation is the Owner's approval.
+An existing Access Client of the same Membership, or an Owner, allowing a new Access Client to pair. Only a pairing request made over the Relay needs one (ADR-0039): Local pairing needs no approval, and neither does accepting an Invitation, because the Invitation is the Owner's approval.
 
 **Channel handoff**:
 A paired Access Client on one dashboard authorizing a new Access Client for the same Membership on the other channel's dashboard. It is not Local pairing and is not a Presence check.

@@ -336,17 +336,10 @@ describe('SetupPage', () => {
         ).toBeInTheDocument()
     })
 
-    it('pairs a Member’s new browser with a Home the Account belongs to, not as a claim', async () => {
+    it('pairs a Member’s new browser with a Home the Account belongs to at once, not as a claim', async () => {
         cloud.homes = [{ controllerId: HOME, name: 'Lake House' }]
         network.pair.mockImplementation(async (_link, input) => {
-            const progress: LocalPairingProgress = input
-            progress.onStep?.({ step: 'pairing' })
-            progress.onStep?.({
-                step: 'awaitingApproval',
-                approvalId: 'apr_1',
-                expiresAt: '2026-11-29T10:05:00.000Z',
-            })
-            await new Promise(() => {})
+            await grant(input.keyStore, input.controllerId)
         })
 
         render(<SetupPage />)
@@ -354,10 +347,10 @@ describe('SetupPage', () => {
         fireEvent.click(
             await screen.findByRole('button', { name: 'Pair with Lake House' })
         )
-        expect(
-            await screen.findByText('Waiting for approval')
-        ).toBeInTheDocument()
+        await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/'))
+        expect(screen.queryByText('Waiting for approval')).toBeNull()
         expect(linkedTo()).toEqual([HOME])
+        expect(network.pair.mock.calls[0]?.[1].controllerId).toBe(HOME)
     })
 
     describe('with a claim link', () => {
