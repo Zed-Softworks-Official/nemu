@@ -33,6 +33,7 @@ import {
     dashboardBackupKeyStore,
     dashboardKeyStore,
 } from '~/lib/access-client-keys'
+import { useCloudBackupConvex } from '~/lib/cloud-backup-convex'
 import { CONVEX_SITE_URL, localLinkSetupApi } from '~/lib/local-link'
 
 /** The Controller this browser pairs with over a Local link. */
@@ -503,9 +504,14 @@ export default function SetupPage() {
         setPhase('restore')
     }
 
-    const restoreCloud = useMemo<CloudBackupSource>(
-        () => ({ convex, api: cloudBackupApi }),
-        [convex]
+    // A Canary Home's Cloud backups are in production Convex (ADR-0045).
+    const cloudBackupConvex = useCloudBackupConvex()
+    const restoreCloud = useMemo<CloudBackupSource | null>(
+        () =>
+            cloudBackupConvex
+                ? { convex: cloudBackupConvex, api: cloudBackupApi }
+                : null,
+        [cloudBackupConvex]
     )
 
     async function finishRestore(homeControllerId: string) {
