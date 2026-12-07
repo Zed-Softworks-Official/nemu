@@ -28,6 +28,11 @@ export const env = createEnv({
             .url()
             .transform((url) => url.replace(/\/$/, ''))
             .optional(),
+        /**
+         * The Convex holding Cloud backups. Canary: production Convex if
+         * unset; Stable: `NEXT_PUBLIC_CONVEX_URL` if unset.
+         */
+        NEXT_PUBLIC_CLOUD_BACKUP_CONVEX_URL: z.string().url().optional(),
         NEXT_PUBLIC_SITE_URL: z.string().url(),
         NEXT_PUBLIC_DASHBOARD_URL: z.string().url(),
         /** The Release channel whose Homes this dashboard manages; `stable` if unset. */
@@ -47,6 +52,8 @@ export const env = createEnv({
             process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY,
         NEXT_PUBLIC_CONVEX_URL: process.env.NEXT_PUBLIC_CONVEX_URL,
         NEXT_PUBLIC_CONVEX_SITE_URL: process.env.NEXT_PUBLIC_CONVEX_SITE_URL,
+        NEXT_PUBLIC_CLOUD_BACKUP_CONVEX_URL:
+            process.env.NEXT_PUBLIC_CLOUD_BACKUP_CONVEX_URL,
         NEXT_PUBLIC_SITE_URL: process.env.NEXT_PUBLIC_SITE_URL,
         NEXT_PUBLIC_DASHBOARD_URL: process.env.NEXT_PUBLIC_DASHBOARD_URL,
         NEXT_PUBLIC_RELEASE_CHANNEL: process.env.NEXT_PUBLIC_RELEASE_CHANNEL,
