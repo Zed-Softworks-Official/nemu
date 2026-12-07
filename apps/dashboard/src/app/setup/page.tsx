@@ -506,8 +506,11 @@ export default function SetupPage() {
 
     // A Canary Home's Cloud backups are in production Convex (ADR-0045).
     const cloudBackupConvex = useCloudBackupConvex()
-    const restoreCloud = useMemo<CloudBackupSource>(
-        () => ({ convex: cloudBackupConvex, api: cloudBackupApi }),
+    const restoreCloud = useMemo<CloudBackupSource | null>(
+        () =>
+            cloudBackupConvex
+                ? { convex: cloudBackupConvex, api: cloudBackupApi }
+                : null,
         [cloudBackupConvex]
     )
 
