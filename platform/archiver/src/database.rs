@@ -1,33 +1,20 @@
-//! The Home's PostgreSQL database, as a backup and a restore see it.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// What a backup and a restore do to the database.
 pub trait Database {
-    /// Writes a consistent online snapshot as SQL. The Home keeps running.
     fn dump(&self, out: &mut dyn Write) -> Result<(), String>;
-    /// Moves the live database aside and creates an empty one in its place.
     fn set_aside(&self) -> Result<(), String>;
-    /// Loads a dump into the empty database.
     fn load(&self, input: &mut dyn Read) -> Result<(), String>;
-    /// Runs the migrations this Release knows, for a backup of an older one.
     fn migrate(&self) -> Result<(), String>;
-    /// Drops what a restore loaded and brings back the database set aside.
-    /// Does nothing when none is set aside.
     fn bring_back(&self) -> Result<(), String>;
-    /// Drops the database set aside, once the restored Home is healthy.
     fn discard_set_aside(&self) -> Result<(), String>;
 }
 
-/// PostgreSQL through its own client tools: in the `postgres` container on a
-/// Controller, or on this machine in tests.
 #[derive(Debug, Clone)]
 pub struct Postgres {
-    /// Runs before each tool, such as `docker compose exec -T postgres`.
     prefix: Vec<String>,
-    /// Runs before `pg_dump` only, to lower its priority.
     dump_prefix: Vec<String>,
     cwd: Option<PathBuf>,
     connect: Vec<String>,
@@ -37,8 +24,6 @@ pub struct Postgres {
 }
 
 impl Postgres {
-    /// The database a `postgres://user[:password]@host[:port]/name` URL names,
-    /// reached with this machine's client tools.
     pub fn at_url(url: &str) -> Result<Self, String> {
         let parsed = ParsedUrl::parse(url)?;
         let mut connect = vec!["-h".to_string(), parsed.host.clone()];
@@ -57,8 +42,6 @@ impl Postgres {
         })
     }
 
-    /// The Controller's database, through the `postgres` service of its
-    /// compose stack. Reads the credentials from the Controller's `.env`.
     pub fn compose(controller_dir: &Path) -> Self {
         let env = std::fs::read_to_string(controller_dir.join(".env")).unwrap_or_default();
         let value = |key: &str| {
@@ -116,7 +99,6 @@ impl Postgres {
         command
     }
 
-    /// Runs one statement against the maintenance database.
     fn admin(&self, sql: &str) -> Result<String, String> {
         let output = self
             .tool(&[], "psql", "postgres")
@@ -204,7 +186,6 @@ impl Database for Postgres {
             .map_err(|error| format!("could not run psql: {error}"))?;
         let mut stdin = child.stdin.take().expect("piped stdin");
         if let Err(error) = restricted(input, &mut stdin) {
-            // psql would commit what it has read once its input closes.
             drop(stdin);
             let _ = child.kill();
             let stderr = child
@@ -260,12 +241,6 @@ impl Database for Postgres {
     }
 }
 
-/// Copies a dump to psql with its meta-commands turned off (S6): psql first
-/// gets `\restrict` with a key only this load knows, so no `\!`, `\copy`
-/// or other backslash command in the dump runs, however the dump is
-/// written. pg_dump (16.10 and later) writes its own `\restrict` and
-/// `\unrestrict` lines, which a restricted psql would refuse, so they are
-/// dropped. COPY data passes through untouched.
 fn restricted(input: &mut dyn Read, out: &mut dyn Write) -> std::io::Result<()> {
     use std::io::BufRead;
     let mut key = [0u8; 16];

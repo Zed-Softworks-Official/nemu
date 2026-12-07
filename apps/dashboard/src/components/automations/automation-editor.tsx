@@ -64,12 +64,6 @@ import {
 
 type Option = { value: string; label: string; disabled?: boolean }
 
-/**
- * Creates an Automation, or edits `automation`. Offers only what the Home
- * can run: Devices and fields that report or accept state, their allowed
- * values, times once the Home timezone is set, and sunrise and sunset once
- * the Home location is. Times are wall-clock times in the Home timezone.
- */
 export function AutomationEditor({ automation }: { automation?: Automation }) {
     const read = useStateFields()
     const { devices } = useDevices()
@@ -108,7 +102,6 @@ export function AutomationEditor({ automation }: { automation?: Automation }) {
     return <EditorForm automation={automation} context={context} />
 }
 
-/** Loads an Automation, then edits it. */
 export function EditAutomation({ automationId }: { automationId: string }) {
     const { getAutomation } = useController()
     const [automation, setAutomation] = useState<Automation | null>(null)
@@ -244,7 +237,6 @@ function EditorForm({
                     <TriggerEditor
                         context={context}
                         index={index}
-                        // Triggers keep their ids; new ones go by position.
                         key={trigger.id ?? `new-${index}`}
                         onChange={(next) =>
                             update({
@@ -288,7 +280,6 @@ function EditorForm({
                         condition={condition}
                         context={context}
                         index={index}
-                        // Conditions have no ids; their order is fixed.
                         key={index}
                         onChange={(next) =>
                             update({
@@ -471,10 +462,6 @@ const SUN_EVENTS = [
     { value: 'sunset', label: 'Sunset' },
 ]
 
-/**
- * A number typed as text. What isn't a number yet is passed on as `NaN`
- * (or `null` when `optional` and empty) for the checks to point out.
- */
 function NumberInput({
     label,
     hint,
@@ -490,7 +477,6 @@ function NumberInput({
 }) {
     const shown = value === null || Number.isNaN(value) ? '' : String(value)
     const [text, setText] = useState(shown)
-    // A value set from elsewhere (a new field, say) replaces what was typed.
     useEffect(() => {
         setText((was) =>
             Number(was) === value || (was === '' && shown === '') ? was : shown
@@ -541,8 +527,6 @@ function TriggerEditor({
                     label="Kind"
                     onChange={(kind) => {
                         if (kind === trigger.kind) return
-                        // A trigger of another kind is a new trigger, with its
-                        // own run history.
                         onChange(
                             newTrigger(kind as TriggerInput['kind'], context)
                         )
@@ -638,7 +622,6 @@ function TriggerEditor({
 
 type Watched = { deviceId: string; field: string; match: StateMatch }
 
-/** Device, field, match and value for a State trigger or condition. */
 function StateMatchFields({
     context,
     part,
@@ -698,7 +681,6 @@ function StateMatchFields({
                     <SelectField
                         label="Match"
                         onChange={(kind) => {
-                            // A number carries over; anything else starts afresh.
                             const number =
                                 match.kind === 'equals'
                                     ? typeof match.value === 'number'
@@ -767,7 +749,6 @@ function deviceOptions(
         .sort((a, b) => a.label.localeCompare(b.label))
 }
 
-/** Keeps a removed Device visible in a picker so the gap is clear. */
 function withMissing(
     options: Option[],
     deviceId: string,
@@ -786,10 +767,6 @@ function withMissing(
     ]
 }
 
-/**
- * A value for `field`: a choice for on/off, yes/no and listed values, in
- * words, else a number, with its unit and within its range when it has one.
- */
 function ValueControl({
     field,
     label,
@@ -813,8 +790,6 @@ function ValueControl({
             />
         )
     }
-    // A Select can't offer an empty value, so a Device's empty enum value is
-    // left out rather than crashing the editor.
     const values: (string | boolean)[] =
         kind.kind === 'boolean'
             ? [true, false]
@@ -919,7 +894,6 @@ function ConditionEditor({
     )
 }
 
-/** One end of a time window: a time of day, or sunrise or sunset with an offset. */
 function PointEditor({
     point,
     end,

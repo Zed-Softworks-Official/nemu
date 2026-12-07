@@ -516,7 +516,6 @@ pub(crate) fn seed_home(home: &Path) {
     fs::create_dir_all(home.join("identity")).unwrap();
     fs::write(home.join("identity/controller-id"), b"controller-1").unwrap();
     fs::write(home.join("identity/keypair"), b"private-key").unwrap();
-    // A Controller from before Local links kept its LAN TLS key here.
     fs::create_dir_all(home.join("tls")).unwrap();
     fs::write(home.join("tls/cert.pem"), b"cert").unwrap();
     fs::write(home.join("tls/key.pem"), b"key").unwrap();

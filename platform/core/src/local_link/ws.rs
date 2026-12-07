@@ -1,7 +1,3 @@
-//! The app's Local link: a plain WebSocket at `ws://<address>:6368/link`
-//! that carries sealed envelopes and handshake messages only. A connection
-//! from outside the Home network is refused before the upgrade, so the app
-//! falls back to the Relay.
 
 use axum::Extension;
 use axum::Router;
@@ -15,10 +11,8 @@ use super::{Carrier, serve};
 use crate::listen::Peers;
 use nemu_relay::RelayState;
 
-/// The largest message the app may send, as for a browser's data channel.
 const MAX_MESSAGE_BYTES: usize = 32 * 1024 * 1024;
 
-/// The WebSocket route, merged into Core's HTTP server.
 pub fn routes(relay: RelayState) -> Router {
     Router::new().route("/link", get(upgrade)).with_state(relay)
 }

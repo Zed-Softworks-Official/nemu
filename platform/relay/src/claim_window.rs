@@ -1,16 +1,3 @@
-//! Reports the Claim window to Convex whenever it opens or closes (ADR-0044),
-//! so Convex can list this Controller "on your network" only while it is
-//! open and keeps its public network no longer.
-//!
-//! The window opens at registration, on boot after a reset, and from the host
-//! with `nemu-core claim open`, which runs in its own process. So instead of
-//! hooking each place that opens or closes it, Core reads the window every
-//! [`CHECK_INTERVAL`] and reports what changed. A report Convex refuses is
-//! sent again on the next check.
-//!
-//! Production Convex always hears it. A Canary registration runs a reporter
-//! of its own against the Canary Convex, whose dashboard lists unclaimed
-//! Controllers from there (ADR-0045), and stops it when it stops.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -28,7 +15,6 @@ use nemu_home::pairing::claim::{self, ClaimStatus};
 
 const CHECK_INTERVAL: Duration = Duration::from_secs(2);
 
-/// The Claim window as Convex is told it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ClaimWindowReport {
     Open { closes_at: DateTime<Utc> },
@@ -45,7 +31,6 @@ impl ClaimWindowReport {
         }
     }
 
-    /// The body of `POST /controllers/claim-window`.
     fn body(self) -> JsonValue {
         match self {
             Self::Open { closes_at } => {
@@ -80,14 +65,12 @@ impl ClaimWindowSink for HttpSink {
     }
 }
 
-/// What Convex was last told, so only changes are reported.
 #[derive(Default)]
 pub(crate) struct ClaimWindowReporter {
     reported: Option<ClaimWindowReport>,
 }
 
 impl ClaimWindowReporter {
-    /// Reads the window at `now` and reports it if Convex hasn't heard it.
     pub(crate) async fn check(
         &mut self,
         db: &DbPool,
@@ -104,8 +87,6 @@ impl ClaimWindowReporter {
     }
 }
 
-/// Reports the Claim window to Convex whenever it changes, until Convex
-/// refuses this Controller as one a restore retired.
 pub(crate) fn spawn_claim_window_reports(
     db: DbPool,
     site_url: &str,
@@ -166,13 +147,10 @@ mod tests {
         }
     }
 
-    /// A Controller ID no earlier test registered, so its first registration
-    /// opens the window of the (memberless) test Home.
     fn fresh_controller_id() -> String {
         format!("nemu_{}", uuid::Uuid::new_v4().simple())
     }
 
-    /// Now, at the precision PostgreSQL keeps.
     fn now() -> DateTime<Utc> {
         chrono::SubsecRound::trunc_subsecs(Utc::now(), 6)
     }

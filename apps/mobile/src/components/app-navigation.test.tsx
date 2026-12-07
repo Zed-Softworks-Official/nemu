@@ -9,9 +9,6 @@ import { Pressable, Text } from 'react-native'
 
 import { ScreenHeader } from '~/components/screen-header'
 
-// The drawer animates with Reanimated, whose Jest mock can't load under
-// Reanimated 4.7. Keep the real drawer navigator; render its content and
-// scene side by side without the animated container.
 jest.mock('react-native-drawer-layout', () => {
     const { createContext } = require('react')
     const { View } = require('react-native')
@@ -33,13 +30,10 @@ jest.mock('react-native-drawer-layout', () => {
     }
 })
 
-// The layouts under test are the real ones; only the signed-in screens'
-// content is stubbed, since it needs Clerk and a Controller.
 jest.mock('~/components/home-control', () => ({
     HomeControlProvider: ({ children }: { children: React.ReactNode }) =>
         children,
 }))
-// The Controller announces Automations, so the drawer links to them.
 jest.mock('@nemu/controller', () => ({
     useControllerFeature: () => true,
 }))
@@ -54,7 +48,6 @@ function stub(title: string) {
     return () => <ScreenHeader title={title} />
 }
 
-/** A tab root that can switch tabs the way a native tab bar press does. */
 function tabRoot(title: string) {
     return function TabRoot() {
         const navigation = useNavigation()
@@ -76,7 +69,6 @@ function tabRoot(title: string) {
     }
 }
 
-// Mirrors src/app/(app): the same layout modules, stubbed leaf screens.
 const app = {
     '(app)/_layout': require('../app/(app)/_layout'),
     '(app)/(tabs)/_layout': require('../app/(app)/(tabs)/_layout'),

@@ -12,7 +12,6 @@ import {
     serviceLogTailEventSchema,
 } from './service-log.ts'
 
-// The Log reader's `Service` and Core's `LoggedService` read the same file.
 const LOGGED_SERVICES_URL = new URL(
     '../../testdata/service-log/logged-services.json',
     import.meta.url

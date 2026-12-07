@@ -13,10 +13,6 @@ import {
 
 const LABEL = 'Controller IP address'
 
-/**
- * The Controller's IP address, typed for a network that blocks mDNS. It
- * stays on this phone. With an address in use, it offers to forget it.
- */
 export function TypedAddressField(props: {
     address: string | null
     onChange: (address: string | null) => void
@@ -87,7 +83,6 @@ export function TypedAddressField(props: {
     )
 }
 
-/** Why each address tried did not reach the Controller, one per line. */
 export function LinkAttemptList(props: { attempts: LinkAttempt[] }) {
     const failed = props.attempts.filter(
         (attempt) => attempt.outcome !== 'connected'

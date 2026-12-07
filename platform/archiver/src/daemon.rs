@@ -1,60 +1,3 @@
-//! The Archiver's Unix socket (ADR-0049). Only `nemu-core` mounts it.
-//!
-//! One job per connection, as JSON lines. Core sends the request:
-//!
-//! ```text
-//! {"op":"backup","publicKey":B64,"keyGeneration":N,"controllerId":S,
-//!  "identityKey":B64,"recoveryWrap":B64?,
-//!  "output":{"kind":"stream"} | {"kind":"upload","url":S}}
-//! {"op":"restore","privateKey":B64,"keyGeneration":N,"carryOver":B64?,
-//!  "input":{"kind":"stream"}}
-//! {"op":"lastRestore"}
-//! {"op":"ping"}
-//! ```
-//!
-//! During a backup the Archiver sends events. Core answers each of the
-//! first four with `{"ack":true}` before the Archiver goes on, and
-//! `signArchive` with the identity key's signature of
-//! `"nemu home backup signature v1" | digest` as `"signature":B64`:
-//!
-//! ```text
-//! {"event":"blockDeviceManagement"}
-//! {"event":"pausingAdapter","adapter":"zigbee"|"matter"}
-//! {"event":"resumedAdapter","adapter":"zigbee"|"matter"}
-//! {"event":"signArchive","digest":B64}
-//! {"event":"data","bytes":B64}          (stream output only)
-//! {"event":"done","ok":true,"backup":{...}} | {"event":"done","ok":false,"error":{...}}
-//! ```
-//!
-//! A finished upload's `backup` carries `upload`, what the upload URL
-//! answered (Convex: `{"storageId":S}`), and `sha256`, the base64 SHA-256
-//! of what was uploaded, which Core names to record it; a streamed one
-//! carries null for both.
-//!
-//! ```text
-//! ```
-//!
-//! A streamed restore input follows the request as `{"data":B64}` lines and
-//! a closing `{"end":true}`, at most a little more than a backup can be.
-//! The Archiver keeps that ciphertext on disk until the job ends, because
-//! the restore stops
-//! Core and the connection with it, and because every chunk is
-//! authenticated before anything stops. Once the header, the Release, the
-//! key and every chunk pass, and before anything stops, it sends
-//! `{"event":"accepted"}`; the job then goes on whether or
-//! not Core is still there, and ends with one `done` event.
-//!
-//! `lastRestore` answers `{"ok":true,"restore":null | {...}}`: the last
-//! restore's `state` (`running`, `restored` or `failed`) with its
-//! `startedAt` and `finishedAt` (Unix seconds), `platformVersion` and
-//! `migrated`, or its `error`, and the `carryOver` its request brought.
-//! Core reads it after it restarts, because a restore that stops Core never
-//! answers it. The carry-over is what the Home being replaced must hand to
-//! the restored one (its Access Client tombstones); the Archiver only keeps
-//! it.
-//! A private Backup key arrives only in a restore request and lives only for
-//! that job: the request line and its copies are zeroed once it is read.
-//! The kept outcome is written only by a restore that holds the host.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -75,7 +18,6 @@ use crate::keys::{BackupPrivateKey, BackupPublicKey};
 use crate::restore::{RestoreError, RestoreRequest, RestoreSummary, StagedArchive, restore_with};
 use crate::stores::Adapter;
 
-/// Socket path relative to the Controller directory, beside the Updater's.
 pub const SOCKET_PATH: &str = "run/archiver.sock";
 const DATA_PIECE: usize = 48 * 1024;
 
@@ -117,8 +59,6 @@ enum Input {
     Stream,
 }
 
-/// Serves connections until the process exits, each on its own thread. The
-/// host lock keeps their jobs apart.
 pub fn serve<H>(listener: UnixListener, host: Arc<H>)
 where
     H: for<'a> HostSource<'a> + Send + Sync + 'static,
@@ -135,12 +75,10 @@ where
     }
 }
 
-/// Builds the [`Host`] a job runs against.
 pub trait HostSource<'a> {
     fn host(&'a self) -> Host<'a>;
 }
 
-/// Runs the one job a connection asks for.
 pub fn handle(stream: UnixStream, host: &Host<'_>) -> io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut writer = stream;
@@ -246,12 +184,9 @@ pub fn handle(stream: UnixStream, host: &Host<'_>) -> io::Result<()> {
             let mut accepted_writer = writer.try_clone()?;
             let running_carry_over = carry_over.clone();
             let mut accepted = move || {
-                // Only now, holding the host, is this the restore Core reads
-                // about after it restarts.
                 let mut running = json!({ "state": "running", "startedAt": started_at });
                 running["carryOver"] = running_carry_over.clone();
                 write_last_restore(host.controller_dir, &running);
-                // Core may already be gone; the restore goes on regardless.
                 let _ = send(&mut accepted_writer, &json!({ "event": "accepted" }));
             };
             let mut input = DataLines {
@@ -263,8 +198,6 @@ pub fn handle(stream: UnixStream, host: &Host<'_>) -> io::Result<()> {
             let result = staged(host.controller_dir, &mut input, RESTORE_CAP, |staged| {
                 restore_with(host, request, staged, &mut accepted)
             });
-            // A restore refused because another job holds the host leaves
-            // that job's outcome and carry-over alone.
             if !matches!(result, Err(RestoreError::Busy)) {
                 let mut outcome = last_restore(&result, started_at, host.clock.now());
                 outcome["carryOver"] = carry_over;
@@ -294,7 +227,6 @@ pub fn handle(stream: UnixStream, host: &Host<'_>) -> io::Result<()> {
     }
 }
 
-/// Zeroes a string that held key material before it is freed.
 fn wipe_string(text: &mut String) {
     // SAFETY: zero bytes are valid UTF-8.
     crate::keys::wipe(unsafe { text.as_bytes_mut() });
@@ -353,7 +285,6 @@ fn restore_code(error: &RestoreError) -> &'static str {
     }
 }
 
-/// Tells Core over the socket, and waits for each answer.
 struct SocketCore<'a> {
     reader: &'a mut BufReader<UnixStream>,
     writer: UnixStream,
@@ -364,7 +295,6 @@ impl SocketCore<'_> {
         self.ask(event).map(|_| ())
     }
 
-    /// Sends `event` and waits for Core's acknowledgement.
     fn ask(&mut self, event: Value) -> Result<Value, String> {
         send(&mut self.writer, &event).map_err(|error| format!("Core is gone: {error}"))?;
         let mut line = String::new();
@@ -408,7 +338,6 @@ impl CoreLink for SocketCore<'_> {
     }
 }
 
-/// Streams the ciphertext to Core as `data` events.
 struct DataEvents {
     writer: UnixStream,
 }
@@ -428,7 +357,6 @@ impl Write for DataEvents {
     }
 }
 
-/// Reads the archive Core streams as `data` lines.
 struct DataLines<'a> {
     reader: &'a mut BufReader<UnixStream>,
     piece: Vec<u8>,
@@ -468,21 +396,11 @@ impl Read for DataLines<'_> {
     }
 }
 
-/// Where a streamed restore's ciphertext waits until the job ends, each
-/// job's copy with its own suffix.
 const INCOMING_RESTORE: &str = "archiver/incoming-restore";
-/// The last restore's outcome, for `lastRestore`.
 const LAST_RESTORE: &str = "archiver/last-restore.json";
 
-/// The most a restore takes: a backup stops at [`SIZE_CAP`], and its
-/// signature follows.
 const RESTORE_CAP: u64 = SIZE_CAP + 4096;
 
-/// Copies the whole streamed archive to disk, then runs `job` on it, so the
-/// restore can stop Core without cutting its own input. The archive is
-/// ciphertext; nothing plaintext is written. An archive past `cap` bytes is
-/// refused while it streams, before it fills the disk. Each job stages its
-/// own copy, which goes when the job ends.
 pub(crate) fn staged<T>(
     controller_dir: &Path,
     input: &mut dyn Read,
@@ -518,8 +436,6 @@ pub(crate) fn staged<T>(
     result
 }
 
-/// Removes what restores the Archiver stopped in the middle of staged. It
-/// runs at start, before any job.
 pub fn discard_staged_restores(controller_dir: &Path) {
     let dir = controller_dir.join(INCOMING_RESTORE);
     let (Some(parent), Some(prefix)) = (dir.parent(), dir.file_name()) else {
@@ -590,12 +506,6 @@ fn read_last_restore(controller_dir: &Path) -> Value {
         .unwrap_or(Value::Null)
 }
 
-/// Uploads what `job` writes as it writes it. Nothing is staged on disk.
-/// The stream's length isn't known up front, so curl sends it chunked; a
-/// Convex upload URL takes that. Returns what the upload URL answered (a
-/// Convex upload URL answers `{"storageId":S}`), or null when the answer
-/// isn't JSON, and the base64 SHA-256 of what was uploaded: Core needs both
-/// to record the upload.
 fn upload<T>(
     url: &str,
     job: impl FnOnce(&mut dyn Write) -> Result<T, BackupError>,
@@ -642,7 +552,6 @@ fn upload<T>(
     }
 }
 
-/// Hashes what passes through to `inner`.
 struct Hashing<W> {
     inner: W,
     digest: Sha256,

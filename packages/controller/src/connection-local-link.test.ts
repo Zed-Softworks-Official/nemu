@@ -1,8 +1,3 @@
-// Path selection (ADR-0044): the connection tries a Local link first, falls
-// back to the Relay when none opens in time, keeps retrying the link in the
-// background while on the Relay, and switches back once one opens. Both
-// paths reach the same sealing Controller, with one request counter.
-
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 import { ControllerConnection } from './connection.ts'
@@ -64,9 +59,6 @@ async function home() {
             accessClientKeyStore: controller.keyStore,
             reprobeIntervalMs: 10,
             localLinkRetryMs: 40,
-            // Generous, so a link that opens never races it on a busy test
-            // machine. A test that waits it out ends it through
-            // `localLinkDeadline`.
             localLinkTimeoutMs: 2_000,
             connectors: {
                 openLocalLink: async () => {
@@ -106,8 +98,6 @@ describe('Choosing a path to the Controller', () => {
 
     it('falls back to the Relay once no link opens in time', async () => {
         const { controller, core, connect } = await home()
-        // The browser posts its offer, but no Controller on this network
-        // picks it up.
         const offers: string[] = []
         const setup = {
             postOffer: async ({ offer }: { offer: string }) => {
@@ -158,9 +148,6 @@ describe('Choosing a path to the Controller', () => {
 
     it('bounds opening the link and its first answer by one timeout', async () => {
         const { connect } = await home()
-        // A link that opens, to a Controller that never answers on it. The
-        // first answer gets a minute of its own, so only the timeout shared
-        // with opening the link can end the wait.
         const silent = new FakeLinkController({})
         const timeout = new AbortController()
         const connection = connect({
@@ -189,8 +176,6 @@ describe('Choosing a path to the Controller', () => {
 
     it('gives a link waiting on Convex auth its full time once auth is ready', async () => {
         const { core, connect } = await home()
-        // After a reload, the browser's offer waits for Convex auth, and by
-        // the time auth is ready the first attempt's timeout has run out.
         let authReady = false
         const deadlines: AbortController[] = []
         let openLink = () => {}
@@ -237,7 +222,6 @@ describe('Choosing a path to the Controller', () => {
         const before = attempts()
 
         await new Promise((resolve) => setTimeout(resolve, 100))
-        // Retried on its own interval, not on every re-probe tick.
         assert.ok(attempts() - before >= 1)
         assert.ok(attempts() - before <= 3, `${attempts() - before} retries`)
 

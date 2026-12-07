@@ -13,8 +13,6 @@ use crate::db::schema::diagnostic_events;
 use crate::state::DbPool;
 
 pub(crate) const MAX_BYTES: u64 = 256 * 1024 * 1024;
-/// Free space kept for Commands, updates, and Controller operation.
-/// Diagnostic partitions are removed to restore it. History is not.
 pub(crate) const FREE_SPACE_FLOOR: u64 = 1024 * 1024 * 1024;
 
 pub(crate) fn max_age() -> Duration {
@@ -73,8 +71,6 @@ pub(crate) fn partition_name_allowed(name: &str) -> bool {
     stamp.len() == 10 && stamp.chars().all(|character| character.is_ascii_digit())
 }
 
-/// Drops the oldest Diagnostic partitions that are past 48 hours or that push
-/// the log over its byte cap. Callers prune these before product History.
 pub(crate) fn partitions_to_drop(
     mut partitions: Vec<DiagnosticPartition>,
     oldest_end: DateTime<Utc>,
@@ -99,9 +95,6 @@ pub(crate) fn partitions_to_drop(
     dropped
 }
 
-/// Drops the oldest Diagnostic partitions until `bytes_needed` is covered.
-/// The newest partition stays so the log can keep accepting rows. Product
-/// History names are refused.
 pub(crate) fn partitions_to_free(
     mut partitions: Vec<DiagnosticPartition>,
     bytes_needed: u64,
@@ -127,7 +120,6 @@ pub(crate) fn partitions_to_free(
     dropped
 }
 
-/// How far free space on the Home data volume is below [`FREE_SPACE_FLOOR`].
 fn free_space_shortfall(home: &crate::Home) -> u64 {
     match home.capabilities.postgres_data_dir().usage() {
         Ok(usage) => FREE_SPACE_FLOOR.saturating_sub(usage.free_bytes),
@@ -394,7 +386,6 @@ mod tests {
         count
     }
 
-    /// Held by tests that drop Diagnostic partitions other tests write to.
     static PARTITIONS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     async fn record_marked(pool: &DbPool, marker: &str, received_at: DateTime<Utc>) {

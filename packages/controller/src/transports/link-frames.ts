@@ -1,9 +1,3 @@
-// The frames a Local link's data channel carries, the twin of Core's
-// `nemu_local_link::frame`. A message travels as one or more frames of at
-// most `MAX_FRAME_BYTES`: one flag byte, then a slice of the message. `0`
-// means more frames follow and `1` ends the message. An empty message is
-// one frame holding only `1`. The channel is reliable and ordered.
-
 export const MAX_FRAME_BYTES = 64 * 1024
 const MAX_SLICE = MAX_FRAME_BYTES - 1
 const MORE = 0
@@ -32,7 +26,6 @@ export class FrameError extends Error {
     }
 }
 
-/** Joins frames back into messages of at most `maxMessageBytes`. */
 export class FrameReassembler {
     private parts: Uint8Array[] = []
     private length = 0
@@ -42,7 +35,6 @@ export class FrameReassembler {
         this.maxMessageBytes = maxMessageBytes
     }
 
-    /** The whole message once `frame` ends one, else `null`. */
     push(frame: Uint8Array): Uint8Array | null {
         if (frame.length > MAX_FRAME_BYTES) {
             throw new FrameError(`a frame is over ${MAX_FRAME_BYTES} bytes`)

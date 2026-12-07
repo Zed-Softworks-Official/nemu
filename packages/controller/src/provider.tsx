@@ -83,15 +83,7 @@ import type { FollowedUpdate, UpdateMemoryStore } from './update-follower.ts'
 type ControllerContextValue = {
     connection: ControllerConnection
     status: ConnectionStatus
-    /**
-     * Set when this client must pair again at home: its keys are lost, or
-     * the Controller revoked or no longer knows it. Needs a key store.
-     */
     pairingLoss: PairingLoss | null
-    /**
-     * Set while neither the Home network nor the Relay reaches the
-     * Controller, with what this device itself could reach.
-     */
     unreachable: ControllerUnreachable | null
     reprobe: () => Promise<void>
     getDevices: () => Promise<Device[]>
@@ -113,7 +105,6 @@ type ControllerContextValue = {
     getRooms: () => Promise<Room[]>
     createRoom: (request: CreateRoomRequest) => Promise<Room>
     patchRoom: (roomId: string, patch: PatchRoomRequest) => Promise<Room>
-    /** `destinationRoomId: null` moves the Room's contents to No Room. */
     deleteRoom: (
         roomId: string,
         destinationRoomId: string | null
@@ -128,13 +119,6 @@ type ControllerContextValue = {
         patch: PatchOutletRequest
     ) => Promise<void>
     forgetDevice: (deviceId: string) => Promise<void>
-    /**
-     * Device and Room setup over a Local link or Relay. Each rejects with an
-     * `ApiError` whose `code` comes from the Controller, for example
-     * `inactive_membership`, `destination_not_found`, or
-     * `unsupported_action`.
-     * Nothing is queued while the Controller is unreachable.
-     */
     renameDevice: (request: RenameDeviceRequest) => Promise<Device>
     assignRoom: (request: AssignRoomRequest) => Promise<Device>
     removeDevice: (deviceId: string) => Promise<void>
@@ -142,36 +126,24 @@ type ControllerContextValue = {
     getMembers: () => Promise<HouseholdMember[]>
     inviteMember: (email: string) => Promise<HouseholdMember>
     removeMember: (memberId: string) => Promise<void>
-    /** The Home's Access Clients, each named by its Access Client ID. */
     listAccessClients: () => Promise<AccessClient[]>
     revokeAccessClient: (accessClientId: string) => Promise<void>
-    /** Revokes this Access Client only. */
     revokeCurrentAccessClient: () => Promise<void>
     leaveHome: () => Promise<void>
     getReleaseStatus: ControllerConnection['getReleaseStatus']
-    /** The caller's Membership role, only for deciding what to show. */
     getSession: () => Promise<SessionResponse>
     getSystemStatus: () => Promise<SystemStatus>
     getHealthTrend: (since?: string) => Promise<HealthTrend>
-    /** Owners only. Rejects with an `ApiError` coded by `serviceLogErrorCode`. */
     getServiceLog: (request: ServiceLogRequest) => Promise<ServiceLogSnapshot>
     installRelease: (platformVersion?: string) => Promise<ApplyUpdateResponse>
     rollbackRelease: () => Promise<ApplyUpdateResponse>
-    /** Whatever Update the Controller reports, whoever started it. */
     followedUpdate: FollowedUpdate
     switchReleaseChannel: (
         channel: ReleaseChannel
     ) => Promise<SwitchReleaseChannelResponse>
-    /** Pairs the other channel's dashboard for this Membership (ADR-0046). */
     approveChannelHandoff: (
         offer: ChannelHandoffOffer
     ) => Promise<ChannelHandoffGrant>
-    /**
-     * Automations, the Home timezone and the Home location (NEM-410), on a
-     * Local link or over Relay. Gate the UI on
-     * `useControllerFeature('automations')`; an older Controller answers
-     * `unsupported_action`.
-     */
     listAutomations: ControllerConnection['listAutomations']
     listDeviceStateFields: ControllerConnection['listDeviceStateFields']
     getAutomation: ControllerConnection['getAutomation']
@@ -196,31 +168,15 @@ export type ControllerProviderProps = {
     children: ReactNode
     convex?: ConvexReactClient
     relayApi?: RelayApi
-    /**
-     * This client's Access Client keys. Every request is sealed with them,
-     * on a Local link or the Relay; they are the only credential.
-     */
     accessClientKeyStore: AccessClientKeyStore
-    /** Where this client keeps the Home's Backup key, if it keeps one. */
     backupKeyStore?: BackupKeyStore
-    /** How long a Local link may take to open and first answer. */
     localLinkTimeoutMs?: number
-    /**
-     * The Convex setup mailbox. With `convex`, the browser reaches the
-     * Controller over a WebRTC Local link first (ADR-0044).
-     */
     localLinkSetupApi?: LocalLinkSetupApi
-    /** The selected Home. Scopes its Local link, Relay, and keys. */
     controllerId?: string | null
-    /** Replace network access, e.g. with `fakeControllerConnectors`. */
     connectors?: Partial<ControllerConnectors>
-    /** Use a prebuilt connection instead of building one from props. */
     connection?: ControllerConnection
-    /** Auto-start connection manager (default true). */
     autoStart?: boolean
-    /** False until Convex has a user token. Local links still open. */
     relayAllowed?: boolean
-    /** Keeps the last-seen Update across app restarts. */
     updateMemoryStore?: UpdateMemoryStore
 }
 
@@ -656,12 +612,6 @@ export function useController(): ControllerContextValue {
     return ctx
 }
 
-/**
- * This session (role and features) as the connected Controller reports it,
- * or `null` while unknown: offline, still reading, or refused. Every caller
- * shares one read per connection (NEM-430), made again whenever the transport
- * changes, so a Controller updated or a role changed while away is picked up.
- */
 export function useControllerSession(): SessionResponse | null {
     const shared = useContext(SharedSessionContext)
     if (!shared) {
@@ -676,11 +626,6 @@ export function useControllerSession(): SessionResponse | null {
     )
 }
 
-/**
- * Whether the connected Controller announces `feature` in its session:
- * `null` while unknown (offline, still reading, or refused), so a surface
- * the Controller may not serve stays hidden.
- */
 export function useControllerFeature(
     feature: ControllerFeature
 ): boolean | null {
@@ -688,7 +633,6 @@ export function useControllerFeature(
     return session === null ? null : session.features.includes(feature)
 }
 
-/** Relay pushes no Device state, so Devices are read again this often. */
 const RELAY_DEVICES_REFRESH_MS = 5_000
 
 export function useDevices(): {
@@ -721,7 +665,6 @@ export function useDevices(): {
         let timer: ReturnType<typeof setTimeout> | undefined
         const poll = async () => {
             await refresh()
-            // Wait for the answer first, so slow reads never pile up.
             if (!stopped) {
                 timer = setTimeout(() => void poll(), RELAY_DEVICES_REFRESH_MS)
             }
@@ -744,19 +687,8 @@ export function useDevices(): {
     return { devices, error, refresh, status }
 }
 
-/**
- * Relay pushes no approval events, and a request expires on its own, so the
- * list is read again this often.
- */
 const APPROVALS_REFRESH_MS = 15_000
 
-/**
- * Pending Access Client approval requests this Access Client may decide
- * (ADR-0039), oldest first: its own Membership's, or every Membership's for
- * an Owner. Over a Local link they follow the live events; over Relay they are read
- * again every 15 s. `decide` approves or denies one over either path and
- * keeps the Controller's refusal code.
- */
 export function useAccessClientApprovals(): {
     approvals: AccessClientApproval[]
     error: Error | null
@@ -834,11 +766,6 @@ export function useAccessClientApprovals(): {
     return { approvals, error, refresh, decide }
 }
 
-/**
- * `useAccessClientApprovals` for an approver's screen: one decision at a
- * time, with the request being decided (`busyApprovalId`) and why the last
- * decision failed (`decideError`), in words to show the approver.
- */
 export function useAccessClientApprovalDecisions(): {
     approvals: AccessClientApproval[]
     error: Error | null
@@ -931,14 +858,8 @@ export function useDevicePairing(): {
     error: Error | null
     secondsRemaining: number
     commissionProgress: CommissionProgress | null
-    /**
-     * The Protocol-neutral step commissioning has reached, or the step that
-     * failed. Arrives the same over a Local link and over Relay.
-     */
     commissioningStep: CommissioningProgress | null
-    /** Connected over Relay, which never carries a Matter pairing code. */
     matterNeedsHomeNetwork: boolean
-    /** `null` until it is read, which needs the Home network. */
     savedWifi: MatterWifiResponse | null
     chooseMatter: () => void
     chooseZigbee: () => void
@@ -988,7 +909,6 @@ export function useDevicePairing(): {
     commissionProgressRef.current = commissionProgress
     const commissioningStepRef = useRef(commissioningStep)
     commissioningStepRef.current = commissioningStep
-    /** Whether the Controller has said the Device is commissioned. */
     const commissionConnected = () =>
         commissionProgressRef.current?.stage === 'connected' ||
         commissioningStepRef.current?.status === 'completed'
@@ -1005,14 +925,10 @@ export function useDevicePairing(): {
     const stopPairingRadios = useCallback(async () => {
         try {
             await cancelMatterCommission()
-        } catch {
-            // Leaving the wizard must not fail if the bridge is already down.
-        }
+        } catch {}
         try {
             await permitJoin(0)
-        } catch {
-            // Zigbee close is best-effort (relay / no radio).
-        }
+        } catch {}
     }, [cancelMatterCommission, permitJoin])
 
     const stopPairingRadiosRef = useRef(stopPairingRadios)
@@ -1091,9 +1007,6 @@ export function useDevicePairing(): {
                     setExpiresAt(Date.now() + MATTER_CONNECTED_WAIT_MS)
                     void absorbMatterJoins()
                 }
-                // A failed step ends the pairing view on its own, without
-                // waiting for the older failed interview, which never comes
-                // over Relay.
                 if (
                     progress.status === 'failed' &&
                     discoveredDevicesRef.current.length === 0
@@ -1131,7 +1044,6 @@ export function useDevicePairing(): {
                     if (event.externalId === 'commissioning' && alreadyJoined) {
                         return
                     }
-                    // The failed step came first and says more.
                     if (
                         event.externalId === 'commissioning' &&
                         commissioningStepRef.current?.status === 'failed'
@@ -1178,9 +1090,6 @@ export function useDevicePairing(): {
         })
     }, [absorbMatterJoins, connection, phase, protocol])
 
-    // Over Relay the Controller pushes no `deviceJoined` events, so Zigbee
-    // joins are found by polling the Device list against the Devices that
-    // were there when the network opened (ADR-0034).
     useEffect(() => {
         if (
             phase !== 'discovering' ||
@@ -1214,9 +1123,7 @@ export function useDevicePairing(): {
                     discoveredDevicesRef.current = next
                     return next
                 })
-            } catch {
-                // A dropped poll is retried on the next tick.
-            }
+            } catch {}
         }
         void poll()
         const timer = setInterval(() => void poll(), RELAY_JOIN_POLL_MS)
@@ -1365,13 +1272,11 @@ export function useDevicePairing(): {
             setPairingKind('matter')
             setError(null)
             try {
-                // Without this list an old Device would look newly joined.
                 const existing = await getDevices()
                 if (!isCurrentPairingAttempt(attempt)) return
                 knownDeviceIds.current = new Set(
                     existing.map((device) => device.id)
                 )
-                // Reading the list can move the connection to Relay.
                 const { mode } = connection.getStatus()
                 if (mode !== 'lan') {
                     throw new Error(

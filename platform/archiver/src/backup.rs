@@ -1,4 +1,3 @@
-//! Taking a Home backup while the Home runs (ADR-0049).
 
 use std::io::Write;
 
@@ -10,16 +9,13 @@ use crate::keys::BackupPublicKey;
 use crate::payload::PayloadWriter;
 use crate::stores::{STORES, Store, copy_store};
 
-/// A backup fails once its archive passes this size.
 pub const SIZE_CAP: u64 = 4 * 1024 * 1024 * 1024;
 
 #[derive(Debug, Clone)]
 pub struct BackupRequest {
     pub key: BackupPublicKey,
     pub controller_id: String,
-    /// The Controller's Ed25519 identity public key, which signs the archive.
     pub identity_key: [u8; 32],
-    /// The key generation wrapped to the Recovery Key, for the header.
     pub recovery_wrap: Option<Vec<u8>>,
 }
 
@@ -33,13 +29,10 @@ pub struct BackupSummary {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum BackupError {
-    /// Skipped: an Update holds the host lock.
     #[error("skipped: Update running")]
     UpdateRunning,
-    /// Another backup or a restore holds the host lock.
     #[error("another backup or restore is running")]
     Busy,
-    /// A rollback that could not finish holds Maintenance mode.
     #[error("the Home is in Maintenance mode")]
     InMaintenance,
     #[error("the backup is larger than {0} bytes")]
@@ -59,9 +52,6 @@ impl From<ArchiveError> for BackupError {
     }
 }
 
-/// Streams an encrypted Home backup to `out`. Device management is blocked
-/// and each adapter is paused only while its store is copied. Nothing
-/// plaintext touches the disk.
 pub fn backup(
     host: &Host<'_>,
     request: &BackupRequest,
@@ -125,11 +115,8 @@ pub fn backup(
     })
 }
 
-/// The payload entry holding the database dump.
 pub(crate) const DATABASE_ENTRY: &str = "postgres";
 
-/// Copies one store, its service paused for just that long. The service is
-/// resumed, and Core told, however the copy ends.
 fn copy_paused<W: Write>(
     host: &Host<'_>,
     core: &mut dyn CoreLink,
@@ -161,8 +148,6 @@ fn copy_paused<W: Write>(
     copied
 }
 
-/// Names the service a backup has paused, until it runs again, so an
-/// Archiver that dies in between resumes it when it next starts.
 const PAUSED: &str = "archiver/paused-service";
 
 fn record_pause(controller_dir: &std::path::Path, service: &str) -> std::io::Result<()> {
@@ -173,7 +158,6 @@ fn record_pause(controller_dir: &std::path::Path, service: &str) -> std::io::Res
     file.sync_all()
 }
 
-/// Unpauses `service` and forgets the pause.
 fn resume(host: &Host<'_>, service: &str) -> Result<(), String> {
     host.runtime.unpause(service)?;
     match std::fs::remove_file(host.controller_dir.join(PAUSED)) {
@@ -183,9 +167,6 @@ fn resume(host: &Host<'_>, service: &str) -> Result<(), String> {
     }
 }
 
-/// Resumes a service a backup paused when the Archiver stopped before it
-/// resumed it. Does nothing when no backup left one paused. The Archiver
-/// runs it at start, and each backup before it pauses anything.
 pub fn recover_interrupted_backup(host: &Host<'_>) -> Result<(), String> {
     match std::fs::read_to_string(host.controller_dir.join(PAUSED)) {
         Ok(service) => resume(host, service.trim()),
@@ -217,8 +198,6 @@ fn io_error(error: std::io::Error) -> BackupError {
     ArchiveError::from_io(&error).into()
 }
 
-/// Keeps the archive's own error, such as the size cap, when the database
-/// tool reports only that its output failed.
 struct Remembering<W: Write> {
     inner: W,
     failed: Option<ArchiveError>,
@@ -300,8 +279,6 @@ mod tests {
         dir
     }
 
-    /// S3: an Archiver that dies while an adapter is paused resumes it when
-    /// it next starts.
     #[test]
     fn an_adapter_left_paused_is_resumed_when_the_archiver_next_starts() {
         let dir = controller_dir("left");
@@ -318,7 +295,6 @@ mod tests {
             .iter()
             .find(|store| store.name == "zigbee2mqtt")
             .unwrap();
-        // The Archiver dies before it resumes the adapter.
         runtime.fail_next("unpause zigbee2mqtt");
         let mut payload = PayloadWriter::new(Vec::new());
         assert!(copy_paused(&host, &mut QuietCore, &mut payload, zigbee).is_err());

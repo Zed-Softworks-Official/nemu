@@ -1,8 +1,3 @@
-//! Leaving a Home and Access Client revocation.
-//!
-//! `leave_home` and `revoke_current` are the only implementations of these
-//! operations. The LAN HTTP handlers and the Relay handler both call them, so
-//! authorization cannot differ between paths.
 
 use crate::error::ErrorKind;
 
@@ -19,7 +14,6 @@ use crate::pairing::access_clients::delete_access_client;
 use crate::state::DbPool;
 use crate::state::Home;
 
-/// The caller's Membership as the Controller sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct CallerMembership<'a> {
     pub(crate) role: &'a str,
@@ -28,11 +22,8 @@ pub(crate) struct CallerMembership<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AccessExitError {
-    /// The Access Client is not linked to any Membership.
     Unauthenticated,
-    /// The Membership exists but is not active.
     Inactive,
-    /// The caller is the only Owner, so the Home would be left without one.
     LastOwner,
 }
 
@@ -54,7 +45,6 @@ impl AccessExitError {
     }
 }
 
-/// Any active Membership may leave, except the last Owner.
 pub(crate) fn authorize_leave_home(
     caller: Option<CallerMembership<'_>>,
     owner_count: usize,
@@ -76,14 +66,6 @@ fn require_active(
     Ok(caller)
 }
 
-/// Ends the caller's Membership and revokes every Access Client it holds.
-///
-/// The caller's Membership is resolved from the Access Client. The Owner rows
-/// are locked so two Owners leaving at once cannot both pass the last-Owner
-/// check.
-///
-/// Each removed Access Client is tombstoned (see `pairing::tombstones`) and
-/// what it holds open ends at once.
 pub async fn leave_home(state: &Home, caller: &AuthenticatedClient) -> Result<()> {
     let user_id = caller.user_id.clone();
     let controller_id = state.identity.controller_id.clone();
@@ -166,14 +148,6 @@ pub async fn leave_home(state: &Home, caller: &AuthenticatedClient) -> Result<()
     Ok(())
 }
 
-/// Revokes only the caller's own Access Client. The Membership and its other
-/// Access Clients are unaffected.
-///
-/// Any authenticated Access Client may revoke itself, whatever its Membership
-/// state (none, pending, or inactive): revoking yourself only reduces access,
-/// and a phone that was removed must still be able to clear itself.
-///
-/// A revoked Access Client is tombstoned and what it holds open ends at once.
 pub async fn revoke_current(state: &Home, caller: &AuthenticatedClient) -> Result<()> {
     let audit = Some(crate::access_clients::revocation_audit(
         caller,
@@ -248,9 +222,6 @@ mod tests {
         );
     }
 
-    // Behaviour against the isolated test PostgreSQL. Each test owns the
-    // members and access_clients tables while it runs, because the
-    // last-Owner rule counts every Owner in the Home.
     use crate::db::HOME_TABLES as HOME;
 
     use crate::audit::{self as audit_log, AuditRow};
@@ -267,7 +238,6 @@ mod tests {
         conn.interact(|conn| {
             diesel::delete(access_clients::table).execute(conn)?;
             diesel::delete(members::table).execute(conn)?;
-            // Tombstones are permanent: the table refuses DELETE.
             diesel::sql_query("TRUNCATE access_client_tombstones").execute(conn)
         })
         .await
@@ -291,8 +261,6 @@ mod tests {
         .id
     }
 
-    /// An Access Client of `user_id`'s Membership, as the request handler
-    /// presents it.
     async fn access_client(pool: &DbPool, user_id: &str, label: &str) -> AuthenticatedClient {
         let member = find_member_by_user_id(pool, user_id)
             .await
@@ -374,7 +342,6 @@ mod tests {
     async fn leave_home_role_matrix() {
         let _home = HOME.lock().await;
 
-        // An Owner may leave while another Owner remains.
         let pool = empty_home().await;
         membership(&pool, "owner-1", "owner", "active").await;
         let second = membership(&pool, "owner-2", "owner", "active").await;
@@ -382,7 +349,6 @@ mod tests {
         leave_home(&app(&pool), &phone).await.unwrap();
         assert!(get_member(&pool, second).await.unwrap().is_none());
 
-        // The last Owner may not, and nothing changes.
         let pool = empty_home().await;
         let owner = membership(&pool, "owner-1", "owner", "active").await;
         membership(&pool, "member-1", "member", "active").await;
@@ -392,7 +358,6 @@ mod tests {
         assert!(get_member(&pool, owner).await.unwrap().is_some());
         assert_eq!(access_client_ids(&pool).await, vec![phone.access_client_id]);
 
-        // An inactive Membership may not.
         let pool = empty_home().await;
         membership(&pool, "owner-1", "owner", "active").await;
         let pending = membership(&pool, "member-1", "member", "pending").await;
@@ -427,7 +392,6 @@ mod tests {
                     && row.detail["accessClientId"] == serde_json::json!(phone.access_client_id))
         );
 
-        // The last Owner may revoke their own Access Client; the Membership stays.
         revoke_current(&app(&pool), &owner_phone).await.unwrap();
         assert_eq!(
             access_client_ids(&pool).await,
@@ -439,9 +403,6 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
     async fn revoke_current_accepts_any_authenticated_access_client() {
-        // Revoking yourself only reduces access, so the Membership state
-        // does not matter: pending and inactive callers may both revoke
-        // their own Access Client.
         let _home = HOME.lock().await;
         let pool = empty_home().await;
         let pending_member = membership(&pool, "member-1", "member", "pending").await;

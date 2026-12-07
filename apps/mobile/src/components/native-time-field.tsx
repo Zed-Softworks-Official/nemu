@@ -5,21 +5,13 @@ import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 
 export type NativeTimeFieldProps = {
-    /** Visible and spoken name of the field. */
     label: string
-    /** `time` edits `HH:MM`; `date` edits `YYYY-MM-DD`. */
     mode: 'time' | 'date'
-    /** A wall-clock value in the Home timezone, as the wire carries it. */
     value: string
     disabled: boolean
     onChange: (value: string) => void
 }
 
-/**
- * Edits a time of day or a calendar date. iOS uses a SwiftUI DatePicker
- * (the `.ios` file); this typed field is the fallback for Android, web and
- * Jest. The editor checks what was typed before it saves.
- */
 export function NativeTimeField({
     label,
     mode,

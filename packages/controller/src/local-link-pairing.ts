@@ -1,7 +1,3 @@
-// Pairing over a Local link (ADR-0039, ADR-0044): the signed and Recovery
-// Key runs, carried as handshake messages, which Core runs only on a Local
-// link. The run's messages and checks are `pairOver` and `recoverOver`.
-
 import {
     ApiError,
     type PairingHandshake,
@@ -20,7 +16,6 @@ import {
 } from './pairing.ts'
 import type { LocalLink } from './transports/local-link.ts'
 
-/** Sends one handshake and returns Core's answer without its `type`. */
 async function ask(
     link: LocalLink,
     message: PairingHandshake,
@@ -72,12 +67,6 @@ function linkRecoveryChannel(link: LocalLink): RecoveryPairingChannel {
     }
 }
 
-/**
- * Pairs over `link` without a code: a First-Owner claim, an accepted
- * Invitation, or an Owner's or a Member's new Access Client. Nothing secret
- * is made or sent before the Controller's signed start verifies against
- * `input.controllerId`.
- */
 export function pairOverLocalLink(
     link: LocalLink,
     input: PairLocallyInput
@@ -85,7 +74,6 @@ export function pairOverLocalLink(
     return pairOver(linkPairingChannel(link), input)
 }
 
-/** Pairs a new Owner Access Client over `link` with the Recovery Key. */
 export function recoverOverLocalLink(
     link: LocalLink,
     input: PairWithRecoveryKeyInput

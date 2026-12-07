@@ -130,10 +130,8 @@ import type {
     ServiceLogTailListener,
 } from './types.ts'
 
-/** A reply, opened and checked against the pinned Controller key. */
 type RelayReply = { requestId: string; message: ControllerReply }
 
-/** A request's final attempt: its header and exported keys, and the reply. */
 type RelayExchange = {
     reply: RelayReply
     header: RequestHeader
@@ -141,10 +139,6 @@ type RelayExchange = {
     controllerSigningKey: Uint8Array
 }
 
-/**
- * A capability watch the Controller holds for this transport: the
- * registering request's header and keys, and the pushes applied so far.
- */
 type LiveWatch = {
     header: RequestHeader
     keys: RequestKeys
@@ -152,42 +146,25 @@ type LiveWatch = {
     window: ReplayWindow
 }
 
-/** A Service log tail Core streams down this carrier, as a watch's pushes. */
 type LiveTail = LiveWatch & { listener: ServiceLogTailListener }
 
 const serviceLogTailPushSchema = z.union(serviceLogTailPushSchemas)
 
-/**
- * Watches polled at once: the current one, and the one it renewed, whose
- * pushes sealed before the renewal may still be on the carrier.
- */
 const POLLED_WATCHES = 2
 
 export type EnvelopeClientOptions = {
     carrier: EnvelopeCarrier
     controllerId: string
-    /** This Access Client's keys and the Controller keys pinned at pairing. */
     keyStore: AccessClientKeyStore
-    /**
-     * Where counters come from. Defaults to `createWebRelayCounter`: one
-     * sequence per Access Client, shared by every tab and carrier.
-     */
     counter?: RelayCounter
     pollIntervalMs?: number
     commandTimeoutMs?: number
-    /** How often the capability watch is renewed. The Controller's TTL is 45 s. */
     watchRenewalMs?: number
-    /** How long `connect()` waits for the Controller to answer. */
     controllerProbeTimeoutMs?: number
 }
 
-/** Sends of one request: a refusal that names a fix gets one more try each. */
 const MAX_SEND_ATTEMPTS = 3
 
-/**
- * Requests that change nothing. Every other request is a write, which must
- * fail while disconnected instead of being held and sent later.
- */
 const RELAY_READS: ReadonlySet<ControllerRequest['type']> = new Set<
     ControllerRequest['type']
 >([
@@ -213,24 +190,11 @@ const RELAY_READS: ReadonlySet<ControllerRequest['type']> = new Set<
     'getRestoreOutcome',
     'getCloudBackupStatus',
     'getCloudRestoreProgress',
-    // Pieces go by offset, so sending one again changes nothing.
     'readLocalBackup',
     'uploadRestorePiece',
     ...AUTOMATION_READ_REQUESTS,
 ])
 
-/**
- * One envelope client over any carrier (ADR-0001, ADR-0044). Every request
- * is encrypted to the Controller key pinned at pairing and signed with this
- * Access Client's key; every reply is opened and checked against the pinned
- * Controller key. The carrier sees only the clear header, and no bearer
- * token is ever sent. Live changes arrive as sealed pushes on a capability
- * watch (NEM-132): each is sealed with the key exported from the watch
- * request and a counter nonce, and signed by the Controller. A push only
- * counts when it opens with that key, verifies against the pinned
- * Controller key, and carries a counter above every push already applied,
- * so a replayed or reordered push is dropped.
- */
 export class EnvelopeClient implements ControllerTransport {
     readonly mode: ControllerTransport['mode']
 
@@ -247,18 +211,14 @@ export class EnvelopeClient implements ControllerTransport {
     private readonly watchRenewalMs: number
     private readonly controllerProbeTimeoutMs: number
     private connected = false
-    /** Aborted by `disconnect()`, which also cancels a pending `connect()`. */
     private readonly closed = new AbortController()
     private watchTimer: ReturnType<typeof setInterval> | null = null
-    /** Counts carrier events, so a wait can tell it missed one. */
     private arrivals = 0
     private readonly sleepers = new Set<() => void>()
     private carrierClosed = false
     private readonly closedListeners = new Set<() => void>()
     private carrierUnsub: (() => void) | null = null
-    /** Live watches, oldest first; at most `POLLED_WATCHES`. */
     private watches: LiveWatch[] = []
-    /** Live Service log tails, by their request's requestId. */
     private readonly tails = new Map<string, LiveTail>()
 
     constructor(options: EnvelopeClientOptions) {
@@ -274,24 +234,18 @@ export class EnvelopeClient implements ControllerTransport {
             options.controllerProbeTimeoutMs ?? 10_000
     }
 
-    /** The path this client's requests take, as errors name it. */
     private get pathName(): string {
         return this.mode === 'lan' ? 'Local link' : 'Relay'
     }
 
     async connect(): Promise<void> {
-        // Without keys for this Home there is nothing to seal with.
         const record = await this.record()
         await this.carrier.open(this.closed.signal)
         this.carrierUnsub =
             this.carrier.subscribe?.((event) => this.onCarrier(event)) ?? null
-        // Address the current identity epoch from the first request. An
-        // ended Membership surfaces on the first request instead.
         await this.carrier.current(record, { force: true }).catch(() => {})
         if (this.closed.signal.aborted) throw this.carrier.notConnected()
         this.connected = true
-        // Reaching the carrier says nothing of the Controller. Its answer to the
-        // first watch, signed with its pinned key, proves it is there.
         try {
             await this.renewCapabilityWatch(this.controllerProbeTimeoutMs)
         } catch (error) {
@@ -303,8 +257,6 @@ export class EnvelopeClient implements ControllerTransport {
         if (!this.connected) throw this.carrier.notConnected()
         this.watchTimer = setInterval(() => {
             void this.renewCapabilityWatch().catch((error: unknown) => {
-                // The next renewal retries; a refusal of these keys reaches
-                // the connection now rather than on the next request.
                 for (const listener of this.backgroundErrorListeners) {
                     listener(error)
                 }
@@ -348,10 +300,6 @@ export class EnvelopeClient implements ControllerTransport {
         for (const sleeper of [...this.sleepers]) sleeper()
     }
 
-    /**
-     * Waits one poll interval, or less once the carrier hands over an
-     * envelope or closes. Returns at once if that happened since `seen`.
-     */
     private nap(seen: number): Promise<void> {
         if (this.arrivals !== seen || !this.connected) return Promise.resolve()
         return new Promise((resolve) => {
@@ -393,10 +341,6 @@ export class EnvelopeClient implements ControllerTransport {
         throw new Error('Unexpected relay response for getRooms')
     }
 
-    /**
-     * Returns the parsed series for the caller to hold. The transport does not
-     * keep a copy after this promise settles.
-     */
     async queryHistory(query: HistoryQuery): Promise<HistoryQueryRead> {
         const parsed = await this.request({
             type: 'historyQuery',
@@ -487,10 +431,6 @@ export class EnvelopeClient implements ControllerTransport {
         throw new Error('Unexpected relay response for localReleaseStatus')
     }
 
-    /**
-     * Asks Core to pass `offer` to the Updater (Local link only). Returns
-     * Core's signed answer for the Updater, untrusted until verified.
-     */
     async openUpdaterLink(offer: string): Promise<unknown> {
         const parsed = await this.request({ type: 'openUpdaterLink', offer })
         if (parsed.message.type === 'updaterLink') {
@@ -537,11 +477,6 @@ export class EnvelopeClient implements ControllerTransport {
         throw new Error('Unexpected relay response for getServiceLog')
     }
 
-    /**
-     * A live Service log tail (ADR-0042), on a Local link only. Core
-     * answers with the snapshot and pushes each later line under this
-     * request's keys. The tail ends with `lanLost` when this carrier does.
-     */
     async tailServiceLog(
         request: ServiceLogRequest,
         listener: ServiceLogTailListener
@@ -574,7 +509,6 @@ export class EnvelopeClient implements ControllerTransport {
         }
     }
 
-    /** Every tail ends with the carrier it runs on. */
     private endTails(reason: ServiceLogTailEndReason = 'lanLost'): void {
         const ended = [...this.tails.values()]
         this.tails.clear()
@@ -646,14 +580,10 @@ export class EnvelopeClient implements ControllerTransport {
         await this.removeDevice(deviceId)
     }
 
-    /** Dashboard shape: rename and Room assignment in one call. */
     async patchDevice(
         deviceId: string,
         patch: PatchDeviceRequest
     ): Promise<Device> {
-        // Validate both halves first, then move the Device before renaming
-        // it: the Controller checks the Room target, so a bad roomId fails
-        // before anything has changed.
         const rename =
             patch.name === undefined
                 ? undefined
@@ -1240,7 +1170,6 @@ export class EnvelopeClient implements ControllerTransport {
         )
     }
 
-    /** Sends `message` and returns its reply of `type`, or throws the refusal. */
     private async expect<T extends ControllerReply['type']>(
         message: ControllerRequest,
         type: T,
@@ -1256,9 +1185,6 @@ export class EnvelopeClient implements ControllerTransport {
 
     private throwIfCommandError(parsed: RelayReply, action: string): void {
         if (parsed.message.type === 'commandResult' && !parsed.message.ok) {
-            // Same error shape as LAN, so callers can act on the code. The
-            // reply opened under this request's keys and verified against
-            // the pinned Controller key, so its refusal is signed.
             throw new SignedRefusal(
                 parsed.message.error?.code ?? 'relay_error',
                 parsed.message.error?.message ?? `Failed to ${action}`,
@@ -1283,7 +1209,6 @@ export class EnvelopeClient implements ControllerTransport {
         return (await this.exchange(message)).reply
     }
 
-    /** Sends one request and returns its final attempt with the reply. */
     private async exchange(
         message: ControllerRequest,
         timeoutMs = this.commandTimeoutMs
@@ -1299,18 +1224,13 @@ export class EnvelopeClient implements ControllerTransport {
             )
         }
         let record = await this.carrier.current(await this.record())
-        // A carrier can hold a send while disconnected and deliver it on
-        // reconnect. A write must not happen later (ADR-0015).
         const write = !RELAY_READS.has(action.type)
         if (write && !this.carrier.isReady()) {
             throw this.carrier.notConnected()
         }
 
         const requestId = crypto.randomUUID()
-        // The same bytes on every attempt, so a retry is the same request.
         const plaintext = utf8Encode(JSON.stringify(action))
-        // The carrier can still drop before it takes the request. The
-        // Controller refuses it once we stopped waiting.
         const deadline = Date.now() + timeoutMs
         let enrollment = record.enrollment
         this.counter ??= createWebRelayCounter({
@@ -1349,16 +1269,12 @@ export class EnvelopeClient implements ControllerTransport {
             if (attempt >= MAX_SEND_ATTEMPTS) return done()
             const fix = refusalFix(reply.message)
             if (fix?.identityEpoch !== undefined) {
-                // The Home moved to a new Controller identity epoch; the
-                // signed refusal says which. Address it from now on.
-                // The projection is the usual source; this is the backstop.
                 enrollment = { ...enrollment, identityEpoch: fix.identityEpoch }
                 record = { keys: record.keys, enrollment }
                 await this.keyStore.save(record)
                 continue
             }
             if (fix?.highestCounter !== undefined) {
-                // This client's counters fell behind the Controller's window.
                 await counter.advancePast(fix.highestCounter)
                 continue
             }
@@ -1366,7 +1282,6 @@ export class EnvelopeClient implements ControllerTransport {
         }
     }
 
-    /** Emits a Command's outcome once its reply has arrived. */
     private delivered(reply: RelayReply): RelayReply {
         if (reply.message.type === 'commandResult') {
             this.emit({
@@ -1405,12 +1320,6 @@ export class EnvelopeClient implements ControllerTransport {
         }
     }
 
-    /**
-     * Keeps a capability watch registered with the Controller. Each renewal
-     * registers a new watch, under its own exported key, and names the one
-     * it replaces so every tab holds one watch. A Controller that refuses
-     * this Access Client (revoked or unknown) ends the watch.
-     */
     private async renewCapabilityWatch(
         timeoutMs = this.commandTimeoutMs
     ): Promise<void> {
@@ -1440,13 +1349,10 @@ export class EnvelopeClient implements ControllerTransport {
         if (message.type !== 'commandResult') return
         const reason = pairAgainReasonSchema.safeParse(message.error?.code)
         if (!reason.success || !keysRefused(reason.data)) return
-        // The Controller refused this Access Client's keys: no watch lives on,
-        // and the caller reports the loss as any later request would.
         this.watches = []
         this.throwIfCommandError(sent.reply, 'watch capability changes')
     }
 
-    /** Reads pushes until disconnected, as they arrive or once per poll. */
     private async pushLoop(): Promise<void> {
         while (this.connected) {
             const seen = this.arrivals
@@ -1455,11 +1361,6 @@ export class EnvelopeClient implements ControllerTransport {
         }
     }
 
-    /**
-     * Reads the pushes of the live watches, oldest watch first and each in
-     * counter order, and emits the genuine ones. Every push read is
-     * acknowledged, applied or not.
-     */
     private async pollPushes(): Promise<void> {
         const watches = this.watches
         const tails = [...this.tails.values()]
@@ -1472,7 +1373,7 @@ export class EnvelopeClient implements ControllerTransport {
                 ...tails.map((tail) => tail.header.requestId),
             ])
         } catch {
-            return // the next poll retries
+            return
         }
         const read: string[] = []
         const pushesOf = (requestId: string) =>
@@ -1481,7 +1382,6 @@ export class EnvelopeClient implements ControllerTransport {
                     if (doc.kind !== 'push') return []
                     const sealed = sealedPushSchema.safeParse(doc.sealed)
                     if (!sealed.success) {
-                        // Not a push at all: read, so it does not linger.
                         if (!read.includes(doc.id)) read.push(doc.id)
                         return []
                     }
@@ -1526,19 +1426,10 @@ export class EnvelopeClient implements ControllerTransport {
         }
         this.acknowledge(read)
         if (gap && this.connected) {
-            // A push never arrived: the snapshot brings the state current.
-            await this.requestCapabilitySnapshot().catch(() => {
-                // The next change or reconnect catches up.
-            })
+            await this.requestCapabilitySnapshot().catch(() => {})
         }
     }
 
-    /**
-     * Polls the carrier for the reply to one sent request. Only a reply that opens with
-     * this request's keys and verifies against the pinned Controller key
-     * counts. Anything else under this requestId (a reply to an earlier
-     * attempt, or one the carrier forged or altered) is acknowledged and ignored.
-     */
     private waitForReply(
         request: SealedRequest,
         keys: RequestKeys,
@@ -1550,7 +1441,6 @@ export class EnvelopeClient implements ControllerTransport {
         return new Promise((resolve, reject) => {
             const tick = async () => {
                 if (this.carrierClosed) {
-                    // Core answers on the path a request came in on.
                     reject(this.carrier.notConnected())
                     return
                 }
@@ -1591,9 +1481,7 @@ export class EnvelopeClient implements ControllerTransport {
                         return
                     }
                     this.acknowledge(discard)
-                } catch {
-                    // retry
-                }
+                } catch {}
                 void this.nap(seen).then(tick)
             }
             void tick()
@@ -1601,19 +1489,12 @@ export class EnvelopeClient implements ControllerTransport {
     }
 }
 
-/**
- * A push's message as `schema` reads it, or `null` unless it is genuine and
- * newer than every push the watch has applied. Moves the watch's window on
- * success.
- */
 function openGenuinePush<T>(
     watch: LiveWatch,
     sealed: SealedPush,
     schema: z.ZodType<T>
 ): T | null {
     const counter = sealed.header?.counter
-    // A counter at or below the highest applied is a replay or arrived out
-    // of order; applying it would roll the state back.
     if (typeof counter !== 'number' || counter <= watch.window.highest) {
         return null
     }
@@ -1627,8 +1508,6 @@ function openGenuinePush<T>(
         })
         const text = utf8Decode(opened.plaintext)
         if (text === null) return null
-        // Strict: a commissioning step with anything but its enums (a
-        // pairing code, passcode or Wi-Fi credential) is refused.
         const parsed = schema.safeParse(JSON.parse(text))
         if (!parsed.success) return null
         watch.window = opened.window
@@ -1641,7 +1520,6 @@ function openGenuinePush<T>(
     }
 }
 
-/** The reply's message, or `null` unless it is this request's and genuine. */
 function openReply(
     sealed: SealedResponse,
     request: SealedRequest,
@@ -1667,10 +1545,6 @@ function openReply(
     }
 }
 
-/**
- * What a signed refusal asks the client to fix before trying again: a new
- * identity epoch, or counters past the Controller's highest.
- */
 function refusalFix(
     message: ControllerReply
 ): { identityEpoch?: number; highestCounter?: number } | null {

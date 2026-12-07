@@ -20,9 +20,6 @@ import {
     query,
 } from './_generated/server'
 
-// Privacy (ADR-0001, ADR-0044): offers and answers are short-lived traffic
-// metadata. Nothing here logs them or echoes them in an error.
-
 async function liveSetup(
     ctx: QueryCtx,
     rawId: string
@@ -33,10 +30,6 @@ async function liveSetup(
     return setup && setup.deleteAt > Date.now() ? setup : null
 }
 
-/**
- * A signed-in Account posts a Local link offer for one Controller. Rate
- * limited per Account and per Controller.
- */
 export const postOffer = authedMutation({
     args: {
         controllerId: v.string(),
@@ -73,7 +66,6 @@ export const postOffer = authedMutation({
     },
 })
 
-/** The poster reads the Controller's answer; null until there is one. */
 export const answer = authedQuery({
     args: {
         setupId: v.string(),
@@ -86,11 +78,6 @@ export const answer = authedQuery({
     },
 })
 
-/**
- * Subscription target for the Controller: its unanswered offers, each with
- * the poster's identity reference, which Core keys its Local link limit on,
- * and its email, with which Core answers only its Members and invitees.
- */
 export const offersForMe = query({
     args: {},
     returns: v.array(
@@ -123,7 +110,6 @@ export const offersForMe = query({
     },
 })
 
-/** The Controller answers an offer made to it, once. */
 export const answerAsController = mutation({
     args: {
         setupId: v.string(),
@@ -150,11 +136,6 @@ async function claimWindowOf(ctx: MutationCtx, controllerId: string) {
         .unique()
 }
 
-/**
- * The Controller reports its Claim window open until `closesAt`, from the
- * public network the HTTP route saw. Convex keeps that network only while
- * the window is open, and never past the Claim window length.
- */
 export const openClaimWindow = internalMutation({
     args: {
         controllerId: v.string(),
@@ -191,7 +172,6 @@ export const openClaimWindow = internalMutation({
     },
 })
 
-/** The Controller reports its Claim window closed; its network is deleted. */
 export const closeClaimWindow = internalMutation({
     args: {
         controllerId: v.string(),
@@ -204,7 +184,6 @@ export const closeClaimWindow = internalMutation({
     },
 })
 
-/** Controllers whose Claim window is open on one public network. */
 export const controllersOnNetwork = internalQuery({
     args: {
         publicNetwork: v.string(),
@@ -238,10 +217,6 @@ export const controllersOnNetwork = internalQuery({
     },
 })
 
-/**
- * Deletes expired offers, answers and Claim windows, in batches, and
- * reschedules itself while a batch comes back full.
- */
 export const cleanup = internalMutation({
     args: {},
     returns: v.number(),

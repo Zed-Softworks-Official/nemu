@@ -8,7 +8,6 @@ use crate::members::require_owner;
 use crate::pairing::access_clients::{delete_access_client, list_access_clients};
 use crate::state::Home;
 
-/// One Access Client of the Home, named by its Access Client ID.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccessClientResource {
@@ -19,7 +18,6 @@ pub struct AccessClientResource {
     pub(crate) user_id: Option<String>,
 }
 
-/// Every Access Client of the Home, newest first.
 pub async fn list_household_access_clients(state: &Home) -> Result<Vec<AccessClientResource>> {
     let access_clients = list_access_clients(&state.db)
         .await
@@ -46,8 +44,6 @@ pub async fn list_household_access_clients(state: &Home) -> Result<Vec<AccessCli
         .collect())
 }
 
-/// Revokes one Access Client by its Access Client ID. The caller may revoke
-/// its own Membership's Access Clients; an Owner may revoke any.
 pub async fn revoke_household_access_client(
     state: &Home,
     auth: &AuthenticatedClient,

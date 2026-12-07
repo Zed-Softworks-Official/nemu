@@ -1,4 +1,3 @@
-// expo-secure-store is native-only; tests use an in-memory keychain.
 jest.mock('expo-secure-store', () => {
     const items = new Map()
     return {
@@ -13,7 +12,6 @@ jest.mock('expo-secure-store', () => {
     }
 })
 
-// lucide ships untranspiled ESM; icons carry no behavior under test.
 jest.mock(
     'lucide-react-native',
     () =>
@@ -23,23 +21,18 @@ jest.mock(
         )
 )
 
-// Native SwiftUI and Compose toggles can't render under Jest; use the
-// React Native Switch fallback the web build uses.
 jest.mock('~/components/native-toggle', () =>
     jest.requireActual('~/components/native-toggle.tsx')
 )
 
-// Likewise native sliders: use the range input the web build uses.
 jest.mock('~/components/native-slider', () =>
     jest.requireActual('~/components/native-slider.tsx')
 )
 
-// Likewise the SwiftUI and Compose pickers: use the web fallback's buttons.
 jest.mock('~/components/native-picker', () =>
     jest.requireActual('~/components/native-picker.tsx')
 )
 
-// Likewise the SwiftUI date and time picker: use the typed field.
 jest.mock('~/components/native-time-field', () =>
     jest.requireActual('~/components/native-time-field.tsx')
 )

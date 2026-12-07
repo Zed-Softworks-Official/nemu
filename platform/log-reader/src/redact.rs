@@ -1,11 +1,3 @@
-//! Redaction under the Support bundle rules (ADR-0026, ADR-0042).
-//!
-//! Every Service log line passes through a [`Redactor`] before it leaves the
-//! Log reader. A per-service rule handles each known log format first, then
-//! generic patterns mask what any service might print. A line that a rule
-//! recognises as carrying a payload but can't parse becomes
-//! [`REDACTED_LINE`], so redaction fails closed. Every line of a private key,
-//! from its `BEGIN` marker to its `END` marker, is masked whole.
 
 use std::sync::LazyLock;
 
@@ -13,13 +5,8 @@ use regex::{Captures, Regex, RegexSet};
 
 use crate::Service;
 
-/// Replaces a whole line that can't be redacted safely.
 pub const REDACTED_LINE: &str = "[redacted line]";
 
-/// Redacts one service's lines in the order it wrote them. It remembers
-/// whether the last line left a private key open, so a key's body lines are
-/// masked although no single one of them names a key, and which Mosquitto
-/// request lists the topics on the lines that follow it.
 pub struct Redactor {
     service: Service,
     in_private_key: bool,
@@ -54,8 +41,6 @@ impl Redactor {
         }
     }
 
-    /// Redacts the most recent lines of a log, oldest first. When an `END`
-    /// marker comes before any `BEGIN` marker, the lines start inside a key.
     pub fn snapshot(&mut self, lines: &[String]) -> Vec<String> {
         self.in_private_key = lines
             .iter()
@@ -65,7 +50,6 @@ impl Redactor {
         lines.iter().map(|line| self.line(line)).collect()
     }
 
-    /// Redacts the next line the service wrote.
     pub fn line(&mut self, line: &str) -> String {
         match last_key_marker(line) {
             Some(marker) => {
@@ -99,9 +83,6 @@ impl Redactor {
     }
 }
 
-/// A run as long as a PEM body line's. A snapshot that starts after a key's
-/// `BEGIN` marker sees no marker before its body lines, so only a `sha256:`
-/// digest or a 40-character commit hash is let through.
 static PEM_BODY: LazyLock<Regex> = LazyLock::new(|| regex(r"[A-Za-z0-9+/=]{40,}"));
 
 fn journal(line: &str) -> Redacted {
@@ -117,7 +98,6 @@ fn journal(line: &str) -> Redacted {
     Ok(line.to_string())
 }
 
-/// A line a rule recognises as carrying a payload but can't parse.
 struct Unredactable;
 
 type Redacted = Result<String, Unredactable>;
@@ -130,7 +110,6 @@ static ANSI: LazyLock<Regex> = LazyLock::new(|| regex(r"\x1b\[[0-9;]*[A-Za-z]"))
 
 static CORE_PREFIX: LazyLock<Regex> =
     LazyLock::new(|| regex(r"^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s+(?:TRACE|DEBUG|INFO|WARN|ERROR) "));
-/// What Rust prints around a panic, without its message.
 static CORE_PANIC: LazyLock<RegexSet> = LazyLock::new(|| {
     RegexSet::new([
         r"^thread '[\w-]*' panicked at [\w/.-]+:\d+:\d+:$",
@@ -140,8 +119,6 @@ static CORE_PANIC: LazyLock<RegexSet> = LazyLock::new(|| {
 });
 static FIELD: LazyLock<Regex> = LazyLock::new(|| regex(r"(?:^|\s)([A-Za-z_][\w.]*)="));
 static NEXT_FIELD: LazyLock<Regex> = LazyLock::new(|| regex(r" [A-Za-z_][\w.]*="));
-/// Fields whose values name no Device, Command or Device state. Every other
-/// field's value is masked, except `error`, whose quoted spans are.
 const SAFE_FIELDS: [&str; 14] = [
     "addr",
     "bridges",
@@ -159,8 +136,6 @@ const SAFE_FIELDS: [&str; 14] = [
     "store",
 ];
 
-/// Core's messages are fixed text, so only its fields carry Home data. Any
-/// other line may continue a multi-line message.
 fn core(line: &str) -> Redacted {
     if CORE_PANIC.is_match(line) {
         return Ok(line.to_string());
@@ -202,8 +177,6 @@ fn fields(line: &str) -> Redacted {
     Ok(out)
 }
 
-/// Masks each span between a pair of the same quote, which may hold escaped
-/// quotes. `None` when a span doesn't close.
 fn mask_spans(text: &str, quotes: &[char]) -> Option<String> {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -240,7 +213,6 @@ fn closing(text: &str, quote: char) -> Option<usize> {
 static POSTGRES_PREFIX: LazyLock<Regex> =
     LazyLock::new(|| regex(r"^(\d{4}-\d{2}-\d{2} [\d:.]+ \S+ \[\d+\] (\w+):\s+)"));
 
-/// What the image's entrypoint and `initdb` print around a first start.
 static POSTGRES_ENTRYPOINT: LazyLock<RegexSet> = LazyLock::new(|| {
     RegexSet::new([
         r"^PostgreSQL Database directory appears to contain a database; Skipping initialization$",
@@ -269,8 +241,6 @@ static POSTGRES_ENTRYPOINT: LazyLock<RegexSet> = LazyLock::new(|| {
 static POSTGRES_WAITING: LazyLock<Regex> =
     LazyLock::new(|| regex(r"^waiting for server to (?:start|shut down)\.+"));
 
-/// Statements and row details carry Device state. Any other line without the
-/// prefix may continue a multi-line statement.
 fn postgresql(line: &str) -> Redacted {
     if POSTGRES_ENTRYPOINT.is_match(line) {
         return Ok(line.to_string());
@@ -285,7 +255,6 @@ fn postgresql(line: &str) -> Redacted {
     postgresql_entry(line)
 }
 
-/// `LOG` messages that quote only a socket or a background worker.
 static POSTGRES_QUOTES_NO_VALUE: LazyLock<RegexSet> = LazyLock::new(|| {
     RegexSet::new([
         r#"^listening on (?:Unix socket "/[\w/.-]+"|IPv[46] address "[0-9A-Fa-f:.]+", port \d+)$"#,
@@ -294,7 +263,6 @@ static POSTGRES_QUOTES_NO_VALUE: LazyLock<RegexSet> = LazyLock::new(|| {
     .expect("redaction pattern")
 });
 
-/// Other messages quote values from rows, as `invalid input syntax` does.
 fn postgresql_entry(line: &str) -> Redacted {
     let prefix = POSTGRES_PREFIX.captures(line).ok_or(Unredactable)?;
     let message = &line[prefix[1].len()..];
@@ -309,17 +277,12 @@ fn postgresql_entry(line: &str) -> Redacted {
 
 static MOSQUITTO_PREFIX: LazyLock<Regex> = LazyLock::new(|| regex(r"^(\d+: )(.*)$"));
 
-/// A client ID and a socket address, as Mosquitto prints them.
 const CLIENT: &str = r"[\w.:@-]+";
 const ADDRESS: &str = r"[0-9A-Fa-f:.]+:\d+";
 
-/// What the 2.0 image's entrypoint prints, without a timestamp, when the
-/// config is mounted read-only.
 static MOSQUITTO_ENTRYPOINT: LazyLock<Regex> =
     LazyLock::new(|| regex(r"^chown: /mosquitto/[\w/.-]+: Read-only file system$"));
 
-/// Mosquitto 2.x messages that name no topic and no username, recorded with
-/// infra/prod's mosquitto.conf and with `log_type all`.
 static MOSQUITTO_FIXED: LazyLock<RegexSet> = LazyLock::new(|| {
     RegexSet::new(
         [
@@ -370,8 +333,6 @@ fn mosquitto_pattern(pattern: &str) -> String {
         .replace("ADDRESS", ADDRESS)
 }
 
-/// The topics Mosquitto lists, one per line, under a request: those a client
-/// subscribes to or leaves, or its will's.
 enum TopicList {
     Subscribe(String),
     Unsubscribe(String),
@@ -388,7 +349,6 @@ impl TopicList {
         })
     }
 
-    /// `message` with its topic masked, when it is one of this list's lines.
     fn topic(&self, message: &str) -> Option<String> {
         let filter = message.starts_with('\t');
         match self {
@@ -411,9 +371,6 @@ impl TopicList {
     }
 }
 
-/// Only the message shapes Mosquitto 2.x is known to print pass, with
-/// topics and usernames masked; topics name Devices. A topic line passes
-/// only under the request that lists it.
 fn mqtt_broker(topic_list: &mut Option<TopicList>, line: &str) -> Redacted {
     if MOSQUITTO_ENTRYPOINT.is_match(line) {
         return Ok(line.to_string());
@@ -447,8 +404,6 @@ static Z2M_RECEIVED: LazyLock<Regex> =
     LazyLock::new(|| regex(r"^Received MQTT message on '([^']*)' with data '.*'$"));
 static Z2M_DEVICE_ROW: LazyLock<Regex> = LazyLock::new(|| regex(r"^.+ \(0x[0-9a-fA-F]{16}\): "));
 
-/// What the image's entrypoint prints around a start, and the `)` that ends
-/// the version line's commit hash.
 static Z2M_ENTRYPOINT: LazyLock<RegexSet> = LazyLock::new(|| {
     RegexSet::new([
         r"^Using '/[\w/.-]+' as data directory$",
@@ -460,8 +415,6 @@ static Z2M_ENTRYPOINT: LazyLock<RegexSet> = LazyLock::new(|| {
     .expect("redaction pattern")
 });
 
-/// Zigbee2MQTT quotes friendly names, topics and payloads. Any other line
-/// without the prefix may continue a multi-line message.
 fn zigbee(line: &str) -> Redacted {
     if Z2M_ENTRYPOINT.is_match(line) {
         return Ok(line.to_string());
@@ -492,8 +445,6 @@ fn zigbee(line: &str) -> Redacted {
         .ok_or(Unredactable)
 }
 
-/// Masks each quoted span. A quote between two letters or digits is an
-/// apostrophe inside a name, not a quote. `None` when the quotes don't pair.
 fn mask_quoted(message: &str) -> Option<String> {
     let chars: Vec<char> = message.chars().collect();
     let word = |at: Option<&char>| at.is_some_and(|char| char.is_alphanumeric());
@@ -524,7 +475,6 @@ static Z2M_FIRMWARE_REVISION: LazyLock<Regex> =
 static Z2M_BACKUP: LazyLock<Regex> =
     LazyLock::new(|| regex(r"^Wrote coordinator backup to '/[\w/.-]+'$"));
 
-/// Quoted text that names no Device: the coordinator's firmware and backup.
 fn z2m_known(message: &str) -> Option<String> {
     if Z2M_BACKUP.is_match(message) {
         return Some(message.to_string());
@@ -558,8 +508,6 @@ static MATTER_ADAPTER: LazyLock<Regex> =
     LazyLock::new(|| regex(r"^\d{4}-\d{2}-\d{2}T[\d:.]+Z\s+\w+ "));
 static MATTER_DEVICE: LazyLock<Regex> =
     LazyLock::new(|| regex(r"\b(set on|unknown device|handling) (?:([\w-]+)/)?\S+"));
-/// A bus topic after the adapter's base, whose first segment is a Device id
-/// such as `7` or `7:2`.
 static MATTER_BUS_TOPIC: LazyLock<Regex> = LazyLock::new(|| {
     regex(r"\b(clear|publish|not publishing|meter observation for) ([^\s/]+?)(/|:? |:?$)")
 });
@@ -569,8 +517,6 @@ static MATTER_JS_VALUE: LazyLock<Regex> = LazyLock::new(|| regex(r" = .*$"));
 static MATTER_DISCRIMINATOR: LazyLock<Regex> =
     LazyLock::new(|| regex(r"(?i)\b(discriminator)(\s*[=:]\s*|\s+)(?:0x[0-9a-f]+|\d+)\b"));
 
-/// Lines that continue a matter.js warning or a Node.js crash without naming
-/// a Device: a missing cluster, a stack frame, the Node.js version.
 static MATTER_SAFE_CONTINUATION: LazyLock<RegexSet> = LazyLock::new(|| {
     RegexSet::new([
         r"^  missing \w+ \w+: Mandatory (?:server|client) cluster \w+ is missing$",
@@ -581,8 +527,6 @@ static MATTER_SAFE_CONTINUATION: LazyLock<RegexSet> = LazyLock::new(|| {
     .expect("redaction pattern")
 });
 
-/// Any other line in neither format continues a multi-line structure, which
-/// may hold Device state.
 fn matter(line: &str) -> Redacted {
     let line = matter_line(line)?;
     Ok(MATTER_DISCRIMINATOR
@@ -621,7 +565,6 @@ static CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
         r#"(?i)\b([\w.-]*(?:key|token|secret|password|passwd|pwd|credentials?|authorization|cookie))(\s*[=:]\s*)(?:"[^"]*"|'[^']*'|\[[^\]]*\]|(?:bearer|basic)\s+\S+|[^\s&,;]+)"#,
     )
 });
-/// A Matter setup passcode or manual pairing code, and an `MT:` QR payload.
 static PAIRING_CODE: LazyLock<Regex> = LazyLock::new(|| {
     regex(
         r"(?i)\b(passcode|pin[ _-]?code|(?:setup|pairing|manual)[ _-]?(?:pin[ _-]?)?code)(\s*[=:]\s*|\s+)[0-9][0-9-]*",
@@ -631,7 +574,6 @@ static MATTER_QR: LazyLock<Regex> = LazyLock::new(|| regex(r"\bMT:[A-Z0-9.-]+"))
 static IEEE: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\b0x[0-9a-f]{16}\b"));
 static EUI64: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\b(?:[0-9a-f]{2}:){7}[0-9a-f]{2}\b"));
 static MAC: LazyLock<Regex> = LazyLock::new(|| regex(r"(?i)\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b"));
-/// A Matter operational instance name: compressed fabric ID, then node ID.
 static MATTER_INSTANCE: LazyLock<Regex> =
     LazyLock::new(|| regex(r"(?i)\b[0-9a-f]{16}-[0-9a-f]{16}\b"));
 static UUID: LazyLock<Regex> = LazyLock::new(|| {
@@ -660,7 +602,6 @@ fn generic(line: &str) -> Redacted {
     Ok(line.into_owned())
 }
 
-/// A socket address as matter.js prints a bind failure: `{::}:5540`.
 static BRACED_BIND_ADDRESS: LazyLock<Regex> = LazyLock::new(|| regex(r"^\{([0-9A-Fa-f:.]+)\}:\d+"));
 
 fn mask_json(line: &str) -> Redacted {
@@ -707,8 +648,6 @@ fn mask_json(line: &str) -> Redacted {
     }
 }
 
-/// The length of the bind address at the start of `text`, when its braces
-/// hold an IP address rather than a payload.
 fn braced_bind_address(text: &str) -> Option<usize> {
     let bind = BRACED_BIND_ADDRESS.captures(text)?;
     bind[1].parse::<std::net::IpAddr>().ok()?;

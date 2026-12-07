@@ -29,12 +29,6 @@ import { Text } from '~/components/ui/text'
 import { errorMessage } from '~/lib/connection'
 import { automationSheetHref, newAutomationSheetHref } from '~/lib/tab-routes'
 
-/**
- * The Automations screen's body (NEM-421). Only a Controller that announces
- * `automations` has them; an older one gets a note instead of requests it
- * would refuse. The list mounts afresh on every new session, so a reconnect
- * reads it again.
- */
 export function AutomationsBody() {
     const supported = useControllerFeature('automations')
     if (supported === null) return null
@@ -49,7 +43,6 @@ export function AutomationsBody() {
     return <AutomationList />
 }
 
-/** Every Automation, read again whenever one changes or finishes a run. */
 function useAutomationList() {
     const { connection, listAutomations } = useController()
     const [automations, setAutomations] = useState<AutomationSummary[] | null>(
@@ -82,9 +75,6 @@ function AutomationList() {
     const { automations, error } = useAutomationList()
     const { loaded } = useHomeTimeAndPlace()
     const timezone = loaded?.timezone.timezone ?? null
-    // The first time an Owner opens Automations with no Home timezone, the
-    // form pre-filled with this phone's timezone; nothing is saved until
-    // they save it (story 49).
     const owner = useControllerSession()?.role === 'owner'
     const { devices } = useHomeControl()
     const lookup: TextLookup = {

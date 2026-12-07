@@ -92,7 +92,6 @@ function events(connection: ControllerConnection): DeviceEvent[] {
     return seen
 }
 
-/** A Home with its timezone set, so Time triggers can be saved. */
 async function withTimezone(via: 'lan' | 'relay', role: 'owner' | 'member') {
     const controller = home(role)
     controller.automations.timezone = 'Europe/London'
@@ -492,7 +491,6 @@ for (const via of ['lan', 'relay'] as const) {
                 'homeLocationChanged',
             ])
 
-            // A write that changes nothing has nothing to announce.
             await connection.setHomeTimezone('Europe/London')
             await connection.clearHomeLocation()
             assert.equal(announced().length, 3)

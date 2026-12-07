@@ -16,10 +16,6 @@ import { Input } from '@nemu/ui/components/input'
 import { Switch } from '@nemu/ui/components/switch'
 import { CloudIcon } from 'lucide-react'
 
-/**
- * The Cloud backup settings: on or off, the Last backup, how many are
- * kept, the nightly time, and Back up now. The page owns what each does.
- */
 export function CloudBackupCard({
     status: status_,
     planState,
@@ -157,7 +153,6 @@ export function CloudBackupCard({
                 <Button
                     disabled={
                         !cloudOn ||
-                        // Nemu cloud refuses uploads without the Plan.
                         (planState !== null && planState.kind !== 'entitled') ||
                         busy !== null ||
                         restoring ||

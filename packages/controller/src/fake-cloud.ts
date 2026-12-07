@@ -1,9 +1,3 @@
-/**
- * A fake of Convex's Cloud backup (NEM-462) for tests: the sealed archives
- * it keeps, the Plan that entitles a Home, and the one-time download
- * grants a Controller redeems. Fake Controllers download from it as Core
- * downloads from Convex.
- */
 import { ApiError } from '@nemu/protocol'
 import { getFunctionName, makeFunctionReference } from 'convex/server'
 import type {
@@ -17,7 +11,6 @@ type Plan = HomeCloudBackups['plan']
 
 type Stored = CloudBackup & { controllerId: string; file: Uint8Array }
 
-/** A grant Convex made, and the Controller that redeemed it. */
 export type FakeCloudGrant = {
     backupId: string
     forControllerId?: string
@@ -27,11 +20,8 @@ export type FakeCloudGrant = {
 const RETENTION: Record<Plan, number> = { community: 0, supporter: 2, whale: 7 }
 
 export class FakeCloud {
-    /** The best Plan among the Homes' Owners. */
     plan: Plan
-    /** When the Home stopped being entitled, in ms; deletion is 30 days on. */
     lapsedAt: number | null = null
-    /** Every download fails with this code, as when Convex can't be reached. */
     failDownloads: string | null = null
     readonly grants: FakeCloudGrant[] = []
     readonly api: CloudBackupApi = {
@@ -42,7 +32,6 @@ export class FakeCloud {
     }
     readonly convex: CloudBackupConvex
 
-    /** Each Home's name, as Convex keeps it; the Controller ID by default. */
     readonly homeNames = new Map<string, string>()
     private readonly optedIn = new Set<string>()
     private readonly backups: Stored[] = []
@@ -61,7 +50,6 @@ export class FakeCloud {
         } as unknown as CloudBackupConvex
     }
 
-    /** Keeps `file` as a Cloud backup of `controllerId`'s Home. */
     store(controllerId: string, file: Uint8Array, keyGeneration = 1): string {
         const backupId = `cb_${++this.nextId}`
         this.backups.unshift({
@@ -82,7 +70,6 @@ export class FakeCloud {
             .map(({ controllerId: _, file: __, ...backup }) => backup)
     }
 
-    /** `POST /backups/opt-in`, as Core calls it. */
     setOptIn(controllerId: string, on: boolean): void {
         if (on && RETENTION[this.plan] === 0) {
             throw new ApiError('cloud_backup_not_entitled', 'Not entitled', 403)
@@ -100,7 +87,6 @@ export class FakeCloud {
         }
     }
 
-    /** What Core reads as the Home's Cloud backup (`POST /backups/status`). */
     status(controllerId: string) {
         return {
             optedIn: this.optedIn.has(controllerId),
@@ -113,10 +99,6 @@ export class FakeCloud {
         }
     }
 
-    /**
-     * Core redeems a grant: the archive, or the code Core keeps as the
-     * failed restore's.
-     */
     redeem(
         url: string,
         controllerId: string

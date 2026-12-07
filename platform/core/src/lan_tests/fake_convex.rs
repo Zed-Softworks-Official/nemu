@@ -1,10 +1,3 @@
-//! A Convex deployment, faked over plain HTTP on this machine: the
-//! Controller endpoints Core's cloud link calls, with each projection's
-//! signature checked against the Controller's key, as `controllers.ts`,
-//! `membership.ts` and `invitations.ts` do. Core's link to it has no live
-//! functions unless a test asks for them ([`FakeConvex::live`]), so Core's
-//! Relay loop reads its mailbox over HTTP. Production Convex and the Canary
-//! Convex are two instances (ADR-0045).
 
 use std::sync::{Arc, Mutex};
 
@@ -31,30 +24,19 @@ use super::fixture::{CONTROLLER_ID, Home};
 struct Deployment {
     controller_key: [u8; 32],
     registered: bool,
-    /// Every call Core made, by path.
     calls: Vec<String>,
-    /// Membership IDs of the routing projections it holds.
     memberships: Vec<String>,
-    /// Invitation IDs of the Invitation projections it holds.
     invitations: Vec<String>,
     mailbox: Vec<Value>,
     replies: Vec<Value>,
-    /// Every Claim window report, in order.
     claim_windows: Vec<Value>,
     deregister_failures_left: usize,
-    /// Deregistrations that delete everything but whose answer is lost.
     deregister_answers_to_lose: usize,
     live_connections: usize,
-    /// Setup IDs of the Local link offers Core answered here.
     answered_offers: Vec<String>,
-    /// Whether an Owner's Plan entitles the Home to Cloud backup (NEM-462).
     cloud_entitled: bool,
-    /// The bodies of `/backups/record`.
     cloud_records: Vec<Value>,
-    /// The archive a download grant leads to.
     cloud_archive: Vec<u8>,
-    /// A restore retired this Controller instance (NEM-147): every call
-    /// with its session, and every session or registration, is refused.
     retired: bool,
 }
 
@@ -62,9 +44,7 @@ struct Deployment {
 pub(super) struct FakeConvex {
     site_url: String,
     deployment: Arc<Mutex<Deployment>>,
-    /// The Local link offers `setup:offersForMe` lists.
     offers: Arc<watch::Sender<Vec<Value>>>,
-    /// The sealed requests `relay:pendingForMe` lists.
     pending: Arc<watch::Sender<Vec<Value>>>,
 }
 
@@ -160,8 +140,6 @@ async fn handle(
     }
 }
 
-/// Redeems a download grant made for this Controller: only with its
-/// Controller session, then on to storage, as Convex does.
 async fn download(
     State(fake): State<FakeConvex>,
     headers: axum::http::HeaderMap,
@@ -197,7 +175,6 @@ async fn stored_archive(State(fake): State<FakeConvex>) -> Response {
 }
 
 impl FakeConvex {
-    /// A deployment that checks projections against `home`'s Controller key.
     pub(super) async fn start(home: &Home) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let fake = Self {
@@ -222,7 +199,6 @@ impl FakeConvex {
         self.site_url.clone()
     }
 
-    /// Core's link to this deployment, as Core would build it for this site URL.
     pub(super) fn link(&self, home: &Home) -> ConvexLink {
         loopback(&self.site_url, home)
     }
@@ -251,14 +227,11 @@ impl FakeConvex {
         self.read(|deployment| deployment.invitations.iter().any(|id| id == invitation_id))
     }
 
-    /// Puts a sealed request in this deployment's Relay mailbox.
     pub(super) fn mail(&self, sealed: &SealedRequest) {
         let sealed = serde_json::to_value(sealed).unwrap();
         self.deployment.lock().unwrap().mailbox.push(sealed);
     }
 
-    /// Lists a sealed request on `relay:pendingForMe` only, so only a live
-    /// subscription reads it.
     pub(super) fn mail_live(&self, sealed: &SealedRequest) {
         let sealed = serde_json::to_value(sealed).unwrap();
         self.pending.send_modify(|pending| pending.push(sealed));
@@ -278,7 +251,6 @@ impl FakeConvex {
         self.read(|deployment| deployment.claim_windows.clone())
     }
 
-    /// Core's link to this deployment, with its live functions served too.
     pub(super) fn live_link(&self, home: &Home) -> ConvexLink {
         self.link(home).with_live(Arc::new(self.clone()))
     }
@@ -287,7 +259,6 @@ impl FakeConvex {
         self.read(|deployment| deployment.live_connections)
     }
 
-    /// Lists a browser's Local link offer on `setup:offersForMe`.
     pub(super) fn offer(&self, setup_id: &str) {
         self.offers.send_modify(|offers| {
             offers.push(json!({
@@ -302,7 +273,6 @@ impl FakeConvex {
         self.read(|deployment| deployment.answered_offers.clone())
     }
 
-    /// Lets the Home store Cloud backups, which lead downloads to `archive`.
     pub(super) fn entitle_cloud_backup(&self, archive: Vec<u8>) {
         let mut deployment = self.deployment.lock().unwrap();
         deployment.cloud_entitled = true;
@@ -313,13 +283,10 @@ impl FakeConvex {
         self.read(|deployment| deployment.cloud_records.clone())
     }
 
-    /// Refuses this Controller from now on as an instance a restore retired.
     pub(super) fn retire(&self) {
         self.deployment.lock().unwrap().retired = true;
     }
 
-    /// Core's link to this deployment, its calls feeding Core's System
-    /// status, as the production link's do.
     pub(super) fn reporting_link(&self, home: &Home) -> ConvexLink {
         ConvexLink::loopback(
             &self.site_url,
@@ -328,20 +295,15 @@ impl FakeConvex {
         )
     }
 
-    /// Answers the next `times` deregistrations with a 500.
     pub(super) fn fail_deregistering(&self, times: usize) {
         self.deployment.lock().unwrap().deregister_failures_left = times;
     }
 
-    /// Deletes everything on the next `times` deregistrations, but answers
-    /// each with an error, as when the answer is lost on the way back.
     pub(super) fn lose_deregister_answers(&self, times: usize) {
         self.deployment.lock().unwrap().deregister_answers_to_lose = times;
     }
 }
 
-/// The live functions: Local link offers, and the Relay requests of
-/// [`FakeConvex::mail_live`]. [`FakeConvex::mail`] stays HTTP-only.
 impl Live for FakeConvex {
     fn connect<'a>(
         &'a self,
@@ -388,7 +350,6 @@ impl LiveConnection for FakeConvex {
     }
 }
 
-/// The rows `rows` holds, listed now and again on every change.
 fn listing(rows: &watch::Sender<Vec<Value>>) -> Listing {
     let mut rows = rows.subscribe();
     rows.mark_changed();
@@ -399,7 +360,6 @@ fn listing(rows: &watch::Sender<Vec<Value>>) -> Listing {
     }))
 }
 
-/// A Convex that takes connections and never answers.
 pub(super) async fn hanging() -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let site_url = format!("http://{}", listener.local_addr().unwrap());
@@ -412,12 +372,10 @@ pub(super) async fn hanging() -> String {
     site_url
 }
 
-/// Core's link to a fake Convex at `site_url`.
 pub(super) fn loopback(site_url: &str, home: &Home) -> ConvexLink {
     ConvexLink::loopback(site_url, home.state.identity.clone(), None)
 }
 
-/// Waits until `done` holds, polling, and fails the test after a while.
 pub(super) async fn eventually(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
     while !done() {

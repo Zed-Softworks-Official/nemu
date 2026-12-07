@@ -64,10 +64,6 @@ import {
 
 type Runs = { runs: AutomationRun[]; nextCursor: string | null }
 
-/**
- * One Automation: what it does, who made it, its recent runs, and Run now,
- * enable or disable, edit and delete. Kept current by Automation pushes.
- */
 export function AutomationDetails({ automationId }: { automationId: string }) {
     const { getAutomation, listAutomationRuns } = useController()
     const [automation, setAutomation] = useState<Automation | null>(null)

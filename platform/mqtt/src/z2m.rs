@@ -41,7 +41,6 @@ pub(crate) enum IncomingTopic {
     Ignored,
 }
 
-/// Parse a topic relative to the base topic (e.g. `zigbee2mqtt`).
 pub(crate) fn parse_topic(base_topic: &str, topic: &str) -> IncomingTopic {
     let prefix = format!("{base_topic}/");
     let Some(rest) = topic.strip_prefix(&prefix) else {
@@ -55,7 +54,6 @@ pub(crate) fn parse_topic(base_topic: &str, topic: &str) -> IncomingTopic {
         "bridge/state" => IncomingTopic::BridgeState,
         "bridge/devices" => IncomingTopic::BridgeDevices,
         "bridge/event" => IncomingTopic::BridgeEvent,
-        // Progress in Protocol-neutral steps (NEM-110).
         "bridge/commissioning" => IncomingTopic::BridgeCommissioning,
         _ if rest.starts_with("bridge/response/") => IncomingTopic::BridgeResponse {
             endpoint: rest.trim_start_matches("bridge/response/").to_string(),
@@ -94,7 +92,6 @@ fn named_device_suffix(rest: &str, suffix: &str) -> Option<String> {
 }
 
 pub(crate) fn parse_bridge_state(payload: &str) -> Result<bool, Z2mError> {
-    // z2m may send plain "online"/"offline" or JSON {"state":"online"}
     let trimmed = payload.trim();
     if trimmed == "online" {
         return Ok(true);
@@ -168,8 +165,6 @@ pub(crate) fn health_check_topic(base_topic: &str) -> String {
     format!("{base_topic}/bridge/request/health/check")
 }
 
-/// A retained Matter "online" survives broker restart after the process has
-/// died. Confirm it with a live health response before trusting it.
 pub(crate) fn matter_online_needs_probe(retained: bool, online: bool) -> bool {
     retained && online
 }
@@ -181,23 +176,19 @@ pub(crate) fn bridge_response_wakes_request(endpoint: &str) -> bool {
     )
 }
 
-/// nemu-matter: start commissioning by pairing code.
 pub(crate) fn commission_topic(base_topic: &str) -> String {
     format!("{base_topic}/bridge/request/commission")
 }
 
-/// nemu-matter: abort an in-flight commission (leave pairing wizard).
 pub(crate) fn commission_cancel_topic(base_topic: &str) -> String {
     format!("{base_topic}/bridge/request/commission/cancel")
 }
 
 pub(crate) fn permit_join_payload(seconds: u32) -> String {
-    // Zigbee2MQTT 2.x dropped the legacy `value` field; `time` alone opens the network.
     json!({ "time": seconds }).to_string()
 }
 
 pub(crate) fn rename_payload(from: &str, to: &str) -> String {
-    // Prefer ieee when it looks like one; z2m accepts either.
     json!({ "from": from, "to": to }).to_string()
 }
 
@@ -205,16 +196,12 @@ pub(crate) fn remove_payload(id: &str, transaction: &str, force: bool) -> String
     json!({
         "id": id,
         "force": force,
-        // Leave the device free to pair again. `force` only skips the radio
-        // leave when the coordinator cannot reach it.
         "block": false,
         "transaction": transaction
     })
     .to_string()
 }
 
-/// Zigbee2MQTT could not deliver the leave. A force remove drops the device
-/// from the coordinator without waiting for a route to it.
 pub(crate) fn zigbee_remove_needs_force(error: &str) -> bool {
     let lower = error.to_ascii_lowercase();
     lower.contains("nwkroutediscoveryfailed")

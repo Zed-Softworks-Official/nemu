@@ -16,16 +16,12 @@ pub(crate) const MAINTENANCE_FILE: &str = "updater/maintenance";
 pub(crate) const SNAPSHOT_DIR: &str = "updater/rollback-snapshot";
 pub(crate) const GENERATION_FILE: &str = "updater/wrapper-generation";
 pub(crate) const BINARY_DIR: &str = "updater/bin";
-/// The binary `nemu-logs.service` runs (ADR-0042).
 #[cfg(test)]
 pub(crate) const LOG_READER_BINARY: &str = HostBinary::LogReader.path();
 pub(crate) const HOURLY_CHECK_DEFAULT_SECS: u64 = 60 * 60;
 pub(crate) const HEALTH_GATE_SECS: u64 = 60;
 const HEALTH_GATE_LIMIT_SECS: u64 = 600;
 const GIB: u64 = 1024 * 1024 * 1024;
-/// Room kept free beyond the rollback snapshot for image pulls and the running
-/// Home. The History free-space floor exists to keep space for updates, so the
-/// snapshot may use it; it is not subtracted again here.
 const UPDATE_HEADROOM_BYTES: u64 = GIB;
 
 pub(crate) const STACK_FILES: [&str; 2] = ["docker-compose.yml", "mosquitto/mosquitto.conf"];
@@ -33,9 +29,6 @@ pub(crate) const MATTER_TRUST_ROOT_SCRIPT: &str = "fetch-matter-roots.sh";
 const MIGRATION_KEYS: [&str; 4] = ["mqtt", "homeassistant", "frontend", "availability"];
 const ZIGBEE_CONFIGURATION: &str = "zigbee2mqtt/configuration.yaml";
 
-/// Home-data trees copied into the Rollback snapshot, and the directory each
-/// lands in under that snapshot. Stack files and the previous binary are
-/// copied beside them. The next Release replaces this directory outright.
 pub(crate) const SNAPSHOT_TREES: &[(&str, &str)] = &[
     ("volumes/postgres", "postgres"),
     ("identity", "identity"),
@@ -73,8 +66,6 @@ pub struct RunningService {
     pub service: String,
     pub digest: String,
     pub mounted_stack_files: Vec<String>,
-    /// The hash of the compose definition the container was created from.
-    /// `None` when the container does not carry one.
     pub definition_hash: Option<String>,
 }
 
@@ -92,7 +83,6 @@ pub struct HealthView {
 }
 
 impl HealthView {
-    /// Core answers, and PostgreSQL and Mosquitto are up.
     pub fn core_healthy(&self) -> bool {
         self.answered && self.postgres_ok && self.mosquitto_ok
     }
@@ -114,23 +104,13 @@ pub trait ContainerRuntime {
     fn services(&self) -> Result<Vec<RunningService>, String>;
     fn quiesce(&self) -> Result<(), String>;
     fn resume(&self) -> Result<(), String>;
-    /// Downloads `image@digest` without touching the running stack.
     fn pull(&self, reference: &str) -> Result<(), String>;
     fn recreate(&self, service: &str, digest: &str, pull: ImagePull) -> Result<(), String>;
-    /// The hash of each service's definition in the stack files now on disk,
-    /// comparable to [`RunningService::definition_hash`].
     fn definition_hashes(&self) -> Result<Vec<(String, String)>, String>;
     fn rerun_matter_trust_roots(&self, script: &Path) -> Result<(), String>;
-    /// Installs and enables `nemu-logs.service` as the installer does, then
-    /// restarts it.
-    /// Installs and enables a host daemon's unit as the installer does, then
-    /// restarts it.
     fn restart_host_binary(&self, binary: HostBinary) -> Result<(), String>;
-    /// Freezes one service in place, so a Home backup can copy its data
-    /// directory (ADR-0049).
     fn pause(&self, service: &str) -> Result<(), String>;
     fn unpause(&self, service: &str) -> Result<(), String>;
-    /// Stops services, so a Home restore can replace their stores.
     fn stop(&self, services: &[&str]) -> Result<(), String>;
     fn start(&self, services: &[&str]) -> Result<(), String>;
 }
@@ -185,22 +165,11 @@ pub enum InstallError {
     Unavailable(String),
 }
 
-/// Installs the newer Release on the stored channel. With `confirmed`, only
-/// that Platform version: the manifest installed is the one checked here, so
-/// a Release published after an Owner confirmed is refused.
-///
-/// The process that enters this function is the previous Updater: the binary
-/// the wrapper would start, and a new wrapper pin, are replaced only after
-/// the health gate. A failed resume, a failed apply, or a failed gate restores
-/// the snapshot, previous stack files, previous digests, and the previous
-/// binary. Maintenance stays only when that restore cannot finish or the
-/// previous Release will not stay healthy.
 pub fn install(
     controller_dir: &Path,
     env: &InstallEnv<'_>,
     confirmed: Option<&str>,
 ) -> Result<(), InstallError> {
-    // Waits for a Home backup or restore to finish (ADR-0049).
     let _host = crate::HostLock::acquire(controller_dir, crate::HostJob::Update)
         .map_err(|error| InstallError::Unavailable(error.to_string()))?;
     if maintenance_mode(controller_dir) {
@@ -222,8 +191,6 @@ pub fn install(
     let next_pin = decode_next_pin(&manifest)?;
     let space = env.space.report().map_err(InstallError::Unavailable)?;
     let snapshot_bytes = snapshot_size(controller_dir);
-    // The kept snapshot from the previous install is removed before the new
-    // one is written, so its space counts as free here.
     let available = space
         .free_bytes
         .saturating_add(tree_size(&controller_dir.join(SNAPSHOT_DIR)));
@@ -346,11 +313,6 @@ fn commit(
     record_installed(controller_dir, manifest, arch)
 }
 
-/// Installs a newer Release when the stored interval has elapsed.
-///
-/// The interval is Home data and defaults to one hour. A Release does not
-/// overwrite it. No Owner is required. A stuck rollback is retried and the
-/// failed Release is not installed again.
 pub fn hourly_check(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<bool, InstallError> {
     if crate::rollback::rollback_stuck(controller_dir) {
         let _ = crate::rollback::rollback(controller_dir, env);
@@ -436,8 +398,6 @@ fn verified_newer_manifest(
     Ok(manifest)
 }
 
-/// Keeps the stored Canary Convex site URL in step with the channel's
-/// verified manifest, whether or not that manifest is installed.
 fn remember_canary_convex(
     controller_dir: &Path,
     stored: &StoredRelease,
@@ -478,8 +438,6 @@ pub(crate) fn decode_binary(
         .map_err(|_| InstallError::Rejected)
 }
 
-/// The host daemons the Release carries for `arch`. A Release published
-/// before one existed leaves it out.
 fn decode_host_binaries(
     manifest: &ReleaseManifest,
     arch: UpdaterArch,
@@ -536,9 +494,6 @@ fn apply_release(
         let replaced = binary
             .place(controller_dir, bytes)
             .map_err(|error| InstallError::Unavailable(error.to_string()))?;
-        // A Log reader in place that does not answer is started too. The
-        // Archiver has no answer to wait for: a broken one shows up as failed
-        // backups (ADR-0049).
         let silent = *binary == HostBinary::LogReader && !log_reader_answered;
         if replaced || silent {
             env.runtime
@@ -576,7 +531,6 @@ fn service_changed(
     digest_changed || mount_changed || definition_changed
 }
 
-/// What must be up, beside Core and its dependencies, for the gate to pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct GateRequirements {
     pub zigbee: bool,
@@ -930,8 +884,6 @@ fn mark_hourly_check(controller_dir: &Path, now: u64) -> Result<(), InstallError
         .map_err(|error| InstallError::Unavailable(error.to_string()))
 }
 
-/// Sets or clears the Maintenance mode flag Core reads through the Updater.
-/// A Home restore holds it too (ADR-0049).
 pub fn set_maintenance_flag(controller_dir: &Path, held: bool) -> Result<(), String> {
     set_maintenance(controller_dir, held).map_err(|error| error.to_string())
 }
@@ -1173,9 +1125,6 @@ mod tests {
 
     #[test]
     fn a_small_controller_updates_when_the_snapshot_fits_in_its_free_space() {
-        // A 16 GB SD card: the History floor (8 GiB) is larger than the free
-        // space, but the floor is the room kept back for updates, so the
-        // snapshot may use it.
         let home = TempHome::new();
         seed_home(home.path());
         seed_postgres(home.path(), 3 * GIB);
@@ -1197,8 +1146,6 @@ mod tests {
 
     #[test]
     fn the_kept_rollback_snapshot_counts_as_room_for_the_next_one() {
-        // The previous install's snapshot is removed before the new one is
-        // written, so its space is available to the new snapshot.
         let home = TempHome::new();
         seed_home(home.path());
         seed_postgres(home.path(), 3 * GIB);
@@ -2373,7 +2320,6 @@ volumes:
             &release_signing_key(),
         ));
         run_install(home.path(), &world, &host).expect("install");
-        // An older Updater snapshotted the retired LAN TLS folder.
         let old_tls = home.path().join(SNAPSHOT_DIR).join("tls");
         fs::create_dir_all(&old_tls).unwrap();
         fs::write(old_tls.join("key.pem"), b"key").unwrap();
@@ -2789,7 +2735,6 @@ volumes:
         (home, world)
     }
 
-    /// A Home that installed `manifest` over 0.4.9 and rolled it back.
     fn declined_home(manifest: &ReleaseManifest) -> (TempHome, World) {
         let (home, world) = seeded_home();
         let host = published(manifest);
@@ -2830,7 +2775,6 @@ volumes:
         promoted.updater.arm64 = BASE64.encode(b"another arm64 build");
         assert_skipped(home.path(), &world, &published(&promoted));
 
-        // Restoring the snapshot again keeps the declined build.
         for _ in 0..2 {
             fs::copy(
                 home.path()
@@ -2844,7 +2788,6 @@ volumes:
             assert_skipped(home.path(), &world, &published(&promoted));
         }
 
-        // Not newer than the declined version, whatever the build.
         assert_skipped(home.path(), &world, &published(&candidate));
         let recut = published(&versioned("0.4.10-canary.1", 7));
         assert_skipped(home.path(), &world, &recut);
@@ -2891,8 +2834,6 @@ volumes:
         assert!(offered(home.path(), &published(&versioned("0.4.11", 9))));
     }
 
-    /// An Updater before 0.1.3 records no build, so the rolled-back build has
-    /// to come from a channel manifest that still serves that Release.
     #[test]
     fn a_release_installed_by_an_older_updater_is_declined_by_its_served_build() {
         for served in [true, false] {
@@ -2910,7 +2851,6 @@ volumes:
 
             let newer = published(&versioned("0.4.11", 9));
             let host = if served {
-                // The Owner has since switched away from the channel that serves it.
                 FakeHost {
                     manifests: vec![(
                         ReleaseChannel::Canary,

@@ -1,10 +1,3 @@
-//! The Home timezone (NEM-415): which IANA timezone defines the Home's days,
-//! kept as prospective periods in `home_timezone_periods`.
-//!
-//! Owners set it; every Membership reads it. The first timezone applies at
-//! once. A later change opens a period at the next midnight in the new
-//! timezone, so History days and schedules never change mid-day. Nothing
-//! here leaves the Controller except inside the History backup.
 
 use chrono::{DateTime, Utc};
 use diesel::prelude::*;
@@ -21,10 +14,8 @@ use crate::members::require_owner;
 use crate::pairing::members::active_membership;
 use crate::state::{DbPool, Home};
 
-/// The longest timezone name the store keeps.
 const MAX_TIMEZONE_LEN: usize = 64;
 
-/// The timezone that covers now, and a change waiting for its midnight.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct HomeTimezone {
     pub timezone: Option<String>,
@@ -57,13 +48,11 @@ impl From<PeriodRow> for TimezonePeriod {
     }
 }
 
-/// Any Membership reads the Home timezone.
 pub async fn read_for_client(home: &Home, auth: &AuthenticatedClient) -> Result<HomeTimezone> {
     active_membership(&home.db, auth).await?;
     read_at(&home.db, Utc::now()).await
 }
 
-/// An Owner sets the Home timezone.
 pub async fn set_for_client(
     home: &Home,
     auth: &AuthenticatedClient,
@@ -77,7 +66,6 @@ pub async fn set_for_client(
     Ok(timezone)
 }
 
-/// The Home timezone as it reads at `now`.
 pub async fn read_at(db: &DbPool, now: DateTime<Utc>) -> Result<HomeTimezone> {
     interact(db, move |conn| {
         let periods = load_periods(conn)?;
@@ -86,10 +74,6 @@ pub async fn read_at(db: &DbPool, now: DateTime<Utc>) -> Result<HomeTimezone> {
     .await
 }
 
-/// Sets the Home timezone at `now`: applies it at once when none was set,
-/// replaces a change still waiting for its midnight, and otherwise opens a
-/// period at the next midnight in `timezone`. Setting the timezone that
-/// covers now cancels a waiting change.
 pub async fn set_at(
     db: &DbPool,
     actor: Option<String>,
@@ -99,16 +83,12 @@ pub async fn set_at(
     Ok(apply(db, actor, timezone, now).await?.0)
 }
 
-/// Whether `set_at` takes `timezone`: an IANA name this Controller's tz
-/// database knows, short enough to store. The clients' timezone list is
-/// checked against it (NEM-439).
 pub fn accepts(timezone: &str) -> bool {
     !timezone.is_empty()
         && timezone.len() <= MAX_TIMEZONE_LEN
         && home_calendar::parse_timezone(timezone).is_ok()
 }
 
-/// [`set_at`], and whether it changed what the Home timezone reads.
 async fn apply(
     db: &DbPool,
     actor: Option<String>,
@@ -144,7 +124,6 @@ fn change(
     timezone: &str,
     now: DateTime<Utc>,
 ) -> QueryResult<()> {
-    // A change still waiting for its midnight is replaced, never stacked.
     for pending in before.iter().filter(|period| period.effective_from > now) {
         diesel::delete(periods::table.find(pending.effective_from)).execute(conn)?;
     }
@@ -193,7 +172,6 @@ pub(crate) fn load_periods(conn: &mut PgConnection) -> QueryResult<Vec<TimezoneP
         .collect())
 }
 
-/// The period that holds at `now`.
 fn covering(periods: &[TimezonePeriod], now: DateTime<Utc>) -> Option<&TimezonePeriod> {
     periods.iter().rev().find(|period| {
         period.effective_from <= now && period.effective_until.is_none_or(|until| now < until)
@@ -288,8 +266,6 @@ mod tests {
             .await
             .unwrap();
 
-        // Havana's 2026-03-08 00:00 never happens: clocks jump to 01:00,
-        // which is 05:00 UTC.
         let requested = utc(2026, 3, 7, 17, 0);
         let changed = set_at(&db, None, "America/Havana", requested)
             .await
@@ -324,8 +300,6 @@ mod tests {
 
         let now = utc(2026, 6, 15, 12, 0);
         set_at(&db, None, "Asia/Tokyo", now).await.unwrap();
-        // Tokyo midnight on the 16th is 15:00 UTC on the 15th; Los Angeles
-        // midnight on the 16th is 07:00 UTC.
         let replaced = set_at(&db, None, "America/Los_Angeles", now).await.unwrap();
         assert_eq!(
             replaced,

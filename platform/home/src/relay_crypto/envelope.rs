@@ -1,26 +1,3 @@
-//! Sealed Relay requests, responses and pushes.
-//!
-//! A request is HPKE-sealed to the Controller's X25519 key with its clear
-//! header as associated data, and the Access Client signs
-//! `lv_cat(header, enc, ciphertext)` with Ed25519. The response key and the
-//! push key are exported from the request's HPKE context. The Controller
-//! seals the response under the response key with a fresh random nonce, sent
-//! in front of the ciphertext, and each push under the push key (nonce
-//! counter = push counter), and signs `lv_cat(header, ciphertext)`.
-//!
-//! The response nonce is random because one request can get several replies
-//! under one response key: its answer, then a refusal each time Convex
-//! delivers it again. A fixed nonce would let those refusals, whose text
-//! Convex can guess, give away the answer.
-//!
-//! A response header also binds the SHA-256 of the whole request as the
-//! Controller received it (header, `enc`, ciphertext and signature). The
-//! response key comes from `enc` alone, so without that binding a reply to a
-//! request Convex rewrote (a new counter, a flipped signature byte) would
-//! open as the reply to the one the client sent.
-//!
-//! The header encodings below are what both sides sign and bind; the JSON
-//! header is only how they travel.
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
@@ -40,15 +17,10 @@ const PUSH_LABEL: &[u8] = b"nemu-relay-push-v1";
 const RESPONSE_KEY_LABEL: &[u8] = b"nemu-relay-response-key";
 const PUSH_KEY_LABEL: &[u8] = b"nemu-relay-push-key";
 
-/// Allowed clock skew past `expiresAt`.
 pub const CLOCK_SKEW_MS: u64 = 60_000;
 const MAX_ID_BYTES: usize = 256;
 
-/// The error code for an Access Client the Controller does not know, over
-/// LAN and Relay alike.
 pub const UNKNOWN_ACCESS_CLIENT: &str = "unknown_access_client";
-/// The error code for a revoked (tombstoned) Access Client, over LAN and
-/// Relay alike.
 pub const TOMBSTONED_ACCESS_CLIENT: &str = "tombstoned_access_client";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -71,7 +43,6 @@ pub enum RelayRejection {
     Replayed,
     #[error("outside_window")]
     OutsideWindow,
-    /// A response or push whose header does not answer the request.
     #[error("mismatched_header")]
     MismatchedHeader,
     #[error("decrypt_failed")]
@@ -95,7 +66,6 @@ pub struct RequestHeader {
     pub access_client_id: String,
     pub request_id: String,
     pub counter: u64,
-    /// Milliseconds since the Unix epoch.
     pub expires_at: u64,
 }
 
@@ -114,7 +84,6 @@ pub struct PushHeader {
     pub(crate) controller_id: String,
     pub(crate) identity_epoch: u64,
     pub access_client_id: String,
-    /// The request that registered the watch.
     pub request_id: String,
     pub counter: u64,
 }
@@ -145,7 +114,6 @@ impl RequestHeader {
             && self.expires_at <= MAX_SAFE_INTEGER
     }
 
-    /// The header of the response to this request.
     pub(crate) fn response_header(&self) -> ResponseHeader {
         ResponseHeader {
             controller_id: self.controller_id.clone(),
@@ -155,7 +123,6 @@ impl RequestHeader {
         }
     }
 
-    /// The header of push `counter` on the watch this request registered.
     pub(crate) fn push_header(&self, counter: u64) -> PushHeader {
         PushHeader {
             controller_id: self.controller_id.clone(),
@@ -168,8 +135,6 @@ impl RequestHeader {
 }
 
 impl ResponseHeader {
-    /// The bytes a response binds: this header and the digest of the exact
-    /// request it answers ([`request_digest`]).
     pub(crate) fn encode(&self, request_digest: &[u8; 32]) -> Vec<u8> {
         lv_cat(&[
             RESPONSE_LABEL,
@@ -199,11 +164,8 @@ impl PushHeader {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SealedRequest {
     pub header: RequestHeader,
-    /// base64url HPKE encapsulated key.
     pub enc: String,
-    /// base64url HPKE ciphertext.
     pub ciphertext: String,
-    /// base64url Ed25519 signature by the Access Client.
     pub signature: String,
 }
 
@@ -212,7 +174,6 @@ pub struct SealedRequest {
 pub struct SealedResponse {
     pub(crate) header: ResponseHeader,
     pub(crate) ciphertext: String,
-    /// base64url Ed25519 signature by the Controller.
     pub(crate) signature: String,
 }
 
@@ -224,8 +185,6 @@ pub struct SealedPush {
     pub(crate) signature: String,
 }
 
-/// Keys exported from a request's HPKE context. Both sides hold them: the
-/// Access Client from sealing, the Controller from opening.
 #[derive(Clone, PartialEq, Eq)]
 pub struct RequestKeys {
     pub(crate) response_key: [u8; 32],
@@ -263,10 +222,7 @@ fn verify(signing_key: &[u8; 32], message: &[u8], signature: &str) -> Result<(),
         .map_err(|_| RelayRejection::BadSignature)
 }
 
-// ---------------------------------------------------------------------------
-// Requests
 
-/// Seals a request with a random HPKE ephemeral key.
 pub fn seal_request(
     header: RequestHeader,
     plaintext: &[u8],
@@ -284,8 +240,6 @@ pub fn seal_request(
     )
 }
 
-/// Seals a request with the HPKE ephemeral key derived from `ikm_e`, for wire
-/// vectors.
 pub(crate) fn seal_request_with_ikm(
     header: RequestHeader,
     plaintext: &[u8],
@@ -314,7 +268,6 @@ pub(crate) fn seal_request_with_ikm(
     ))
 }
 
-/// What the Controller knows about an Access Client when a request arrives.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccessClientStatus {
     Active { signing_key: [u8; 32] },
@@ -322,7 +275,6 @@ pub enum AccessClientStatus {
     Unknown,
 }
 
-/// The Controller's view of itself when it checks a request.
 #[derive(Debug, Clone, Copy)]
 pub struct RequestPolicy<'a> {
     pub controller_id: &'a str,
@@ -335,15 +287,9 @@ pub struct OpenedRequest {
     pub header: RequestHeader,
     pub plaintext: Vec<u8>,
     pub keys: RequestKeys,
-    /// The Access Client's replay window with this counter accepted. The
-    /// caller persists it.
     pub window: ReplayWindow,
 }
 
-/// Opens a request on the Controller. Checks run in the spec's order and all
-/// of them before decryption: wrong Home, retired identity epoch, expiry
-/// (with [`CLOCK_SKEW_MS`]), unknown or tombstoned Access Client, signature,
-/// and replayed counter.
 pub fn open_request(
     sealed: &SealedRequest,
     controller_encryption_secret: &[u8; 32],
@@ -391,8 +337,6 @@ pub fn open_request(
     })
 }
 
-/// SHA-256 of `lv_cat(header, enc, ciphertext, signature)`: the request
-/// exactly as sent. A response binds it, so it answers that request only.
 pub(crate) fn request_digest(sealed: &SealedRequest) -> Result<[u8; 32], RelayRejection> {
     let enc = b64url_decode_32(&sealed.enc).ok_or(RelayRejection::Malformed)?;
     let ciphertext = b64url_decode(&sealed.ciphertext).ok_or(RelayRejection::Malformed)?;
@@ -406,12 +350,6 @@ pub(crate) fn request_digest(sealed: &SealedRequest) -> Result<[u8; 32], RelayRe
     .into())
 }
 
-/// The response and push keys of a request, from its HPKE encapsulation
-/// alone. Nothing is decrypted and nothing about the sender is checked, so
-/// these keys only let the Controller answer a request [`open_request`]
-/// rejected with a sealed, signed rejection. Only whoever sealed the request
-/// can open that answer, and the response binds the request as received
-/// ([`request_digest`]), so it does not answer a request it was not.
 pub fn reply_keys(
     sealed: &SealedRequest,
     controller_encryption_secret: &[u8; 32],
@@ -422,11 +360,7 @@ pub fn reply_keys(
     Ok(RequestKeys::export(&ctx))
 }
 
-// ---------------------------------------------------------------------------
-// Responses
 
-/// Seals the response to `request`, exactly as the Controller received it,
-/// under a random nonce.
 pub fn seal_response(
     request: &SealedRequest,
     keys: &RequestKeys,
@@ -438,8 +372,6 @@ pub fn seal_response(
     seal_response_with_nonce(request, keys, plaintext, controller_signing_key, &nonce)
 }
 
-/// Seals a response under a given nonce, for wire vectors. A nonce must
-/// never repeat under one response key.
 pub(crate) fn seal_response_with_nonce(
     request: &SealedRequest,
     keys: &RequestKeys,
@@ -459,9 +391,6 @@ pub(crate) fn seal_response_with_nonce(
     })
 }
 
-/// Opens a response on the Access Client, against the request it sent and the
-/// Controller signing key pinned at pairing. A reply the Controller sealed
-/// to any other request, however close, fails its signature check.
 pub fn open_response(
     sealed: &SealedResponse,
     request: &SealedRequest,
@@ -485,10 +414,7 @@ pub fn open_response(
         .map_err(|_| RelayRejection::DecryptFailed)
 }
 
-// ---------------------------------------------------------------------------
-// Pushes
 
-/// Seals push `counter` (starting at 1) on the watch `watch` registered.
 pub fn seal_push(
     watch: &RequestHeader,
     keys: &RequestKeys,
@@ -510,8 +436,6 @@ pub fn seal_push(
     })
 }
 
-/// Opens a push on the Access Client. Returns the plaintext and the watch's
-/// replay window with this push's counter accepted.
 pub fn open_push(
     sealed: &SealedPush,
     watch: &RequestHeader,
@@ -672,9 +596,6 @@ mod tests {
         );
     }
 
-    /// Convex rewrites a request; the Controller answers what it received
-    /// (as it may for a refusal it sends without opening). That answer must
-    /// not open as the reply to what the client sent.
     #[test]
     fn a_reply_to_a_rewritten_request_does_not_answer_the_original() {
         let f = fixture();
@@ -702,9 +623,6 @@ mod tests {
         }
     }
 
-    /// Convex redelivers a request the Controller already answered and gets
-    /// a refusal whose text it can guess. Both replies come from the same
-    /// `enc`, so the refusal must not give away the answer's keystream.
     #[test]
     fn a_refusal_of_a_redelivered_request_does_not_reveal_its_answer() {
         let f = fixture();

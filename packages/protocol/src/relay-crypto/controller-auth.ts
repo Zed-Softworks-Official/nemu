@@ -1,12 +1,3 @@
-// Controller authentication to Convex (ADR-0009, NEM-134). Convex issues a
-// fresh single-use nonce; the Controller signs it with its Ed25519 Controller
-// identity key, and Convex verifies the signature against the key the
-// Controller registered before minting a Controller session. Registration
-// signs over the key being registered, so the first registration of a
-// Controller ID binds it to that key. Version 2 signs no LAN address
-// (ADR-0044); Convex refuses version 1. Twin of Core's
-// `relay_crypto::controller_auth`.
-
 import { lvCat, utf8Encode } from './bytes.ts'
 import { type Ed25519Signer, ed25519Verify } from './signing.ts'
 
@@ -15,12 +6,10 @@ export const CONTROLLER_REGISTER_LABEL = utf8Encode(
 )
 export const CONTROLLER_SESSION_LABEL = utf8Encode('nemu-controller-session-v1')
 
-/** Convex's challenge nonces are this many bytes. */
 export const CONTROLLER_NONCE_LENGTH = 32
 
 export type ControllerRegistration = {
     controllerId: string
-    /** The Ed25519 Controller identity key being registered. */
     publicKey: Uint8Array
     name: string
     nonce: Uint8Array
@@ -31,7 +20,6 @@ export type ControllerSessionChallenge = {
     nonce: Uint8Array
 }
 
-/** The bytes the Controller signs to register (or re-register). */
 export function controllerRegistrationMessage(
     registration: ControllerRegistration
 ): Uint8Array {
@@ -44,7 +32,6 @@ export function controllerRegistrationMessage(
     )
 }
 
-/** The bytes the Controller signs for a Controller session. */
 export function controllerSessionMessage(
     challenge: ControllerSessionChallenge
 ): Uint8Array {
@@ -69,7 +56,6 @@ export async function signControllerSession(
     return await signer.sign(controllerSessionMessage(challenge))
 }
 
-/** Strict Ed25519, against the key being registered. */
 export function verifyControllerRegistration(
     registration: ControllerRegistration,
     signature: Uint8Array
@@ -81,7 +67,6 @@ export function verifyControllerRegistration(
     )
 }
 
-/** Strict Ed25519, against the Controller's registered key. */
 export function verifyControllerSession(
     controllerSigningKey: Uint8Array,
     challenge: ControllerSessionChallenge,

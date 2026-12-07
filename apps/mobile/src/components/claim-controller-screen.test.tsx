@@ -5,7 +5,6 @@ import type { FoundControllers, LanController } from '~/components/home-session'
 
 type Answer = (found: FoundControllers) => void
 
-// Each browse waits until the test answers it.
 const browses: Answer[] = []
 const mockFindControllers = jest.fn(
     () =>
@@ -14,7 +13,6 @@ const mockFindControllers = jest.fn(
         })
 )
 
-// mDNS discovery is the seam: the screen sees only what a browse returns.
 jest.mock('~/components/home-session', () => ({
     useHomeSession: () => ({
         findControllers: mockFindControllers,

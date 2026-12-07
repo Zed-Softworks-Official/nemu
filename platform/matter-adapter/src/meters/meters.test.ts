@@ -140,7 +140,6 @@ describe('Meters', () => {
                 CapabilityIdStore.load(dir),
                 clockAt(NOW + 60_000)
             )
-            // The same reading after a restart is the same observation.
             assert.deepEqual(after.update(plug(), HARNESS_PLUG, false), {
                 kind: 'none',
             })

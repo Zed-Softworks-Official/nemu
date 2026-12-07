@@ -15,7 +15,6 @@ vi.mock('next/navigation', () => ({
     usePathname: () => pathname,
 }))
 
-/** Shows once the session has been read, whatever it announced. */
 function FeaturesRead() {
     return useControllerFeature('automations') === null ? null : (
         <p>Features read</p>

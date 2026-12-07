@@ -10,8 +10,6 @@ use tokio::net::{TcpListener, TcpStream};
 use tower::Service;
 use tracing::{debug, info};
 
-/// Serves plain HTTP: `health`, `identify` and `/link` (ADR-0044). Access
-/// Clients seal everything they send, so the server needs no TLS.
 pub async fn serve(listener: TcpListener, app: Router) -> Result<(), std::io::Error> {
     let addr = listener.local_addr()?;
     info!(%addr, "http listening");
@@ -28,8 +26,6 @@ pub async fn serve(listener: TcpListener, app: Router) -> Result<(), std::io::Er
     }
 }
 
-/// Both ends of a connection: the client's address, and the one of Core's
-/// that it reached.
 #[derive(Debug, Clone, Copy)]
 pub struct Peers {
     pub peer: SocketAddr,

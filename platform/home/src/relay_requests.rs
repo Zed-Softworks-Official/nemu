@@ -1,7 +1,3 @@
-//! What the Controller keeps per Access Client for sealed Relay requests:
-//! the replay window (ADR-0001) and the stored outcome of every write
-//! (ADR-0015), kept for 24 hours. `nemu-relay` decides when to read and
-//! write them; this module owns their tables.
 
 use chrono::{DateTime, Duration, Utc};
 use diesel::prelude::*;
@@ -11,7 +7,6 @@ use crate::db::schema::{relay_outcomes, relay_replay_windows};
 use crate::relay_crypto::replay::ReplayWindow;
 use crate::state::DbPool;
 
-/// How long a write's outcome answers a retry.
 pub(crate) fn outcome_retention() -> Duration {
     Duration::hours(24)
 }
@@ -30,11 +25,7 @@ async fn interact<T: Send + 'static>(
         .map_err(|e| e.to_string())
 }
 
-// ---------------------------------------------------------------------------
-// Replay windows
 
-/// The Access Client's replay window, or an empty one before its first
-/// sealed request.
 pub async fn load_window(pool: &DbPool, access_client_id: Uuid) -> Result<ReplayWindow, String> {
     let row = interact(pool, move |conn| {
         relay_replay_windows::table
@@ -52,10 +43,6 @@ pub async fn load_window(pool: &DbPool, access_client_id: Uuid) -> Result<Replay
     )
 }
 
-/// Accepts `counter` into the Access Client's replay window, or returns
-/// `false`, changing nothing, when the window already holds it or has moved
-/// past it. The window row is locked for the check, so requests that arrive
-/// together each take their own counter and only a true replay is refused.
 pub async fn accept_counter(
     pool: &DbPool,
     access_client_id: Uuid,
@@ -98,20 +85,11 @@ pub async fn accept_counter(
     .await
 }
 
-// ---------------------------------------------------------------------------
-// Stored outcomes
 
-/// What a write's `(accessClientId, requestId)` already holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Claim {
-    /// First time: the write runs, and its outcome is saved with
-    /// [`save_outcome`].
     New,
-    /// A retry of the same body. Holds the stored reply, or `None` for a
-    /// Command (its outcome is in the Command ledger) or a write that never
-    /// finished.
     Retry(Option<String>),
-    /// The same requestId with a different body.
     Mismatch,
 }
 
@@ -128,7 +106,6 @@ pub async fn claim(
             let key = relay_outcomes::table
                 .filter(relay_outcomes::access_client_id.eq(access_client_id))
                 .filter(relay_outcomes::request_id.eq(&request_id));
-            // An outcome past its retention no longer answers a retry.
             diesel::delete(key.filter(relay_outcomes::retain_until.le(now))).execute(conn)?;
             let inserted = diesel::insert_into(relay_outcomes::table)
                 .values((
@@ -175,8 +152,6 @@ pub async fn save_outcome(
     .await
 }
 
-/// Deletes outcomes past their retention. Runs with the other retention
-/// sweeps.
 pub async fn sweep(pool: &DbPool, now: DateTime<Utc>) -> Result<(), String> {
     interact(pool, move |conn| {
         diesel::delete(relay_outcomes::table.filter(relay_outcomes::retain_until.le(now)))

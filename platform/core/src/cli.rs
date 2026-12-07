@@ -1,10 +1,3 @@
-//! Host subcommands, run inside the Core container:
-//!
-//! - `nemu-core claim status` prints whether the Home is claimed, and by
-//!   which Account email.
-//! - `nemu-core claim open` reopens the Claim window of an unclaimed Home.
-//!
-//! They use the server's database and leave its migrations to the server.
 
 use chrono::Utc;
 
@@ -14,8 +7,6 @@ use nemu_home::pairing::claim::{self, OpenOutcome};
 
 const USAGE: &str = "usage: nemu-core [claim status | claim open]";
 
-/// Runs the subcommand in `args` (without the program name) and returns the
-/// process exit code.
 pub async fn run(pool: &DbPool, args: &[String]) -> i32 {
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     match args.as_slice() {
@@ -58,7 +49,6 @@ async fn open_claim_window(pool: &DbPool) -> Result<OpenOutcome, String> {
     }
 }
 
-/// What `claim open` prints, and its exit code.
 pub fn open_line(outcome: &OpenOutcome) -> (String, i32) {
     match outcome {
         OpenOutcome::Opened { expires_at } => (

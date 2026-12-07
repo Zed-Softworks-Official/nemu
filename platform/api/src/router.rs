@@ -18,8 +18,6 @@ pub fn router(state: ApiState) -> Router {
         .with_state(state)
 }
 
-/// Every other route, which an older client still asks: the Access Client
-/// HTTP API, Local sessions, and the LAN WebSocket are gone (ADR-0016).
 async fn retired() -> Response {
     (
         StatusCode::UPGRADE_REQUIRED,

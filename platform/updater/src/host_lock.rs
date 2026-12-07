@@ -1,20 +1,12 @@
-//! The one host lock the Updater and the Archiver share (ADR-0049). Every job
-//! that touches containers or Home stores holds it: an Update or rollback, a
-//! Home backup, a Home restore. An Update waits for it; a backup that finds it
-//! held is skipped.
-
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 
-/// Lock file under the Controller directory. `nemu-core` does not mount it.
 pub const HOST_LOCK_FILE: &str = "updater/host.lock";
 
-/// The job holding the host lock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostJob {
-    /// An install or a rollback.
     Update,
     Backup,
     Restore,
@@ -41,22 +33,18 @@ impl HostJob {
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum HostLockError {
-    /// Another job holds the lock. `None` when it has not said which yet.
     #[error("the host is busy")]
     Busy(Option<HostJob>),
     #[error("could not open the host lock: {0}")]
     Unavailable(String),
 }
 
-/// Held until dropped. The kernel releases it if the holder dies, so a crash
-/// never leaves the host locked.
 #[derive(Debug)]
 pub struct HostLock {
     file: File,
 }
 
 impl HostLock {
-    /// Waits until no other job holds the lock.
     pub fn acquire(controller_dir: &Path, job: HostJob) -> Result<Self, HostLockError> {
         let file = open(controller_dir)?;
         flock(&file, libc::LOCK_EX)
@@ -64,7 +52,6 @@ impl HostLock {
         Self::held(file, job)
     }
 
-    /// Takes the lock only if it is free now.
     pub fn try_acquire(controller_dir: &Path, job: HostJob) -> Result<Self, HostLockError> {
         let mut file = open(controller_dir)?;
         match flock(&file, libc::LOCK_EX | libc::LOCK_NB) {

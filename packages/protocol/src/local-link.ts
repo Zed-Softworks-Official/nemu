@@ -1,8 +1,3 @@
-// Messages on a Local link (ADR-0044): the app's WebSocket to Core and the
-// browser's WebRTC data channel carry the same JSON messages, one per
-// WebSocket message or per reassembled data-channel message. Twin of Core's
-// `nemu_relay::link`.
-
 import { z } from 'zod'
 
 import {
@@ -15,11 +10,6 @@ import {
     sealedResponseSchema,
 } from './relay-crypto/envelope.ts'
 
-/**
- * What an Access Client sends. Core answers a request with a response and a
- * handshake with a handshake, and drops a keepalive unanswered: it only
- * keeps an idle link from being closed.
- */
 export const linkClientMessageSchema = z.discriminatedUnion('type', [
     z.strictObject({ type: z.literal('request'), sealed: sealedRequestSchema }),
     z.strictObject({
@@ -30,10 +20,6 @@ export const linkClientMessageSchema = z.discriminatedUnion('type', [
 ])
 export type LinkClientMessage = z.infer<typeof linkClientMessageSchema>
 
-/**
- * What Core sends. A handshake reply carries no request ID: it answers the
- * oldest handshake still waiting on the link.
- */
 export const linkControllerMessageSchema = z.discriminatedUnion('type', [
     z.strictObject({
         type: z.literal('response'),

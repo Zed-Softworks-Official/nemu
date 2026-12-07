@@ -1,12 +1,3 @@
-/**
- * The meter-identity store: per Device, the last observation envelope the
- * adapter published (its reading fingerprint, `observedAt` and
- * `observationId`), plus a sequence that keeps observation IDs unique across
- * restarts. An unchanged reading after a restart reuses the stored envelope
- * instead of looking like a new observation.
- *
- * Same file and shape as the Rust adapter (`meter-observations.json`).
- */
 import { join } from 'node:path'
 import type { Log } from '../log.ts'
 import { isRecord, loadJsonFile, writeJsonAtomically } from './atomic-json.ts'
@@ -38,14 +29,12 @@ export class MeterIdentityStore {
         this.#publications = new Map(Object.entries(file.publications))
     }
 
-    /** Loads `meter-observations.json` from the data dir. */
     static load(dataDir: string, log?: Log): MeterIdentityStore {
         const path = join(dataDir, METER_IDENTITY_FILE)
         const loaded = loadJsonFile(path, parseFile, emptyFile, log)
         return new MeterIdentityStore(path, loaded.value, loaded.writable, log)
     }
 
-    /** A store that keeps nothing on disk. */
     static inMemory(): MeterIdentityStore {
         return new MeterIdentityStore(undefined, emptyFile(), false)
     }
@@ -54,7 +43,6 @@ export class MeterIdentityStore {
         return this.#publications.get(deviceId)
     }
 
-    /** The next observation sequence. Persisted with the next insert. */
     nextSequence(): number {
         const sequence = this.#sequence
         this.#sequence = Math.min(this.#sequence + 1, Number.MAX_SAFE_INTEGER)

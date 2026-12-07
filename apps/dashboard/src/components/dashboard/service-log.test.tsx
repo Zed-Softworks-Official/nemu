@@ -37,7 +37,6 @@ async function shownLines(): Promise<string[]> {
         .map((line) => line.textContent ?? '')
 }
 
-/** Mounts `children` until "Close page", leaving the Controller connected. */
 function Closable({ children }: { children: ReactNode }) {
     const [open, setOpen] = useState(true)
     return (
@@ -378,7 +377,6 @@ describe('Service log page', () => {
             [controller.controllerId]: DASHBOARD_ACCESS_CLIENT_ID,
         })
         const connectors = fakeControllerConnectors(controller)
-        // New connectors make a new Controller connection.
         const page = () => (
             <ControllerProvider
                 accessClientKeyStore={keys}

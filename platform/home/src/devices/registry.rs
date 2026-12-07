@@ -18,24 +18,18 @@ use crate::diagnostics::{self, DiagnosticKind, DiagnosticWrite};
 use crate::events::{DeviceEvent, DeviceResource};
 use crate::state::{DbPool, Home};
 
-type BridgeKey = (String, String); // (protocol, external_id or friendly_name)
+type BridgeKey = (String, String);
 
 fn key(protocol: &str, id: &str) -> BridgeKey {
     (protocol.to_string(), id.to_string())
 }
 
-/// In-memory index over Postgres devices, keyed by (protocol, external id) and
-/// (protocol, friendly name). External id is the bridge-scoped identity: z2m
-/// ieee address for Zigbee, matter node id (`nodeId` for strips and single
-/// endpoints, `nodeId:endpoint` when a node is still split) for Matter.
 #[derive(Debug, Default)]
 pub struct DeviceRegistry {
     by_external: RwLock<HashMap<BridgeKey, Uuid>>,
     by_name: RwLock<HashMap<BridgeKey, Uuid>>,
     by_id: RwLock<HashMap<Uuid, Device>>,
-    /// Component Room assignments that differ from the Device's Room.
     component_rooms: RwLock<HashMap<Uuid, BTreeMap<String, Uuid>>>,
-    /// Value limits from each bridge's inventory. Rebuilt on every sync.
     limits: RwLock<HashMap<Uuid, DeviceLimits>>,
 }
 
@@ -74,7 +68,6 @@ impl DeviceRegistry {
         Ok(())
     }
 
-    /// Assign a Component to a Room, or clear it to inherit the Device's Room.
     pub(crate) async fn set_component_room(
         &self,
         pool: &DbPool,
@@ -174,9 +167,6 @@ impl DeviceRegistry {
         Some(device)
     }
 
-    /// Sync registry from a full `bridge/devices` payload of one bridge.
-    /// Removals are scoped to `protocol` so a Matter inventory sync can never
-    /// delete Zigbee rows (and vice versa).
     pub async fn sync_from_bridge(
         self: &Arc<Self>,
         state: &Home,
@@ -230,7 +220,6 @@ impl DeviceRegistry {
         for (device, limits) in upserted {
             self.put(device.clone()).await;
             self.limits.write().await.insert(device.id, limits);
-            // Present on the mesh until availability (or missing state refresh) says otherwise.
             state.state_cache.set_online_if_unknown(device.id, true);
         }
 
@@ -250,12 +239,10 @@ impl DeviceRegistry {
             return Ok(());
         }
 
-        // Remove devices of this bridge no longer present in its inventory.
         for device in existing {
             if !seen_external.contains(&device.external_id) {
                 let id = device.id;
                 let conn = pool.get().await.map_err(|e| e.to_string())?;
-                // Keep a Device tombstone (ADR-0017) while ending the active identity.
                 conn.interact(move |conn| setup_store::tombstone_and_delete_device(conn, id, now))
                     .await
                     .map_err(|e| e.to_string())?
@@ -361,9 +348,6 @@ impl DeviceRegistry {
         let id = device.id;
         let pool = &state.db;
 
-        // Keep a Device tombstone (ADR-0017) while ending the active identity.
-        // If that fails the Device is still stored, so it stays in the
-        // registry and the caller learns of the failure.
         let removed_at = Utc::now();
         pool.get()
             .await
@@ -405,9 +389,6 @@ impl DeviceRegistry {
         Ok(removed)
     }
 
-    /// After a Device became a tombstone (ADR-0017), however it left: drops
-    /// it from memory, flags the Automations that name it (story 46) and
-    /// announces that it left. Returns what the registry held.
     async fn forget_tombstoned(&self, state: &Home, device: &Device) -> Option<Device> {
         let id = device.id;
         let removed = self.remove_id(id).await;
@@ -468,7 +449,6 @@ impl DeviceRegistry {
         }
     }
 
-    /// The limits the Device's bridge reports; none when it reports none.
     pub async fn limits(&self, id: Uuid) -> DeviceLimits {
         self.limits
             .read()
@@ -498,7 +478,6 @@ impl DeviceRegistry {
     }
 }
 
-/// Skip deletes when z2m published an empty or truncated inventory.
 fn should_apply_bridge_removals(existing_count: usize, seen_count: usize) -> bool {
     if seen_count == 0 && existing_count > 0 {
         return false;

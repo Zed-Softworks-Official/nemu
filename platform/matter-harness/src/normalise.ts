@@ -1,39 +1,17 @@
-/**
- * Turns the raw MQTT messages of one harness step into a stable, comparable
- * record. Pure: the same messages and names always give the same output.
- *
- * What it removes, and why:
- * - Node IDs. The commissioner assigns them, so each is replaced by the
- *   simulated Device's name (`<plug>`, `<light>`) in topics and ID fields.
- * - `observedAt` and `observationId`. They come from the adapter clock.
- * - `bridge/devices` order. The array is sorted by `external_id`, because the
- *   Rust adapter emits it in hash-map order.
- * - Intermediate retained values. A retained topic is republished as each
- *   subscription report arrives, and how a Device batches its reports differs
- *   between hosts (a load change can come as one report or four). Each retained
- *   topic therefore records the value it holds when the step ends, which is
- *   what a subscriber sees. Responses and events record every message.
- */
-
 export interface RawMessage {
-    /** Topic without the base prefix, for example `bridge/devices` or `2/availability`. */
     topic: string
-    /** UTF-8 payload. An empty payload clears a retained topic. */
     payload: string
 }
 
-/** Node ID (decimal string) to Device name, for example `{ "2": "plug" }`. */
 export type NodeNames = Readonly<Record<string, string>>
 
 export type StepRecord = Record<string, unknown[]>
 
 const ID_FIELDS = new Set(['external_id', 'ieee_address', 'externalId'])
-/** A response also echoes the Device ID as `id`, which in state means an outlet. */
 const RESPONSE_ID_FIELDS = new Set([...ID_FIELDS, 'id'])
 const TIME_FIELDS = new Set(['observedAt'])
 const OPAQUE_FIELDS = new Set(['observationId'])
 
-/** Topics the harness records. `bridge/event` is kept only for `command_failed`. */
 export function isRecordedTopic(topic: string, payload: string): boolean {
     if (topic === 'bridge/devices') return true
     if (topic.startsWith('bridge/response/')) return true
@@ -55,7 +33,6 @@ function eventType(payload: string): unknown {
     }
 }
 
-/** Replaces a leading node ID in `2`, `2:1`, `2#3` or `2/availability`. */
 export function renameNodeId(value: string, names: NodeNames): string {
     const match = /^(\d+)(?=$|[:#/])/.exec(value)
     if (!match) return value
@@ -95,7 +72,6 @@ function normaliseValue(
     return value
 }
 
-/** Normalises one payload. An empty payload becomes `null` (topic cleared). */
 export function normalisePayload(
     topic: string,
     payload: string,
@@ -129,7 +105,6 @@ function isRetained(topic: string): boolean {
     return !topic.startsWith('bridge/response/') && topic !== 'bridge/event'
 }
 
-/** One step's messages, grouped by normalised topic in sorted order. */
 export function normaliseStep(
     messages: readonly RawMessage[],
     names: NodeNames

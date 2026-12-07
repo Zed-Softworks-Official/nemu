@@ -1,62 +1,3 @@
-//! Local pairing without a Pairing code (ADR-0039, NEM-159).
-//!
-//! The TypeScript twin is `@nemu/protocol/relay-crypto`'s `local-pairing.ts`;
-//! both are checked against the shared wire vectors.
-//!
-//! 1. **Start.** The Controller answers a new run with a signed start: the
-//!    run ID, a fresh 32-byte nonce, its `controllerId`, its Ed25519 identity
-//!    key and its X25519 encryption key, signed by the identity key over
-//!
-//!    ```text
-//!    start = lv_cat("nemu-pairing-start-v1", runId, controllerId, nonce,
-//!                   identityKey, encryptionKey)
-//!    ```
-//!
-//!    The Access Client requires the identity key to equal the one Convex
-//!    holds for that `controllerId` before it sends anything secret.
-//!
-//! 2. **Pair.** The Access Client HPKE-seals its pair request to the
-//!    Controller's encryption key ([`hpke`]'s suite, info
-//!    `"nemu-pair-request-v1"`, and `start` as associated data, so the
-//!    ciphertext opens only for this run of this Controller). The plaintext
-//!    is
-//!
-//!    ```text
-//!    lv_cat("nemu-pair-request-payload-v1", nonce, pairingToken,
-//!           signingKey, encryptionKey, label, proof)
-//!    ```
-//!
-//!    where `proof` is the Access Client's Ed25519 signature, by the new
-//!    `signingKey`, over
-//!
-//!    ```text
-//!    lv_cat("nemu-pair-proof-v1", start, signingKey, encryptionKey, label,
-//!           pairingToken)
-//!    ```
-//!
-//! A Recovery Key run (ADR-0037) starts with the same signed start, and its
-//! key exchange carries the Account's `nemu-pairing` token sealed the same
-//! way (info `"nemu-recovery-token-v1"`, `start` as associated data), so a
-//! passive listener on the Local link never sees the token. The plaintext is
-//!
-//! ```text
-//! lv_cat("nemu-recovery-token-payload-v1", nonce, pairingToken)
-//! ```
-//!
-//! Restore a Home (NEM-146) carries the Backup key or the Recovery Key the
-//! same way after a signed start (info `"nemu-restore-key-v1"`, `start` as
-//! associated data), so it never crosses the Home network in the clear:
-//!
-//! ```text
-//! lv_cat("nemu-restore-key-payload-v1", nonce, kind, key)
-//! ```
-//!
-//! where `kind` is `backupKey` (the 32-byte private key) or `recoveryKey`
-//! (the Recovery Key as typed, UTF-8).
-//!
-//! Each label names one message and nothing else signs or seals under it.
-//! The Controller takes the Account from the `nemu-pairing` token, which it
-//! verifies itself; this module only opens and checks the envelope.
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
@@ -76,48 +17,36 @@ pub const RESTORE_KEY_INFO: &[u8] = b"nemu-restore-key-v1";
 pub(crate) const RESTORE_KEY_LABEL: &[u8] = b"nemu-restore-key-payload-v1";
 const RESTORE_BACKUP_KEY: &[u8] = b"backupKey";
 const RESTORE_RECOVERY_KEY: &[u8] = b"recoveryKey";
-/// A typed Recovery Key, as UTF-8, with room for spacing.
 const MAX_RECOVERY_KEY_BYTES: usize = 256;
 
-/// A run's nonce is this many bytes.
 pub const NONCE_LEN: usize = 32;
 const MAX_ID_BYTES: usize = 256;
-/// An Access Client label, as UTF-8.
 pub(crate) const MAX_LABEL_BYTES: usize = 256;
-/// A `nemu-pairing` token, as UTF-8.
 pub(crate) const MAX_PAIRING_TOKEN_BYTES: usize = 16_384;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum PairRequestRejection {
     #[error("malformed")]
     Malformed,
-    /// The request belongs to another run.
     #[error("wrong_run")]
     WrongRun,
-    /// The request did not open under this run's key and transcript.
     #[error("decrypt_failed")]
     DecryptFailed,
-    /// The Access Client sent a key Core never binds.
     #[error("weak_key")]
     WeakKey,
-    /// The Access Client's proof did not verify.
     #[error("bad_signature")]
     BadSignature,
 }
 
-/// One pairing run, as the Controller started it.
 #[derive(Debug, Clone, Copy)]
 pub struct PairingStart<'a> {
     pub run_id: &'a str,
     pub controller_id: &'a str,
     pub nonce: &'a [u8; NONCE_LEN],
-    /// The Controller's Ed25519 identity key.
     pub signing_key: &'a [u8; 32],
-    /// The Controller's X25519 encryption key.
     pub encryption_key: &'a [u8; 32],
 }
 
-/// The `startPairing` answer: the Controller's signed start, base64url bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SignedPairingStart {
@@ -129,7 +58,6 @@ pub struct SignedPairingStart {
     pub(crate) signature: String,
 }
 
-/// The `pair` handshake's request, base64url bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SealedPairRequest {
@@ -138,8 +66,6 @@ pub struct SealedPairRequest {
     pub ciphertext: String,
 }
 
-/// A Recovery Key run's `nemu-pairing` token, sealed to the run's signed
-/// start. Base64url bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SealedRecoveryToken {
@@ -147,7 +73,6 @@ pub struct SealedRecoveryToken {
     pub ciphertext: String,
 }
 
-/// Restore a Home's key, sealed to the run's signed start. Base64url bytes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SealedRestoreKey {
@@ -155,11 +80,8 @@ pub struct SealedRestoreKey {
     pub ciphertext: String,
 }
 
-/// The key Restore a Home opens a backup with.
 pub enum RestoreKeyPayload {
-    /// The Backup private key from an Owner's Access Client.
     BackupKey([u8; 32]),
-    /// The Recovery Key as the Owner typed it.
     RecoveryKey(String),
 }
 
@@ -172,10 +94,8 @@ impl std::fmt::Debug for RestoreKeyPayload {
     }
 }
 
-/// What the Access Client asks the Controller to bind.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PairRequest {
-    /// The `nemu-pairing` token. Unverified here.
     pub pairing_token: String,
     pub signing_key: [u8; 32],
     pub encryption_key: [u8; 32],
@@ -189,7 +109,6 @@ impl PairRequest {
     }
 }
 
-/// The start transcript: what the Controller signs, and the request's AAD.
 pub fn start_message(start: &PairingStart<'_>) -> Vec<u8> {
     lv_cat(&[
         START_LABEL,
@@ -213,7 +132,6 @@ pub(crate) fn sign_start(key: &SigningKey, start: &PairingStart<'_>) -> SignedPa
     }
 }
 
-/// The bytes the Access Client signs with its new key.
 pub fn proof_message(start: &PairingStart<'_>, request: &PairRequest) -> Vec<u8> {
     lv_cat(&[
         PROOF_LABEL,
@@ -225,7 +143,6 @@ pub fn proof_message(start: &PairingStart<'_>, request: &PairRequest) -> Vec<u8>
     ])
 }
 
-/// The plaintext the Access Client seals.
 pub fn encode_payload(
     start: &PairingStart<'_>,
     request: &PairRequest,
@@ -242,8 +159,6 @@ pub fn encode_payload(
     ])
 }
 
-/// The Access Client's side, with the HPKE ephemeral key derived from
-/// `ikm_e`. Core never pairs as a client; the wire vectors use it.
 pub fn seal_with_ikm(
     start: &PairingStart<'_>,
     request: &PairRequest,
@@ -254,10 +169,6 @@ pub fn seal_with_ikm(
         .map(|(sealed, _)| sealed)
 }
 
-/// [`seal_with_ikm`], also returning the key the Controller encrypts the
-/// First-Owner claim's Recovery Key under: exported from the request's HPKE
-/// context ([`recovery_key::FIRST_OWNER_EXPORT`]), so only this Access
-/// Client and the Controller know it.
 pub fn seal_keeping_reply_key_with_ikm(
     start: &PairingStart<'_>,
     request: &PairRequest,
@@ -289,9 +200,6 @@ pub fn seal_keeping_reply_key_with_ikm(
     ))
 }
 
-/// Opens an untrusted request against the run this Controller started and
-/// checks the Access Client's proof. The checks run in a fixed order, as the
-/// TypeScript twin's do: shape, run, decryption, payload, nonce, keys, proof.
 pub(crate) fn open(
     sealed: &SealedPairRequest,
     start: &PairingStart<'_>,
@@ -300,8 +208,6 @@ pub(crate) fn open(
     open_keeping_reply_key(sealed, start, controller_encryption_secret).map(|(request, _)| request)
 }
 
-/// [`open`], also returning the reply key of
-/// [`seal_keeping_reply_key_with_ikm`].
 pub(crate) fn open_keeping_reply_key(
     sealed: &SealedPairRequest,
     start: &PairingStart<'_>,
@@ -379,9 +285,6 @@ pub(crate) fn open_keeping_reply_key(
     Ok((request, reply_key))
 }
 
-/// The Access Client's side of a Recovery Key run's token, with the HPKE
-/// ephemeral key derived from `ikm_e`. Core never seals one; the wire
-/// vectors and tests use it, so it seals any token, even an empty one.
 pub fn seal_recovery_token_with_ikm(
     start: &PairingStart<'_>,
     pairing_token: &str,
@@ -400,8 +303,6 @@ pub fn seal_recovery_token_with_ikm(
     })
 }
 
-/// The Access Client's side of Restore a Home's key, with the HPKE
-/// ephemeral key derived from `ikm_e`.
 pub fn seal_restore_key_with_ikm(
     start: &PairingStart<'_>,
     key: &RestoreKeyPayload,
@@ -424,8 +325,6 @@ pub fn seal_restore_key_with_ikm(
     })
 }
 
-/// Opens Restore a Home's sealed key against the run this Controller
-/// started.
 pub(crate) fn open_restore_key(
     sealed: &SealedRestoreKey,
     start: &PairingStart<'_>,
@@ -457,8 +356,6 @@ pub(crate) fn open_restore_key(
     }
 }
 
-/// Opens a Recovery Key run's sealed token against the run this Controller
-/// started. The token is unverified here, and may be empty.
 pub(crate) fn open_recovery_token(
     sealed: &SealedRecoveryToken,
     start: &PairingStart<'_>,

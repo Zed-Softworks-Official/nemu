@@ -1,9 +1,3 @@
-// Seam 1 (NEM-63): the shared wire vectors. This suite rebuilds every vector
-// and opens every fixture; Core's `relay_crypto::vectors` does the same in
-// Rust. To regenerate the fixture after a deliberate wire change, run
-// `NEMU_WRITE_VECTORS=1 pnpm test`, then `pnpm exec biome format --write
-// testdata`, then Core's `cargo test relay_crypto`.
-
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
@@ -389,7 +383,6 @@ describe('sealed requests', () => {
             assert.equal(utf8Decode(opened.plaintext), v.plaintext)
             assert.deepEqual(opened.keys, keys)
             assert.equal(opened.window.highest, v.sealed.header.counter)
-            // A refusal is sealed to the same keys without opening.
             assert.deepEqual(
                 replyKeys({
                     sealed: v.sealed as SealedRequest,
@@ -616,7 +609,6 @@ describe('Membership routing projections', () => {
         assert.ok(supersedesProjection(at(1, 2), at(1, 1)))
         assert.ok(!supersedesProjection(at(1, 1), at(1, 1)))
         assert.ok(!supersedesProjection(at(1, 1), at(1, 2)))
-        // A restore bumps the epoch and may rewind the outbox.
         assert.ok(supersedesProjection(at(2, 1), at(1, 90)))
         assert.ok(!supersedesProjection(at(1, 90), at(2, 1)))
     })
@@ -642,7 +634,6 @@ describe('Ed25519 and X25519 edge cases, refused as Core refuses them', () => {
     it('refuses a signature only a cofactored verifier accepts', () => {
         const v = fixture.ed25519.cofactoredOnly
         const args = [h(v.signature), h(v.message), h(v.signer)] as const
-        // noble's own check is cofactored, so the vector really is the edge.
         assert.equal(ed25519.verify(...args, { zip215: false }), true)
         assert.equal(
             ed25519Verify(h(v.signer), h(v.message), h(v.signature)),

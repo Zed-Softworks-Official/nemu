@@ -66,7 +66,6 @@ fn a_light_that_reports_no_limits_gets_the_default_ranges_for_what_it_reports() 
             settable("color_temp", numeric(153, 500, Some("mired"))),
         ]
     );
-    // An on/off-only light offers no brightness.
     assert_eq!(
         describe(
             DeviceType::Light,
@@ -154,7 +153,6 @@ fn each_outlet_of_a_strip_is_its_own_field_and_state_switches_them_all() {
             &[],
         ),
         [
-            // The strip reports no state of its own, so `state` is only set.
             StateField {
                 name: "state".into(),
                 observable: false,
@@ -176,7 +174,6 @@ fn the_values_of_a_strip_name_each_outlet_as_its_field() {
             .unwrap()
             .clone()
     );
-    // Any other Device's values are its reported state.
     let light = json!({ "state": "ON", "brightness": 80 });
     assert_eq!(&field_values(&light), light.as_object().unwrap());
 }
@@ -188,7 +185,6 @@ fn an_action_on_one_outlet_is_sent_as_that_outlets_command() {
         command_payload(payload.as_object().unwrap()),
         json!({ "outlet": "2", "state": "OFF" })
     );
-    // Anything else is sent as it is.
     let payload = json!({ "state": "ON", "brightness": 102 });
     assert_eq!(command_payload(payload.as_object().unwrap()), payload);
 }
@@ -212,7 +208,6 @@ fn a_cover_is_opened_closed_and_moved_to_a_position() {
             settable("position", numeric(0, 100, Some("%"))),
         ]
     );
-    // A sensor that reports a position can't be moved.
     assert_eq!(
         describe(
             DeviceType::Sensor,
@@ -276,7 +271,6 @@ fn a_thermostat_is_set_within_its_own_setpoint_limits_and_modes() {
             &[],
         ),
         [
-            // Limits name a setpoint before the thermostat first reports it.
             settable("occupied_heating_setpoint", numeric(5, 30, Some("°C"))),
             settable("occupied_cooling_setpoint", numeric(10, 35, Some("°C"))),
             settable(

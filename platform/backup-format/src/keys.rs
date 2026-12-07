@@ -1,19 +1,13 @@
-//! The Backup key halves (ADR-0050). Core keeps every generation; the
-//! Archiver gets the public half for a backup, and the private half only for
-//! the one restore job it was given with.
 
 use curve25519_dalek::montgomery::MontgomeryPoint;
 use subtle::ConstantTimeEq;
 
-/// The Backup public key of one generation. Backups are encrypted to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BackupPublicKey {
     pub key: [u8; 32],
     pub generation: u32,
 }
 
-/// The Backup private key of one generation. Its bytes are wiped when it is
-/// dropped.
 pub struct BackupPrivateKey {
     secret: [u8; 32],
     generation: u32,
@@ -35,12 +29,10 @@ impl BackupPrivateKey {
         }
     }
 
-    /// The private half's bytes, for Core to keep and hand over.
     pub fn secret(&self) -> &[u8; 32] {
         &self.secret
     }
 
-    /// The X25519 shared secret with `public`. `None` for a low-order key.
     pub(crate) fn agree(&self, public: &[u8; 32]) -> Option<[u8; 32]> {
         agree(&self.secret, public)
     }
@@ -60,7 +52,6 @@ impl Drop for BackupPrivateKey {
     }
 }
 
-/// Zeroes key material in a way the compiler can't skip.
 pub fn wipe(bytes: &mut [u8]) {
     for byte in bytes.iter_mut() {
         // SAFETY: `byte` is a valid, aligned, exclusive reference into `bytes`.

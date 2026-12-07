@@ -31,8 +31,6 @@ use crate::z2m::{
 };
 use nemu_home::Home;
 
-/// The MQTT loop's view: the Home it feeds, and the concrete client it
-/// reads bridge state from.
 #[derive(Clone)]
 struct MqttState {
     home: Home,
@@ -53,8 +51,6 @@ const MATTER_HEALTH_TIMEOUT: Duration = Duration::from_secs(2);
 
 type PendingResponse = oneshot::Sender<Result<JsonValue, String>>;
 
-/// Nemu's Matter adapter answers a failed set with the Command's ID. Only it
-/// is sent one; Zigbee2MQTT has no such answer.
 fn set_body(protocol: Protocol, payload: &JsonValue, command_id: &str) -> JsonValue {
     let mut body = payload.clone();
     if protocol == Protocol::Matter
@@ -82,7 +78,6 @@ impl MqttHandle {
             .ok_or_else(|| format!("{protocol} bridge is not configured"))
     }
 
-    /// Match an incoming topic to the bridge it belongs to.
     pub fn bridge_for_topic(&self, topic: &str) -> Option<&BridgeConfig> {
         self.bridges.iter().find(|bridge| {
             topic == bridge.base_topic
@@ -182,8 +177,6 @@ impl MqttHandle {
         }
     }
 
-    /// The Matter process answers this from its MQTT task, even while a node
-    /// read is still running. A missing answer means the process is gone.
     async fn ensure_matter_running(&self) -> Result<(), String> {
         let topic = health_check_topic(self.base_topic(Protocol::Matter)?);
         let transaction = Uuid::new_v4().to_string();
@@ -200,8 +193,6 @@ impl MqttHandle {
             })
     }
 
-    /// Ask nemu-matter to commission a device with a pairing code.
-    /// Resolves on the service ack; the join itself arrives as bridge events.
     pub async fn commission(&self, payload: JsonValue) -> Result<JsonValue, String> {
         let topic = commission_topic(self.base_topic(Protocol::Matter)?);
         let transaction = Uuid::new_v4().to_string();
@@ -223,7 +214,6 @@ impl MqttHandle {
         })
     }
 
-    /// Ask the matter bridge to abort an in-flight commission.
     pub async fn cancel_commission(&self) -> Result<JsonValue, String> {
         let topic = match self.base_topic(Protocol::Matter) {
             Ok(base) => commission_cancel_topic(base),
@@ -295,7 +285,6 @@ impl MqttHandle {
     }
 
     pub async fn request_bridge_health(&self) -> Result<(), String> {
-        // z2m-only; the matter bridge publishes retained bridge/state itself.
         let topic = health_check_topic(self.base_topic(Protocol::Zigbee)?);
         self.client
             .publish(topic, QoS::AtLeastOnce, false, "{}")
@@ -311,7 +300,6 @@ impl MqttHandle {
             .map_err(|e| e.to_string())
     }
 
-    /// Ask bridges to republish live state for devices that have no cached payload yet.
     pub fn spawn_state_refresh(&self, targets: Vec<(Protocol, String)>) {
         if targets.is_empty() {
             return;
@@ -346,15 +334,11 @@ impl MqttHandle {
 
 const TIMEOUT_MARKER: &str = "__bridge_response_timeout__";
 
-/// A handle whose broker never answers, for tests that do not touch MQTT.
 pub fn create_client(config: &MqttConfig) -> (MqttHandle, rumqttc::EventLoop) {
     let mut opts = MqttOptions::new(config.client_id.clone(), config.host.clone(), config.port);
     opts.set_keep_alive(Duration::from_secs(30));
     opts.set_clean_session(true);
-    // z2m publishes large retained payloads (bridge/info, bridge/devices can be
-    // hundreds of KB); rumqttc's 10 KB default drops the connection on receipt.
     opts.set_max_packet_size(10 * 1024 * 1024, 1024 * 1024);
-    // Ensure TCP transport (default).
     opts.set_transport(Transport::tcp());
 
     let (client, eventloop) = AsyncClient::new(opts, 64);
@@ -367,7 +351,6 @@ pub fn create_client(config: &MqttConfig) -> (MqttHandle, rumqttc::EventLoop) {
     (handle, eventloop)
 }
 
-/// Last-known online flag per bridge, used to detect offline→online edges.
 #[derive(Debug, Default)]
 struct BridgeOnlineFlags {
     zigbee: bool,
@@ -423,7 +406,6 @@ async fn confirm_matter_bridge(state: &MqttState) {
     }
 }
 
-/// Runs the MQTT event loop for as long as Core runs, feeding `home`.
 pub fn spawn_mqtt_loop(home: Home, mqtt: MqttHandle, mut eventloop: rumqttc::EventLoop) {
     let state = MqttState { home, mqtt };
     tokio::spawn(async move {
@@ -502,8 +484,6 @@ pub fn spawn_mqtt_loop(home: Home, mqtt: MqttHandle, mut eventloop: rumqttc::Eve
     });
 }
 
-/// Look up the device an incoming per-device topic refers to. z2m topics use
-/// the friendly name; Matter topics use the external id.
 async fn resolve_topic_device(
     state: &MqttState,
     protocol: Protocol,
@@ -604,8 +584,6 @@ async fn handle_publish(
         }
         IncomingTopic::BridgeEvent => handle_bridge_event(state, protocol, payload).await,
         IncomingTopic::BridgeCommissioning => {
-            // Strict: a payload with anything but the step is dropped, so
-            // nothing else can reach the Access Clients or the Relay.
             let progress =
                 nemu_home::commissioning_progress::parse_commissioning_progress(payload)?;
             state.emit(DeviceEvent::CommissioningStep(progress));
@@ -887,9 +865,6 @@ async fn handle_capability_manifest(
     {
         return Err("Capability manifest device does not match the topic".into());
     }
-    // Matter republishes this manifest when it receives capability IDs.
-    // Publishing IDs again for an unchanged manifest loops forever and
-    // starves device commands.
     if !should_publish_capability_ids(adapter_manifests.get(&key), &manifest) {
         return Ok(());
     }

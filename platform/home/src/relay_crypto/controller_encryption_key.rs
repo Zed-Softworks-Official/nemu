@@ -1,18 +1,3 @@
-//! The Controller's X25519 encryption key, signed by its Ed25519 identity
-//! key (ADR-0046, NEM-379).
-//!
-//! A Channel handoff reply reaches the new dashboard through the approving
-//! dashboard. The new dashboard checks the identity key against the
-//! Controller ID (ADR-0041), and this signature binds the encryption key to
-//! it, so the approver can't swap in a key of its own. The signed bytes are
-//!
-//! ```text
-//! lv_cat("nemu-controller-encryption-key-v1", controllerId, identityKey,
-//!        encryptionKey)
-//! ```
-//!
-//! The TypeScript twin is `@nemu/protocol/relay-crypto`'s
-//! `controller-encryption-key.ts`; both are pinned by the shared wire vectors.
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::Serialize;
@@ -22,7 +7,6 @@ use super::wire::{b64url_decode_32, b64url_decode_64, b64url_encode, lv_cat};
 
 const LABEL: &[u8] = b"nemu-controller-encryption-key-v1";
 
-/// The encryption key and its signature, base64url, as a reply carries them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SignedEncryptionKey {
@@ -60,9 +44,6 @@ pub fn sign_encryption_key(
     }
 }
 
-/// Returns the encryption key when `identity_key` signed it for
-/// `controller_id`. The caller checks that the Controller ID derives from
-/// `identity_key`.
 pub fn verify_encryption_key(
     controller_id: &str,
     identity_key: &[u8; 32],

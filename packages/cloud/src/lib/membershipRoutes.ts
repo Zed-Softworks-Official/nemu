@@ -14,13 +14,6 @@ import {
     verified,
 } from './projections'
 
-// Signed Membership routing projections (ADR-0005, ADR-0011, NEM-133). The
-// Controller is the Membership authority; Convex keeps only the latest
-// signed projection per Membership and routes Relay traffic on it. A row is
-// routing facts, the role and the Controller's signature, nothing else: no
-// name or email. Clients never trust it unsigned; they verify the signature
-// against the Controller key they pinned at pairing.
-
 export const membershipRoutingStateValidator = v.union(
     v.literal('active'),
     v.literal('ended')
@@ -40,10 +33,6 @@ export const signedMembershipProjectionValidator = v.object({
     signature: v.string(),
 })
 
-/**
- * The route as the Controller signed it, or null for a row signed before
- * projections named the role, which no longer verifies.
- */
 export function toSignedProjection(
     route: Doc<'membershipRoutes'>
 ): SignedMembershipProjection | null {
@@ -63,12 +52,6 @@ export function toSignedProjection(
     }
 }
 
-/**
- * Stores a projection the Controller signed, if it is newer than the one
- * held for its Membership. Convex checks the signature against the public
- * key the Controller registered, so it only ever routes on what the
- * Controller said.
- */
 export async function publishProjection(
     ctx: MutationCtx,
     signed: unknown,
@@ -108,11 +91,6 @@ export async function publishProjection(
     return 'stored'
 }
 
-/**
- * The newest identity epoch this Controller has published under. Routes from
- * an older epoch belong to a retired Controller instance (a restored Home
- * republishes every active Membership under its new epoch).
- */
 export async function currentEpoch(
     ctx: QueryCtx,
     controllerId: string
@@ -127,11 +105,6 @@ export async function currentEpoch(
     return newest?.identityEpoch ?? null
 }
 
-/**
- * Whether the Account holds an active Membership in this Home that names
- * this Access Client, by the latest signed projections. This is what Relay
- * routes on: an Account can post or read only as its own Access Clients.
- */
 export async function routesAccessClient(
     ctx: QueryCtx,
     controllerId: string,
@@ -154,7 +127,6 @@ export async function routesAccessClient(
     )
 }
 
-/** The caller's own projection for one Membership, as the Controller signed it. */
 export async function membershipFor(
     ctx: QueryCtx,
     controllerId: string,

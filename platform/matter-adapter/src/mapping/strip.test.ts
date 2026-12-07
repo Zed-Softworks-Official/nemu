@@ -1,7 +1,3 @@
-/**
- * Multi-outlet strips, ported from the Rust adapter's `mapping.rs` strip,
- * Component and legacy-ID tests with the same fixtures and expected outputs.
- */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { AttributeSnapshot } from '../attributes.ts'
@@ -150,7 +146,6 @@ describe('strips', () => {
             [3]
         )
         assert.deepEqual(targetEndpoints(device, { state: 'ON' }), [2, 3, 4])
-        // An endpoint the strip does not have falls back to every outlet.
         assert.deepEqual(
             targetEndpoints(device, { state: 'ON', outlet: 9 }),
             [2, 3, 4]

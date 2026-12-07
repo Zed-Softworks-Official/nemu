@@ -40,9 +40,7 @@ describe('Commissioning progress', () => {
             assert.deepEqual(bridgeCommissioningSchema.parse(payload), payload)
             const event = { type: 'commissioningStep', ...payload }
             assert.deepEqual(deviceEventSchema.parse(event), event)
-            // Over Relay, progress is a sealed push on the capability watch.
             assert.deepEqual(controllerPushSchema.parse(event), event)
-            // It never answers a request, so it is never a reply.
             assert.equal(controllerReplySchema.safeParse(event).success, false)
         })
     }
@@ -64,12 +62,6 @@ describe('Commissioning progress', () => {
     })
 })
 
-/**
- * Progress reaches Access Clients over LAN and over Relay, so it must never
- * carry a secret. The schemas are strict and every field is an enum: a
- * pairing code, passcode or Wi-Fi credential has nowhere to go, under any
- * name or as any value.
- */
 describe('Commissioning progress carries no secrets', () => {
     const secrets: Record<string, string> = {
         code: '34970112332',

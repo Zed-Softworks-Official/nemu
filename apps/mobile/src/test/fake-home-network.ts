@@ -14,20 +14,11 @@ type OpeningWebSocket = ReturnType<
     NonNullable<OpenWebSocketLinkOptions['createWebSocket']>
 >
 
-/** What answers at one address on the fake Home network. */
 type Host =
-    /** A Controller that pairs over its Local link like Core. */
     | { kind: 'controller'; name: string; controller: FakePairingController }
-    /** A Controller still installing: it identifies, but has no ID yet. */
     | { kind: 'unregistered'; name: string }
-    /** Answers `identify` as `identity` but refuses every Local link. */
     | { kind: 'refusing'; identity: IdentifyResponse }
 
-/**
- * A WebSocket to one address. It opens when a Controller answers there
- * and errors otherwise, and carries pairing handshakes to that Controller
- * as Core's `/link` route does.
- */
 class FakeSocket implements OpeningWebSocket {
     readyState = 0
     private readonly listeners = new Map<
@@ -92,18 +83,10 @@ function hostOf(url: string): string {
     return (match?.[1] ?? '').replace(/^\[(.*)\]$/, '$1')
 }
 
-/**
- * The Home network as the phone sees it: each address answers `identify`
- * over HTTP and opens the app's WebSocket Local link, or answers nothing.
- * Pairing runs on real Local links (`openWebSocketLink`) to Controllers
- * that sign and seal like Core.
- */
 export class FakeHomeNetwork {
     private readonly answering = new Map<string, Host>()
-    /** Every Local link URL the phone opened, in order. */
     readonly linkUrls: string[] = []
 
-    /** Adds a Controller at `hosts`, and returns it. */
     controller(
         name: string,
         hosts: string[],
@@ -116,7 +99,6 @@ export class FakeHomeNetwork {
         return controller
     }
 
-    /** Every address something answers at, in the order added. */
     hosts(): string[] {
         return [...this.answering.keys()]
     }
@@ -129,7 +111,6 @@ export class FakeHomeNetwork {
         this.answering.set(host, { kind: 'refusing', identity })
     }
 
-    /** `GET /api/identify` at `baseUrl`. */
     identify = async (baseUrl: string): Promise<IdentifyResponse> => {
         const host = this.answering.get(hostOf(baseUrl))
         if (!host) throw new Error('Network Error')
@@ -137,7 +118,6 @@ export class FakeHomeNetwork {
             case 'controller':
                 return {
                     registered: true,
-                    // A restored Home answers as the backup's Controller.
                     controllerId: host.controller.answersAs,
                     name: host.name,
                     claimable: true,

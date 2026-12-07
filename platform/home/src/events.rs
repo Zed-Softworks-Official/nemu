@@ -5,7 +5,6 @@ use serde_json::Value as JsonValue;
 
 use crate::devices::limits::DeviceLimits;
 
-/// Wire events matching `@nemu/protocol` `deviceEventSchema`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum DeviceEvent {
@@ -68,21 +67,14 @@ pub enum DeviceEvent {
         revision: u64,
         state: crate::capabilities::CapabilityState,
     },
-    /// Commissioning progress in Protocol-neutral steps. Sent over the LAN
-    /// WebSocket and as a sealed Relay push on the capability watch; it
-    /// carries only enums (`commissioning_progress.rs`).
     #[serde(rename = "commissioningStep")]
     CommissioningStep(crate::commissioning_progress::CommissioningProgress),
-    /// An Automation was created, changed or deleted (NEM-416). Carries the
-    /// id only; clients read the Automation again.
     #[serde(rename = "automationChanged")]
     AutomationChanged {
         #[serde(rename = "automationId")]
         automation_id: uuid::Uuid,
         change: AutomationChange,
     },
-    /// An Automation run became final, including a skipped run (NEM-417).
-    /// Carries ids only; clients read the runs again.
     #[serde(rename = "automationRunFinished")]
     AutomationRunFinished {
         #[serde(rename = "automationId")]
@@ -90,25 +82,12 @@ pub enum DeviceEvent {
         #[serde(rename = "runId")]
         run_id: uuid::Uuid,
     },
-    /// The Home timezone or its waiting change moved. Carries nothing:
-    /// clients read it again.
     HomeTimezoneChanged,
-    /// The Home location was set or cleared. Carries nothing: clients read
-    /// it again.
     HomeLocationChanged,
-    /// Schedules paused or resumed because Trustworthy time changed
-    /// (NEM-418), so the Automation attention summary did. Carries nothing:
-    /// clients read the summary again, which filters by role.
     AutomationAttentionChanged,
-    /// The Relay's watch loop fell behind the Home events and dropped some
-    /// (NEM-440). Never emitted on the Home events channel: the watches send
-    /// it in place of what they missed. Carries nothing: clients read the
-    /// Automations, their runs, the attention summary and the Home timezone
-    /// and location again.
     HomeEventsMissed,
 }
 
-/// What happened to an Automation, as `automationChanged` says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AutomationChange {
@@ -151,7 +130,6 @@ pub struct ErrorBody {
     pub details: Option<JsonValue>,
 }
 
-/// Device resource matching `@nemu/protocol` `deviceSchema`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceResource {
@@ -169,10 +147,8 @@ pub struct DeviceResource {
     pub(crate) external_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) state: Option<JsonValue>,
-    /// Components assigned to a Room other than the Device's, by Component ID.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) component_rooms: BTreeMap<String, String>,
-    /// The Device's own value limits. Absent when it reports none.
     #[serde(default, skip_serializing_if = "DeviceLimits::is_empty")]
     pub(crate) limits: DeviceLimits,
 }
@@ -340,7 +316,6 @@ pub enum ClientWsMessage {
         request_id: String,
         archive: String,
     },
-    /// Starts a Service log tail (ADR-0042). LAN only.
     #[serde(rename = "tailServiceLog")]
     TailServiceLog {
         #[serde(rename = "requestId")]

@@ -104,7 +104,6 @@ import {
     type UpdateMemoryStore,
 } from './update-follower.ts'
 
-/** Transport methods behind the `automations` feature. */
 type AutomationRequest =
     | 'listDeviceStateFields'
     | 'listAutomations'
@@ -129,61 +128,24 @@ function unsupported(operation: string): ApiError {
     )
 }
 
-/**
- * How the connection reaches Controllers: a Local link, or the Convex
- * Relay. Tests pass a fake Controller here (see `@nemu/controller/testing`).
- */
 export type ControllerConnectors = {
-    /**
-     * The Local link transport for this Home, or null when this client
-     * cannot open one. Defaults to the envelope client over `openLocalLink`.
-     */
     createLocalLinkTransport: (options: {
         controllerId: string
-        /** This client's Access Client ID. */
         accessClientId: string
-        /** Aborts opening the link, or closes the link once open. */
         signal: AbortSignal
     }) => ControllerTransport | null
-    /**
-     * Returns null when Relay is not configured. The default Relay
-     * transport seals with `accessClientKeyStore`.
-     */
     createRelayTransport: (options: {
         controllerId: string
-        /** This client's Access Client ID. */
         accessClientId: string
     }) => ControllerTransport | null
-    /**
-     * Whether this device is on the Home network even though no Controller
-     * answered there. A client without it, or without a signal, reports
-     * `unknown`.
-     */
     onHomeNetwork?: () => Promise<HomeNetworkReach>
-    /**
-     * The Updater's plain-HTTP Update status on 6369, where there is no
-     * Updater link, as in the app, which knows where its Local link opened.
-     */
     readUpdaterStatus?: (options: {
         controllerId: string
     }) => Promise<LanUpdateStatus>
-    /**
-     * Opens a Local link to the Controller (ADR-0044), or rejects once
-     * `signal` aborts. Without it the connection never tries one. The
-     * browser's default opens a WebRTC link through the Convex setup
-     * mailbox; the app passes one that opens its WebSocket.
-     */
     openLocalLink?: (options: {
         controllerId: string
         signal: AbortSignal
     }) => Promise<LocalLink>
-    /**
-     * Opens the browser's link to the Updater (ADR-0044), with `exchange`
-     * carrying the offer to Core over the Local link. With it, the Update
-     * follower reads the Updater link; without it, as in the app, it reads
-     * the Updater's plain-HTTP status. The default opens a WebRTC link where
-     * the platform has one.
-     */
     openUpdaterLink?: (options: {
         controllerId: string
         exchange: (offer: string) => Promise<unknown>
@@ -191,10 +153,6 @@ export type ControllerConnectors = {
     }) => Promise<UpdaterLink>
 }
 
-/**
- * This client must pair again at home: it holds no keys for the Home, or the
- * Controller no longer knows or has revoked its Access Client.
- */
 export type PairingLoss = {
     controllerId: string
     reason: PairAgainReason
@@ -203,88 +161,36 @@ export type PairingLoss = {
 export type ControllerConnectionOptions = {
     convex?: ConvexReactClient
     relayApi?: RelayApi
-    /**
-     * This client's Access Client keys and pinned Controller keys. The
-     * connection authorizes with them only: every request is a sealed
-     * envelope, on a Local link or the Relay (ADR-0001, ADR-0044).
-     */
     accessClientKeyStore: AccessClientKeyStore
-    /**
-     * Where this client keeps its Home's Backup key (ADR-0050). With it, the
-     * connection brings the key up to date each time it reaches the Home on
-     * a Local link: an Owner's client keeps the current one, any other
-     * drops what it held.
-     */
     backupKeyStore?: BackupKeyStore
-    /** How often to try again while on the Relay or offline. */
     reprobeIntervalMs?: number
-    /**
-     * The Convex setup mailbox (`setup:postOffer`, `setup:answer`). With
-     * `convex`, the browser opens WebRTC Local links through it.
-     */
     localLinkSetupApi?: LocalLinkSetupApi
-    /**
-     * How long a Local link may take to open and first answer, together,
-     * before the Relay. Default 3 s; the app, which finds its Controller by
-     * mDNS first, passes longer.
-     */
     localLinkTimeoutMs?: number
-    /**
-     * Starts the Local link timeout as a signal that aborts when it runs
-     * out. Default `AbortSignal.timeout`.
-     */
     localLinkDeadline?: (timeoutMs: number) => AbortSignal
-    /** How often to retry a Local link while on the Relay. Default 60 s. */
     localLinkRetryMs?: number
-    /**
-     * The selected Home, whose keys the connection uses. Without it the
-     * connection uses the Home this browser last paired with.
-     */
     controllerId?: string | null
-    /**
-     * When set, relay is skipped until this returns true. The local socket
-     * still connects. Callers use it so `relay:send` waits for Convex auth.
-     */
     relayAllowed?: () => boolean
-    /**
-     * Keeps the last-seen Update across app restarts. Defaults to
-     * `localStorage` where there is one, else memory only.
-     */
     updateMemoryStore?: UpdateMemoryStore
     connectors?: Partial<ControllerConnectors>
 }
 
-/**
- * Neither a Local link nor the Relay reached the Controller. Says what this device itself
- * reaches, so a user can tell their own network problem from the Controller's.
- */
 export type ControllerUnreachable = {
     homeNetwork: HomeNetworkReach
     relay: boolean
 }
 
-/** Whether this device is on the Home network, or `unknown` without a signal. */
 export type HomeNetworkReach = 'reached' | 'unreached' | 'unknown'
 
 type StatusListener = (status: ConnectionStatus) => void
 type PairingLossListener = (loss: PairingLoss | null) => void
 type UnreachableListener = (unreachable: ControllerUnreachable | null) => void
 
-/**
- * How a try to attach over Relay ended. `unpaired`: this client holds no
- * usable keys for the Home, or the Controller refused them, so Relay was
- * never a way to reach it.
- */
 type RelayAttempt =
     | 'attached'
     | 'controllerSilent'
     | 'relayUnreached'
     | 'unpaired'
 
-/**
- * Owns path selection (ADR-0044): a Local link first, the Convex Relay
- * when none opens in time, and back to a Local link once one opens.
- */
 export class ControllerConnection {
     private status: ConnectionStatus = statusFromMode('probing')
     private transport: ControllerTransport | null = null
@@ -293,14 +199,9 @@ export class ControllerConnection {
     private eventUnsub: (() => void) | null = null
     private backgroundErrorUnsub: (() => void) | null = null
     private reprobeTimer: ReturnType<typeof setInterval> | null = null
-    /** The Membership role `getSession` last reported. */
     private seenRole: SessionResponse['role'] | null = null
     private readonly options: ControllerConnectionOptions
     private started = false
-    /**
-     * The connection attempt in flight. A newer attempt or `stop()` aborts
-     * it, and an aborted attempt attaches nothing.
-     */
     private attempt: AbortController | null = null
     private readonly capabilitySession = new CapabilitySession()
     private readonly connectors: ControllerConnectors
@@ -309,11 +210,8 @@ export class ControllerConnection {
     private readonly pairingLossListeners = new Set<PairingLossListener>()
     private unreachable: ControllerUnreachable | null = null
     private readonly unreachableListeners = new Set<UnreachableListener>()
-    /** Clearing refused keys, which `connect` waits for. */
     private clearingKeys: Promise<void> | null = null
-    /** When a Local link was last tried, in ms; never at first. */
     private localLinkTriedAt = Number.NEGATIVE_INFINITY
-    /** The browser's Updater link, kept open while Core is reachable. */
     private updaterLink: UpdaterLink | null = null
     private updaterLinkOpening: AbortController | null = null
     private closedUnsub: (() => void) | null = null
@@ -371,7 +269,6 @@ export class ControllerConnection {
         }
     }
 
-    /** Why this client must pair again at home, or null. */
     getPairingLoss(): PairingLoss | null {
         return this.pairingLoss
     }
@@ -384,7 +281,6 @@ export class ControllerConnection {
         }
     }
 
-    /** Set while no path reaches the Controller, else null. */
     getUnreachable(): ControllerUnreachable | null {
         return this.unreachable
     }
@@ -404,11 +300,6 @@ export class ControllerConnection {
         }
     }
 
-    /**
-     * Access Client approval requests as they are created, decided or
-     * expire, pushed on the capability watch. Core sends them only to
-     * eligible approvers; one missed is still in `listAccessClientApprovals`.
-     */
     subscribeAccessClientApprovals(
         cb: (approval: AccessClientApproval) => void
     ): () => void {
@@ -450,7 +341,6 @@ export class ControllerConnection {
         this.setStatus(statusFromMode('offline'))
     }
 
-    /** Connects again from scratch. A stopped connection stays stopped. */
     async reprobe(): Promise<void> {
         await this.runAttempt((signal) => {
             this.setStatus(statusFromMode('probing'))
@@ -458,20 +348,11 @@ export class ControllerConnection {
         })
     }
 
-    /**
-     * Convex auth became ready. An attempt still under way spent part of its
-     * Local link timeout waiting for it, so it starts over with its full time
-     * rather than failing and leaving the client offline until the next tick.
-     */
     async authReady(): Promise<void> {
         if (this.status.mode === 'lan' || this.status.mode === 'relay') return
         await this.reprobe()
     }
 
-    /**
-     * Runs `work` as the only connection attempt, aborting the one before.
-     * Does nothing once stopped.
-     */
     private async runAttempt(
         work: (signal: AbortSignal) => Promise<void>
     ): Promise<void> {
@@ -507,10 +388,6 @@ export class ControllerConnection {
         this.setStatus(statusFromMode('offline'))
     }
 
-    /**
-     * After no Local link attached: done if Relay did, otherwise offline,
-     * and unreachable when this client could have reached the Controller.
-     */
     private async settleWithoutLocalLink(
         signal: AbortSignal,
         relay: RelayAttempt
@@ -556,8 +433,6 @@ export class ControllerConnection {
             }
             return result
         } catch (err) {
-            // The Controller answered, so this path works. A refused Command
-            // for one Device must not take down control of the whole Home.
             if (err instanceof ApiError && err.status !== undefined) {
                 if (err.code === MAINTENANCE_ERROR_CODE) {
                     this.updates.checkForUpdate()
@@ -574,13 +449,6 @@ export class ControllerConnection {
         }
     }
 
-    /*
-     * Zigbee commissioning works on a Local link and over Relay for every
-     * Membership (ADR-0034). Starting Matter commissioning, and Matter
-     * Wi-Fi, need a Local link: pairing codes and Wi-Fi credentials do not
-     * cross the Relay (ADR-0044, until NEM-98). Like setup, commissioning
-     * never queues: it needs a live connection.
-     */
     async permitJoin(seconds: number): Promise<PermitJoinResponse> {
         const transport = this.requireConnectedTransport('Device pairing')
         if (!transport.permitJoin) {
@@ -643,21 +511,18 @@ export class ControllerConnection {
         return await transport.getRooms()
     }
 
-    /** Device and Room setup works the same on a Local link and over Relay. */
     async renameDevice(request: RenameDeviceRequest): Promise<Device> {
         const transport = this.requireSetupTransport()
         if (!transport.renameDevice) throw unsupported('Renaming Devices')
         return await transport.renameDevice(request)
     }
 
-    /** Assign a Device, or one Component with `componentId`, to a Room. */
     async assignRoom(request: AssignRoomRequest): Promise<Device> {
         const transport = this.requireSetupTransport()
         if (!transport.assignRoom) throw unsupported('Assigning Rooms')
         return await transport.assignRoom(request)
     }
 
-    /** Remove a Device. The Controller keeps a Device tombstone. */
     async removeDevice(deviceId: string): Promise<void> {
         const transport = this.requireSetupTransport()
         if (!transport.removeDevice) throw unsupported('Removing Devices')
@@ -682,10 +547,6 @@ export class ControllerConnection {
         return await transport.patchRoom(roomId, patch)
     }
 
-    /**
-     * Delete a Room and move its Devices and Components to
-     * `destinationRoomId`, or to No Room when it is `null`, in one step.
-     */
     async deleteRoom(
         roomId: string,
         destinationRoomId: string | null
@@ -720,10 +581,6 @@ export class ControllerConnection {
         await this.removeDevice(deviceId)
     }
 
-    /**
-     * Returns the active History view. The connection does not retain the
-     * series after this promise settles.
-     */
     async queryHistory(query: HistoryQuery): Promise<HistoryQueryRead> {
         const transport = this.requireConnectedTransport('Energy History')
         return await transport.queryHistory(query)
@@ -741,11 +598,6 @@ export class ControllerConnection {
         return await transport.designateHomeMeter(selection)
     }
 
-    /**
-     * The caller's Membership role for this session, on a Local link or over Relay.
-     * Use it only to decide what to show; the Controller still enforces
-     * every permission.
-     */
     async getSession(): Promise<SessionResponse> {
         const transport = this.requireConnectedTransport('Membership role')
         if (!transport.getSession) {
@@ -758,11 +610,6 @@ export class ControllerConnection {
         return session
     }
 
-    /**
-     * A role other than the one seen last, as when an Owner promotes or
-     * demotes this Account while it is away, brings the Backup key up to
-     * date: a new Owner gets it, a former one drops it.
-     */
     private noticeRole(role: SessionResponse['role']): void {
         const before = this.seenRole
         this.seenRole = role
@@ -772,12 +619,6 @@ export class ControllerConnection {
         }
     }
 
-    /**
-     * The full Release status, which waits for the channel manifest. With
-     * `onLocalStatus`, the local Release status is also read, and reported
-     * if it arrives first. A Controller that predates it reports nothing
-     * early.
-     */
     async getReleaseStatus(options?: {
         onLocalStatus?: (local: LocalReleaseStatus) => void
     }): Promise<UpdateStatusResponse> {
@@ -821,10 +662,6 @@ export class ControllerConnection {
         }
     }
 
-    /**
-     * The Updater's status while Core may be down: over the Updater link in
-     * the browser, over plain HTTP on 6369 in the app.
-     */
     private async readUpdaterStatus(): Promise<LanUpdateStatus | null> {
         if (!this.connectors.openUpdaterLink) {
             const read = this.connectors.readUpdaterStatus
@@ -836,11 +673,6 @@ export class ControllerConnection {
         return (await this.updaterLink?.readStatus()) ?? null
     }
 
-    /**
-     * Opens the Updater link through Core unless one is open or opening.
-     * Only a Local link to Core can set one up; once Core answers on one
-     * again, the next call reopens a link the Updater closed.
-     */
     private keepUpdaterLink(): void {
         const open = this.connectors.openUpdaterLink
         const core = this.transport
@@ -885,7 +717,6 @@ export class ControllerConnection {
         link?.close()
     }
 
-    /** The Controller's own health, the same for every Membership, on a Local link and over Relay. */
     async getSystemStatus(): Promise<SystemStatus> {
         const transport = this.requireConnectedTransport('System status')
         const read = transport.getSystemStatus?.bind(transport)
@@ -895,10 +726,6 @@ export class ControllerConnection {
         return await this.readingHealth(read)
     }
 
-    /**
-     * The stored 24-hour Health trend, or only what is newer than `since`,
-     * read a page at a time.
-     */
     async getHealthTrend(since?: string): Promise<HealthTrend> {
         const transport = this.requireConnectedTransport('Health trend')
         const read = transport.getHealthTrend?.bind(transport)
@@ -917,7 +744,6 @@ export class ControllerConnection {
         }
     }
 
-    /** A Service log snapshot, for Owners only, on a Local link or over Relay. */
     async getServiceLog(
         request: ServiceLogRequest
     ): Promise<ServiceLogSnapshot> {
@@ -929,11 +755,6 @@ export class ControllerConnection {
         return await this.readingHealth(() => read(request))
     }
 
-    /**
-     * A live Service log tail, for Owners on a Local link only (ADR-0042,
-     * ADR-0044). When the link is lost the tail ends with `lanLost`; it
-     * never moves to Relay, where only a snapshot is offered.
-     */
     async tailServiceLog(
         request: ServiceLogRequest,
         listener: ServiceLogTailListener
@@ -949,12 +770,6 @@ export class ControllerConnection {
         return await tail(request, listener)
     }
 
-    /**
-     * A health read the Controller did not answer leaves the path it took:
-     * a Local link falls back to Relay, and either ends unreachable when the
-     * Controller answers on neither. A refusal, or a reply this client
-     * cannot read, came from a Controller on a working path.
-     */
     private async readingHealth<T>(read: () => Promise<T>): Promise<T> {
         try {
             return await read()
@@ -1039,7 +854,6 @@ export class ControllerConnection {
         return await transport.inviteMember(email)
     }
 
-    /** Owners only. Demoting an Owner makes the next Backup key generation. */
     async setMemberRole(
         memberId: string,
         role: MembershipRole
@@ -1049,36 +863,24 @@ export class ControllerConnection {
         return await transport.setMemberRole(memberId, role)
     }
 
-    /**
-     * The Home's current Backup key, for an Owner's Access Client to keep
-     * (see `syncBackupKey`). On a Local link or over the Relay, whose
-     * envelopes Convex can't open.
-     */
     async getBackupKey(): Promise<BackupKeyReply> {
         const transport = this.requireConnectedTransport('The Backup key')
         if (!transport.getBackupKey) throw unsupported('The Backup key')
         return await transport.getBackupKey()
     }
 
-    /** Owners only: the records of local Home backups, newest first. */
     async listBackups(): Promise<BackupList> {
         const transport = this.requireConnectedTransport('Backups')
         if (!transport.listBackups) throw unsupported('Backups')
         return await transport.listBackups()
     }
 
-    /** Deletes a local backup's record; the file stays where it was saved. */
     async deleteLocalBackup(backupId: string): Promise<void> {
         const transport = this.requireConnectedTransport('Backups')
         if (!transport.deleteLocalBackup) throw unsupported('Backups')
         await transport.deleteLocalBackup(backupId)
     }
 
-    /**
-     * Starts a local Home backup for this client to pull with
-     * `readLocalBackup`; see `saveLocalBackup` in `home-backups.ts`. Only on
-     * a Local link: the file never goes through Convex.
-     */
     async saveLocalBackup(): Promise<{ downloadId: string }> {
         const transport = this.requireHomeNetworkTransport('Saving a backup')
         if (!transport.saveLocalBackup) throw unsupported('Saving a backup')
@@ -1094,11 +896,6 @@ export class ControllerConnection {
         return await transport.readLocalBackup(downloadId, offset)
     }
 
-    /**
-     * Starts restoring a file onto this Controller; see `restoreBackupFile`
-     * in `home-backups.ts`. Only on a Local link: neither the file nor its
-     * key goes through Convex.
-     */
     async beginRestore(request: BeginRestoreRequest): Promise<RestoreUpload> {
         const transport = this.requireHomeNetworkTransport('Restoring a Home')
         if (!transport.beginRestore) throw unsupported('Restoring a Home')
@@ -1111,49 +908,36 @@ export class ControllerConnection {
         return await transport.uploadRestorePiece(piece)
     }
 
-    /** Owners only: how the last restore ended, or null if none ran. */
     async getRestoreOutcome(): Promise<RestoreOutcome | null> {
         const transport = this.requireConnectedTransport('Restoring a Home')
         if (!transport.getRestoreOutcome) throw unsupported('Restoring a Home')
         return await transport.getRestoreOutcome()
     }
 
-    /**
-     * Owners only: Cloud backup's settings, its Last backup, and what
-     * Convex keeps (NEM-462). Over the Relay too.
-     */
     async getCloudBackupStatus(): Promise<CloudBackupStatus> {
         const transport = this.requireConnectedTransport('Cloud backup')
         if (!transport.getCloudBackupStatus) throw unsupported('Cloud backup')
         return await transport.getCloudBackupStatus()
     }
 
-    /** Turns the nightly Cloud backup on or off; off deletes its backups. */
     async setCloudBackup(on: boolean): Promise<CloudBackupStatus> {
         const transport = this.requireConnectedTransport('Cloud backup')
         if (!transport.setCloudBackup) throw unsupported('Cloud backup')
         return await transport.setCloudBackup(on)
     }
 
-    /** The nightly time, `HH:MM` in the Home timezone. */
     async setCloudBackupTime(time: string): Promise<CloudBackupStatus> {
         const transport = this.requireConnectedTransport('Cloud backup')
         if (!transport.setCloudBackupTime) throw unsupported('Cloud backup')
         return await transport.setCloudBackupTime(time)
     }
 
-    /** Starts a Cloud backup now; it runs in the background. */
     async backUpNow(): Promise<CloudBackupStatus> {
         const transport = this.requireConnectedTransport('Cloud backup')
         if (!transport.backUpNow) throw unsupported('Cloud backup')
         return await transport.backUpNow()
     }
 
-    /**
-     * Starts restoring a Cloud backup onto this Controller from a download
-     * grant made for it; see `restoreCloudBackup` in `cloud-backups.ts`.
-     * Only on a Local link: the key never goes through Convex.
-     */
     async restoreCloudBackup(
         request: RestoreCloudBackupRequest
     ): Promise<CloudRestoreProgress | null> {
@@ -1162,7 +946,6 @@ export class ControllerConnection {
         return await transport.restoreCloudBackup(request)
     }
 
-    /** A Cloud backup restore before the Archiver takes it, or null. */
     async getCloudRestoreProgress(): Promise<CloudRestoreProgress | null> {
         const transport = this.requireConnectedTransport('Restoring a Home')
         if (!transport.getCloudRestoreProgress) {
@@ -1171,11 +954,6 @@ export class ControllerConnection {
         return await transport.getCloudRestoreProgress()
     }
 
-    /**
-     * Makes a new Recovery Key and returns it, to show the Owner once. Only
-     * on a Local link. The old one stops authorizing Owner recovery, though
-     * backup files made before still open with it.
-     */
     async replaceRecoveryKey(): Promise<string> {
         const transport = this.requireHomeNetworkTransport(
             'Replacing the Recovery Key'
@@ -1196,7 +974,6 @@ export class ControllerConnection {
         await transport.removeMember(memberId)
     }
 
-    /** The Home's Access Clients, each named by its Access Client ID. */
     async listAccessClients(): Promise<AccessClient[]> {
         const transport = this.requireConnectedTransport('Paired devices')
         if (!transport.listAccessClients) {
@@ -1217,11 +994,6 @@ export class ControllerConnection {
         await transport.revokeAccessClient(accessClientId)
     }
 
-    /**
-     * Pending Access Client approval requests this Access Client may decide,
-     * on a Local link or over Relay: its own Membership's, or every Membership's for an
-     * Owner (ADR-0039).
-     */
     async listAccessClientApprovals(): Promise<AccessClientApproval[]> {
         const transport = this.requireConnectedTransport('Approval requests')
         if (!transport.listAccessClientApprovals) {
@@ -1232,11 +1004,6 @@ export class ControllerConnection {
         return await transport.listAccessClientApprovals()
     }
 
-    /**
-     * Approves or denies a new Access Client, on a Local link or over Relay. Returns the
-     * request as decided; refusals keep Core's code (`approval_not_found`,
-     * `approval_not_pending`).
-     */
     async decideAccessClientApproval(
         approvalId: string,
         decision: AccessClientApprovalDecision
@@ -1250,13 +1017,6 @@ export class ControllerConnection {
         return await transport.decideAccessClientApproval(approvalId, decision)
     }
 
-    /**
-     * Channel handoff (ADR-0046), on a Local link or over Relay: pairs the
-     * other dashboard's new Access Client for this Membership, and returns
-     * the Controller's reply with the signing key this Access Client pinned,
-     * for the new dashboard to collect. Refusals keep Core's code
-     * (`channel_handoff_other_account`, `invalid_account_proof`).
-     */
     async approveChannelHandoff(
         offer: ChannelHandoffOffer
     ): Promise<ChannelHandoffGrant> {
@@ -1279,7 +1039,6 @@ export class ControllerConnection {
         return channelHandoffGrant(paired, record.enrollment)
     }
 
-    /** Access Client revocation: only this Access Client loses access. */
     async revokeCurrentAccessClient(): Promise<void> {
         const transport = this.requireConnectedTransport(
             'Removing this Access Client'
@@ -1292,10 +1051,6 @@ export class ControllerConnection {
         await transport.revokeCurrentAccessClient()
     }
 
-    /**
-     * Leaving a Home: the Controller ends the caller's Membership and revokes
-     * every Access Client it holds, this one included.
-     */
     async leaveHome(): Promise<void> {
         const transport = this.requireConnectedTransport('Leaving the Home')
         if (!transport.leaveHome) {
@@ -1306,20 +1061,10 @@ export class ControllerConnection {
         await transport.leaveHome()
     }
 
-    /** Setup never queues: it needs a live Local link or Relay connection now. */
-    /**
-     * Automations (NEM-410) work the same on a Local link and over Relay,
-     * for every Membership. Only a Controller whose session announces
-     * `automations` serves them; others answer `unsupported_action`.
-     */
     async listAutomations(): Promise<AutomationSummary[]> {
         return await this.automationRequest('listAutomations')()
     }
 
-    /**
-     * What each Device reports (for State triggers and conditions) and
-     * accepts (for actions), so an editor offers only valid choices.
-     */
     async listDeviceStateFields(): Promise<DeviceStateFields[]> {
         return await this.automationRequest('listDeviceStateFields')()
     }
@@ -1332,7 +1077,6 @@ export class ControllerConnection {
         return await this.automationRequest('createAutomation')(automation)
     }
 
-    /** Replaces the whole Automation. Keep trigger ids to keep their history. */
     async updateAutomation(
         automationId: string,
         automation: AutomationInput
@@ -1357,15 +1101,10 @@ export class ControllerConnection {
         )
     }
 
-    /**
-     * Runs the actions now, skipping conditions. Answers once the run
-     * starts; an `automationRunFinished` event follows.
-     */
     async runAutomationNow(automationId: string): Promise<AutomationRun> {
         return await this.automationRequest('runAutomationNow')(automationId)
     }
 
-    /** Newest first. Pass `nextCursor` back as `cursor` for older runs. */
     async listAutomationRuns(
         automationId: string,
         page?: { cursor?: string; limit?: number }
@@ -1376,7 +1115,6 @@ export class ControllerConnection {
         )
     }
 
-    /** What needs attention for the caller's role. */
     async getAutomationAttention(): Promise<AutomationAttention> {
         return await this.automationRequest('getAutomationAttention')()
     }
@@ -1385,7 +1123,6 @@ export class ControllerConnection {
         return await this.automationRequest('getHomeTimezone')()
     }
 
-    /** Owners only. Applies from the next local midnight once one is set. */
     async setHomeTimezone(timezone: string): Promise<HomeTimezone> {
         return await this.automationRequest('setHomeTimezone')(timezone)
     }
@@ -1394,12 +1131,10 @@ export class ControllerConnection {
         return await this.automationRequest('getHomeLocation')()
     }
 
-    /** Owners only. Rounded to about 1 km before it leaves this device. */
     async setHomeLocation(location: HomeLocation): Promise<HomeLocation> {
         return await this.automationRequest('setHomeLocation')(location)
     }
 
-    /** Owners only. Sun Automations then need attention. */
     async clearHomeLocation(): Promise<void> {
         await this.automationRequest('clearHomeLocation')()
     }
@@ -1417,8 +1152,6 @@ export class ControllerConnection {
         return this.requireConnectedTransport('Device and Room setup')
     }
 
-    /** Refuses over Relay before anything is built or sent. */
-    /** Brings the Backup key up to date in the background; see `backupKeyStore`. */
     private keepBackupKey(controllerId: string): void {
         const store = this.options.backupKeyStore
         if (!store) return
@@ -1452,11 +1185,6 @@ export class ControllerConnection {
         return this.transport
     }
 
-    /**
-     * Tries a Local link to the active Controller with this client's keys,
-     * and attaches it once the Controller answers on it within
-     * `localLinkTimeoutMs`.
-     */
     private async attachLocalLink(signal: AbortSignal): Promise<boolean> {
         const controllerId = this.activeControllerId()
         if (!controllerId || this.pairingLoss) return false
@@ -1482,7 +1210,6 @@ export class ControllerConnection {
             await abortable(connecting, opening)
         } catch {
             link.disconnect()
-            // A link that connects after all, too late, is closed again.
             connecting.then(
                 () => link.disconnect(),
                 () => {}
@@ -1496,11 +1223,6 @@ export class ControllerConnection {
         return true
     }
 
-    /**
-     * The default Local link transport: the envelope client over
-     * `openLocalLink`. Opening the link and the Controller's first answer
-     * share the one timeout in `signal`.
-     */
     private localLinkTransport(options: {
         controllerId: string
         signal: AbortSignal
@@ -1552,7 +1274,6 @@ export class ControllerConnection {
             relay = this.watchAccess(created)
             await relay.connect()
         } catch (error) {
-            // A refusal of this client's keys is reported as pairing loss.
             if (pairAgainReason(error)) return 'unpaired'
             return relayUnreached(error) ? 'relayUnreached' : 'controllerSilent'
         }
@@ -1576,11 +1297,6 @@ export class ControllerConnection {
         })
     }
 
-    /**
-     * Watches every call on `transport` for the errors that mean this client
-     * must pair again at home. The caller still gets the error; the
-     * connection clears refused keys and stays offline.
-     */
     private watchAccess(transport: ControllerTransport): ControllerTransport {
         const notice = (error: unknown) => this.noticeAccessError(error)
         return new Proxy(transport, {
@@ -1601,7 +1317,6 @@ export class ControllerConnection {
         const keyStore = this.keyStore
         const controllerId = this.activeControllerId()
         if (!reason || !controllerId) return
-        // The Controller refused these keys, so they are worth nothing now.
         if (keysRefused(reason)) {
             this.clearingKeys = keyStore.clear(controllerId).catch(() => {})
         }
@@ -1611,10 +1326,6 @@ export class ControllerConnection {
         this.setStatus(statusFromMode('offline'))
     }
 
-    /**
-     * False while this client must still pair again. Pairing again (keys for
-     * the Home in the store) clears the loss.
-     */
     private async recoveredFromPairingLoss(): Promise<boolean> {
         const loss = this.pairingLoss
         if (!loss) return true
@@ -1630,7 +1341,6 @@ export class ControllerConnection {
         for (const listener of this.pairingLossListeners) listener(loss)
     }
 
-    /** Attaches `transport` unless `signal` was aborted; then disconnects it. */
     private attachIfCurrent(
         transport: ControllerTransport,
         signal: AbortSignal
@@ -1716,15 +1426,12 @@ export class ControllerConnection {
     }
 
     private async upgrade(signal: AbortSignal): Promise<void> {
-        // A client that must pair again stays offline, even at home.
         if (!(await this.recoveredFromPairingLoss())) return
-        // Offline, every tick tries a link; on the Relay, every retry period.
         const offline = this.status.mode === 'offline'
         if (offline || this.localLinkDue()) {
             if (await this.attachLocalLink(signal)) return
         }
         if (signal.aborted || this.status.mode !== 'offline') return
-        // An offline client must also notice when Relay comes back.
         await this.settleWithoutLocalLink(
             signal,
             await this.attachRelay(signal)
@@ -1732,13 +1439,11 @@ export class ControllerConnection {
     }
 }
 
-/** The browser's default: a WebRTC link set up through Convex. */
 function browserLocalLink(
     options: ControllerConnectionOptions
 ): ControllerConnectors['openLocalLink'] {
     const { convex, localLinkSetupApi, relayAllowed } = options
     if (!convex || !localLinkSetupApi) return undefined
-    // `relayAllowed` is the caller's word that Convex auth is ready.
     const setup = convexLocalLinkSetup(
         convex,
         localLinkSetupApi,
@@ -1748,13 +1453,11 @@ function browserLocalLink(
         openWebRtcLink({ controllerId, setup, signal })
 }
 
-/** The browser's default: a WebRTC link to the Updater, set up through Core. */
 function browserUpdaterLink(): ControllerConnectors['openUpdaterLink'] {
     if (typeof RTCPeerConnection !== 'function') return undefined
     return (options) => openUpdaterLink(options)
 }
 
-/** Settles as `work` does, or rejects once `signal` aborts first. */
 function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
     return new Promise((resolve, reject) => {
         const aborted = () => reject(notConnected('Timed out'))
@@ -1766,7 +1469,6 @@ function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
     })
 }
 
-/** This device did not reach the Relay at all, so no Controller could answer. */
 function relayUnreached(error: unknown): boolean {
     return (
         error instanceof ApiError &&

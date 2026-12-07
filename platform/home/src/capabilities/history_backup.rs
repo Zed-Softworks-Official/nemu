@@ -1,8 +1,3 @@
-//! Encrypted Controller-local History backup and restore.
-//!
-//! The plaintext archive stays on the Controller. Callers outside the Controller
-//! receive only ciphertext. The backup key is not written into the archive and
-//! this module does not log the plaintext.
 
 #![expect(
     clippy::redundant_field_names,
@@ -108,7 +103,6 @@ impl From<BackupError> for BackupClientError {
     }
 }
 
-/// Key that stays on the Controller. Debug output does not reveal the bytes.
 pub(crate) struct BackupKey([u8; 32]);
 
 impl BackupKey {
@@ -135,7 +129,6 @@ impl Drop for BackupKey {
     }
 }
 
-/// Domain-separated from Access Client recovery. The secret itself is not the archive key.
 pub(crate) fn backup_key_from_controller_secret(secret: &[u8]) -> BackupKey {
     let mut hasher = Sha256::new();
     hasher.update(KEY_DOMAIN);
@@ -155,7 +148,6 @@ fn history_backup_key(identity: &ControllerIdentity) -> Result<BackupKey, Backup
     Ok(key)
 }
 
-/// Active owners may export and restore. Members and inactive callers may not.
 pub(crate) fn authorize_history_backup(role: &str, status: &str) -> Result<(), BackupError> {
     if role.is_empty() || status.is_empty() {
         return Err(BackupError::Unauthenticated);
@@ -166,7 +158,6 @@ pub(crate) fn authorize_history_backup(role: &str, status: &str) -> Result<(), B
     Ok(())
 }
 
-/// Member-facing label for any History gap, including restore downtime.
 #[cfg(test)]
 #[derive(Debug, Serialize)]
 pub(crate) struct MemberHistoryGap {
@@ -338,12 +329,8 @@ pub(crate) struct HistorySnapshot {
     pub(crate) timezone_periods: Vec<ArchivedTimezonePeriod>,
     pub(crate) designation_periods: Vec<ArchivedDesignation>,
     pub(crate) budget: Option<ArchivedBudget>,
-    /// The Home location (NEM-415), so a restored Home keeps its sunrise and
-    /// sunset. Absent in older archives.
     #[serde(default)]
     pub(crate) home_location: Option<ArchivedHomeLocation>,
-    /// The Home's Automations (NEM-416), without their runs. Absent in
-    /// older archives.
     #[serde(default)]
     pub(crate) automations: Vec<AutomationRow>,
 }
@@ -764,16 +751,11 @@ fn merge_snapshot(
         timezone_periods,
         designation_periods,
         budget: archive.budget.clone().or(current.budget.clone()),
-        // A location the Home already has was set on purpose; keep it.
         home_location: current.home_location.or(archive.home_location),
         automations: automations::merge_archived(&current.automations, &archive.automations),
     }
 }
 
-/// The Home's own timezone periods, with the backup's from before them. A
-/// timezone the Home has was set on purpose, so from its first period on the
-/// Home's timeline wins; a backup period that runs past that start ends
-/// there. The periods never overlap, so at most one is open.
 fn merge_timezone_periods(
     current: &[ArchivedTimezonePeriod],
     archive: &[ArchivedTimezonePeriod],
@@ -1216,7 +1198,6 @@ pub async fn import_for_client(
         .map_err(|_| BackupClientError::Failed)?
         .map_err(|_| BackupClientError::Failed)?;
     automations::announce_restored(state, &automations);
-    // Open clients read the Home timezone and location again.
     if timezone_changed {
         state.emit(DeviceEvent::HomeTimezoneChanged);
     }
@@ -2527,7 +2508,6 @@ mod tests {
         let document = serde_json::to_value(HistorySnapshot::default()).unwrap();
         assert!(document.get("access_client_tombstones").is_none());
 
-        // A History backup made while it carried them still opens.
         let mut older = document;
         older["access_client_tombstones"] = serde_json::json!([{
             "access_client_id": Uuid::from_u128(80),

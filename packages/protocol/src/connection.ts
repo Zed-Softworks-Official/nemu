@@ -1,6 +1,5 @@
 import { z } from 'zod'
 
-/** `lan` is a Local link (ADR-0044); `relay` the Convex Relay. */
 export const connectionModeSchema = z.enum([
     'lan',
     'relay',

@@ -1,11 +1,3 @@
-//! Automation runs (NEM-417): sending an Automation's actions, recording the
-//! run, and reading the runs back.
-//!
-//! A run sends every action at once through the single Command executor,
-//! with no retries. Each Command's ledger id names the Automation, the run
-//! and the action's position. The run stays `pending` until every Command
-//! has a final outcome from the ledger, then becomes final and is pushed as
-//! `automationRunFinished`.
 
 use chrono::{DateTime, Duration, Utc};
 use diesel::prelude::*;
@@ -28,14 +20,10 @@ use crate::ledger::{self, CommandOutcome};
 use crate::members::require_active_member;
 use crate::state::{DbPool, Home};
 
-/// Runs are kept this long ...
 pub const RUN_RETENTION_DAYS: i64 = 30;
-/// ... and at most this many per Automation.
 pub const MAX_RUNS_PER_AUTOMATION: i64 = 200;
-/// The most runs one `listAutomationRuns` page carries.
 pub const MAX_RUNS_PAGE: u8 = 10;
 
-/// What started a run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
@@ -91,7 +79,6 @@ pub enum RunOutcome {
     Failed,
 }
 
-/// One action of a run: the Command sent for it and that Command's outcome.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunAction {
@@ -99,7 +86,6 @@ pub struct RunAction {
     pub device_id: Uuid,
     pub device_name: String,
     pub command_id: String,
-    /// The ledger's Command outcome, snake_case (`pending_dispatch`).
     pub outcome: String,
     pub error_code: Option<String>,
 }
@@ -146,8 +132,6 @@ impl AutomationRun {
         self.actions.iter().all(RunAction::is_final)
     }
 
-    /// Ends a run whose every action is final: succeeded when every Command
-    /// was confirmed, failed when none was, partly failed otherwise.
     fn finish(&mut self, now: DateTime<Utc>) {
         let confirmed = self
             .actions
@@ -165,13 +149,11 @@ impl AutomationRun {
     }
 }
 
-/// The `automationRun` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AutomationRunReply {
     pub run: AutomationRun,
 }
 
-/// The `automationRuns` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutomationRunsPage {
@@ -180,8 +162,6 @@ pub struct AutomationRunsPage {
     pub next_cursor: Option<String>,
 }
 
-/// A `listAutomationRuns` page size, 1–[`MAX_RUNS_PAGE`]. Anything else
-/// does not read, so the request answers `protocol_mismatch`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RunsPageLimit(u8);
 
@@ -198,8 +178,6 @@ impl<'de> Deserialize<'de> for RunsPageLimit {
     }
 }
 
-/// The Command ledger id of a run's action: deterministic, so a retry
-/// after a crash finds the same Command.
 pub fn command_id(automation_id: Uuid, run_id: Uuid, position: usize) -> String {
     format!("automation:{automation_id}:{run_id}:{position}")
 }
@@ -261,9 +239,6 @@ impl RunRow {
     }
 }
 
-/// Runs the Automation's actions now, whoever presses it: conditions are
-/// skipped, a disabled Automation still runs, and one that needs attention
-/// records a skipped run with that reason.
 pub async fn run_now_for_client(
     home: &Home,
     auth: &AuthenticatedClient,
@@ -306,7 +281,6 @@ pub async fn run_now_for_client(
     Ok(AutomationRunReply { run })
 }
 
-/// A page of the Automation's runs, newest first.
 pub async fn list_runs_for_client(
     home: &Home,
     auth: &AuthenticatedClient,
@@ -375,8 +349,6 @@ fn parse_cursor(cursor: &str) -> Result<(DateTime<Utc>, Uuid)> {
         })
 }
 
-/// Prunes runs older than [`RUN_RETENTION_DAYS`] and all but each
-/// Automation's newest [`MAX_RUNS_PER_AUTOMATION`], at the engine's time.
 pub async fn sweep_runs(home: &Home) -> Result<()> {
     let cutoff = home.automations.now() - Duration::days(RUN_RETENTION_DAYS);
     interact(&home.db, move |conn| {
@@ -397,7 +369,6 @@ pub async fn sweep_runs(home: &Home) -> Result<()> {
     .await
 }
 
-/// The Automation as it is now, naming each Device.
 pub(crate) async fn load(home: &Home, automation_id: Uuid) -> Result<Option<Automation>> {
     let Some(row) = interact(&home.db, move |conn| store::find(conn, automation_id)).await? else {
         return Ok(None);
@@ -406,7 +377,6 @@ pub(crate) async fn load(home: &Home, automation_id: Uuid) -> Result<Option<Auto
     store::to_automation(row, &names).map(Some)
 }
 
-/// Records a skipped run, final at once, and pushes it.
 pub(crate) async fn skip(
     home: &Home,
     automation_id: Uuid,
@@ -433,9 +403,6 @@ pub(crate) async fn skip(
     Ok(run)
 }
 
-/// Sends every action at once and records the run. Returns once each
-/// Command has its first outcome; a task follows the rest and finishes the
-/// run when the last one is final.
 pub(crate) async fn run(
     home: &Home,
     automation: &Automation,
@@ -473,13 +440,11 @@ pub(crate) async fn run(
     };
     insert(&home.db, &run).await?;
 
-    // Subscribed before sending, so no final outcome is missed.
     let outcomes = home.command_outcomes.subscribe();
     let mut sends = tokio::task::JoinSet::new();
     for (action, sent) in automation.actions.iter().zip(&run.actions) {
         let home = home.clone();
         let (position, command_id) = (sent.position, sent.command_id.clone());
-        // A strip's outlet is set as `{ outlet, state }`.
         let (device_id, payload) = (action.device_id, command_payload(&action.payload));
         sends.spawn(async move {
             let sent = execute_set(&home, &command_id, device_id, payload, chain_depth).await;
@@ -502,7 +467,6 @@ pub(crate) async fn run(
     Ok(run)
 }
 
-/// The final outcome a Command the executor refused ends with.
 fn refused(error: &CommandError) -> (CommandOutcome, Option<String>) {
     let outcome = match error {
         CommandError::DeviceNotFound | CommandError::Unavailable => CommandOutcome::Rejected,
@@ -516,8 +480,6 @@ fn refused(error: &CommandError) -> (CommandOutcome, Option<String>) {
     (outcome, Some(error.code().to_string()))
 }
 
-/// Saves the run's actions, finishing and pushing it when every action is
-/// final.
 async fn settle(home: &Home, run: &mut AutomationRun) -> Result<()> {
     let finished = run.all_final();
     if finished {
@@ -535,14 +497,12 @@ async fn settle(home: &Home, run: &mut AutomationRun) -> Result<()> {
             .execute(conn)
     })
     .await?;
-    // A deleted Automation took its runs with it: nothing to push.
     if finished && updated > 0 {
         announce(home, run);
     }
     Ok(())
 }
 
-/// Follows the run's Commands until each is final.
 async fn follow(
     home: Home,
     mut run: AutomationRun,
@@ -551,7 +511,6 @@ async fn follow(
     loop {
         let changed = match outcomes.recv().await {
             Ok(outcome) => apply(&mut run, &outcome),
-            // Missed some: read the ledger instead.
             Err(RecvError::Lagged(_)) => match from_ledger(&home.db, &mut run).await {
                 Ok(changed) => changed,
                 Err(error) => {
@@ -568,8 +527,6 @@ async fn follow(
             warn!(?error, run_id = %run.id, "could not record an Automation run");
         }
         if run.outcome != Some(RunOutcome::Pending) {
-            // A late failure the ledger recorded before this run was saved
-            // as finished may have been passed over by `fail_late`.
             if let Err(error) = refail_from_ledger(&home, &mut run).await {
                 warn!(?error, run_id = %run.id, "could not re-read the run's Command outcomes");
             }
@@ -578,9 +535,6 @@ async fn follow(
     }
 }
 
-/// Applies a final Command outcome to the action that sent it, if any. A
-/// Command the adapter fails after it was confirmed (story 45) turns its
-/// confirmed action into a failed one.
 fn apply(run: &mut AutomationRun, outcome: &FinalCommandOutcome) -> bool {
     let Some(action) = run.actions.iter_mut().find(|action| {
         action.command_id == outcome.command_id
@@ -592,14 +546,10 @@ fn apply(run: &mut AutomationRun, outcome: &FinalCommandOutcome) -> bool {
     true
 }
 
-/// Whether `outcome` is a late adapter failure of an action that was
-/// confirmed.
 fn fails_confirmed(action: &RunAction, outcome: CommandOutcome) -> bool {
     outcome == CommandOutcome::Failed && action.outcome == CommandOutcome::Confirmed.as_str()
 }
 
-/// Fails each confirmed action of a finished run whose ledger row has since
-/// failed, saving and pushing the run again when one did.
 async fn refail_from_ledger(home: &Home, run: &mut AutomationRun) -> Result<()> {
     let mut changed = false;
     for action in &mut run.actions {
@@ -622,10 +572,6 @@ async fn refail_from_ledger(home: &Home, run: &mut AutomationRun) -> Result<()> 
     Ok(())
 }
 
-/// Follows late adapter failures (story 45) for as long as the engine
-/// runs: one that fails a Command of a finished run fails that run's
-/// confirmed action, so the run's result and the attention it draws follow.
-/// A run still pending is left to its own follower.
 pub(crate) fn follow_late_failures(home: Home) {
     let mut outcomes = home.command_outcomes.subscribe();
     tokio::spawn(async move {
@@ -668,15 +614,12 @@ async fn fail_late(home: &Home, outcome: &FinalCommandOutcome) -> Result<()> {
     Ok(())
 }
 
-/// The run an Automation's Command id names (see [`command_id`]).
 fn run_of(command_id: &str) -> Option<Uuid> {
     let mut parts = command_id.strip_prefix("automation:")?.split(':');
     let _automation = parts.next()?;
     parts.next()?.parse().ok()
 }
 
-/// Brings each unfinished action up to its ledger row. An action whose
-/// Command never reached the ledger was cut off by a restart: it failed.
 async fn from_ledger(db: &DbPool, run: &mut AutomationRun) -> Result<bool> {
     let mut changed = false;
     for action in run.actions.iter_mut().filter(|action| !action.is_final()) {
@@ -702,8 +645,6 @@ async fn from_ledger(db: &DbPool, run: &mut AutomationRun) -> Result<bool> {
     Ok(changed)
 }
 
-/// Picks up runs a restart left `pending`: each finishes from the ledger,
-/// or is followed until it does.
 pub(crate) async fn resume_unfinished(home: &Home) -> Result<()> {
     let pending = interact(&home.db, |conn| {
         runs::table
@@ -743,7 +684,6 @@ fn announce(home: &Home, run: &AutomationRun) {
     });
 }
 
-/// The camelCase name a unit enum variant has on the wire.
 fn wire_name<T: Serialize>(value: &T) -> QueryResult<String> {
     match to_json(value)? {
         JsonValue::String(name) => Ok(name),

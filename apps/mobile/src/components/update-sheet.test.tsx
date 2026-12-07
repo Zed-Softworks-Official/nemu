@@ -14,8 +14,6 @@ import {
 } from 'expo-router/testing-library'
 import { useEffect } from 'react'
 
-// The drawer animates with Reanimated, whose Jest mock can't load under
-// Reanimated 4.7. Render its content and scene without the animation.
 jest.mock('react-native-drawer-layout', () => {
     const { createContext } = require('react')
     const { View } = require('react-native')
@@ -28,7 +26,6 @@ jest.mock('react-native-drawer-layout', () => {
     }
 })
 
-// The Home list needs Clerk and Convex; the Controller is the real seam.
 jest.mock('~/components/home-session', () => ({
     useHomeSession: () => ({
         activeHome: { controllerId: 'lake', name: 'Lake House' },
@@ -99,7 +96,6 @@ const press = (name: string) =>
     act(async () => {
         fireEvent.press(button(name))
     })
-/** Long enough for the connection to reconnect and read Release status. */
 const pass = (ms = 5_000) =>
     act(async () => {
         await jest.advanceTimersByTimeAsync(ms)

@@ -4,11 +4,6 @@ import { AppDrawerContent } from '~/components/app-drawer-content'
 import { HomeControlProvider } from '~/components/home-control'
 import { UpdatingGate } from '~/components/updating-page'
 
-/**
- * The drawer holds only the tabs. Rooms, Account and Settings are pushed
- * onto the active tab's Stack (see `(tabs)/(home,devices,energy)`), so the
- * native tab bar stays visible on every signed-in screen.
- */
 export default function AppDrawerLayout() {
     return (
         <HomeControlProvider>

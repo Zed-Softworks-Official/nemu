@@ -1,8 +1,3 @@
-// Home backups on an Access Client (NEM-146): an Owner saves the Home as a
-// file and restores one, on the Home network only, and Restore a Home puts
-// a backup onto an unclaimed Controller. A restore stops Core, so its
-// outcome is read once Core is back.
-
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 import { ApiError } from '@nemu/protocol'
@@ -62,7 +57,6 @@ async function connected(via: 'lan' | 'relay', controller: FakeController) {
     return connection
 }
 
-/** A backup file as the Archiver writes it: its clear header, then sealed bytes. */
 const backupFile = (header: {
     controllerId: string
     keyGeneration: number
@@ -167,7 +161,6 @@ describe('Restoring a backup file', () => {
         }
         const own = backupFile({ controllerId: HOME, ...header })
         const other = backupFile({ controllerId: 'old-home', ...header })
-        // Ask before the restore, and only for another Controller's backup.
         assert.equal(isAnotherControllersBackup(own, HOME), false)
         assert.equal(isAnotherControllersBackup(other, HOME), true)
 
@@ -212,8 +205,6 @@ describe('Restoring a backup file', () => {
         controller.restoreAnswer = 'unanswered'
         const connection = new ControllerConnection({
             controllerId: HOME,
-            // Long enough that only the closed link takes the connection
-            // off the Local link while Core is away.
             reprobeIntervalMs: 60_000,
             accessClientKeyStore: fakeAccessClientKeyStore({
                 [HOME]: 'client-a',
@@ -315,8 +306,6 @@ describe('Restore a Home on an unclaimed Controller', () => {
     function unclaimed() {
         const pairing = new FakePairingController()
         const core = new FakeLinkController({ pairing })
-        // As on a real Local link, a link opens only to the Controller asked
-        // for: the restored Home answers as the backup's.
         const openLink = async (controllerId: string) => {
             if (controllerId !== pairing.answersAs) {
                 throw new ApiError('not_on_home_network', 'Not on this network')
@@ -478,7 +467,6 @@ describe('Restore a Home on an unclaimed Controller', () => {
             restoreHomeOverLocalLink({
                 previousControllerRetired: true,
                 controllerId: 'ctl_someone_else',
-                // A link that reaches another Controller than the one asked for.
                 openLink: () => openLink(pairing.answersAs),
                 file,
                 key: { recoveryKey: RECOVERY_KEY },

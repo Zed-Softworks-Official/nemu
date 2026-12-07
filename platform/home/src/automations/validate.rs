@@ -1,7 +1,3 @@
-//! The rules an Automation must meet when it is saved, with the refusal
-//! codes of the NEM-410 wire contract. Clients check most of them first; Core
-//! checks all of them, so an old or hostile client still gets a clear
-//! refusal.
 
 use std::collections::{HashMap, HashSet};
 
@@ -13,7 +9,6 @@ use crate::devices::state_fields::is_outlet_field;
 use crate::devices::{FieldValue, StateField};
 use crate::error::Error;
 
-/// Fixed in code here and in `@nemu/protocol` `AUTOMATION_LIMITS`.
 pub const MAX_AUTOMATIONS: usize = 200;
 pub const MAX_TRIGGERS: usize = 10;
 pub const MAX_CONDITIONS: usize = 10;
@@ -25,21 +20,17 @@ const MAX_HOLD_MINUTES: i64 = 1440;
 const MAX_FIELD_CHARS: usize = 64;
 const MAX_PAYLOAD_KEYS: usize = 32;
 
-/// A Device an Automation names, as it is now.
 pub(crate) struct KnownDevice {
     pub(crate) name: String,
     pub(crate) fields: Vec<StateField>,
 }
 
-/// What the Home has that an Automation may depend on.
 pub(crate) struct Context {
     pub(crate) timezone_set: bool,
     pub(crate) location_set: bool,
-    /// The Devices the Automation names that exist and are not tombstones.
     pub(crate) devices: HashMap<Uuid, KnownDevice>,
 }
 
-/// The Devices `input` names, in order of first mention.
 pub(crate) fn device_ids(input: &AutomationInput) -> Vec<Uuid> {
     let triggers = input.triggers.iter().filter_map(|trigger| match trigger {
         Trigger::State { device_id, .. } => Some(*device_id),
@@ -61,8 +52,6 @@ pub(crate) fn device_ids(input: &AutomationInput) -> Vec<Uuid> {
         .collect()
 }
 
-/// Checks `input` and returns it as Core stores it: the name trimmed, every
-/// trigger with an id, and every Device reference with the Device's name.
 pub(crate) fn validate(
     mut input: AutomationInput,
     context: &Context,
@@ -206,7 +195,6 @@ fn check_shape(input: &AutomationInput) -> Result<(), Error> {
         if action.payload.values().any(has_toggle) {
             return Err(invalid("Actions set absolute values, never a toggle"));
         }
-        // A strip takes one outlet per Command (`state_fields::command_payload`).
         if keys > 1 && action.payload.keys().any(|field| is_outlet_field(field)) {
             return Err(invalid("An action sets one outlet of a strip on its own"));
         }
@@ -272,7 +260,6 @@ fn needs_timezone(input: &AutomationInput) -> bool {
             .any(|condition| !matches!(condition, Condition::State { .. }))
 }
 
-/// Whether `input` uses sunrise or sunset anywhere.
 pub(crate) fn needs_location(input: &AutomationInput) -> bool {
     input
         .triggers
@@ -291,8 +278,6 @@ fn known(context: &Context, device_id: Uuid) -> Result<&KnownDevice, Error> {
     })
 }
 
-/// The Device's name, when it reports `field` and `state_match` can compare
-/// its values: `above` and `below` only a number.
 fn observable(
     context: &Context,
     device_id: Uuid,
@@ -329,7 +314,6 @@ fn observable(
     Ok(device.name.clone())
 }
 
-/// The Device's name, when it accepts every value the action sets.
 fn settable(context: &Context, action: &Action) -> Result<String, Error> {
     let device = known(context, action.device_id)?;
     for (field, value) in &action.payload {

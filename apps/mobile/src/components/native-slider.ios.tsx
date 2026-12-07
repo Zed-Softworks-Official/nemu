@@ -10,10 +10,8 @@ import { View } from 'react-native'
 
 import type { NativeSliderProps } from '~/components/native-slider'
 
-/** SwiftUI may report the last value just after it reports the release. */
 const SETTLE_MS = 50
 
-/** A SwiftUI Slider. See `native-slider.tsx`. */
 export function NativeSlider({
     label,
     valueText,
@@ -42,7 +40,6 @@ export function NativeSlider({
     }
     useEffect(
         () => () => {
-            // Closing the sheet right after letting go keeps the choice.
             if (settling.current) {
                 clearTimeout(settling.current)
                 release.current()
@@ -74,8 +71,6 @@ export function NativeSlider({
                         }
                     }}
                     onValueChange={(next) => {
-                        // Only a person's drag counts, never an update to
-                        // `value` that SwiftUI reports back.
                         if (!editing.current && !settling.current) return
                         latest.current = next
                         onValueChange(next)

@@ -23,16 +23,10 @@ import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 import { isConnected } from '~/lib/connection'
 
-/** How close to the last line still counts as following the tail. */
 const FOLLOW_SLACK_PX = 48
 
-/**
- * How the sheet reads, fixed when it starts: a tail over a Local link, or a
- * snapshot read over Relay.
- */
 type Start = 'tailing' | 'relaySnapshot'
 
-/** `tailing` keeps adding lines; an end reason freezes them. */
 type Feed = Start | ServiceLogTailEndReason
 
 type Read =
@@ -49,13 +43,6 @@ function shown(snapshot: ServiceLogSnapshot, feed: Feed): Read {
     }
 }
 
-/**
- * One service's Service log, read-only, for Owners (ADR-0042). On the Home
- * network it live-tails; over Relay, or while the LAN socket reconnects, it
- * shows a snapshot and tails only when the Owner asks again. A tail that ends
- * freezes its lines and says why; it never moves to Relay on its own. The
- * tail ends when the sheet closes.
- */
 export function ServiceLogSheet({
     service,
     onClose,
@@ -88,8 +75,6 @@ export function ServiceLogSheet({
                 if (current) setRead(shown(snapshot, start))
             }, fail)
         } else {
-            // Core can send lines, or the end, in the same batch as the
-            // start, before this effect sees the tail.
             const early: { lines: string[]; end: Feed } = {
                 lines: [],
                 end: 'tailing',

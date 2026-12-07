@@ -1,8 +1,5 @@
 use std::fmt;
 
-/// A Platform version: `0.MINOR.PATCH`, or `0.MINOR.PATCH-canary.N` for a
-/// Release candidate. The derived order is semver precedence, so a candidate
-/// is older than its plain version and candidates compare by `N`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct PlatformVersion {
     pub(crate) minor: u64,
@@ -17,7 +14,6 @@ enum Stage {
 }
 
 impl PlatformVersion {
-    /// `None` for any other form, including leading zeros and `canary.0`.
     pub(crate) fn parse(version: &str) -> Option<Self> {
         let (core, stage) = match version.split_once('-') {
             None => (version, Stage::Plain),
@@ -42,7 +38,6 @@ impl PlatformVersion {
         }
     }
 
-    /// Release candidate `n` for this version's target.
     pub(crate) fn candidate(self, n: u64) -> Self {
         Self {
             stage: Stage::Candidate(n),
@@ -50,7 +45,6 @@ impl PlatformVersion {
         }
     }
 
-    /// The plain version a candidate precedes; a plain version is its own.
     pub(crate) fn target(self) -> Self {
         Self::plain(self.minor, self.patch)
     }

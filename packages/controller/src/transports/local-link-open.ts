@@ -1,9 +1,3 @@
-// Opening a Local link (ADR-0044). The browser opens a WebRTC data channel
-// to Core with host candidates only: its offer goes to Core through the
-// Convex setup mailbox, and it trusts the channel only once Core's signed
-// answer verifies against the Controller ID it expected (ADR-0041). The
-// app opens a WebSocket to `ws://<address>:6368/link`.
-
 import {
     ApiError,
     CONTROLLER_ID_MISMATCH_ERROR_CODE,
@@ -31,24 +25,16 @@ import {
 } from './local-link.ts'
 import { UpdaterLink, type UpdaterLinkOptions } from './updater-link.ts'
 
-/** The port Core serves Local links on: TCP for the app, UDP for WebRTC. */
 export const LOCAL_LINK_PORT = 6368
 
-/** The Convex setup mailbox, as the browser uses it. */
 export type LocalLinkSetup = {
-    /**
-     * Posts an offer for a Controller and returns its setup ID, or rejects
-     * once `signal` aborts first.
-     */
     postOffer(
         args: { controllerId: string; offer: string },
         signal?: AbortSignal
     ): Promise<string>
-    /** The Controller's signed answer, or `null` until it has answered. */
     answer(args: { setupId: string }): Promise<string | null>
 }
 
-/** The Convex functions of the setup mailbox (`setup:postOffer`, `setup:answer`). */
 export type LocalLinkSetupApi = {
     postOffer: FunctionReference<
         'mutation',
@@ -64,7 +50,6 @@ export type LocalLinkSetupApi = {
     >
 }
 
-/** Convex has never heard of this Controller: it has not registered yet. */
 function unregistered(error: unknown): unknown {
     const unknownController =
         error instanceof ConvexError &&
@@ -79,20 +64,11 @@ function unregistered(error: unknown): unknown {
         : error
 }
 
-/**
- * When Convex auth is ready. After a reload the Convex client signs in a
- * moment after the page starts, and an offer posted before then fails.
- */
 export type ConvexAuthReady = {
     ready: () => boolean
     pollMs?: number
 }
 
-/**
- * The setup mailbox through `convex`. With `auth`, an offer waits until
- * Convex auth is ready instead of failing; the link's own timeout bounds
- * the wait.
- */
 export function convexLocalLinkSetup(
     convex: ConvexReactClient,
     api: LocalLinkSetupApi,
@@ -116,14 +92,12 @@ export function convexLocalLinkSetup(
     }
 }
 
-/** A data channel before it opens. */
 export type OpeningDataChannel = LinkDataChannel & {
     binaryType: string
     readonly readyState: string
     addEventListener(type: 'open' | 'error', listener: () => void): void
 }
 
-/** The part of an `RTCPeerConnection` a Local link uses. */
 export type LinkPeerConnection = {
     createDataChannel(
         label: string,
@@ -147,10 +121,6 @@ export type LinkPeerConnection = {
     close(): void
 }
 
-/**
- * No STUN or TURN server, ever: a link offers host candidates only, so it
- * can only ever be a direct route on the Home network (ADR-0044).
- */
 function browserPeerConnection(): LinkPeerConnection {
     return new RTCPeerConnection({ iceServers: [] })
 }
@@ -158,15 +128,12 @@ function browserPeerConnection(): LinkPeerConnection {
 export type OpenWebRtcLinkOptions = {
     controllerId: string
     setup: LocalLinkSetup
-    /** Aborting gives up on the link and closes whatever was opened. */
     signal: AbortSignal
     createPeerConnection?: () => LinkPeerConnection
-    /** How often to look for the Controller's answer. Default 250 ms. */
     answerPollMs?: number
     link?: LocalLinkOptions
 }
 
-/** Resolves once `ready` says so, re-checking on each event `listen` hears. */
 function until(
     signal: AbortSignal,
     listen: (check: () => void, fail: (error: unknown) => void) => void,
@@ -231,21 +198,12 @@ function impostor(): ApiError {
 
 type OpenVerifiedChannelOptions = {
     controllerId: string
-    /** Who must have answered: Core, or the Updater that Core vouches for. */
     peer: LocalLinkPeer
-    /** Hands the offer to the Controller and returns its signed answer. */
     exchange: (offer: string) => Promise<unknown>
     signal: AbortSignal
     createPeerConnection?: () => LinkPeerConnection
 }
 
-/**
- * Opens a host-only data channel whose answer the Controller signed. Refuses
- * it with `controller_id_mismatch`, before anything is sent on it, when the
- * answer is not signed by the key `controllerId` derives from, or does not
- * answer this offer. Returns the open channel, and a close that also closes
- * the peer connection.
- */
 async function openVerifiedChannel(
     options: OpenVerifiedChannelOptions
 ): Promise<{ attach: AttachLinkPipe; close: () => void }> {
@@ -295,11 +253,6 @@ async function openVerifiedChannel(
     }
 }
 
-/**
- * Opens the browser's Local link to `controllerId`, through the Convex
- * setup mailbox. Refuses the link with `controller_id_mismatch` when the
- * answer does not verify (see `openVerifiedChannel`).
- */
 export async function openWebRtcLink(
     options: OpenWebRtcLinkOptions
 ): Promise<LocalLink> {
@@ -336,21 +289,12 @@ export async function openWebRtcLink(
 
 export type OpenUpdaterLinkOptions = {
     controllerId: string
-    /**
-     * Sends the offer to Core as an `openUpdaterLink` request on the Local
-     * link, and returns Core's signed answer for the Updater.
-     */
     exchange: (offer: string) => Promise<unknown>
     signal: AbortSignal
     createPeerConnection?: () => LinkPeerConnection
     link?: UpdaterLinkOptions
 }
 
-/**
- * Opens the browser's link to the Updater (ADR-0044). Core passes the offer
- * to the Updater and signs its answer with the Controller identity key, so
- * the link is refused unless that signature verifies, as for Core's own.
- */
 export async function openUpdaterLink(
     options: OpenUpdaterLinkOptions
 ): Promise<UpdaterLink> {
@@ -363,7 +307,6 @@ export async function openUpdaterLink(
     return link
 }
 
-/** A WebSocket before it opens. */
 export type OpeningWebSocket = LinkWebSocket & {
     readonly readyState: number
     addEventListener(type: 'open' | 'error', listener: () => void): void
@@ -371,7 +314,6 @@ export type OpeningWebSocket = LinkWebSocket & {
 
 const WEB_SOCKET_OPEN = 1
 
-/** The app's Local link address for a Controller at `host`. */
 export function localLinkUrl(host: string): string {
     return `ws://${hostWithPort(host, LOCAL_LINK_PORT)}/link`
 }
@@ -383,11 +325,6 @@ export type OpenWebSocketLinkOptions = {
     link?: LocalLinkOptions
 }
 
-/**
- * Opens the app's Local link. The WebSocket proves nothing about the
- * Controller: every request on it is sealed to the pinned Controller key,
- * and a pairing verifies the Controller's signed start.
- */
 export async function openWebSocketLink(
     options: OpenWebSocketLinkOptions
 ): Promise<LocalLink> {

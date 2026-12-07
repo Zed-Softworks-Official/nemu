@@ -1,8 +1,3 @@
-// One-off data migrations. NEM-215: Controller IDs are derived from
-// identity keys (ADR-0041), so every row keyed by an old random Controller
-// ID is deleted. NEM-338: Controllers have no LAN address, hostname or
-// certificate any more (ADR-0044), so every such field is cleared.
-
 import { convexTest } from 'convex-test'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { internal } from './_generated/api'

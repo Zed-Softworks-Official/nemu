@@ -45,11 +45,6 @@ const SINCE_RANGES = [
 
 type SinceRange = (typeof SINCE_RANGES)[number]
 
-/**
- * Where the shown lines come from: a snapshot read over Relay; a running
- * tail over a Local link (shown as it arrives, or held while paused); or a
- * tail that ended and froze the view.
- */
 type Feed =
     | { kind: 'snapshot' }
     | { kind: 'live' }
@@ -67,7 +62,6 @@ type Read =
       }
     | { kind: 'failed'; failure: ServiceLogFailure }
 
-/** How a read starts, fixed from the transport it is made over. */
 type Start = Extract<Feed, { kind: 'snapshot' | 'live' }>
 
 type ReadEvent =
@@ -176,7 +170,6 @@ export function ServiceLog({ service }: { service: LoggedService }) {
             since: new Date(Date.now() - range.ms).toISOString(),
         }
         const status = reached.getStatus()
-        // Only a Local link carries a live tail; the Relay reads a snapshot.
         const start: Start =
             status.mode === 'lan' ? { kind: 'live' } : { kind: 'snapshot' }
         dispatch({ type: 'loading' })

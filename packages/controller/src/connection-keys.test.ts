@@ -1,7 +1,3 @@
-// ControllerConnection with an Access Client key store (NEM-130, NEM-131):
-// it authorizes with keys only and reports when this client must pair again
-// at home.
-
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 import { ApiError } from '@nemu/protocol'
@@ -90,9 +86,6 @@ describe('ControllerConnection with Access Client keys', () => {
     })
 
     it('asks to pair again on a retired bearer token, and keeps its keys', async () => {
-        // Only an alpha build sends a bearer token, but the refusal still
-        // reads as "pair again at home" (NEM-131). It says nothing about
-        // these keys, so they stay.
         const controller = home()
         const keyStore = createMemoryAccessClientKeyStore()
         await pairFakeAccessClient(controller, keyStore)
@@ -161,7 +154,6 @@ describe('ControllerConnection with Access Client keys', () => {
             assert.equal(await keyStore.load('lake'), null, 'keys forgotten')
             assert.equal(connection.getStatus().mode, 'offline')
 
-            // It stays offline instead of retrying the other path.
             await connection.reprobe()
             assert.equal(connection.getStatus().mode, 'offline')
         })

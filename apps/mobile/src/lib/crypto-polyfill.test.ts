@@ -1,7 +1,3 @@
-// Hermes may have no `crypto` at all. The Access Client crypto (@noble, via
-// @nemu/protocol/relay-crypto) and request ids read `globalThis.crypto` when
-// they run, so the polyfill must provide both from expo-crypto.
-
 describe('crypto polyfill', () => {
     const original = Object.getOwnPropertyDescriptor(globalThis, 'crypto')
 

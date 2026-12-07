@@ -15,13 +15,8 @@ afterEach(() => {
     localStorage.clear()
 })
 
-/** When Door opens was skipped: 7:00 PM in Tokyo, the Home timezone. */
 const SKIPPED_AT = '2026-06-01T10:00:00.000Z'
 
-/**
- * A Home in Tokyo whose Morning light failed and whose Door opens was
- * skipped. The viewer's device is in another timezone.
- */
 function troubledHome(options: Parameters<typeof automationHome>[0] = {}) {
     const controller = automationHome({ timezone: 'Asia/Tokyo', ...options })
     const morning = controller.automations.create(MORNING_LIGHT)
@@ -109,7 +104,6 @@ describe('Automation banners', () => {
         expect(paused).toHaveTextContent(
             "The Controller's clock isn't synchronized, so Automations won't run on their schedules until it is."
         )
-        // 09:30 UTC, in the Home timezone.
         expect(paused).toHaveTextContent(/Paused since Jun 1, 2026, 6:30\sPM\./)
         expect(paused.querySelector('a')).toBeNull()
         expect(
@@ -251,7 +245,6 @@ describe('Automation banners', () => {
             screen.queryByRole('alert', { name: 'Door opens needs attention' })
         ).toBeNull()
 
-        // Someone fixes it; later another Device it uses is removed.
         act(() => {
             controller.automations.update(door.id, DOOR_OPEN)
         })

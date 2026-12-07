@@ -1,14 +1,3 @@
-/**
- * Matter electrical clusters become a canonical Capability manifest and an
- * observation envelope. Pure; ported from the Rust adapter's `meters.rs`.
- *
- * Values keep the clusters' own encoding: one milli-unit (mW, mV, mA, mWh), so
- * every reading is an integer at scale 3. Readings are absolute; cumulative
- * energy is never turned into a delta here. Core starts a new Meter epoch when
- * a cumulative counter falls by more than its resolution
- * (`platform/home/src/capabilities/meter_epoch.rs`), so a reset counter is
- * published as its new absolute value, never as a negative or huge jump.
- */
 import type {
     BridgeCapabilityIdentity,
     BridgeCapabilityManifest,
@@ -27,21 +16,14 @@ export const PROFILE_REVISION = 'matter-electrical-v1'
 export const PROFILE_EFFECTIVE_AT = '2026-01-01T00:00:00Z'
 export const PROFILE_FRESHNESS_MS = 90_000
 const MILLI_SCALE = 3
-/**
- * The cluster encoding is known, but History admission waits until a physical
- * load has proved the profile, so an unverified meter stays current-state only:
- * the manifest supports no envelope version and the report carries none.
- */
 export const PROFILE_VERIFIED = false
 
-/** ElectricalPowerMeasurement attributes. */
 const ATTR_VOLTAGE = 4
 const ATTR_ACTIVE_CURRENT = 5
 const ATTR_ACTIVE_POWER = 8
 const ATTR_RMS_VOLTAGE = 11
 const ATTR_RMS_CURRENT = 12
 const ATTR_RMS_POWER = 13
-/** ElectricalEnergyMeasurement attributes. */
 const ATTR_CUMULATIVE_IMPORTED = 1
 const ATTR_CUMULATIVE_EXPORTED = 2
 
@@ -53,7 +35,6 @@ export interface ObservationStamp {
 export interface MeterPublication {
     manifest: BridgeCapabilityManifest
     report: BridgeObservationReport
-    /** The readings, for telling a changed reading from a repeated one. */
     fingerprint: string
 }
 
@@ -70,7 +51,6 @@ interface Reading {
     value: number
 }
 
-/** How a reading is matched to the Capability ID Core assigned it. */
 export function identityKey(
     kind: string,
     scopeKind: string,
@@ -79,11 +59,6 @@ export function identityKey(
     return `${kind}|${scopeKind}|${componentId ?? ''}`
 }
 
-/**
- * ActivePower is the primary reading. An exact zero is not trusted when
- * RMSPower shows a load: that is how a live plug once showed 0 W. A lone zero
- * with no RMSPower to corroborate it is no reading at all.
- */
 export function verifiedPowerMilliwatts(
     snapshot: AttributeSnapshot,
     endpoint: number
@@ -98,10 +73,6 @@ export function verifiedPowerMilliwatts(
     return active ?? rms
 }
 
-/**
- * The publication for a Device's current readings, or undefined when it has
- * none. `reset` marks every reading; it is left off unless the caller knows.
- */
 export function meterPublication(
     device: EndpointDevice,
     snapshot: AttributeSnapshot,
@@ -172,15 +143,9 @@ export function meterPublication(
     }
 }
 
-/**
- * Reuses the retained envelope when the reading has not freshly changed.
- * Otherwise stamps a new one from the clock, and a missing clock gives no
- * stamp: it never becomes the Unix epoch with trustworthy time.
- */
 export function observationStamp(options: {
     deviceId: string
     sequence: number
-    /** Observation time in Unix seconds and the adapter clock in ms. */
     now?: { seconds: number; millis: number }
     previous?: { fingerprint: string } & ObservationStamp
     fingerprint: string
@@ -203,10 +168,6 @@ export function observationStamp(options: {
     }
 }
 
-/**
- * A Device timestamp becomes `observedAt` only once the meter profile is
- * verified. Until then the adapter clock is the observation time.
- */
 export function selectObservedSeconds(
     deviceUnix: number | undefined,
     adapterUnix: number,
@@ -227,7 +188,6 @@ export function freshObservedUnix(
     )
 }
 
-/** The cumulative imported energy's end (else start) timestamp, if any. */
 export function deviceEnergyTimestamp(
     device: EndpointDevice,
     snapshot: AttributeSnapshot
@@ -252,12 +212,10 @@ export function deviceEnergyTimestamp(
     return undefined
 }
 
-/** Unix seconds as `YYYY-MM-DDTHH:MM:SSZ`. */
 export function rfc3339Utc(seconds: number): string {
     return `${new Date(seconds * 1000).toISOString().slice(0, 19)}Z`
 }
 
-/** Capability IDs Core assigned, keyed by identity, from a capability-ids payload. */
 export function assignedCapabilityIds(payload: unknown): AssignedIds {
     const assigned: Record<string, string> = {}
     if (!isObject(payload) || !Array.isArray(payload.capabilities))
@@ -282,7 +240,6 @@ export function assignedCapabilityIds(payload: unknown): AssignedIds {
     return assigned
 }
 
-/** Whether a change to this attribute is a fresh meter reading. */
 export function isMeterAttribute(key: string): boolean {
     const cluster = Number(key.split('/')[1])
     return (
@@ -298,8 +255,6 @@ interface Subject {
 }
 
 function endpointSubjects(device: EndpointDevice): Subject[] {
-    // A strip measures each outlet as its Component, and a separate energy
-    // endpoint as the Device.
     const { outlets, energyEndpoint } = device
     if (outlets) {
         const subjects: Subject[] = outlets.map((outlet) => ({
@@ -416,15 +371,10 @@ function identityOf(
     }
 }
 
-/**
- * A safe integer. A larger one arrives from the session as a decimal string
- * and is no reading, so a counter past 2^53 never publishes a huge value.
- */
 function integer(value: unknown): number | undefined {
     return Number.isSafeInteger(value) ? (value as number) : undefined
 }
 
-/** An integer, or one wrapped as `{ value }` or `{ "0": … }`. */
 function decodeInteger(value: unknown): number | undefined {
     if (isObject(value)) {
         for (const key of ['value', '0']) {

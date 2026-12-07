@@ -1,7 +1,3 @@
-//! Suites that drive Core as its clients reach it: sealed requests on a
-//! Local link or over the Relay (`nemu-relay`), and the few plain HTTP
-//! routes Core still serves (`nemu-api`). They live in the binary because it
-//! is the only crate that depends on both.
 
 mod access_client_tests;
 mod approval_tests;

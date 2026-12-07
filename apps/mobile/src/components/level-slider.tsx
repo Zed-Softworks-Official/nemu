@@ -7,10 +7,6 @@ import type { DeviceControl } from '~/lib/device-control'
 
 const WARM_TO_COOL = 'linear-gradient(90deg, #ff9329, #fff1e0, #bcd4ff)'
 
-/**
- * A native slider for a level. The thumb follows the finger without sending
- * anything; letting go calls `onRelease` once with the chosen value.
- */
 export function LevelSlider({
     control,
     value,
@@ -19,7 +15,6 @@ export function LevelSlider({
     onRelease,
 }: {
     control: Extract<DeviceControl, { kind: 'level' }>
-    /** Shown unless a drag is in progress. */
     value: number
     enabled: boolean
     name: string
@@ -27,7 +22,6 @@ export function LevelSlider({
 }) {
     const [dragged, setDragged] = useState<number | null>(null)
 
-    // A drag cut short, say by the Controller dropping, is not a choice.
     useEffect(() => {
         if (!enabled) setDragged(null)
     }, [enabled])

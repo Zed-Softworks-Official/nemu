@@ -1,5 +1,3 @@
-//! The browser's Local link: a WebRTC data channel on Core's endpoint,
-//! answered from the Convex setup mailbox with a signed answer.
 
 use std::future::Future;
 use std::net::SocketAddr;
@@ -16,13 +14,9 @@ use nemu_local_link::{ClientKey, Endpoint, EndpointConfig, Link};
 use nemu_relay::RelayState;
 use nemu_relay::link::{LinkOffer, LinkOffers};
 
-/// Why Core left an offer unanswered.
 #[derive(Debug)]
 pub enum OfferRefused {
-    /// The poster has no Membership or pending Invitation here, and the
-    /// Claim window is not open.
     NotForThisAccount,
-    /// Whether the poster may open a link could not be checked.
     Check(String),
     Link(nemu_local_link::Error),
 }
@@ -43,9 +37,6 @@ impl std::fmt::Display for OfferRefused {
     }
 }
 
-/// Core's endpoint: every link shares UDP 6368, on every interface. Until a
-/// link carries an Access Client's requests, it counts against the limit of
-/// the Account that offered it.
 pub fn endpoint_config() -> EndpointConfig {
     EndpointConfig {
         bind: vec![
@@ -57,7 +48,6 @@ pub fn endpoint_config() -> EndpointConfig {
     }
 }
 
-/// Answers browsers' offers and serves the links they open.
 pub struct LocalLinks {
     relay: RelayState,
     endpoint: Endpoint,
@@ -71,10 +61,6 @@ impl LocalLinks {
         }
     }
 
-    /// Answers `offer`, signed with the Controller identity key, and serves
-    /// the link it opens. An offer from an Account with no place in this
-    /// Home is refused before Core reveals its addresses
-    /// ([`claim::may_open_link`]).
     pub async fn answer_offer(&self, offer: &LinkOffer) -> Result<SignedAnswer, OfferRefused> {
         let allowed = claim::may_open_link(
             &self.relay.home.db,
@@ -134,8 +120,6 @@ impl Carrier for LinkCarrier {
     }
 
     fn claimed(&mut self) {
-        // Before pairing, a browser's links count against its Account. Once
-        // a link carries an Access Client's requests, `OpenLinks` counts it.
         self.0.release_slot();
     }
 

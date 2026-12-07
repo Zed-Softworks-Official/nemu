@@ -7,11 +7,6 @@ use nemu_home::system::ServiceStatus;
 
 use crate::state::ApiState;
 
-/// The public LAN probe. Discovery reads `status`, so it stays unauthenticated
-/// and keeps its fields; the Controller's own health is
-/// `nemu_home::system::read_system_status`, a sealed request.
-/// The Updater's health gate reads `convex` and `internet`: Core's only
-/// internet peer is Convex, so both come from the passive Convex link.
 #[derive(Serialize)]
 pub(crate) struct HealthResponse {
     pub status: String,

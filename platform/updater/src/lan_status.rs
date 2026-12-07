@@ -1,7 +1,3 @@
-//! Update status on the Updater's LAN port (ADR-0043, amended by ADR-0044):
-//! plain HTTP for the app on TCP 6369. The browser reads the same body over
-//! its Updater link instead (see `link`).
-
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -136,7 +132,6 @@ fn read_head(stream: &mut impl Read) -> Option<String> {
     String::from_utf8(head).ok()
 }
 
-/// The 6369 body. Its keys are the whole contract.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LanStatus {

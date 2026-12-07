@@ -1,14 +1,7 @@
-//! Controllers from before Local links (ADR-0044) kept a LAN TLS private
-//! key on the host: Core's copy for the Updater's old HTTPS status port, and
-//! the Controller's `tls/` folder. Nothing reads them now, and a private key
-//! left on disk is still one to leak, so the Updater deletes them.
-
 use std::path::Path;
 
 const RETIRED: &[&str] = &["tls", "run/lan-tls"];
 
-/// Deletes the retired LAN TLS folders under `controller_dir`. Runs at every
-/// daemon start, so a failure is retried on the next.
 pub fn delete(controller_dir: &Path) {
     for retired in RETIRED {
         let path = controller_dir.join(retired);

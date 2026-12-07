@@ -1,14 +1,3 @@
-//! NEM-460: while the Archiver takes a Home backup, Core refuses Device
-//! management and holds Commands to a paused adapter until it resumes, or
-//! fails them as `dispatch_expired` when the pause outlasts their dispatch
-//! window (NEM-474).
-//!
-//! The Archiver is faked: it reports the steps a real backup reports, in
-//! the order the test lets it. The Owner request that starts a backup comes
-//! with NEM-146, so the tests start one through the domain.
-//!
-//! These tests need the isolated test PostgreSQL
-//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -29,16 +18,11 @@ use super::fixture::{Client, Home, code};
 use super::system_status_tests::{Household, household};
 
 enum Step {
-    /// The Archiver has copied the paused adapter's store and resumes it.
     Resume,
-    /// The archive is written.
     Finish,
-    /// The backup fails after pausing.
     Fail,
 }
 
-/// A backup that blocks Device management, pauses Zigbee, and then waits
-/// for the test at each step.
 struct ScriptedArchiver {
     steps: Mutex<Receiver<Step>>,
 }
@@ -178,7 +162,6 @@ impl Backing {
         .await
     }
 
-    /// Waits until the fake Archiver has paused Zigbee.
     async fn until_paused(&self) {
         tokio::time::timeout(Duration::from_secs(5), async {
             while !self.home.state.backup_activity.paused(Protocol::Zigbee) {
@@ -214,7 +197,6 @@ impl Backing {
             .count()
     }
 
-    /// The Device-management requests a Member can make, and Core's codes.
     async fn device_management(&self) -> Vec<(&'static str, String)> {
         let requests = [
             (
@@ -351,8 +333,6 @@ async fn a_failed_backup_releases_device_management_and_paused_adapters() {
 async fn a_command_expires_when_its_adapter_stays_paused_past_its_dispatch_window() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let mut backing = backing().await;
-    // A short dispatch window, so the test needn't wait the usual one out.
-    // Paused Tokio time can't stand in: the backup runs on a blocking thread.
     backing.home.state.command_dispatch_window = chrono::Duration::milliseconds(300);
     backing.home = backing.home.rebuilt();
 

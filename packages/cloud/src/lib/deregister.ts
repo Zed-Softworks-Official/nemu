@@ -3,12 +3,6 @@ import type { MutationCtx } from '../functions/_generated/server'
 import { deleteBackup } from './cloudBackups'
 import { CONTROLLER_TABLES, type ControllerTable } from './controllerTables'
 
-// Deregistering a Controller (ADR-0045, NEM-370): when a Home leaves the
-// Canary channel, its Controller deletes every row it has in the Canary
-// Convex. Each reader takes up to `limit` of one table's rows for that
-// Controller. Spent challenges stay until they expire, so a captured
-// registration can't be replayed to bring the Controller back.
-
 type DeregisteredTable = Exclude<ControllerTable, 'spentControllerChallenges'>
 
 const DEREGISTERED_TABLES = CONTROLLER_TABLES.filter(
@@ -80,11 +74,6 @@ const CONTROLLER_ROWS: Record<DeregisteredTable, Reader> = {
             .take(limit),
 }
 
-/**
- * Deletes up to `limit` of the Controller's rows, in table order, except
- * its spent challenges. Returns
- * how many it deleted; fewer than `limit` means none are left.
- */
 export async function deleteControllerRows(
     ctx: MutationCtx,
     controllerId: string,
@@ -100,7 +89,6 @@ export async function deleteControllerRows(
         )
         for (const row of rows) {
             if (table === 'cloudBackups') {
-                // Its archive and grants too (NEM-462).
                 const backup = await ctx.db.get(row._id as Id<'cloudBackups'>)
                 if (backup) await deleteBackup(ctx, backup)
             } else {

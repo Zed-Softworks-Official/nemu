@@ -30,11 +30,6 @@ import {
     stateReadingsForDevice,
 } from '~/lib/device-control'
 
-/**
- * Everything about one Device: every control it supports, and an Edit
- * section to rename it, change its Room, or remove it. Renames and Room
- * changes apply at once; removing asks first.
- */
 export function DeviceSheet({
     deviceId,
     onClose,
@@ -53,7 +48,6 @@ export function DeviceSheet({
     } = useHomeControl()
     const device = devices?.find((candidate) => candidate.id === deviceId)
 
-    // Outcomes from an earlier opening don't belong to this one.
     useEffect(() => {
         for (const subject of ['rename', 'device-room', 'remove']) {
             setSetupState(`${subject}:${deviceId}`, { phase: 'idle' })
@@ -174,7 +168,6 @@ function DeviceRename({ device }: { device: Device }) {
     )
 }
 
-/** Device-level Room only; Component Rooms stay on the dashboard. */
 function DeviceRoom({ device }: { device: Device }) {
     const { rooms } = useHomeControl()
     const { assignRoom } = useController()

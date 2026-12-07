@@ -6,14 +6,10 @@ use uuid::Uuid;
 use crate::db::schema::command_outcomes;
 use crate::state::DbPool;
 
-/// How long a Command may wait to be sent before it fails as
-/// `dispatch_expired`: [`crate::state::Home::command_dispatch_window`],
-/// which tests may shorten.
 pub fn dispatch_ttl() -> Duration {
     Duration::seconds(30)
 }
 
-/// When a Command is admitted, and how long it may then wait to be sent.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Admitted {
     pub(crate) now: DateTime<Utc>,
@@ -21,7 +17,6 @@ pub(crate) struct Admitted {
 }
 
 impl Admitted {
-    /// Admitted at `now` with the usual dispatch window.
     #[cfg(test)]
     fn at(now: DateTime<Utc>) -> Self {
         Self {
@@ -103,7 +98,6 @@ pub struct CommandRow {
     pub(crate) claimed_at: Option<DateTime<Utc>>,
     pub(crate) created_at: DateTime<Utc>,
     pub(crate) updated_at: DateTime<Utc>,
-    /// How many Automation runs led to the Command (ADR-0047).
     pub(crate) chain_depth: i16,
 }
 
@@ -131,7 +125,6 @@ struct NewCommand {
 pub(crate) enum AdmitDecision {
     Dispatch(CommandRow),
     Stored(CommandRow),
-    /// A retry found the Command's dispatch window over and ended it.
     Expired(CommandRow),
 }
 
@@ -289,9 +282,6 @@ pub(crate) async fn mark_failed(
     .await
 }
 
-/// Ends a Command its adapter reported as failed. An unrelated state report
-/// may have confirmed it while the adapter was still working, so that is
-/// corrected too. Returns the Command when it was updated.
 pub(crate) async fn fail_from_adapter(
     pool: &DbPool,
     command_id: &str,
@@ -327,8 +317,6 @@ pub(crate) async fn fail_from_adapter(
     .map_err(|error| error.to_string())
 }
 
-/// Records that MQTT publication returned. The claim stays live until the
-/// dispatch window ends so a restart does not send the Command again.
 pub(crate) async fn note_published(
     pool: &DbPool,
     command_id: &str,
@@ -389,7 +377,6 @@ async fn update_outcome(
     Ok(())
 }
 
-/// Confirms every Command the Device had accepted, and returns them.
 pub(crate) async fn confirm_accepted(
     pool: &DbPool,
     device_id: Uuid,
@@ -450,8 +437,6 @@ pub(crate) async fn claim_pending(
     .map_err(|error| error.to_string())
 }
 
-/// Ends Commands past their dispatch window or confirmation deadline, and
-/// returns them; then deletes those past retention.
 pub(crate) async fn sweep(pool: &DbPool, now: DateTime<Utc>) -> Result<Vec<CommandRow>, String> {
     let deadline = now - confirmation_deadline();
     let conn = pool.get().await.map_err(|error| error.to_string())?;
@@ -680,14 +665,12 @@ mod tests {
         mark_accepted(&pool, &refused_id, accepted_at)
             .await
             .unwrap();
-        // Another Device's adapter report does not end this Command.
         assert!(
             fail_from_adapter(&pool, &refused_id, Uuid::new_v4(), accepted_at)
                 .await
                 .unwrap()
                 .is_none()
         );
-        // A late report never replaces `unconfirmed`.
         assert!(
             fail_from_adapter(&pool, &accepted_id, device_id, accepted_at)
                 .await

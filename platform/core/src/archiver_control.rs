@@ -1,6 +1,3 @@
-//! The concrete Archiver client: [`ArchiverControl`] over the host Archiver's
-//! Unix socket (ADR-0049). The wire is described in the `archiver` crate's
-//! `daemon` module.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -18,17 +15,10 @@ use nemu_home::backup_key::BackupKeyHeader;
 use nemu_home::devices::Protocol;
 use serde_json::{Value, json};
 
-/// Default path of the Archiver socket inside the `nemu-core` container, in
-/// the same mount as the Updater's.
 pub const DEFAULT_ARCHIVER_SOCKET: &str = "/run/nemu-updater/archiver.sock";
-/// The longest the Archiver may go quiet during a backup.
 const BACKUP_SILENCE: Duration = Duration::from_secs(10 * 60);
-/// A quick question, such as the last restore's outcome.
 const QUESTION_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long the System status waits for the ping's answer. A stuck Archiver
-/// still adds this to each sample and each System status read.
 const PING_TIMEOUT: Duration = Duration::from_secs(2);
-/// A restore answers once, after replacing the Home and its health gate.
 const RESTORE_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 const DATA_PIECE: usize = 48 * 1024;
 
@@ -50,7 +40,6 @@ impl SocketArchiver {
             .map_err(|error| ArchiverError::Unavailable(error.to_string()))?;
         Ok(stream)
     }
-    /// Sends `request` and reads its one answer line, refused unless `ok`.
     fn ask(&self, request: &Value, timeout: Duration) -> Result<Value, ArchiverError> {
         let mut stream = self.connect(timeout)?;
         stream
@@ -77,9 +66,6 @@ fn send(stream: &mut UnixStream, value: &Value) -> Result<(), ArchiverError> {
         .map_err(|error| ArchiverError::Unavailable(format!("the Archiver went away: {error}")))
 }
 
-/// Sends the restore request. The private key goes straight into one
-/// buffer, sized up front so it never moves, which is wiped once sent, as
-/// the Archiver wipes the line it reads.
 fn send_restore_request(
     stream: &mut UnixStream,
     key: &BackupPrivateKey,
@@ -98,7 +84,6 @@ fn send_restore_request(
     line.push_str(PREFIX);
     BASE64.encode_string(key.secret(), &mut line);
     line.push_str("\",");
-    // `rest` without its opening brace, then the newline.
     line.push_str(&rest[1..]);
     line.push('\n');
     let sent = stream
@@ -131,7 +116,6 @@ fn adapter(event: &Value) -> Option<Protocol> {
     }
 }
 
-/// The error a `done` event or a refusal carries.
 fn error_of(answer: &Value) -> ArchiverError {
     let error = answer.get("error").cloned().unwrap_or(Value::Null);
     let message = error
@@ -211,7 +195,6 @@ impl ArchiverControl for SocketArchiver {
                         .and_then(Value::as_str)
                         .and_then(|text| BASE64.decode(text).ok())
                         .ok_or_else(|| ArchiverError::Failed("unreadable backup data".into()))?;
-                    // Hanging up makes the Archiver resume its adapters and stop.
                     events.data(&bytes).map_err(ArchiverError::Failed)?;
                     continue;
                 }
@@ -247,8 +230,6 @@ impl ArchiverControl for SocketArchiver {
         send_restore_request(&mut stream, &key, carry_over)?;
         drop(key);
         let mut writer = stream.try_clone().map_err(|_| unavailable())?;
-        // The Archiver may answer before it has read everything, so the
-        // archive goes on its own thread.
         let writer = std::thread::spawn(move || stream_archive(archive, &mut writer));
         let mut reader = BufReader::new(stream);
         let answer = loop {
@@ -333,8 +314,6 @@ fn outcome_of(restore: &Value) -> Option<RestoreOutcome> {
     }
 }
 
-/// Streams the archive, then its end. An archive that fails to read is cut
-/// off without an end, so the Archiver stages nothing and stops nothing.
 fn stream_archive(mut archive: Box<dyn Read + Send>, writer: &mut UnixStream) {
     let mut piece = vec![0u8; DATA_PIECE];
     loop {
@@ -372,8 +351,6 @@ fn summary_of(done: &Value) -> Result<BackupSummary, ArchiverError> {
     })
 }
 
-/// Where an upload went and the SHA-256 of what was sent, when both are
-/// there.
 fn stored_upload(backup: &Value) -> Option<StoredUpload> {
     let text = |pointer: &str| backup.pointer(pointer)?.as_str().map(str::to_string);
     Some(StoredUpload {
@@ -410,8 +387,6 @@ mod tests {
         dir.join("archiver.sock")
     }
 
-    /// An Archiver that sends `script` one line at a time, reading one line
-    /// from Core after each line marked `true`. Returns every line Core sent.
     fn fake_archiver(script: Vec<(Value, bool)>) -> (PathBuf, std::thread::JoinHandle<Vec<Value>>) {
         let socket = socket_path();
         let listener = UnixListener::bind(&socket).unwrap();

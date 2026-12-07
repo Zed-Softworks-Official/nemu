@@ -32,15 +32,6 @@ function failure(error: unknown): string {
     return error instanceof Error ? error.message : String(error)
 }
 
-/**
- * The Home timezone and the optional Home location (NEM-415). Owners change
- * them; Members see them. Shown only when the Controller announces
- * Automations, which are what use them.
- *
- * The session is read again on every new connection and is unknown until
- * then, so the card mounts afresh and reads both settings again after a
- * reconnect, catching pushes lost while away (NEM-438).
- */
 export function HomeTimeAndPlace() {
     const session = useControllerSession()
     if (!session?.features.includes('automations')) return null
@@ -134,7 +125,6 @@ function OwnerForm({
     const ids = useId()
     const pending = current.timezone
     const [timezone, setTimezone] = useState(() => formTimezone(pending))
-    // Typing searches the list; picking a match ends the search.
     const [searching, setSearching] = useState(false)
     const [latitude, setLatitude] = useState(
         coordinateText(current.location?.latitude)
@@ -145,14 +135,11 @@ function OwnerForm({
     const [busy, setBusy] = useState<'timezone' | 'location' | null>(null)
     const [error, setError] = useState<string | null>(null)
 
-    // A saved or pushed change replaces what the form shows.
     useEffect(() => {
         setTimezone(formTimezone(pending))
         setSearching(false)
     }, [pending])
     const matches = searching ? searchTimezones(timezone) : []
-    // The prefilled timezone stays saveable even when the browser names it
-    // by a name neither the list nor its old names know.
     const choosable =
         isListedTimezone(timezone) || timezone === formTimezone(pending)
 

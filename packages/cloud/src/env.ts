@@ -4,11 +4,6 @@ import { z } from 'zod'
 export const env = createEnv({
     server: {
         CLERK_JWT_ISSUER_DOMAIN: z.string(),
-        /**
-         * The Clerk webhook signing secret (`whsec_…`). Optional so tests
-         * and local dev load without it; `/clerk/webhook` refuses with 503
-         * while it is unset.
-         */
         CLERK_WEBHOOK_SECRET: z.string().optional(),
     },
     runtimeEnv: {

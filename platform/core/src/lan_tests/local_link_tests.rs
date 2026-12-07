@@ -1,10 +1,3 @@
-//! Seam 2 (NEM-318): Core's Local link listeners over real loopback sockets.
-//! A test client connects to Core's WebSocket the way the app does, and to
-//! Core's WebRTC endpoint with webrtc-rs the way the browser does, and its
-//! requests reach the sealed handler tagged as a Local link.
-//!
-//! These tests need the isolated test PostgreSQL
-//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -40,7 +33,6 @@ use nemu_relay::link::LinkOffer;
 
 const WAIT: Duration = Duration::from_secs(15);
 
-/// The refusal a Local-link-only action gets when its path isn't one.
 const RELAY_REFUSAL: &str =
     "\"getMatterWifi\" is not available over Relay. It needs this phone on the Home network.";
 
@@ -72,7 +64,6 @@ fn request_message(sent: &Sent) -> Vec<u8> {
     serde_json::to_vec(&json!({ "type": "request", "sealed": sent.sealed })).unwrap()
 }
 
-/// Opens Core's response message against the pinned Controller key.
 fn open(client: &Client, sent: &Sent, message: &[u8]) -> Value {
     let message: Value = serde_json::from_slice(message).unwrap();
     assert_eq!(message["type"], "response", "{message}");
@@ -87,8 +78,6 @@ fn open(client: &Client, sent: &Sent, message: &[u8]) -> Value {
     serde_json::from_slice(&plaintext).unwrap()
 }
 
-// ---------------------------------------------------------------------------
-// WebSocket, as the app connects
 
 async fn serve_core(home: &Home) -> std::net::SocketAddr {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -261,8 +250,6 @@ where
         .to_vec()
 }
 
-// ---------------------------------------------------------------------------
-// WebRTC, as the browser connects
 
 fn loopback_links(home: &Home, config: EndpointConfig) -> LocalLinks {
     LocalLinks::new(
@@ -471,8 +458,6 @@ async fn a_link_an_access_client_claims_frees_its_accounts_unpaired_slot() {
     first.send(&request_message(&session)).await;
     open(&client, &session, &first.recv().await);
 
-    // The first link now counts against its Access Client's limit, so a
-    // second tab of the same Account gets its own link.
     let second = Browser::offer().await;
     links
         .answer_offer(&offer_from("user-1", &second))
@@ -504,8 +489,6 @@ async fn an_idle_link_is_closed() {
     assert!(browser.closed().await, "Core closes an idle link");
 }
 
-/// An Updater whose link endpoint is a real one on loopback. Each link
-/// answers every message with `UPDATING`, and each answer is recorded.
 struct LinkingUpdater {
     endpoint: nemu_local_link::Endpoint,
     answered: std::sync::Mutex<Vec<(String, UpdaterLinkAnswer)>>,
@@ -617,9 +600,6 @@ async fn the_updater_link_is_set_up_through_core_which_signs_the_updaters_answer
     assert_eq!(to_updater.recv().await, UPDATING.as_bytes());
 }
 
-// ---------------------------------------------------------------------------
-// A webrtc-rs browser, framing messages by hand from the documented wire
-// format (`nemu-local-link`'s frame.rs).
 
 const LAST: u8 = 1;
 const MORE: u8 = 0;

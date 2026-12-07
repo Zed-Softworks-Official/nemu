@@ -143,7 +143,6 @@ async fn the_wrong_issuer_is_refused() {
 
 #[tokio::test]
 async fn a_bad_signature_is_refused() {
-    // Signed by key B but naming key A.
     let forged = sign_with(
         KEY_B,
         json!({"alg": "RS256", "kid": "test-key-a"}),
@@ -225,7 +224,6 @@ async fn an_unknown_kid_refreshes_the_jwks() {
     let verifier = verifier_with(jwks.clone());
     verifier.verify_at(&token(&claims()), NOW).await.unwrap();
 
-    // Clerk rotates to key B.
     jwks.set(vec![jwk("test-key-b")]);
     verifier.cache.lock().await.fetched_at =
         Some(std::time::Instant::now() - UNKNOWN_KID_REFETCH_INTERVAL);

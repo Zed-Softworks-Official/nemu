@@ -1,8 +1,3 @@
-//! Seam 1 (NEM-231 spec), NEM-237: the Wi-Fi adapter, Updater and Convex
-//! link services of the System status, through Core's HTTP router.
-//!
-//! These tests need the isolated test PostgreSQL
-//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
 use std::future::Future;
 use std::io::{BufRead, BufReader, Write};
@@ -25,8 +20,6 @@ use crate::updater_control::SocketUpdater;
 
 type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
 
-/// Convex's session endpoints, reachable or not. It checks no signatures:
-/// these tests are about when the Controller last reached Convex.
 struct FakeConvex {
     reachable: Arc<AtomicBool>,
 }
@@ -103,7 +96,6 @@ async fn probe(household: &Household) -> Value {
     body
 }
 
-/// Renews the Controller session as the Relay loop does when it reconnects.
 async fn renew(sessions: &ControllerSessions) -> Result<String, String> {
     sessions.invalidate().await;
     sessions.token().await
@@ -126,8 +118,6 @@ async fn the_wifi_adapter_is_listed_once_it_reports_and_then_follows_its_health(
     assert_eq!(status_of(&household, "wifi").await, "down");
 }
 
-/// An Updater control socket that answers the local status check at once
-/// and never finishes a status call, as when the manifest download hangs.
 struct AnsweringUpdater {
     path: PathBuf,
 }
@@ -223,7 +213,6 @@ async fn a_hung_manifest_download_leaves_the_updater_up_with_its_release() {
     assert_eq!(body["identity"]["releaseChannel"], "stable");
 }
 
-/// An Updater control socket that takes every call and never answers.
 struct HungUpdater {
     path: PathBuf,
     calls: Arc<AtomicUsize>,

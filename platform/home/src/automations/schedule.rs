@@ -1,5 +1,3 @@
-//! When a Time trigger is next due, and the time facts Automation conditions
-//! need, all in the Home timezone.
 
 use chrono::{
     DateTime, Datelike, Days, LocalResult, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta,
@@ -10,42 +8,33 @@ use thiserror::Error;
 
 use crate::capabilities::home_calendar::TimezonePeriod;
 
-/// A Time trigger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TimeTrigger {
-    /// A time of day on each of the chosen weekdays.
     Weekly { at: NaiveTime, weekdays: WeekdaySet },
-    /// One local date and time.
     Once { at: NaiveDateTime },
-    /// Sunrise or sunset, shifted by a signed number of minutes.
     Sun(SunTime),
 }
 
 pub use super::model::SunEvent;
 
-/// A sun event shifted by `offset_minutes` (negative is earlier).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SunTime {
     pub event: SunEvent,
     pub offset_minutes: i32,
 }
 
-/// One end of a time window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowEdge {
     At(NaiveTime),
     Sun(SunTime),
 }
 
-/// A daily window from `start` up to `end`. When `end` comes first in the
-/// day, the window wraps past midnight (22:00 to 06:00, sunset to sunrise).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TimeWindow {
     pub start: WindowEdge,
     pub end: WindowEdge,
 }
 
-/// The Home location, in degrees (north and east positive).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HomeLocation {
     pub latitude: f64,
@@ -62,8 +51,6 @@ pub enum ScheduleError {
     LocationUnset,
 }
 
-/// The first instant strictly after `after` when `trigger` is due, or `None`
-/// when it never is again.
 pub fn next_due(
     trigger: &TimeTrigger,
     periods: &[TimezonePeriod],
@@ -83,15 +70,12 @@ pub fn next_due(
         let tz = parse_timezone(&period.timezone)?;
         let change = Change::around(periods, index, tz)?;
         let from = after.max(period.effective_from);
-        // A day early, so a local time that falls before `from` on the
-        // period's first local date is still considered.
         let first = from.with_timezone(&tz).date_naive() - Days::new(1);
         let last = period
             .effective_until
             .map_or(first + Days::new(SEARCH_DAYS), |until| {
                 until.with_timezone(&tz).date_naive() + Days::new(1)
             });
-        // A one-off has one date, however far away.
         let (first, last) = match trigger {
             TimeTrigger::Once { at } => (at.date(), at.date()),
             _ => (first, last),
@@ -115,16 +99,9 @@ pub fn next_due(
     Ok(None)
 }
 
-/// How a period meets the Home timezone changes on either side of it. A
-/// change starts at local midnight in the new timezone, so moving east cuts
-/// the last old local date short and moving west repeats the start of the
-/// first new one. Each local date still runs a trigger once.
 struct Change<'a> {
-    /// The period that ended when this one started, with its timezone.
     previous: Option<(&'a TimezonePeriod, Tz)>,
-    /// This period's first local date.
     first_date: NaiveDate,
-    /// The first local date of the period that starts when this one ends.
     next_first_date: Option<NaiveDate>,
 }
 
@@ -152,8 +129,6 @@ impl<'a> Change<'a> {
         })
     }
 
-    /// Whether `trigger` already ran on this period's first local `date`
-    /// in the previous timezone, before the change (moving west).
     fn ran_before(
         &self,
         trigger: &TimeTrigger,
@@ -166,8 +141,6 @@ impl<'a> Change<'a> {
             })
     }
 
-    /// When `due`, on a local `date` the change cut short (moving east),
-    /// falls after the change: it runs at the change instead.
     fn cut_short(
         &self,
         period: &TimezonePeriod,
@@ -179,7 +152,6 @@ impl<'a> Change<'a> {
     }
 }
 
-/// Whether `at` is inside `window` in the Home timezone.
 pub fn in_window(
     window: &TimeWindow,
     periods: &[TimezonePeriod],
@@ -198,7 +170,6 @@ pub fn in_window(
         WindowEdge::Sun(sun) => location.and_then(|location| sun_time(sun, date, location, tz)),
     };
     let today = at.with_timezone(&tz).date_naive();
-    // The window that opened yesterday may wrap into today.
     for opened in [today - Days::new(1), today] {
         let Some(start) = edge_on(window.start, opened) else {
             continue;
@@ -214,13 +185,11 @@ pub fn in_window(
     Ok(false)
 }
 
-/// The weekday `at` falls on in the Home timezone.
 pub fn weekday_at(periods: &[TimezonePeriod], at: DateTime<Utc>) -> Result<Weekday, ScheduleError> {
     let tz = timezone_at(periods, at)?;
     Ok(at.with_timezone(&tz).weekday())
 }
 
-/// The Home timezone in effect at `at`.
 fn timezone_at(periods: &[TimezonePeriod], at: DateTime<Utc>) -> Result<Tz, ScheduleError> {
     let period = periods
         .iter()
@@ -229,11 +198,8 @@ fn timezone_at(periods: &[TimezonePeriod], at: DateTime<Utc>) -> Result<Tz, Sche
     parse_timezone(&period.timezone)
 }
 
-/// How far an open period is searched. A year covers every weekday set and
-/// the longest polar night.
 const SEARCH_DAYS: u64 = 400;
 
-/// When `trigger` falls on local `date` in `tz`, if it does.
 fn occurrence(
     trigger: &TimeTrigger,
     location: Option<HomeLocation>,
@@ -249,17 +215,6 @@ fn occurrence(
     }
 }
 
-/// When `event` happens on local `date` at `location`, or `None` when the
-/// sun stays up or down all day (polar day or night).
-///
-/// This is NOAA's solar calculation (Meeus, *Astronomical Algorithms*),
-/// with the usual 0.833° allowance for refraction and the sun's radius,
-/// evaluated again at the event so the sun's motion during the day counts.
-///
-/// The events are those around solar noon nearest local noon on `date` in
-/// `tz`. Where the UTC offset and the longitude sit on opposite sides of
-/// the date line (Pacific/Apia, Pacific/Kiritimati), that solar day starts
-/// on a different UTC date than the local one.
 pub fn sun_event(
     event: SunEvent,
     date: NaiveDate,
@@ -273,7 +228,6 @@ pub fn sun_event(
     let days_off = ((local_noon - solar_noon).num_seconds() as f64 / 86_400.0).round() as i64;
     let midnight = utc_midnight + TimeDelta::days(days_off);
     let midnight_julian_day = midnight.timestamp() as f64 / 86_400.0 + UNIX_EPOCH_JULIAN_DAY;
-    // Minutes after that UTC midnight, starting from solar noon.
     let mut minutes = solar_noon_minutes;
     for _ in 0..3 {
         let sun = SolarPosition::at(midnight_julian_day + minutes / 1_440.0);
@@ -287,7 +241,6 @@ pub fn sun_event(
     Some(midnight + TimeDelta::seconds((minutes * 60.0).round() as i64))
 }
 
-/// A sun event on local `date` in `tz`, shifted by its offset.
 fn sun_time(
     sun: SunTime,
     date: NaiveDate,
@@ -301,7 +254,6 @@ fn sun_time(
 const UNIX_EPOCH_JULIAN_DAY: f64 = 2_440_587.5;
 const J2000_JULIAN_DAY: f64 = 2_451_545.0;
 
-/// The sun's declination (degrees) and the equation of time (minutes).
 struct SolarPosition {
     declination: f64,
     equation_of_time: f64,
@@ -342,8 +294,6 @@ impl SolarPosition {
     }
 }
 
-/// Degrees between solar noon and the sun crossing the horizon, or `None`
-/// when it does not cross that day.
 fn horizon_hour_angle(latitude: f64, declination: f64) -> Option<f64> {
     let (latitude, declination) = (latitude.to_radians(), declination.to_radians());
     let cosine = (90.833_f64.to_radians().cos() - latitude.sin() * declination.sin())
@@ -361,9 +311,6 @@ fn parse_timezone(timezone: &str) -> Result<Tz, ScheduleError> {
     timezone.parse().map_err(|_| ScheduleError::UnknownTimezone)
 }
 
-/// The instant a local time names. A time that happens twice (fall back)
-/// names its first occurrence; a time that is skipped (spring forward)
-/// names the first valid instant after it.
 fn resolve_local(tz: Tz, local: NaiveDateTime) -> DateTime<Utc> {
     match tz.from_local_datetime(&local) {
         LocalResult::Single(instant) | LocalResult::Ambiguous(instant, _) => {
@@ -373,9 +320,6 @@ fn resolve_local(tz: Tz, local: NaiveDateTime) -> DateTime<Utc> {
     }
 }
 
-/// The earliest instant whose local time in `tz` is at or after `local`.
-/// UTC offsets stay within ±26 hours, which brackets the search; local time
-/// only moves forward across a gap, so a binary search finds the edge.
 fn first_instant_from(tz: Tz, local: NaiveDateTime) -> DateTime<Utc> {
     const BRACKET: i64 = 26 * 3600;
     let is_reached = |seconds: i64| {
@@ -383,8 +327,8 @@ fn first_instant_from(tz: Tz, local: NaiveDateTime) -> DateTime<Utc> {
             .is_some_and(|instant| instant.with_timezone(&tz).naive_local() >= local)
     };
     let naive = local.and_utc().timestamp();
-    let mut early = naive - BRACKET; // local time before `local`
-    let mut late = naive + BRACKET; // local time at or after it
+    let mut early = naive - BRACKET;
+    let mut late = naive + BRACKET;
     while late - early > 1 {
         let middle = early + (late - early) / 2;
         if is_reached(middle) {
@@ -411,7 +355,6 @@ mod tests {
         NaiveTime::from_hms_opt(hour, min, 0).unwrap()
     }
 
-    /// One open period in `timezone` since 2020.
     fn home_in(timezone: &str) -> Vec<TimezonePeriod> {
         vec![TimezonePeriod {
             timezone: timezone.to_owned(),
@@ -447,27 +390,22 @@ mod tests {
             weekdays: WeekdaySet::EMPTY,
         };
         let london = home_in("Europe/London");
-        // (trigger, after, expected). London is on BST (UTC+1) in June.
         let cases = [
-            // Thursday 06:00 BST: later the same day.
             (
                 seven_on_workdays,
                 utc(2026, 6, 18, 5, 0),
                 Some(utc(2026, 6, 18, 6, 0)),
             ),
-            // Exactly at the due time: strictly after, so Friday.
             (
                 seven_on_workdays,
                 utc(2026, 6, 18, 6, 0),
                 Some(utc(2026, 6, 19, 6, 0)),
             ),
-            // Friday 09:00 BST: skips the weekend to Monday.
             (
                 seven_on_workdays,
                 utc(2026, 6, 19, 8, 0),
                 Some(utc(2026, 6, 22, 6, 0)),
             ),
-            // Winter is GMT.
             (
                 seven_on_workdays,
                 utc(2026, 12, 4, 12, 0),
@@ -517,13 +455,11 @@ mod tests {
             ),
             (christmas_eve, utc(2026, 12, 24, 18, 0), None),
             (christmas_eve, utc(2027, 1, 1, 0, 0), None),
-            // Years ahead is still due, however far the daily search reaches.
             (
                 christmas_eve,
                 utc(2024, 1, 1, 0, 0),
                 Some(utc(2026, 12, 24, 18, 0)),
             ),
-            // BST: 18:00 local is 17:00 UTC.
             (
                 midsummer,
                 utc(2026, 6, 1, 0, 0),
@@ -547,8 +483,6 @@ mod tests {
         };
         let los_angeles = home_in("America/Los_Angeles");
         let cases = [
-            // 2026-03-08 02:30 does not exist in Los Angeles: clocks jump
-            // from 02:00 PST to 03:00 PDT, so it runs at 03:00 PDT.
             (
                 daily(2, 30),
                 utc(2026, 3, 8, 0, 0),
@@ -561,7 +495,6 @@ mod tests {
                 utc(2026, 3, 1, 0, 0),
                 Some(utc(2026, 3, 8, 10, 0)),
             ),
-            // The day before and after are untouched.
             (
                 daily(2, 30),
                 utc(2026, 3, 7, 0, 0),
@@ -572,14 +505,11 @@ mod tests {
                 utc(2026, 3, 8, 10, 0),
                 Some(utc(2026, 3, 9, 9, 30)),
             ),
-            // 2026-11-01 01:30 happens twice: first at 01:30 PDT (08:30 UTC).
             (
                 daily(1, 30),
                 utc(2026, 11, 1, 7, 0),
                 Some(utc(2026, 11, 1, 8, 30)),
             ),
-            // The repeat at 01:30 PST (09:30 UTC) is not due; the next is
-            // the following day.
             (
                 daily(1, 30),
                 utc(2026, 11, 1, 8, 30),
@@ -602,8 +532,6 @@ mod tests {
         }
     }
 
-    /// Every due time from `from` up to `to`, as the Time trigger source
-    /// walks them.
     fn due_between(
         trigger: TimeTrigger,
         periods: &[TimezonePeriod],
@@ -622,7 +550,6 @@ mod tests {
         due
     }
 
-    /// `first` until midnight on 2026-06-16 in `second`, then `second`.
     fn moved(first: &str, second: &str, change: DateTime<Utc>) -> Vec<TimezonePeriod> {
         vec![
             TimezonePeriod {
@@ -640,8 +567,6 @@ mod tests {
 
     #[test]
     fn moving_east_runs_the_cut_short_day_at_the_change() {
-        // Midnight in New York on 2026-06-16 is 21:00 on the 15th in Los
-        // Angeles, so 22:00 on the 15th never comes in Los Angeles.
         let periods = moved(
             "America/Los_Angeles",
             "America/New_York",
@@ -662,11 +587,8 @@ mod tests {
                 utc(2026, 6, 18, 12, 0)
             ),
             [
-                // 22:00 PDT on the 14th.
                 utc(2026, 6, 15, 5, 0),
-                // The 15th, at the change.
                 utc(2026, 6, 16, 4, 0),
-                // 22:00 EDT on the 16th and 17th.
                 utc(2026, 6, 17, 2, 0),
                 utc(2026, 6, 18, 2, 0),
             ]
@@ -684,8 +606,6 @@ mod tests {
 
     #[test]
     fn moving_west_runs_the_repeated_hours_once() {
-        // Midnight in Los Angeles on 2026-06-16 is 03:00 that day in New
-        // York, so 00:00 to 03:00 on the 16th comes twice.
         let periods = moved(
             "America/New_York",
             "America/Los_Angeles",
@@ -706,19 +626,15 @@ mod tests {
         assert_eq!(
             due_between(two_at_night, &periods, span.0, span.1),
             [
-                // 02:00 EDT on the 15th and 16th.
                 utc(2026, 6, 15, 6, 0),
                 utc(2026, 6, 16, 6, 0),
-                // 02:00 PDT on the 17th; not again on the 16th.
                 utc(2026, 6, 17, 9, 0),
             ]
         );
         assert_eq!(
             due_between(five_in_the_morning, &periods, span.0, span.1),
             [
-                // 05:00 EDT on the 15th.
                 utc(2026, 6, 15, 9, 0),
-                // The 16th's 05:00 comes after the change: PDT.
                 utc(2026, 6, 16, 12, 0),
                 utc(2026, 6, 17, 12, 0),
             ]
@@ -731,8 +647,6 @@ mod tests {
 
     #[test]
     fn a_timezone_change_takes_effect_at_the_next_local_midnight() {
-        // Los Angeles until midnight in New York on 2026-06-16 (04:00 UTC),
-        // as `schedule_timezone_change` records it.
         let moved = vec![
             TimezonePeriod {
                 timezone: "America/Los_Angeles".to_owned(),
@@ -750,9 +664,7 @@ mod tests {
             weekdays: WeekdaySet::ALL,
         };
         let cases = [
-            // Before the change: 07:00 PDT.
             (utc(2026, 6, 15, 10, 0), Some(utc(2026, 6, 15, 14, 0))),
-            // After 07:00 PDT on the last Los Angeles day: 07:00 EDT next.
             (utc(2026, 6, 15, 18, 0), Some(utc(2026, 6, 16, 11, 0))),
             (utc(2026, 6, 16, 11, 0), Some(utc(2026, 6, 17, 11, 0))),
         ];
@@ -763,8 +675,6 @@ mod tests {
                 "after {after}"
             );
         }
-        // Before the first period the timezone was unset; the first due
-        // time is inside it.
         let late = vec![TimezonePeriod {
             timezone: "Europe/London".to_owned(),
             effective_from: utc(2026, 6, 18, 12, 0),
@@ -840,9 +750,6 @@ mod tests {
     #[test]
     fn sunrise_and_sunset_match_published_times() {
         use SunEvent::{Sunrise, Sunset};
-        // Published local times from timeanddate.com/sun (fetched
-        // 2026-12-04), converted to UTC. `after` is local midnight for
-        // sunrise and local noon for sunset.
         let cases = [
             (
                 "London midsummer",
@@ -948,7 +855,6 @@ mod tests {
                 utc(2026, 6, 21, 0, 0),
                 utc(2026, 6, 21, 2, 55),
             ),
-            // Sets just after midnight, on the next calendar day.
             (
                 "Reykjavik midsummer",
                 "Atlantic/Reykjavik",
@@ -978,13 +884,11 @@ mod tests {
                 utc(2026, 6, 20, 23, 0),
                 utc(2026, 6, 21, 2, 58),
             ),
-            // An hour before a 08:03 sunrise is still after `after`.
             (
                 sun(SunEvent::Sunrise, -60),
                 utc(2026, 12, 21, 6, 0),
                 utc(2026, 12, 21, 7, 3),
             ),
-            // Two hours before is already past, so the next day's.
             (
                 sun(SunEvent::Sunrise, -120),
                 utc(2026, 12, 21, 6, 30),
@@ -1010,7 +914,6 @@ mod tests {
                 );
             }
         }
-        // A sun trigger waits for the polar night or day to end.
         let oslo = home_in("Europe/Oslo");
         let sunrise = next_due(
             &sun(SunEvent::Sunrise, 0),
@@ -1036,8 +939,6 @@ mod tests {
             sunset > utc(2026, 7, 15, 0, 0) && sunset < utc(2026, 8, 1, 0, 0),
             "first sunset after the midnight sun: {sunset}"
         );
-        // At the pole the sun never crosses the horizon by hour angle, and
-        // nothing panics on the singular latitude.
         let pole = HomeLocation {
             latitude: 90.0,
             longitude: 0.0,
@@ -1087,9 +988,6 @@ mod tests {
         );
         let evening = window(sun_edge(SunEvent::Sunset, -30), WindowEdge::At(time(23, 0)));
         let london = home_in("Europe/London");
-        // London is on GMT in December and BST (UTC+1) in June. Sunset on
-        // 2026-12-21 is 15:53, sunrise on 2026-12-22 about 08:04; sunset on
-        // 2026-06-21 is 21:21 BST.
         let cases = [
             (night, utc(2026, 12, 21, 21, 59), false),
             (night, utc(2026, 12, 21, 22, 0), true),
@@ -1119,7 +1017,6 @@ mod tests {
                 "{window:?} at {at}"
             );
         }
-        // Windows read the Home timezone: 22:00 in Los Angeles is 06:00 UTC.
         assert_eq!(
             in_window(
                 &night,
@@ -1131,9 +1028,6 @@ mod tests {
         );
     }
 
-    /// Where the UTC offset and the longitude sit on opposite sides of the
-    /// date line, sun events are still those of the local calendar day, and
-    /// a sunset-to-sunrise window holds from local midnight to sunrise.
     #[test]
     fn sun_events_follow_the_local_day_across_the_date_line() {
         let dark = window(
@@ -1201,8 +1095,6 @@ mod tests {
             ),
             Err(ScheduleError::LocationUnset)
         );
-        // No sunset or sunrise in Tromsø's polar night: the window has no
-        // edges, so it does not hold.
         assert_eq!(
             in_window(
                 &dark,
@@ -1220,7 +1112,6 @@ mod tests {
 
     #[test]
     fn weekdays_are_read_in_the_home_timezone() {
-        // Friday 13:00 UTC is already Saturday 01:00 in Auckland.
         let friday_afternoon_utc = utc(2026, 6, 19, 13, 0);
         assert_eq!(
             weekday_at(&home_in("Pacific/Auckland"), friday_afternoon_utc),
@@ -1234,7 +1125,6 @@ mod tests {
             weekday_at(&[], friday_afternoon_utc),
             Err(ScheduleError::TimezoneUnset)
         );
-        // Before the first period the timezone was unset.
         let late = vec![TimezonePeriod {
             timezone: "Europe/London".to_owned(),
             effective_from: utc(2026, 6, 20, 0, 0),

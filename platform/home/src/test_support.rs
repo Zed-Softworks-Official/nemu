@@ -1,7 +1,3 @@
-//! Test doubles for crates that test against a [`Home`] (behind the
-//! `test-support` feature). They stand in for the adapters and the host
-//! Updater exactly as an unconfigured MQTT client and a missing Updater
-//! socket behave, so tests see the same results they always have.
 
 use std::sync::Arc;
 
@@ -20,9 +16,6 @@ use crate::updater_control::{
     ReleaseStatus, SwitchChannelOutcome, UPDATER_UNAVAILABLE, UpdaterControl,
 };
 
-/// A [`CommandPublisher`] with no bridges configured: every publish fails
-/// as it would on an MQTT client with no bridge for the protocol, and
-/// cancelling a commission has nothing to cancel.
 #[derive(Debug, Default)]
 pub(crate) struct NullPublisher;
 
@@ -71,7 +64,6 @@ impl CommandPublisher for NullPublisher {
     }
 }
 
-/// A Command a [`RecordingPublisher`] was asked to publish.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PublishedCommand {
     pub protocol: Protocol,
@@ -80,12 +72,6 @@ pub struct PublishedCommand {
     pub command_id: String,
 }
 
-/// A [`CommandPublisher`] that records every Command it publishes, as an
-/// adapter that took them would. A test scripts a Command's outcome: a
-/// publish refused here ([`RecordingPublisher::refuse`]) ends `failed`
-/// (`mqtt_error`); after that, a state report confirms it, the adapter
-/// failing it fails it, and the ledger sweep leaves it `unconfirmed`.
-/// Everything else behaves as [`NullPublisher`].
 #[derive(Debug, Default)]
 pub struct RecordingPublisher {
     published: std::sync::Mutex<Vec<PublishedCommand>>,
@@ -93,12 +79,10 @@ pub struct RecordingPublisher {
 }
 
 impl RecordingPublisher {
-    /// The Commands published so far, oldest first.
     pub fn published(&self) -> Vec<PublishedCommand> {
         self.published.lock().unwrap().clone()
     }
 
-    /// Publishing `command_id` fails, as when MQTT is down.
     pub fn refuse(&self, command_id: &str) {
         self.refused.lock().unwrap().insert(command_id.to_string());
     }
@@ -156,8 +140,6 @@ impl CommandPublisher for RecordingPublisher {
     }
 }
 
-/// An [`UpdaterControl`] whose socket is missing: unavailable, and never in
-/// maintenance.
 #[derive(Debug, Default)]
 pub(crate) struct MissingUpdater;
 
@@ -194,8 +176,6 @@ impl UpdaterControl for MissingUpdater {
     }
 }
 
-/// A [`ServiceLogReader`] whose socket is missing: unavailable, as on a
-/// Home without the Log reader installed.
 #[derive(Debug, Default)]
 pub(crate) struct MissingLogReader;
 
@@ -221,20 +201,16 @@ impl ServiceLogReader for MissingLogReader {
     }
 }
 
-/// A History journal path no other test Home in this process shares.
 fn test_journal_path() -> std::path::PathBuf {
     test_file(crate::config::HISTORY_JOURNAL_FILE)
 }
 
-/// A file no other test uses.
 pub fn test_file(name: &str) -> std::path::PathBuf {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     std::env::temp_dir().join(format!("nemu-test-{}-{n}-{name}", std::process::id()))
 }
 
-/// The same Controller's monitor after Core restarts on `host`: what it
-/// kept in memory starts over, and its Health trend journal stays.
 pub fn system_restarted_on(
     system: &crate::system::SystemMonitor,
     host: Arc<dyn nemu_system::Host>,
@@ -242,8 +218,6 @@ pub fn system_restarted_on(
     system.restarted_on(host)
 }
 
-/// A host whose readings a test scripts. A reading left `None` is
-/// unavailable, as a missing sensor or file is on a real host.
 #[derive(Debug, Clone, Default)]
 pub struct HostScript {
     pub memory: Option<nemu_system::Memory>,
@@ -298,8 +272,6 @@ impl nemu_system::Host for FakeHost {
     }
 }
 
-/// A [`Home`] over `pool` with the doubles above, a fresh Controller
-/// identity named `controller_id`, no Account verifier, and the real host.
 pub fn home(pool: DbPool, controller_id: &str) -> Home {
     home_on_host(
         pool,
@@ -308,7 +280,6 @@ pub fn home(pool: DbPool, controller_id: &str) -> Home {
     )
 }
 
-/// [`home`] reading `host` instead of the real one.
 pub fn home_on_host(pool: DbPool, controller_id: &str, host: Arc<dyn nemu_system::Host>) -> Home {
     Home {
         db: pool.clone(),
@@ -362,12 +333,8 @@ pub fn home_on_host(pool: DbPool, controller_id: &str, host: Arc<dyn nemu_system
     }
 }
 
-/// The isolated test database, and the lock tests hold while they own its
-/// Membership and Access Client tables.
 pub use nemu_db::{HOME_TABLES, test_pool, unreachable_pool};
 
-/// Held by tests that sweep the Command ledger, since a sweep settles or
-/// deletes every Command in the shared test database.
 pub static COMMAND_LEDGER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn on_test_database(
@@ -383,17 +350,13 @@ async fn on_test_database(
         .expect("test database query");
 }
 
-/// Empties the Home's Memberships and Access Clients, with their replay
-/// windows, stored outcomes and tombstones, and forgets the identity epoch.
 pub async fn clear_memberships(pool: &DbPool) {
     use crate::db::schema::{access_clients, members, settings};
     use diesel::prelude::*;
 
     on_test_database(pool, |conn| {
-        // Replay windows and stored outcomes go with their Access Clients.
         diesel::delete(access_clients::table).execute(conn)?;
         diesel::delete(members::table).execute(conn)?;
-        // Deleting Access Clients tombstones them, and tests reuse key seeds.
         diesel::sql_query("TRUNCATE access_client_tombstones").execute(conn)?;
         diesel::delete(settings::table.find(crate::identity::IDENTITY_EPOCH_SETTING))
             .execute(conn)?;
@@ -402,7 +365,6 @@ pub async fn clear_memberships(pool: &DbPool) {
     .await;
 }
 
-/// Empties the Home's Rooms, with the component placements that pin them.
 pub async fn clear_rooms(pool: &DbPool) {
     use crate::db::schema::{component_rooms, rooms};
     use diesel::prelude::*;
@@ -415,7 +377,6 @@ pub async fn clear_rooms(pool: &DbPool) {
     .await;
 }
 
-/// Empties the Health trend, as on a Controller that has recorded nothing.
 pub async fn clear_health_trend(pool: &DbPool) {
     use crate::db::schema::{health_trend_samples, health_trend_service_events};
     use diesel::prelude::*;
@@ -428,8 +389,6 @@ pub async fn clear_health_trend(pool: &DbPool) {
     .await;
 }
 
-/// Returns the Health trend to how it stood at `at`, as a rollback
-/// returns PostgreSQL to the snapshot taken before an install.
 pub async fn roll_back_health_trend(pool: &DbPool, at: chrono::DateTime<chrono::Utc>) {
     use crate::db::schema::{health_trend_samples, health_trend_service_events};
     use diesel::prelude::*;
@@ -447,8 +406,6 @@ pub async fn roll_back_health_trend(pool: &DbPool, at: chrono::DateTime<chrono::
     .await;
 }
 
-/// Changes a Member's role behind the Controller's back, as another
-/// Controller process sharing the database would.
 pub async fn set_member_role(pool: &DbPool, user_id: &str, role: &str) {
     use crate::db::schema::members;
     use diesel::prelude::*;
@@ -463,8 +420,6 @@ pub async fn set_member_role(pool: &DbPool, user_id: &str, role: &str) {
     .await;
 }
 
-/// Sets when an Access Client was last seen, as if its last request came
-/// at `at`.
 pub async fn set_access_client_last_seen(
     pool: &DbPool,
     access_client_id: uuid::Uuid,
@@ -482,9 +437,6 @@ pub async fn set_access_client_last_seen(
     .await;
 }
 
-/// Asks for approval of a new Access Client, `label`, for `user_id`'s
-/// Membership, as a request made over the Relay will. Returns the approval
-/// ID.
 pub async fn request_approval(home: &Home, user_id: &str, label: &str, seed: u8) -> String {
     try_request_approval(home, user_id, label, seed)
         .await
@@ -492,9 +444,6 @@ pub async fn request_approval(home: &Home, user_id: &str, label: &str, seed: u8)
         .approval_id
 }
 
-/// [`request_approval`], returning the created request or Core's refusal.
-/// The new Access Client's keys come from `seed` as the Core fixture's
-/// `new_keys` makes them.
 pub async fn try_request_approval(
     home: &Home,
     user_id: &str,
@@ -519,8 +468,6 @@ pub async fn try_request_approval(
     .map_err(crate::error::Error::from)
 }
 
-/// Stores a full minute of readings at each of `at`, and a `wifi` status
-/// change at each of `changes`, as the sampler would have.
 pub async fn seed_health_trend(
     pool: &DbPool,
     at: Vec<chrono::DateTime<chrono::Utc>>,
@@ -564,8 +511,6 @@ pub async fn seed_health_trend(
     .await;
 }
 
-/// Deletes an Access Client's row without announcing it, as a revocation
-/// whose broadcast a listener missed.
 pub async fn delete_access_client_quietly(pool: &DbPool, access_client_id: uuid::Uuid) {
     use crate::db::schema::access_clients;
     use diesel::prelude::*;
@@ -578,16 +523,12 @@ pub async fn delete_access_client_quietly(pool: &DbPool, access_client_id: uuid:
     .await;
 }
 
-/// Announces `count` revocations of Access Clients nobody holds, enough to
-/// overflow a revocation listener that isn't reading.
 pub fn flood_revocations(home: &Home, count: usize) {
     for _ in 0..count {
         home.revocations.announce(uuid::Uuid::new_v4());
     }
 }
 
-/// Forgets the Home timezone and the Home location, so a test Home starts
-/// with neither set.
 pub async fn clear_home_timezone_and_location(pool: &DbPool) {
     use crate::db::schema::{home_location, home_timezone_periods};
     use diesel::prelude::*;
@@ -600,7 +541,6 @@ pub async fn clear_home_timezone_and_location(pool: &DbPool) {
     .await;
 }
 
-/// Deletes every Automation, with its runs, as on a Home that has none.
 pub async fn clear_automations(pool: &DbPool) {
     use crate::db::schema::{automation_runs, automations};
     use diesel::prelude::*;
@@ -613,13 +553,10 @@ pub async fn clear_automations(pool: &DbPool) {
     .await;
 }
 
-/// Records a run of the Automation, skipped as missed, so the Automation has
-/// a last run.
 pub async fn record_skipped_automation_run(pool: &DbPool, automation_id: uuid::Uuid) {
     record_skipped_automation_run_at(pool, automation_id, chrono::Utc::now()).await;
 }
 
-/// Records a run of the Automation due at `due_at`, skipped as missed.
 pub async fn record_skipped_automation_run_at(
     pool: &DbPool,
     automation_id: uuid::Uuid,
@@ -648,7 +585,6 @@ pub async fn record_skipped_automation_run_at(
     .await;
 }
 
-/// Has the Home keep `key` as its Recovery Key, as a First-Owner claim does.
 pub async fn keep_recovery_key(home: &Home, key: &crate::relay_crypto::recovery_key::RecoveryKey) {
     let bytes = *key.as_bytes();
     let controller_id = home.identity.controller_id.clone();

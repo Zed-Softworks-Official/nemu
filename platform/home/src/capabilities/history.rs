@@ -61,13 +61,10 @@ fn default_disk_floor(
     }
 }
 
-/// In-process admission policy. Postgres is consulted only by the flush loop.
 pub(super) struct HistoryGate {
     capacity: usize,
     recording_since: HashMap<CapabilityId, DateTime<Utc>>,
     pending_bounds: Vec<(CapabilityId, DateTime<Utc>)>,
-    /// Observation ids still waiting in a lane. Ids in `inflight` are reserved until the write
-    /// commits. A replay after a successful flush is dropped by the observation-key table.
     queued_ids: HashSet<(String, CapabilityId)>,
     inflight: HashSet<(String, CapabilityId)>,
     rate_window: HashMap<CapabilityId, VecDeque<DateTime<Utc>>>,
@@ -103,7 +100,6 @@ struct JournalSignals {
     open_untrusted: Option<DateTime<Utc>>,
 }
 
-/// Raw retention is the correction window. Older observations stay out of History.
 pub(super) fn outside_correction_window(
     kind: CapabilityKind,
     observed_at: DateTime<Utc>,
@@ -127,9 +123,6 @@ impl HistoryGate {
         Self::new(capacity, Arc::new(data_dir), Arc::default())
     }
 
-    /// A gate that stops admission when the filesystem under `data_dir` drops
-    /// below the disk floor, and reports its queue and disk-floor stops to
-    /// `status`.
     pub(super) fn new(
         capacity: usize,
         data_dir: Arc<super::history_budget::PostgresDataDir>,
@@ -304,7 +297,6 @@ impl HistoryGate {
             }
             if self.at_capacity() {
                 outcome.history = HistoryAdmissionOutcome::Rejected(HistoryRejection::QueueFull);
-                // Record the drop in memory. The flush loop journals it so admission does not fsync.
                 self.note_loss(
                     GapReason::QueueLoss,
                     GapScope::Capability(outcome.capability_id),

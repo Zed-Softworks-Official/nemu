@@ -1,17 +1,3 @@
-//! The Invitation outbox (ADR-0005, NEM-135).
-//!
-//! The Controller is the only Invitation authority. An Invitation is a
-//! pending Member, made by `invite_member`, which already checks the Owner.
-//! Every change to one lands in `invitation_outbox` from a trigger on
-//! `members`, in the same transaction: inviting (`pending`), accepting it at
-//! pairing (`accepted`) and deleting it first (`revoked`). Convex lists the
-//! pending ones to the invitee by email; it cannot make or change one.
-//!
-//! [`crate::pairing::outbox`] signs each row with the Controller's Ed25519
-//! identity key ([`crate::relay_crypto::invitation`]) and publishes it, as it
-//! does the Membership routing outbox. When the identity epoch changes, or
-//! the first time a Controller runs this code, it first enqueues every
-//! pending Invitation again, so Convex learns them under the current epoch.
 
 use std::future::Future;
 
@@ -25,10 +11,8 @@ use crate::relay_crypto::invitation::{
 };
 use crate::state::Home;
 
-/// The identity epoch whose pending Invitations are already in the outbox.
 pub const INVITATION_EPOCH_SETTING: &str = "invitation_epoch";
 
-/// Where signed Invitation projections go: Convex, or a fake in tests.
 pub trait InvitationSink: Send + Sync {
     fn publish(
         &self,
@@ -53,7 +37,6 @@ pub struct PendingRow {
     state: String,
 }
 
-/// The Invitation outbox.
 pub struct InvitationOutbox;
 
 impl Outbox for InvitationOutbox {
@@ -146,8 +129,6 @@ impl Outbox for InvitationOutbox {
     }
 }
 
-/// Signs and publishes up to one batch of pending Invitation changes.
-/// The tests' entry point; Core publishes through [`outbox::run_publisher`].
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn publish_pending(state: &Home, sink: &impl InvitationSink) -> Result<usize, String> {
     outbox::publish_pending::<InvitationOutbox>(state, ConvexDeployment::Production, sink).await

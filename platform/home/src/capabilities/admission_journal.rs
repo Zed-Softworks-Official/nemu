@@ -12,16 +12,12 @@ use super::CapabilityId;
 const MAX_FINALIZED_GAPS: usize = 64;
 const JOURNAL_HEADER: &str = "NEMU_HISTORY_JOURNAL 1";
 
-/// Recording-loss reasons stored on History gaps. `disk_floor` is included for
-/// NEM-26; this ticket finalizes the other three.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum GapReason {
     UntrustedTime,
     StorageFailure,
     QueueLoss,
     DiskFloor,
-    /// Downtime from a History backup snapshot until recording resumes.
-    /// Member-facing History still says only that a gap exists.
     Restore,
 }
 
@@ -48,7 +44,6 @@ impl GapReason {
     }
 }
 
-/// `Home` is stored as a null capability scope.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum GapScope {
     Home,
@@ -169,8 +164,6 @@ pub(crate) struct MemberHistoryProjection {
     pub(crate) reasons: Vec<MemberReason>,
 }
 
-/// Member-facing view of History health. Operational reason codes, queue state,
-/// onset, and disk detail stay on the Owner health type.
 pub(crate) fn project_member_history(health: &HistoryHealth) -> MemberHistoryProjection {
     let mut reasons = Vec::new();
     if !health.gaps.is_empty() {
@@ -394,8 +387,6 @@ impl AdmissionJournal {
         self.commit(snapshot)
     }
 
-    /// Removes queue-pressure and storage-failure provisionals. A successful
-    /// drain does not create a gap and does not lift a disk-floor suspension.
     pub(crate) fn clear_provisional(&mut self) -> Result<(), JournalError> {
         self.dismiss_reasons(&[GapReason::QueueLoss, GapReason::StorageFailure])
     }
@@ -845,9 +836,6 @@ pub(crate) fn write_fsynced(path: &Path, contents: &str) -> std::io::Result<()> 
     Ok(())
 }
 
-/// One Home's History admission health: the journal its flush loop opened, a
-/// disk-floor stop noted before that journal opened, and the latest queue
-/// snapshot. The gate and the flush loop write it; health readers read it.
 #[derive(Default)]
 pub(crate) struct AdmissionStatus {
     journal: Mutex<Option<Arc<Mutex<AdmissionJournal>>>>,
@@ -863,11 +851,6 @@ impl AdmissionStatus {
             .clone()
     }
 
-    /// Records a disk-floor admission stop for NEM-26.
-    ///
-    /// The note stays in memory. The History flush loop persists the
-    /// provisional gap, so this does not fsync and does not run on the Command
-    /// path's critical section beyond a mutex store.
     pub(crate) fn note_disk_floor(&self, onset: DateTime<Utc>) {
         if let Some(journal) = self.installed() {
             journal

@@ -1,10 +1,3 @@
-//! One UDP socket per local address, shared by every link of an endpoint.
-//!
-//! A packet from a remote address a link has already heard from goes to that
-//! link. A packet from a new remote address must be an ICE check whose
-//! USERNAME starts with a link's username fragment, and that address then
-//! belongs to the link, up to a few addresses per link. Every other packet
-//! is dropped.
 
 use std::collections::HashMap;
 use std::io;
@@ -20,8 +13,6 @@ use tokio::sync::mpsc;
 use tokio::task::AbortHandle;
 
 const RECV_BUFFER: usize = 2048;
-/// Remote addresses one link may learn. A browser has a handful of
-/// candidates; past this, checks from new addresses are dropped.
 const MAX_PEERS_PER_LINK: usize = 16;
 
 pub(crate) struct Packet {
@@ -52,11 +43,6 @@ impl Drop for Mux {
 }
 
 impl Mux {
-    /// Binds each configured address not bound yet, and returns the local
-    /// addresses links offer as host candidates. A wildcard address stands
-    /// for every current non-loopback interface address of its family.
-    /// A socket for an address no longer configured, such as one of an
-    /// interface that went away, is closed once no link offers it.
     pub(crate) fn listen(&self, bind: &[SocketAddr]) -> io::Result<Vec<SocketAddr>> {
         self.listen_on(&resolve(bind)?)
     }
@@ -109,7 +95,6 @@ impl Mux {
         })
     }
 
-    /// Claims `ufrag` for a link that offered `locals` as its candidates.
     pub(crate) fn register(
         &self,
         ufrag: String,
@@ -141,8 +126,6 @@ impl Mux {
     }
 }
 
-/// A link's claim on its username fragment and the remote addresses it has
-/// heard from, given up when the link ends.
 pub(crate) struct Registration {
     routes: Arc<Mutex<Routes>>,
     link: u64,
@@ -162,7 +145,6 @@ struct Routes {
     next_link: u64,
     ufrags: HashMap<String, Inbox>,
     peers: HashMap<(SocketAddr, SocketAddr), Inbox>,
-    /// The local addresses each link offered as candidates.
     locals: HashMap<u64, Vec<SocketAddr>>,
 }
 
@@ -200,8 +182,6 @@ impl Routes {
     }
 }
 
-/// The local username fragment an ICE check names: the part of its
-/// USERNAME before the colon.
 fn checked_ufrag(data: &[u8]) -> Option<String> {
     if !is_stun_message(data) {
         return None;

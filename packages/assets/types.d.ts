@@ -1,8 +1,3 @@
-/**
- * Portable asset module shape.
- * - Expo/Metro: numeric asset registry id
- * - Next.js: StaticImageData-compatible object
- */
 type NemuAssetModule =
     | number
     | {

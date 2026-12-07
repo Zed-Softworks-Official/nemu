@@ -11,17 +11,11 @@ import {
 } from '@nemu/protocol'
 import { z } from 'zod'
 
-/** What only an Owner may see of a running Update. */
 export type UpdateOwnerDetails = Pick<
     Update,
     'targetPlatformVersion' | 'previousPlatformVersion' | 'reason'
 >
 
-/**
- * The Update the Controller reports, as this client last heard it.
- * - `restarting`: an Update runs, but nothing reports its step right now.
- * - `unreachable`: nothing has answered for `UPDATE_SILENCE_LIMIT_MS`.
- */
 export type FollowedUpdate =
     | { phase: 'idle' }
     | {
@@ -30,7 +24,6 @@ export type FollowedUpdate =
           steps: UpdateStep[]
           step: UpdateStep
           stepProgress: StepProgress
-          /** Owners only, and only when the Controller sent them. */
           ownerDetails?: UpdateOwnerDetails
       }
     | { phase: 'restarting'; kind: UpdateKind }
@@ -40,23 +33,13 @@ export type FollowedUpdate =
 
 export const lastSeenUpdateSchema = z.object({
     kind: updateKindSchema,
-    /** Epoch milliseconds when the Controller last answered about it. */
     heardAt: z.number(),
-    /**
-     * Set while an accepted install or rollback has not yet been seen to
-     * start: epoch milliseconds when this client stops waiting for it.
-     */
     expectedUntil: z.number().optional(),
-    /** The Platform version before it, to tell when an older Controller finished. */
     platformVersion: z.string().optional(),
 })
 
 export type LastSeenUpdate = z.infer<typeof lastSeenUpdateSchema>
 
-/**
- * Keeps the last-seen Update per Home, so a client that restarts while Core
- * is down still knows an Update runs. Each app supplies its own store.
- */
 export interface UpdateMemoryStore {
     load(controllerId: string): Promise<LastSeenUpdate | null>
     save(controllerId: string, update: LastSeenUpdate | null): Promise<void>

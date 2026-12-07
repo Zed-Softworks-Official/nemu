@@ -66,7 +66,6 @@ pub struct UpdateDevice {
     pub updated_at: Option<DateTime<Utc>>,
 }
 
-/// An Access Client paired with CPace (ADR-0037).
 #[derive(Debug, Clone, Queryable, Selectable, Identifiable)]
 #[diesel(table_name = crate::schema::access_clients)]
 #[diesel(check_for_backend(diesel::pg::Pg))]

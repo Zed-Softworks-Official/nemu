@@ -1,12 +1,3 @@
-//! Device state fields: what each Device reports (observable fields) and
-//! what it accepts in a Command (settable fields).
-//!
-//! Core has no Command manifest, so this is built from what it already
-//! knows: the Device type, the limits its bridge reports from z2m
-//! `exposes`, the keys of its reported state, and its canonical
-//! Capabilities. Defaults match the ones clients use when a Device reports
-//! no limits (`@nemu/protocol` `device-limits.ts`). A settable field takes
-//! only absolute values: `ON` and `OFF`, never `TOGGLE`.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as JsonValue, json};
@@ -19,14 +10,11 @@ use crate::error::Result;
 use crate::members::require_active_member;
 use crate::state::Home;
 
-/// One top-level key of a Device's state.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StateField {
     pub name: String,
-    /// The Device reports it, so a State trigger or condition can watch it.
     pub observable: bool,
-    /// A Command can set it, so an action can name it.
     pub settable: bool,
     pub value: FieldValue,
 }
@@ -35,11 +23,9 @@ pub struct StateField {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum FieldValue {
     Boolean,
-    /// One of these exact values.
     Enum {
         values: Vec<String>,
     },
-    /// A number, within `range` when the Device has one.
     Numeric {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         range: Option<ValueRange>,
@@ -65,7 +51,6 @@ fn numeric(range: Option<ValueRange>, unit: Option<&str>) -> FieldValue {
     }
 }
 
-/// Readings a Device may report, observed only.
 const READINGS: [(&str, Option<ValueRange>, Option<&str>); 5] = [
     ("temperature", None, Some("°C")),
     ("local_temperature", None, Some("°C")),
@@ -74,9 +59,6 @@ const READINGS: [(&str, Option<ValueRange>, Option<&str>); 5] = [
     ("battery", Some(PERCENT), Some("%")),
 ];
 
-/// The setpoints a thermostat reports and takes, in °C, within the limits
-/// its bridge reports. Without them the Device keeps any value within its
-/// own.
 const SETPOINTS: [&str; 3] = [
     "occupied_heating_setpoint",
     "occupied_cooling_setpoint",
@@ -117,7 +99,6 @@ impl Fields {
         });
     }
 
-    /// A field a Command sets that the Device doesn't report back.
     fn add_set_only(&mut self, name: &str, value: FieldValue) {
         self.add(name, true, value);
         if let Some(field) = self.0.iter_mut().find(|field| field.name == name) {
@@ -126,8 +107,6 @@ impl Fields {
     }
 }
 
-/// The state fields of a Device of `device_type` with `limits`, its last
-/// `reported` state, and the canonical Capabilities it has.
 pub fn describe(
     device_type: DeviceType,
     limits: DeviceLimits,
@@ -153,8 +132,6 @@ pub fn describe(
     let mut fields = Fields::default();
 
     match device_type {
-        // A strip that reports only its outlets has no state of its own to
-        // watch, but setting `state` switches every outlet.
         DeviceType::Strip if !outlets.is_empty() && !reports("state") => {
             fields.add_set_only("state", values(&["ON", "OFF"]));
         }
@@ -193,7 +170,6 @@ pub fn describe(
                 fields.add(setpoint, true, numeric(range, Some("°C")));
             }
         }
-        // A thermostat that names no modes is watched in the one it reports.
         match (&limits.system_modes, reported_str("system_mode")) {
             (Some(modes), _) => fields.add(
                 "system_mode",
@@ -234,11 +210,8 @@ pub fn describe(
     fields.0
 }
 
-/// The field a strip's outlet is set and watched by: `outlet_<id>`, for the
-/// outlet's Component id.
 const OUTLET_PREFIX: &str = "outlet_";
 
-/// Each outlet a strip reports in its nested `outlets`, as `(field, state)`.
 fn outlets(state: &Map<String, JsonValue>) -> Vec<(String, JsonValue)> {
     let Some(JsonValue::Array(outlets)) = state.get("outlets") else {
         return Vec::new();
@@ -256,9 +229,6 @@ fn outlets(state: &Map<String, JsonValue>) -> Vec<(String, JsonValue)> {
         .collect()
 }
 
-/// A Device's reported state as its state fields: the top-level keys, with
-/// a strip's nested `outlets` as one `outlet_<id>` field each. State
-/// triggers and conditions read these values.
 pub fn field_values(state: &JsonValue) -> Map<String, JsonValue> {
     let Some(state) = state.as_object() else {
         return Map::new();
@@ -272,10 +242,6 @@ pub fn field_values(state: &JsonValue) -> Map<String, JsonValue> {
     values
 }
 
-/// The Command payload that carries out an action's `payload`. A strip's
-/// adapter takes one outlet per Command as `{ outlet, state }`, so an
-/// action that sets an outlet sets only that one; anything else is sent as
-/// it is.
 pub fn command_payload(payload: &Map<String, JsonValue>) -> JsonValue {
     if let [(field, value)] = payload.iter().collect::<Vec<_>>()[..]
         && let Some(outlet) = field.strip_prefix(OUTLET_PREFIX)
@@ -285,13 +251,10 @@ pub fn command_payload(payload: &Map<String, JsonValue>) -> JsonValue {
     JsonValue::Object(payload.clone())
 }
 
-/// Whether `field` names one outlet of a strip.
 pub(crate) fn is_outlet_field(field: &str) -> bool {
     field.starts_with(OUTLET_PREFIX)
 }
 
-/// The state fields of the Device `device_id`, or `None` when the Home has
-/// no such Device.
 pub async fn state_fields(home: &Home, device_id: Uuid) -> Option<Vec<StateField>> {
     let device = home.registry.get(device_id).await?;
     let limits = home.registry.limits(device_id).await;
@@ -314,7 +277,6 @@ pub async fn state_fields(home: &Home, device_id: Uuid) -> Option<Vec<StateField
         reported.as_ref(),
         &kinds,
     ));
-    // One field per component, so a strip's outlets each have their own.
     for capability in components {
         let (_, unit) = capability_field(capability.kind);
         let name = capability_field_name(capability);
@@ -323,9 +285,6 @@ pub async fn state_fields(home: &Home, device_id: Uuid) -> Option<Vec<StateField
     Some(fields.0)
 }
 
-/// The Device state field a canonical Capability is watched by: its kind
-/// (`power`), or `<kind>_<componentId>` for one component of the Device,
-/// such as one outlet of a strip.
 pub(crate) fn capability_field_name(capability: &CapabilityState) -> String {
     let (name, _) = capability_field(capability.kind);
     match &capability.physical_scope {
@@ -334,8 +293,6 @@ pub(crate) fn capability_field_name(capability: &CapabilityState) -> String {
     }
 }
 
-/// A Capability's current value in its field's unit (energy in kWh), or
-/// `None` when it has none.
 pub(crate) fn capability_reading(capability: &CapabilityState) -> Option<f64> {
     if !matches!(capability.availability, Availability::Available) {
         return None;
@@ -348,7 +305,6 @@ pub(crate) fn capability_reading(capability: &CapabilityState) -> Option<f64> {
     })
 }
 
-/// One Device's state fields, as `listDeviceStateFields` lists them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceStateFields {
@@ -356,14 +312,11 @@ pub struct DeviceStateFields {
     pub fields: Vec<StateField>,
 }
 
-/// The `deviceStateFields` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DeviceStateFieldsList {
     pub devices: Vec<DeviceStateFields>,
 }
 
-/// Any Membership reads every Device's state fields, so an Automation
-/// editor offers only what each Device reports and accepts.
 pub async fn list_state_fields_for_client(
     home: &Home,
     auth: &AuthenticatedClient,
@@ -379,7 +332,6 @@ pub async fn list_state_fields_for_client(
     ids.sort();
     let mut devices = Vec::with_capacity(ids.len());
     for device_id in ids {
-        // A Device that left since the list was read is simply left out.
         if let Some(fields) = state_fields(home, device_id).await {
             devices.push(DeviceStateFields { device_id, fields });
         }

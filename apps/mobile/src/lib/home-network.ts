@@ -7,26 +7,14 @@ export type NetworkReader = Pick<
     'getNetworkStateAsync' | 'getIpAddressAsync' | 'addNetworkStateListener'
 >
 
-/**
- * The subnet this phone last reached each Home's Controller from, so a
- * restarted app can still tell. Forgetting a Home clears its entry.
- */
 export type HomeSubnetStore = {
     get(controllerId: string): string | null
     set(controllerId: string, subnet: string): void
     clear(controllerId: string): void
 }
 
-/**
- * Whether this phone is on the Home network. The phone only knows the
- * Controller by host name, so it remembers its own subnet from the last
- * time it reached the Controller over LAN, per Home in `subnets`, and
- * compares against that. Without an active Home it can't tell.
- */
 export type HomeNetwork = {
-    /** Call while the Controller answers over LAN. */
     remember: () => Promise<void>
-    /** Calls `listener` whenever the phone's network changes; returns the unsubscribe. */
     onChange: (listener: () => void) => () => void
     check: () => Promise<HomeNetworkReach>
 }
@@ -77,10 +65,8 @@ export function createHomeNetwork(
     }
 }
 
-/** The LAN this phone is on, `off` when on none, `unknown` when it can't tell. */
 type LocalLan = { subnet: string } | 'off' | 'unknown'
 
-/** The /24 an IPv4 address is on, which is what most home routers hand out. */
 function ipv4Subnet(address: string): string | null {
     const octets = address.split('.')
     if (octets.length !== 4 || address === '0.0.0.0') return null

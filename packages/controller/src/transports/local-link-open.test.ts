@@ -1,5 +1,3 @@
-// The app's Local link: a plain WebSocket to Core's `/link` route.
-
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { ConvexReactClient } from 'convex/react'

@@ -18,8 +18,6 @@ import { useEffect } from 'react'
 
 import { DevicesView, RoomsView } from '~/components/control-surface'
 
-// The drawer animates with Reanimated, whose Jest mock can't load under
-// Reanimated 4.7. Render its content and scene without the animation.
 jest.mock('react-native-drawer-layout', () => {
     const { createContext } = require('react')
     const { View } = require('react-native')
@@ -63,16 +61,10 @@ function CaptureReprobe() {
     return null
 }
 
-/** Native tabs mount every tab; show a tab's list only while it is active. */
 function OnTab({ tab, children }: { tab: string; children: React.ReactNode }) {
     return useSegments().includes(tab as never) ? children : null
 }
 
-/**
- * The signed-in route tree with its real layouts and the real Device sheet
- * route. Only the tab roots are stand-ins: they show the same lists without
- * the greeting, which needs Clerk.
- */
 function routes(controller: FakeController) {
     const accessClientKeyStore = fakeAccessClientKeyStore({
         [controller.controllerId]: 'phone-access-client',
@@ -106,7 +98,6 @@ function routes(controller: FakeController) {
     }
 }
 
-/** The list behind an open sheet is hidden from accessibility, not gone. */
 const behind = { includeHiddenElements: true }
 
 const button = (name: string | RegExp) => screen.getByRole('button', { name })
@@ -195,7 +186,6 @@ describe.each([
             '[deviceId]',
         ])
         await screen.findByLabelText('Device name')
-        // Every control the Device supports, not only its power toggle.
         expect(screen.getByLabelText('Reading Lamp Brightness')).toBeTruthy()
         expect(controller.commands).toEqual([])
     })
@@ -256,7 +246,6 @@ describe.each([
         expect(controller.setupRequests).toEqual([
             { type: 'renameDevice', via },
         ])
-        // The Room list behind the sheet has the new name too.
         await waitFor(() =>
             expect(
                 within(
@@ -372,7 +361,6 @@ describe.each([
         await act(() => reprobe())
 
         await screen.findByText('Showing the last known state')
-        // Same layout: the edit in progress and the confirmation stay.
         expect(screen.getByLabelText('Device name').props.value).toBe(
             'Sofa Lamp'
         )
@@ -433,7 +421,6 @@ describe('the Device lists', () => {
         expect(screen.queryByRole('button', { name: /^Set up/ })).toBeNull()
         expect(screen.queryByLabelText('Device name')).toBeNull()
         expect(screen.queryByRole('button', { name: /Remove/ })).toBeNull()
-        // Level controls are in the sheet, not on the card.
         expect(screen.queryByLabelText('Reading Lamp Brightness')).toBeNull()
     })
 

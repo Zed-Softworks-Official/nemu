@@ -1,5 +1,3 @@
-/** What the adapter consumes, by topic under the base topic. */
-
 export type Payload = Record<string, unknown>
 
 export type Incoming =
@@ -56,7 +54,6 @@ function parseObject(payload: string): Payload {
     }
 }
 
-/** The request's `transaction`, echoed on its response. */
 export function transactionOf(payload: Payload): string | undefined {
     return typeof payload.transaction === 'string'
         ? payload.transaction

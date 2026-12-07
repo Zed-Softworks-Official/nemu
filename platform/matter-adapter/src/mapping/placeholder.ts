@@ -1,9 +1,3 @@
-/**
- * A node in the fabric whose attributes map to no Device yet, for example one
- * that joined the fabric but failed before its first read. It still appears in
- * the inventory, so a Device in the fabric is never missing from the Home.
- * Ported from the Rust adapter's `placeholder_device`.
- */
 import type { AttributeSnapshot, NodeId } from '../attributes.ts'
 import { type EndpointDevice, mapNodeWithFallback } from './node.ts'
 
@@ -26,7 +20,6 @@ export function isPlaceholder(device: EndpointDevice): boolean {
     )
 }
 
-/** The node's Devices (with the Rust fallback), or its placeholder when none map. */
 export function mapNodeOrPlaceholder(
     nodeId: NodeId,
     snapshot: AttributeSnapshot

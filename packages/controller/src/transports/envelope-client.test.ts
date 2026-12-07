@@ -1,7 +1,3 @@
-// The envelope client over a carrier other than the Relay: a fake Local
-// link with a maximum message size, in front of the fake mailbox's
-// sealing Controller.
-
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { ApiError, NOT_CONNECTED_ERROR_CODE } from '@nemu/protocol'
@@ -368,8 +364,6 @@ describe('An Access Client on two carriers', () => {
                 await local.getRooms()
                 await relay.getRooms()
             }
-            // A counter reused across carriers would be refused as a replay
-            // and sent again: one open per request means none was.
             assert.equal(controller.refusals, 0)
             assert.equal(
                 controller.opened.filter((m) => m.type === 'getRooms').length,

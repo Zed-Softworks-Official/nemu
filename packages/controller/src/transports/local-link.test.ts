@@ -3,7 +3,6 @@ import { afterEach, describe, it } from 'node:test'
 import type { LinkPipeEvents } from './local-link.ts'
 import { LocalLink } from './local-link.ts'
 
-/** A Local link over a pipe the test speaks for Core on. */
 function linkToCore(
     options: { handshakeTimeoutMs?: number; holdMs?: number } = {}
 ) {

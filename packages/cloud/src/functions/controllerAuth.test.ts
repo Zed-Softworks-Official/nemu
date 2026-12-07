@@ -1,9 +1,3 @@
-// NEM-134: Controllers authenticate to Convex with a signed challenge
-// (ADR-0009). Registration binds a Controller ID to the first key that
-// registers it, a Controller session needs a signature over a fresh,
-// single-use Convex nonce, and every other Controller endpoint accepts only
-// that session.
-
 import rateLimiter from '@convex-dev/rate-limiter/test'
 import {
     b64urlDecode,
@@ -160,10 +154,6 @@ async function sessionBody(
     }
 }
 
-/**
- * The Controller has signed a Membership routing projection under
- * `identityEpoch`, as a restored Home does for every Membership.
- */
 async function publishedUnderEpoch(t: TestConvex, identityEpoch: number) {
     await t.run(async (ctx) => {
         await ctx.db.insert('membershipRoutes', {

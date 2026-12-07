@@ -1,12 +1,3 @@
-// `@nemu/protocol/relay-crypto`: end-to-end Relay crypto (ADR-0001), the
-// signed start and sealed pair request of local pairing (ADR-0039), and
-// CPace for the Recovery Key (ADR-0037). Pure JS on @noble, so it runs on Hermes with no
-// WASM and no Node crypto; randomness comes from `crypto.getRandomValues`,
-// which React Native gets from expo-crypto.
-//
-// Core's `relay_crypto` module is the Rust twin. Both are checked against
-// `testdata/relay-crypto/vectors.json`.
-
 export {
     b64urlDecode,
     b64urlEncode,

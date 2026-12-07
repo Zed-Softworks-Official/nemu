@@ -1,17 +1,3 @@
-//! The Controller's side of the Recovery Key (ADR-0012, ADR-0050).
-//!
-//! The First-Owner claim makes the Recovery Key ([`create_on`]) in the
-//! claim's transaction and hands it back once, for the pair reply to carry.
-//! An Owner on a Local link can replace it ([`replace_recovery_key`]): to
-//! make a Home's first one, if it was claimed before Recovery Keys existed;
-//! after the claim's reply was lost; or after losing the paper copy.
-//!
-//! The Controller keeps two things derived from it: the Owner-recovery
-//! derivation, the CPace password of Recovery Key recovery, and the public
-//! half of the Backup-wrap derivation, which each Backup key generation is
-//! wrapped to (`backup_key`). Neither can be turned back into the Recovery
-//! Key or into the Backup-wrap derivation's private half, so nothing the
-//! Controller keeps unlocks a backup wrapped to the Recovery Key.
 
 use diesel::PgConnection;
 use serde::Serialize;
@@ -25,12 +11,8 @@ use crate::relay_crypto::recovery_key::{OwnerRecoverySecret, RecoveryKey};
 use crate::relay_crypto::wire::{b64url_decode_32, b64url_encode};
 use crate::state::{DbPool, Home};
 
-/// Settings key holding the Owner-recovery derivation, base64url.
 pub const OWNER_RECOVERY_SECRET_SETTING: &str = "owner_recovery_secret";
 
-/// Makes the Home's Recovery Key and keeps what the Controller keeps of it,
-/// inside the First-Owner claim's transaction. A claim after an OS-level
-/// reset replaces whatever Recovery Key the Home had before.
 pub(crate) fn create_on(
     conn: &mut PgConnection,
     controller_id: &str,
@@ -40,9 +22,6 @@ pub(crate) fn create_on(
     Ok(key)
 }
 
-/// Keeps `key`'s Owner-recovery derivation as the Recovery Key check, and
-/// starts a Backup key generation wrapped to its Backup-wrap derivation
-/// (the first, if there is none).
 pub(crate) fn keep_on(
     conn: &mut PgConnection,
     controller_id: &str,
@@ -56,7 +35,6 @@ pub(crate) fn keep_on(
     crate::backup_key::wrap_new_generations_to_on(conn, controller_id, key)
 }
 
-/// What the Controller checks a Recovery Key against, if the Home has one.
 pub(crate) async fn owner_recovery_secret(
     pool: &DbPool,
 ) -> Result<Option<OwnerRecoverySecret>, String> {
@@ -70,19 +48,12 @@ pub(crate) async fn owner_recovery_secret(
         .transpose()
 }
 
-/// A new Recovery Key, to show the Owner once.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplacedRecoveryKey {
     recovery_key: String,
 }
 
-/// Makes a new Recovery Key for an Owner on a Local link (the request is
-/// Local-link-only). From then on only it authorizes Owner recovery and
-/// unwraps the current Backup key, a new generation. Backup files made
-/// before still carry the old wrap, so they open with the old Recovery Key
-/// or an Owner device, and Cloud backup replaces its own under the new
-/// generation.
 pub async fn replace_recovery_key(
     state: &Home,
     auth: &AuthenticatedClient,
@@ -114,8 +85,6 @@ pub async fn replace_recovery_key(
     })
 }
 
-/// The audit record of a replacement: who made it and from which Access
-/// Client. The key itself never goes in the audit log.
 fn replacement_audit(auth: &AuthenticatedClient) -> AuditWrite {
     AuditWrite {
         kind: AuditKind::RecoveryKeyReplacement,

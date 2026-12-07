@@ -58,7 +58,6 @@ describe('credentials on the web target', () => {
                 .createSecureHomeListStore('user_alice')
                 .set([{ controllerId: lake, name: 'Lake' }])
 
-            // Written to the web store, not to the native keychain.
             expect(storage.getItem('nemu.user_alice.active-home')).toBe(lake)
             expect(
                 credentials.createSecureActiveHomeStore('user_alice').get()

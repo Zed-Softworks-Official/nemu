@@ -1,9 +1,3 @@
-/**
- * Matter session: the only module that imports matter.js. It holds the Home's
- * Matter fabric under the data directory and offers everything else the
- * adapter needs in Nemu terms: node IDs, endpoints, cluster and attribute IDs,
- * and JSON values.
- */
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
@@ -30,14 +24,11 @@ import { attestationDecision, type Finding } from './attestation.ts'
 import { toJson } from './values.ts'
 
 export interface SessionOptions {
-    /** The fabric and node storage live here. */
     dataDir: string
     paaDir: string
     cdDir: string
     allowTestCertificates: boolean
-    /** UDP port the controller listens on; 0 lets the OS choose. */
     port?: number
-    /** BLE commissioning on this HCI adapter; leave out to stay on-network only. */
     ble?: { hciId: number }
     log: Log
 }
@@ -48,32 +39,20 @@ export interface WifiCredentials {
 }
 
 export interface CommissionRequest {
-    /** Manual pairing code (digits, dashes allowed) or `MT:` QR payload. */
     code: string
-    /** Aborting it cancels the attempt. */
     signal?: AbortSignal
-    /**
-     * Home Wi-Fi to give the Device. With it the attempt discovers over BLE as
-     * well as on the network; without it, on the network only.
-     */
     wifi?: WifiCredentials
 }
 
-/** Attribute values that changed, keyed `endpoint/cluster/attribute`. */
 export type AttributeChanges = Record<string, unknown>
 
 export interface MatterSession {
     start(): Promise<void>
     close(): Promise<void>
-    /** Nodes in the fabric, ascending. */
     nodeIds(): NodeId[]
-    /** Every attribute the node last reported, or undefined if it is unknown. */
     snapshot(nodeId: NodeId): AttributeSnapshot | undefined
-    /** Whether a pairing code decodes, so a bad one is refused before the ack. */
     isPairingCode(code: string): boolean
-    /** Whether a Bluetooth adapter is ready for commissioning. */
     bleAvailable(): boolean
-    /** Commissions a Device onto the fabric and returns its node ID. */
     commission(request: CommissionRequest): Promise<NodeId>
     invoke(
         nodeId: NodeId,
@@ -82,44 +61,23 @@ export interface MatterSession {
         command: number,
         fields?: Record<string, unknown>
     ): Promise<void>
-    /** Attribute reports from any node, as they arrive. */
     onAttributes(
         listener: (nodeId: NodeId, changes: AttributeChanges) => void
     ): void
-    /**
-     * Whether the node answers: true once connected, false once a connection
-     * was lost or never came, undefined before the first attempt settles.
-     */
     reachable(nodeId: NodeId): boolean | undefined
-    /** Each time a node becomes reachable or unreachable. */
     onReachability(listener: (nodeId: NodeId, reachable: boolean) => void): void
-    /**
-     * Takes the node off the fabric. A reachable node is decommissioned; one
-     * that is unreachable, or does not confirm, is forgotten locally (it may
-     * then need a factory reset to join another fabric).
-     */
     remove(nodeId: NodeId): Promise<'decommissioned' | 'forgotten'>
 }
 
-/** How long start waits for known nodes' endpoints to load from storage. */
 const SEED_TIMEOUT_MS = 10_000
 
-/** How long a reachable node gets to confirm it left the fabric. */
 const DECOMMISSION_TIMEOUT_MS = 20_000
 
-/**
- * The longest a node may stay silent on its subscription. matter.js notices a
- * node is gone only when the subscription times out (this plus two response
- * times), and its default for a Wi-Fi node is a minute or more. A mains-powered
- * Device that reboots within that window resumes its subscription unnoticed,
- * so it would never show as unavailable (user stories 16 and 17).
- */
 const SUBSCRIPTION_CEILING = Seconds(20)
 const DEFAULT_SUBSCRIPTION = { maxIntervalCeiling: SUBSCRIPTION_CEILING }
 
 export class PairingCodeError extends Error {}
 
-/** Decodes a pairing code into what discovery needs. Exported for tests. */
 export function decodePairingCode(
     raw: string
 ):
@@ -148,8 +106,6 @@ export function decodePairingCode(
 
 type Controller = ServerNode
 type Peer = Controller['peers'] extends Iterable<infer P> ? P : never
-// Endpoints and behavior types are reached dynamically; matter.js types them
-// per cluster, which the adapter's cluster-ID interface deliberately avoids.
 // biome-ignore lint/suspicious/noExplicitAny: see above
 type AnyEndpoint = any
 
@@ -238,8 +194,6 @@ class MatterJsSession implements MatterSession {
             ...identifier,
             ...(overBle && request.wifi
                 ? {
-                      // BLE and mDNS discovery run side by side; a Device
-                      // already on the network skips the Wi-Fi steps.
                       discoveryCapabilities: { ble: true },
                       wifiNetwork: {
                           wifiSsid: request.wifi.ssid,
@@ -249,7 +203,6 @@ class MatterJsSession implements MatterSession {
                 : {}),
             timeout: Seconds(120),
             abort: request.signal,
-            // Options rather than a built request; matter.js merges them.
             defaultSubscription: DEFAULT_SUBSCRIPTION as AnyEndpoint,
             onAttestationFailure: (findings: readonly Finding[]) => {
                 const decision = attestationDecision(
@@ -337,12 +290,6 @@ class MatterJsSession implements MatterSession {
         return 'forgotten'
     }
 
-    /**
-     * matter.js installs a known node's endpoints from storage after start.
-     * Until it has, the node's snapshot holds only its root endpoint and would
-     * map to a placeholder, so start waits for that (for a while: a node that
-     * was never read has nothing to install).
-     */
     async #seeded(peers: Peer[]): Promise<void> {
         const pending = peers.filter((peer) => !peer.lifecycle.isSeeded)
         if (pending.length === 0) return
@@ -366,7 +313,6 @@ class MatterJsSession implements MatterSession {
         }
     }
 
-    /** Nodes commissioned before the ceiling was set get it on start. */
     async #useDefaultSubscription(peer: Peer): Promise<void> {
         const network = (peer as AnyEndpoint).state.network
         const current = network?.defaultSubscription?.maxIntervalCeiling
@@ -424,13 +370,8 @@ class MatterJsSession implements MatterSession {
         }
     }
 
-    /**
-     * Registers matter.js BLE (noble over HCI) when the host has an adapter.
-     * The import is dynamic so a host without Bluetooth never loads noble.
-     */
     async #installBle(environment: Environment): Promise<boolean> {
         const ble = this.options.ble
-        // matter.js also reads MATTER_BLE_ENABLE itself; this decision wins.
         environment.vars.set('ble.enable', false)
         if (!ble) return false
         try {
@@ -447,7 +388,6 @@ class MatterJsSession implements MatterSession {
         }
     }
 
-    /** Loads the production roots from the existing root folders (DER files). */
     async #installTrustStore(environment: Environment): Promise<void> {
         const service = new DclCertificateService(environment, {
             offline: true,
@@ -511,7 +451,6 @@ async function derFiles(dir: string): Promise<Uint8Array[]> {
     )
 }
 
-/** Disconnected means not started yet (or disabled), so it says nothing. */
 function reachability(state: NodeConnectionState): boolean | undefined {
     if (state === NodeConnectionState.Connected) return true
     if (state === NodeConnectionState.Disconnected) return undefined
@@ -570,7 +509,6 @@ function snapshotOf(peer: Peer): AttributeSnapshot {
     return snapshot
 }
 
-/** Named attribute values of one cluster, re-keyed by attribute ID. */
 function attributeValues(
     endpoint: number,
     cluster: AnyEndpoint,

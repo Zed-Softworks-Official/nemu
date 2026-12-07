@@ -12,7 +12,6 @@ import {
     bridgeStateSchema,
 } from './bridge.ts'
 
-/** A plug's power Capability as the Rust Matter adapter publishes it (golden). */
 const powerIdentity = {
     componentPath: [],
     device: { externalId: '2', protocol: 'matter' },
@@ -93,7 +92,6 @@ describe('bridge Capability payloads', () => {
     })
 })
 
-/** What the Rust Matter adapter publishes for a plug (golden/matter-mqtt.json). */
 const plug = {
     definition: {
         description: 'Matter on/off plug-in unit (Nemu Harness)',

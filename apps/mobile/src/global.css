@@ -5,10 +5,6 @@
 @import "nativewind/theme";
 @import "@nemu/ui/tokens.css";
 
-/*
- * Manrope is loaded via useFonts in the root layout.
- * RN needs one family name per weight (font-bold alone won't switch files).
- */
 @theme {
     --font-sans: "Manrope_400Regular";
     --font-sans-medium: "Manrope_500Medium";
@@ -16,10 +12,6 @@
     --font-sans-bold: "Manrope_700Bold";
 }
 
-/*
- * Mobile is dark-only. Override the light `:root` values from tokens.css.
- * Also re-assert Manrope after nativewind/theme (it sets System on iOS/Android).
- */
 :root {
     --font-sans: "Manrope_400Regular";
     --font-sans-medium: "Manrope_500Medium";

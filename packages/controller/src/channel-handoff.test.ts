@@ -106,12 +106,10 @@ describe('Approving a Channel handoff', () => {
 
             assert.equal(grant.controllerId, HOME_A)
             assert.equal(home.accepts(grant.accessClientId), true)
-            // The approver's pinned key, from `fakeAccessClientKeyStore`.
             assert.equal(
                 grant.controllerSigningKey,
                 b64urlEncode(new Uint8Array(32).fill(1))
             )
-            // The fake Controller's placeholder signed encryption key.
             assert.equal(
                 grant.controllerEncryptionKey,
                 b64urlEncode(new Uint8Array(32).fill(2))

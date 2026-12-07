@@ -1,14 +1,4 @@
 #!/usr/bin/env node
-/**
- * Generate an ES256 keypair + JWKS for controller session JWTs.
- *
- * - Writes public JWKS to packages/cloud/src/lib/controller.jwks.json (commit this)
- * - Prints CONTROLLER_JWT_PRIVATE_KEY to set on the Convex deployment (do not commit)
- *
- * Usage (from repo root or packages/cloud):
- *   node scripts/generate-controller-jwt.mjs
- *   pnpm --filter @nemu/cloud exec node ../../scripts/generate-controller-jwt.mjs
- */
 
 import { randomBytes } from 'node:crypto'
 import { writeFileSync } from 'node:fs'

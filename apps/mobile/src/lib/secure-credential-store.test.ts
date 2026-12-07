@@ -45,7 +45,6 @@ describe('Access Client keys in the secure store', () => {
         const signature = await record?.keys.signer.sign(utf8Encode('hi'))
         expect(signature).toHaveLength(64)
 
-        // Another Account on the same phone, or another Home, gets nothing.
         expect(
             await createSecureAccessClientKeyStore('user_bob').load(LAKE)
         ).toBeNull()
@@ -53,7 +52,6 @@ describe('Access Client keys in the secure store', () => {
     })
 
     it('treats an alpha bearer token as not paired and deletes it', async () => {
-        // Where alpha builds kept the token for this Account and Home.
         const legacy = `nemu.user_alice.access-client.${LAKE}`
         SecureStore.setItem(legacy, JSON.stringify({ clientToken: 'nemu_old' }))
         const store = createSecureAccessClientKeyStore('user_alice')

@@ -14,8 +14,6 @@ import {
 } from 'expo-router/testing-library'
 import { StyleSheet } from 'react-native'
 
-// The drawer animates with Reanimated, whose Jest mock can't load under
-// Reanimated 4.7. Render its content and scene without the animation.
 jest.mock('react-native-drawer-layout', () => {
     const { createContext } = require('react')
     const { View } = require('react-native')

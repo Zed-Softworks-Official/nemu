@@ -1,9 +1,3 @@
-// The signed Local link answer against the shared vectors. Core's
-// `relay_crypto::local_link_answer` signs the same inputs. To regenerate the
-// fixture after a deliberate format change, run `NEMU_WRITE_VECTORS=1 pnpm
-// test`, then `pnpm exec biome format --write testdata`, then Core's
-// `cargo test local_link_answer`.
-
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { describe, it } from 'node:test'

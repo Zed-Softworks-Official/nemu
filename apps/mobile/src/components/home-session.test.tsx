@@ -61,7 +61,6 @@ function Session() {
 function setup(options?: {
     selected?: string
     controller?: FakeController
-    /** Runs inside pairing, before the fake Controller pairs this phone. */
     pairStep?: (progress: LocalPairingProgress) => Promise<void>
 }) {
     const controller =
@@ -87,15 +86,12 @@ function setup(options?: {
         typedAddressStore: createMemoryTypedAddressStore(),
         lastHostStore: createMemoryTypedAddressStore(),
         network: fakePhoneNetwork(controller),
-        // mDNS finds the Home's address; its Local link carries the
-        // handshakes `pairOnLink` stands in for.
         browseLan: async () => [{ host: '192.168.1.20' }],
         openLink: async () => idleLocalLink(),
         connectors: {
             ...fakeControllerConnectors(controller),
             openLocalLink: noLocalLink,
         },
-        // Whichever address pairing asks, this Home answers.
         identify: async () => {
             if (!controller.lanReachable) {
                 throw new Error('Network Error')
@@ -216,7 +212,6 @@ describe('Access Client pairing', () => {
         const view = await startPairing(tree)
         await screen.findByText('Paired')
 
-        // Recording the Membership reloads `listMine` with new objects.
         await view.rerender(tree([{ ...LAKE }]))
         expect(screen.getByText('Paired')).toBeTruthy()
     })
@@ -330,16 +325,12 @@ describe('Returning to a paired Home', () => {
         services.typedAddressStore.set('lake', '192.168.1.50')
         services.browseLan = async () => [
             { host: '192.168.1.20' },
-            // mDNS ties this one to another Controller: it is not tried.
             { host: '192.168.1.21', controllerId: 'studio' },
         ]
         services.openLink = async (url) => {
             linkUrls.push(url)
             throw new Error('refused')
         }
-        // The Controller answers on the LAN, but only Local links and the
-        // Relay are the app's paths to it.
-        // Every address the phone asks answers as this Home.
         services.identify = async () => controller.identity()
         services.connectors = {
             createRelayTransport: fake.createRelayTransport,
