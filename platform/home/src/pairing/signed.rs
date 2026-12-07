@@ -8,9 +8,9 @@
 //!    anything secret.
 //! 2. [`pair`]: open the sealed request against that run, refuse tombstoned
 //!    keys, verify the `nemu-pairing` token, resolve the Account's authority,
-//!    then bind the keys and issue the Access grant, or, for an existing
-//!    Member who is not an Owner, create an Access Client approval request
-//!    (`approvals`).
+//!    then bind the keys and issue the Access grant. Every authority binds
+//!    at once: pairing runs only on a Local link, where the Account and LAN
+//!    presence are enough (ADR-0039).
 //!
 //! Runs share [`super::exchange::PairingRuns`] with CPace, so they have the
 //! same TTL and cap. Each run takes one request, which consumes it: a
@@ -21,10 +21,8 @@ use diesel::Connection;
 use uuid::Uuid;
 
 use crate::account_proof::{AccountIdentity, AccountProofRefusal};
-use crate::db::models::Member;
 use crate::error::{Error, Result};
 use crate::members::{PairingAuthority, PairingError, resolve_pairing_authority_on};
-use crate::pairing::approvals::{self, CreatedApproval, NewApproval};
 use crate::pairing::exchange::{
     AccessClientBinding, PairedAccessClient, bind_access_client_on, grant_for, run_not_found,
     tombstoned_keys,
@@ -37,21 +35,15 @@ use crate::relay_crypto::local_pairing::{
 use crate::relay_crypto::recovery_key::{RecoveryKey, seal_for_first_owner};
 use crate::state::Home;
 
-/// What a sealed pair request resolved to.
+/// A paired Access Client: bound by a First-Owner claim, an Owner's or a
+/// Member's Account, or an accepted Invitation, with its grant. A
+/// First-Owner claim also carries the Home's new Recovery Key, sealed under
+/// the pair request's reply key (`recovery_key::seal_for_first_owner`); this
+/// is the only time the Controller ever has it.
 #[derive(Debug)]
-pub enum PairOutcome {
-    /// A First-Owner claim, an Owner's Account, or an accepted Invitation:
-    /// the Access Client is bound and has its grant. A First-Owner claim
-    /// also carries the Home's new Recovery Key, sealed under the pair
-    /// request's reply key (`recovery_key::seal_for_first_owner`); this is
-    /// the only time the Controller ever has it.
-    Paired {
-        paired: PairedAccessClient,
-        recovery_key: Option<Vec<u8>>,
-    },
-    /// A Member's new Access Client: it waits on the approval
-    /// request on a Local link (the `getApprovalStatus` handshake).
-    AwaitingApproval(CreatedApproval),
+pub struct PairOutcome {
+    pub paired: PairedAccessClient,
+    pub recovery_key: Option<Vec<u8>>,
 }
 
 fn controller_start<'a>(
@@ -175,24 +167,20 @@ pub async fn pair(state: &Home, run_id: Uuid, sealed: &SealedPairRequest) -> Res
     .await
 }
 
-/// What the pairing transaction did.
-enum Authorized {
-    Bound {
-        membership_id: Uuid,
-        access_client_id: Uuid,
-        recovery_key: Option<RecoveryKey>,
-    },
-    ApprovalRequired(Member),
+/// What the pairing transaction bound.
+struct Bound {
+    membership_id: Uuid,
+    access_client_id: Uuid,
+    recovery_key: Option<RecoveryKey>,
 }
 
 /// Resolves the verified Account's authority and binds the Access Client in
 /// one transaction, so a First-Owner claim or an Invitation acceptance
 /// commits only with its Access Client: a refused bind leaves the Home
 /// unclaimed with its Claim window open, or the Invitation pending. An
-/// existing Member's request writes nothing here and becomes an Access
-/// Client approval request; an Owner's binds like a claim. A First-Owner
-/// claim makes the Home's Recovery Key in the same transaction and seals it
-/// under `reply_key` for the pair reply.
+/// Owner's or a Member's request binds like a claim. A First-Owner claim
+/// makes the Home's Recovery Key in the same transaction and seals it under
+/// `reply_key` for the pair reply.
 pub async fn authorize_and_bind(
     state: &Home,
     account: AccountIdentity,
@@ -204,19 +192,17 @@ pub async fn authorize_and_bind(
         .get()
         .await
         .map_err(|error| Error::internal(format!("db pool error: {error}")))?;
-    let authorized = {
+    let bound = {
         let binding = binding.clone();
         let controller_id = state.identity.controller_id.clone();
         conn.interact(move |conn| {
-            conn.transaction(|conn| -> Result<Authorized, PairingError> {
+            conn.transaction(|conn| -> Result<Bound, PairingError> {
                 let (member, method) =
                     match resolve_pairing_authority_on(conn, &account, chrono::Utc::now())? {
                         PairingAuthority::FirstOwnerClaim(owner) => (owner, "first_owner_claim"),
                         PairingAuthority::InvitationAccepted(member) => (member, "invitation"),
                         PairingAuthority::Owner(owner) => (owner, "owner"),
-                        PairingAuthority::ApprovalRequired(member) => {
-                            return Ok(Authorized::ApprovalRequired(member));
-                        }
+                        PairingAuthority::Member(member) => (member, "member"),
                     };
                 let access_client_id =
                     bind_access_client_on(conn, &member, &binding, &serde_json::json!(method))?;
@@ -225,7 +211,7 @@ pub async fn authorize_and_bind(
                 } else {
                     None
                 };
-                Ok(Authorized::Bound {
+                Ok(Bound {
                     membership_id: member.id,
                     access_client_id,
                     recovery_key,
@@ -236,35 +222,22 @@ pub async fn authorize_and_bind(
         .map_err(|error| Error::internal(format!("db interact error: {error}")))?
         .map_err(Error::from)?
     };
-    match authorized {
-        Authorized::Bound {
-            membership_id,
-            access_client_id,
-            recovery_key,
-        } => Ok(PairOutcome::Paired {
-            recovery_key: recovery_key.map(|key| {
-                seal_for_first_owner(
-                    reply_key,
-                    &state.identity.controller_id,
-                    &access_client_id.to_string(),
-                    &key,
-                )
-            }),
-            paired: grant_for(state, access_client_id, membership_id, &binding),
+    let Bound {
+        membership_id,
+        access_client_id,
+        recovery_key,
+    } = bound;
+    Ok(PairOutcome {
+        recovery_key: recovery_key.map(|key| {
+            seal_for_first_owner(
+                reply_key,
+                &state.identity.controller_id,
+                &access_client_id.to_string(),
+                &key,
+            )
         }),
-        Authorized::ApprovalRequired(member) => approvals::request(
-            state,
-            NewApproval {
-                member: &member,
-                label: &binding.label,
-                signing_key: binding.signing_key,
-                encryption_key: binding.encryption_key,
-            },
-        )
-        .await
-        .map(PairOutcome::AwaitingApproval)
-        .map_err(Error::from),
-    }
+        paired: grant_for(state, access_client_id, membership_id, &binding),
+    })
 }
 
 /// Restore a Home (NEM-146): takes the signed run `run_id`, and opens the

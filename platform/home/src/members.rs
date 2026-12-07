@@ -257,9 +257,10 @@ pub(crate) enum PairingAuthority {
     /// An active Owner: the Owner's Account and LAN presence are the
     /// authority, as for the First-Owner claim (NEM-193).
     Owner(Member),
-    /// An active Member who is not an Owner: the new Access Client waits for
-    /// an Access Client approval.
-    ApprovalRequired(Member),
+    /// An active Member who is not an Owner: the Member's Account and LAN
+    /// presence are the authority, as for an Owner. Pairing runs only on a
+    /// Local link, so an Access Client approval is never needed here.
+    Member(Member),
 }
 
 fn claim_window_closed() -> Error {
@@ -317,7 +318,7 @@ impl From<PairingError> for Error {
 ///
 /// 1. No Members yet: a First-Owner claim if the Claim window is open.
 /// 2. An active Owner: pair on the Owner's Account (NEM-193).
-/// 3. Another active Membership: an Access Client approval request.
+/// 3. Another active Membership: pair on the Member's Account.
 /// 4. A pending Invitation for the verified email: accept it.
 /// 5. Otherwise `not_a_member`.
 pub(crate) fn resolve_pairing_authority_on(
@@ -350,7 +351,7 @@ pub(crate) fn resolve_pairing_authority_on(
         if member.role == "owner" {
             return Ok(PairingAuthority::Owner(member));
         }
-        return Ok(PairingAuthority::ApprovalRequired(member));
+        return Ok(PairingAuthority::Member(member));
     }
 
     let email = normalize_email(&account.email)

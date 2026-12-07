@@ -74,9 +74,9 @@ function linkRecoveryChannel(link: LocalLink): RecoveryPairingChannel {
 
 /**
  * Pairs over `link` without a code: a First-Owner claim, an accepted
- * Invitation, an Owner's new Access Client, or a Member's one that waits
- * for approval. Nothing secret is made or sent before the Controller's
- * signed start verifies against `input.controllerId`.
+ * Invitation, or an Owner's or a Member's new Access Client. Nothing secret
+ * is made or sent before the Controller's signed start verifies against
+ * `input.controllerId`.
  */
 export function pairOverLocalLink(
     link: LocalLink,

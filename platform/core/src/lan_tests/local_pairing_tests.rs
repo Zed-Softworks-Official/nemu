@@ -545,7 +545,7 @@ async fn forged_proofs_reused_nonces_and_replays_are_refused() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn claims_and_existing_members_wait_for_their_own_authority() {
+async fn an_unclaimed_home_pairs_no_one_outside_its_claim_window() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let home = Home::new().await;
 
@@ -557,27 +557,6 @@ async fn claims_and_existing_members_wait_for_their_own_authority() {
             .err(),
         refused("claim_window_closed")
     );
-
-    // An existing Member's new Access Client waits for an Access Client
-    // approval (`approval_tests`) and gets no grant yet, even with no Access
-    // Client of its own: an Owner approves it. An Owner's does not wait.
-    home.member(Some("member-1"), "member@example.com", "member", "active")
-        .await;
-    let (signing, keys) = new_keys(78);
-    let started = start(&home).await;
-    let waiting = send(
-        &home,
-        &seal(
-            &started,
-            &signing,
-            &keys,
-            &token("member-1", "member@example.com"),
-        ),
-    )
-    .await
-    .unwrap();
-    assert_eq!(waiting["outcome"], "awaitingApproval");
-    assert!(waiting.get("grant").is_none());
 }
 
 #[tokio::test]
@@ -616,6 +595,45 @@ async fn an_owner_pairs_on_account_authority_without_an_approval() {
             .expect("a pairing record");
         assert_eq!(paired["actorUserId"], "owner-1");
         assert_eq!(paired["detail"]["method"], "owner");
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_member_pairs_on_a_local_link_on_account_authority_without_an_approval() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    home.member(Some("owner-1"), "owner@example.com", "owner", "active")
+        .await;
+    let member = home
+        .member(Some("member-1"), "member@example.com", "member", "active")
+        .await;
+
+    // A Member's Account and LAN presence are the authority, as an Owner's
+    // are: no approval, with or without an Access Client already paired.
+    for seed in [81, 82] {
+        let browser = try_pair_signed(&home, seed, &token("member-1", "member@example.com"))
+            .await
+            .unwrap();
+        assert_eq!(browser.membership_id, member.to_string());
+        let grant =
+            verify_grant(&browser.grant, CONTROLLER_ID, &browser.pinned.signing_key).unwrap();
+        assert_eq!(grant.access_client_id, browser.access_client_id);
+        assert_eq!(
+            home.ask(&browser, json!({ "type": "getSession" })).await["role"],
+            "member"
+        );
+
+        let records = home.audit_records().await;
+        let paired = records
+            .iter()
+            .find(|record| {
+                record["kind"] == "access_client_paired"
+                    && record["detail"]["accessClientId"] == browser.access_client_id
+            })
+            .expect("a pairing record");
+        assert_eq!(paired["actorUserId"], "member-1");
+        assert_eq!(paired["detail"]["method"], "member");
     }
 }
 

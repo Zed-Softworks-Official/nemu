@@ -1,8 +1,8 @@
 //! Pairing handshakes on the handler (ADR-0039, ADR-0044): the messages a
 //! client with no Access grant yet sends, so they are not sealed. The
-//! First-Owner claim, Local pairing (an Owner's new Access Client, an
-//! accepted Invitation, and a Member's approval request) and Recovery Key
-//! recovery are Presence checks: they run only on a Local link.
+//! First-Owner claim, Local pairing (an Owner's or a Member's new Access
+//! Client, and an accepted Invitation) and Recovery Key recovery are
+//! Presence checks: they run only on a Local link.
 //!
 //! What protects them is unchanged. A signed run starts with a nonce the
 //! Controller's identity key signs, and its pair request is sealed to the
@@ -146,26 +146,17 @@ async fn run(state: &RelayState, handshake: Handshake) -> Result<JsonValue, Erro
         }
         Handshake::Pair { request } => {
             let run_id = run_id(&request.run_id)?;
-            Ok(match signed::pair(home, run_id, &request).await? {
-                PairOutcome::Paired {
-                    paired,
-                    recovery_key,
-                } => {
-                    let mut reply = paired_body(&paired);
-                    reply["type"] = json!("pairOutcome");
-                    reply["outcome"] = json!("paired");
-                    if let Some(sealed) = recovery_key {
-                        reply["recoveryKey"] = json!(b64url_encode(&sealed));
-                    }
-                    reply
-                }
-                PairOutcome::AwaitingApproval(created) => json!({
-                    "type": "pairOutcome",
-                    "outcome": "awaitingApproval",
-                    "approvalId": created.approval_id,
-                    "expiresAt": created.expires_at.to_rfc3339(),
-                }),
-            })
+            let PairOutcome {
+                paired,
+                recovery_key,
+            } = signed::pair(home, run_id, &request).await?;
+            let mut reply = paired_body(&paired);
+            reply["type"] = json!("pairOutcome");
+            reply["outcome"] = json!("paired");
+            if let Some(sealed) = recovery_key {
+                reply["recoveryKey"] = json!(b64url_encode(&sealed));
+            }
+            Ok(reply)
         }
         Handshake::ExchangePairingKeys {
             run_id: raw_run_id,

@@ -33,7 +33,8 @@ export function AccessClientApprovals() {
                     Approval requests
                 </Text>
                 <Text className="text-muted-foreground text-sm leading-relaxed">
-                    New phones and browsers wait here until someone in the Home
+                    A phone or browser on the Home network pairs without
+                    approval. Other requests wait here until someone in the Home
                     approves them. Requests expire after 5 minutes.
                 </Text>
             </View>

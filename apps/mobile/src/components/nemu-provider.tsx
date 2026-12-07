@@ -122,8 +122,8 @@ function AccountHomes(props: { accountId: string; children: React.ReactNode }) {
             // (ADR-0044): the Controller proves itself with the key its
             // Controller ID derives from, this phone proves its Account with
             // a `nemu-pairing` Clerk token. The Controller decides whether
-            // this pairs a Member's new phone, accepts an Invitation or makes
-            // the first Owner.
+            // this pairs an Owner's or a Member's new phone, accepts an
+            // Invitation or makes the first Owner.
             pairOnLink: async (home, link, staging, progress) => {
                 await pairOverLocalLink(link, {
                     ...progress,

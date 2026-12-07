@@ -134,8 +134,8 @@ export type HomeSessionServices = {
     /**
      * Pairing on a Local link to the Home's Controller
      * (`pairOverLocalLink` with `keyStore: staging` and `progress`). The
-     * Controller decides whether this pairs a Member's new phone (after an
-     * approval), accepts an Invitation or makes the first Owner of a new
+     * Controller decides whether this pairs a Member's or an Owner's new
+     * phone, accepts an Invitation or makes the first Owner of a new
      * Controller.
      */
     pairOnLink: (
