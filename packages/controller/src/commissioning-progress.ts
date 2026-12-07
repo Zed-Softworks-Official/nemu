@@ -1,14 +1,8 @@
-/**
- * Words for commissioning progress, shared by the apps. The steps and
- * reasons are Protocol-neutral (`@nemu/protocol` commissioning-progress.ts),
- * so the same words serve Matter and, later, Zigbee.
- */
 import type {
     CommissioningFailureReason,
     CommissioningStep,
 } from '@nemu/protocol'
 
-/** What the Owner or Member sees while a step runs. */
 export const COMMISSIONING_STEP_LABELS: Record<CommissioningStep, string> = {
     discovering: 'Looking for your Device',
     connecting: 'Connecting securely',
@@ -18,7 +12,6 @@ export const COMMISSIONING_STEP_LABELS: Record<CommissioningStep, string> = {
     setting_up: 'Setting up the Device',
 }
 
-/** Which step failed, for the Owner or Member. */
 export function commissioningFailedStepLabel(step: CommissioningStep): string {
     switch (step) {
         case 'discovering':
@@ -36,7 +29,6 @@ export function commissioningFailedStepLabel(step: CommissioningStep): string {
     }
 }
 
-/** What the Owner or Member can do about a failed step. */
 export function commissioningFailureGuidance(
     reason: CommissioningFailureReason
 ): string {

@@ -1,6 +1,3 @@
-//! The concrete Log reader client: [`ServiceLogReader`] over the host Log
-//! reader's Unix socket (ADR-0042). The wire format is documented in the
-//! `log-reader` crate.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -15,19 +12,11 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 
-/// Default path of the Log reader socket inside the `nemu-core` container,
-/// in the host's `/opt/nemu/run` that Compose mounts for the Updater too.
 pub const DEFAULT_LOG_READER_SOCKET: &str = "/run/nemu-updater/logs.sock";
-/// The Log reader gives Docker or journald 10 s; clients wait 20 s for Core.
 const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(15);
-/// The Controller health check waits only briefly.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(2);
-/// Appended lines Core holds for a slow client before it stops reading the
-/// Log reader.
 const TAIL_BUFFER: usize = 256;
 
-/// The host Log reader, reached over its Unix socket. Core checks the Owner
-/// role before it asks; the Log reader trusts the socket's owner.
 pub struct SocketLogReader {
     socket: PathBuf,
 }
@@ -43,7 +32,6 @@ enum Op {
 struct Request {
     op: Op,
     service: LoggedService,
-    /// Unix seconds.
     #[serde(skip_serializing_if = "Option::is_none")]
     since: Option<u64>,
 }
@@ -57,7 +45,6 @@ enum ErrorCode {
     Other,
 }
 
-/// A line the Log reader appended to a tail.
 #[derive(Deserialize)]
 struct Appended {
     line: String,
@@ -84,9 +71,6 @@ impl SocketLogReader {
         }
     }
 
-    /// Sends `request` (nothing for `None`) and reads the first reply line.
-    /// The connection stays open while the returned stream lives: the Log
-    /// reader takes a closed connection as the end of a tail.
     async fn open(
         &self,
         request: Option<&Request>,
@@ -114,7 +98,6 @@ impl SocketLogReader {
         Ok((reply, stream))
     }
 
-    /// Opens `request` and reads its snapshot reply, within [`SNAPSHOT_TIMEOUT`].
     async fn open_snapshot(
         &self,
         request: Request,
@@ -146,8 +129,6 @@ fn request(op: Op, service: LoggedService, since: Option<DateTime<Utc>>) -> Requ
     }
 }
 
-/// Forwards each appended line until the log ends or `lines` is dropped,
-/// then closes the connection.
 async fn forward_appended(mut stream: BufReader<UnixStream>, lines: mpsc::Sender<String>) {
     let mut reply = String::new();
     loop {
@@ -193,7 +174,6 @@ impl ServiceLogReader for SocketLogReader {
         })
     }
 
-    /// Any reply counts: an empty request earns a `badRequest`.
     fn answers(&self) -> std::pin::Pin<Box<dyn Future<Output = bool> + Send + '_>> {
         Box::pin(async {
             matches!(
@@ -216,7 +196,6 @@ mod tests {
 
     use super::SocketLogReader;
 
-    /// A listening socket in a directory of its own.
     fn fake_socket() -> (PathBuf, PathBuf, UnixListener) {
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let dir = std::env::temp_dir().join(format!(
@@ -231,8 +210,6 @@ mod tests {
         (dir, socket, listener)
     }
 
-    /// A Log reader socket that answers each connection with the next of
-    /// `replies`, and returns the requests it read.
     fn fake_log_reader(
         replies: Vec<&'static str>,
     ) -> (PathBuf, tokio::task::JoinHandle<Vec<String>>) {
@@ -301,9 +278,6 @@ mod tests {
         );
     }
 
-    /// A Log reader socket that answers one tail request with `replies`,
-    /// then waits for the client to close the connection unless `end_log`,
-    /// and returns the request it read.
     fn fake_tailing_log_reader(
         replies: Vec<&'static str>,
         end_log: bool,

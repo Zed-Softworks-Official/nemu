@@ -52,13 +52,6 @@ const RECOVERY_KEY_PROMPTS: Record<RecoveryKeyNeed, string> = {
     wrong: 'That Recovery Key doesn’t open this backup. It may open backups made before the Recovery Key was replaced.',
 }
 
-/**
- * Restore a Home (NEM-464): during the Claim window of the Controller
- * `controllerName`, instead of setting up a new Home, the Owner picks a
- * Cloud backup of a Home they own and the Controller downloads it itself.
- * The Owner confirms first that the old Controller is turned off for good,
- * since this one takes over its Home and identity.
- */
 export function RestoreHomeScreen(props: {
     controllerName: string
     restore: HomeRestore

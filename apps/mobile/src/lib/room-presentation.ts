@@ -1,6 +1,5 @@
 import { countDevices, type Room } from '@nemu/protocol'
 
-/** Rooms in the Home's order, then by name. */
 export function sortRooms(rooms: readonly Room[]): Room[] {
     return [...rooms].sort(
         (a, b) =>
@@ -10,7 +9,6 @@ export function sortRooms(rooms: readonly Room[]): Room[] {
     )
 }
 
-/** What is shown once a Room was deleted. */
 export function roomDeletedNotice(
     roomName: string,
     count: number,

@@ -5,8 +5,6 @@ use std::time::{Duration, Instant};
 
 use log_reader::{HostSource, LogSource, Service};
 
-/// A `docker` that hangs reading a log, and whose follower leaves a child
-/// holding its output open after the CLI itself is killed.
 const FAKE_DOCKER: &str = r#"#!/bin/sh
 case "$*" in
   *nemu-core*)
@@ -34,7 +32,6 @@ fn fake_docker() -> PathBuf {
         std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o755)).unwrap();
         let path = format!("{}:{}", dir.display(), std::env::var("PATH").unwrap());
         // SAFETY: every test in this binary sets PATH only here, once, before
-        // it spawns a process.
         unsafe { std::env::set_var("PATH", path) };
     });
     dir

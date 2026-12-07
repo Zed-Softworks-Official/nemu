@@ -1,10 +1,3 @@
-//! NEM-417: any Membership runs an Automation now, on a Local link or over
-//! the Relay, and reads its runs. The engine sends each action as a Command
-//! through the single Command executor and records the run once every
-//! Command has a final outcome.
-//!
-//! These tests need the isolated test PostgreSQL
-//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
 use std::sync::Arc;
 
@@ -25,7 +18,6 @@ use nemu_home::updater_control::{
 };
 use nemu_relay::handler::RequestPath;
 
-/// Both paths a client reaches Core on.
 const PATHS: [&str; 2] = ["local link", "relay"];
 
 fn path(home: &Home, name: &str) -> RequestPath {
@@ -35,8 +27,6 @@ fn path(home: &Home, name: &str) -> RequestPath {
     }
 }
 
-/// A Household whose Commands a [`RecordingPublisher`] takes, and whose
-/// Automation engine reads a clock the test moves.
 struct Runs {
     home: Home,
     owner: Client,
@@ -50,7 +40,6 @@ async fn runs() -> Runs {
     runs_publishing_with(publisher.clone(), publisher).await
 }
 
-/// [`runs`], with Commands sent to `commands`.
 async fn runs_publishing_with(
     commands: Arc<dyn CommandPublisher>,
     publisher: Arc<RecordingPublisher>,
@@ -81,7 +70,6 @@ impl Runs {
             .await
     }
 
-    /// An online Device that joined the Home.
     async fn device(&self, external_id: &str, name: &str) -> Device {
         let device = self
             .home
@@ -101,7 +89,6 @@ impl Runs {
         device
     }
 
-    /// An Automation that turns each Device on, created by the Owner.
     async fn automation(&self, devices: &[&Device]) -> String {
         let door = self.device("0xa417000000000099", "Front door").await;
         let actions: Vec<Value> = devices
@@ -146,7 +133,6 @@ impl Runs {
             .clone()
     }
 
-    /// The Device reports its new state, confirming the Commands it took.
     async fn report(&self, device: &Device) {
         nemu_home::devices::record_state(&self.home.state, device, json!({ "state": "ON" }), false)
             .await;
@@ -172,7 +158,6 @@ impl Runs {
     }
 }
 
-/// The next `automationRunFinished` push.
 async fn run_finished(events: &mut tokio::sync::broadcast::Receiver<DeviceEvent>) -> (Uuid, Uuid) {
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
         loop {
@@ -303,8 +288,6 @@ async fn a_run_is_final_once_every_command_is_and_is_never_retried() {
             ),
         ]
     );
-    // Each action went out once, in any order: nothing failed was sent
-    // again.
     let mut sent: Vec<String> = runs
         .publisher
         .published()
@@ -337,7 +320,6 @@ async fn a_run_succeeds_when_every_command_is_confirmed_and_fails_when_none_is()
         "{page}"
     );
 
-    // A publish that fails is final at once: the reply already has it.
     let run_id_of_next = |run: &Value| run["id"].as_str().unwrap().to_owned();
     runs.home.state.updater = Arc::new(MaintenanceUpdater);
     let runs = Runs {
@@ -353,9 +335,6 @@ async fn a_run_succeeds_when_every_command_is_confirmed_and_fails_when_none_is()
     assert_eq!(finished.to_string(), run_id_of_next(&failed));
 }
 
-/// Story 45: the adapter can fail a Command after its Device confirmed it.
-/// The run's action and result follow, whether the run had finished or not,
-/// and a finished run is pushed again so its attention follows too.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_command_failed_after_it_was_confirmed_fails_its_run_action() {
@@ -366,7 +345,6 @@ async fn a_command_failed_after_it_was_confirmed_fails_its_run_action() {
     let fan = runs.device("0xa417000000000002", "Fan").await;
     let mut events = runs.home.state.events.subscribe();
 
-    // A finished run.
     let lamp_only = runs.automation(&[&lamp]).await;
     let run = runs.run_now("local link", &runs.owner, &lamp_only).await;
     let run_id = run["id"].as_str().unwrap().to_owned();
@@ -386,7 +364,6 @@ async fn a_command_failed_after_it_was_confirmed_fails_its_run_action() {
         "{page}"
     );
 
-    // A run still waiting on another Command.
     let both = runs.automation(&[&lamp, &fan]).await;
     let run = runs.run_now("local link", &runs.owner, &both).await;
     let run_id = run["id"].as_str().unwrap().to_owned();
@@ -410,7 +387,6 @@ async fn a_command_failed_after_it_was_confirmed_fails_its_run_action() {
 async fn a_run_sends_its_actions_at_once() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let publisher = Arc::new(RecordingPublisher::default());
-    // Each publish waits until all three are in flight.
     let gated = Arc::new(Gated {
         inner: publisher.clone(),
         together: tokio::sync::Barrier::new(3),
@@ -566,7 +542,6 @@ async fn the_retention_sweep_keeps_30_days_and_200_runs_by_the_engine_clock() {
         .await;
     }
 
-    // Day 31 after the first run: it is past 30 days; the second isn't.
     runs.clock
         .set(started + Duration::days(30) + Duration::minutes(1));
     nemu_home::automations::sweep_runs(&runs.home.state)
@@ -592,7 +567,6 @@ async fn the_retention_sweep_keeps_30_days_and_200_runs_by_the_engine_clock() {
         }
     }
     assert_eq!(busy_runs.len(), 200);
-    // The five oldest went.
     let oldest_kept: chrono::DateTime<Utc> = busy_runs.last().unwrap()["dueAt"]
         .as_str()
         .unwrap()
@@ -698,7 +672,6 @@ async fn a_run_cut_off_by_a_restart_finishes_from_the_ledger() {
     );
 }
 
-/// Publishes through `inner` once `together` publishes are in flight.
 struct Gated {
     inner: Arc<RecordingPublisher>,
     together: tokio::sync::Barrier,
@@ -750,7 +723,6 @@ impl CommandPublisher for Gated {
     }
 }
 
-/// An Updater holding maintenance, so Core admits no new Command.
 struct MaintenanceUpdater;
 
 impl UpdaterControl for MaintenanceUpdater {

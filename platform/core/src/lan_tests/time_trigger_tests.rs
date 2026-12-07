@@ -1,11 +1,3 @@
-//! NEM-418: enabled Automations run at their Time triggers (`time`,
-//! `oneOff`, `sun`) in the Home timezone, catch up on what they missed within
-//! 15 minutes, handle each due time once across restarts, and pause while
-//! the Controller clock isn't trustworthy.
-//!
-//! The engine reads a clock the test moves, and Trustworthy time comes from
-//! a fake Updater. These tests need the isolated test PostgreSQL
-//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
 use std::sync::Arc;
 
@@ -23,8 +15,6 @@ use nemu_home::updater_control::{
     ClockSync, ReleaseStatus, SwitchChannelOutcome, UpdaterControl, UpdaterLinkAnswer,
 };
 
-/// A Household in New York whose engine reads a clock the test moves, whose
-/// Commands a [`RecordingPublisher`] takes, and whose clock is trustworthy.
 struct Schedules {
     home: Home,
     host: Arc<FakeHost>,
@@ -54,7 +44,6 @@ async fn schedules_in(timezone: &str, now: &str) -> Schedules {
     home.state.commands = publisher.clone();
     home.state.automations = Arc::new(AutomationEngine::new(clock.clone()));
     let home = home.rebuilt();
-    // Long before any test's clock, so the timezone covers every due time.
     nemu_home::home_timezone::set_at(&home.state.db, None, timezone, at("2025-01-01T00:00:00Z"))
         .await
         .unwrap();
@@ -85,7 +74,6 @@ async fn schedules_in(timezone: &str, now: &str) -> Schedules {
 }
 
 impl Schedules {
-    /// The fake Updater answers whether the host clock is synchronized.
     fn trust(&self, synchronized: bool) {
         let sync = if synchronized {
             ClockSync::Synchronized
@@ -95,12 +83,10 @@ impl Schedules {
         self.home.state.trustworthy_time.check(&ClockUpdater(sync));
     }
 
-    /// An enabled Automation with these triggers that turns the lamp on.
     async fn automation(&self, triggers: Value) -> String {
         self.automation_when(triggers, json!([])).await
     }
 
-    /// [`Self::automation`] with these conditions.
     async fn automation_when(&self, triggers: Value, conditions: Value) -> String {
         let reply = self
             .home
@@ -143,8 +129,6 @@ impl Schedules {
         body_of(reply, "homeLocation");
     }
 
-    /// The same Home after Core restarts: the database stays, and the engine
-    /// and the Trustworthy time flag start over, on the same test clock.
     async fn restarted(&self) -> Self {
         let mut home = self.home.restarted_on(self.host.clone());
         home.state.commands = self.publisher.clone();
@@ -157,7 +141,6 @@ impl Schedules {
             clock: self.clock.clone(),
             lamp: self.lamp.clone(),
         };
-        // Core loads its Devices, and the lamp reports again.
         restarted
             .home
             .state
@@ -174,13 +157,11 @@ impl Schedules {
         restarted
     }
 
-    /// One engine pass at `now`.
     async fn tick_at(&self, now: &str) {
         self.clock.set(at(now));
         self.home.state.automations.tick(&self.home.state).await;
     }
 
-    /// The Automation's runs, oldest first, as `(dueAt, result, skipReason)`.
     async fn runs(&self, automation_id: &str) -> Vec<(DateTime<Utc>, String, Value)> {
         let reply = self
             .home
@@ -214,7 +195,6 @@ fn skipped(due: &str, reason: &str) -> (DateTime<Utc>, String, Value) {
     (at(due), "skipped".to_owned(), json!(reason))
 }
 
-/// An Updater that only answers the host clock's NTP synchronization.
 pub(super) struct ClockUpdater(pub(super) ClockSync);
 
 impl UpdaterControl for ClockUpdater {
@@ -245,7 +225,6 @@ impl UpdaterControl for ClockUpdater {
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_weekday_trigger_runs_at_its_local_time_on_its_weekdays_only() {
     let _home = nemu_db::HOME_TABLES.lock().await;
-    // Monday 1 June 2026, 06:00 in New York (EDT, UTC−4).
     let schedules = schedules("2026-06-01T10:00:00Z").await;
     let automation_id = schedules
         .automation(json!([{ "kind": "time", "time": "07:00", "weekdays": ["mon", "wed"] }]))
@@ -256,7 +235,6 @@ async fn a_weekday_trigger_runs_at_its_local_time_on_its_weekdays_only() {
     assert_eq!(schedules.runs(&automation_id).await, vec![]);
     schedules.tick_at("2026-06-01T11:00:00Z").await;
     schedules.tick_at("2026-06-01T11:00:01Z").await;
-    // Tuesday is not one of its weekdays.
     schedules.tick_at("2026-06-02T11:00:00Z").await;
     schedules.tick_at("2026-06-03T11:00:00.500Z").await;
 
@@ -311,8 +289,6 @@ async fn a_one_off_runs_once_then_disables_its_automation_which_keeps_its_runs()
     assert_eq!(listed["id"], automation_id.as_str(), "{listed}");
     assert_eq!(listed["lastRun"]["result"], "onTime", "{listed}");
 
-    // Story 14: it would never run again, so turning it back on is refused
-    // until it has a later time; saving it disabled still works.
     let enable = json!({ "type": "setAutomationEnabled", "automationId": automation_id,
         "enabled": true });
     let refused = schedules.home.ask(&schedules.owner, enable.clone()).await;
@@ -369,8 +345,6 @@ async fn a_sunset_trigger_runs_offset_from_sunset_at_the_home_location() {
         .await;
     schedules.tick_at("2026-06-01T20:00:00Z").await;
 
-    // Sunset in New York on 1 June 2026 is about 20:23 EDT (00:23 UTC on
-    // 2 June); half an hour before it is about 23:53 UTC.
     let mut minute = at("2026-06-01T23:40:00Z");
     while minute <= at("2026-06-02T00:30:00Z") {
         schedules.clock.set(minute);
@@ -399,8 +373,6 @@ async fn a_daily_trigger_keeps_its_local_time_across_both_dst_changes() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let every_day = json!(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]);
 
-    // Spring forward, Sunday 8 March 2026: 02:30 doesn't happen, so it runs
-    // at the first instant after it, 03:00 EDT.
     let spring = schedules("2026-03-07T05:00:00Z").await;
     let early = spring
         .automation(json!([{ "kind": "time", "time": "02:30", "weekdays": every_day }]))
@@ -423,8 +395,6 @@ async fn a_daily_trigger_keeps_its_local_time_across_both_dst_changes() {
         ]
     );
 
-    // Fall back, Sunday 1 November 2026: 01:30 happens twice and runs at
-    // the first, 01:30 EDT.
     let fall = schedules("2026-10-31T04:00:00Z").await;
     let twice = fall
         .automation(json!([{ "kind": "time", "time": "01:30", "weekdays": every_day }]))
@@ -458,7 +428,6 @@ async fn after_a_restart_a_trigger_due_within_15_minutes_runs_late() {
         .await;
     schedules.tick_at("2026-06-01T10:50:00Z").await;
 
-    // Core is down from 06:50 until 07:14.
     let restarted = schedules.restarted().await;
     restarted.tick_at("2026-06-01T11:14:00Z").await;
 
@@ -555,7 +524,6 @@ async fn one_offs_that_pass_while_the_clock_is_untrustworthy_are_caught_up_then_
     schedules.tick_at("2026-06-05T11:00:00Z").await;
     schedules.trust(false);
     schedules.tick_at("2026-06-05T11:01:00Z").await;
-    // Saved while untrustworthy, so no pass sees them before they pass.
     let long_ago = schedules
         .automation(json!([{ "kind": "oneOff", "date": "2026-06-05", "time": "08:00" }]))
         .await;
@@ -588,7 +556,6 @@ async fn a_one_off_that_had_passed_when_saved_never_runs_in_the_catch_up() {
     schedules.tick_at("2026-06-05T11:00:00Z").await;
     schedules.trust(false);
     schedules.tick_at("2026-06-05T12:35:00Z").await;
-    // 08:35 Home time: 08:32 had passed when saved, 08:38 hadn't.
     let both = schedules
         .automation(json!([
             { "kind": "oneOff", "date": "2026-06-05", "time": "08:32" },
@@ -673,7 +640,6 @@ async fn clearing_the_home_location_flags_sun_automations_and_skips_their_runs()
     );
 }
 
-/// How many `automationAttentionChanged` pushes went out since last asked.
 fn attention_changes(events: &mut tokio::sync::broadcast::Receiver<DeviceEvent>) -> usize {
     let mut count = 0;
     while let Ok(event) = events.try_recv() {

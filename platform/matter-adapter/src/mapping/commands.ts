@@ -1,4 +1,3 @@
-/** The Matter Commands that carry out a `{id}/set` request. */
 import {
     CLUSTER_COLOR_CONTROL,
     CLUSTER_LEVEL_CONTROL,
@@ -14,31 +13,22 @@ import { deviceCoversEndpoint, type EndpointDevice } from './node.ts'
 import { asNumber } from './snapshot.ts'
 import { round4 } from './state.ts'
 
-/** One cluster command, sent to each target endpoint. */
 export interface DeviceCommand {
     cluster: number
     command: number
-    /** Request fields by their matter.js names. */
     fields?: Record<string, unknown>
 }
 
 export interface SetCommands {
     actions: DeviceCommand[]
-    /** Keys of the request that are not a setting this Device takes. */
     ignored: string[]
 }
 
-/** Keys that ride along with a set without being a setting. */
 const PASSIVE_KEYS = new Set(['transaction', 'outlet', 'transition'])
 const SETTING_KEYS = new Set(['state', 'brightness', 'color_temp', 'color'])
 
-/**
- * The Rust adapter's trailing fields: move at once, with no option overrides.
- * The Device still applies its own limits, for example its physical mireds.
- */
 const IMMEDIATE = { transitionTime: 0, optionsMask: {}, optionsOverride: {} }
 
-/** Ported from the Rust adapter's `commands_for_set`, in the same order. */
 export function commandsForSet(payload: Record<string, unknown>): SetCommands {
     const actions: DeviceCommand[] = []
     const ignored: string[] = []
@@ -52,7 +42,6 @@ export function commandsForSet(payload: Record<string, unknown>): SetCommands {
         const level = asNumber(payload.brightness)
         if (level === undefined) ignored.push('brightness')
         else if (!requestedOff) {
-            // MoveToLevelWithOnOff turns the light on, or off at its minimum.
             actions.push({
                 cluster: CLUSTER_LEVEL_CONTROL,
                 command: COMMAND_MOVE_TO_LEVEL_WITH_ON_OFF,
@@ -103,7 +92,6 @@ export function commandsForSet(payload: Record<string, unknown>): SetCommands {
     return { actions, ignored }
 }
 
-/** Rounds, then saturates into the range, as Rust's `round() as uN` does. */
 function clamp(value: number, min: number, max: number): number {
     return Math.min(Math.max(Math.round(value), min), max)
 }
@@ -135,7 +123,6 @@ function colorToXy(value: unknown): [number, number] | undefined {
 
 const unit = (value: number) => Math.min(Math.max(value, 0), 1)
 
-/** A `#rrggbb` sRGB color as CIE xy. */
 export function hexToXy(hex: string): [number, number] | undefined {
     const trimmed = hex.trim()
     if (!trimmed.startsWith('#')) return undefined
@@ -155,12 +142,10 @@ export function hexToXy(hex: string): [number, number] | undefined {
     return [round4(x / sum), round4(y / sum)]
 }
 
-/** The endpoints a set goes to. */
 export function targetEndpoints(
     device: EndpointDevice,
     payload: Record<string, unknown>
 ): number[] {
-    // The outlet the payload names, else every outlet of a strip.
     const outlet = outletFromSet(payload)
     if (outlet !== undefined && deviceCoversEndpoint(device, outlet))
         return [outlet]
@@ -168,7 +153,6 @@ export function targetEndpoints(
     return [device.endpoint]
 }
 
-/** The `outlet` of a set, as a number or a decimal string. */
 export function outletFromSet(
     payload: Record<string, unknown>
 ): number | undefined {

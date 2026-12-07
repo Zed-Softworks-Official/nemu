@@ -1,7 +1,3 @@
-//! Backup and restore against a real PostgreSQL and the Updater's fake
-//! container runtime. Ignored by default: run with
-//! `CAPABILITY_TEST_DATABASE_URL` naming a database on a server where the
-//! user may create databases (`core/scripts/verify-capability-migration.sh`).
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -25,7 +21,6 @@ use crate::stores::Adapter;
 const INSTALLED: &str = "0.4.10";
 const LATEST_MIGRATION: &str = "2026-12-05-00041008-0000_automation_trigger_marks";
 
-/// A Controller directory with its own database.
 struct TestHome {
     dir: PathBuf,
     name: String,
@@ -37,7 +32,6 @@ struct TestHome {
 }
 
 impl TestHome {
-    /// An empty Home: migrated, no rows, no stores.
     fn empty(label: &str) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -67,9 +61,6 @@ impl TestHome {
         }
     }
 
-    /// A Home with Devices, Rooms, History, Automations, Memberships, Access
-    /// Clients, tombstones, settings, the Controller identity and adapter
-    /// stores.
     fn populated(label: &str, seed: u8) -> Self {
         let home = Self::empty(label);
         psql(&home.url, &populate_sql(seed));
@@ -142,7 +133,6 @@ impl TestHome {
         .map(|summary| summary.migrated)
     }
 
-    /// Every table's rows, hashed, and every file store.
     fn contents(&self) -> (BTreeMap<String, String>, BTreeMap<String, Vec<u8>>) {
         (fingerprint(&self.url), files(&self.dir))
     }
@@ -161,7 +151,6 @@ impl Drop for TestHome {
     }
 }
 
-/// Records what the backup told Core, interleaved with the runtime's pauses.
 #[derive(Clone, Default)]
 struct FakeCore {
     events: Arc<Mutex<Vec<String>>>,
@@ -205,7 +194,6 @@ impl CoreLink for FakeCore {
     }
 }
 
-/// The test Controller's identity secret.
 const IDENTITY: [u8; 32] = [21; 32];
 
 fn identity_key() -> [u8; 32] {
@@ -218,7 +206,6 @@ fn owner_key() -> BackupPrivateKey {
     BackupPrivateKey::new([42; 32], 3)
 }
 
-/// A copy of the key's secret, for a second job in the same test.
 fn key_bytes(_key: &BackupPrivateKey) -> [u8; 32] {
     [42; 32]
 }
@@ -365,7 +352,6 @@ fn a_restore_that_fails_partway_leaves_the_previous_home_running() {
                 || fs::read_dir(target.dir.join("archiver")).unwrap().count() == 0,
             "{label}: nothing set aside is left"
         );
-        // A second restore after the failure succeeds.
         assert!(
             !target
                 .restore_from(&archive_ok(&source, &key), &key)
@@ -374,8 +360,6 @@ fn a_restore_that_fails_partway_leaves_the_previous_home_running() {
     }
 }
 
-/// NEM-477: every chunk is authenticated, and the end checked, before the
-/// Home stops, so a damaged or cut-off archive leaves it running untouched.
 #[test]
 #[ignore = "needs CAPABILITY_TEST_DATABASE_URL"]
 fn a_damaged_archive_is_refused_before_the_home_stops() {
@@ -524,7 +508,6 @@ fn a_wrong_key_is_refused_before_the_home_stops() {
 
 type Contents = (BTreeMap<String, String>, BTreeMap<String, Vec<u8>>);
 
-/// Names each table or file that differs, rather than printing them all.
 fn assert_same(actual: &Contents, expected: &Contents, label: &str) {
     let mut differences = Vec::new();
     for key in actual.0.keys().chain(expected.0.keys()) {
@@ -565,7 +548,6 @@ fn write(dir: &Path, path: &str, bytes: &[u8], mode: u32) {
     fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
 }
 
-/// Every file, directory and link under the stores, with its mode.
 fn files(dir: &Path) -> BTreeMap<String, Vec<u8>> {
     let mut found = BTreeMap::new();
     for store in crate::stores::STORES {
@@ -648,7 +630,6 @@ fn psql(url: &str, sql: &str) -> String {
     String::from_utf8_lossy(&output.stdout).trim().to_string()
 }
 
-/// Each table's rows, hashed in a stable order.
 fn fingerprint(url: &str) -> BTreeMap<String, String> {
     let tables = psql(
         url,
@@ -725,7 +706,6 @@ INSERT INTO capability_observations (observation_id, capability_id, kind, unit, 
     )
 }
 
-/// A database whose next `bring_back` fails, as if the Archiver died there.
 struct FailingBringBack<'a> {
     inner: &'a Postgres,
     fail: std::sync::atomic::AtomicBool,
@@ -755,8 +735,6 @@ impl Database for FailingBringBack<'_> {
     }
 }
 
-/// S1: a rollback that stops after bringing the stores back, but before the
-/// database, must not delete those stores when it is retried.
 #[test]
 #[ignore = "needs CAPABILITY_TEST_DATABASE_URL"]
 fn a_retried_rollback_keeps_the_stores_it_already_brought_back() {
@@ -794,8 +772,6 @@ fn a_retried_rollback_keeps_the_stores_it_already_brought_back() {
     assert!(target.runtime.stopped().is_empty());
 }
 
-/// S2: when the restore journal can't be written, nothing has changed yet:
-/// no Maintenance mode is left behind and no service is stopped.
 #[test]
 #[ignore = "needs CAPABILITY_TEST_DATABASE_URL"]
 fn a_restore_that_cannot_keep_its_journal_changes_nothing() {
@@ -804,7 +780,6 @@ fn a_restore_that_cannot_keep_its_journal_changes_nothing() {
     let (archive, _) = source.back_up(&key, &mut FakeCore::default());
     let target = TestHome::populated("journal_target", 2);
     let previous = target.contents();
-    // A directory where the journal's staged copy goes.
     fs::create_dir_all(target.dir.join("archiver/restore-journal.next/blocked")).unwrap();
 
     let result = target.restore_from(&archive, &key);
@@ -815,8 +790,6 @@ fn a_restore_that_cannot_keep_its_journal_changes_nothing() {
     assert_same(&target.contents(), &previous, "journal");
 }
 
-/// An archive sealed to `key` with a payload a test writes by hand, as
-/// someone forging one would.
 fn forged(
     key: &BackupPrivateKey,
     dump: &str,
@@ -862,8 +835,6 @@ fn owner(mode: u32) -> crate::payload::Owner {
     }
 }
 
-/// S6: an archive can't write outside its stores through a link it planted
-/// itself.
 #[test]
 #[ignore = "needs CAPABILITY_TEST_DATABASE_URL"]
 fn a_restore_never_writes_through_a_link_in_the_archive() {
@@ -893,7 +864,6 @@ fn a_restore_never_writes_through_a_link_in_the_archive() {
     fs::remove_dir_all(&outside).unwrap();
 }
 
-/// S6: a dump can't run psql meta-commands such as `\!`.
 #[test]
 #[ignore = "needs CAPABILITY_TEST_DATABASE_URL"]
 fn a_restore_runs_no_psql_command_from_the_dump() {
@@ -917,8 +887,6 @@ fn a_restore_runs_no_psql_command_from_the_dump() {
     assert_same(&target.contents(), &previous, "meta-command");
 }
 
-/// S6: a restored file keeps its permissions but never a setuid, setgid or
-/// sticky bit.
 #[test]
 #[ignore = "needs CAPABILITY_TEST_DATABASE_URL"]
 fn a_restored_file_loses_setuid_setgid_and_sticky_bits() {

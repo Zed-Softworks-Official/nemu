@@ -1,7 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-/// A Device's presentation category (ADR-0040). Adapters map their protocol's
-/// vocabulary onto it; any value Core doesn't recognise is `Other`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(into = "&'static str", from = "String")]
 pub enum DeviceType {

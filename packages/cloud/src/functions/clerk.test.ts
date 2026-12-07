@@ -1,6 +1,3 @@
-// NEM-462: an Account's Plan comes from Clerk Billing webhooks, signed the
-// Svix (Standard Webhooks) way.
-
 import rateLimiter from '@convex-dev/rate-limiter/test'
 import { convexTest } from 'convex-test'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
@@ -79,7 +76,6 @@ async function deliver(
             'Content-Type': 'application/json',
             'svix-id': id,
             'svix-timestamp': String(timestamp),
-            // Svix sends every valid signature, space-separated.
             'svix-signature': `v1,bm90LWl0 ${signature}`,
         },
         body,
@@ -96,7 +92,6 @@ function subscription(
     return {
         type,
         object: 'event',
-        // When Clerk created the event, in Unix milliseconds.
         timestamp,
         data: {
             object: 'commerce_subscription',
@@ -196,7 +191,6 @@ describe('The Clerk webhook', () => {
         )
         await deliver(t, userDeleted(OWNER, deletedAt))
 
-        // Svix retries an event Clerk created before the deletion.
         expect(
             await deliver(
                 t,
@@ -319,7 +313,6 @@ describe('The Clerk webhook', () => {
         const home = await t.run(async (ctx) =>
             ctx.db.query('cloudBackupHomes').first()
         )
-        // convex-test runs a transaction's clock just past the last commit.
         expect(home?.lapsedAt).toBeGreaterThanOrEqual(Date.now())
         expect(home?.lapsedAt).toBeLessThan(Date.now() + 1_000)
     })

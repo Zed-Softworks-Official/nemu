@@ -18,8 +18,6 @@ import { Text } from 'react-native'
 
 import { AutomationBanners } from '~/components/automation-banners'
 
-// The drawer animates with Reanimated, whose Jest mock can't load under
-// Reanimated 4.7. Render its content beside the scene, without animation.
 jest.mock('react-native-drawer-layout', () => {
     const { createContext } = require('react')
     const { View } = require('react-native')
@@ -64,7 +62,6 @@ const MORNING: AutomationInput = {
     actions: [{ deviceId: LAMP_ID, payload: { state: 'ON' } }],
 }
 
-/** The signed-in tree, with the banners on the Home tab. */
 function routes(controller: FakeController) {
     const accessClientKeyStore = fakeAccessClientKeyStore({
         [controller.controllerId]: 'phone-access-client',
@@ -89,7 +86,6 @@ function routes(controller: FakeController) {
     }
 }
 
-/** When Evening lights was skipped: 7:00 PM in Tokyo, the Home timezone. */
 const SKIPPED_AT = '2026-06-01T10:00:00.000Z'
 
 function skippedRun(automationId: string, at: string): AutomationRun {
@@ -112,10 +108,6 @@ function skippedRun(automationId: string, at: string): AutomationRun {
     }
 }
 
-/**
- * A Home in Tokyo: Morning lights failed; Evening lights was skipped and
- * needs attention.
- */
 function troubledHome(features?: string[]) {
     const controller = new FakeController({
         controllerId: 'lake',
@@ -124,7 +116,6 @@ function troubledHome(features?: string[]) {
         devices: [structuredClone(LAMP)],
         ...(features ? { features } : {}),
     })
-    // The phone is in another timezone.
     controller.automations.timezone = 'Asia/Tokyo'
     const morning = controller.automations.create(MORNING)
     const evening = controller.automations.create({
@@ -209,7 +200,6 @@ describe('Automation banners on the phone (NEM-422)', () => {
                 /clock isn't synchronized, so Automations won't run on their schedules/
             )
         ).toBeTruthy()
-        // 09:30 UTC, in the Home timezone.
         expect(
             paused.getByText(/Paused since Jun 1, 2026, 6:30\sPM\.$/)
         ).toBeTruthy()

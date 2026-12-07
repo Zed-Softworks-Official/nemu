@@ -35,12 +35,6 @@ import {
     useHomeClock,
 } from './automations-gate'
 
-/**
- * The first time an Owner opens Automations and the Home has no timezone,
- * the Home time and place form, pre-filled with this browser's timezone
- * (story 49). Nothing is saved until the Owner saves it; the location is
- * filled from the browser only when they ask.
- */
 export function HomeTimezoneSetup() {
     const session = useControllerSession()
     const { timezone } = useHomeClock()
@@ -56,7 +50,6 @@ export function HomeTimezoneSetup() {
     )
 }
 
-/** Every Automation in the Home, kept current by Automation pushes. */
 export function AutomationList() {
     const { listAutomations } = useController()
     const lookup: TextLookup = { fields: useStateFieldsIfAny() }

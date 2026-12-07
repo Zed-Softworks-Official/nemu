@@ -25,18 +25,15 @@ const PLUG: AttributeSnapshot = {
     '1/6/0': false,
 }
 
-/** A fabric in memory. Invokes succeed, but the Device reports only when told to. */
 class FakeSession implements MatterSession {
     nodes = new Map<NodeId, Record<string, unknown>>()
     invoked: unknown[][] = []
     failInvoke: Error | undefined
     joining: AttributeSnapshot | undefined = PLUG
     ble = true
-    /** Commission requests in order, and what failed each one (if anything). */
     requests: CommissionRequest[] = []
     failBle: Error | undefined
     failNetwork: Error | undefined
-    /** Nodes that answer; absent means not yet known. */
     online = new Map<NodeId, boolean>()
     removed: [NodeId, 'decommissioned' | 'forgotten'][] = []
     #listeners: ((nodeId: NodeId, changes: AttributeChanges) => void)[] = []
@@ -89,12 +86,10 @@ class FakeSession implements MatterSession {
         this.nodes.delete(nodeId)
         return outcome
     }
-    /** The node starts or stops answering. */
     setReachable(nodeId: NodeId, reachable: boolean) {
         this.online.set(nodeId, reachable)
         for (const listener of this.#reachability) listener(nodeId, reachable)
     }
-    /** The Device reports an attribute change. */
     report(nodeId: NodeId, changes: AttributeChanges) {
         Object.assign(this.nodes.get(nodeId) ?? {}, changes)
         for (const listener of this.#listeners) listener(nodeId, changes)
@@ -103,7 +98,6 @@ class FakeSession implements MatterSession {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 10))
 
-/** Names in memory; `saved` is what a restart would read back. */
 class MemoryNames implements Names {
     saved = new Map<string, string>()
     get(id: string) {
@@ -140,17 +134,14 @@ const events = (transport: FakeTransport) =>
     transport.on('matter/bridge/event') as Event[]
 const failures = (transport: FakeTransport) =>
     events(transport).filter((event) => event.data.status === 'failed')
-/** The commission_progress stages, in the order published. */
 const stages = (transport: FakeTransport) =>
     events(transport)
         .filter((event) => event.type === 'commission_progress')
         .map((event) => event.data.stage)
 
-/** Every `bridge/commissioning` payload, in order. */
 const steps = (transport: FakeTransport) =>
     transport.on('matter/bridge/commissioning')
 
-/** A Log that keeps every line, to check what reaches the logs. */
 function capturedLog(): Log & { lines: string[] } {
     const lines: string[] = []
     return {
@@ -453,8 +444,6 @@ describe('Service', () => {
         })
 
         it('lists a commissioned node that maps to no Device as a placeholder', async () => {
-            // The Rust adapter's ensure_node_in_index: a node that joined the
-            // fabric always appears, so its "did not appear" failure never fires.
             const session = new FakeSession()
             session.joining = { '0/40/3': 'Bridge' }
             const { transport } = await commission(session, {})
@@ -472,7 +461,6 @@ describe('Service', () => {
         it('never logs the pairing code, passcode or Wi-Fi password', async () => {
             const log = capturedLog()
             const session = new FakeSession()
-            // matter.js errors can echo what they were given.
             session.failBle = new Error(
                 `PASE failed for ${CODE} (passcode 20202021) on Home with hunter2-secret`
             )
@@ -589,8 +577,6 @@ describe('Service', () => {
         })
 
         it('does not blame the Wi-Fi step for a BLE error that names none', async () => {
-            // The wifi stage is announced before the one matter.js call, so
-            // it proves nothing about where that call failed.
             const session = new FakeSession()
             session.failBle = new Error('something odd')
             session.failNetwork = new Error('something else odd')
@@ -621,8 +607,6 @@ describe('Service', () => {
         })
 
         it('never names configuring_network for the on-network fallback', async () => {
-            // On-network commissioning sends no Wi-Fi, so it has no network
-            // step to fail, whatever the error text says.
             for (const wifi of [{}, WIFI]) {
                 const session = new FakeSession()
                 session.ble = false
@@ -645,8 +629,6 @@ describe('Service', () => {
         })
 
         it('completes when the Device maps to nothing, as a placeholder', async () => {
-            // A node that joined the fabric always appears (NEM-119), as with
-            // the Rust adapter's ensure_node_in_index.
             const session = new FakeSession()
             session.joining = { '0/40/3': 'Bridge' }
             const { transport } = await commission(session, {})
@@ -870,7 +852,6 @@ describe('Service meters', () => {
         await transport.deliver('matter/1/capability-ids', ASSIGNED_IDS)
         await settle()
         assert.equal(transport.on('matter/1/observations').length, 1)
-        // Rust republishes the unchanged state on assignment and on a reading.
         assert.equal(transport.on('matter/1').length, 2)
         session.report('1', { '2/144/8': 1_250_000 })
         await settle()
@@ -894,7 +875,6 @@ describe('Service meters', () => {
             await transport.deliver('matter/1/capability-ids', ASSIGNED_IDS)
             await settle()
 
-            // A new process on the same data dir and fabric.
             const restarted = new FakeTransport()
             const service = new Service(
                 session,
@@ -1137,7 +1117,6 @@ const STRIP: AttributeSnapshot = {
     '2/6/0': false,
 }
 
-/** Fails every invoke on endpoint 1, as an outlet that stopped answering. */
 class FirstOutletFails extends FakeSession {
     override async invoke(...args: unknown[]) {
         this.invoked.push(args)
@@ -1270,7 +1249,6 @@ describe('Service start after the Rust adapter (NEM-121)', () => {
         const leaves = order.filter(
             ([topic]) => topic === 'matter/bridge/event'
         )
-        // Node 1 is on this fabric now, so it stays.
         assert.deepEqual(leaves, [
             [
                 'matter/bridge/event',
@@ -1299,13 +1277,6 @@ describe('Service start after the Rust adapter (NEM-121)', () => {
     })
 })
 
-/**
- * The exact `bridge/event` payloads Core reads, as the Rust adapter published
- * them (platform/matter/src/service.rs `publish_progress`, `drop_node` and the
- * commission failure path, deleted in NEM-121). The harness doesn't record
- * `bridge/event`, so these tests replace golden coverage for it: a payload
- * that gains, loses or renames a field fails here.
- */
 describe('bridge/event payloads, pinned to the Rust adapter', () => {
     const bridgeEvents = (transport: FakeTransport) =>
         transport.published.filter(

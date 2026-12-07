@@ -1,18 +1,13 @@
-//! Forwarding Release operations to the host Updater (ADR-0033). The
-//! [`UpdaterControl`] trait is how the domain reaches it; `nemu` (core)
-//! implements it over the Updater's Unix socket.
 
 use serde::{Deserialize, Serialize};
 
 use crate::audit;
 use crate::pairing::members::{MembershipRole, active_role};
 
-/// The Release the Home could install now, from the signed channel manifest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AvailableRelease {
     pub platform_version: String,
-    /// `None` when the Release was published without notes.
     #[serde(default)]
     pub release_notes: Option<String>,
 }
@@ -23,23 +18,14 @@ pub struct ReleaseStatus {
     pub platform_version: String,
     pub channel: String,
     pub newer_release_available: bool,
-    /// `None` when there is no newer Release, or when the Updater predates
-    /// this field.
     pub available_release: Option<AvailableRelease>,
     pub maintenance_mode: bool,
     pub rollback_snapshot_available: bool,
     pub rollback_stuck: bool,
-    /// The Update running now. `None` when none runs, or when the Updater
-    /// predates Update records (ADR-0043).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub update: Option<Update>,
-    /// How the last Update ended, until the next one starts. `None` when no
-    /// Update has ended, or when the Updater predates Update results.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_update_result: Option<UpdateResult>,
-    /// The Canary Convex site URL the Home's verified Canary manifest names
-    /// (ADR-0045). For Core's cloud registrations only; never sent to a
-    /// dashboard. `None` on Stable, or when the Updater predates it.
     #[serde(skip)]
     pub canary_convex_site_url: Option<String>,
 }
@@ -66,8 +52,6 @@ impl ReleaseStatus {
     }
 }
 
-/// Release status the Updater knows without the channel manifest: no
-/// newer Release, which only the manifest can tell.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalReleaseStatus {
@@ -112,15 +96,12 @@ pub enum UpdateStep {
     RollingBack,
 }
 
-/// Progress through one step, in that step's unit: bytes, services, or
-/// seconds of the health gate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StepProgress {
     pub done: u64,
     pub total: u64,
 }
 
-/// Why the Home went back to its previous Release. Owner-only.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RollbackReason {
@@ -131,8 +112,6 @@ pub enum RollbackReason {
     OwnerRequested,
 }
 
-/// The Update the Updater is running. Platform versions and the reason are
-/// Owner-only.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Update {
@@ -153,7 +132,6 @@ pub struct Update {
     pub reason: Option<RollbackReason>,
 }
 
-/// How the last Update ended. The version and reason are Owner-only.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "outcome", rename_all = "camelCase")]
 pub enum UpdateResult {
@@ -182,7 +160,6 @@ where
     Ok(serde_json::from_value(value).ok())
 }
 
-/// A Release channel the Updater can follow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReleaseChannel {
     Stable,
@@ -209,7 +186,6 @@ impl ReleaseChannel {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum ForwardError {
     Refused,
-    /// The channel no longer serves the Release the Owner confirmed.
     ReleaseChanged,
     Unavailable(String),
 }
@@ -221,64 +197,42 @@ pub struct SwitchChannelOutcome {
     pub installed: bool,
 }
 
-/// The Updater's answer to a browser's Updater link offer (ADR-0044),
-/// which Core signs before the browser sees it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdaterLinkAnswer {
-    /// The answer SDP.
     pub answer: String,
-    /// The answer's `a=fingerprint` value.
     pub fingerprint: String,
 }
 
-/// Whether the host's NTP has synchronized the clock, as the Updater reads
-/// it (ADR-0048).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ClockSync {
     Synchronized,
     NotSynchronized,
-    /// The host would not say, the Updater predates the request, or it
-    /// can't be reached.
     Unknown,
 }
 
 pub trait UpdaterControl: Send + Sync {
     fn status(&self) -> Result<ReleaseStatus, String>;
-    /// [`Self::status`] for the System status, which waits only briefly.
     fn status_check(&self) -> Result<ReleaseStatus, String> {
         self.status()
     }
-    /// Installs the newer Release. With `platform_version`, the Updater refuses
-    /// any other one.
     fn install(&self, platform_version: Option<&str>) -> Result<(), String>;
     fn rollback(&self) -> Result<(), String>;
     fn switch_channel(&self, channel: &str) -> Result<SwitchChannelOutcome, String>;
     fn maintenance_mode(&self) -> bool;
-    /// Passes a browser's Updater link offer for Access Client `client` to the
-    /// Updater, which answers it.
     fn open_link(&self, client: &str, offer: &str) -> Result<UpdaterLinkAnswer, String>;
-    /// The Canary Convex site URL `channel`'s verified manifest names, read
-    /// without switching. `Ok(None)` when it names none, or the Updater
-    /// predates the request.
     fn canary_convex_site_url(&self, channel: ReleaseChannel) -> Result<Option<String>, String> {
         let _ = channel;
         Ok(None)
     }
-    /// The host clock's NTP synchronization. It only reads. An Updater that
-    /// can't say answers [`ClockSync::Unknown`].
     fn clock_sync(&self) -> ClockSync {
         ClockSync::Unknown
     }
 }
 
-/// What every operation answers when the Updater's socket is missing.
 pub const UPDATER_UNAVAILABLE: &str =
     "The Updater is not running on this Home. Re-run the installer to install it.";
 
-/// Forwards a status read to the Updater for any active Owner or Member.
-/// Installing, rolling back and switching channel stay Owner-only.
-/// An inactive Membership is refused. A status read is not an audited update.
 pub(crate) fn forward_release_status(
     role: &str,
     member_status: &str,
@@ -297,8 +251,6 @@ pub(crate) fn forward_release_status(
     })
 }
 
-/// Forwards a local status read, which skips the channel manifest, for any
-/// active Owner or Member. The caller answers it as a [`LocalReleaseStatus`].
 pub(crate) fn forward_local_release_status(
     role: &str,
     member_status: &str,
@@ -312,9 +264,6 @@ pub(crate) fn forward_local_release_status(
     })
 }
 
-/// Refuses an install when the channel no longer serves `confirmed`. This also
-/// covers an Updater that ignores the version it is sent. Clients that predate
-/// confirming a version send none.
 pub(crate) fn check_confirmed_release(
     role: &str,
     member_status: &str,
@@ -332,7 +281,6 @@ pub(crate) fn check_confirmed_release(
     }
 }
 
-/// Forwards an install to the Updater for an active Owner. A Member is refused.
 pub(crate) fn forward_install(
     role: &str,
     member_status: &str,
@@ -345,7 +293,6 @@ pub(crate) fn forward_install(
         .map_err(ForwardError::Unavailable)
 }
 
-/// Forwards a rollback to the Updater for an active Owner. A Member is refused.
 pub(crate) fn forward_rollback(
     role: &str,
     member_status: &str,
@@ -355,8 +302,6 @@ pub(crate) fn forward_rollback(
     updater.rollback().map_err(ForwardError::Unavailable)
 }
 
-/// Forwards a channel change to the Updater for an active Owner.
-/// A Member is refused. The caller records the Audit entry.
 pub(crate) fn forward_switch_channel(
     role: &str,
     member_status: &str,
@@ -369,7 +314,6 @@ pub(crate) fn forward_switch_channel(
         .map_err(ForwardError::Unavailable)
 }
 
-/// The Audit record for an Owner channel change. The kind is the existing update kind.
 pub(crate) fn switch_channel_audit(
     actor_user_id: Option<String>,
     channel: &str,
@@ -385,7 +329,6 @@ pub(crate) fn switch_channel_audit(
     }
 }
 
-/// The Audit record for an Owner install. The kind is the existing update kind.
 pub(crate) fn install_audit(
     actor_user_id: Option<String>,
     confirmed: Option<&str>,
@@ -403,7 +346,6 @@ pub(crate) fn install_audit(
     }
 }
 
-/// The Audit record for an Owner rollback. The kind is the existing update kind.
 pub(crate) fn rollback_audit(actor_user_id: Option<String>) -> audit::AuditWrite {
     audit::AuditWrite {
         kind: audit::AuditKind::Update,
@@ -760,7 +702,6 @@ mod tests {
         );
         assert_eq!(updater.calls.load(Ordering::SeqCst), 2);
 
-        // Clients that predate confirming a version.
         assert_eq!(check(None, &updater), Ok(()));
         assert_eq!(updater.calls.load(Ordering::SeqCst), 2);
 

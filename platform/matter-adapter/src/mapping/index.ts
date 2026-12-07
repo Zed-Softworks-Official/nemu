@@ -1,8 +1,3 @@
-/**
- * Mapping: a pure translation from a Matter attribute snapshot to Nemu's
- * canonical Device descriptor, Device state and Commands. No I/O; the Seam 2
- * test target (NEM-109).
- */
 export {
     commandsForSet,
     type DeviceCommand,

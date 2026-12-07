@@ -1,13 +1,5 @@
-// What an approver shows of Access Client approval requests (ADR-0039): the
-// pending ones, oldest first, as the list and the live events report them.
-
 import { type AccessClientApproval, ApiError } from '@nemu/protocol'
 
-/**
- * Applies one request, from a list read or a live event, to what the
- * approver shows: a pending request is added or updated, a decided or
- * expired one is dropped.
- */
 export function applyAccessClientApproval(
     shown: readonly AccessClientApproval[],
     approval: AccessClientApproval
@@ -19,7 +11,6 @@ export function applyAccessClientApproval(
     )
 }
 
-/** Drops requests whose approval window has passed by `now`. */
 export function pendingAccessClientApprovals(
     shown: readonly AccessClientApproval[],
     now: number
@@ -34,7 +25,6 @@ const DECISION_REFUSALS: Partial<Record<string, string>> = {
     approval_not_pending: 'Someone already decided that request.',
 }
 
-/** What an approver is told when approving or denying a request failed. */
 export function approvalDecisionError(err: unknown): string {
     return (
         (err instanceof ApiError && DECISION_REFUSALS[err.code]) ||
@@ -43,7 +33,6 @@ export function approvalDecisionError(err: unknown): string {
     )
 }
 
-/** When a request was made, in the viewer's own format. */
 export function formatRequestedAt(iso: string): string {
     const date = new Date(iso)
     if (Number.isNaN(date.getTime())) return iso

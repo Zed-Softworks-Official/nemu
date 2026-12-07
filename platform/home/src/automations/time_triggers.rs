@@ -1,22 +1,3 @@
-//! Time triggers (`time`, `oneOff`, `sun`, NEM-418): enabled Automations run
-//! when their Time triggers fall due in the Home timezone.
-//!
-//! Each Time trigger keeps a mark in `automation_trigger_marks`: every due
-//! time at or before it is handled. A pass reads the Automations, handles
-//! every due time after the mark up to now, and moves the mark first, so a
-//! due time never runs twice, even when Core stops mid-pass. A due time
-//! handled within [`GRACE`] runs (late, past [`ON_TIME_SLACK`]); one older is
-//! recorded as skipped (`missed`). So after a restart, or when Trustworthy
-//! time returns, the engine catches up on what it missed.
-//!
-//! While the clock isn't trustworthy (ADR-0048) nothing here runs and no
-//! mark moves. A trigger Core hasn't seen before, or one edited since, counts
-//! from the pass that first sees it, so saving never runs an earlier due time.
-//! The one exception is an Automation made only of one-offs that all passed
-//! before a pass saw it (the clock wasn't trustworthy): it counts from its
-//! save instead, so those one-offs still run late or are recorded as missed.
-//! The pass after the last one-off of an Automation made only of one-offs
-//! disables it.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -40,15 +21,9 @@ use crate::events::{AutomationChange, DeviceEvent};
 use crate::state::Home;
 use crate::{home_location, home_timezone};
 
-/// A due time handled this long after it is still on time.
 const ON_TIME_SLACK: Duration = Duration::minutes(1);
-/// A due time handled this long after it still runs, late; one older is
-/// skipped as missed.
 const GRACE: Duration = Duration::minutes(15);
-/// The longest a pass waits for the next, even with nothing due, so a
-/// change Core announced no event for (a backup restore) is still seen.
 const REPASS_EVERY: Duration = Duration::minutes(1);
-/// At most this many due times of one trigger are handled in one pass.
 const MAX_DUE_PER_PASS: usize = 1_000;
 
 #[derive(Debug, Default)]
@@ -58,18 +33,13 @@ pub(super) struct TimeTriggers {
 
 #[derive(Debug, Default)]
 struct Plan {
-    /// Home events, to see Automations, the timezone or the location change.
     events: Option<broadcast::Receiver<DeviceEvent>>,
-    /// Whether the clock was trustworthy on the last tick.
     trusted: Option<bool>,
-    /// When the next pass is due; `None` when one is due now.
     next_pass: Option<DateTime<Utc>>,
 }
 
 impl TriggerSource for TimeTriggers {
     fn start(self: Arc<Self>, _home: Home) -> SourceFuture<'static> {
-        // Everything happens on the tick: the first one subscribes and catches
-        // up from the marks.
         Box::pin(async {})
     }
 
@@ -82,7 +52,6 @@ impl TriggerSource for TimeTriggers {
                 .replace(trusted)
                 .is_some_and(|was| was != trusted)
             {
-                // Schedules paused or resumed: the attention summary changed.
                 home.emit(DeviceEvent::AutomationAttentionChanged);
                 plan.next_pass = None;
             }
@@ -93,7 +62,6 @@ impl TriggerSource for TimeTriggers {
             if changed(events) {
                 plan.next_pass = None;
             }
-            // A pass due later than a full wait away means the clock moved back.
             let due = plan
                 .next_pass
                 .is_none_or(|at| at <= now || at > now + REPASS_EVERY);
@@ -113,7 +81,6 @@ impl TriggerSource for TimeTriggers {
     }
 }
 
-/// Whether an event since the last tick may change a due time.
 fn changed(events: &mut broadcast::Receiver<DeviceEvent>) -> bool {
     let mut changed = false;
     loop {
@@ -130,7 +97,6 @@ fn changed(events: &mut broadcast::Receiver<DeviceEvent>) -> bool {
     }
 }
 
-/// What a pass reads.
 struct Snapshot {
     automations: Vec<AutomationRow>,
     marks: HashMap<(Uuid, Uuid), Mark>,
@@ -143,7 +109,6 @@ struct Mark {
     handled_until: DateTime<Utc>,
 }
 
-/// Handles every Time trigger due by `now`. Returns when the next is due.
 async fn pass(home: &Home, now: DateTime<Utc>) -> Result<Option<DateTime<Utc>>> {
     let snapshot = interact(&home.db, load).await?;
     let mut next_due: Option<DateTime<Utc>> = None;
@@ -156,8 +121,6 @@ async fn pass(home: &Home, now: DateTime<Utc>) -> Result<Option<DateTime<Utc>>> 
                 continue;
             }
         };
-        // Only one-offs, all passed: saving refuses this, so their times
-        // passed before any pass saw them (the clock wasn't trustworthy).
         let stranded = one_offs_passed(&triggers, &snapshot.periods, now);
         let mut handled_any = false;
         let mut due_again = false;
@@ -175,10 +138,6 @@ async fn pass(home: &Home, now: DateTime<Utc>) -> Result<Option<DateTime<Utc>>> 
             let fingerprint = fingerprint(trigger, snapshot.location);
             let handled_until = match snapshot.marks.get(&(row.id, trigger_id)) {
                 Some(mark) if mark.fingerprint == fingerprint => mark.handled_until,
-                // New, or edited since: counts from now. A stranded one-off
-                // counts from just before its time instead, but never from
-                // before the save, so it still runs late or is recorded as
-                // missed, and a one-off that had passed when saved never runs.
                 _ => {
                     let from = stranded
                         .then(|| first_due(&time_trigger, &snapshot))
@@ -204,8 +163,6 @@ async fn pass(home: &Home, now: DateTime<Utc>) -> Result<Option<DateTime<Utc>>> 
         let only_one_offs = triggers
             .iter()
             .all(|trigger| trigger.kind() == TriggerKind::OneOff);
-        // A stranded Automation has nothing left to run once its one-offs
-        // are handled or past, even if this pass handled none of them.
         if only_one_offs && ((handled_any && !due_again) || stranded) {
             disable(home, row.id).await?;
         }
@@ -272,9 +229,6 @@ struct TriggerKey {
     kind: TriggerKind,
 }
 
-/// Every due time after `handled_until`, up to and including `now`, oldest
-/// first. None when the trigger can't be scheduled (no timezone, or a sun
-/// event with no Home location).
 fn due_times(
     trigger: &TimeTrigger,
     snapshot: &Snapshot,
@@ -295,12 +249,10 @@ fn due_times(
     due
 }
 
-/// The first due time ever: a one-off's time.
 fn first_due(trigger: &TimeTrigger, snapshot: &Snapshot) -> Option<DateTime<Utc>> {
     following(trigger, snapshot, DateTime::<Utc>::MIN_UTC)
 }
 
-/// The first due time after `now`.
 fn following(
     trigger: &TimeTrigger,
     snapshot: &Snapshot,
@@ -311,9 +263,6 @@ fn following(
         .flatten()
 }
 
-/// Runs the newest due time when it is within the grace window, and records
-/// the newest older one as missed. Older missed ones aren't recorded, so a
-/// long outage leaves one skipped run per trigger, not one per day.
 async fn handle(
     home: &Home,
     key: TriggerKey,
@@ -383,8 +332,6 @@ async fn save_mark(
     .await
 }
 
-/// Turns off an Automation whose one-offs have all been handled. It stays,
-/// with its runs.
 async fn disable(home: &Home, automation_id: Uuid) -> Result<()> {
     let disabled = interact(&home.db, move |conn| {
         conn.transaction(|conn| {
@@ -416,8 +363,6 @@ async fn disable(home: &Home, automation_id: Uuid) -> Result<()> {
     Ok(())
 }
 
-/// The trigger as it is saved, and for a sun event the Home location it is
-/// computed from: when either changes, the trigger starts counting again.
 fn fingerprint(trigger: &Trigger, location: Option<schedule::HomeLocation>) -> JsonValue {
     let location = match trigger {
         Trigger::Sun { .. } => location.map(|at| json!([at.latitude, at.longitude])),
@@ -426,10 +371,6 @@ fn fingerprint(trigger: &Trigger, location: Option<schedule::HomeLocation>) -> J
     json!({ "trigger": trigger, "location": location })
 }
 
-/// The schedule of a Time trigger; `None` for a State trigger.
-/// Whether the triggers are all one-offs whose times have passed at `now`,
-/// so the Automation could never run again (story 14). With no Home
-/// timezone nothing is due, and saving says so instead.
 pub(crate) fn one_offs_passed(
     triggers: &[Trigger],
     periods: &[TimezonePeriod],

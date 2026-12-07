@@ -1,7 +1,3 @@
-//! How the Relay transport keys a sealed request: the body hash its stored
-//! outcome is matched by, and the Command ledger ID of a Command. The replay
-//! windows and stored outcomes themselves live in
-//! `nemu_home::relay_requests`.
 
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -10,9 +6,6 @@ pub fn body_hash(plaintext: &[u8]) -> [u8; 32] {
     Sha256::digest(plaintext).into()
 }
 
-/// The Command ledger ID of a Command sent over Relay. Scoped to the Access
-/// Client, so two clients' requestIds never meet, and short enough for the
-/// ledger whatever the requestId's length.
 pub fn command_ledger_id(access_client_id: Uuid, request_id: &str) -> String {
     format!(
         "relay:{access_client_id}:{}",

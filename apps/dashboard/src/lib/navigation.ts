@@ -14,9 +14,7 @@ type NavigationItem = {
     label: string
     icon: LucideIcon
     href: string
-    /** Shown only when the connected Controller announces this feature. */
     feature?: ControllerFeature
-    /** Shown only to the Home's Owners. */
     ownersOnly?: true
 }
 

@@ -18,12 +18,6 @@ function titleCase(segment: string) {
     return segment.charAt(0).toUpperCase() + segment.slice(1)
 }
 
-/**
- * The name of the Automation at `/automations/<id>`, read once the
- * Controller is connected and kept current by Automation pushes, read
- * again when Core dropped some (`homeEventsMissed`); "Automation" until it
- * is read, or if it can't be.
- */
 function useAutomationName(automationId: string | undefined): string {
     const { connection, getAutomation } = useController()
     const supported = useControllerFeature('automations')

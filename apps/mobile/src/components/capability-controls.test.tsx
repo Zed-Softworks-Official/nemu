@@ -67,7 +67,6 @@ async function setup(options?: {
     lanReachable?: boolean
     confirmationWindowMs?: number
     commandResult?: () => CommandResult
-    /** Open this Device's sheet instead of showing the Room list. */
     sheet?: string
 }) {
     const controller = new FakeController({
@@ -428,7 +427,6 @@ describe('when a Command cannot be sent', () => {
         await act(() => reprobe())
         await screen.findByText('Can’t reach the Controller')
 
-        // The first is the connection banner's; the second retries the Command.
         const retry = screen.getAllByRole('button', { name: 'Try again' })[1]
         await fireEvent.press(retry as never)
         expect(controller.commands).toHaveLength(1)

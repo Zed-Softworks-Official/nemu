@@ -29,15 +29,6 @@ type Phase =
     | { kind: 'failed'; failed: HandoffFailure }
     | { kind: 'notOnCanary'; path: string }
 
-/**
- * The new dashboard's side of a Channel handoff (ADR-0046). Opened with a
- * Home and a path: it opens the path if this browser already has access,
- * otherwise makes keys and sends their offer to the other dashboard. Opened
- * again with that dashboard's grant, it keeps the grant with the keys and
- * opens the path. The Canary dashboard starts one only for a Home the
- * Canary Convex lists; a switch from the Stable dashboard's own list of
- * Homes pairs on the Home network instead.
- */
 export default function HandoffPage() {
     const router = useRouter()
     const { reprobe } = useController()

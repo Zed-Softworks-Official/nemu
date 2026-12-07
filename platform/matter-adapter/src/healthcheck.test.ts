@@ -6,7 +6,6 @@ import { FakeTransport } from './mqtt/fake-transport.test-support.ts'
 
 const quiet = { info() {}, warn() {}, error() {} }
 
-/** A broker with the adapter's bus on it, or with nothing answering. */
 function broker(answering: boolean): HealthProbeTransport {
     const adapter = new FakeTransport()
     if (answering) new MqttBus(adapter, 'matter', quiet)

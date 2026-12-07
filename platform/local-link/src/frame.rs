@@ -1,10 +1,3 @@
-//! The wire format each side of a Local link data channel speaks.
-//!
-//! A message travels as one or more frames of at most [`MAX_FRAME`] bytes.
-//! Each frame is one flag byte followed by a slice of the message: `0` means
-//! more frames follow, `1` means this frame ends the message. An empty message
-//! is a single frame holding only the `1` flag. The channel is reliable and
-//! ordered, so frames arrive in the order they were sent.
 
 use bytes::BytesMut;
 

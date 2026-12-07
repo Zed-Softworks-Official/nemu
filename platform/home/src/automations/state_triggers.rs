@@ -1,19 +1,3 @@
-//! State triggers (NEM-419): an Automation runs when a Device state field
-//! changes into a matching value, or crosses a threshold.
-//!
-//! The source watches two streams: Device state changes from the state
-//! cache, and canonical numeric Capabilities (power, energy, voltage,
-//! current), which reach only the Capability service. A trigger fires only
-//! on a transition into its match, which needs a known previous value in
-//! this State epoch: everything here lives in memory, so a restart starts
-//! with no previous values and no running hold timers.
-//!
-//! Changes wake a task that handles them at once; [`StateTriggers::tick`]
-//! handles any still waiting, then the hold timers that are due.
-//!
-//! The State triggers themselves are read from the database once into an
-//! index by Device and field, and read again only after an Automation
-//! changes (`automationChanged`), so a reading costs no query.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -42,22 +26,14 @@ pub(super) struct StateTriggers {
     epoch: Mutex<Epoch>,
 }
 
-/// What this State epoch has seen.
 #[derive(Default)]
 struct Epoch {
     devices: Option<broadcast::Receiver<DeviceStateChange>>,
     capabilities: Option<broadcast::Receiver<CapabilityChange>>,
-    /// Home events, for the Automation changes that make `index` stale.
     events: Option<broadcast::Receiver<DeviceEvent>>,
-    /// The State triggers of enabled Automations by the Device and field
-    /// they watch, or `None` until read again.
     index: Option<Index>,
-    /// The last value of each Capability field: that stream carries no
-    /// previous value of its own.
     readings: HashMap<(Uuid, String), JsonValue>,
-    /// Hold timers running, by Automation and trigger.
     holds: HashMap<(Uuid, Uuid), Hold>,
-    /// How many times the State triggers were read from the database.
     loads: usize,
 }
 
@@ -69,13 +45,10 @@ struct Hold {
     chain_depth: u8,
     device_id: Uuid,
     field: String,
-    /// The trigger as it was when the hold started: an edit since ends it.
     state_match: StateMatch,
     hold_minutes: i64,
 }
 
-/// A Device state field taking a new value. `None` is no value: the field
-/// is unavailable.
 struct Observed {
     device_id: Uuid,
     field: String,
@@ -84,7 +57,6 @@ struct Observed {
     chain_depth: u8,
 }
 
-/// One State trigger that watches the observed field.
 #[derive(Clone)]
 struct Watching {
     automation_id: Uuid,
@@ -136,7 +108,6 @@ impl TriggerSource for StateTriggers {
 }
 
 impl Epoch {
-    /// Handles every change waiting on either stream.
     async fn handle_waiting(&mut self, home: &Home) {
         self.forget_changed_automations();
         while let Some(change) = next(&mut self.devices) {
@@ -159,8 +130,6 @@ impl Epoch {
         }
     }
 
-    /// A Capability change as a change of its Device state field, or `None`
-    /// when the field's value is what it was.
     async fn reading(&mut self, home: &Home, change: &CapabilityChange) -> Option<Observed> {
         let state = &change.state;
         let protocol = crate::devices::Protocol::parse(&state.device.protocol)?;
@@ -180,7 +149,6 @@ impl Epoch {
             field,
             previous,
             current,
-            // A reading is no Command's confirmation.
             chain_depth: 0,
         })
     }
@@ -204,8 +172,6 @@ impl Epoch {
                 self.holds.remove(&key);
                 continue;
             }
-            // Only a change from a known value that didn't match is a
-            // transition into the match.
             let was_match = match &observed.previous {
                 Some(previous) => matches(&trigger.state_match, previous),
                 None => true,
@@ -233,7 +199,6 @@ impl Epoch {
         }
     }
 
-    /// Runs each Automation whose hold timer is due.
     async fn end_holds(&mut self, home: &Home, now: DateTime<Utc>) {
         let mut due: Vec<_> = self
             .holds
@@ -247,8 +212,6 @@ impl Epoch {
         }
         for (key, hold) in due {
             self.holds.remove(&key);
-            // The trigger may have been edited while it held: editors keep
-            // its id, so its match and hold length must be unchanged too.
             let still_watching = self
                 .watching(home, hold.device_id, &hold.field)
                 .await
@@ -265,8 +228,6 @@ impl Epoch {
         }
     }
 
-    /// Drops the index once any Automation changed since it was read. Without
-    /// the event stream (before `start`), it is never kept.
     fn forget_changed_automations(&mut self) {
         let Some(events) = self.events.as_mut() else {
             self.index = None;
@@ -283,9 +244,6 @@ impl Epoch {
         }
     }
 
-    /// The State triggers that watch `field` of the Device `device_id`,
-    /// reading them all from the database first when the index is stale.
-    /// `None` when they can't be read.
     async fn watching(
         &mut self,
         home: &Home,
@@ -312,7 +270,6 @@ impl Epoch {
     }
 }
 
-/// The next change on `stream`, skipping over any it was too slow to keep.
 fn next<T: Clone>(stream: &mut Option<broadcast::Receiver<T>>) -> Option<T> {
     let stream = stream.as_mut()?;
     loop {
@@ -345,8 +302,6 @@ async fn run(
     }
 }
 
-/// The State triggers of every enabled Automation, by the Device and field
-/// each watches.
 async fn load(home: &Home) -> crate::error::Result<Index> {
     let pattern = json!([{ "kind": "state" }]);
     let rows: Vec<(Uuid, JsonValue)> = interact(&home.db, move |conn| {

@@ -1,10 +1,3 @@
-//! Restore the previous Release from the Rollback snapshot.
-//!
-//! A failed health gate and an Owner rollback both come through here. The
-//! snapshot stays on disk until the next Release replaces it. A second
-//! rollback is refused. A restore that cannot finish, or whose previous
-//! Release will not stay healthy, holds maintenance and retries only this path.
-
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -20,8 +13,6 @@ use crate::{
 };
 
 const STUCK_FILE: &str = "updater/rollback-stuck";
-/// Outside the rollback snapshot. Restoring the snapshot copy of the installed
-/// Release does not delete this, and the restored file is updated from it.
 const DECLINED_FILE: &str = "updater/declined-platform-version";
 const CONSUMED_FILE: &str = "consumed";
 const RUNTIME_FILE: &str = "runtime.json";
@@ -63,13 +54,7 @@ pub fn rollback_stuck(controller_dir: &Path) -> bool {
     controller_dir.join(STUCK_FILE).is_file()
 }
 
-/// Rolls the Home back to the snapshotted Release.
-///
-/// One snapshot is one step. Calling this again, after that step has
-/// finished, is refused. A stuck rollback retries the restore and does not
-/// install the Release that failed.
 pub fn rollback(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), RollbackError> {
-    // Waits for a Home backup or restore to finish (ADR-0049).
     let _host = crate::HostLock::acquire(controller_dir, crate::HostJob::Update)
         .map_err(|error| RollbackError::Unavailable(error.to_string()))?;
     if install::maintenance_mode(controller_dir)
@@ -124,7 +109,6 @@ pub(crate) fn restore_after_failed_install(
     finish_restore(controller_dir, env)
 }
 
-/// Records the running digests and the installed Release file inside the snapshot.
 pub(crate) fn capture(
     controller_dir: &Path,
     snapshot_root: &Path,
@@ -166,7 +150,6 @@ fn finish_restore(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), Rol
         Ok(runtime) => runtime,
         Err(error) => return enter_stuck(controller_dir, error),
     };
-    // Looked up before the stack is paused: it may fetch a manifest.
     let declined_build = match rolled_back_release(controller_dir, &root) {
         Ok(Some(stored)) => {
             let key = crate::wrapper::load_pin(controller_dir).or(env.release_key.copied());
@@ -207,8 +190,6 @@ fn finish_restore(controller_dir: &Path, env: &InstallEnv<'_>) -> Result<(), Rol
             return enter_stuck(controller_dir, RollbackError::Unavailable(error));
         }
     }
-    // The previous Release's Log reader is restored but not required: a Home
-    // that predates it, or whose Log reader is broken, can still roll back.
     let gate = GateRequirements {
         zigbee: runtime.zigbee_required,
         matter: runtime.matter_required,
@@ -256,9 +237,6 @@ fn restore_files(
     Ok(replaced)
 }
 
-/// `true` when the snapshot's copy of a host daemon replaced a different one.
-/// A snapshot taken before the Home had that daemon leaves the current one in
-/// place.
 fn restore_host_binary(
     controller_dir: &Path,
     snapshot_root: &Path,
@@ -296,7 +274,6 @@ fn restore_release_file(
 ) -> Result<(), RollbackError> {
     let rolled_back = rolled_back_release(controller_dir, snapshot_root)?;
     if let Some(version) = rolled_back.and_then(|stored| stored.platform_version) {
-        // Recorded before the stored Release that names it is replaced.
         write_declined_version(controller_dir, &version)?;
         if let Some(build) = declined_build {
             decline_build(controller_dir, build).map_err(|_| RollbackError::RestoreFailed)?;
@@ -316,8 +293,6 @@ fn restore_release_file(
     Ok(())
 }
 
-/// The stored Release, when it is not the snapshotted one. A restore that is
-/// retried, or one after a failed gate, has no Release to decline.
 fn rolled_back_release(
     controller_dir: &Path,
     snapshot_root: &Path,

@@ -21,18 +21,11 @@ import type {
 
 type Listener = (event: { data: unknown }) => void
 
-/**
- * One end of an in-memory data channel. Like a browser's, it refuses any
- * message larger than its maximum and delivers the rest in order. An end
- * made alone stays `connecting` until a Controller attaches to it.
- */
 export class FakeDataChannel implements OpeningDataChannel {
     peer: FakeDataChannel | null = null
     binaryType = 'blob'
     readyState: 'connecting' | 'open' | 'closed' = 'connecting'
-    /** The largest message sent from this end, in bytes. */
     largest = 0
-    /** Messages refused for their size. */
     refused = 0
     readonly maxMessageBytes: number
     private readonly listeners = {
@@ -46,7 +39,6 @@ export class FakeDataChannel implements OpeningDataChannel {
         this.maxMessageBytes = maxMessageBytes
     }
 
-    /** Joins two ends into one open channel. */
     static join(a: FakeDataChannel, b: FakeDataChannel): void {
         a.peer = b
         b.peer = a
@@ -99,17 +91,11 @@ export class FakeDataChannel implements OpeningDataChannel {
     }
 }
 
-/** What a fake peer connection opens its data channel to. */
 export type FakeLinkEndpoint = {
     readonly maxMessageBytes: number
     attach(client: FakeDataChannel): void
 }
 
-/**
- * A browser's peer connection to a fake Core or Updater: its offer is never
- * parsed, and once it takes an answer its data channel opens to `core`, if
- * it can be reached.
- */
 export class FakePeerConnection implements LinkPeerConnection {
     localDescription: { sdp: string } | null = null
     readonly iceGatheringState = 'complete'
@@ -152,15 +138,11 @@ export class FakePeerConnection implements LinkPeerConnection {
 }
 
 export type FakeLinkControllerOptions = {
-    /** The sealing Controller that answers requests and sends pushes. */
     envelopes?: FakeRelayMailbox
-    /** The Controller that answers pairing handshakes. */
     pairing?: FakePairingController
-    /** The largest data-channel message either end sends. Default 64 KB. */
     maxMessageBytes?: number
 }
 
-/** Core's side of one link. */
 class FakeLinkEnd {
     readonly requestIds = new Set<string>()
     readonly pipe: LinkPipe
@@ -202,7 +184,6 @@ class FakeLinkEnd {
         }
     }
 
-    /** Sends the replies and pushes held for this link's requests. */
     flush(): void {
         const envelopes = this.controller.envelopes
         if (!envelopes) return
@@ -218,28 +199,16 @@ class FakeLinkEnd {
     private send(message: unknown): void {
         try {
             this.pipe.send(JSON.stringify(message))
-        } catch {
-            // The link closed; Core drops what it could not send.
-        }
+        } catch {}
     }
 }
 
-/**
- * Core's Local link endpoint for tests: each `connect` opens one data
- * channel with a maximum message size, framed and reassembled as Core does.
- * Requests go to the sealing Controller of `envelopes`, which answers on
- * the link they came in on, as do the pushes of watches registered there;
- * handshakes go to `pairing`.
- */
 export class FakeLinkController {
     readonly envelopes: FakeRelayMailbox | undefined
     readonly pairing: FakePairingController | undefined
     readonly maxMessageBytes: number
-    /** Every message a client sent on any link, in order. */
     readonly received: LinkClientMessage[] = []
-    /** The client ends of every channel opened, in order. */
     readonly channels: FakeDataChannel[] = []
-    /** Whether a link can open: the client is on the Home network. */
     reachable = true
     private readonly ends = new Set<FakeLinkEnd>()
 
@@ -252,12 +221,10 @@ export class FakeLinkController {
         })
     }
 
-    /** Links open now. */
     get open(): number {
         return this.ends.size
     }
 
-    /** Opens a link and returns the client's end of its data channel. */
     connect(): FakeDataChannel {
         if (!this.reachable) throw new Error('No route to the Controller')
         const client = new FakeDataChannel(this.maxMessageBytes)
@@ -265,10 +232,6 @@ export class FakeLinkController {
         return client
     }
 
-    /**
-     * Opens `client`'s channel, as Core does once the browser takes its
-     * answer. An unreachable Controller leaves it connecting forever.
-     */
     attach(client: FakeDataChannel): void {
         if (!this.reachable) return
         const core = new FakeDataChannel(this.maxMessageBytes)
@@ -277,22 +240,15 @@ export class FakeLinkController {
         this.ends.add(new FakeLinkEnd(this, core))
     }
 
-    /** Core closes every link, as its idle close or a restart does. */
     closeLinks(): void {
         for (const end of [...this.ends]) end.pipe.close()
     }
 
-    /** @internal */
     forget(end: FakeLinkEnd): void {
         this.ends.delete(end)
     }
 }
 
-/**
- * The Updater's link endpoint for tests: each link answers
- * `{"type":"status","read":n}` with `status` and the same `read`, as the
- * Updater does.
- */
 export class FakeUpdater implements FakeLinkEndpoint {
     status: LanUpdateStatus = {
         updating: false,
@@ -300,16 +256,12 @@ export class FakeUpdater implements FakeLinkEndpoint {
         step: null,
         stepProgress: null,
     }
-    /** Whether a link can open: the Updater is running. */
     reachable = true
-    /** Links opened so far. */
     opened = 0
-    /** How long to hold the answer to each next status read, in order. */
     readonly replyDelaysMs: number[] = []
     readonly maxMessageBytes = MAX_FRAME_BYTES
     private readonly ends = new Set<LinkPipe>()
 
-    /** Links open now. */
     get open(): number {
         return this.ends.size
     }
@@ -340,17 +292,11 @@ export class FakeUpdater implements FakeLinkEndpoint {
         this.ends.add(pipe)
     }
 
-    /** The Updater exits to restart, which closes every link. */
     exit(): void {
         for (const end of [...this.ends]) end.close()
     }
 }
 
-/**
- * The Convex setup mailbox with Core picking up offers: each offer is
- * answered by `link` with an answer signed by `signingSecret`, the
- * Controller identity key, or by another key when `impostor` is set.
- */
 export class FakeLinkSetup {
     readonly offers: Array<{ controllerId: string; offer: string }> = []
     impostor = false

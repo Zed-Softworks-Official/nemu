@@ -14,13 +14,7 @@ import {
     type UpdateMemoryStore,
 } from './update-follower.ts'
 
-/**
- * The dashboard's remembered Home: which Controller it last used. Not a
- * credential; Access Client keys live in their own store
- * (`access-client-keys.ts`).
- */
 const CONTROLLER_ID_KEY = 'nemu.controller.id'
-/** Where alpha builds kept bearer tokens (NEM-131 retired them). */
 const LEGACY_TOKEN_KEY = 'nemu.controller.clientToken'
 const LEGACY_CREDENTIAL_KEY_PREFIX = 'nemu.controller.credential.'
 const LAST_SEEN_UPDATE_KEY_PREFIX = 'nemu.controller.update.'
@@ -36,7 +30,6 @@ export function getRememberedControllerId(): string | null {
     if (controllerId === null || isControllerId(controllerId)) {
         return controllerId
     }
-    // A Home remembered from before ADR-0041: pair again.
     localStorage.removeItem(CONTROLLER_ID_KEY)
     return null
 }
@@ -51,10 +44,6 @@ export function clearRememberedControllerId(): void {
     localStorage.removeItem(CONTROLLER_ID_KEY)
 }
 
-/**
- * Deletes every bearer token an alpha build left in this browser. They no
- * longer work, and nothing reads them.
- */
 export function discardLegacyClientTokens(): void {
     if (!canUseStorage()) return
     localStorage.removeItem(LEGACY_TOKEN_KEY)
@@ -66,7 +55,6 @@ export function discardLegacyClientTokens(): void {
     for (const key of legacy) localStorage.removeItem(key)
 }
 
-/** The last-seen Update in `localStorage`, or in memory where there is none. */
 export function webUpdateMemoryStore(): UpdateMemoryStore {
     if (!canUseStorage()) return createMemoryUpdateMemoryStore()
     const key = (controllerId: string) =>
@@ -94,7 +82,6 @@ export function webUpdateMemoryStore(): UpdateMemoryStore {
 
 const ATTENTION_DISMISSALS_KEY = 'nemu.automations.dismissedBanners'
 
-/** The Automation banners this browser dismissed, in `localStorage`. */
 export function webAttentionDismissalStore(): AttentionDismissalStore {
     if (!canUseStorage()) return createMemoryAttentionDismissalStore()
     return textAttentionDismissalStore(
@@ -103,7 +90,6 @@ export function webAttentionDismissalStore(): AttentionDismissalStore {
     )
 }
 
-/** The Backup key generation this browser last saw of each Home, in `localStorage`. */
 export function webBackupKeySeenStore(): BackupKeySeenStore {
     if (!canUseStorage()) return createMemoryBackupKeySeenStore()
     const key = (controllerId: string) =>

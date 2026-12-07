@@ -39,13 +39,6 @@ const homeNetworkLabel = {
     unknown: 'This phone can’t tell whether it is on the Home network.',
 } as const
 
-/**
- * The Controller's own health, read-only and the same for every Membership
- * (amended ADR-0006). Trends, diagnostics, and actions stay on the dashboard
- * (ADR-0029). Polls while `active`; past readings stay greyed out once the
- * Controller stops answering. With `onOpenServiceLog`, each service that
- * runs as a process opens its Service log when tapped.
- */
 export function SystemStatusView({
     active = true,
     refreshEveryMs = REFRESH_EVERY_MS,

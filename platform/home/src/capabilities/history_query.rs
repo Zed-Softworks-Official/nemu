@@ -1,17 +1,3 @@
-//! Authorized Device, Component, and Home History queries.
-//!
-//! Reads use a dedicated PostgreSQL pool (`HISTORY_QUERY_POOL_SIZE` connections),
-//! a matching concurrency semaphore, and `SET LOCAL statement_timeout` on the
-//! query transaction. That pool is neither the control pool nor the History
-//! admission pool, so a query cannot take the last connection from commands or
-//! identity. Admission keeps its own pool inside `CapabilityService`.
-//!
-//! The logical response is one repeatable-read transaction. Core chooses one
-//! asOf and one bucket set, materializes every series, then pages that capture.
-//! Later pages come from the in-memory cursor, which keeps only unreturned
-//! scope pages plus the query, asOf, and PostgreSQL snapshot id. Readable
-//! series and cursors stay on the Controller; this module does not write them
-//! to Convex.
 
 #![expect(
     clippy::redundant_field_names,
@@ -41,17 +27,11 @@ use super::contributor_breakdown::{
 use super::history_retention::{self, Resolution as RetainedResolution};
 use super::home_calendar::{self, TimezonePeriod};
 
-/// Hard cap for one series. Callers cannot raise it.
 pub(crate) const ABSOLUTE_POINT_CAP: u32 = 1_000;
-/// Scope pages never split a series. A page holds at most this many series.
 pub(crate) const SERIES_PAGE_LIMIT: usize = 20;
-/// Cursors expire a few minutes after the snapshot is materialized.
 pub(crate) const HISTORY_CURSOR_TTL_SECONDS: i64 = 300;
-/// Live cursors stay in Core memory and are capped.
 pub(crate) const MAX_LIVE_HISTORY_CURSORS: usize = 32;
-/// Small pool reserved for History reads.
 pub const HISTORY_QUERY_POOL_SIZE: usize = 2;
-/// At most one in-flight query per dedicated connection.
 pub const HISTORY_QUERY_CONCURRENCY: usize = 2;
 
 const BUCKET_SCAN_LIMIT: usize = 20_000;
@@ -110,7 +90,6 @@ pub(crate) enum HistoryRole {
     Member,
 }
 
-/// Active owners and members may read. Anonymous and inactive callers may not.
 pub(crate) fn authorize_history_read(
     role: &str,
     status: &str,
@@ -210,8 +189,6 @@ pub(crate) enum HistoryScope {
     Home,
 }
 
-/// A fresh query or a continuation of one already materialized. A cursor wins
-/// so Core does not recompute a page from a newer database state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HistoryQueryRequest {
     Continuation { cursor: String },
@@ -228,8 +205,6 @@ pub struct HistoryQueryBody {
     pub(crate) resolution: QueryResolution,
     pub(crate) freshness_limit_ms: u64,
     pub(crate) max_points: u32,
-    /// Home queries rank downstream contributors when this is set. Other scopes
-    /// ignore it. The result stays on this query; there is no second request.
     #[serde(default)]
     pub(crate) breakdown: bool,
 }
@@ -295,7 +270,6 @@ pub(crate) struct HistoryPoint {
     pub(crate) scale: u8,
     pub(crate) provenance: Provenance,
     pub(crate) coverage: Coverage,
-    /// A response bucket that contains a Home-meter designation boundary.
     #[serde(default, skip_serializing_if = "skip_false")]
     pub(crate) partial: bool,
 }
@@ -312,7 +286,6 @@ pub(crate) struct HistorySeries {
     pub(crate) recording_since: DateTime<Utc>,
     pub(crate) available_since: Option<DateTime<Utc>>,
     pub(crate) meter_epoch_boundaries: Vec<DateTime<Utc>>,
-    /// Every Home-meter designation boundary in the query window.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(crate) designation_boundaries: Vec<DateTime<Utc>>,
     pub(crate) gaps: Vec<HistoryInterval>,
@@ -328,13 +301,9 @@ pub struct HistoryQueryResponse {
     pub(crate) reasons: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) health: Option<HistoryHealth>,
-    /// True until the last scope page. Clients must not aggregate across scopes
-    /// while this is true.
     pub(crate) incomplete: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) next_cursor: Option<String>,
-    /// Omitted unless the caller asked for a Home breakdown. Percentages and
-    /// Unattributed are present only when the calculation proved them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) breakdown: Option<ContributorBreakdown>,
 }
@@ -384,7 +353,6 @@ pub(crate) struct RollupSample {
     covered_ns: i64,
     elapsed_ns: i64,
     provenance: Provenance,
-    /// Energy and stored estimates add. Means stay time-weighted.
     sum_values: bool,
 }
 
@@ -432,7 +400,6 @@ pub(crate) struct ResolutionInput<'a> {
     pub(crate) periods: &'a [TimezonePeriod],
 }
 
-/// Finest retained resolution that is not finer than requested and fits the point cap.
 pub(crate) fn select_resolution(
     input: &ResolutionInput<'_>,
 ) -> Result<ResolutionChoice, HistoryQueryError> {
@@ -498,8 +465,6 @@ struct ResponsePlan {
     buckets: Vec<Span>,
 }
 
-/// One resolution and one bucket list for every series in the logical response.
-/// Month buckets are derived here and are not written back to PostgreSQL.
 fn align_response(input: &AlignInput<'_>) -> Result<ResponsePlan, HistoryQueryError> {
     let mut selected: Option<ResolutionChoice> = None;
     for series in input.series {
@@ -665,9 +630,6 @@ fn calendar_owner(
     })
 }
 
-/// Stored counter energy is returned as stored. A coverage-free estimate is omitted
-/// instead of becoming a zero bucket. The live query applies that rule while assembling
-/// buckets; this helper is the direct check used by tests.
 #[cfg(test)]
 pub(crate) fn read_stored_energy(stored: StoredEnergy) -> Option<RollupSample> {
     match stored {
@@ -1103,9 +1065,6 @@ fn validate_request(request: &HistoryQueryBody) -> Result<Duration, HistoryQuery
     ))
 }
 
-/// Both LAN and Relay call this. Identity lookup uses the control pool.
-/// The series read uses only the History query pool. Cursor fetches do not
-/// touch PostgreSQL.
 pub async fn query_for_client(
     state: &Home,
     auth: &AuthenticatedClient,
@@ -1339,9 +1298,7 @@ struct HomeAssembly<'a> {
     source_resolution: QueryResolution,
     buckets: &'a [Span],
     recording_since: DateTime<Utc>,
-    /// Periods that supply this metric.
     periods: &'a [HomePeriodSlice],
-    /// Every designation period, including ones that do not supply this metric.
     boundary_periods: &'a [HomePeriodSlice],
     samples: &'a [HomeObservation],
     quality: &'a [(Uuid, InputInterval)],
@@ -1400,7 +1357,6 @@ fn intersect_span(left: Span, right: Span) -> Option<Span> {
     (start < end).then_some(Span { start, end })
 }
 
-/// Instants where a designation starts or ends inside the query window.
 fn designation_boundary_instants(periods: &[HomePeriodSlice], range: Span) -> Vec<DateTime<Utc>> {
     let mut bounds = Vec::new();
     for period in periods {
@@ -1494,9 +1450,6 @@ fn scaled_sample_value(sample: &HomeObservation, window: Span) -> Option<i128> {
     Some(i128::from(sample.value) * i128::from(overlap_ns) / i128::from(sample_ns))
 }
 
-/// Home results follow designation periods. Values never combine across a
-/// boundary, undesignated time stays missing, and a bucket that contains a
-/// boundary is partial.
 fn assemble_home_history(input: &HomeAssembly<'_>) -> Vec<HistorySeries> {
     let boundaries = designation_boundary_instants(input.boundary_periods, input.range);
     let mut segments = Vec::new();
@@ -2059,8 +2012,6 @@ fn load_breakdown_input(
         home_capability_ids: home_ids,
         home: home_breakdown_meter(home, &buckets, quantity),
         contributors,
-        // No tested adapter profile is registered. Beta does not accept an
-        // Owner topology, so cross-device meters stay rankings.
         disjoint_devices: None,
     }))
 }
@@ -2281,8 +2232,6 @@ fn load_query(
     freshness: Duration,
 ) -> Result<LoadedQuery, QueryLoadError> {
     conn.transaction(|conn| {
-        // Repeatable read plus the snapshot id. The id is kept with the cursor;
-        // later pages are served from the materialized capture, not a new read.
         let snapshot = capture_snapshot(conn)?;
         let as_of = Utc::now();
         let periods = load_periods(conn)?;
@@ -2775,7 +2724,6 @@ fn load_power(
                 }
                 _ => (row.mean_value, Provenance::Measured, false),
             };
-            // `gap_ns` is the stored uncovered duration. Zero coverage stays a gap.
             let covered_ns = if row.coverage_ns <= 0 || row.gap_ns < 0 {
                 0
             } else {
@@ -2968,15 +2916,11 @@ struct MaterializedHistory {
 struct StoredCursor {
     seq: u64,
     role: HistoryRole,
-    /// Kept with the cursor so a later page cannot be paired with a different query.
-    /// Continuation serves the pages already materialized from this query.
     #[cfg_attr(not(test), allow(dead_code))]
     query: HistoryQueryBody,
     as_of: DateTime<Utc>,
-    /// Snapshot that produced `pages`. Tests read it; continuation does not recompute.
     #[cfg_attr(not(test), allow(dead_code))]
     snapshot: String,
-    /// Bucket set shared by every page of this cursor.
     #[cfg_attr(not(test), allow(dead_code))]
     buckets: Vec<Span>,
     reasons: Vec<String>,
@@ -2994,8 +2938,6 @@ struct PreservedCursor {
     buckets: Vec<Span>,
 }
 
-/// In-memory cursors. The token is random. The store keeps the query, asOf,
-/// snapshot id, and only the scope pages that have not been returned.
 #[derive(Debug, Default)]
 pub struct HistoryCursorStore {
     cursors: HashMap<String, StoredCursor>,

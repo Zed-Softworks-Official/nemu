@@ -125,7 +125,6 @@ describe.each([
         expect(shown(BRIGHTNESS)).toBe('80%')
         expect(slider(BRIGHTNESS).props.disabled).toBe(true)
 
-        // Still on its way there.
         await report(controller, {
             ...LAMP,
             state: { state: 'ON', brightness: 160, color_temp: 370 },
@@ -194,8 +193,6 @@ describe.each([
         expect(screen.getByTestId('warm-to-cool-track')).toBeTruthy()
         expect(shown(COLOR)).toBe('2703 K')
 
-        // Warm is on the left, so a drag right is more Kelvin. The label is
-        // the nearest whole mired: 1e6 / 333.
         await drag(COLOR, 3000)
         expect(shown(COLOR)).toBe('3003 K')
         await letGo(COLOR)
@@ -204,7 +201,6 @@ describe.each([
             color_temp: 333,
         })
 
-        // One mired of rounding by the Device still confirms.
         await report(controller, {
             ...LAMP,
             state: { state: 'ON', brightness: 127, color_temp: 334 },

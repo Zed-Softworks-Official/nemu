@@ -234,12 +234,6 @@ function tickets(text, verbs = 'Closes|Refs') {
     return new Set([...text.matchAll(line)].map(([, id]) => id))
 }
 
-/**
- * Checks a pull request's base, head and description. `commits` holds the
- * messages of the commits a promotion carries; tickets they reference but
- * the description does not close come back as warnings, since only Linear
- * knows which of them are finished.
- */
 export function checkPullRequest({ base, head, body, commits = [] }) {
     const errors = []
     const warnings = []

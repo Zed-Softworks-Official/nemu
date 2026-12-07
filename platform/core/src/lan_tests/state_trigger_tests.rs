@@ -1,12 +1,3 @@
-//! NEM-419: Automations run on State triggers, their conditions are
-//! enforced, and chains of Automations stop at the depth and rate caps.
-//!
-//! State reaches the engine the way adapter traffic arrives, through
-//! `devices::record_state` (and the Capability service for metered
-//! readings). The engine reads an injected clock that each test moves.
-//!
-//! These tests need the isolated test PostgreSQL
-//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
 use std::sync::Arc;
 
@@ -22,8 +13,6 @@ use nemu_home::devices::{Device, DeviceType, Protocol};
 use nemu_home::test_support::RecordingPublisher;
 use nemu_home::updater_control::ClockSync;
 
-/// A Household whose Commands a [`RecordingPublisher`] takes, with its
-/// Automation engine started on a clock the test moves.
 struct Engine {
     home: Home,
     host: Arc<nemu_home::test_support::FakeHost>,
@@ -55,7 +44,6 @@ async fn engine() -> Engine {
 }
 
 impl Engine {
-    /// A Device that joined the Home and reported `state`.
     async fn device(&self, external_id: &str, kind: DeviceType, state: Value) -> Device {
         let device = self
             .home
@@ -75,8 +63,6 @@ impl Engine {
         device
     }
 
-    /// The Device reports `state`, as its adapter hands it to the Home, and
-    /// the engine handles what it changed.
     async fn report(&self, device: &Device, state: Value) {
         nemu_home::devices::record_state(&self.home.state, device, state, false).await;
         self.tick().await;
@@ -90,7 +76,6 @@ impl Engine {
         self.clock.advance(by);
     }
 
-    /// The fake Updater answers whether the host clock is synchronized.
     fn trust(&self, synchronized: bool) {
         let sync = if synchronized {
             ClockSync::Synchronized
@@ -107,8 +92,6 @@ impl Engine {
         self.home.state.automations.now()
     }
 
-    /// An Automation the Owner creates: `when` its triggers, `only_if` its
-    /// conditions, and turning `lamp` on.
     async fn automation(&self, when: Value, only_if: Value, lamp: &Device) -> String {
         self.automation_doing(
             when,
@@ -138,7 +121,6 @@ impl Engine {
             .to_owned()
     }
 
-    /// The Automation's runs, newest first.
     async fn runs(&self, automation_id: &str) -> Vec<Value> {
         let reply = self
             .home
@@ -153,7 +135,6 @@ impl Engine {
             .clone()
     }
 
-    /// The Commands sent to `device`, oldest first.
     fn sent_to(&self, device: &Device) -> Vec<Value> {
         self.publisher
             .published()
@@ -340,7 +321,6 @@ async fn a_hold_runs_once_the_match_has_held_and_cancels_if_it_ends_first() {
     trigger["holdMinutes"] = json!(10);
     let automation_id = engine.automation(json!([trigger]), json!([]), &lamp).await;
 
-    // The door opens, then closes again before ten minutes pass.
     engine.report(&door, json!({ "contact": false })).await;
     engine.advance(Duration::minutes(9));
     engine.tick().await;
@@ -349,7 +329,6 @@ async fn a_hold_runs_once_the_match_has_held_and_cancels_if_it_ends_first() {
     engine.tick().await;
     assert!(engine.runs(&automation_id).await.is_empty());
 
-    // It opens and stays open.
     engine.report(&door, json!({ "contact": false })).await;
     let opened = engine.clock_now();
     engine.advance(Duration::minutes(9));
@@ -400,8 +379,6 @@ async fn editing_a_holding_trigger_ends_its_hold() {
         .await;
     let mut triggers = body_of(stored, "automation")["automation"]["triggers"].clone();
 
-    // The door opens, and while it holds the Owner makes the hold 30
-    // minutes; the editor keeps the trigger's id.
     engine.report(&door, json!({ "contact": false })).await;
     engine.advance(Duration::minutes(5));
     engine.tick().await;
@@ -434,7 +411,6 @@ async fn editing_a_holding_trigger_ends_its_hold() {
         "the hold ended"
     );
 
-    // The next opening starts a 30-minute hold.
     engine.report(&door, json!({ "contact": true })).await;
     engine.report(&door, json!({ "contact": false })).await;
     let opened = engine.clock_now();
@@ -483,8 +459,6 @@ async fn state_triggers_fire_while_the_clock_is_untrustworthy() {
     assert_eq!(engine.sent_to(&lamp), vec![json!({ "state": "ON" })]);
 }
 
-/// A Household with its Home timezone and location set (London) and a
-/// trustworthy clock, a door whose opening triggers, and a lamp it turns on.
 async fn in_london() -> (Engine, Device, Device) {
     let engine = engine().await;
     engine.trust(true);
@@ -511,12 +485,10 @@ async fn in_london() -> (Engine, Device, Device) {
     (engine, door, lamp)
 }
 
-/// 12 June 2030, a Wednesday, at `hour:minute` UTC (an hour behind London).
 fn june(hour: u32, minute: u32) -> DateTime<Utc> {
     Utc.with_ymd_and_hms(2030, 6, 12, hour, minute, 0).unwrap()
 }
 
-/// The door opens at `at`, and the newest run of the Automation.
 async fn door_opens_at(
     engine: &Engine,
     door: &Device,
@@ -550,10 +522,8 @@ async fn each_condition_kind_holds_or_skips_the_run() {
         "kind": "state", "deviceId": lamp.id, "field": "state", "match": equals(json!("OFF")),
     }]);
     let cases = [
-        // 23:30 in London is inside 22:00–06:00; noon is not.
         (night.clone(), june(22, 30), "onTime"),
         (night, june(11, 0), "skipped"),
-        // Sunset in London on 12 June is about 21:20 local, sunrise 04:43.
         (dark.clone(), june(23, 0), "onTime"),
         (dark.clone(), june(2, 0), "onTime"),
         (dark.clone(), june(19, 0), "skipped"),
@@ -583,7 +553,6 @@ async fn each_condition_kind_holds_or_skips_the_run() {
             .await;
     }
 
-    // The lamp is on now, so "only if the lamp is off" no longer holds.
     engine.report(&lamp, json!({ "state": "ON" })).await;
     let automation_id = engine.automation(opens, lamp_off, &lamp).await;
     let run = door_opens_at(&engine, &door, &automation_id, june(12, 0)).await;
@@ -612,7 +581,6 @@ async fn a_time_condition_is_unavailable_while_the_clock_is_untrustworthy() {
         assert_eq!(run["result"], "skipped", "{run}");
         assert_eq!(run["skipReason"], "conditionUnavailable", "{run}");
     }
-    // A State trigger without a time condition keeps running.
     assert_eq!(engine.runs(&always).await[0]["result"], "onTime");
 
     engine.trust(true);
@@ -650,7 +618,6 @@ async fn a_condition_on_an_unavailable_device_or_field_skips_the_run() {
     assert_eq!(run["result"], "skipped", "{run}");
     assert_eq!(run["skipReason"], "conditionUnavailable", "{run}");
 
-    // Back online, but its report has no temperature.
     engine.report(&sensor, json!({ "humidity": 40 })).await;
     let run = door_opens_at(&engine, &door, &automation_id, june(12, 10)).await;
     assert_eq!(run["skipReason"], "conditionUnavailable", "{run}");
@@ -698,7 +665,6 @@ async fn one_automation_s_actions_trigger_another() {
         .await;
 
     engine.report(&door, json!({ "contact": false })).await;
-    // The porch light carries out the first Automation's Command.
     engine.report(&porch, json!({ "state": "ON" })).await;
 
     assert_eq!(engine.runs(&first).await[0]["chainDepth"], 1);
@@ -735,7 +701,6 @@ async fn a_loop_between_automations_stops_at_the_chain_depth_cap() {
         )
         .await;
 
-    // Someone turns the lamp on; then it carries out each Command it gets.
     let mut state = "ON";
     for _ in 0..6 {
         engine.advance(Duration::seconds(1));
@@ -757,8 +722,6 @@ async fn a_loop_between_automations_stops_at_the_chain_depth_cap() {
     assert_eq!(depths, vec![json!(5), json!(3), json!(1)]);
 }
 
-/// ADR-0047: a chain a schedule starts stops at five runs too, the
-/// schedule's own run counting as the first.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_loop_a_schedule_starts_stops_at_the_chain_depth_cap() {
@@ -791,8 +754,6 @@ async fn a_loop_a_schedule_starts_stops_at_the_chain_depth_cap() {
 
     engine.tick().await;
 
-    // 08:00 in London: the schedule turns the lamp on, and the lamp
-    // carries out each Command it gets.
     engine.clock.set(june(7, 0));
     engine.tick().await;
     assert_eq!(engine.runs(&morning).await[0]["chainDepth"], 1);
@@ -845,15 +806,12 @@ async fn more_than_ten_runs_a_minute_are_skipped_by_the_rate_cap() {
     assert_eq!(runs[0]["skipReason"], "rateCap", "{:?}", runs[0]);
     assert_eq!(engine.sent_to(&lamp).len(), 10);
 
-    // A minute after the first run, there is room again.
     engine.advance(Duration::seconds(5));
     engine.report(&door, json!({ "contact": false })).await;
     assert_eq!(engine.runs(&automation_id).await[0]["result"], "onTime");
     assert_eq!(engine.sent_to(&lamp).len(), 11);
 }
 
-/// A strip's outlet `2` reporting `watts` through the Capability service, as
-/// a metered adapter does.
 async fn outlet_power(engine: &Engine, strip: &Device, watts: i64) {
     let device = json!({ "protocol": "zigbee", "externalId": strip.external_id });
     let identity = json!({
@@ -969,8 +927,6 @@ async fn readings_look_up_state_triggers_in_memory_until_an_automation_changes()
     assert_eq!(engine.runs(&automation_id).await.len(), 1);
     let loads = engine.home.state.automations.state_trigger_loads().await;
 
-    // Metered readings of a field no trigger watches, and the watched
-    // field going back and forth, read nothing more from the database.
     for watts in [30, 40, 150, 160] {
         outlet_power(&engine, &strip, watts).await;
     }
@@ -989,7 +945,6 @@ async fn readings_look_up_state_triggers_in_memory_until_an_automation_changes()
         loads
     );
 
-    // Editing the Automation to watch the power reading moves the trigger.
     let above = json!({ "kind": "above", "threshold": 100.0 });
     let edited = engine
         .home
@@ -1020,7 +975,6 @@ async fn readings_look_up_state_triggers_in_memory_until_an_automation_changes()
         2,
         "the outlet no longer triggers it"
     );
-    // The Capability service drops an exact replay, so new values.
     outlet_power(&engine, &strip, 25).await;
     outlet_power(&engine, &strip, 155).await;
     assert_eq!(engine.runs(&automation_id).await.len(), 3);

@@ -1,13 +1,3 @@
-/**
- * The Home's Backup key on an Access Client (ADR-0050). Every Home backup
- * is encrypted to it. Each Owner Access Client keeps the current one with
- * its other keys, so the Owner can restore onto new hardware from this
- * device. Core sends it only to Owners, on a Local link or over the Relay,
- * whose envelopes are sealed end to end so Convex never reads it. Core
- * makes a new generation whenever someone stops being an Owner, so
- * `syncBackupKey` runs whenever this client connects, on either link, and
- * whenever `getSession` reports a new role.
- */
 import { ApiError } from '@nemu/protocol'
 import {
     b64urlDecode,
@@ -18,25 +8,17 @@ import { z } from 'zod'
 import type { AccessClientSecretStorage } from './access-client-keys.ts'
 import type { ControllerConnection } from './connection.ts'
 
-/** One generation's private half. */
 export type BackupKey = {
     generation: number
-    /** X25519 private key, 32 bytes. */
     privateKey: Uint8Array
 }
 
-/**
- * Per-Home Backup key storage. Unlike Access Client keys, the private key
- * must be readable: a restore onto new hardware passes it to the new
- * Controller.
- */
 export interface BackupKeyStore {
     load(controllerId: string): Promise<BackupKey | null>
     save(controllerId: string, key: BackupKey): Promise<void>
     clear(controllerId: string): Promise<void>
 }
 
-/** Keeps keys in memory only; they are gone when the process ends. */
 export function createMemoryBackupKeyStore(): BackupKeyStore {
     const keys = new Map<string, BackupKey>()
     return {
@@ -69,13 +51,6 @@ const storedBackupKeySchema = z.object({
     }),
 })
 
-/**
- * Keeps each Home's Backup key as one JSON value in a platform secret store:
- * on mobile the Keychain or Keystore, on the dashboard its key database.
- * Give it its own storage, apart from the Access Client key store's, since
- * both key their records by Controller ID. Anything that isn't a whole key
- * loads as none.
- */
 export function createSecretBackupKeyStore(
     storage: AccessClientSecretStorage
 ): BackupKeyStore {
@@ -112,12 +87,6 @@ export function createSecretBackupKeyStore(
     }
 }
 
-/**
- * What `syncBackupKey` did: `stored` a new or rotated key, found the one
- * held `unchanged`, `cleared` it because this Account isn't an Owner, or
- * left it as it was because the key is `unavailable` (not connected, or a
- * Controller that doesn't send it).
- */
 export type BackupKeySync = 'stored' | 'unchanged' | 'cleared' | 'unavailable'
 
 function sameKey(a: BackupKey | null, b: BackupKey): boolean {
@@ -129,11 +98,6 @@ function sameKey(a: BackupKey | null, b: BackupKey): boolean {
     )
 }
 
-/**
- * Brings this Access Client's Backup key up to date with its Home's: run it
- * whenever the connection reaches the Home, on either link. Throws when
- * Core sends a key whose halves don't match, or on an unexpected error.
- */
 export async function syncBackupKey(options: {
     connection: ControllerConnection
     controllerId: string

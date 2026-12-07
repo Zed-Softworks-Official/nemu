@@ -91,9 +91,7 @@ describe('Kelvin and mireds', () => {
         assert.equal(miredsToKelvin(153), 6536)
         assert.equal(miredsToKelvin(370), 2703)
         assert.equal(kelvinToMireds(2703, range), 370)
-        // 1e6 / 3000 = 333.33
         assert.equal(kelvinToMireds(3000, range), 333)
-        // 1e6 / 2990 = 334.45, 1e6 / 2985 = 335.008
         assert.equal(kelvinToMireds(2985, range), 335)
     })
 

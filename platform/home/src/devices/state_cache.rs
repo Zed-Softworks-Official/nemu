@@ -9,25 +9,16 @@ use crate::devices::state_fields::field_values;
 
 const CHANGE_BUFFER: usize = 512;
 
-/// One state field of a Device taking a new value. The engine that reacts to
-/// Device state reads these instead of whole state reports.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeviceStateChange {
     pub device_id: Uuid,
-    /// The Device state field, such as `state`, `brightness`, `contact` or
-    /// a strip's `outlet_<id>` (`state_fields::field_values`).
     pub field: String,
-    /// `None` when this State epoch has no earlier value for the field.
     pub previous: Option<JsonValue>,
     pub current: JsonValue,
     pub epoch: StateEpoch,
-    /// The chain depth of the Command this report confirmed (ADR-0047); 0
-    /// when it confirmed none.
     pub chain_depth: u8,
 }
 
-/// The last state each Device reported in this Core process. Each process
-/// is its own State epoch, so after a restart no field has a previous value.
 #[derive(Debug)]
 pub struct StateCache {
     states: DashMap<Uuid, JsonValue>,
@@ -52,14 +43,10 @@ impl StateCache {
         Self::default()
     }
 
-    /// Device state changes from now on.
     pub fn subscribe(&self) -> broadcast::Receiver<DeviceStateChange> {
         self.changes.subscribe()
     }
 
-    /// Replaces the Device's state and publishes a change for each state
-    /// field whose value differs from the one it replaces. A field the report
-    /// leaves out keeps no change.
     pub(crate) fn record(&self, device_id: Uuid, state: JsonValue, chain_depth: u8) {
         let previous = match self.states.entry(device_id) {
             Entry::Occupied(mut entry) => Some(entry.insert(state.clone())),

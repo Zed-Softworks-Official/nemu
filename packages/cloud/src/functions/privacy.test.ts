@@ -1,8 +1,3 @@
-// Privacy check (NEM-131): nothing Convex stores can authenticate as an
-// Access Client. Access Clients authenticate with private keys that never
-// leave the device, by signing each sealed request, on a Local link or over
-// the Relay. Bearer tokens are gone, and Convex holds no table for them.
-
 import rateLimiter from '@convex-dev/rate-limiter/test'
 import {
     b64urlEncode,
@@ -32,13 +27,8 @@ const CONTROLLER_ID = 'nemu_0123456789abcdef'
 const ACCESS_CLIENT_ID = 'access-client-1'
 const USER_ID = 'user_2abc'
 
-/**
- * Every field each Convex table may hold. Adding a field means adding it
- * here, which is the point: a credential cannot slip into a table unseen.
- */
 const ALLOWED_FIELDS: Record<string, string[]> = {
     controllers: ['controllerId', 'publicKey', 'name', 'registeredAt'],
-    /** Used challenge nonces (NEM-134); not credentials. */
     spentControllerChallenges: ['controllerId', 'nonce', 'expiresAt'],
     membershipRoutes: [
         'controllerId',
@@ -46,7 +36,6 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
         'membershipId',
         'accountId',
         'state',
-        /** Signed by the Controller, for Cloud backup entitlement (NEM-462). */
         'role',
         'sequence',
         'accessClientIds',
@@ -74,10 +63,6 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
         'signature',
         'deleteAt',
     ],
-    /**
-     * Connection-setup offers and answers (ADR-0044): short-lived traffic
-     * metadata and the poster's identity reference, deleted within minutes.
-     */
     setupOffers: [
         'controllerId',
         'accountId',
@@ -86,25 +71,10 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
         'answer',
         'deleteAt',
     ],
-    /** A public network, kept only while the Claim window is open. */
     openClaimWindows: ['controllerId', 'publicNetwork', 'expiresAt'],
-    /**
-     * An Account's Clerk Plan (NEM-462), and when Clerk created the event
-     * that set it, so an older event never replaces it (NEM-486).
-     */
     accountPlans: ['accountId', 'plan', 'eventAt', 'updatedAt'],
-    /**
-     * When Clerk deleted an Account, so a late Plan event can't bring its
-     * Plan back (NEM-493). Nothing else about the Account.
-     */
     deletedAccounts: ['accountId', 'deletedAt'],
-    /** Whether an Owner switched Cloud backup on, and when it lapsed. */
     cloudBackupHomes: ['controllerId', 'optedIn', 'lapsedAt'],
-    /**
-     * A Cloud backup: creation time, size, Release and Backup key
-     * generation (ADR-0050 amends ADR-0011), and where its sealed archive
-     * is stored. Never a key.
-     */
     cloudBackups: [
         'controllerId',
         'createdAt',
@@ -113,7 +83,6 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
         'keyGeneration',
         'storageId',
     ],
-    /** A one-time download grant: only a hash of its token. */
     cloudBackupGrants: [
         'tokenHash',
         'backupId',
@@ -123,17 +92,10 @@ const ALLOWED_FIELDS: Record<string, string[]> = {
     ],
 }
 
-/**
- * Fields whose name looks like a credential but that cannot be used as one:
- * a grant's token is kept only as a SHA-256, so a database read cannot
- * redeem it.
- */
 const NOT_CREDENTIALS = new Set(['cloudBackupGrants.tokenHash'])
 
-/** Names that could hold a Backup key or Recovery Key. */
 const KEY_NAME = /key|recovery|secret|seed|wrap/i
 
-/** Field names allowed despite matching KEY_NAME: not keys. */
 const NOT_KEYS = new Set([
     'controllers.publicKey',
     'cloudBackups.keyGeneration',
@@ -149,21 +111,13 @@ function tableFields(name: string): string[] {
     return Object.keys(validator.fields ?? {})
 }
 
-/**
- * Fields the schema keeps only so rows written before NEM-338 still match
- * it (ADR-0044): a LAN address, a LAN hostname, and LAN certificates, CSRs
- * and keys. `migrations:clearLanTlsFields` clears them; nothing else may
- * write them.
- */
 const RETIRED_FIELDS: Record<string, readonly string[]> = {
     controllers: RETIRED_CONTROLLER_FIELDS,
 }
 
-/** Names that would put a LAN address, hostname, certificate or ACME record in Convex. */
 const LAN_TLS_NAME =
     /\b(lanIp|lanHostname|tlsCertPem|tlsExpiresAt|tlsCsrPem|tlsOrderStartedAt|legacyTlsCertPem|tlsKeyPem|acmeAccounts?|accountKeyPem)\b/
 
-/** Every Convex function and library source, apart from tests. */
 const SOURCES = import.meta.glob(['./**/*.ts', '../lib/**/*.ts'], {
     query: '?raw',
     import: 'default',
@@ -253,8 +207,6 @@ describe('A sealed Relay exchange', () => {
             issuer: CONTROLLER_JWT_ISSUER,
         })
 
-        // The Access Client's and Controller's keys. Only public halves are
-        // ever given to Convex.
         const signingSecret = new Uint8Array(32).fill(21)
         const encryptionSecret = new Uint8Array(32).fill(22)
         const controllerSigningSecret = new Uint8Array(32).fill(23)
@@ -308,8 +260,6 @@ describe('A sealed Relay exchange', () => {
             accessClientSigner: ed25519Signer(signingSecret),
         })
         await client.mutation(api.relay.send, { sealed })
-        // The response deletes the request, so look at the mailbox both
-        // while the request waits and after it is answered.
         const whileWaiting = await everyRow(t)
 
         const pending = (await controller.query(
@@ -335,7 +285,6 @@ describe('A sealed Relay exchange', () => {
         expect(answered).toHaveLength(1)
         const [delivered] = answered
         if (!delivered) throw new Error('no response')
-        // The client still reads its reply: the check below is not vacuous.
         expect(
             new TextDecoder().decode(
                 openResponse({
@@ -484,11 +433,6 @@ function fieldNames(value: unknown): string {
     return ''
 }
 
-/**
- * Anything that signs, seals, opens or derives from a secret key. Convex
- * only verifies what the Controller and Access Clients sign (ADR-0005,
- * ADR-0009), and it never opens a Relay envelope (ADR-0001).
- */
 const SECRET_KEY_OPERATION =
     /^((sign|seal|open|issue)[A-Z]\w*|\w*Signer|\w*[Ss]ecret\w*|\w*PublicKey|cpace\w*|hpke\w*|deriveLocal\w*)$/
 

@@ -26,53 +26,32 @@ export type PairingHome = {
     name: string
 }
 
-/**
- * Pairing always runs on the home network (ADR-0020, ADR-0039). Relay never
- * pairs a new Access Client; it only carries approvals.
- */
 export type PairingMethod = 'lan'
 
 export type PairingFailureReason =
-    /** The Controller has not registered yet: finish install first. */
     | 'controller_unregistered'
-    /** The Controller's key does not derive its Controller ID: an impostor. */
     | 'controller_id_mismatch'
-    /** The Home has no Members and its Claim window has closed. */
     | 'claim_window_closed'
-    /** No Membership, Invitation or claim for this Account. */
     | 'not_a_member'
-    /** An approver denied this Access Client. */
     | 'approval_denied'
-    /** Nobody approved this Access Client in time. */
     | 'approval_expired'
-    /** The Membership already has the most pending approval requests. */
     | 'too_many_pending_approvals'
-    /** The Controller that answered is a different Home. */
     | 'wrong_home'
-    /** The Home is not on this network; pairing needs it (ADR-0020). */
     | 'not_on_home_network'
-    /** The Controller refused these keys: this Access Client was revoked. */
     | 'revoked'
-    /** The Controller dropped off the network while pairing. */
     | 'unreachable'
     | 'unknown'
 
 export type AccessClientPairingState =
     | { phase: 'idle' }
     | { phase: 'discovering' }
-    /** Checking the Controller's signed start against its Controller ID. */
     | { phase: 'verifyingController'; controllerName: string }
     | { phase: 'pairing'; method: PairingMethod }
-    /** Waiting for another Access Client of this Membership, or an Owner. */
     | { phase: 'awaitingApproval'; approvalId: string; expiresAt: string }
     | {
           phase: 'paired'
           controllerId: string
           method: PairingMethod
-          /**
-           * The Home's new Recovery Key, when this pairing claimed the Home
-           * as its first Owner. Show it once; it is never sent again.
-           */
           recoveryKey?: string
       }
     | { phase: 'cancelled' }
@@ -84,24 +63,12 @@ export type AccessClientPairingState =
 
 export type AccessClientPairingOptions = {
     home: PairingHome
-    /** Where the new Access Client keys and Access grant are kept. */
     keyStore: AccessClientKeyStore
 } & LocalLinkPairingOptions
 
-/** Pairing over a Local link to `home.controllerId` (ADR-0044). */
 export type LocalLinkPairingOptions = {
-    /**
-     * Opens a Local link to this Home's Controller, or rejects: with
-     * `controller_id_mismatch` when its signed answer does not verify.
-     */
     openLocalLink: (signal: AbortSignal) => Promise<LocalLink>
-    /** How long opening the link may take. Default 10 s. */
     linkTimeoutMs?: number
-    /**
-     * Run pairing on the link (`pairOverLocalLink` with `controllerId:
-     * home.controllerId`, `keyStore: staging` and `progress`). What it saves
-     * to `staging` is kept only if pairing is not cancelled.
-     */
     pairOnLocalLink: (
         link: LocalLink,
         staging: AccessClientKeyStore,
@@ -112,9 +79,7 @@ export type LocalLinkPairingOptions = {
 export type AccessClientPairing = {
     getState(): AccessClientPairingState
     subscribe(listener: (state: AccessClientPairingState) => void): () => void
-    /** Open a Local link to this Home and pair over it. */
     start(): Promise<void>
-    /** Abandon in-flight work. Late results are discarded, not stored. */
     cancel(): void
     retry(): Promise<void>
 }
@@ -144,7 +109,6 @@ const MESSAGES: Record<PairingFailureReason, string> = {
     unknown: 'Pairing failed. Try again.',
 }
 
-/** Error codes that map one to one onto a failure reason. */
 const REASONS: Partial<Record<string, PairingFailureReason>> = {
     [CONTROLLER_UNREGISTERED_ERROR_CODE]: 'controller_unregistered',
     [CONTROLLER_ID_MISMATCH_ERROR_CODE]: 'controller_id_mismatch',
@@ -157,21 +121,12 @@ const REASONS: Partial<Record<string, PairingFailureReason>> = {
     [TOMBSTONED_ACCESS_CLIENT_ERROR_CODE]: 'revoked',
 }
 
-/**
- * Core's own refusals of a sealed pair request (NEM-163) that name no
- * failure reason. Core's messages describe the refusal for its logs, so the
- * client says what the person can do instead.
- */
 const CORE_REFUSAL_MESSAGES: Partial<Record<string, string>> = {
-    /** The `nemu-pairing` token did not verify: expired, forged or another Account's. */
     invalid_account_proof: 'Sign in again to pair this device.',
-    /** The Controller has no Account verifier, or could not fetch Clerk's keys. */
     account_proof_unavailable:
         'This Controller can’t check your account right now. Make sure it is online, then try again.',
-    /** The Access Client's proof over the run did not verify. */
     invalid_pair_proof:
         'This app and the Controller disagree on how to pair. Update both, then try again.',
-    /** The sealed request did not open or decode. */
     invalid_pair_request:
         'This app and the Controller disagree on how to pair. Update both, then try again.',
 }
@@ -212,7 +167,6 @@ function errorMessage(err: unknown): string {
     return err instanceof Error && err.message ? err.message : MESSAGES.unknown
 }
 
-/** Why no Local link opened: an impostor, a Controller still installing, or no route. */
 function linkRefusal(err: unknown): PairingFailureReason {
     if (!(err instanceof ApiError)) return 'not_on_home_network'
     if (err.code === CONTROLLER_ID_MISMATCH_ERROR_CODE) {
@@ -224,13 +178,6 @@ function linkRefusal(err: unknown): PairingFailureReason {
     return 'not_on_home_network'
 }
 
-/**
- * Access Client pairing for one selected Home, as a platform-free state
- * machine: discovering → verifyingController → pairing → awaitingApproval
- * (only when the Controller answers with an approval request, which Core
- * keeps for pairing over the Relay) → paired. Apps drive it from UI;
- * the Controller stays the authority that issues the credential.
- */
 export function createAccessClientPairing(
     options: AccessClientPairingOptions
 ): AccessClientPairing {

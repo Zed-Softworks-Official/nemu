@@ -1,11 +1,3 @@
-//! The attention summary (NEM-422): what about the Home's Automations needs
-//! someone to look, for the dashboard and mobile banners.
-//!
-//! Every Membership sees each Automation's latest failed or skipped run and
-//! every Automation with a needs-attention reason. Owners also see that
-//! schedules are paused while the clock isn't trustworthy (ADR-0048) and an
-//! enabled Automation reads the clock. The reply carries the Home timezone
-//! so clients show times in it.
 
 use chrono::{DateTime, Utc};
 use diesel::prelude::*;
@@ -22,7 +14,6 @@ use crate::error::Result;
 use crate::members::require_active_member;
 use crate::state::Home;
 
-/// One thing that needs attention.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(
     tag = "kind",
@@ -30,7 +21,6 @@ use crate::state::Home;
     rename_all_fields = "camelCase"
 )]
 pub enum AttentionItem {
-    /// Time triggers are paused: the clock isn't trustworthy. Owners only.
     SchedulesPaused { since: Option<DateTime<Utc>> },
     RunFailed {
         automation_id: Uuid,
@@ -53,18 +43,12 @@ pub enum AttentionItem {
     },
 }
 
-/// The `automationAttention` reply body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AutomationAttention {
     pub items: Vec<AttentionItem>,
-    /// The Home timezone now, for showing the items' times; `None` when
-    /// never set.
     pub timezone: Option<String>,
 }
 
-/// The summary for the caller: schedules paused first (Owners only, and
-/// only while an enabled Automation reads the clock), then runs newest
-/// first, then Automations needing attention by name.
 pub async fn attention_for_client(
     home: &Home,
     auth: &AuthenticatedClient,
@@ -88,7 +72,6 @@ pub async fn attention_for_client(
         Ok((rows, latest_runs(conn)?))
     })
     .await?;
-    // As `getHomeTimezone` reads it.
     let timezone = crate::home_timezone::read_at(&home.db, Utc::now())
         .await?
         .timezone;
@@ -105,7 +88,6 @@ pub async fn attention_for_client(
             });
         }
     }
-    // Newest first; runs at the same instant in name order, as `rows` are.
     let mut run_items = Vec::new();
     for run in latest {
         let Some(position) = rows.iter().position(|row| row.id == run.automation_id) else {
@@ -131,7 +113,6 @@ pub async fn attention_for_client(
     Ok(AutomationAttention { items, timezone })
 }
 
-/// What the summary reads of each Automation.
 #[derive(Queryable)]
 struct AutomationRow {
     id: Uuid,
@@ -142,8 +123,6 @@ struct AutomationRow {
     conditions: JsonValue,
 }
 
-/// Whether an Automation waits on the clock: a Time, one-off or sun trigger,
-/// or a time window or weekday condition. An untrustworthy clock pauses it.
 fn reads_clock(row: &AutomationRow) -> Result<bool> {
     let triggers: Vec<Trigger> = from_json(row.triggers.clone())?;
     let conditions: Vec<Condition> = from_json(row.conditions.clone())?;
@@ -155,8 +134,6 @@ fn reads_clock(row: &AutomationRow) -> Result<bool> {
             .any(|condition| !matches!(condition, Condition::State { .. })))
 }
 
-/// An Automation's latest finished run, leaving out runs skipped because a
-/// condition wasn't met: that is the Automation working as set.
 struct LatestRun {
     automation_id: Uuid,
     run_id: Uuid,
@@ -195,8 +172,6 @@ impl LatestRun {
     }
 }
 
-/// Each Automation's latest finished run. A skipped run's
-/// `finished_at` is its due time.
 fn latest_runs(conn: &mut PgConnection) -> QueryResult<Vec<LatestRun>> {
     let not_met = "conditionNotMet";
     let latest = runs::table

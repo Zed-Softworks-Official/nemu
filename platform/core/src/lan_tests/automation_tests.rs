@@ -1,9 +1,3 @@
-//! NEM-416: Owners and Members create, edit and delete the Home's
-//! Automations through Core's sealed request handler, on a Local link and
-//! over the Relay.
-//!
-//! These tests need the isolated test PostgreSQL
-//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -13,7 +7,6 @@ use super::system_status_tests::{Household, household};
 use nemu_home::devices::{DeviceType, Protocol};
 use nemu_relay::handler::RequestPath;
 
-/// Both paths a client reaches Core on.
 const PATHS: [&str; 2] = ["local link", "relay"];
 
 fn path(home: &Home, name: &str) -> RequestPath {
@@ -27,7 +20,6 @@ async fn ask(home: &Home, name: &str, client: &Client, action: Value) -> Value {
     home.ask_on(path(home, name), client, action).await
 }
 
-/// A Device that joined the Home, by its id.
 async fn device(home: &Home, external_id: &str, name: &str, device_type: DeviceType) -> Uuid {
     home.state
         .registry
@@ -44,7 +36,6 @@ async fn device(home: &Home, external_id: &str, name: &str, device_type: DeviceT
         .id
 }
 
-/// The Devices most tests use: a porch light and a front door sensor.
 struct Devices {
     light: Uuid,
     door: Uuid,
@@ -63,8 +54,6 @@ async fn devices(home: &Home) -> Devices {
     }
 }
 
-/// "When the front door opens, turn the porch light on": needs no Home
-/// timezone or location.
 fn door_opens_light_on(devices: &Devices, name: &str) -> Value {
     json!({
         "name": name,
@@ -156,7 +145,6 @@ async fn a_member_creates_an_automation_and_an_owner_reads_and_edits_it_on_eithe
         .await;
         assert_eq!(body_of(read, "automation")["automation"], created, "{name}");
 
-        // An Owner edits the Member's Automation, keeping its trigger.
         let mut edited = door_opens_light_on(&devices, "Door light");
         edited["triggers"][0]["id"] = json!(trigger_id);
         edited["triggers"][0]["holdMinutes"] = json!(2);
@@ -323,7 +311,6 @@ async fn each_limit_is_refused_with_its_own_code_and_the_limit() {
     );
 }
 
-/// The Device reports `state`, as adapter traffic does.
 async fn report(home: &Home, device_id: Uuid, state: Value) {
     let device = home.state.registry.get(device_id).await.unwrap();
     nemu_home::devices::record_state(&home.state, &device, state, false).await;
@@ -363,7 +350,6 @@ async fn an_automation_that_breaks_a_rule_is_refused_with_the_rule_it_breaks() {
         "start": { "kind": "sun", "event": "sunset", "offsetMinutes": 0 },
         "end": { "kind": "sun", "event": "sunrise", "offsetMinutes": 0 } });
 
-    // Without a Home timezone, nothing that reads the clock.
     for automation in [
         with(&|a| a["triggers"] = json!([at_seven])),
         with(&|a| {
@@ -387,7 +373,6 @@ async fn an_automation_that_breaks_a_rule_is_refused_with_the_rule_it_breaks() {
     )
     .await;
 
-    // Without a Home location, no sunrise or sunset.
     for automation in [
         with(&|a| a["triggers"] = json!([at_sunset])),
         with(&|a| a["conditions"] = json!([sunset_to_sunrise])),
@@ -446,7 +431,6 @@ async fn an_automation_that_breaks_a_rule_is_refused_with_the_rule_it_breaks() {
         assert_eq!(error["code"], "automation_invalid", "{automation}: {error}");
     }
 
-    // Devices must exist and be in the Home.
     let stranger = Uuid::new_v4();
     let error = refusal(
         &home,
@@ -477,7 +461,6 @@ async fn an_automation_that_breaks_a_rule_is_refused_with_the_rule_it_breaks() {
     assert_eq!(error["code"], "device_not_found", "{error}");
     assert_eq!(error["details"], json!({ "deviceId": gone }));
 
-    // State triggers and conditions watch what the Device reports.
     let error = refusal(
         &home,
         &member,
@@ -500,7 +483,6 @@ async fn an_automation_that_breaks_a_rule_is_refused_with_the_rule_it_breaks() {
     .await;
     assert_eq!(error["code"], "field_not_observable", "{error}");
 
-    // Actions set what the Device accepts, within what it allows.
     let error = refusal(
         &home,
         &member,
@@ -533,7 +515,6 @@ async fn an_automation_that_breaks_a_rule_is_refused_with_the_rule_it_breaks() {
         json!({ "deviceId": devices.light, "field": "state" })
     );
 
-    // Once the light reports a brightness, it can be dimmed within range.
     report(
         &home,
         devices.light,
@@ -560,8 +541,6 @@ async fn an_automation_that_breaks_a_rule_is_refused_with_the_rule_it_breaks() {
     );
 }
 
-/// NEM-437: `above` and `below` compare numbers, so a trigger or condition
-/// that uses one on a boolean or enum field could never fire or hold.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_threshold_on_a_field_that_is_not_a_number_is_refused() {
@@ -581,7 +560,6 @@ async fn a_threshold_on_a_field_that_is_not_a_number_is_refused() {
         automation
     };
 
-    // The door's contact is a boolean.
     let error = refusal(
         &home,
         &member,
@@ -593,7 +571,6 @@ async fn a_threshold_on_a_field_that_is_not_a_number_is_refused() {
         error["details"],
         json!({ "deviceId": devices.door, "field": "contact" })
     );
-    // The light's state is ON or OFF.
     let error = refusal(
         &home,
         &member,
@@ -609,7 +586,6 @@ async fn a_threshold_on_a_field_that_is_not_a_number_is_refused() {
         json!({ "deviceId": devices.light, "field": "state" })
     );
 
-    // Brightness is a number, so it takes either threshold.
     let saved = create(
         &home,
         "relay",
@@ -644,7 +620,6 @@ async fn a_retried_write_returns_its_stored_reply_and_changes_nothing_again() {
             .await;
         let id = id_of(&body_of(first.clone(), "automation")["automation"]);
 
-        // The reply was lost; the client sends the same request again.
         let retried = home
             .ask_as(path(&home, name), &member, "create-1", create_request)
             .await;
@@ -784,7 +759,6 @@ async fn every_change_to_an_automation_is_audited_with_its_account() {
             &member,
             json!({ "type": "deleteAutomation", "automationId": id }),
         ),
-        // Refused: nothing to audit.
         (
             &member,
             json!({ "type": "deleteAutomation", "automationId": id }),
@@ -793,7 +767,6 @@ async fn every_change_to_an_automation_is_audited_with_its_account() {
         home.ask(client, action).await;
     }
 
-    // Newest first: this household's changes, then its pairings.
     let records = home.audit_records().await;
     let ours: Vec<(&str, &str, &str, &str)> = records
         .iter()
@@ -868,7 +841,6 @@ async fn a_backup_keeps_the_automations_but_not_their_runs_and_flags_missing_dev
         .ask_over_relay(&owner, json!({ "type": "exportHistoryBackup" }))
         .await;
     assert_eq!(backup["type"], "historyBackup", "{backup}");
-    // The lamp leaves before the backup is restored.
     home.state
         .registry
         .mark_left(&home.state, Protocol::Zigbee, "0xa416000000000004")
@@ -918,7 +890,6 @@ async fn a_backup_keeps_the_automations_but_not_their_runs_and_flags_missing_dev
             "devices": [{ "deviceId": lamp, "deviceName": "Old lamp" }] })
     );
 
-    // An Automation the Home already has wins over the backup's copy.
     let mut renamed = door_opens_light_on(&devices, "Porch, renamed");
     renamed["triggers"][0]["id"] = porch["triggers"][0]["id"].clone();
     home.ask(
@@ -932,7 +903,6 @@ async fn a_backup_keeps_the_automations_but_not_their_runs_and_flags_missing_dev
     assert_eq!(after.len(), 2, "{after:#?}");
     named(&after, "Porch, renamed");
 
-    // Saving a valid Automation clears what needed attention.
     let fixed = home
         .ask(
             &member,
@@ -946,8 +916,6 @@ async fn a_backup_keeps_the_automations_but_not_their_runs_and_flags_missing_dev
     );
 }
 
-/// NEM-426: each outlet of a strip is a state field an Automation watches
-/// and sets, one outlet per action so each action stays one Command.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn an_automation_watches_and_switches_each_outlet_of_a_strip() {
@@ -1005,7 +973,6 @@ async fn an_automation_watches_and_switches_each_outlet_of_a_strip() {
     assert_eq!(error["code"], "field_not_settable", "{error}");
 }
 
-/// The `automationChanged` pushes waiting on `events`, as (id, change).
 fn automation_pushes(
     events: &mut tokio::sync::broadcast::Receiver<nemu_home::events::DeviceEvent>,
 ) -> Vec<(String, String)> {
@@ -1022,8 +989,6 @@ fn automation_pushes(
     pushes
 }
 
-/// NEM-436: open clients hear about each Automation a restore adds, and a
-/// restore never takes the Home past 200 Automations.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_restore_announces_each_automation_it_adds_and_stops_at_the_limit() {
@@ -1050,7 +1015,6 @@ async fn a_restore_announces_each_automation_it_adds_and_stops_at_the_limit() {
     assert_eq!(backup["type"], "historyBackup", "{backup}");
     let import = json!({ "type": "importHistoryBackup", "archive": backup["archive"] });
 
-    // With room for both, each is announced once.
     nemu_home::test_support::clear_automations(&home.state.db).await;
     let mut events = home.state.events.subscribe();
     let restored = home.ask_over_relay(&owner, import.clone()).await;
@@ -1065,12 +1029,10 @@ async fn a_restore_announces_each_automation_it_adds_and_stops_at_the_limit() {
     expected.sort();
     assert_eq!(pushes, expected);
 
-    // A restore that adds nothing announces nothing.
     let again = home.ask_over_relay(&owner, import.clone()).await;
     assert_eq!(again["type"], "historyBackupRestored", "{again}");
     assert_eq!(automation_pushes(&mut events), []);
 
-    // With room for one, the older one is restored and the other reported.
     nemu_home::test_support::clear_automations(&home.state.db).await;
     for n in 0..199 {
         let filler = door_opens_light_on(&devices, &format!("Filler {n}"));
@@ -1151,8 +1113,6 @@ async fn a_thermostat_action_is_refused_outside_the_setpoints_and_modes_it_repor
     let _home = nemu_db::HOME_TABLES.lock().await;
     let Household { home, member, .. } = household().await;
     let devices = devices(&home).await;
-    // Its bridge's inventory names the thermostat's limits (NEM-442), and
-    // still lists the door and light.
     let descriptor = |external_id: &str, name: &str, device_type, limits| DeviceDescriptor {
         external_id: external_id.into(),
         friendly_name: name.into(),
@@ -1234,7 +1194,6 @@ async fn a_thermostat_action_is_refused_outside_the_setpoints_and_modes_it_repor
         json!({ "occupied_heating_setpoint": 21.5, "system_mode": "heat" })
     );
 
-    // Its own reading and mode trigger an Automation.
     let mut cold = heat_to(json!({ "system_mode": "heat" }));
     cold["triggers"][0] = json!({ "kind": "state", "deviceId": thermostat,
         "field": "local_temperature", "match": { "kind": "below", "threshold": 17 } });
@@ -1243,9 +1202,6 @@ async fn a_thermostat_action_is_refused_outside_the_setpoints_and_modes_it_repor
     create(&home, "local link", &member, cold).await;
 }
 
-/// Story 46: a Device its bridge's inventory no longer lists becomes a
-/// tombstone, and the Automations naming it need attention, as when it
-/// leaves on its own.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_device_missing_from_its_bridge_inventory_flags_the_automations_naming_it() {
@@ -1262,7 +1218,6 @@ async fn a_device_missing_from_its_bridge_inventory_flags_the_automations_naming
     )
     .await;
 
-    // The bridge's inventory now lists only the door.
     home.state
         .registry
         .sync_from_bridge(

@@ -18,7 +18,6 @@ import { clientLabel } from '~/lib/client-label'
 
 const StyledSafeAreaView = styled(SafeAreaView)
 
-/** Guides an installation that is not paired through Access Client pairing. */
 export function PairHomeScreen() {
     const {
         switchHome,
@@ -31,7 +30,6 @@ export function PairHomeScreen() {
         homeRestore,
     } = useHomeSession()
     const { home, state, pairing } = useAccessClientPairing()
-    // Restore a Home instead of claiming this Controller (NEM-464).
     const [restoring, setRestoring] = useState(false)
 
     if (!home || !pairing) return null
@@ -152,7 +150,6 @@ export function PairHomeScreen() {
     )
 }
 
-/** Failures where the phone looked for the Controller matters. */
 const LINK_FAILURES = new Set<string>([
     'not_on_home_network',
     'controller_id_mismatch',
@@ -279,10 +276,6 @@ function PairingBody({
     }
 }
 
-/**
- * The Home's Recovery Key, shown once after a First-Owner claim (ADR-0012).
- * The phone never keeps it, and the Controller never sends it again.
- */
 function RecoveryKeyNotice({ recoveryKey }: { recoveryKey: string }) {
     return (
         <View className="gap-2 rounded-sm border border-border p-4">

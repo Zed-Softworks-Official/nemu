@@ -1,7 +1,3 @@
-// CPace (draft-irtf-cfrg-cpace-21) on ristretto255 with SHA-512, in the
-// initiator-responder setting, plus Nemu's pairing binding (ADR-0037).
-// Twin of Core's `relay_crypto::cpace`; see that module for the flow.
-
 import { ristretto255, ristretto255_hasher } from '@noble/curves/ed25519.js'
 import { hmac } from '@noble/hashes/hmac.js'
 import { sha512 } from '@noble/hashes/sha2.js'
@@ -42,7 +38,6 @@ export class CpaceError extends Error {
 
 type RistrettoPoint = InstanceType<typeof ristretto255.Point>
 
-/** RFC 9496 element derivation: 64 uniform bytes to a point. */
 const deriveToCurve = ((): ((bytes: Uint8Array) => RistrettoPoint) => {
     const derive = ristretto255_hasher.deriveToCurve
     if (derive === undefined) {
@@ -50,9 +45,6 @@ const deriveToCurve = ((): ((bytes: Uint8Array) => RistrettoPoint) => {
     }
     return derive
 })()
-
-// ---------------------------------------------------------------------------
-// Draft functions (section 7 and 8.3), exposed for the draft's test vectors.
 
 export function generatorString(
     prs: Uint8Array,
@@ -74,7 +66,6 @@ export function calculateGenerator(
     return deriveToCurve(sha512(generatorString(prs, ci, sid)))
 }
 
-/** Draft section 8.3 `sample_scalar`: bits above 252 cleared. */
 export function sampleScalar(): Uint8Array {
     const bytes = randomBytes(32)
     bytes[31] = (bytes[31] ?? 0) & 0x0f
@@ -93,7 +84,6 @@ export function scalarMult(y: Uint8Array, g: RistrettoPoint): Uint8Array {
     return g.multiply(scalarFromBytes(y)).toBytes()
 }
 
-/** Returns `null` where the draft returns `G.I`. */
 export function scalarMultVfy(y: Uint8Array, x: Uint8Array): Uint8Array | null {
     let point: RistrettoPoint
     try {
@@ -143,7 +133,6 @@ export function sidOutputIr(
     )
 }
 
-/** Draft section 10.4 key confirmation tag with HMAC-SHA-512. */
 export function confirmationTag(
     sid: Uint8Array,
     isk: Uint8Array,
@@ -154,25 +143,14 @@ export function confirmationTag(
     return hmac(sha512, macKey, lvCat(y, ad))
 }
 
-// ---------------------------------------------------------------------------
-// Nemu pairing binding.
-
 export type PairingContext = {
-    /**
-     * The password: the Recovery Key's Owner-recovery derivation
-     * (`ownerRecoverySecret`), never the Recovery Key itself.
-     */
     prs: Uint8Array
     controllerId: string
-    /** A fresh per-attempt nonce, chosen by the Controller. */
     sid: Uint8Array
 }
 
-/** A party's long-term public keys, carried in the CPace associated data. */
 export type PartyKeys = {
-    /** Ed25519 public key. */
     signingKey: Uint8Array
-    /** X25519 public key. */
     encryptionKey: Uint8Array
 }
 
@@ -221,20 +199,16 @@ export type ResponderMessage = {
 }
 
 export type InitiatorOutcome = {
-    /** The Access Client's confirmation tag, sent to the Controller. */
     tagA: Uint8Array
     isk: Uint8Array
-    /** The Controller keys to pin, authenticated by the Pairing code. */
     controllerKeys: PartyKeys
 }
 
-/** The Access Client's side of a pairing run. */
 export class CpaceInitiator {
     readonly message: InitiatorMessage
     private readonly sid: Uint8Array
     private readonly scalar: Uint8Array
 
-    /** `scalar` is for wire vectors only; omit it to sample one. */
     constructor(ctx: PairingContext, own: PartyKeys, scalar?: Uint8Array) {
         this.scalar = scalar ?? sampleScalar()
         this.sid = ctx.sid
@@ -267,18 +241,15 @@ export class CpaceInitiator {
 
 export type ResponderOutcome = {
     isk: Uint8Array
-    /** The Access Client keys to bind into an Access grant. */
     accessClientKeys: PartyKeys
 }
 
-/** The Controller's side of a pairing run. */
 export class CpaceResponder {
     readonly message: ResponderMessage
     private readonly expectedTagA: Uint8Array
     private readonly isk: Uint8Array
     private readonly accessClientKeys: PartyKeys
 
-    /** `scalar` is for wire vectors only; omit it to sample one. */
     constructor(
         ctx: PairingContext,
         own: PartyKeys,

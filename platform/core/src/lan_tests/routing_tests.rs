@@ -1,12 +1,3 @@
-//! Seam 2 (NEM-133): the Membership routing outbox, driven through Core's
-//! HTTP router in-process. Pairing, accepting an Invitation, removing a
-//! Member and Leaving a Home each publish a signed Membership routing
-//! projection to a fake Convex, which checks every signature against the
-//! Controller's public key and keeps the latest projection per Membership,
-//! as the real one does.
-//!
-//! These tests need the isolated test PostgreSQL
-//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -27,7 +18,6 @@ use nemu_home::relay_crypto::projection::{
 };
 use nemu_relay::handler::IDENTITY_EPOCH_SETTING;
 
-/// Convex's side, faked: verifies, then keeps the latest per Membership.
 pub(super) struct FakeConvex {
     controller_key: [u8; 32],
     latest: Mutex<HashMap<String, MembershipProjection>>,
@@ -89,7 +79,6 @@ impl ProjectionSink for FakeConvex {
     }
 }
 
-/// A Home whose outbox starts empty, as if it had always been published.
 pub(super) async fn routed_home() -> Home {
     let home = Home::new().await;
     let conn = home.state.db.get().await.unwrap();
@@ -128,11 +117,9 @@ async fn pairing_the_first_owner_publishes_a_signed_active_projection() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let home = routed_home().await;
     let convex = FakeConvex::for_home(&home);
-    // The first run covers epoch 1 with every active Membership: none yet.
     assert_eq!(drain(&home, &convex).await, 0);
 
     let owner = pair(&home, 61, identity_body("owner-1", "owner@example.com")).await;
-    // The new Membership, then its first Access Client.
     assert_eq!(drain(&home, &convex).await, 2);
 
     let projection = convex.latest(&owner.membership_id).unwrap();
@@ -146,8 +133,6 @@ async fn pairing_the_first_owner_publishes_a_signed_active_projection() {
         ("owner-1", MembershipRoutingState::Active, 1)
     );
     assert_eq!(projection.role, MembershipRoutingRole::Owner);
-    // Routing facts and the role only: the wire form has nothing else to
-    // carry a name or email in.
     let wire = serde_json::to_value(&projection).unwrap();
     let mut fields: Vec<_> = wire.as_object().unwrap().keys().cloned().collect();
     fields.sort();
@@ -164,7 +149,6 @@ async fn pairing_the_first_owner_publishes_a_signed_active_projection() {
             "state"
         ]
     );
-    // Published once: nothing is pending any more.
     assert_eq!(drain(&home, &convex).await, 0);
 }
 
@@ -180,7 +164,6 @@ async fn accepting_an_invitation_publishes_the_new_membership() {
         .member(None, "guest@example.com", "member", "pending")
         .await;
     drain(&home, &convex).await;
-    // A pending Invitation has no Account to route to yet.
     assert_eq!(convex.latest(&invited.to_string()), None);
 
     let guest = pair(&home, 62, identity_body("guest-1", "guest@example.com")).await;
@@ -213,7 +196,6 @@ async fn promoting_and_demoting_republish_the_membership_with_its_role() {
     assert_eq!(reply["member"]["role"], "owner", "{reply}");
     assert_eq!(drain(&home, &convex).await, 1);
     assert_eq!(role(&convex), MembershipRoutingRole::Owner);
-    // Still routed as before.
     assert_eq!(
         convex
             .latest(&member.membership_id)
@@ -257,8 +239,6 @@ async fn removing_a_member_and_leaving_a_home_publish_ended_projections() {
     assert!(done(&reply), "{reply}");
     let reply = home.ask(&leaver, json!({ "type": "leaveHome" })).await;
     assert!(done(&reply), "{reply}");
-    // Leaving revokes the leaver's Access Client first (a republish), then
-    // ends the Membership.
     assert_eq!(drain(&home, &convex).await, 3);
 
     let ended = convex.latest(&removed.to_string()).unwrap();
@@ -330,7 +310,6 @@ async fn existing_memberships_are_backfilled_and_republished_when_the_epoch_chan
     let invited = home
         .member(None, "guest@example.com", "member", "pending")
         .await;
-    // Alpha Memberships predate the outbox: nothing of theirs is queued.
     let conn = home.state.db.get().await.unwrap();
     conn.interact(|conn| diesel::sql_query("TRUNCATE membership_routing_outbox").execute(conn))
         .await
@@ -343,11 +322,8 @@ async fn existing_memberships_are_backfilled_and_republished_when_the_epoch_chan
         ("owner-1", MembershipRoutingState::Active, 1)
     );
     assert_eq!(convex.latest(&invited.to_string()), None);
-    // Once per epoch.
     assert_eq!(drain(&home, &convex).await, 0);
 
-    // A restore bumps the identity epoch; every active Membership is
-    // republished under it, so clients re-address their envelopes.
     nemu_home::identity::write_setting(&home.state.db, IDENTITY_EPOCH_SETTING, "2")
         .await
         .unwrap();
@@ -358,8 +334,6 @@ async fn existing_memberships_are_backfilled_and_republished_when_the_epoch_chan
     );
 }
 
-/// Convex accepts a Relay envelope only for an Access Client the Account's
-/// projection names, so pairing and revoking one republish the Membership.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn pairing_and_revoking_access_clients_republish_who_may_use_relay() {

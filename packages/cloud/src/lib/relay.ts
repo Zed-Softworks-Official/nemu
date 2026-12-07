@@ -10,20 +10,12 @@ import { components } from '../functions/_generated/api'
 import type { Doc } from '../functions/_generated/dataModel'
 import { codedError } from './errors'
 
-/** How long Convex keeps an uncollected response or push. */
 export const RELAY_TTL_MS = 5 * 60 * 1000
 
-/** Kept small so one cleanup run stays under per-mutation write limits. */
 export const CLEANUP_BATCH_SIZE = 100
 
-/**
- * Upper bound on any one opaque field, in base64url characters. Keeps a row
- * well under Convex's 1 MiB document limit.
- */
 export const MAX_OPAQUE_CHARS = 256 * 1024
 
-// Token buckets keyed by routing metadata only. `capacity` is the burst a
-// dashboard load or reconnect may spend at once; `rate` is the refill.
 export const RELAY_ACCESS_CLIENT_LIMIT = {
     kind: 'token bucket',
     rate: 120,
@@ -31,10 +23,6 @@ export const RELAY_ACCESS_CLIENT_LIMIT = {
     capacity: 60,
 } as const
 
-/**
- * Per Account, across its Access Clients: one Account can't spend a Home's
- * whole budget by posting as many Access Clients.
- */
 export const RELAY_ACCOUNT_LIMIT = {
     kind: 'token bucket',
     rate: 240,
@@ -54,11 +42,6 @@ export const relayRateLimiter = new RateLimiter(components.rateLimiter, {
     relayPerAccount: RELAY_ACCOUNT_LIMIT,
     relayPerAccessClient: RELAY_ACCESS_CLIENT_LIMIT,
 })
-
-// Convex validators mirror `@nemu/protocol/relay-crypto`'s sealed envelope
-// schemas exactly, so anything outside the clear header and the opaque sealed
-// parts is rejected before a handler runs. The zod schemas then enforce the
-// same bounds Core and the clients use.
 
 const requestHeaderValidator = v.object({
     controllerId: v.string(),
@@ -103,7 +86,6 @@ export const sealedPushValidator = v.object({
     signature: v.string(),
 })
 
-/** A response or a push: anything a Controller writes back to an Access Client. */
 export const sealedToClientValidator = v.union(
     sealedResponseValidator,
     sealedPushValidator
@@ -118,15 +100,10 @@ export const relayKindValidator = v.union(
     v.literal('push')
 )
 
-/**
- * Error codes only. Messages never carry envelope fields, so a failure can't
- * leak contents into logs or back to a caller.
- */
 export type RelayErrorCode =
     | 'malformed'
     | 'expired'
     | 'wrong_controller'
-    /** The Account holds no active Membership in this Home (NEM-133). */
     | 'no_membership'
 
 export function relayError(code: RelayErrorCode) {
@@ -150,7 +127,6 @@ export function checkSealedRequest(sealed: SealedRequest): SealedRequest {
     return parsed.data
 }
 
-/** Parses an untrusted value (the HTTP fallback body) as a response or push. */
 export function parseSealedToClient(input: unknown): SealedToClient | null {
     const parsed =
         input !== null &&
@@ -178,11 +154,6 @@ export function checkSealedToClient(sealed: SealedToClient): SealedToClient {
     return parsed
 }
 
-/**
- * When Convex drops a request: once the Controller would reject it anyway
- * (its signed expiry plus allowed clock skew), and never later than the
- * mailbox TTL.
- */
 export function requestDeleteAt(expiresAt: number, now: number): number {
     return Math.min(expiresAt + CLOCK_SKEW_MS, now + RELAY_TTL_MS)
 }

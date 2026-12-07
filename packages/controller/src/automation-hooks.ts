@@ -1,7 +1,3 @@
-/**
- * React hooks the dashboard's and the mobile app's Automation screens
- * share. Tested through each app's Automation screens.
- */
 import {
     ApiError,
     AUTOMATION_ERROR_CODES,
@@ -25,10 +21,6 @@ export type StateFieldsRead =
     | { state: 'loaded'; fields: ReadonlyMap<string, StateField[]> }
     | { state: 'failed'; error: unknown }
 
-/**
- * Each Device's state fields, by Device id: what the editor offers, and the
- * units and words summaries show. Read once per connection.
- */
 export function useStateFields(): StateFieldsRead {
     const { listDeviceStateFields } = useController()
     const [read, setRead] = useState<StateFieldsRead>({ state: 'loading' })
@@ -54,7 +46,6 @@ export function useStateFields(): StateFieldsRead {
     return read
 }
 
-/** The fields once read; summaries read fine without them, just without units. */
 export function useStateFieldsIfAny():
     | ReadonlyMap<string, StateField[]>
     | undefined {
@@ -64,14 +55,6 @@ export function useStateFieldsIfAny():
 
 export type EditConflict = 'changed' | 'deleted' | null
 
-/**
- * Whether the Automation being edited was changed or deleted by someone
- * else since the editor opened. Set `ownSave` before saving: pushes after
- * that are this editor's own. `loadTheirs` reads their version and clears
- * the warning, for the editor to start again from it. When Core says pushes
- * were dropped (`homeEventsMissed`), it re-reads the Automation and compares
- * it with the version the editor opened with (or last loaded).
- */
 export function useEditConflict(automation: Automation | undefined): {
     conflict: EditConflict
     ownSave: { current: boolean }
@@ -81,7 +64,6 @@ export function useEditConflict(automation: Automation | undefined): {
     const [conflict, setConflict] = useState<EditConflict>(null)
     const ownSave = useRef(false)
     const automationId = automation?.id
-    // When the version the editor works from was last changed.
     const openedAt = useRef(automation?.updatedAt)
     useEffect(() => {
         if (!automationId) return
@@ -116,7 +98,6 @@ export function useEditConflict(automation: Automation | undefined): {
             if (event.type === 'automationChanged') {
                 setConflict(event.change === 'deleted' ? 'deleted' : 'changed')
             } else {
-                // Pushes were dropped: compare with what Core has now.
                 recheck()
             }
         })
@@ -135,12 +116,6 @@ export function useEditConflict(automation: Automation | undefined): {
     return { conflict, ownSave, loadTheirs }
 }
 
-/**
- * An Automation editor's draft and its save: what it would save, what is
- * wrong with it, someone else's change or delete since it opened, and why
- * the Controller refused it. `onSaved` gets the saved Automation; the
- * editor is expected to close, so `saving` stays true after a save.
- */
 export function useAutomationDraft(
     automation: Automation | undefined,
     context: AutomationContext,

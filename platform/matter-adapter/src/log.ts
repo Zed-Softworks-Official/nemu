@@ -4,7 +4,6 @@ export interface Log {
     error(line: string): void
 }
 
-/** Plain lines on stderr, tagged with a scope. */
 export function consoleLog(scope: string): Log {
     const write = (level: string, line: string) =>
         process.stderr.write(

@@ -1,6 +1,3 @@
-//! Power and Gauge rollups from valid observations.
-//!
-//! Readable History stays on the Controller. These tables are not written to Convex.
 
 use std::cmp::Ordering;
 
@@ -12,7 +9,6 @@ use uuid::Uuid;
 
 use crate::db::schema::{gauge_rollups, power_rollups};
 
-/// Closed UTC interval. Buckets use a positive duration. Breaks may be a single instant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ClosedInterval {
     pub(crate) start: DateTime<Utc>,
@@ -26,7 +22,6 @@ pub(super) struct GaugeObservation {
     pub(crate) scale: u8,
 }
 
-/// Caller-supplied observations, break intervals, freshness, and UTC buckets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct RollupInput {
     pub(crate) observations: Vec<GaugeObservation>,
@@ -35,7 +30,6 @@ pub(super) struct RollupInput {
     pub(crate) buckets: Vec<ClosedInterval>,
 }
 
-/// Union of valid trapezoid time divided by the bucket's actual elapsed duration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Coverage {
     pub(crate) covered_ns: i64,
@@ -77,7 +71,6 @@ pub(super) enum RollupError {
     Overflow,
 }
 
-/// Voltage or current. Power lives in `power_rollups` and has no gauge kind.
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum GaugeKind {
@@ -129,7 +122,6 @@ pub(super) fn rollup_gauge(input: &RollupInput) -> Result<Vec<GaugeRollup>, Roll
         .collect())
 }
 
-/// Idempotent upsert by Capability and bucket start. Later rows in `rollups` win.
 #[allow(dead_code)]
 pub(super) fn upsert_power_rollups(
     conn: &mut PgConnection,
@@ -158,7 +150,6 @@ pub(super) fn upsert_power_rollups(
         .execute(conn)
 }
 
-/// Idempotent upsert by Capability and bucket start. Later rows in `rollups` win.
 #[allow(dead_code)]
 pub(super) fn upsert_gauge_rollups(
     conn: &mut PgConnection,
@@ -436,7 +427,6 @@ fn distribute_energy(segment: &Segment, buckets: &mut [BucketCalc]) -> Result<()
     } else if p0 > 0 && p1 < 0 {
         distribute_crossing(segment.start, segment.end, p0, p1, natural, false, buckets)
     } else {
-        // Negating swaps import and export and keeps the zero crossing in place.
         distribute_crossing(
             segment.start,
             segment.end,

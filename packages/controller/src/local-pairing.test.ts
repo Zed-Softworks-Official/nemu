@@ -1,7 +1,3 @@
-// Local pairing as handshakes on a Local link: the signed start's key must
-// derive the Controller ID before anything secret is made or sent
-// (ADR-0039, ADR-0041). No Convex is involved.
-
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 import {
@@ -36,7 +32,6 @@ async function home(options: FakePairingControllerOptions = {}) {
     return new FakePairingController(options)
 }
 
-/** Pairs over a new Local link to `lan`. */
 function pairLocally(lan: FakePairingController, input: PairLocallyInput) {
     const core = new FakeLinkController({ pairing: lan })
     const link = new LocalLink(dataChannelPipe(core.connect()))
@@ -90,7 +85,6 @@ describe('Local pairing on a Local link', () => {
         await pairLocally(lan, value)
 
         assert.deepEqual(shown, [lan.recoveryKey])
-        // The Owner's next Access Client is no claim, and gets none.
         lan.firstOwnerClaim = false
         await pairLocally(
             lan,
@@ -118,7 +112,6 @@ describe('Local pairing on a Local link', () => {
         assert.deepEqual(grant.signingKey, record.keys.signingKey)
         assert.deepEqual(calls.templates, ['nemu-pairing'])
         assert.deepEqual(lan.pairingTokens, [TOKEN])
-        // The token only travels sealed.
         assert.equal(JSON.stringify(lan.handshakes).includes(TOKEN), false)
         assert.deepEqual(paths(lan), ['startPairing', 'pair'])
         assert.deepEqual(
@@ -142,8 +135,6 @@ describe('Local pairing on a Local link', () => {
     })
 
     it('refuses a Controller showing the real key without holding it', async () => {
-        // An impostor replays the real Controller's public key, but can only
-        // sign with its own.
         const real = ed25519PublicKey(new Uint8Array(32).fill(5))
         const lan = await home({
             controllerId: deriveControllerId(real),

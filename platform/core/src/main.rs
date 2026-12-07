@@ -1,6 +1,3 @@
-//! Core: the one process that runs a Home. It reads configuration, owns
-//! the listener, the Local link listeners and the Updater socket client, and
-//! wires the domain (`nemu-home`) to its transports (ADR-0038, ADR-0044).
 
 use std::sync::Arc;
 
@@ -37,7 +34,6 @@ async fn main() {
     tls_provider::install();
     dotenv().ok();
 
-    // Host subcommands (`claim status`, `claim open`) print only their result.
     let args: Vec<String> = std::env::args().skip(1).collect();
     if !args.is_empty() {
         let manager = Manager::new(Config::from_env().database_url, Runtime::Tokio1);
@@ -65,7 +61,6 @@ async fn main() {
         .build()
         .expect("failed to create database pool");
 
-    // Run pending Diesel migrations, then verify connectivity.
     {
         let conn = pool.get().await.expect("failed to get db connection");
         conn.interact(nemu_db::run_pending_migrations)
@@ -75,10 +70,6 @@ async fn main() {
         info!("database migrations applied; pool ready");
     }
 
-    // A restored Home takes what the Home it replaced handed over before it
-    // loads its identity or serves anyone: the tombstones, so no Access
-    // Client revoked since the backup comes back, and a new identity epoch
-    // (NEM-147).
     let archiver: Arc<dyn nemu_home::archiver_control::ArchiverControl> = Arc::new(
         archiver_control::SocketArchiver::new(config.archiver_socket.clone()),
     );
@@ -112,7 +103,6 @@ async fn main() {
             identity.clone(),
             system.clone(),
         ) {
-            // The Relay loop registers it, once a restore is kept.
             Ok(link) => Some(link),
             Err(error) => {
                 warn!(%error, "NEMU_CONVEX_SITE_URL is unusable; skipping Convex");
@@ -139,8 +129,6 @@ async fn main() {
         }
     };
 
-    // The Claim window opens at first registration with no Members, and on
-    // boot after an OS-level reset (ADR-0039, ADR-0041).
     match pairing::claim::open_on_boot(&pool, &identity.controller_id, chrono::Utc::now()).await {
         Ok(Some(expires_at)) => info!(
             %expires_at,
@@ -163,7 +151,6 @@ async fn main() {
         .max_size(2)
         .build()
         .expect("failed to create history database pool");
-    // Query reads do not share the control pool or the admission pool above.
     let history_query_manager = Manager::new(config.database_url.clone(), Runtime::Tokio1);
     let history_query_pool = Pool::builder(history_query_manager)
         .max_size(capabilities::history_query::HISTORY_QUERY_POOL_SIZE)
@@ -217,7 +204,6 @@ async fn main() {
     if let Err(error) = capabilities::history_budget::resolve_data_directory(&home).await {
         warn!(%error, "postgres data directory was not resolved");
     }
-    // A Home claimed before Backup keys existed gets its first one here.
     if let Err(error) = nemu_home::backup_key::ensure(&home).await {
         warn!(%error, "failed to make the Home's Backup key");
     }
@@ -226,9 +212,7 @@ async fn main() {
     retention::spawn(home.clone());
     nemu_home::system::spawn_sampler(home.clone());
     nemu_home::trustworthy_time::spawn(home.clone());
-    // Before the MQTT loop, so State triggers see the first state report.
     nemu_home::automations::spawn(home.clone());
-    // Cloud backup goes to the Home's own Convex, never a Canary one.
     if let Some(link) = &convex {
         home.cloud_backups.keep(Arc::new(
             nemu_relay::cloud_backup_link::ConvexCloudBackups::new(

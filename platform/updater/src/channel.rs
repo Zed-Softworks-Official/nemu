@@ -6,7 +6,6 @@ use crate::{
     verify_manifest, write_stored_release,
 };
 
-/// The channel an Owner asked for, and whether that switch installed a Release.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ChannelSwitch {
     pub channel: ReleaseChannel,
@@ -27,14 +26,6 @@ pub enum ChannelError {
     Install(#[from] crate::install::InstallError),
 }
 
-/// Saves the Home's Release channel. Installs only when that channel's
-/// verified Release is eligible, by calling `install`.
-///
-/// A Release that is not eligible is not installed; the channel is saved. The hourly check
-/// already installs a newer manifest on the stored channel, so a Home that
-/// is waiting does not need a second installer. A Release does not overwrite
-/// the stored channel. A manifest that does not verify is rejected and leaves
-/// Home data unchanged.
 pub fn switch_channel(
     controller_dir: &Path,
     channel: ReleaseChannel,
@@ -47,10 +38,6 @@ pub fn switch_channel(
     Ok(chosen)
 }
 
-/// Saves the Home's Release channel and reports whether that channel has a
-/// newer verified Release. It does not install it. `installed` is true when
-/// the caller should call `install` next; the daemon does that in the
-/// background so an Owner request is answered before the stack restarts.
 pub fn save_channel(
     controller_dir: &Path,
     channel: ReleaseChannel,
@@ -85,9 +72,6 @@ pub fn save_channel(
     })
 }
 
-/// The Canary Convex site URL `channel`'s verified manifest names, without
-/// saving the channel or installing anything. Core asks before it switches a
-/// Home to Canary. A manifest that does not verify is rejected.
 pub fn canary_convex_site_url_of(
     channel: ReleaseChannel,
     env: &InstallEnv<'_>,
@@ -96,8 +80,6 @@ pub fn canary_convex_site_url_of(
         .and_then(|manifest| crate::canary_convex_on(channel, &manifest)))
 }
 
-/// The verified manifest `channel` serves. A missing manifest or a missing
-/// release key is `None`; a manifest that does not verify is rejected.
 fn verified_manifest(
     env: &InstallEnv<'_>,
     channel: ReleaseChannel,

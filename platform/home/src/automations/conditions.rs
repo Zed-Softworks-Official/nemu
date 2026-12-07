@@ -1,10 +1,3 @@
-//! Automation conditions, checked when a trigger fires (Run now skips
-//! them): a time window and weekdays in the Home timezone, and a Device
-//! state field's current value. Every condition must hold. One Core can't
-//! check, because its Device or field has no value or the Home has no
-//! timezone or location for it, is unavailable, never met. So is a time
-//! window or weekday condition while the clock isn't trustworthy (ADR-0048):
-//! Core can't tell the time, as when Time triggers pause.
 
 use chrono::{DateTime, Utc};
 use serde_json::Value as JsonValue;
@@ -19,19 +12,13 @@ use crate::capabilities::home_calendar::TimezonePeriod;
 use crate::devices::state_fields;
 use crate::state::Home;
 
-/// Whether every Automation condition holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConditionCheck {
     Met,
-    /// A condition didn't hold: skipped as `conditionNotMet`.
     NotMet,
-    /// A condition's Device or field had no value, or a time condition met
-    /// an untrustworthy clock: skipped as `conditionUnavailable`.
     Unavailable,
 }
 
-/// Whether `value` matches: an equal value (numbers by value), or a number
-/// above or below the threshold.
 pub(crate) fn matches(state_match: &StateMatch, value: &JsonValue) -> bool {
     match state_match {
         StateMatch::Equals { value: expected } => match (expected.as_f64(), value.as_f64()) {
@@ -43,8 +30,6 @@ pub(crate) fn matches(state_match: &StateMatch, value: &JsonValue) -> bool {
     }
 }
 
-/// Checks every condition at `now`. A condition that is unavailable wins
-/// over one that is not met, so the run says why Core couldn't tell.
 pub(crate) async fn evaluate(
     home: &Home,
     automation: &Automation,
@@ -71,7 +56,6 @@ pub(crate) async fn evaluate(
     check
 }
 
-/// The Home timezone history and location the time conditions read.
 struct Calendar {
     periods: Vec<TimezonePeriod>,
     location: Option<HomeLocation>,
@@ -131,9 +115,6 @@ async fn condition_check(
     }
 }
 
-/// The value the Device's `field` has now, or `None` when the Device is
-/// offline or the field has no value: from its reported state, else from
-/// its canonical Capabilities.
 async fn current_value(home: &Home, device_id: Uuid, field: &str) -> Option<JsonValue> {
     if home.state_cache.online_status(device_id) == Some(false) {
         return None;

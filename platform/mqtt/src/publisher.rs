@@ -1,5 +1,3 @@
-//! [`CommandPublisher`] over the MQTT bridges: the domain's way to reach
-//! the adapters.
 
 use serde_json::Value as JsonValue;
 

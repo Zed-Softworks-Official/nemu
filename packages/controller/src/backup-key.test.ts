@@ -1,7 +1,3 @@
-// The Home's Backup key on an Access Client (NEM-461, ADR-0050): an Owner's
-// Access Client keeps the current one with its other keys, replaces it when
-// Core rotates it, and drops it when its Account stops being an Owner.
-
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 import type { AccessClientSecretStorage } from './access-client-keys.ts'
@@ -52,7 +48,6 @@ async function sync(connection: ControllerConnection, store: BackupKeyStore) {
     return await syncBackupKey({ connection, controllerId: HOME, store })
 }
 
-/** What `read` gives once it gives something, within a few event-loop turns. */
 async function eventually<T>(read: () => Promise<T | null>): Promise<T | null> {
     for (let turn = 0; turn < 50; turn++) {
         const value = await read()
@@ -214,8 +209,6 @@ describe('The Backup key on an Access Client', () => {
     })
 })
 
-// Core makes the next generation in the same transaction that ends an
-// Owner's access (platform/home/src/backup_key.rs, `rotate_on`).
 describe('The fake rotates the Backup key when an Owner goes, as Core does', () => {
     const OWNER = {
         id: 'member-ada',
@@ -294,7 +287,6 @@ describe('The fake rotates the Backup key when an Owner goes, as Core does', () 
 
         await connection.revokeAccessClient('cleo-phone')
         assert.equal(controller.backupKey.generation, 2)
-        // Core deletes a revoked device, as the fake does.
         assert.deepEqual(controller.accessClients, [])
     })
 

@@ -33,8 +33,6 @@ impl CapabilityRepository {
         Self { pool }
     }
 
-    /// Reconciles one complete Device manifest atomically. Only an exact match
-    /// across every trustworthy identity field can resurrect a tombstoned ID.
     pub(crate) async fn reconcile_complete_manifest(
         &self,
         manifest: CompleteCapabilityManifest,

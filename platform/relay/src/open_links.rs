@@ -1,8 +1,3 @@
-//! The Local links open to this Controller (ADR-0044), as the handler sees
-//! them: somewhere to send sealed pushes. A Local link listener opens one
-//! per connection, tags each request it carries with its
-//! [`LocalLinkId`], and forwards what arrives on its [`Pushes`]. Dropping
-//! them closes the link.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -15,16 +10,10 @@ use uuid::Uuid;
 
 use nemu_home::relay_crypto::envelope::SealedPush;
 
-/// Sealed pushes one Local link holds while its listener catches up. A push
-/// past this closes the link rather than be lost, so the client falls back
-/// and resyncs instead of watching state that silently went stale.
 const PUSH_QUEUE: usize = 256;
 
-/// Local links one Access Client may hold open at once, whatever carries
-/// them.
 pub const MAX_LINKS_PER_CLIENT: usize = 4;
 
-/// One open Local link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LocalLinkId(u64);
 
@@ -41,23 +30,17 @@ struct LinkTable {
 
 struct Entry {
     pushes: mpsc::Sender<SealedPush>,
-    /// The first Access Client authenticated on the link.
     client: Option<Uuid>,
-    /// When that client last sent a request on the link.
     heard_at: Instant,
-    /// Never sent on: removing the entry drops it, which ends [`Pushes`].
     _open: watch::Sender<()>,
 }
 
-/// The pushes for one Local link, as its listener reads them.
 pub struct Pushes {
     pushes: mpsc::Receiver<SealedPush>,
     open: watch::Receiver<()>,
 }
 
 impl Pushes {
-    /// The next push, or `None` once the link must close: it fell a full
-    /// queue behind and a push was lost.
     pub async fn recv(&mut self) -> Option<SealedPush> {
         tokio::select! {
             biased;
@@ -72,7 +55,6 @@ impl OpenLinks {
         self.open.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Opens a link. Its pushes arrive on the receiver until it is dropped.
     pub fn open(&self) -> (LocalLinkId, Pushes) {
         let (pushes, receiver) = mpsc::channel(PUSH_QUEUE);
         let (open, open_receiver) = watch::channel(());
@@ -103,7 +85,6 @@ impl OpenLinks {
             .is_some_and(|link| !link.pushes.is_closed())
     }
 
-    /// Resolves once the link is closed.
     pub(crate) fn closed(&self, id: LocalLinkId) -> impl Future<Output = ()> + use<> {
         let link = self.lock().links.get(&id).map(|link| link.pushes.clone());
         async move {
@@ -113,9 +94,6 @@ impl OpenLinks {
         }
     }
 
-    /// Lets `client` use the link, which it claims if no client has yet.
-    /// A client already holding [`MAX_LINKS_PER_CLIENT`] other open links
-    /// may not: the link is closed instead, and this returns `false`.
     pub(crate) fn claim(&self, id: LocalLinkId, client: Uuid) -> bool {
         let mut table = self.lock();
         let held = table
@@ -138,7 +116,6 @@ impl OpenLinks {
         true
     }
 
-    /// Whether an Access Client has claimed the link.
     pub fn is_claimed(&self, id: LocalLinkId) -> bool {
         self.lock()
             .links
@@ -146,15 +123,12 @@ impl OpenLinks {
             .is_some_and(|link| link.client.is_some())
     }
 
-    /// Notes that the link's Access Client just sent a request on it.
     pub(crate) fn heard(&self, id: LocalLinkId) {
         if let Some(link) = self.lock().links.get_mut(&id) {
             link.heard_at = Instant::now();
         }
     }
 
-    /// When the link's Access Client last sent a request on it, or `None`
-    /// once the link is closed.
     pub(crate) fn heard_at(&self, id: LocalLinkId) -> Option<Instant> {
         self.lock()
             .links
@@ -163,8 +137,6 @@ impl OpenLinks {
             .map(|link| link.heard_at)
     }
 
-    /// Hands `push` to the link. Returns `false` once the link is closed,
-    /// and closes a link whose queue is full.
     pub(crate) fn send(&self, id: LocalLinkId, push: SealedPush) -> bool {
         let mut table = self.lock();
         let Some(link) = table.links.get(&id) else {

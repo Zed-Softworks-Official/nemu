@@ -1,11 +1,3 @@
-//! Plans a platform Release publish.
-//!
-//! [`decide`] takes the publish request and the Git, tag, and channel facts,
-//! and settles what would be published. It needs no build and no key, so the
-//! workflow runs it first and a bad request fails before anything is built.
-//! [`plan_publish`] decides again and signs the manifest. Neither talks to a
-//! registry or a remote. Homes install the manifest, not `:canary` or `:latest`.
-
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use ed25519_dalek::SigningKey;
@@ -20,13 +12,10 @@ use crate::{
     SettingMigration, StackFile, UpdaterBinaries, sign_manifest, verify_manifest,
 };
 
-/// Images the publisher builds. Third-party services are digest-pinned and
-/// are not tagged `:canary` or `:latest`.
 const NEMU_SERVICES: [&str; 2] = ["nemu-core", "nemu-matter"];
 
 const MIGRATION_KEYS: [&str; 4] = ["mqtt", "homeassistant", "frontend", "availability"];
 
-/// The channel the publish was requested for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PublishSource {
@@ -34,21 +23,16 @@ pub enum PublishSource {
     Stable,
 }
 
-/// A Release whose `v0.*` tag exists.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CutRelease {
     pub platform_version: String,
     pub commit: String,
-    /// Identity of the platform paths at `commit` (scripts/platform-paths.sh).
     pub platform_tree: String,
-    /// The signed manifest's `hotfix` mark.
     pub hotfix: bool,
-    /// Whether `commit` is, or descends from, the requested commit.
     pub contains_request: bool,
 }
 
-/// The Platform version each channel manifest serves now, if any.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ChannelVersions {
@@ -56,71 +40,46 @@ pub struct ChannelVersions {
     pub stable: Option<String>,
 }
 
-/// What was asked for, and the facts that decide it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReleaseRequest {
     pub source: PublishSource,
     pub branch: String,
     pub commit: String,
-    /// Identity of the platform paths at `commit` (scripts/platform-paths.sh).
     pub platform_tree: String,
-    /// A push skips when the platform trees did not change; an explicit run
-    /// does not.
     pub push: bool,
-    /// A re-run, or a run that `prepare` already accepted. It may find its own
-    /// cut finished, so that is not a duplicate.
     pub resuming: bool,
-    /// Canary: start the next minor target unless the current target is one.
     pub minor_bump: bool,
-    /// Canary: start the target after the one candidates use.
     pub advance_version: bool,
-    /// Stable: the exact Release candidate to promote. Empty when none.
     pub candidate: String,
-    /// Stable: build `master` as a Hotfix Release.
     pub hotfix: bool,
     pub cut_releases: Vec<CutRelease>,
     pub channels: ChannelVersions,
 }
 
-/// How the Release's manifest is made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PublishAction {
-    /// The trees a Home installs did not change.
     Skip,
-    /// Build the requested commit.
     Build,
-    /// Sign a new manifest from the candidate's build.
     Promote,
-    /// The version is already cut. Finish publishing it.
     Finish,
 }
 
-/// What a request publishes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PublishDecision {
     pub action: PublishAction,
-    /// Empty when skipped.
     pub platform_version: String,
-    /// The commit that was, or will be, built.
     pub commit: String,
-    /// The tag to publish. `None` when it exists.
     pub git_tag: Option<String>,
-    /// The cut whose signed manifest the plan needs.
     pub source_tag: Option<String>,
-    /// Release notes cover the changes since this tag.
     pub notes_since: Option<String>,
-    /// A GitHub pre-release, which is never the latest release.
     pub prerelease: bool,
-    /// Every channel this publish moves. Empty when they are all newer.
     pub channels: Vec<ReleaseChannel>,
     pub merge_back_to_canary: bool,
 }
 
-/// One service image resolved for this publish. `image` may still name the
-/// tag that was inspected; the manifest stores the repository and the digest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ResolvedService {
@@ -129,7 +88,6 @@ pub struct ResolvedService {
     pub digest: String,
 }
 
-/// What the workflow built from the requested commit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BuildInputs {
@@ -138,15 +96,11 @@ pub struct BuildInputs {
     pub migrations: Vec<SettingMigration>,
     pub updater: UpdaterBinaries,
     pub log_reader: HostBinaries,
-    /// The Archiver (ADR-0049). A Release carries it like the Log reader.
     pub archiver: HostBinaries,
-    /// Next wrapper pin. A promotion keeps the candidate's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_pin: Option<String>,
 }
 
-/// A host daemon's binaries for the two supported architectures,
-/// base64-encoded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HostBinaries {
@@ -154,29 +108,20 @@ pub struct HostBinaries {
     pub arm64: String,
 }
 
-/// Inputs to one publish. The release-signing key is not part of this value.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PublishRequest {
     pub release: ReleaseRequest,
-    /// The version and commit decided before the build.
     pub expected_version: String,
     pub expected_commit: String,
     pub build: Option<BuildInputs>,
-    /// The manifest of the decision's `source_tag`.
     pub source_manifest: Option<ReleaseManifest>,
-    /// Notes for a new manifest. Blank notes are omitted, and finishing a cut
-    /// keeps the notes it was signed with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_notes: Option<String>,
-    /// The Canary Convex site URL the Canary channel manifest names (ADR-0045).
-    /// Blank or missing leaves it out. Neither the Release's own manifest nor
-    /// the Stable channel manifest ever names it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub canary_convex_site_url: Option<String>,
 }
 
-/// A tag the workflow applies to one digest. Third-party images never appear.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ImageTag {
@@ -185,18 +130,12 @@ pub struct ImageTag {
     pub digest: String,
 }
 
-/// What the workflow should publish. `signed_manifest` is the Release's own
-/// manifest, which the GitHub release keeps; it names no channel's cloud.
-/// `channel_manifests` holds the bytes for each channel in the decision. Every
-/// one is bytes `verify_manifest` accepts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PublishPlan {
     pub decision: PublishDecision,
     pub signed_manifest: Vec<u8>,
     pub channel_manifests: Vec<(ReleaseChannel, Vec<u8>)>,
-    /// The Platform version's own image tags.
     pub version_tags: Vec<ImageTag>,
-    /// `:canary` and `:latest`, for the channels that move.
     pub pointer_tags: Vec<ImageTag>,
 }
 
@@ -280,7 +219,6 @@ struct Cut<'a> {
     release: &'a CutRelease,
 }
 
-/// The cuts in Platform version order, and what the channels serve.
 struct Facts<'a> {
     cuts: Vec<Cut<'a>>,
     canary: Option<PlatformVersion>,
@@ -327,14 +265,10 @@ impl<'a> Facts<'a> {
         self.cuts.iter().filter(|cut| !cut.version.is_candidate())
     }
 
-    /// Candidates and promoted Releases. Canary never carries a Hotfix
-    /// Release, so one is neither its baseline nor its previous cut.
     fn canary_line(&self) -> impl DoubleEndedIterator<Item = &Cut<'a>> {
         self.cuts.iter().filter(|cut| !cut.release.hotfix)
     }
 
-    /// The candidate and the plain Release cut on a commit. A commit may have
-    /// one of each.
     fn at(&self, commit: &str) -> Result<(Option<&Cut<'a>>, Option<&Cut<'a>>), PublishError> {
         let mut candidate = None;
         let mut plain = None;
@@ -351,8 +285,6 @@ impl<'a> Facts<'a> {
         Ok((candidate, plain))
     }
 
-    /// Channels never move backwards. A newer cut counts even when its channel
-    /// manifest was not written yet, or was read from a stale cache.
     fn moves_canary(&self, version: PlatformVersion) -> bool {
         self.canary.is_none_or(|current| current <= version)
             && self.canary_line().all(|cut| cut.version <= version)
@@ -376,9 +308,6 @@ impl<'a> Facts<'a> {
             .map_or(PlatformVersion::plain(1, 0), |newest| newest.next_patch())
     }
 
-    /// The highest target in use, or the next patch after the newest plain
-    /// version. Advancing leaves a target a candidate uses; a minor bump
-    /// leaves a target that is not already a minor one.
     fn next_candidate(&self, minor_bump: bool, advance: bool) -> PlatformVersion {
         let newest = self.candidates().last().map(|cut| cut.version.target());
         let mut target = self.next_plain_patch();
@@ -396,9 +325,6 @@ impl<'a> Facts<'a> {
         target.candidate(last.unwrap_or(0) + 1)
     }
 
-    /// Whether a candidate left an earlier target that could still be
-    /// promoted, as this request would have. Cuts below it decide: without the
-    /// advance or bump they would have given another version.
     fn left_target(&self, version: PlatformVersion, minor_bump: bool) -> bool {
         let before = Facts {
             cuts: self
@@ -442,7 +368,6 @@ fn tag(version: PlatformVersion) -> String {
     format!("v{version}")
 }
 
-/// Decides what a request publishes, or refuses it.
 pub fn decide(request: &ReleaseRequest) -> Result<PublishDecision, PublishError> {
     if request.commit.trim().is_empty() || request.platform_tree.trim().is_empty() {
         return Err(PublishError::CommitMissing);
@@ -481,10 +406,6 @@ fn decide_canary(
 ) -> Result<PublishDecision, PublishError> {
     let commit = request.commit.trim();
     let mut decision = if let (Some(cut), _) = facts.at(commit)? {
-        // A retry finishes this cut. Writing the channel manifest is the last
-        // step, so an explicit run that finds it written asks for a second
-        // candidate on the commit, as does an option it cannot have been cut
-        // with.
         let finished = facts.canary.is_some_and(|current| current >= cut.version);
         let duplicate = finished && !request.push && !request.resuming;
         let other_target = request.minor_bump && cut.version.patch != 0;
@@ -501,7 +422,6 @@ fn decide_canary(
         let source = Some(cut.version);
         facts.decision(PublishAction::Finish, cut.version, commit, source)
     } else {
-        // Only a re-run of an older workflow run gets here behind a later cut.
         if facts
             .canary_line()
             .any(|cut| cut.release.contains_request && cut.release.commit != commit)
@@ -539,7 +459,6 @@ fn decide_promotion(
     let plain = version.target();
     let (_, on_commit) = facts.at(commit)?;
     let mut decision = match facts.find(plain) {
-        // Already promoted. A retry finishes it, even if master has moved on.
         Some(taken) if taken.release.commit == commit && !taken.release.hotfix => {
             facts.decision(PublishAction::Finish, plain, commit, Some(plain))
         }
@@ -563,7 +482,6 @@ fn decide_promotion(
             facts.decision(PublishAction::Promote, plain, commit, Some(version))
         }
     };
-    // Stable only: Canary keeps the candidate, which is the same build.
     if facts.moves_stable(plain) {
         decision.channels.push(ReleaseChannel::Stable);
     }
@@ -603,8 +521,6 @@ fn parsed(decision: &PublishDecision) -> Result<PlatformVersion, PublishError> {
     PlatformVersion::parse(&decision.platform_version).ok_or(PublishError::CutVersion)
 }
 
-/// Plans one publish. The version and commit must be the ones decided before
-/// the build; a retry may find the version already cut since then.
 pub fn plan_publish(
     request: &PublishRequest,
     signing_key: &SigningKey,
@@ -661,8 +577,6 @@ pub fn plan_publish(
     })
 }
 
-/// Loads the publisher's release-signing seed. The error does not include the
-/// secret.
 pub fn signing_key_from_base64(encoded: &str) -> Result<SigningKey, PublishError> {
     let decoded = BASE64
         .decode(encoded.trim())
@@ -999,7 +913,6 @@ mod tests {
         .join("\n")
     }
 
-    /// `(version, commit, tree)`; a version marked `!` is a Hotfix Release.
     fn cuts(cuts: &[(&str, &str, &str)]) -> Vec<CutRelease> {
         cuts.iter()
             .map(|(version, commit, tree)| CutRelease {
@@ -1029,7 +942,6 @@ mod tests {
         }
     }
 
-    /// Promotes from a master commit whose trees are `tree-c`.
     fn promote(candidate: &str, prior: &[(&str, &str, &str)]) -> ReleaseRequest {
         ReleaseRequest {
             source: PublishSource::Stable,
@@ -1103,7 +1015,6 @@ mod tests {
 
     const CANARY_CONVEX: &str = "https://canary-convex.example.site";
 
-    /// The verified manifest the plan writes to `channel`, if it moves it.
     fn on_channel(plan: &PublishPlan, channel: crate::ReleaseChannel) -> Option<ReleaseManifest> {
         plan.channel_manifests
             .iter()
@@ -1165,7 +1076,6 @@ mod tests {
             assert_eq!(tags_for(&plan.version_tags, image), ["0.1.4-canary.1"]);
             assert_eq!(tags_for(&plan.pointer_tags, image), ["canary"]);
         }
-        // Third-party images are pinned and never tagged.
         assert_eq!(plan.version_tags.len(), 2);
         assert_eq!(plan.pointer_tags.len(), 2);
         assert_eq!(manifest.services.len(), crate::RELEASE_SERVICES.len());
@@ -1265,7 +1175,6 @@ mod tests {
                 with(&[("0.1.4-canary.2", "c2", "t"), ("0.1.4", "c2", "t")]),
                 "0.1.5-canary.1",
             ),
-            // Advanced, then the earlier target was promoted.
             (
                 with(&[
                     ("0.1.4-canary.2", "c2", "t"),
@@ -1274,7 +1183,6 @@ mod tests {
                 ]),
                 "0.1.5-canary.2",
             ),
-            // A hotfix took the target candidates were on.
             (
                 with(&[("0.1.4-canary.2", "c2", "t"), ("0.1.4!", "h", "t")]),
                 "0.1.5-canary.1",
@@ -1313,7 +1221,6 @@ mod tests {
             (&past_minor, false, false, "0.2.1-canary.2"),
             (&past_minor, true, false, "0.3.0-canary.1"),
             (&released_minor, true, false, "0.3.0-canary.1"),
-            // No candidate uses 0.1.4 yet, so it is the next target.
             (&OLD_SCHEME.to_vec(), false, true, "0.1.4-canary.1"),
         ] {
             let mut request = canary("new", prior);
@@ -1346,7 +1253,6 @@ mod tests {
                 ]),
                 PublishAction::Skip,
             ),
-            // A hotfix is not the baseline, in either direction.
             (
                 with(&[("0.1.4-canary.1", "c1", "tree-new"), ("0.1.4!", "h", "t")]),
                 PublishAction::Skip,
@@ -1355,7 +1261,6 @@ mod tests {
                 with(&[("0.1.4-canary.1", "c1", "t"), ("0.1.4!", "h", "tree-new")]),
                 PublishAction::Build,
             ),
-            // The newest cut, not any cut: a revert publishes.
             (
                 with(&[
                     ("0.1.4-canary.9", "c1", "tree-new"),
@@ -1390,10 +1295,8 @@ mod tests {
         let (plan, manifest) = planned(&first);
         assert_eq!(manifest.release_notes.as_deref(), Some("- Faster pairing"));
 
-        // Interrupted before the tag: image tags and a draft do not allocate.
         assert_eq!(planned(&first).0, plan);
 
-        // Interrupted after the tag, with the old build decision still in hand.
         let mut retry = first.clone();
         retry.release = serving(
             canary("c1", &with(&[("0.1.4-canary.1", "c1", "tree-new")])),
@@ -1445,7 +1348,6 @@ mod tests {
         request.cut_releases[4].contains_request = true;
         assert_eq!(refused(&request), PublishError::StaleCommit);
 
-        // Canary may be behind a Hotfix Release on master.
         let mut behind_hotfix = canary("older", &with(&[("0.1.4!", "h", "t")]));
         behind_hotfix.cut_releases[4].contains_request = true;
         assert_eq!(version(&behind_hotfix), "0.1.5-canary.1");
@@ -1471,8 +1373,6 @@ mod tests {
                 }
             );
         }
-        // Retrying an interrupted advance finishes it; a finished one is cut,
-        // unless this run may be what finished it.
         let advanced = with(&[("0.1.4-canary.2", "c1", "t"), ("0.1.5-canary.1", "c2", "t")]);
         let mut retry = serving(canary("c2", &advanced), "0.1.4-canary.2", "0.1.3");
         retry.push = false;
@@ -1483,11 +1383,9 @@ mod tests {
         retry.resuming = true;
         assert_eq!(version(&retry), "0.1.5-canary.1");
 
-        // A plain Release does not stop a candidate on its commit.
         let mut forced = canary("old-3", &OLD_SCHEME);
         forced.push = false;
         assert_eq!(version(&forced), "0.1.4-canary.1");
-        // But promoting that one would be a second Stable Release there.
         let twice = with(&[("0.1.4-canary.1", "old-3", "tree-c")]);
         assert!(matches!(
             refused(&promote("0.1.4-canary.1", &twice)),
@@ -1518,7 +1416,6 @@ mod tests {
         }
         for served in ["0.1.4-canary.1", "0.1.4"] {
             let mut run = serving(canary("c1", &cut), served, "0.1.3");
-            // A push re-run stays a harmless no-op.
             assert_eq!(
                 decide(&run).expect("decision").action,
                 PublishAction::Finish
@@ -1528,14 +1425,12 @@ mod tests {
                 refused(&run),
                 PublishError::AlreadyCut("0.1.4-canary.1".to_string())
             );
-            // Interrupted after the channel write, then re-run.
             run.resuming = true;
             assert_eq!(
                 decide(&run).expect("decision").action,
                 PublishAction::Finish
             );
         }
-        // Interrupted before the channel write.
         let mut run = serving(canary("c1", &cut), "0.1.3", "0.1.3");
         run.push = false;
         let decision = decide(&run).expect("decision");
@@ -1546,7 +1441,6 @@ mod tests {
     #[test]
     fn an_advance_finishes_only_a_cut_that_left_an_earlier_target() {
         for (prior, minor_bump, finishes) in [
-            // The first cut of a cycle is not an advance.
             (with(&[("0.1.4-canary.1", "c", "t")]), false, false),
             (
                 with(&[
@@ -1562,7 +1456,6 @@ mod tests {
                 false,
                 true,
             ),
-            // A minor bump is not a patch advance.
             (
                 with(&[("0.1.4-canary.2", "c2", "t"), ("0.2.0-canary.1", "c", "t")]),
                 false,
@@ -1579,7 +1472,6 @@ mod tests {
                 false,
             ),
         ] {
-            // What the channel served before the interrupted cut.
             let mut run = serving(canary("c", &prior), "0.1.3", "0.1.3");
             run.push = false;
             run.minor_bump = minor_bump;
@@ -1599,7 +1491,6 @@ mod tests {
                     );
                 }
             }
-            // Finishing it without the option is the way on.
             run.advance_version = false;
             run.minor_bump = false;
             assert_eq!(
@@ -1637,10 +1528,7 @@ mod tests {
         );
         assert_eq!(plan.decision.action, PublishAction::Promote);
         assert_eq!(plan.decision.git_tag.as_deref(), Some("v0.1.4"));
-        // The tag goes on the commit that was built, not on master's.
         assert_eq!(plan.decision.commit, "c1");
-        // Canary keeps serving the candidate, so its Homes are not offered
-        // the same build under the plain version.
         assert_eq!(plan.decision.channels, [Stable]);
         assert!(!plan.decision.prerelease);
         assert!(!plan.decision.merge_back_to_canary);
@@ -1671,7 +1559,6 @@ mod tests {
         ]);
         let mut request = serving(promote("0.1.4-canary.2", &prior), "0.1.5-canary.1", "0.1.3");
         assert_eq!(decide(&request).expect("decision").channels, [Stable]);
-        // Nor when the newer candidate's channel manifest is not visible yet.
         request.channels.canary = Some("0.1.4-canary.2".to_string());
         assert_eq!(decide(&request).expect("decision").channels, [Stable]);
     }
@@ -1706,7 +1593,6 @@ mod tests {
             PublishError::NotNewer
         );
 
-        // Taken by a hotfix, even one on the candidate's own commit.
         for hotfix_commit in ["h", "c2"] {
             let taken = with(&[
                 ("0.1.4-canary.2", "c2", "tree-c"),
@@ -1717,7 +1603,6 @@ mod tests {
                 PublishError::CandidateTaken
             );
         }
-        // Promoted from a different candidate.
         let taken = with(&[
             ("0.1.4-canary.1", "c1", "tree-c"),
             ("0.1.4-canary.2", "c2", "tree-c"),
@@ -1738,13 +1623,11 @@ mod tests {
         for (canary_at, stable_at, expected) in [
             ("0.1.4-canary.2", "0.1.3", vec![Stable]),
             ("0.1.4-canary.2", "0.1.4", vec![Stable]),
-            // Canary moved by a promotion published before ADR-0047.
             ("0.1.4", "0.1.4", vec![Stable]),
             ("0.1.5-canary.1", "0.1.3", vec![Stable]),
             ("0.1.5-canary.1", "0.1.5", vec![]),
         ] {
             let mut request = serving(promote("0.1.4-canary.2", &prior), canary_at, stable_at);
-            // master moved on after the interruption.
             request.platform_tree = "tree-later".to_string();
             let decision = decide(&request).expect("decision");
             assert_eq!(decision.action, PublishAction::Finish);
@@ -1958,23 +1841,16 @@ mod tests {
             assert!(!trimmed.contains(":canary"), "{line}");
         }
         assert_eq!(images, crate::RELEASE_SERVICES.len());
-        // The Updater replaced Watchtower (ADR-0028); the shipped stack has none.
         assert!(!compose.contains("watchtower"));
-        // Core reaches the host Updater only through its socket (ADR-0033).
         assert!(compose.contains("./run:/run/nemu-updater"));
-        // The Health trend journal outlives a rollback: no snapshot tree holds it.
         assert!(compose.contains("- core-data:/var/lib/nemu\n"));
         assert!(compose.contains("NEMU_HEALTH_TREND_JOURNAL_PATH: /var/lib/nemu/"));
-        // Core measures the disk that holds PostgreSQL's data, read-only.
         assert!(compose.contains("- ./volumes/postgres:/run/nemu-host/postgres:ro\n"));
         assert!(compose.contains("NEMU_POSTGRES_DATA_DIR: /run/nemu-host/postgres\n"));
-        // Docker already shows the host's thermal zones and hwmon sensors.
         assert!(!compose.contains("/sys/class/"));
-        // Core reaches the host Log reader only through its socket (ADR-0042).
         assert!(compose.contains("NEMU_LOG_READER_SOCKET: /run/nemu-updater/logs.sock\n"));
         assert_eq!(compose.matches("./run:").count(), 1);
         assert!(service_block(compose, "nemu-core").contains("- ./run:/run/nemu-updater"));
-        // Docker's log for each service is capped, so logs cannot fill the disk.
         let services = compose_services(compose);
         assert_eq!(services.len(), crate::RELEASE_SERVICES.len());
         for service in services {

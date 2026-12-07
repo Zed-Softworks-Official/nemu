@@ -1,9 +1,3 @@
-/**
- * Home energy logic shared by every Control surface, so the dashboard and
- * mobile show the same figures for the same Home and day. Pure functions over
- * the History query and Home-meter designation operations; nothing here is
- * stored or leaves the Controller session.
- */
 import {
     type CapabilityCurrentState,
     canonicalQuantity as canonicalStateQuantity,
@@ -13,7 +7,6 @@ import {
     type HistoryResolution,
 } from '@nemu/protocol'
 
-/** Readings closer than this display as 0.0 W when no resolution is known. */
 const DISPLAY_IDLE_WATTS = 0.05
 
 export type LivePowerFlow = 'importing' | 'exporting' | 'idle'
@@ -49,11 +42,9 @@ export type HistoryPointInput = {
 export type EnergySummary = {
     kind: 'measured' | 'estimated'
     label: string
-    /** Sum of the known periods only. Null when no period is known. */
     quantityKwh: number | null
     unknown: boolean
     coverageLabel: string
-    /** History covers the whole elapsed period, with no gaps. */
     coverageComplete: boolean
 }
 
@@ -76,11 +67,6 @@ export function formatEnergy(kwh: number): string {
     }).format(kwh)} kWh`
 }
 
-/**
- * Positive power is import and negative power is export, matching the
- * Controller. A zero reading, a value inside the meter's resolution, or a
- * reading that displays as 0.0 W is Idle.
- */
 export function livePowerFlow(
     watts: number,
     resolutionWatts = 0
@@ -105,7 +91,6 @@ export function livePowerFlowLabel(flow: LivePowerFlow): string {
     return 'Idle'
 }
 
-/** Current Home power from the designated power Capability, if it is available. */
 export function liveDesignatedPower(
     capabilities: readonly CapabilityCurrentState[] | undefined,
     capabilityId: string | null
@@ -180,7 +165,6 @@ export function presentEnergySummary(input: {
     }
 }
 
-/** From local midnight until now, so "today" is the same on every surface. */
 export function todayHistoryWindow(now: Date): HistoryWindow {
     const start = new Date(now)
     start.setHours(0, 0, 0, 0)
@@ -216,7 +200,6 @@ export function homeHistoryQuery(input: {
     }
 }
 
-/** Reads every page of a History query, restarting once if a cursor expires. */
 export async function collectHistory(
     queryHistory: QueryHistory,
     query: HistoryQuery
@@ -276,7 +259,6 @@ export function summarizeDirection(
     })
 }
 
-/** Today's Imported and Exported energy from the Home meter, kept separate. */
 export async function loadTodayEnergy(input: {
     designation: HomeMeterQuantities
     queryHistory: QueryHistory

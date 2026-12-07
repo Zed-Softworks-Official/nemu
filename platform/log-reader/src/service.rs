@@ -57,8 +57,6 @@ mod tests {
         );
     }
 
-    /// Core's `LoggedService` and the protocol's `loggedServiceSchema` read
-    /// the same file.
     #[test]
     fn names_the_services_core_and_the_protocol_name() {
         let path = concat!(

@@ -1,21 +1,3 @@
-//! Publishing a signed-projection outbox to Convex (ADR-0005). The Convex
-//! [`Sink`] is `nemu-relay`'s `HttpSink`; this crate knows no transport.
-//!
-//! The Membership routing outbox ([`crate::pairing::routing`], NEM-133) and
-//! the Invitation outbox ([`crate::pairing::invitations`], NEM-135) work the
-//! same way. A trigger writes a row for every change, in the change's own
-//! transaction. [`publish_pending`] signs each row with the Controller's
-//! Ed25519 identity key under the current identity epoch and hands it to a
-//! [`Sink`] in sequence order, marking it published only once the sink
-//! acknowledges it. A failure stops the batch, and [`run_publisher`]
-//! retries with backoff. When the identity epoch changes (a restored Home),
-//! or the first time a Controller runs an outbox, every current row is
-//! enqueued again first, so Convex learns them under the current epoch.
-//! Each outbox says only what is particular to it, through [`Outbox`].
-//!
-//! A Home on Canary also publishes to the Canary Convex (ADR-0045). Each
-//! [`ConvexDeployment`] acknowledges rows on its own, so an unreachable
-//! Canary Convex never holds up production.
 
 use std::future::Future;
 use std::time::Duration;
@@ -32,29 +14,19 @@ const IDLE_POLL: Duration = Duration::from_secs(3);
 const MIN_BACKOFF: Duration = Duration::from_secs(1);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
 
-/// How the sink took a projection. Both count as acknowledged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PublishOutcome {
-    /// It is now the latest projection for its subject.
     Stored,
-    /// The sink already holds a newer one, so this change is superseded.
     Stale,
 }
 
-/// A Convex deployment Core registers with (ADR-0045). Production is the
-/// main registration; the Canary Convex is kept only while the Home is on
-/// Canary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConvexDeployment {
     Production,
     Canary,
 }
 
-/// Runs `$body` with `$column` bound to the outbox `$table`'s column that
-/// records when a row reached `$deployment`: `published_at` for production,
-/// `canary_published_at` for the Canary Convex. The two columns are
-/// different Diesel types, so this picks one per call site.
 macro_rules! with_published_at {
     ($deployment:expr, $table:ident, |$column:ident| $body:expr) => {
         match $deployment {
@@ -71,7 +43,6 @@ macro_rules! with_published_at {
 }
 pub(crate) use with_published_at;
 
-/// Where an outbox's signed projections go: Convex, or a fake in tests.
 pub trait Sink<Signed>: Send + Sync {
     fn publish(
         &self,
@@ -79,19 +50,13 @@ pub trait Sink<Signed>: Send + Sync {
     ) -> impl Future<Output = Result<PublishOutcome, String>> + Send;
 }
 
-/// What is particular to one outbox.
 pub trait Outbox: Send + Sync + 'static {
-    /// One unpublished row, with whatever signing it needs.
     type Pending: Send + 'static;
     type Signed: Serialize + Send + Sync;
-    /// For logs.
     const NAME: &'static str;
-    /// The identity epoch whose current rows are already in the outbox.
     const EPOCH_SETTING: &'static str;
 
-    /// Enqueues a row for everything current, for a new identity epoch.
     fn backfill(conn: &mut PgConnection) -> QueryResult<usize>;
-    /// Up to `limit` rows `deployment` has not acknowledged, oldest first.
     fn pending(
         conn: &mut PgConnection,
         deployment: ConvexDeployment,
@@ -103,16 +68,10 @@ pub trait Outbox: Send + Sync + 'static {
         deployment: ConvexDeployment,
         sequence: i64,
     ) -> QueryResult<usize>;
-    /// Marks every row the Canary Convex has not acknowledged, before
-    /// [`Self::backfill`] enqueues what is current for a new Canary
-    /// registration.
     fn settle_canary(conn: &mut PgConnection) -> QueryResult<usize>;
-    /// `None` for a row nothing can ever project; it is skipped.
     fn sign(state: &Home, identity_epoch: u64, pending: Self::Pending) -> Option<Self::Signed>;
 }
 
-/// Enqueues every current row when the outbox has not covered the current
-/// identity epoch yet. Returns the epoch and how many rows it added.
 fn reconcile_epoch_on<O: Outbox>(conn: &mut PgConnection) -> Result<(u64, usize), String> {
     conn.transaction(|conn| -> Result<(u64, usize), anyhow::Error> {
         let epoch = identity_epoch_on(conn).map_err(anyhow::Error::msg)?;
@@ -173,10 +132,6 @@ async fn mark_published<O: Outbox>(
     .map_err(|e| format!("db interact error: {e}"))?
 }
 
-/// Signs and publishes up to one batch of the changes `deployment` has not
-/// acknowledged, oldest first. Returns how many the sink acknowledged; stops
-/// at the first failure, which leaves that change and every later one
-/// pending.
 pub async fn publish_pending<O: Outbox>(
     state: &Home,
     deployment: ConvexDeployment,
@@ -191,7 +146,6 @@ pub async fn publish_pending<O: Outbox>(
                 sink.publish(&signed).await?;
             }
             None => {
-                // Nothing can ever publish it, so it must not block the rest.
                 warn!(
                     outbox = O::NAME,
                     sequence, "skipping a change that cannot be projected"
@@ -204,9 +158,6 @@ pub async fn publish_pending<O: Outbox>(
     Ok(published)
 }
 
-/// Drains the outbox to `deployment` until the future is dropped:
-/// immediately while there is work, every few seconds when idle, and with
-/// exponential backoff while publishing fails.
 pub async fn run_publisher<O: Outbox>(
     state: Home,
     deployment: ConvexDeployment,
@@ -237,10 +188,6 @@ pub async fn run_publisher<O: Outbox>(
     }
 }
 
-/// Starts the Canary Convex's delivery over: every row so far counts as
-/// delivered, and every current Membership and Invitation is enqueued, so a
-/// new Canary registration learns the Home as it is now. Both outboxes
-/// change in one transaction.
 pub async fn begin_canary_delivery(state: &Home) -> Result<(), String> {
     let conn = state
         .db

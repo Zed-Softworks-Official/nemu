@@ -1,11 +1,3 @@
-//! Seam 1 (NEM-318 spec, NEM-331): the LAN HTTP suites (claim window, Local
-//! pairing, approvals, Recovery Key recovery, status, routing) ported to
-//! Core's request handler on a Local link. Pairing runs as handshake
-//! messages from a client with no Access grant yet; everything after it is
-//! a sealed Controller request.
-//!
-//! These tests need the isolated test PostgreSQL
-//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
 use chrono::{Duration, Utc};
 use serde_json::{Value, json};
@@ -26,12 +18,10 @@ use nemu_home::relay_crypto::recovery_key::{self, RecoveryKey};
 use nemu_home::relay_crypto::wire::{b64url_decode, b64url_encode};
 use nemu_relay::handler::{RequestPath, handle_handshake};
 
-/// A path on a fresh Local link.
 fn link(home: &Home) -> RequestPath {
     RequestPath::LocalLink(home.relay().open_links.open().0)
 }
 
-/// One handshake message on `path`, and Core's reply.
 async fn handshake_on(home: &Home, path: RequestPath, message: Value) -> Value {
     handle_handshake(&home.relay(), path, message.to_string().as_bytes()).await
 }
@@ -44,8 +34,6 @@ fn code(reply: &Value) -> &str {
     reply["error"]["code"].as_str().unwrap_or("")
 }
 
-/// A signed run on a Local link with the Account's `token`: the paired
-/// Access Client, or Core's whole reply when it did not pair at once.
 async fn try_pair_signed(home: &Home, seed: u8, token: &str) -> Result<Client, Value> {
     let (signing, keys) = new_keys(seed);
     let start = handshake(home, json!({ "type": "startPairing" })).await;
@@ -100,7 +88,6 @@ async fn the_first_account_on_a_local_link_claims_the_home_while_its_window_is_o
     let _home = nemu_db::HOME_TABLES.lock().await;
     let home = Home::new().await;
 
-    // A Home whose window never opened is not claimable.
     let closed = try_pair_signed(&home, 90, &token("owner-1", "owner@example.com"))
         .await
         .err()
@@ -113,7 +100,6 @@ async fn the_first_account_on_a_local_link_claims_the_home_while_its_window_is_o
         .unwrap()
         .expect("first boot opens the window");
 
-    // The first Account to pair becomes the Owner, and the window closes.
     let owner = try_pair_signed(&home, 90, &token("owner-1", "Owner@Example.com"))
         .await
         .expect("the first claim pairs");
@@ -125,7 +111,6 @@ async fn the_first_account_on_a_local_link_claims_the_home_while_its_window_is_o
             email: Some("owner@example.com".into())
         }
     );
-    // The new Owner's Access Client works over sealed requests at once.
     let session = request_on(
         &home,
         link(&home),
@@ -136,7 +121,6 @@ async fn the_first_account_on_a_local_link_claims_the_home_while_its_window_is_o
     .await;
     assert_eq!(session["role"], "owner", "{session}");
 
-    // A claimed Controller refuses any further claim.
     let refused = try_pair_signed(&home, 91, &token("guest-1", "guest@example.com"))
         .await
         .err()
@@ -144,8 +128,6 @@ async fn the_first_account_on_a_local_link_claims_the_home_while_its_window_is_o
     assert_eq!(code(&refused), "not_a_member", "{refused}");
 }
 
-/// A signed run on a Local link that keeps the pair request's reply key, as
-/// the Access Client does: Core's whole reply, and the key.
 pub(super) async fn pair_keeping_reply_key(
     home: &Home,
     seed: u8,
@@ -159,7 +141,6 @@ pub(super) async fn pair_keeping_reply_key(
     (paired, reply_key)
 }
 
-/// Every setting the Controller keeps, as text.
 pub(super) async fn kept_settings(home: &Home) -> String {
     use diesel::prelude::*;
     use nemu_db::schema::settings;
@@ -178,7 +159,6 @@ pub(super) async fn kept_settings(home: &Home) -> String {
     .join("\n")
 }
 
-/// Every way a key's bytes might be written down.
 pub(super) fn spellings(bytes: &[u8]) -> Vec<String> {
     vec![hex::encode(bytes), b64url_encode(bytes)]
 }
@@ -195,8 +175,6 @@ async fn the_first_owner_claim_shows_a_recovery_key_once_and_it_recovers_the_own
         .expect("first boot opens the window");
     let owner_token = token("owner-1", "owner@example.com");
 
-    // The claim's reply carries the Recovery Key, sealed to this pair
-    // request, and opens only for this Access Client.
     let (claimed, reply_key) = pair_keeping_reply_key(&home, 92, &owner_token).await;
     assert_eq!(claimed["outcome"], "paired", "{claimed}");
     let access_client_id = claimed["accessClientId"].as_str().unwrap();
@@ -210,8 +188,6 @@ async fn the_first_owner_claim_shows_a_recovery_key_once_and_it_recovers_the_own
     );
     let shown = recovery_key.to_display();
 
-    // The Controller keeps neither the Recovery Key nor its Backup wrap key,
-    // and nothing it sends Convex carries anything derived from it.
     drain(&home, &convex).await;
     let sent_to_convex = format!("{:?}", convex.received());
     let kept = kept_settings(&home).await;
@@ -232,12 +208,10 @@ async fn the_first_owner_claim_shows_a_recovery_key_once_and_it_recovers_the_own
         );
     }
 
-    // It is shown once: the Owner's next Access Client gets none.
     let (again, _) = pair_keeping_reply_key(&home, 93, &owner_token).await;
     assert_eq!(again["outcome"], "paired", "{again}");
     assert!(again.get("recoveryKey").is_none(), "{again}");
 
-    // From the home network, it authorizes a new Owner Access Client.
     let wrong = try_recover(
         &home,
         &RecoveryKey::generate().to_display(),
@@ -342,8 +316,6 @@ async fn a_members_new_access_client_pairs_on_a_local_link_without_an_approval()
         .await;
     let laptop = pair(&home, 70, identity_body("member-1", "member@example.com")).await;
 
-    // The Member's Account and LAN presence are the authority: the new
-    // phone gets its grant at once, with no approval request.
     let phone = try_pair_signed(&home, 71, &token("member-1", "member@example.com"))
         .await
         .unwrap_or_else(|reply| panic!("the Member's phone pairs at once: {reply}"));
@@ -363,21 +335,16 @@ async fn a_members_new_access_client_pairs_on_a_local_link_without_an_approval()
     assert_eq!(listed["approvals"], json!([]), "{listed}");
 }
 
-/// The Recovery Key these tests keep, as the Owner types it.
 fn known_recovery_key() -> String {
     RecoveryKey::from_bytes([7; 20]).to_display()
 }
 
-/// Has the Home keep [`known_recovery_key`], as a First-Owner claim would.
 pub(super) async fn keep_recovery_key(home: &Home) -> String {
     nemu_home::test_support::keep_recovery_key(&home.state, &RecoveryKey::from_bytes([7; 20]))
         .await;
     known_recovery_key()
 }
 
-/// Recovery Key recovery on a Local link: a CPace run, then its key
-/// exchange with the Account's token sealed to the run's signed start, then
-/// its confirmation.
 pub(super) async fn try_recover(
     home: &Home,
     recovery_key: &str,
@@ -398,9 +365,6 @@ fn seal_token(started: &Started, pairing_token: &str) -> Value {
     )
 }
 
-/// [`try_recover`] with the key exchange's fields besides the CPace message
-/// built whole from the run's signed start, so a test can leave one out or
-/// add one.
 async fn try_recover_with(
     home: &Home,
     recovery_key: &str,
@@ -422,8 +386,6 @@ async fn try_recover_with(
     assert_eq!(started.run_id, run_id);
     let claims = claims(&started);
     let sid = b64url_decode(run["sid"].as_str().unwrap()).unwrap();
-    // A typed key that doesn't parse still runs, with its text as the
-    // password, so it fails as a wrong key does.
     let prs = RecoveryKey::parse(recovery_key)
         .map(|key| key.owner_recovery_secret().as_bytes().to_vec())
         .unwrap_or_else(|_| recovery_key.as_bytes().to_vec());
@@ -518,8 +480,6 @@ async fn a_recovery_run_takes_the_pairing_token_only_sealed_to_its_own_start() {
     let recovery_key = &keep_recovery_key(&home).await;
     let owner_token = token("owner-1", "owner@example.com");
 
-    // A token in the clear, as a passive listener on the Local link would
-    // read it, is never accepted.
     let plain = owner_token.clone();
     let clear = try_recover_with(
         &home,
@@ -531,7 +491,6 @@ async fn a_recovery_run_takes_the_pairing_token_only_sealed_to_its_own_start() {
     .unwrap_err();
     assert_eq!(code(&clear), "protocol_mismatch", "{clear}");
 
-    // A token sealed to another run's start doesn't open in this one.
     let other = handshake(
         &home,
         json!({ "type": "startPairing", "secret": "recoveryKey" }),
@@ -565,9 +524,6 @@ async fn a_recovery_run_without_a_verified_account_takes_no_guess() {
         .await;
     let recovery_key = &keep_recovery_key(&home).await;
 
-    // The Account is the verified token's, never one the client names. A
-    // missing, empty, forged or expired token is refused however often it
-    // is tried, and none of those runs spends a Recovery Key guess.
     let owner_token = token("owner-1", "owner@example.com");
     let forged = format!("{}x", &owner_token[..owner_token.len() - 1]);
     let expired = expired_token("owner-1", "owner@example.com");
@@ -623,7 +579,6 @@ async fn a_wrong_recovery_key_fails_on_the_client_and_runs_out_of_guesses() {
             json!({ "client": CpaceError::ConfirmationFailed.to_string() })
         );
     }
-    // Every run took a guess, so even the right key is now refused.
     let refused = try_recover(&home, recovery_key, 3, &owner_token)
         .await
         .unwrap_err();

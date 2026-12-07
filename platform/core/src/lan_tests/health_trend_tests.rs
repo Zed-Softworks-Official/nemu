@@ -1,9 +1,3 @@
-//! Seam 1 (NEM-231 spec): the Health trend through Core's Local link and its
-//! Relay handler, on a fake host and the System status clock. Core's sampler
-//! is driven by calling its tick directly.
-//!
-//! These tests need the isolated test PostgreSQL
-//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
 use std::sync::Arc;
 
@@ -80,7 +74,6 @@ const FIRST_SEEN: &[(&str, &str)] = &[
     ("archiver", "down"),
 ];
 
-/// The tick reads the clock a moment after the test does.
 fn assert_close(left: DateTime<Utc>, right: DateTime<Utc>) {
     assert!(
         (left - right).abs() < Duration::seconds(1),

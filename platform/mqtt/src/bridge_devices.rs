@@ -1,6 +1,3 @@
-//! The Device inventory a bridge publishes on `bridge/devices`, in
-//! Zigbee2MQTT's shape (the Matter adapter publishes the same shape), and its
-//! translation into `nemu-home`'s `DeviceDescriptor`.
 
 use nemu_home::devices::{DeviceDescriptor, DeviceLimits, DeviceType, ValueRange};
 use serde::Deserialize;
@@ -8,7 +5,6 @@ use serde_json::Value as JsonValue;
 
 use crate::z2m::Z2mError;
 
-/// 1000 K, warmer than any lamp. Matter's "no limit" default is above this.
 const MAX_PLAUSIBLE_MIREDS: i64 = 1000;
 const ACCESS_SET: u64 = 0b010;
 
@@ -32,8 +28,6 @@ struct Z2mDefinition {
     exposes: Option<Vec<JsonValue>>,
 }
 
-/// The bridge's Devices, without the Zigbee coordinator, which is not a
-/// controllable end Device.
 pub(crate) fn parse_devices_payload(payload: &str) -> Result<Vec<DeviceDescriptor>, Z2mError> {
     let descriptors: Vec<Z2mDeviceDescriptor> =
         serde_json::from_str(payload).map_err(|e| Z2mError::InvalidPayload(e.to_string()))?;
@@ -70,8 +64,6 @@ fn normalize(desc: Z2mDeviceDescriptor) -> DeviceDescriptor {
     }
 }
 
-/// A Device joined through a `device_joined` or `device_interview` event.
-/// `device_type` is `None` when the event names no type on the list.
 #[derive(Debug)]
 pub(crate) struct JoinedDevice<'a> {
     pub(crate) friendly_name: &'a str,
@@ -142,8 +134,6 @@ fn limits_from_exposes(exposes: &[JsonValue]) -> DeviceLimits {
     }
 }
 
-/// What `read` finds in a settable property, at the top level or among the
-/// features of a light, switch or climate expose.
 fn exposed<T>(
     exposes: &[JsonValue],
     property: &str,
@@ -159,7 +149,6 @@ fn exposed<T>(
     })
 }
 
-/// `expose` when it is `property` and a Command can set it.
 fn settable<'a>(expose: &'a JsonValue, property: &str) -> Option<&'a JsonValue> {
     if expose.get("property")?.as_str()? != property {
         return None;
@@ -171,19 +160,16 @@ fn settable<'a>(expose: &'a JsonValue, property: &str) -> Option<&'a JsonValue> 
         .then_some(expose)
 }
 
-/// The range of a settable numeric property.
 fn exposed_range(exposes: &[JsonValue], property: &str) -> Option<ValueRange> {
     exposed(exposes, property, value_range)
 }
 
-/// The whole values within the numeric expose's `value_min`..`value_max`.
 fn value_range(expose: &JsonValue) -> Option<ValueRange> {
     let min = expose.get("value_min")?.as_f64()?.ceil() as i64;
     let max = expose.get("value_max")?.as_f64()?.floor() as i64;
     (min < max).then_some(ValueRange { min, max })
 }
 
-/// An enum expose's `values`, when it names at least one.
 fn enum_values(expose: &JsonValue) -> Option<Vec<String>> {
     let values: Vec<String> = expose
         .get("values")?
@@ -407,7 +393,6 @@ mod tests {
             serde_json::to_value(found).unwrap(),
             json!({
                 "occupiedHeatingSetpoint": { "min": 5, "max": 30 },
-                // Only whole degrees the Device accepts.
                 "occupiedCoolingSetpoint": { "min": 11, "max": 35 },
                 "systemModes": ["off", "heat", "cool"],
             })

@@ -1,11 +1,3 @@
-//! NEM-135: the Invitation outbox, driven through Core's HTTP router
-//! in-process. Inviting, revoking an Invitation and accepting it at pairing
-//! each publish a signed Invitation projection to a fake Convex, which checks
-//! every signature against the Controller's public key and keeps the latest
-//! one per Invitation, as the real one does.
-//!
-//! These tests need the isolated test PostgreSQL
-//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -22,7 +14,6 @@ use nemu_home::relay_crypto::invitation::{
 };
 use nemu_relay::handler::IDENTITY_EPOCH_SETTING;
 
-/// Convex's side, faked: verifies, then keeps the latest per Invitation.
 struct FakeConvex {
     controller_key: [u8; 32],
     latest: Mutex<HashMap<String, InvitationProjection>>,
@@ -72,7 +63,6 @@ impl InvitationSink for FakeConvex {
     }
 }
 
-/// A Home whose Invitation outbox starts empty, as if always published.
 async fn invitation_home() -> Home {
     let home = Home::new().await;
     let conn = home.state.db.get().await.unwrap();
@@ -108,7 +98,6 @@ async fn an_owner_invites_and_revokes_and_each_change_is_signed_and_published() 
     let home = invitation_home().await;
     let convex = FakeConvex::for_home(&home);
     let owner = owner(&home).await;
-    // The first run covers epoch 1 with every pending Invitation: none yet.
     assert_eq!(drain(&home, &convex).await, 0);
 
     let invited = home
@@ -125,7 +114,6 @@ async fn an_owner_invites_and_revokes_and_each_change_is_signed_and_published() 
         Some(("guest@example.com".to_string(), InvitationState::Pending, 1))
     );
 
-    // Inviting the same address again changes nothing.
     home.ask(
         &owner,
         json!({ "type": "inviteMember", "email": "guest@example.com" }),
@@ -207,7 +195,6 @@ async fn existing_invitations_are_backfilled_and_republished_when_the_epoch_chan
     let invited = home
         .member(None, "guest@example.com", "member", "pending")
         .await;
-    // Invitations from before the outbox: nothing of theirs is queued.
     let conn = home.state.db.get().await.unwrap();
     conn.interact(|conn| diesel::sql_query("TRUNCATE invitation_outbox").execute(conn))
         .await

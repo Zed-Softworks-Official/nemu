@@ -1,7 +1,3 @@
-// HPKE base mode (RFC 9180) for one suite only:
-// DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305.
-// Pure JS on @noble so it runs on Hermes; twin of Core's `relay_crypto::hpke`.
-
 import { chacha20poly1305 } from '@noble/ciphers/chacha.js'
 import { ed25519, x25519 } from '@noble/curves/ed25519.js'
 import { bytesToNumberLE, numberToBytesLE } from '@noble/curves/utils.js'
@@ -77,12 +73,6 @@ export function x25519PublicKey(secretKey: Uint8Array): Uint8Array {
     return x25519.getPublicKey(secretKey)
 }
 
-/**
- * An X25519 public key both sides bind: its Edwards form is a point not of
- * small order, so a shared secret with it is never predictable. Twin of
- * Core's `relay_crypto::session::acceptable_encryption_key`
- * (`MontgomeryPoint::to_edwards(0)` then `is_small_order`).
- */
 export function acceptableEncryptionKey(key: Uint8Array): boolean {
     if (key.length !== 32) return false
     const Fp = ed25519.Point.Fp
@@ -99,7 +89,6 @@ export function acceptableEncryptionKey(key: Uint8Array): boolean {
     }
 }
 
-/** RFC 9180 section 7.1.3 `DeriveKeyPair` for X25519. */
 export function deriveKeyPair(ikm: Uint8Array): {
     secretKey: Uint8Array
     publicKey: Uint8Array
@@ -127,7 +116,6 @@ function extractAndExpand(dhValue: Uint8Array, kemContext: Uint8Array) {
     return labeledExpand(KEM_SUITE_ID, eaePrk, 'shared_secret', kemContext, 32)
 }
 
-/** An HPKE encryption context (RFC 9180 section 5.2). */
 export class HpkeContext {
     private readonly key: Uint8Array
     private readonly baseNonce: Uint8Array
@@ -182,14 +170,12 @@ export class HpkeContext {
         return ciphertext
     }
 
-    /** The sequence number only advances when the ciphertext opens. */
     open(aad: Uint8Array, ciphertext: Uint8Array): Uint8Array {
         const plaintext = aeadOpen(this.key, this.nonce(), aad, ciphertext)
         this.seq++
         return plaintext
     }
 
-    /** RFC 9180 section 5.3 secret export. */
     export(exporterContext: Uint8Array, length: number): Uint8Array {
         return labeledExpand(
             HPKE_SUITE_ID,
@@ -201,10 +187,6 @@ export class HpkeContext {
     }
 }
 
-/**
- * `SetupBaseS`. `ikmE` derives the ephemeral key and is for wire vectors
- * only; omit it to use a random one.
- */
 export function setupBaseSender(
     recipientPublicKey: Uint8Array,
     info: Uint8Array,
@@ -219,7 +201,6 @@ export function setupBaseSender(
     }
 }
 
-/** `SetupBaseR`. */
 export function setupBaseReceiver(
     enc: Uint8Array,
     recipientSecretKey: Uint8Array,
@@ -230,7 +211,6 @@ export function setupBaseReceiver(
     return new HpkeContext(extractAndExpand(dhValue, kemContext), info)
 }
 
-/** ChaCha20-Poly1305 with an explicit nonce, for exported keys. */
 export function aeadSeal(
     key: Uint8Array,
     nonce: Uint8Array,

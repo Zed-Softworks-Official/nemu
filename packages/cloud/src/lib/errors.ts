@@ -1,8 +1,5 @@
 import { ConvexError } from 'convex/values'
 
-// Convex refusals carry a code and nothing else, so a refusal never echoes
-// what it was sent (ADR-0001).
-
 export function codedError<Code extends string>(
     code: Code
 ): ConvexError<{ code: Code }> {
@@ -11,7 +8,6 @@ export function codedError<Code extends string>(
     return error
 }
 
-/** A refusal's code, or null for anything else. */
 export function errorCode(error: unknown): string | null {
     return error instanceof ConvexError &&
         typeof error.data === 'object' &&

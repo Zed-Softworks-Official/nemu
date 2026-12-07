@@ -1,37 +1,3 @@
-//! Cloud backup (ADR-0050, NEM-462): nightly Home backups stored in Convex
-//! for a Home where at least one Owner is on the Supporter or Whale Plan.
-//!
-//! Convex decides who may store backups (the Owners' Plans), keeps the
-//! archives, enforces retention and grants downloads. It never receives the
-//! Backup key or the Recovery Key: the Archiver encrypts while it uploads.
-//! Core keeps the schedule in `cloud_backup_schedule`:
-//!
-//! - whether an Owner switched Cloud backup on (Convex is told first, and
-//!   switching off deletes the Home's Cloud backups there),
-//! - the time it runs, 03:30 in the Home timezone unless an Owner sets
-//!   another,
-//! - the Last backup status and the nights in a row without a successful
-//!   nightly backup. Owners see a banner at [`BANNER_NIGHTS`].
-//!
-//! [`run_due`] runs the nightly backup once the set time has passed on a
-//! Home-timezone date it hasn't run on, and retries a failure once an hour
-//! later. A night whose backup is skipped (an Update holds the host, or no
-//! Owner's Plan entitles the Home) isn't retried. Core calls it every
-//! minute ([`spawn`]). Every successful Cloud backup then asks Convex to
-//! delete the Cloud backups under older Backup key generations, which Convex
-//! does only once one under the current generation exists, and the schedule
-//! keeps the generation that deletion was done for. A newer current
-//! generation, after a rotation, owes a Cloud backup: [`run_due`] takes it
-//! before anything else, an hour after a failure, until the deletion is done.
-//! It survives a restart. [`spawn_rotation_watch`] wakes it straight away
-//! when [`crate::backup_key::BackupKeyGenerations`] announces a rotation.
-//!
-//! Restoring a Cloud backup ([`restore_cloud_backup`], and
-//! [`begin_home_cloud_restore`] for Restore a Home on new hardware) runs
-//! only on a Local link. The Owner's client gets a one-time download grant
-//! for this Controller from Convex and passes its URL; Core downloads the
-//! archive itself with its Controller session and streams it to the
-//! Archiver, picking the key by the restore-key rule as for a file.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -55,99 +21,68 @@ use crate::home_backups::{self, RestoreConfirmation, RestoreKey, RestoreProgress
 use crate::members::require_owner;
 use crate::state::Home;
 
-/// Nights in a row without a successful Cloud backup before Owners see a
-/// banner.
 pub const BANNER_NIGHTS: u32 = 3;
-/// How long after a failed nightly backup it is tried once more.
 pub const RETRY_AFTER: chrono::Duration = chrono::Duration::hours(1);
-/// 03:30, in minutes after midnight.
 pub const DEFAULT_BACKUP_MINUTE: u32 = 3 * 60 + 30;
 const CHECK_INTERVAL: Duration = Duration::from_secs(60);
 
 type Pending<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// The archive Convex grants, piece by piece as it downloads.
 pub type Download = mpsc::Receiver<std::result::Result<Vec<u8>, String>>;
 
-/// What Convex refused or why it couldn't be asked.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CloudError {
-    /// No Owner of the Home is on the Supporter Plan or above, or the
-    /// Home's Plan lapsed.
     #[error("no Owner of this Home is on the Supporter Plan or above")]
     NotEntitled,
-    /// Convex doesn't have the Home opted in.
     #[error("Cloud backup is off for this Home in the cloud")]
     NotOptedIn,
-    /// Convex refused with another code.
     #[error("Convex refused: {0}")]
     Refused(String),
-    /// Convex couldn't be reached, or there is no cloud link.
     #[error("{0}")]
     Unavailable(String),
 }
 
-/// The Home's Cloud backup as Convex sees it (`POST /backups/status`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudStatus {
     pub opted_in: bool,
-    /// The best Plan among the Owners: `community`, `supporter` or `whale`.
     pub plan: String,
-    /// How many Cloud backups Convex keeps: 0, 2 or 7.
     pub retention: u32,
     pub backups: u32,
-    /// When the Home stopped being entitled, in ms.
     pub lapsed_at: Option<i64>,
-    /// When Convex deletes its Cloud backups, 30 days after that, in ms.
     pub delete_at: Option<i64>,
 }
 
-/// A finished upload, as Convex records it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecordedUpload {
     pub storage_id: String,
-    /// The upload's SHA-256, base64: Convex accepts the record only when it
-    /// matches what it stored.
     pub sha256: String,
-    /// Unix ms.
     pub created_at: i64,
     pub bytes: u64,
     pub platform_version: String,
     pub key_generation: u32,
 }
 
-/// Convex, as Cloud backup uses it. `nemu-relay` implements it over the
-/// Controller session; Core hands it to the Home once it has built it.
 pub trait CloudBackupLink: Send + Sync {
     fn set_opt_in(&self, on: bool) -> Pending<'_, std::result::Result<(), CloudError>>;
     fn status(&self) -> Pending<'_, std::result::Result<CloudStatus, CloudError>>;
-    /// A short-lived URL the Archiver uploads one archive to.
     fn upload_url(&self) -> Pending<'_, std::result::Result<String, CloudError>>;
     fn record(&self, upload: RecordedUpload) -> Pending<'_, std::result::Result<(), CloudError>>;
-    /// Deletes the Cloud backups under generations before `generation`,
-    /// once one under `generation` exists.
     fn delete_older_generations(
         &self,
         generation: u32,
     ) -> Pending<'_, std::result::Result<(), CloudError>>;
-    /// Redeems a download grant made for this Controller.
     fn download<'a>(
         &'a self,
         url: &'a str,
     ) -> Pending<'a, std::result::Result<Download, CloudError>>;
-    /// The identity epoch `controller_id` runs at, by its newest signed
-    /// Membership routing projection; `None` when it never published one.
-    /// A restore of another Controller's backup moves past it (NEM-147).
     fn identity_epoch<'a>(
         &'a self,
         controller_id: &'a str,
     ) -> Pending<'a, std::result::Result<Option<u64>, CloudError>>;
 }
 
-/// Cloud backup's memory: the link to Convex once Core hands it over, one
-/// Cloud backup at a time, and a Cloud backup restore while it downloads.
 #[derive(Default)]
 pub struct CloudBackups {
     link: OnceLock<Arc<dyn CloudBackupLink>>,
@@ -162,7 +97,6 @@ impl std::fmt::Debug for CloudBackups {
 }
 
 impl CloudBackups {
-    /// Hands over the link to Convex. Core does this once, at startup.
     pub fn keep(&self, link: Arc<dyn CloudBackupLink>) {
         if self.link.set(link).is_err() {
             tracing::warn!("the Cloud backup link was already handed over");
@@ -179,7 +113,6 @@ impl CloudBackups {
         self.running.try_lock().is_err()
     }
 
-    /// Whether a Cloud backup restore is downloading.
     pub(crate) fn restoring(&self) -> bool {
         matches!(
             *self.restore.lock().expect("cloud restore lock"),
@@ -188,7 +121,6 @@ impl CloudBackups {
     }
 }
 
-// ---- The schedule ----
 
 #[derive(Debug, Clone, Queryable)]
 struct ScheduleRow {
@@ -207,9 +139,6 @@ struct ScheduleRow {
 }
 
 impl ScheduleRow {
-    /// Whether a rotation owes a Cloud backup under `current`: Cloud backup
-    /// is on, and the Cloud backups under older generations were last
-    /// deleted for an older one.
     fn owes_rotation_backup(&self, current: Option<u32>) -> bool {
         let cleaned = self
             .cleaned_generation
@@ -258,7 +187,6 @@ fn format_time(minute: i32) -> String {
     local_time(minute).format("%H:%M").to_string()
 }
 
-/// The Home timezone at `now`, UTC when none is set.
 async fn timezone(home: &Home, now: DateTime<Utc>) -> Result<(Tz, Option<String>)> {
     let set = crate::home_timezone::read_at(&home.db, now).await?.timezone;
     let tz = set
@@ -268,8 +196,6 @@ async fn timezone(home: &Home, now: DateTime<Utc>) -> Result<(Tz, Option<String>
     Ok((tz, set))
 }
 
-/// The instant `time` falls on `date` in `tz`; an hour later when a clock
-/// change skips it.
 fn at_local(tz: Tz, date: NaiveDate, time: NaiveTime) -> Option<DateTime<Utc>> {
     let naive = date.and_time(time);
     tz.from_local_datetime(&naive)
@@ -281,13 +207,10 @@ fn at_local(tz: Tz, date: NaiveDate, time: NaiveTime) -> Option<DateTime<Utc>> {
         .map(|at| at.with_timezone(&Utc))
 }
 
-// ---- Status ----
 
-/// How the last Cloud backup went.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LastBackup {
-    /// `succeeded`, `failed` or `skipped`.
     pub state: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
@@ -296,29 +219,21 @@ pub struct LastBackup {
     pub at: DateTime<Utc>,
 }
 
-/// `getCloudBackupStatus`.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CloudBackupStatus {
     pub enabled: bool,
-    /// `HH:MM` in the Home timezone.
     pub backup_time: String,
-    /// The Home timezone the time is in; `None` means UTC.
     pub timezone: Option<String>,
-    /// When the next nightly backup (or a retry) runs, while on.
     pub next_backup_at: Option<DateTime<Utc>>,
-    /// A Cloud backup is running now.
     pub running: bool,
     pub last_backup: Option<LastBackup>,
     pub last_success_at: Option<DateTime<Utc>>,
     pub nights_without_success: u32,
-    /// Show Owners the banner: [`BANNER_NIGHTS`] nights without success.
     pub banner: bool,
-    /// What Convex says; `None` when it couldn't be asked.
     pub cloud: Option<CloudStatus>,
 }
 
-/// The Cloud backup status, for Owners.
 pub async fn status(home: &Home, auth: &AuthenticatedClient) -> Result<CloudBackupStatus> {
     require_owner(home, auth).await?;
     status_at(home, Utc::now()).await
@@ -365,7 +280,6 @@ fn next_run(row: &ScheduleRow, tz: Tz, now: DateTime<Utc>) -> Option<DateTime<Ut
     at_local(tz, today.succ_opt()?, time)
 }
 
-// ---- Owner settings ----
 
 fn cloud_error(error: &CloudError) -> Error {
     match error {
@@ -389,9 +303,6 @@ fn cloud_error(error: &CloudError) -> Error {
     }
 }
 
-/// Switches Cloud backup on or off. Convex hears it first: it refuses to
-/// switch on a Home no Owner's Plan entitles, and switching off deletes the
-/// Home's Cloud backups there. Both are safe to repeat.
 pub async fn set_enabled(
     home: &Home,
     auth: &AuthenticatedClient,
@@ -420,7 +331,6 @@ pub async fn set_enabled(
     status_at(home, Utc::now()).await
 }
 
-/// Sets the nightly backup time, `HH:MM` in the Home timezone.
 pub async fn set_time(
     home: &Home,
     auth: &AuthenticatedClient,
@@ -446,22 +356,15 @@ pub async fn set_time(
     status_at(home, Utc::now()).await
 }
 
-// ---- Taking a Cloud backup ----
 
-/// Why a Cloud backup was taken.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Occasion {
-    /// The night's first try.
     Nightly,
-    /// The night's retry, an hour after a failure.
     Retry,
-    /// Back up now.
     OnDemand,
-    /// Owed after a new Backup key generation.
     Rotation,
 }
 
-/// How a Cloud backup ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Attempt {
     Succeeded,
@@ -513,9 +416,6 @@ fn from_archiver(error: &ArchiverError) -> Attempt {
     }
 }
 
-/// Takes one Cloud backup: an upload URL from Convex, the Archiver uploads
-/// to it, then Convex records it and keeps the Plan's retention. Then the
-/// Cloud backups under older Backup key generations go.
 async fn take(home: &Home) -> Attempt {
     let link = match home.cloud_backups.link() {
         Ok(link) => Arc::clone(link),
@@ -573,7 +473,6 @@ async fn take(home: &Home) -> Attempt {
     Attempt::Succeeded
 }
 
-/// Keeps that the Cloud backups below `generation` are deleted.
 async fn keep_cleaned(home: &Home, generation: u32) -> Result<()> {
     let generation = i32::try_from(generation).unwrap_or(i32::MAX);
     load(home).await?;
@@ -591,7 +490,6 @@ async fn keep_cleaned(home: &Home, generation: u32) -> Result<()> {
     .map(|_| ())
 }
 
-/// Takes a Cloud backup unless one is running, and records how it went.
 async fn attempt(home: &Home, occasion: Occasion, now: DateTime<Utc>) -> Result<Attempt> {
     let Ok(_running) = home.cloud_backups.running.try_lock() else {
         return Err(archiver_busy());
@@ -618,8 +516,6 @@ async fn record(
         Attempt::Skipped { code, reason } => ("skipped", Some(code.clone()), Some(reason.clone())),
     };
     let succeeded = matches!(outcome, Attempt::Succeeded);
-    // A nightly failure gets its retry; a night whose retry failed, or that
-    // was skipped, is a night without success.
     let retry_at = (occasion == Occasion::Nightly && matches!(outcome, Attempt::Failed { .. }))
         .then(|| now + RETRY_AFTER);
     let night_lost = !succeeded
@@ -663,14 +559,7 @@ async fn record(
     .await
 }
 
-/// Runs the Cloud backup due at `now`, if any: the one a rotation owes
-/// (an hour after it last failed), a nightly retry whose hour has come, or
-/// the night's backup once the set time has passed on a Home-timezone date
-/// it hasn't run on. Returns how it went, or `None` when nothing was due.
-/// The date is marked before the backup runs, so a crash never takes the
-/// same night twice.
 pub async fn run_due(home: &Home, now: DateTime<Utc>) -> Result<Option<Attempt>> {
-    // A Controller a restore replaced calls Convex no more (NEM-497).
     if home.system.controller_replaced() {
         return Ok(None);
     }
@@ -699,8 +588,6 @@ pub async fn run_due(home: &Home, now: DateTime<Utc>) -> Result<Option<Attempt>>
     attempt(home, Occasion::Nightly, now).await.map(Some)
 }
 
-/// Back up now: takes a Cloud backup in the background. Its outcome is the
-/// Last backup status.
 pub async fn back_up_now(home: &Home, auth: &AuthenticatedClient) -> Result<CloudBackupStatus> {
     require_owner(home, auth).await?;
     let row = load(home).await?;
@@ -724,9 +611,6 @@ pub async fn back_up_now(home: &Home, auth: &AuthenticatedClient) -> Result<Clou
     status_at(home, Utc::now()).await
 }
 
-/// Takes the Cloud backup a rotation owes, unless its retry hour hasn't
-/// come. While it is still owed afterwards (the backup or the deletion of
-/// older generations failed), it waits [`RETRY_AFTER`].
 async fn run_owed_rotation(
     home: &Home,
     row: &ScheduleRow,
@@ -750,11 +634,6 @@ async fn run_owed_rotation(
     Ok(Some(outcome))
 }
 
-/// Runs the schedule every minute, and a Cloud backup for each new Backup
-/// key generation. The first generation Core announces isn't a rotation.
-/// A restored Home starts once its restore is kept: until then the
-/// Archiver holds its lock for the health gate, and a backup would only find
-/// it busy.
 pub fn spawn(home: Home) {
     tokio::spawn(async move {
         crate::home_backups::until_restore_commits(&home).await;
@@ -768,9 +647,6 @@ pub fn spawn(home: Home) {
     });
 }
 
-/// Takes the Cloud backup a new Backup key generation owes straight away,
-/// rather than at the schedule's next minute. What is owed is kept in the
-/// schedule, so a failure or a restart leaves it to [`run_due`].
 pub fn spawn_rotation_watch(home: Home) {
     tokio::spawn(async move {
         let mut generations = home.backup_keys.subscribe();
@@ -791,10 +667,7 @@ pub fn spawn_rotation_watch(home: Home) {
     });
 }
 
-// ---- Restoring a Cloud backup ----
 
-/// A Cloud backup restore before the Archiver accepts it. Once it does,
-/// Core stops and the restore's outcome is the Archiver's.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum CloudRestoreProgress {
@@ -802,10 +675,6 @@ pub enum CloudRestoreProgress {
     Failed { code: String, message: String },
 }
 
-/// Restores a Cloud backup onto this Controller, replacing the Home.
-/// Owner-only, confirmed, on a Local link. `download_url` is a grant Convex
-/// made for this Controller. Answers once the download starts; read
-/// [`restore_progress`], then the restore outcome once Core is back.
 pub async fn restore_cloud_backup(
     home: &Home,
     auth: &AuthenticatedClient,
@@ -831,10 +700,6 @@ pub async fn restore_cloud_backup(
     .await
 }
 
-/// Restore a Home from a Cloud backup, on an unclaimed Controller whose
-/// Claim window is open. `supplied` came sealed to this Controller in a
-/// pairing run. The backup is always another Controller's, so the Owner
-/// must have confirmed that one is retired.
 pub async fn begin_home_cloud_restore(
     home: &Home,
     supplied: Option<SuppliedBackupKey>,
@@ -848,8 +713,6 @@ pub async fn begin_home_cloud_restore(
     start_restore(home, None, supplied, true, download_url).await
 }
 
-/// The Cloud backup restore in progress, or how it failed before the
-/// Archiver took it. Owner-only.
 pub async fn restore_progress(
     home: &Home,
     auth: &AuthenticatedClient,
@@ -863,8 +726,6 @@ pub async fn restore_progress(
         .clone())
 }
 
-/// [`restore_progress`] on an unclaimed Controller, or on the Home a
-/// Restore a Home just brought.
 pub async fn home_restore_progress(home: &Home) -> Result<Option<CloudRestoreProgress>> {
     home_backups::require_unclaimed_or_home_restored(home).await?;
     Ok(home
@@ -923,7 +784,6 @@ async fn start_restore(
         )
         .await;
         match result {
-            // The Archiver took it and stops Core next.
             Ok(RestoreProgress::Started) => {}
             Ok(RestoreProgress::Received { .. }) => {}
             Err(error) => set_restore(&job_home, failed_progress(&error)),

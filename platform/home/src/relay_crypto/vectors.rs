@@ -1,7 +1,3 @@
-//! Seam 1 (NEM-63): the shared wire vectors in
-//! `packages/protocol/testdata/relay-crypto/vectors.json`. These tests rebuild
-//! every vector from its inputs and open every fixture, as the TypeScript
-//! suite does, so the two implementations cannot drift apart.
 
 use ed25519_dalek::SigningKey;
 use serde_json::Value;
@@ -454,9 +450,6 @@ fn pushes_seal_open_and_reject() {
     }
 }
 
-/// Commissioning progress rides the capability watch (NEM-123): Core's own
-/// serialization of the step is the vector's plaintext, byte for byte, so the
-/// TypeScript client opens exactly what Core seals.
 #[test]
 fn a_commissioning_step_push_is_cores_event_bytes() {
     use crate::commissioning_progress::{
@@ -609,7 +602,6 @@ fn membership_projections_sign_verify_and_reject() {
     }
     for r in array(&vectors["rejections"]["membershipProjections"]) {
         let err = match serde_json::from_value::<SignedMembershipProjection>(r["signed"].clone()) {
-            // An unknown field never deserializes: the TS twin calls it malformed.
             Err(_) => "malformed".to_string(),
             Ok(signed) => projection::verify_projection(
                 &signed,
@@ -774,8 +766,6 @@ fn local_pairing_starts_and_requests_seal_open_and_reject() {
         start.controller_id
     );
 
-    // The Access Client checks starts; Core only needs its signatures to
-    // fail, and its ID derivation to disagree, where the vectors say so.
     let mut id_mismatches = 0;
     for r in array(&v["rejections"]["starts"]) {
         if s(&r["expectedError"]) == "controller_id_mismatch" {

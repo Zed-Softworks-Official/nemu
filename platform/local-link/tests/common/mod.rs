@@ -28,8 +28,6 @@ pub(crate) fn loopback_endpoint_with(config: EndpointConfig) -> Endpoint {
     })
 }
 
-/// A webrtc-rs peer that offers the way the dashboard does, and frames
-/// messages by hand from the documented wire format.
 pub(crate) struct Browser {
     pc: Arc<dyn PeerConnection>,
     channel: Arc<dyn DataChannel>,
@@ -83,8 +81,6 @@ impl Browser {
         }
     }
 
-    /// The offer with each candidate's address replaced by an mDNS `.local`
-    /// name, the way browsers hide their local address.
     pub(crate) fn offer_hiding_addresses(&self) -> String {
         self.offer
             .lines()
@@ -171,7 +167,6 @@ async fn read_frames(
     }
 }
 
-/// A UDP port on loopback that nothing was bound to a moment ago.
 pub(crate) fn free_udp_port() -> u16 {
     std::net::UdpSocket::bind("127.0.0.1:0")
         .unwrap()

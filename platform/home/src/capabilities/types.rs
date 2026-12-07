@@ -662,9 +662,7 @@ pub enum HistoryRejection {
     InvalidCapability,
     AdmissionRate,
     QueueFull,
-    /// Observation time is older than that Capability kind's correction window.
     Late,
-    /// Free space reached the History disk floor, so the observation was not admitted.
     DiskFloor,
 }
 

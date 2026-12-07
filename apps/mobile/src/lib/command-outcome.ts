@@ -7,7 +7,6 @@ import {
 
 export type CommandFinalFailure = 'rejected' | 'failed' | 'unconfirmed'
 
-/** What a Command's answer means for the person who sent it (ADR-0015). */
 export type CommandAnswer =
     | { phase: 'pending' }
     | { phase: 'confirmed' }
@@ -41,7 +40,6 @@ export const UNCONFIRMED_MESSAGE =
 const CONNECTION_LOST_MESSAGE =
     'The connection dropped before the Controller answered, so this may or may not have happened.'
 
-/** No Controller answer: the Command may have been admitted. */
 const UNKNOWN_FATE_CODES = new Set([
     'network_error',
     'timeout',
@@ -91,11 +89,6 @@ export function answerFromResult(result: CommandResult): CommandAnswer {
     return result.ok ? { phase: 'pending' } : fromCode(code)
 }
 
-/**
- * A thrown send either carries a Controller error code, or the connection
- * failed and the Command's fate is unknown. Unknown is never reported as
- * "not sent": the Controller may have admitted it.
- */
 export function answerFromError(error: unknown): CommandAnswer {
     const code =
         typeof error === 'object' && error !== null && 'code' in error

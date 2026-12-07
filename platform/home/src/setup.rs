@@ -1,8 +1,3 @@
-//! Device and Room setup operations.
-//!
-//! Each operation is one function that the LAN HTTP handler and the Relay
-//! handler both call, so authorization cannot differ between the two paths
-//! (ADR-0023). Owners and Members may perform every operation here (ADR-0006).
 
 use crate::error::ErrorKind;
 use diesel::pg::PgConnection;
@@ -23,7 +18,6 @@ use crate::state::Home;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SetupError {
-    /// The Device does not expose a Component with this ID.
     ComponentNotFound,
     Unauthenticated,
     Forbidden,
@@ -34,13 +28,10 @@ pub enum SetupError {
     EmptyPatch,
     DeviceNotFound,
     RoomNotFound,
-    /// A Room cannot be deleted into itself.
     InvalidDestination,
-    /// The Room chosen to receive a deleted Room's contents does not exist.
     DestinationNotFound,
     AdapterUnavailable(String),
     RemoveFailed(String),
-    /// A Home backup is running (ADR-0049).
     BackupRunning,
     Internal(String),
 }
@@ -112,8 +103,6 @@ impl SetupError {
         }
     }
 
-    /// Structured context for clients. No setup error carries any today;
-    /// LAN and Relay both forward it when one does.
     pub(crate) fn details(&self) -> Option<serde_json::Value> {
         None
     }
@@ -125,7 +114,6 @@ impl From<SetupError> for Error {
     }
 }
 
-/// Device, Room, and Component names share the 255-character column limit.
 const MAX_NAME_CHARS: usize = 255;
 
 pub(crate) fn parse_name(raw: &str) -> Result<String, SetupError> {
@@ -140,7 +128,6 @@ pub(crate) fn parse_id(raw: &str) -> Result<Uuid, SetupError> {
     Uuid::parse_str(raw.trim()).map_err(|_| SetupError::InvalidId)
 }
 
-/// `None` or an empty string means "no Room".
 pub(crate) fn parse_room_target(raw: Option<&str>) -> Result<Option<Uuid>, SetupError> {
     match raw.map(str::trim) {
         None | Some("") => Ok(None),
@@ -158,8 +145,6 @@ pub(crate) fn parse_component_id(raw: &str) -> Result<String, SetupError> {
     Ok(id.to_string())
 }
 
-/// The Room to delete and where its contents go. The destination is required:
-/// a Room ID, or `None` for No Room. It cannot be the Room itself.
 pub(crate) fn parse_room_deletion(
     room_id: &str,
     destination: Option<&str>,
@@ -172,7 +157,6 @@ pub(crate) fn parse_room_deletion(
     Ok((room_id, destination))
 }
 
-/// The one Audit log entry for a Room deletion.
 pub(crate) fn room_deletion_audit(actor_user_id: Option<String>, moved: &RoomMove) -> AuditWrite {
     let destination = moved
         .destination
@@ -194,8 +178,6 @@ pub(crate) fn room_deletion_audit(actor_user_id: Option<String>, moved: &RoomMov
     }
 }
 
-/// One Device or Component Room assignment. `component_id` targets a
-/// Component; `room_id: None` clears the assignment.
 #[derive(Debug, Clone)]
 pub struct RoomAssignment {
     pub device_id: String,
@@ -203,7 +185,6 @@ pub struct RoomAssignment {
     pub room_id: Option<String>,
 }
 
-/// One Device, as the Device list shows it.
 pub async fn read_device(
     state: &Home,
     auth: &AuthenticatedClient,
@@ -218,12 +199,10 @@ pub async fn read_device(
     Ok(state.registry.to_resource(state, &device).await)
 }
 
-/// A change to a Device's name, its Room, or both.
 #[derive(Debug, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DevicePatch {
     pub name: Option<String>,
-    /// Absent leaves the Room alone; `Some(None)` clears it.
     #[serde(default, deserialize_with = "present")]
     pub room_id: Option<Option<String>>,
 }
@@ -235,8 +214,6 @@ where
     <Option<String> as serde::Deserialize>::deserialize(deserializer).map(Some)
 }
 
-/// Renames a Device and assigns its Room. A bad Room is refused before the
-/// rename, so it changes nothing.
 pub async fn patch_device(
     state: &Home,
     auth: &AuthenticatedClient,
@@ -266,7 +243,6 @@ pub async fn patch_device(
     }
 }
 
-/// Rename a Device. The adapter learns the new name before Core stores it.
 pub async fn rename_device(
     state: &Home,
     auth: &AuthenticatedClient,
@@ -309,7 +285,6 @@ pub async fn rename_device(
     Ok(state.registry.to_resource(state, &device).await)
 }
 
-/// Assign a Device, or one of its Components, to a Room.
 pub async fn assign_room(
     state: &Home,
     auth: &AuthenticatedClient,
@@ -361,9 +336,6 @@ pub async fn assign_room(
     Ok(state.registry.to_resource(state, &device).await)
 }
 
-/// Check a Room target without changing anything: the caller may set up
-/// Devices, and the Room is `None` or exists. A rename that is paired with a
-/// Room assignment calls this first, so a bad `roomId` changes nothing.
 pub async fn check_room_target(
     state: &Home,
     auth: &AuthenticatedClient,
@@ -373,9 +345,6 @@ pub async fn check_room_target(
     ensure_room_exists(state, parse_room_target(room_id)?).await
 }
 
-/// A Component Room assignment must name a Component the Device exposes.
-/// Clearing an assignment the Device no longer exposes stays allowed, so a
-/// stale assignment can be cleaned up.
 async fn ensure_component_exposed(
     state: &Home,
     device: &crate::db::models::Device,
@@ -409,7 +378,6 @@ async fn ensure_component_exposed(
     }
 }
 
-/// Whether any Capability of `device` belongs to the Component `component_id`.
 pub(crate) fn device_exposes_component<'a>(
     scopes: impl IntoIterator<Item = (&'a DeviceIdentity, &'a PhysicalScope)>,
     device: &DeviceIdentity,
@@ -430,7 +398,6 @@ async fn ensure_room_exists(state: &Home, room_id: Option<Uuid>) -> Result<(), S
     Ok(())
 }
 
-/// Remove a Device from its adapter and keep a Device tombstone (ADR-0017).
 pub async fn remove_device(
     state: &Home,
     auth: &AuthenticatedClient,
@@ -497,7 +464,6 @@ pub async fn create_room(
     Ok(RoomResource::from(&room))
 }
 
-/// Rename a Room or change its display order.
 pub async fn update_room(
     state: &Home,
     auth: &AuthenticatedClient,
@@ -526,9 +492,6 @@ pub async fn update_room(
     Ok(RoomResource::from(&room))
 }
 
-/// Delete a Room, moving its Devices and explicitly assigned Components to
-/// `destination` (`None` is No Room) in one transaction with one Audit log
-/// entry. An invalid destination changes nothing.
 pub async fn delete_room(
     state: &Home,
     auth: &AuthenticatedClient,
@@ -546,7 +509,6 @@ pub async fn delete_room(
     .await?;
     match deletion {
         RoomDeletion::Deleted(_) => {
-            // Devices and Component assignments changed in the database.
             state
                 .registry
                 .load_from_db(&state.db)
@@ -560,9 +522,6 @@ pub async fn delete_room(
     }
 }
 
-/// Active Owners and Members may set up Devices and Rooms, and delete Rooms
-/// (ADR-0006).
-/// Device management waits for a running Home backup (ADR-0049).
 fn refuse_during_backup(state: &Home) -> Result<(), SetupError> {
     if state.backup_activity.blocks_device_management() {
         Err(SetupError::BackupRunning)
@@ -596,7 +555,6 @@ where
         .map_err(|error| SetupError::Internal(error.to_string()))
 }
 
-/// The adapter already finished removing this Device.
 pub(crate) fn remove_already_gone(error: &str) -> bool {
     let lower = error.to_ascii_lowercase();
     lower.contains("not found")
@@ -606,7 +564,6 @@ pub(crate) fn remove_already_gone(error: &str) -> bool {
         || lower.contains("does not exist")
 }
 
-/// Renames one outlet of a Matter power strip on the Matter adapter.
 pub async fn rename_outlet(
     state: &Home,
     auth: &AuthenticatedClient,
@@ -651,7 +608,6 @@ pub async fn rename_outlet(
     Ok(())
 }
 
-/// The Home's Rooms in display order, for LAN and Relay alike.
 pub async fn load_rooms(state: &crate::Home) -> crate::error::Result<Vec<RoomResource>> {
     let conn = state
         .db

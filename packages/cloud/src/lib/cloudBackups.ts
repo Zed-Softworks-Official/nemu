@@ -2,18 +2,11 @@ import type { Doc } from '../functions/_generated/dataModel'
 import type { MutationCtx, QueryCtx } from '../functions/_generated/server'
 import { type Entitlement, homeEntitlement } from './plans'
 
-// Cloud backups (ADR-0050, NEM-462). Convex keeps a Home's archives while
-// an Owner's Plan entitles it, and for 30 days after that lapses. Uploads
-// stop at the lapse; listing, grants and downloads keep working until the
-// backups are deleted.
-
 const MINUTE = 60 * 1000
 const DAY = 24 * 60 * MINUTE
 
-/** How long a lapsed Home's Cloud backups stay restorable. */
 export const GRACE_MS = 30 * DAY
 
-/** How long a download grant can be redeemed. */
 export const GRANT_TTL_MS = 10 * MINUTE
 
 export type CloudBackupErrorCode =
@@ -31,7 +24,6 @@ export async function backupHome(ctx: QueryCtx, controllerId: string) {
         .unique()
 }
 
-/** The Home's Cloud backups, newest first. */
 export async function backupsOf(
     ctx: QueryCtx,
     controllerId: string
@@ -53,11 +45,6 @@ export type HomeStanding = Entitlement & {
     home: Doc<'cloudBackupHomes'> | null
 }
 
-/**
- * Re-evaluates the Home's entitlement now: a Home that lost it starts its
- * grace, and one that has it again leaves it. A Home that is not opted in
- * has no Cloud backups and nothing to lapse.
- */
 export async function reevaluate(
     ctx: MutationCtx,
     controllerId: string
@@ -74,7 +61,6 @@ export async function reevaluate(
     return { ...entitlement, home: await ctx.db.get(home._id) }
 }
 
-/** Deletes a stored file, if it is still there. */
 export async function deleteFile(
     ctx: MutationCtx,
     storageId: Doc<'cloudBackups'>['storageId']
@@ -84,7 +70,6 @@ export async function deleteFile(
     }
 }
 
-/** Deletes one Cloud backup: its row, its archive and its grants. */
 export async function deleteBackup(
     ctx: MutationCtx,
     backup: Doc<'cloudBackups'>
@@ -98,7 +83,6 @@ export async function deleteBackup(
     await ctx.db.delete(backup._id)
 }
 
-/** Deletes every Cloud backup of the Home. Returns how many. */
 export async function deleteAllBackups(
     ctx: MutationCtx,
     controllerId: string
@@ -108,7 +92,6 @@ export async function deleteAllBackups(
     return backups.length
 }
 
-/** A backup as an Owner sees it. */
 export function backupView(backup: Doc<'cloudBackups'>) {
     return {
         backupId: backup._id,
@@ -126,7 +109,6 @@ export function base64url(bytes: Uint8Array): string {
         .replace(/=+$/, '')
 }
 
-/** SHA-256 of a grant token, base64url: the only form Convex keeps. */
 export async function hashGrantToken(token: string): Promise<string> {
     const digest = await crypto.subtle.digest(
         'SHA-256',

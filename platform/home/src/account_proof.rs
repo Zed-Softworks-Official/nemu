@@ -1,16 +1,3 @@
-//! Account proof for local pairing (ADR-0039, NEM-161).
-//!
-//! An Access Client proves which Account it pairs for with a Clerk token from
-//! the `nemu-pairing` template. Convex never receives that audience, so a
-//! token taken from Convex can't pair. Core verifies the token itself, so it
-//! takes the Account identity from the token and never from client-sent
-//! fields.
-//!
-//! [`AccountVerifier`] checks the RS256 signature against Clerk's JWKS, the
-//! issuer, the `nemu-pairing` audience, expiry, the subject and the email. It
-//! fetches the JWKS from the configured issuer domain, caches it, and
-//! refreshes it when a token names an unknown `kid`. Tests inject a
-//! [`StaticJwks`] through [`AccountProofConfig`] instead of the network.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -24,27 +11,18 @@ use tokio::sync::Mutex;
 
 use crate::relay_crypto::wire::b64url_decode;
 
-/// The audience of the Clerk JWT template the clients pair with. Core accepts
-/// no other.
 pub const PAIRING_AUDIENCE: &str = "nemu-pairing";
-/// Allowed clock difference for `exp` and `nbf`, in seconds.
 const CLOCK_LEEWAY_SECS: u64 = 30;
-/// An unknown `kid` refetches the JWKS at most this often, so tokens with
-/// made-up key IDs can't make Core hammer Clerk.
 const UNKNOWN_KID_REFETCH_INTERVAL: Duration = Duration::from_secs(30);
-/// The largest token Core parses.
 const MAX_TOKEN_LEN: usize = 16 * 1024;
 
-/// A verified Account, taken from the token alone.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccountIdentity {
-    /// The Clerk user ID (`sub`), the Account's identity reference.
     pub subject: String,
     pub email: String,
     pub display_name: Option<String>,
 }
 
-/// Why a token was refused. The `Display` form is a stable wire code.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum AccountProofRefusal {
     #[error("malformed")]
@@ -69,18 +47,14 @@ pub(crate) enum AccountProofRefusal {
     MissingEmail,
     #[error("email_unverified")]
     EmailUnverified,
-    /// Core could not fetch Clerk's JWKS. Pairing needs internet access.
     #[error("jwks_unavailable")]
     JwksUnavailable,
 }
 
-/// One RSA signing key from a JWKS.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Jwk {
     pub kid: String,
-    /// Big-endian modulus.
     pub(crate) n: Vec<u8>,
-    /// Big-endian public exponent.
     pub(crate) e: Vec<u8>,
 }
 
@@ -100,7 +74,6 @@ struct JwkDocument {
     e: Option<String>,
 }
 
-/// Parses a JWKS document, keeping only RS256 signing keys with a `kid`.
 pub fn parse_jwks(json: &[u8]) -> Result<Vec<Jwk>, String> {
     let document: JwksDocument =
         serde_json::from_slice(json).map_err(|e| format!("JWKS is not valid JSON: {e}"))?;
@@ -122,12 +95,10 @@ pub fn parse_jwks(json: &[u8]) -> Result<Vec<Jwk>, String> {
 
 type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
 
-/// Where Core gets Clerk's signing keys.
 pub trait JwksSource: Send + Sync {
     fn fetch(&self) -> BoxFuture<'_, Vec<Jwk>>;
 }
 
-/// Clerk's JWKS at `{issuer}/.well-known/jwks.json`.
 pub(crate) struct HttpJwks {
     client: reqwest::Client,
     url: String,
@@ -172,8 +143,6 @@ impl JwksSource for HttpJwks {
     }
 }
 
-/// A fixed JWKS, for tests. [`StaticJwks::set`] swaps the keys, to model
-/// Clerk rotating them; [`StaticJwks::fetches`] counts fetches.
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Default)]
 pub struct StaticJwks {
@@ -211,17 +180,13 @@ impl JwksSource for StaticJwks {
     }
 }
 
-/// What [`AccountVerifier`] accepts.
 #[derive(Clone)]
 pub struct AccountProofConfig {
-    /// Clerk's issuer (Frontend API URL), the same value Convex's
-    /// `CLERK_JWT_ISSUER_DOMAIN` holds.
     pub issuer: String,
     pub jwks: Arc<dyn JwksSource>,
 }
 
 impl AccountProofConfig {
-    /// Clerk's JWKS over HTTPS from the issuer.
     pub fn clerk(issuer: &str) -> Result<Self, String> {
         Ok(Self {
             issuer: normalize_issuer(issuer),
@@ -233,11 +198,9 @@ impl AccountProofConfig {
 #[derive(Default)]
 struct JwksCache {
     keys: HashMap<String, Jwk>,
-    /// When the JWKS was last fetched, `None` before the first fetch.
     fetched_at: Option<Instant>,
 }
 
-/// Verifies `nemu-pairing` Clerk tokens. Cheap to share behind an `Arc`.
 pub struct AccountVerifier {
     issuer: String,
     jwks: Arc<dyn JwksSource>,
@@ -250,7 +213,6 @@ struct Header {
     kid: Option<String>,
 }
 
-/// `aud` is a string or an array of strings (RFC 7519 §4.1.3).
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Audience {
@@ -288,7 +250,6 @@ impl AccountVerifier {
         }
     }
 
-    /// Verifies `token` at the current time.
     pub(crate) async fn verify(&self, token: &str) -> Result<AccountIdentity, AccountProofRefusal> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -297,7 +258,6 @@ impl AccountVerifier {
         self.verify_at(token, now).await
     }
 
-    /// Verifies `token` as of `now`, seconds since the Unix epoch.
     pub(crate) async fn verify_at(
         &self,
         token: &str,
@@ -367,8 +327,6 @@ impl AccountVerifier {
             .map(|email| email.trim().to_string())
             .filter(|email| !email.is_empty())
             .ok_or(R::MissingEmail)?;
-        // Invitations match on email, so a token that says the email is
-        // unverified can't prove it.
         if claims.email_verified == Some(false) {
             return Err(R::EmailUnverified);
         }
@@ -383,7 +341,6 @@ impl AccountVerifier {
         })
     }
 
-    /// The key for `kid`, refreshing the JWKS when it is unknown.
     async fn key(&self, kid: &str) -> Result<Jwk, AccountProofRefusal> {
         let mut cache = self.cache.lock().await;
         if let Some(key) = cache.keys.get(kid) {

@@ -1,6 +1,3 @@
-//! What a running Home backup holds in Core (ADR-0049): Device management
-//! is refused, and Commands to a paused adapter wait for it to resume.
-//! Memory only. A backup that ends, however it ends, releases both.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -17,7 +14,6 @@ pub(crate) const BACKUP_RUNNING_MESSAGE: &str = "A backup is running. Try again 
 pub struct BackupActivity {
     running: AtomicBool,
     blocked: AtomicBool,
-    /// Paused adapters: Zigbee, then Matter.
     paused: watch::Sender<[bool; 2]>,
 }
 
@@ -32,7 +28,6 @@ impl Default for BackupActivity {
 }
 
 impl BackupActivity {
-    /// Commissioning, removing and renaming Devices wait for the backup.
     pub fn device_management(&self) -> Result<(), Error> {
         if self.blocks_device_management() {
             Err(Error::conflict(BACKUP_RUNNING, BACKUP_RUNNING_MESSAGE))
@@ -45,19 +40,16 @@ impl BackupActivity {
         self.blocked.load(Ordering::SeqCst)
     }
 
-    /// True while a backup runs.
     pub fn running(&self) -> bool {
         self.running.load(Ordering::SeqCst)
     }
 
-    /// Claims the one backup Core runs at a time. `false` when one runs.
     pub(crate) fn begin(&self) -> bool {
         self.running
             .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
             .is_ok()
     }
 
-    /// Releases everything the backup held.
     pub(crate) fn end(&self) {
         self.blocked.store(false, Ordering::SeqCst);
         self.paused.send_replace([false; 2]);
@@ -82,8 +74,6 @@ impl BackupActivity {
         self.paused.borrow()[index(protocol)]
     }
 
-    /// Waits while the adapter is paused, but not past `deadline`, the
-    /// Command's dispatch window.
     pub(crate) async fn until_running(&self, protocol: Protocol, deadline: DateTime<Utc>) {
         let mut paused = self.paused.subscribe();
         let wait = paused.wait_for(|paused| !paused[index(protocol)]);

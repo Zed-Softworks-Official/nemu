@@ -9,20 +9,13 @@ export type NativePickerOption = {
 }
 
 export type NativePickerProps = {
-    /** Visible and spoken name of the picker. */
     label: string
     options: readonly NativePickerOption[]
-    /** The value to show. Choosing another only asks `onChange`. */
     selected: string
     disabled: boolean
     onChange: (value: string) => void
 }
 
-/**
- * Chooses one of several options. iOS uses a SwiftUI menu Picker and Android
- * a Compose exposed dropdown menu (the `.ios` and `.android` files); this
- * list of buttons is the fallback for web and the stand-in under Jest.
- */
 export function NativePicker({
     label,
     options,

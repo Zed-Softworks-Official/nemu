@@ -14,8 +14,6 @@ struct Recorded {
     live: Live,
 }
 
-/// The followed service's log: every line written is kept and sent on to
-/// whoever follows it.
 #[derive(Default, Clone)]
 struct Live {
     log: Arc<Mutex<Log>>,
@@ -42,8 +40,6 @@ impl Live {
         self.log.lock().unwrap().follower.take();
     }
 
-    /// Writes `line` just after the Log reader's first read of the log, as
-    /// if the service wrote it while a tail was starting.
     fn write_on_first_read(&self, line: &str) {
         self.log.lock().unwrap().written_on_first_read = Some(line.into());
     }
@@ -329,9 +325,6 @@ fn fixture_lines(file: &str) -> Vec<String> {
         .collect()
 }
 
-/// Recorded from Mosquitto 2.1.2 and 2.0.22 with infra/prod's
-/// mosquitto.conf: starts, connections, a keepalive timeout, a taken-over
-/// session, a protocol error, a reload, a restart and a stop.
 #[test]
 fn the_mqtt_broker_masks_usernames_under_the_shipped_configuration() {
     assert_eq!(
@@ -340,8 +333,6 @@ fn the_mqtt_broker_masks_usernames_under_the_shipped_configuration() {
     );
 }
 
-/// The same traffic with `log_type all`, which logs every packet, topic and
-/// subscription.
 #[test]
 fn the_mqtt_broker_masks_topics_and_usernames_at_every_log_type() {
     assert_eq!(

@@ -13,9 +13,6 @@ import { Text } from '~/components/ui/text'
 import { useReleaseStatus } from '~/components/use-release-status'
 import { errorMessage } from '~/lib/connection'
 
-/**
- * Confirms installing the available Release: its version and release notes.
- */
 export function UpdateSheet({ onClose }: { onClose: () => void }) {
     const read = useReleaseStatus()
     const role = useLastKnownRole()

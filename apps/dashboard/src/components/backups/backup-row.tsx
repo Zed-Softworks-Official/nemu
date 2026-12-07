@@ -4,7 +4,6 @@ import { Button } from '@nemu/ui/components/button'
 import { DownloadIcon } from 'lucide-react'
 import { formatBytes, formatWhen } from './backup-format'
 
-/** One backup in the Backups list, with the actions an Owner can take. */
 export function BackupRow(props: {
     entry: BackupEntry
     canRestore: boolean

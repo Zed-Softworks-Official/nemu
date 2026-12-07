@@ -1,9 +1,3 @@
-/**
- * The Automation editor's model, shared by the dashboard and the mobile app:
- * the draft is the `AutomationInput` itself, and this is what each part
- * starts as. Number fields someone is typing may hold `NaN` until they are
- * numbers; `automationProblems` says so.
- */
 import type {
     ActionInput,
     Automation,
@@ -32,7 +26,6 @@ export const ALL_WEEKDAYS: Weekday[] = [
     'sun',
 ]
 
-/** The first value a field can take: what a new match or action starts as. */
 export function firstValue(field: StateField): StateValue {
     switch (field.value.kind) {
         case 'boolean':
@@ -44,7 +37,6 @@ export function firstValue(field: StateField): StateValue {
     }
 }
 
-/** The Device to start a watched part on: the first that reports anything. */
 function firstObserved(context: AutomationContext): {
     deviceId: string
     field: StateField | undefined
@@ -75,7 +67,6 @@ export function newStatePart(
 
 export type TriggerKindChoice = TriggerInput['kind']
 
-/** The trigger kinds the Home's settings allow, in the order offered. */
 export function triggerKinds(context: AutomationContext): TriggerKindChoice[] {
     if (context.timezone === null) return ['state']
     return context.hasLocation
@@ -91,14 +82,12 @@ export function conditionKinds(
         : ['timeWindow', 'weekdays', 'state']
 }
 
-/** Today in the Home timezone, as `YYYY-MM-DD`. */
 export function homeToday(timezone: string | null): string {
     return new Intl.DateTimeFormat('en-CA', {
         ...(timezone ? { timeZone: timezone } : {}),
     }).format(new Date())
 }
 
-/** Tomorrow in the Home timezone, as `YYYY-MM-DD`. */
 export function homeTomorrow(timezone: string | null): string {
     const today = new Date(`${homeToday(timezone)}T00:00:00Z`)
     today.setUTCDate(today.getUTCDate() + 1)
@@ -113,7 +102,6 @@ export function newTrigger(
         case 'time':
             return { kind, time: '07:00', weekdays: [...ALL_WEEKDAYS] }
         case 'oneOff':
-            // Tomorrow, so a new one-off's time hasn't passed yet.
             return { kind, date: homeTomorrow(context.timezone), time: '07:00' }
         case 'sun':
             return { kind, event: 'sunset', offsetMinutes: 0 }
@@ -141,7 +129,6 @@ export function newCondition(
     }
 }
 
-/** An action on the first Device that accepts Commands, setting one field. */
 export function newAction(
     context: AutomationContext,
     deviceId?: string
@@ -159,10 +146,6 @@ export function newAction(
     }
 }
 
-/**
- * Sets or clears one field of an action's payload. Setting an outlet clears
- * everything else, and setting anything else clears the outlets.
- */
 export function withActionField(
     payload: ActionInput['payload'],
     field: string,
@@ -181,7 +164,6 @@ export function withActionField(
     return next
 }
 
-/** The editor's starting draft: a new Automation, or one to replace. */
 export function draftFrom(
     automation: Automation | undefined,
     context: AutomationContext
@@ -197,7 +179,6 @@ export function draftFrom(
             actions: [newAction(context)],
         }
     }
-    // The Controller's names are for showing; an input leaves them out.
     return {
         name: automation.name,
         enabled: automation.enabled,
@@ -218,7 +199,6 @@ export function draftFrom(
     }
 }
 
-/** Newer runs first, each run once, the fresher copy winning. */
 export function mergeRuns<Run extends { id: string }>(
     fresh: readonly Run[],
     older: readonly Run[]
@@ -227,20 +207,14 @@ export function mergeRuns<Run extends { id: string }>(
     return [...fresh, ...older.filter((run) => !seen.has(run.id))]
 }
 
-/** `list` with the item at `index` replaced. */
 export function replaceAt<T>(list: readonly T[], index: number, item: T): T[] {
     return list.map((other, at) => (at === index ? item : other))
 }
 
-/** `list` without the item at `index`. */
 export function removeAt<T>(list: readonly T[], index: number): T[] {
     return list.filter((_, at) => at !== index)
 }
 
-/**
- * A kind picker's options, with the current kind kept on offer so an old
- * one still shows.
- */
 export function kindOptions<K extends string>(
     allowed: readonly K[],
     current: K,

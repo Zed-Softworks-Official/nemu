@@ -1,29 +1,12 @@
-//! The Controller's signed answer to a browser's Local link offer (ADR-0044).
-//!
-//! Core answers a WebRTC offer from the Convex setup mailbox and signs the
-//! answer with its Ed25519 identity key. The browser checks the signature
-//! against the key its expected Controller ID derives from (ADR-0041) before
-//! it trusts the data channel. The TypeScript twin, with the verifier, is
-//! `@nemu/protocol/relay-crypto`'s `local-link-answer.ts`; both are pinned by
-//! `packages/protocol/testdata/relay-crypto/local-link-answers.json`.
-//!
-//! The signed bytes are `lv_cat(label, controllerId, publicKey, offer,
-//! answer, fingerprint)`: the browser's offer exactly as posted, the whole
-//! answer SDP, and the answer's DTLS fingerprint. The label is
-//! `"nemu-local-link-answer-v1"` for Core's own answer and
-//! `"nemu-updater-link-answer-v1"` for the Updater's, which Core vouches
-//! for, so an answer for one can never open a link to the other.
 
 use ed25519_dalek::{Signer, SigningKey};
 use serde::{Deserialize, Serialize};
 
 use super::wire::{b64url_encode, lv_cat};
 
-/// Who answered the offer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnswerPeer {
     Core,
-    /// The Updater, whose answer Core vouches for.
     Updater,
 }
 
@@ -36,18 +19,13 @@ impl AnswerPeer {
     }
 }
 
-/// What the Controller posts to the setup mailbox, as JSON.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SignedAnswer {
     pub controller_id: String,
-    /// The Controller's Ed25519 identity key, base64url.
     pub public_key: String,
-    /// The answer SDP.
     pub answer: String,
-    /// The answer's `a=fingerprint` value.
     pub fingerprint: String,
-    /// base64url.
     pub signature: String,
 }
 

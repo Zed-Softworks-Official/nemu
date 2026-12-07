@@ -1,11 +1,6 @@
 import { File, Paths } from 'expo-file-system'
 import * as Sharing from 'expo-sharing'
 
-/**
- * Hands a Home backup file to the share sheet, where the Owner saves it to
- * Files or sends it on. The copy in this app's cache is deleted once the
- * sheet closes; the backup is encrypted to the Home's Backup key either way.
- */
 export async function shareBackupFile(
     file: Uint8Array,
     name: string

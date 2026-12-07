@@ -15,7 +15,6 @@ import {
 const COLOR_TEMP_TOLERANCE_MIREDS = 1
 const BRIGHTNESS_TOLERANCE_PERCENT = 1
 
-/** A Device control the Device's reported state shows it supports. */
 export type DeviceControl =
     | {
           key: string
@@ -31,13 +30,10 @@ export type DeviceControl =
           value: number
           min: number
           max: number
-          /** Warm-to-cool for color temperature. */
           track: 'plain' | 'warmToCool'
-          /** The nearest value the Device can be set to. */
           snap: (value: number) => number
           format: (value: number) => string
           payload: (desired: number) => DeviceState
-          /** The reported value is the one asked for. */
           confirms: (desired: number) => boolean
       }
 
@@ -80,7 +76,6 @@ function outletsOf(
     })
 }
 
-/** Multi-gang switches report one `state_<endpoint>` for each gang. */
 function endpointsOf(
     state: DeviceState
 ): { key: string; endpoint: string; on: boolean }[] {
@@ -174,7 +169,6 @@ export function controlsForDevice(device: Device): DeviceControl[] {
             key: 'colorTemp',
             kind: 'level',
             label: 'Color temperature',
-            // The reported value, even where it is past the slider's ends.
             value: miredsToKelvin(mireds),
             min,
             max,
@@ -207,7 +201,6 @@ const KIND_PRESENTATION: Record<
 export type PresentedCapability = {
     id: string
     label: string
-    /** Null when the Capability is unavailable or has not reported. */
     reading: string | null
     available: boolean
 }
@@ -244,16 +237,11 @@ export function capabilitiesForDevice(
 type StateField = {
     label: string
     unit?: string
-    /** What `true` and `false` mean; without it a boolean isn't shown. */
     words?: readonly [whenTrue: string, whenFalse: string]
 }
 
 const DETECTED = ['Detected', 'Clear'] as const
 
-/**
- * Reported fields shown as readings, in this order. Energy measurements are
- * left out: those come from Capabilities.
- */
 const STATE_FIELDS: Record<string, StateField> = {
     temperature: { label: 'Temperature', unit: '°C' },
     local_temperature: { label: 'Temperature', unit: '°C' },
@@ -286,11 +274,9 @@ const STATE_FIELDS: Record<string, StateField> = {
     battery_low: { label: 'Battery level', words: ['Low', 'OK'] },
 }
 
-/** What the Device reports about itself besides its controls. */
 export function stateReadingsForDevice(device: Device): PresentedCapability[] {
     const state = device.state ?? {}
     return Object.entries(STATE_FIELDS).flatMap(([key, field]) => {
-        // On and off are a control, not a reading.
         if (key === 'state' && onOff(state.state) !== undefined) return []
         const reading = stateReading(state[key], field)
         return reading === null

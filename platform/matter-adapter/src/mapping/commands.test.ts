@@ -93,7 +93,6 @@ describe('Commands for a set', () => {
         assert.deepEqual(commandsForSet({ color_temp: 300 }).actions, [
             colorTemp(300),
         ])
-        // The Device clamps to its own physical range (the golden's 500 -> 400).
         assert.deepEqual(commandsForSet({ color_temp: 500 }).actions, [
             colorTemp(500),
         ])

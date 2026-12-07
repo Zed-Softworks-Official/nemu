@@ -32,7 +32,6 @@ const CANARY_URL = 'https://canary.nemu.test'
 
 type KeyStore = ReturnType<typeof createMemoryAccessClientKeyStore>
 
-/** The dashboard being rendered: its channel, and this browser's keys on its origin. */
 const site = vi.hoisted(() => ({
     channel: 'stable' as ReleaseChannel,
     keyStore: null as unknown,
@@ -70,7 +69,6 @@ vi.mock('next/navigation', () => ({
     useRouter: () => ({ replace: nav.replace, push: vi.fn() }),
 }))
 
-/** The Clerk session, and where its sign-in redirect went. */
 const account = vi.hoisted(() => ({
     signedIn: true,
     signInFrom: vi.fn<(href: string) => void>(),
@@ -104,8 +102,6 @@ vi.mock('@nemu/cloud', () => ({
     useQuery: () => cloud.homes,
 }))
 
-// The fake Controller's grant is a placeholder that only its own helper
-// keeps; a real grant goes through `collectChannelHandoff` unchanged.
 vi.mock('@nemu/controller', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@nemu/controller')>()),
     collectChannelHandoff: (input: {
@@ -122,7 +118,6 @@ function lake(): FakeController {
     return new FakeController({ controllerId: LAKE })
 }
 
-/** Opens `url` on the dashboard for its origin, as a top-level navigation does. */
 function arriveAt(url: string, keyStores: Record<ReleaseChannel, KeyStore>) {
     const target = new URL(url)
     site.channel = target.origin === CANARY_URL ? 'canary' : 'stable'
@@ -147,7 +142,6 @@ function renderPage(page: React.ReactNode, controller: FakeController) {
 
 const HOP_TIMEOUT = { timeout: 3_000 }
 
-/** Where the page went: another origin's URL, or null for a page of its own. */
 async function wentTo(): Promise<string | null> {
     const next = await waitFor(() => {
         const left = nav.leave.mock.lastCall?.[0]
@@ -159,10 +153,6 @@ async function wentTo(): Promise<string | null> {
     return next
 }
 
-/**
- * Signs in from the handoff page the browser is on, signed out. Like the
- * real sign-in, it comes back to the page without its fragment.
- */
 async function signInFrom(
     url: string,
     view: { unmount: () => void }
@@ -179,7 +169,6 @@ async function signInFrom(
     return back.toString()
 }
 
-/** The handoff page `url` opens, behind the handoff pages' sign-in. */
 function handoffPage(url: string): React.ReactNode {
     return (
         <HandoffSignIn>
@@ -192,12 +181,6 @@ function handoffPage(url: string): React.ReactNode {
     )
 }
 
-/**
- * Runs the dashboard page each top-level navigation lands on, until one
- * opens a page in its own dashboard or the handoff comes back failed.
- * With `signedOutAt`, the browser is signed out when it reaches that
- * handoff page with its offer or grant, and signs in there.
- */
 async function followHandoff(
     start: string,
     controller: FakeController,
@@ -227,10 +210,6 @@ async function followHandoff(
     throw new Error('the handoff never settled')
 }
 
-/**
- * Presses Pair when an approve page asks, as a person who started the
- * handoff on the other dashboard does.
- */
 async function pairWhenAsked(): Promise<void> {
     const pair = await waitFor(() => {
         const asked = screen.queryByRole('button', { name: 'Pair' })
@@ -242,7 +221,6 @@ async function pairWhenAsked(): Promise<void> {
     pair?.click()
 }
 
-/** Whether `keyStore` reaches the Controller with a working Access Client. */
 async function connectsWith(
     keyStore: KeyStore,
     controller: FakeController
@@ -541,7 +519,6 @@ describe('Switching Homes from the sidebar', () => {
 })
 
 describe('Approving an offer', () => {
-    /** An approve link for an offer from the Canary dashboard, as anyone could send one. */
     async function canaryOffer(controller: FakeController, stable: KeyStore) {
         const keyStores = { stable, canary: memoryStore() }
         arriveAt(`${CANARY_URL}/handoff?controller=${LAKE}&path=%2F`, keyStores)

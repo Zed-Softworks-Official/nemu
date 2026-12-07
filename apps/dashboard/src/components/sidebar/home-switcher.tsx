@@ -28,11 +28,6 @@ import {
 } from '~/lib/channel-handoff'
 import { DASHBOARD_CHANNEL } from '~/lib/dashboard-channel'
 
-/**
- * The active Home, and a menu of the Account's Homes that opens each at the
- * section the user is in. The Canary dashboard lists its Canary Homes; both
- * end with the other channel's dashboard.
- */
 export function HomeSwitcher() {
     const { isAuthenticated } = useConvexAuth()
     const { isMobile } = useSidebar()

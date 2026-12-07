@@ -1,9 +1,3 @@
-//! The host Updater (ADR-0028, ADR-0033).
-//!
-//! `nemu-updater.service` runs `wrapper`, which supervises `daemon`. The
-//! installer runs `bootstrap` once before the stack starts. The Controller
-//! directory is `NEMU_DIR`, default `/opt/nemu`.
-
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;

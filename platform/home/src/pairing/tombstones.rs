@@ -1,18 +1,3 @@
-//! Access Client tombstones (ADR-0001, NEM-127).
-//!
-//! Removing an Access Client leaves a tombstone holding its ID and both
-//! public keys. A database trigger writes it in the same transaction as the
-//! delete, so every removal path (revocation, revoking the current Access
-//! Client, Leaving a Home, removing a Member) leaves one. Another trigger
-//! refuses to change or delete a tombstone, so they are kept forever.
-//!
-//! The Controller refuses a tombstoned ID or public key everywhere:
-//! - Pairing never binds tombstoned keys to a new Access Client
-//!   ([`keys_tombstoned`], and [`keys_tombstoned_on`] inside the insert).
-//! - Sealed requests, on a Local link or over the Relay: the handler asks
-//!   [`access_client_status`] for the header's `accessClientId` before
-//!   `relay_crypto::envelope::open_request`, and passes the answer as the
-//!   lookup.
 
 use diesel::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -22,8 +7,6 @@ use crate::db::schema::{access_client_tombstones, access_clients};
 use crate::relay_crypto::envelope::AccessClientStatus;
 use crate::state::DbPool;
 
-/// A tombstone as a restore hands it from the Home it replaces to the
-/// restored one (`home_backups::keep_after_restore`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Queryable, Selectable)]
 #[diesel(table_name = access_client_tombstones)]
 #[diesel(check_for_backend(diesel::pg::Pg))]
@@ -34,11 +17,6 @@ pub struct ArchivedAccessClientTombstone {
     pub revoked_at: chrono::DateTime<chrono::Utc>,
 }
 
-/// Whether an Access Client may be served, for LAN and Relay alike.
-///
-/// `Tombstoned` wins over a live row, so a tombstone restored from a backup
-/// refuses the client even before the restore removes its row. An ID that
-/// is not a UUID is `Unknown`.
 pub(crate) fn access_client_status_on(
     conn: &mut PgConnection,
     access_client_id: &str,
@@ -70,8 +48,6 @@ pub(crate) fn access_client_status_on(
     }
 }
 
-/// [`access_client_status_on`] through the pool. This is the check the
-/// Relay handler calls before opening a sealed request.
 pub async fn access_client_status(
     pool: &DbPool,
     access_client_id: &str,
@@ -87,7 +63,6 @@ pub async fn access_client_status(
         .map_err(|e| format!("access client status lookup failed: {e}"))
 }
 
-/// Whether either public key belongs to a tombstoned Access Client.
 pub(crate) fn keys_tombstoned_on(
     conn: &mut PgConnection,
     signing_key: &[u8],
@@ -127,9 +102,6 @@ pub(crate) fn load_tombstones_on(
         .load(conn)
 }
 
-/// Restores tombstones from a backup. Existing tombstones are kept as they
-/// are. A live Access Client whose ID or key a restored tombstone names is
-/// removed, so a restore never brings a revoked Access Client back.
 pub fn restore_tombstones_on(
     conn: &mut PgConnection,
     tombstones: &[ArchivedAccessClientTombstone],

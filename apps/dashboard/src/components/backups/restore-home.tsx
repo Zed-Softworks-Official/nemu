@@ -20,7 +20,6 @@ import { readFile } from '~/lib/read-file'
 import { formatBytes } from './backup-format'
 import { RetirementConfirmation } from './retirement-confirmation'
 
-/** The backup the Owner picked, with the Home it belongs to. */
 type Choice =
     | {
           kind: 'file'
@@ -38,18 +37,10 @@ type Choice =
       }
 
 export type RestoreHomeProps = {
-    /** The unclaimed Controller whose Claim window is open. */
     controllerId: string
-    /**
-     * Opens a Local link to the Controller `controllerId`: the unclaimed
-     * one, then the restored Home, which answers as the backup's.
-     */
     openLink: OpenHomeRestoreLink
-    /** Convex's Cloud backup, to list the Owner's Cloud backups. */
     cloud: CloudBackupSource | null
-    /** This browser's Backup keys. */
     backupKeyStore?: BackupKeyStore
-    /** Called with the restored Home's Controller ID. */
     onRestored: (homeControllerId: string) => void
     onCancel: () => void
 }
@@ -60,11 +51,6 @@ function errorText(error: unknown): string {
         : 'The restore failed'
 }
 
-/**
- * Restore a Home in the claim flow (NEM-463): instead of setting up a new
- * Home, the unclaimed Controller takes over a Home from a backup file or a
- * Cloud backup. The old Controller of that Home must be retired (NEM-147).
- */
 export function RestoreHome(props: RestoreHomeProps) {
     const { cloud, backupKeyStore } = props
     const [homes, setHomes] = useState<OwnedHomeCloudBackups[] | null>(null)

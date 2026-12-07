@@ -17,7 +17,6 @@ import { DevicesView } from '~/components/control-surface'
 import { DeviceSheet } from '~/components/device-sheet'
 import { HomeControlProvider } from '~/components/home-control'
 
-// The list's cards open the sheet; nothing here navigates.
 jest.mock('expo-router', () => ({
     useRouter: () => ({ push: jest.fn() }),
     useSegments: () => [],
@@ -150,7 +149,6 @@ describe.each([
         controller.devicesAvailable = false
         await act(async () => controller.setDevices(controller.devices))
 
-        // In the sheet and in the list behind it.
         await waitFor(
             () =>
                 expect(

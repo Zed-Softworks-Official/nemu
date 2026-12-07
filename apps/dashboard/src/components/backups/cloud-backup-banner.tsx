@@ -12,14 +12,8 @@ import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useEffect, useState } from 'react'
 
-/** Cloud backup's status is read again this often. */
 const CLOUD_BACKUP_BANNER_POLL_MS = 15 * 60_000
 
-/**
- * Tells Owners, on every dashboard page, once 3 nights in a row went by
- * without a Cloud backup (NEM-462). The Backups page shows its own.
- * Members never see it: Core refuses them backup status.
- */
 export function CloudBackupBanner() {
     const { connection, status } = useController()
     const session = useControllerSession()

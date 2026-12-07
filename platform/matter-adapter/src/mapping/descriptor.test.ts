@@ -108,7 +108,6 @@ const numeric = (property: string, min: number, max: number) => ({
     value_max: max,
 })
 
-/** The Rust adapter's `features` helper: the first Device's features. */
 const features = (snapshot: AttributeSnapshot) => {
     const [device] = mapNode('9', snapshot)
     assert.ok(device)

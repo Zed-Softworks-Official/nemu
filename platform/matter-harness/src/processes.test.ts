@@ -5,12 +5,6 @@ import { waitForBroker } from './processes.ts'
 
 const CONNACK = Buffer.from([0x20, 0x02, 0x00, 0x00])
 
-/**
- * Docker's userland proxy accepts on the published port before Mosquitto
- * listens in the container, then resets or closes each connection once the
- * client writes. This listener does the same, alternating the two, until
- * `readyAfterMs`, then answers CONNECT with CONNACK.
- */
 async function proxiedBroker(readyAfterMs: number) {
     const startedAt = Date.now()
     let attempts = 0

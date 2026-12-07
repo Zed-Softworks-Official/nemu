@@ -1,5 +1,3 @@
-//! The concrete Updater client: [`UpdaterControl`] over the host Updater's
-//! Unix socket (ADR-0033).
 
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
@@ -14,22 +12,15 @@ use nemu_home::updater_control::{
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-/// Default path of the Updater control socket inside the `nemu-core`
-/// container. Compose bind-mounts the host's `/opt/nemu/run` here (ADR-0033).
 pub const DEFAULT_UPDATER_SOCKET: &str = "/run/nemu-updater/updater.sock";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(45);
 const STATUS_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
-/// What an Updater answers to an operation it does not know.
 const UNKNOWN_REQUEST: &str = "unknown request";
 const MAINTENANCE_TIMEOUT: Duration = Duration::from_secs(2);
 const OPEN_LINK_TIMEOUT: Duration = Duration::from_secs(15);
 const MAINTENANCE_CACHE: Duration = Duration::from_secs(2);
 const CLOCK_SYNC_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// The host Updater, reached over its Unix socket. Core checks the Owner
-/// role before it forwards anything; the Updater trusts the socket's owner.
-/// Install and rollback are answered once they have started, because they
-/// recreate this container.
 pub struct SocketUpdater {
     socket: PathBuf,
     maintenance: Mutex<Option<(Instant, bool)>>,
@@ -72,8 +63,6 @@ impl SocketUpdater {
                     .to_string())
             }
         };
-        // Handlers call this from async code. On the multi-threaded runtime,
-        // tell Tokio this worker blocks so other tasks keep running.
         match tokio::runtime::Handle::try_current() {
             Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
                 tokio::task::block_in_place(call)
@@ -115,8 +104,6 @@ impl UpdaterControl for SocketUpdater {
         self.status_within("status", REQUEST_TIMEOUT)
     }
 
-    /// Asks for the local status, which skips the channel manifest download.
-    /// An Updater that predates it gets the full status call instead.
     fn status_check(&self) -> Result<ReleaseStatus, String> {
         match self.status_within("localStatus", STATUS_CHECK_TIMEOUT) {
             Err(error) if error == UNKNOWN_REQUEST => {
@@ -128,7 +115,6 @@ impl UpdaterControl for SocketUpdater {
 
     fn install(&self, platform_version: Option<&str>) -> Result<(), String> {
         let mut body = json!({ "op": "install" });
-        // An Updater that predates the field ignores it.
         if let Some(version) = platform_version {
             body["platformVersion"] = json!(version);
         }
@@ -162,8 +148,6 @@ impl UpdaterControl for SocketUpdater {
         })
     }
 
-    /// Asked before each Command, so the answer is cached briefly. A Home
-    /// whose Updater does not answer is not in maintenance.
     fn maintenance_mode(&self) -> bool {
         let mut cached = self
             .maintenance
@@ -202,8 +186,6 @@ impl UpdaterControl for SocketUpdater {
         }
     }
 
-    /// An Updater that is unreachable, predates the request or sends an
-    /// answer Core can't read leaves the clock [`ClockSync::Unknown`].
     fn clock_sync(&self) -> ClockSync {
         self.request(json!({ "op": "clockSync" }), CLOCK_SYNC_TIMEOUT)
             .ok()
@@ -282,7 +264,6 @@ mod tests {
         assert_eq!(switched.channel, "stable");
         assert!(switched.installed);
         assert!(updater.maintenance_mode());
-        // Cached: no seventh connection is made.
         assert!(updater.maintenance_mode());
 
         let seen = server.join().unwrap();
@@ -477,7 +458,6 @@ mod tests {
                 release_notes: None,
             })
         );
-        // An Updater that predates the field.
         assert_eq!(
             reply(serde_json::json!({ "platformVersion": "0.4.9" })),
             None
@@ -516,8 +496,6 @@ mod tests {
         );
     }
 
-    /// The flag follows the Updater's answers: trustworthy only while it says
-    /// the host's NTP has synchronized the clock (ADR-0048).
     #[test]
     fn trustworthy_time_follows_the_updaters_clock_sync() {
         use nemu_home::trustworthy_time::TrustworthyTime;
@@ -544,17 +522,14 @@ mod tests {
             assert_eq!(*subscriber.borrow_and_update(), expected);
         };
         check(true, true);
-        // The same answer again tells subscribers nothing new.
         check(true, false);
         check(false, true);
         check(true, true);
         check(false, true);
         check(true, true);
-        // An older Updater doesn't know the request.
         check(false, true);
         check(true, true);
         assert_eq!(server.join().unwrap(), [r#"{"op":"clockSync"}"#; 8]);
-        // The Updater is unreachable once its socket is gone.
         check(false, true);
     }
 

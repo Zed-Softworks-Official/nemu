@@ -2,12 +2,10 @@ import type { MqttTransport } from './bus.ts'
 
 export interface Published {
     topic: string
-    /** Parsed JSON, or `null` for an empty (clearing) payload. */
     payload: unknown
     retain: boolean
 }
 
-/** An in-memory broker connection: records publishes, delivers messages. */
 export class FakeTransport implements MqttTransport {
     readonly published: Published[] = []
     #listener:
@@ -36,7 +34,6 @@ export class FakeTransport implements MqttTransport {
         await this.#listener?.(topic, payload)
     }
 
-    /** Publishes to one topic, in order. */
     on(topic: string): unknown[] {
         return this.published
             .filter((message) => message.topic === topic)

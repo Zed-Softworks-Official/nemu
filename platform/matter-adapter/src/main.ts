@@ -1,4 +1,3 @@
-/** The matter.js Matter Protocol adapter process. */
 import { existsSync } from 'node:fs'
 import { configFromEnv } from './config.ts'
 import { consoleLog } from './log.ts'
@@ -19,8 +18,6 @@ const ble = bleFromEnv(process.env, {
 })
 if (!ble.enabled) log.info(`BLE off (${ble.reason}); commissioning on-network`)
 
-// Before matter.js starts (which creates its storage) and before the stores
-// load, so a fresh node never inherits a Rust-era name.
 const rustArchive = RustAdapterArchive.prepare(config.dataDir, log)
 
 const session = createMatterSession({

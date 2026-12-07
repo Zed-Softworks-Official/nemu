@@ -29,7 +29,6 @@ type DrawerLink = {
     icon: ComponentType<{ color: string; size: number; strokeWidth?: number }>
 }
 
-/** Screens opened on the active tab's Stack, so the tab bar stays. */
 type StackScreen = 'rooms' | 'automations' | 'system' | 'settings' | 'account'
 function openLink(name: DrawerLink['name'], tab: Tab) {
     if (name === 'home') {
@@ -83,7 +82,6 @@ export function AppDrawerContent(props: DrawerContentComponentProps) {
     const segments = useSegments() as string[]
     const leaf = segments.at(-1)
     const focused = links.some((link) => link.name === leaf) ? leaf : 'home'
-    // Shown only once the Controller announces Automations (NEM-410).
     const automations = useControllerFeature('automations') === true
     const shown = links.filter(
         (link) => link.name !== 'automations' || automations

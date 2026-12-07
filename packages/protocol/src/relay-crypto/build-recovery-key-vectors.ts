@@ -1,9 +1,3 @@
-// Builds the shared Recovery Key vectors from fixed bytes.
-// `recovery-key.test.ts` checks that this output equals
-// `testdata/relay-crypto/recovery-keys.json`, and regenerates the file when
-// run with NEMU_WRITE_VECTORS=1. Core's `relay_crypto::recovery_key` tests
-// derive and seal the same inputs and must produce the same bytes.
-
 import { hkdf } from '@noble/hashes/hkdf.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 
@@ -30,10 +24,8 @@ export function buildRecoveryKeyVectors() {
     return {
         key: hexEncode(key),
         shown,
-        // As an Owner might type it back.
         typed: shown.toLowerCase().replaceAll('-', ' '),
         ownerRecoverySecret: hexEncode(ownerRecoverySecret(shown)),
-        // Core's alone; built here only so both sides agree on it.
         backupWrapKey: hexEncode(
             hkdf(
                 sha256,

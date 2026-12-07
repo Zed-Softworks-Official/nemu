@@ -1,9 +1,3 @@
-/**
- * The Automation attention summary for in-app banners (NEM-422): read when
- * the session announces Automations, read again on every Automation push,
- * Home timezone change, missed Home events (`homeEventsMissed`) and new
- * connection, with the banners this viewer dismissed left out.
- */
 import type { AttentionItem, AutomationAttention } from '@nemu/protocol'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
@@ -17,12 +11,6 @@ import { useController, useControllerSession } from './provider.tsx'
 
 const EMPTY: AutomationAttention = { items: [], timezone: null }
 
-/**
- * The attention items to show as banners, and the Home timezone to show
- * their times in: empty while the Controller is unknown or doesn't announce
- * Automations, and while the first read is out. A failed read keeps what
- * was shown.
- */
 export function useAutomationAttention(store: AttentionDismissalStore): {
     items: AttentionItem[]
     timezone: string | null
@@ -37,15 +25,11 @@ export function useAutomationAttention(store: AttentionDismissalStore): {
     useEffect(() => setDismissed(store.load()), [store])
 
     useEffect(() => {
-        // `session` changes with each connection, so a reconnect reads again
-        // and catches pushes lost while away.
         if (!session || !supported) {
             setAttention(EMPTY)
             return
         }
         let current = true
-        // Automations saved or deleted since the last read: their dismissed
-        // needs-attention banners go once they no longer need attention.
         let changed = new Set<string>()
         const read = () => {
             const since = changed

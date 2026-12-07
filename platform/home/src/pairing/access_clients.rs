@@ -1,6 +1,3 @@
-//! Access Clients paired with CPace (ADR-0037). Each row binds one Access
-//! Client's public keys to one Membership; deleting the Membership deletes
-//! its rows. Every deleted row leaves a tombstone (`pairing::tombstones`).
 
 use chrono::{DateTime, Utc};
 use diesel::prelude::*;
@@ -23,9 +20,7 @@ pub struct AccessClientInput {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AccessClientInsertError {
-    /// Another Access Client already holds one of these public keys.
     KeysInUse,
-    /// A tombstoned Access Client held one of these public keys.
     Tombstoned,
     Internal(String),
 }
@@ -53,9 +48,6 @@ pub async fn insert_access_client(
     .map_err(|e| AccessClientInsertError::Internal(format!("db interact error: {e}")))?
 }
 
-/// Inserts an Access Client inside the caller's transaction. Tombstoned
-/// keys end it with [`diesel::result::Error::RollbackTransaction`], and keys
-/// already in use with a unique violation; [`insert_error`] names both.
 pub(crate) fn insert_access_client_on(
     conn: &mut PgConnection,
     input: &AccessClientInput,
@@ -69,16 +61,12 @@ pub(crate) fn insert_access_client_on(
             encryption_key: &input.encryption_key,
         })
         .get_result::<AccessClient>(conn)?;
-    // Checked after the insert: if a revocation of the same keys was
-    // in flight, the insert waited on the unique index for it to
-    // commit, and this read now sees its tombstone.
     if keys_tombstoned_on(conn, &input.signing_key, &input.encryption_key)? {
         return Err(diesel::result::Error::RollbackTransaction);
     }
     Ok(row)
 }
 
-/// Names the failure of a transaction that ran [`insert_access_client_on`].
 pub(crate) fn insert_error(error: diesel::result::Error) -> AccessClientInsertError {
     match error {
         diesel::result::Error::DatabaseError(
@@ -90,8 +78,6 @@ pub(crate) fn insert_error(error: diesel::result::Error) -> AccessClientInsertEr
     }
 }
 
-/// Whether an Access Client already holds either of these public keys.
-/// Only an approval request checks this before binding (`approvals::request`).
 #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
 pub(crate) fn keys_in_use_on(
     conn: &mut PgConnection,
@@ -108,7 +94,6 @@ pub(crate) fn keys_in_use_on(
     .get_result(conn)
 }
 
-/// The Access Client and the Membership it belongs to.
 pub async fn find_access_client(
     pool: &DbPool,
     id: Uuid,
@@ -130,7 +115,6 @@ pub async fn find_access_client(
     .map_err(|e| format!("db interact error: {e}"))?
 }
 
-/// Records that the Access Client was seen at `at`.
 pub async fn touch_access_client(pool: &DbPool, id: Uuid, at: DateTime<Utc>) -> Result<(), String> {
     let conn = pool
         .get()
@@ -166,9 +150,6 @@ pub(crate) async fn list_access_clients(
     .map_err(|e| format!("db interact error: {e}"))?
 }
 
-/// Deletes (and so tombstones) one Access Client. Revoking an Owner's
-/// Access Client makes the next Backup key generation in the same
-/// transaction (ADR-0050); the caller announces it once this returns.
 pub(crate) async fn delete_access_client(
     pool: &DbPool,
     controller_id: &str,

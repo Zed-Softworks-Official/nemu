@@ -1,9 +1,3 @@
-//! ADR-0016 for the routes NEM-337 retired: an older client that still asks
-//! Core's HTTP API or LAN WebSocket is told its protocol is gone, never a
-//! bare 404 it could mistake for a missing Device or a down Controller.
-//!
-//! These tests need the isolated test PostgreSQL
-//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
 use axum::http::StatusCode;
 

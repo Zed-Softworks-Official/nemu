@@ -1,31 +1,3 @@
-//! Owner-facing local Home backups and restores (ADR-0013, ADR-0049,
-//! ADR-0050, NEM-146), through the host Archiver.
-//!
-//! An archive can be gigabytes and a Local link message is at most 32 MiB,
-//! so files move in pieces, each piece one request:
-//!
-//! - **Saving** ([`save_local_backup`], then [`read_local_backup`] until
-//!   `done`): Core takes a backup streamed back from the Archiver and hands
-//!   it out as the Owner's Access Client asks for each piece by offset. A
-//!   retried read of the last piece gets that piece again. The last piece
-//!   records the backup ([`LocalBackupRecord`]); the file is never kept on
-//!   the Controller.
-//! - **Restoring** ([`begin_restore`] or, on an unclaimed Controller,
-//!   [`begin_home_restore`], then [`upload_restore_piece`] until `last`):
-//!   once the header has arrived Core picks the key by the restore-key rule
-//!   (`backup_key::restore_key`) and streams the archive to the Archiver.
-//!   The last piece is answered once the Archiver accepts the archive. The
-//!   Archiver then stops Core, so the client reads the outcome after Core
-//!   comes back ([`restore_outcome`], [`home_restore_outcome`]).
-//!
-//! A restore brings back the Home as the backup had it, including its
-//! Access Client tombstones. So that it never brings back an Access Client
-//! revoked since, Core hands the current tombstones to the Archiver with
-//! the restore, and the restored Core applies them when it starts
-//! ([`keep_after_restore`]).
-//!
-//! Saving and restoring are Owner-only and Local-link-only; the transports
-//! enforce the Local link. Neither file nor key goes through Convex.
 
 use std::io::Read;
 use std::sync::Arc;
@@ -52,20 +24,11 @@ use crate::members::require_owner;
 use crate::relay_crypto::wire::{b64url_decode, b64url_decode_32, b64url_encode};
 use crate::state::Home;
 
-/// The most a piece carries either way, before base64url. Well under a
-/// Local link message.
 pub const PIECE_BYTES: usize = 4 * 1024 * 1024;
-/// A save or restore nobody touches for this long is abandoned, and the
-/// Archiver's job with it.
 const IDLE_LIMIT: Duration = Duration::from_secs(120);
-/// What the Archiver may stream ahead of the Owner's reads, in its pieces.
 const STREAM_AHEAD: usize = 256;
-/// The most a restore may send: a backup stops at 4 GiB, and its signature
-/// follows. The Archiver refuses more too.
 const RESTORE_CAP: u64 = 4 * 1024 * 1024 * 1024 + 4096;
 
-/// The save and the restore in progress. Memory only: a restart forgets
-/// them, and the Archiver's job ends with the connection.
 pub struct HomeBackups {
     download: Mutex<Option<Download>>,
     upload: Mutex<Option<Upload>>,
@@ -89,27 +52,22 @@ impl HomeBackups {
         }
     }
 
-    /// Refuses a restore past `cap` bytes, for tests that can't send 4 GiB.
     #[cfg(any(test, feature = "test-support"))]
     pub fn with_restore_cap(mut self, cap: u64) -> Self {
         self.restore_cap = cap;
         self
     }
 
-    /// Abandons a save or restore nobody touches for `idle_limit`, for tests
-    /// that can't wait the two minutes.
     #[cfg(any(test, feature = "test-support"))]
     pub fn with_idle_limit(idle_limit: Duration) -> Self {
         Self::idle_after(idle_limit)
     }
 
-    /// How often a watcher looks for an abandoned save or restore.
     fn idle_check(&self) -> Duration {
         self.idle_limit / 8
     }
 }
 
-/// A local backup an Owner saved as a file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalBackupRecord {
@@ -128,9 +86,6 @@ pub struct SavedBy {
     pub email: String,
 }
 
-/// `listBackups`: the records of local backups, newest first, and the
-/// current Backup key generation, so a client can say which files open
-/// only with an older key.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupList {
@@ -144,13 +99,11 @@ pub struct LocalBackupStarted {
     pub download_id: Uuid,
 }
 
-/// One piece of a local backup. The last has `done` and the record.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalBackupPiece {
     pub download_id: Uuid,
     pub offset: u64,
-    /// Base64url.
     pub data: String,
     pub done: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -161,35 +114,26 @@ pub struct LocalBackupPiece {
 #[serde(rename_all = "camelCase")]
 pub struct RestoreUpload {
     pub upload_id: Uuid,
-    /// The most one piece may carry.
     pub piece_bytes: usize,
 }
 
-/// What a restore piece did.
 #[derive(Debug, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
 pub enum RestoreProgress {
-    /// Core has the archive up to `received` bytes.
     Received { received: u64 },
-    /// The Archiver accepted the archive and is replacing the Home. Core
-    /// stops next; read the outcome after it comes back.
     Started,
 }
 
-/// A key a restore request carries.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RestoreKey {
-    /// The Backup private key from an Owner's Access Client, base64url.
     #[serde(default)]
     pub backup_key: Option<String>,
-    /// The Recovery Key as the Owner typed it.
     #[serde(default)]
     pub recovery_key: Option<String>,
 }
 
 impl RestoreKey {
-    /// The key this request carries, if any.
     pub fn into_supplied(self) -> Result<Option<SuppliedBackupKey>> {
         self.supplied()
     }
@@ -211,7 +155,6 @@ impl RestoreKey {
     }
 }
 
-// ---- Records ----
 
 #[derive(Queryable)]
 struct RecordRow {
@@ -258,7 +201,6 @@ async fn insert_record(home: &Home, record: LocalBackupRecord) -> Result<()> {
     .await
 }
 
-/// The records of local backups, newest first.
 pub async fn list_backups(home: &Home, auth: &AuthenticatedClient) -> Result<BackupList> {
     require_owner(home, auth).await?;
     let local_backups = query(home, |conn| {
@@ -289,8 +231,6 @@ pub async fn list_backups(home: &Home, auth: &AuthenticatedClient) -> Result<Bac
     })
 }
 
-/// Deletes the record of a local backup. The file is wherever the Owner
-/// saved it, and stays there.
 pub async fn delete_local_backup(
     home: &Home,
     auth: &AuthenticatedClient,
@@ -310,7 +250,6 @@ pub async fn delete_local_backup(
     Ok(id)
 }
 
-// ---- Saving ----
 
 struct Download {
     id: Uuid,
@@ -323,14 +262,12 @@ struct Download {
     touched: Instant,
 }
 
-/// Starts a local backup for the calling Owner's Access Client to read.
 pub async fn save_local_backup(
     home: &Home,
     auth: &AuthenticatedClient,
 ) -> Result<LocalBackupStarted> {
     let owner = require_owner(home, auth).await?;
     let mut download = home.home_backups.download.lock().await;
-    // A finished save waits only for a retry of its last piece.
     let saving = download
         .as_ref()
         .is_some_and(|download| !download.last.as_ref().is_some_and(|last| last.done));
@@ -379,8 +316,6 @@ fn busy() -> Error {
     archiver_error(&ArchiverError::Busy)
 }
 
-/// The piece of the local backup at `offset`: the next one, or the last
-/// one again for a retry.
 pub async fn read_local_backup(
     home: &Home,
     auth: &AuthenticatedClient,
@@ -467,13 +402,10 @@ pub async fn read_local_backup(
     };
     download.next_offset = offset + data.len() as u64;
     download.last = Some(piece.clone());
-    // Waiting on the Archiver for the piece isn't idling.
     download.touched = Instant::now();
     Ok(piece)
 }
 
-/// Drops a save nobody reads any more, which ends the Archiver's job. A
-/// finished save stays only until its last piece could be asked for again.
 fn watch_download(home: Home, id: Uuid) {
     tokio::spawn(async move {
         loop {
@@ -492,15 +424,11 @@ fn watch_download(home: Home, id: Uuid) {
     });
 }
 
-// ---- Restoring ----
 
 struct Upload {
     id: Uuid,
-    /// The Owner's Access Client; `None` for Restore a Home on an unclaimed
-    /// Controller, where the upload ID is the credential.
     access_client_id: Option<Uuid>,
     supplied: Option<SuppliedBackupKey>,
-    /// The Owner confirmed the Controller the backup came from is retired.
     previous_controller_retired: bool,
     received: u64,
     stage: Stage,
@@ -508,9 +436,7 @@ struct Upload {
 }
 
 enum Stage {
-    /// The header hasn't fully arrived.
     Header(Vec<u8>),
-    /// Streaming to the Archiver.
     Streaming {
         archive: mpsc::Sender<Piece>,
         job: tokio::task::JoinHandle<std::result::Result<(), ArchiverError>>,
@@ -522,20 +448,12 @@ enum Piece {
     End,
 }
 
-/// What the Owner confirmed before a restore.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RestoreConfirmation {
-    /// Restoring replaces this Home.
     pub confirm: bool,
-    /// The Controller a backup of another Controller came from is retired,
-    /// so it never answers for the restored Home (ADR-0013). Needed only
-    /// for such a backup.
     pub previous_controller_retired: bool,
 }
 
-/// Starts restoring a backup file onto this Controller, replacing the
-/// Home. Owner-only, after the Owner confirms. `key` is needed only when
-/// this Controller doesn't hold the backup's key.
 pub async fn begin_restore(
     home: &Home,
     auth: &AuthenticatedClient,
@@ -558,10 +476,6 @@ pub async fn begin_restore(
     .await
 }
 
-/// Restore a Home: on an unclaimed Controller whose Claim window is open,
-/// instead of the First-Owner claim. `supplied` came sealed to this
-/// Controller in a pairing run. The backup is always another Controller's,
-/// so the Owner must have confirmed that one is retired.
 pub async fn begin_home_restore(
     home: &Home,
     supplied: Option<SuppliedBackupKey>,
@@ -596,7 +510,6 @@ pub(crate) async fn require_claim_window(home: &Home) -> Result<()> {
     }
 }
 
-/// Whether a file restore is being uploaded.
 pub(crate) fn restoring(home: &Home) -> bool {
     home.home_backups
         .upload
@@ -632,11 +545,6 @@ async fn start_upload(
     })
 }
 
-/// One piece of the backup file being restored, from `offset`. `last`
-/// ends the file: its answer comes once the Archiver accepts the archive.
-/// A piece that ends where Core already is was a retry, and changes
-/// nothing. `access_client_id` is the Owner's, or `None` for Restore a
-/// Home on an unclaimed Controller.
 pub async fn upload_restore_piece(
     home: &Home,
     access_client_id: Option<Uuid>,
@@ -683,7 +591,6 @@ pub async fn upload_restore_piece(
     match result {
         Ok(RestoreProgress::Received { received }) => {
             upload.received = received;
-            // Waiting on the Archiver to take the piece isn't idling.
             upload.touched = Instant::now();
             Ok(RestoreProgress::Received { received })
         }
@@ -745,7 +652,6 @@ async fn take_piece(
     } else if let Stage::Streaming { archive, .. } = &upload.stage
         && archive.send(Piece::Data(bytes)).await.is_err()
     {
-        // The Archiver stopped reading: its answer says why.
         return finish(upload).await.and(Err(Error::internal(
             "the Archiver stopped reading the backup",
         )));
@@ -762,11 +668,6 @@ async fn take_piece(
     finish(upload).await
 }
 
-/// Restores an archive as it downloads (a Cloud backup), as if an Owner's
-/// client sent it in pieces: the header picks the key, then the archive
-/// streams to the Archiver. `progress` hears how much has arrived. Answers
-/// once the Archiver accepts it; a download that breaks off fails, and the
-/// Archiver, missing the archive's end, stops nothing.
 pub(crate) async fn restore_from_download(
     home: &Home,
     access_client_id: Option<Uuid>,
@@ -805,7 +706,6 @@ pub(crate) async fn restore_from_download(
     }
 }
 
-/// Refuses on a claimed Controller.
 pub(crate) async fn require_unclaimed(home: &Home) -> Result<()> {
     let claimed = crate::pairing::claim::status(&home.db, Utc::now())
         .await
@@ -819,12 +719,6 @@ pub(crate) async fn require_unclaimed(home: &Home) -> Result<()> {
     Ok(())
 }
 
-/// Refuses a backup whose header names an identity key that isn't its
-/// Controller's (S5). The Archiver refuses the archive unless its signature
-/// verifies under that key, before the Home stops; this makes sure the key
-/// is the Controller's own. A backup of this Controller must name this
-/// Controller's identity key. Another Controller's must name the key its
-/// Controller ID derives from (ADR-0041), which no other key can.
 fn refuse_unknown_signer(home: &Home, header: &BackupKeyHeader) -> Result<()> {
     let own = home.identity.controller_id == header.controller_id;
     let signer_is_its_controller = if own {
@@ -839,9 +733,6 @@ fn refuse_unknown_signer(home: &Home, header: &BackupKeyHeader) -> Result<()> {
     }
 }
 
-/// Refuses a backup from a Release newer than the installed one, from its
-/// header, before the rest of the file is sent. When the Updater can't say
-/// which Release is installed, the Archiver's own check decides.
 async fn refuse_newer_release(home: &Home, platform_version: String) -> Result<()> {
     let updater = home.updater.clone();
     let installed = tokio::task::spawn_blocking(move || updater.status_check())
@@ -866,14 +757,10 @@ async fn refuse_newer_release(home: &Home, platform_version: String) -> Result<(
     Ok(())
 }
 
-/// A Platform version, `0.MINOR.PATCH` or `0.MINOR.PATCH-canary.N`, ordered
-/// by semver precedence as the Updater orders them (`updater::version`,
-/// which ADR-0038 keeps out of Core's reach).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct PlatformVersion {
     minor: u64,
     patch: u64,
-    /// A Release candidate comes before its plain version.
     candidate: CandidateStage,
 }
 
@@ -884,7 +771,6 @@ enum CandidateStage {
 }
 
 impl PlatformVersion {
-    /// `None` for any other form, which leaves the check to the Archiver.
     fn parse(version: &str) -> Option<Self> {
         let number = |text: &str| -> Option<u64> {
             let digits = !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit());
@@ -925,8 +811,6 @@ async fn finish(upload: &mut Upload) -> Result<RestoreProgress> {
         .map_err(|error| archiver_error(&error))
 }
 
-/// Drops a restore nobody sends to any more. The Archiver loses its input
-/// before the end, so it stops nothing.
 fn watch_upload(home: Home, id: Uuid) {
     tokio::spawn(async move {
         loop {
@@ -945,8 +829,6 @@ fn watch_upload(home: Home, id: Uuid) {
     });
 }
 
-/// Reads the pieces Core passes on. A stream that closes without its end
-/// fails, so the Archiver never restores a cut-off archive.
 struct PieceReader {
     pieces: mpsc::Receiver<Piece>,
     current: Vec<u8>,
@@ -981,7 +863,6 @@ impl Read for PieceReader {
     }
 }
 
-/// The last restore's outcome, for an Owner once Core is back.
 pub async fn restore_outcome(
     home: &Home,
     auth: &AuthenticatedClient,
@@ -997,34 +878,18 @@ async fn outcome(home: &Home) -> Result<Option<RestoreOutcome>> {
         .map_err(|error| archiver_error(&error))
 }
 
-/// What the Home a restore replaces hands to the restored one, through the
-/// Archiver.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CarryOver {
-    /// Tells this restore from any other, so the restored Home raises its
-    /// identity epoch for it once.
     restore_id: Uuid,
-    /// The replaced Home's identity epoch, or for another Controller's
-    /// backup the epoch Convex says that Controller runs at, if higher. The
-    /// restored Home moves past it.
     identity_epoch: u64,
     tombstones: Vec<crate::pairing::tombstones::ArchivedAccessClientTombstone>,
-    /// A Restore a Home onto an unclaimed Controller: the restored Home
-    /// tells how it went before anyone signs in ([`home_restore_outcome`]).
     #[serde(default)]
     home_restore: bool,
 }
 
-/// The settings key holding the restore the identity epoch was last raised
-/// for. A backup's own copy never names the restore of that backup.
 const EPOCH_RAISED_FOR_RESTORE_SETTING: &str = "identity_epoch_raised_for_restore";
 
-/// What this Home hands the one a restore of `controller_id`'s backup
-/// makes. For another Controller's backup the restored Home must move past
-/// the epoch that Controller runs at now, which only Convex knows: the
-/// backup may be older than its last restore in place (P3). Refuses rather
-/// than guess when Convex can't say.
 async fn carry_over(home: &Home, controller_id: &str, home_restore: bool) -> Result<Vec<u8>> {
     let retired_epoch = if controller_id == home.identity.controller_id {
         0
@@ -1073,23 +938,10 @@ async fn retired_epoch(home: &Home, controller_id: &str) -> Result<u64> {
         .map_err(|error| unknown(error.to_string()))
 }
 
-/// Applies what the Home a restore replaced handed over. Core runs it at
-/// start, before it serves anyone, and running it again changes nothing.
-///
-/// - Its Access Client tombstones, so an Access Client revoked after the
-///   backup was made stays revoked.
-/// - Unless the restore failed and brought the replaced Home back, a new
-///   identity epoch past both the backup's and the replaced Home's
-///   (ADR-0013): the restored Home is a new Controller instance, and Convex
-///   refuses the one it replaced once the restored Home publishes under it.
-///   Access Clients learn it from the republished Membership routing
-///   projections, or from the signed `retired_epoch` refusal.
 pub async fn keep_after_restore(home: &Home) -> std::result::Result<(), String> {
     keep_after_restore_on(&home.db, &home.archiver).await
 }
 
-/// [`keep_after_restore`], before Core has built its Home: the restored
-/// Core loads its identity at the raised epoch.
 pub async fn keep_after_restore_on(
     db: &crate::DbPool,
     archiver: &Arc<dyn ArchiverControl>,
@@ -1121,19 +973,9 @@ pub async fn keep_after_restore_on(
     .map_err(|error| error.to_string())
 }
 
-/// How often a restored Core asks whether its restore was kept.
 const RESTORE_POLL: Duration = Duration::from_secs(1);
-/// The longest a restore keeps the restored Core running before the
-/// Archiver keeps it or brings the replaced Home back: a little past the
-/// Archiver's ten-minute health gate limit. A restored Core still running
-/// after that was kept, even if the outcome never says so.
 const RESTORE_COMMIT_LIMIT: Duration = Duration::from_secs(11 * 60);
 
-/// Returns once this Core's Home is the one that stays: at once, unless a
-/// restore is still running. The restored Core runs during the Archiver's
-/// health gate, and Convex must not hear of its new identity epoch until the
-/// restore is kept, or a Home brought back after a failed gate would find
-/// itself retired (NEM-147).
 pub async fn until_restore_commits(home: &Home) {
     let started = Instant::now();
     while started.elapsed() < RESTORE_COMMIT_LIMIT {
@@ -1167,17 +1009,11 @@ fn raise_identity_epoch_on(
     Ok(())
 }
 
-/// The last restore's outcome on an unclaimed Controller, where a Restore a
-/// Home that failed brought the unclaimed Controller back, or on the Home a
-/// Restore a Home just brought, which runs during the Archiver's health
-/// gate before it is kept.
 pub async fn home_restore_outcome(home: &Home) -> Result<Option<RestoreOutcome>> {
     require_unclaimed_or_home_restored(home).await?;
     outcome(home).await
 }
 
-/// Refuses on a claimed Controller, unless its Home came from a Restore a
-/// Home: the Owner's client reads how that went before anyone signs in.
 pub(crate) async fn require_unclaimed_or_home_restored(home: &Home) -> Result<()> {
     let Err(refused) = require_unclaimed(home).await else {
         return Ok(());
@@ -1192,9 +1028,6 @@ fn was_home_restore(carry_over: &[u8]) -> bool {
     serde_json::from_slice::<CarryOver>(carry_over).is_ok_and(|carried| carried.home_restore)
 }
 
-/// The error an Owner's client reads for `error`. A newer Release names
-/// itself in `details.platformVersion`, so the client can offer to install
-/// it and try again.
 pub fn archiver_error(error: &ArchiverError) -> Error {
     let message = match error {
         ArchiverError::Busy => "A backup, restore or Update is already running.".to_string(),
@@ -1234,11 +1067,7 @@ fn not_a_backup() -> Error {
     archiver_error(&ArchiverError::NotAnArchive)
 }
 
-// ---- The archive header ----
 
-/// The archive header (ADR-0049) at the start of `prefix`: the key it names
-/// and the Release it was taken on. `None` until the whole header has
-/// arrived.
 fn read_header(prefix: &[u8]) -> Result<Option<(BackupKeyHeader, String)>> {
     use nemu_backup_format::ArchiveError;
     let header = match nemu_backup_format::header_in(prefix) {

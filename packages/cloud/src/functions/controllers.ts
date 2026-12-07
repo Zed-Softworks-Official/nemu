@@ -32,7 +32,6 @@ import {
     internalQuery,
 } from './_generated/server'
 
-/** Maps a refusal to its status and code; anything else is a 500. */
 function refusal(error: unknown, fallback: string): Response {
     const code = errorCode(error)
     const status = code === null ? null : controllerAuthErrorStatus(code)
@@ -40,7 +39,6 @@ function refusal(error: unknown, fallback: string): Response {
     return jsonError(500, fallback)
 }
 
-/** Marks a checked nonce used; false when it already was. */
 export const spendChallenge = internalMutation({
     args: {
         controllerId: v.string(),
@@ -58,11 +56,6 @@ export const spendChallenge = internalMutation({
     },
 })
 
-/**
- * Registers a Controller, or updates the name of one already registered.
- * Only the key a Controller ID was derived from can register it. The HTTP
- * route has checked and spent the nonce.
- */
 export const registerController = internalMutation({
     args: {
         controllerId: v.string(),
@@ -76,8 +69,6 @@ export const registerController = internalMutation({
     handler: async (ctx, args) => {
         const publicKey = decodePublicKey(args.publicKey)
         if (publicKey === null) throw controllerAuthError('malformed')
-        // The signature first, so only the key's holder learns whether the
-        // Controller ID is bound to another key.
         checkRegistrationSignature({
             controllerId: args.controllerId,
             publicKey,
@@ -110,10 +101,6 @@ export const registerController = internalMutation({
     },
 })
 
-/**
- * Checks the signature by the registered key over a spent nonce, and that
- * the instance asking is not one a restore retired.
- */
 export const acceptSessionChallenge = internalMutation({
     args: {
         controllerId: v.string(),
@@ -138,7 +125,6 @@ export const acceptSessionChallenge = internalMutation({
     },
 })
 
-/** Whether a Controller session's instance is one a restore retired. */
 export const isRetired = internalQuery({
     args: {
         controllerId: v.string(),
@@ -153,10 +139,6 @@ const CHALLENGE_CLEANUP_BATCH = 500
 
 const DEREGISTER_BATCH = 500
 
-/**
- * Deletes a batch of the Controller's rows. Returns how many it deleted;
- * fewer than a full batch means none are left.
- */
 export const deregisterBatch = internalMutation({
     args: { controllerId: v.string() },
     returns: v.number(),
@@ -164,10 +146,6 @@ export const deregisterBatch = internalMutation({
         await deleteControllerRows(ctx, args.controllerId, DEREGISTER_BATCH),
 })
 
-/**
- * Forgets used nonces once they have expired, when nobody could use them
- * anyway. Reschedules itself while a full batch remains.
- */
 export const cleanupChallenges = internalMutation({
     args: {},
     returns: v.number(),
@@ -201,9 +179,6 @@ export const listMine = authedQuery({
             pairedAt: v.number(),
         })
     ),
-    // An Account's Homes are the ones whose Controller last said it holds
-    // an active Membership there (NEM-135): Convex keeps no record of its
-    // own, so nothing here can add a Home.
     handler: async (ctx) => {
         const routes = await ctx.db
             .query('membershipRoutes')
@@ -215,8 +190,6 @@ export const listMine = authedQuery({
         const results = []
         for (const route of routes) {
             if (route.state !== 'active') continue
-            // A row under a random ID from before ADR-0041 waits for
-            // `deleteOldFormatControllerIds`.
             if (!isControllerId(route.controllerId)) continue
             const epoch = await currentEpoch(ctx, route.controllerId)
             if (route.identityEpoch !== epoch) continue
@@ -240,7 +213,6 @@ export const listMine = authedQuery({
     },
 })
 
-/** Body: `{ controllerId }`. 200 `{ nonce, expiresAt }`. Stores nothing. */
 export const challengeHttp = httpAction(async (_ctx, req) => {
     const body = await readJson(req)
     if (!body || !isControllerId(body.controllerId)) {
@@ -253,10 +225,6 @@ export const challengeHttp = httpAction(async (_ctx, req) => {
     }
 })
 
-/**
- * Checks a nonce and marks it used, in its own transaction, so it is spent
- * even when the signature that comes with it fails. Null when accepted.
- */
 async function spendBodyNonce(
     ctx: ActionCtx,
     controllerId: string,
@@ -285,13 +253,6 @@ async function mintSession(
     )
 }
 
-/**
- * Body: `{ controllerId, publicKey, name, nonce, signature, identityEpoch? }`,
- * the signature by `publicKey` over the version 2 registration and a nonce
- * from `/controllers/challenge`, and the identity epoch the instance runs at
- * (1 when absent). 200 `{ ok, token, expiresAt }`; 409 `retired_epoch` for
- * an instance a restore retired.
- */
 export const registerHttp = httpAction(async (ctx, req) => {
     const body = await readJson(req)
     if (
@@ -335,13 +296,6 @@ export const registerHttp = httpAction(async (ctx, req) => {
     }
 })
 
-/**
- * Body: `{ controllerId, nonce, signature, identityEpoch? }`, the signature
- * by the registered key over a nonce from `/controllers/challenge`, and the
- * identity epoch the instance runs at (1 when absent). 200
- * `{ token, expiresAt }`; 409 `retired_epoch` for an instance a restore
- * retired.
- */
 export const sessionHttp = httpAction(async (ctx, req) => {
     const body = await readJson(req)
     if (
@@ -376,11 +330,6 @@ export const sessionHttp = httpAction(async (ctx, req) => {
     }
 })
 
-/**
- * Needs a Controller session; no body. Deletes every row the Controller
- * has in this deployment (ADR-0045) and touches no other Controller's.
- * 200 `{ ok: true }`, also when nothing was left to delete.
- */
 export const deregisterHttp = httpAction(
     withControllerSession(async (ctx, _req, controllerId) => {
         try {

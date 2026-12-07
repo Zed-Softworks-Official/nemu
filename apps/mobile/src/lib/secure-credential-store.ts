@@ -15,29 +15,16 @@ import type { HomeSubnetStore } from '~/lib/home-network'
 import type { TypedAddressStore } from '~/lib/local-link-reach'
 import * as SecureStore from '~/lib/secure-store'
 
-/** SecureStore keys allow only alphanumerics, `.`, `-`, and `_`. */
 function secureSegment(value: string): string {
     return value.replace(/[^A-Za-z0-9._-]/g, '_')
 }
 
-/**
- * Everything here is scoped to the signed-in Account: a second Account on the
- * same phone must not inherit the first one's Access Client or Homes.
- */
 function accountKey(accountId: string, name: string): string {
     return `nemu.${secureSegment(accountId)}.${name}`
 }
 
 const { KEY_OPTIONS } = SecureStore
 
-/**
- * This phone's Access Client keys and Access grant, one record per Account
- * and Home, in the Keychain or Keystore. The crypto runs in JS on Hermes;
- * the operating system wraps the stored key bytes.
- *
- * A bearer token an alpha build kept for the Home is deleted when the Home
- * has no keys, so the phone asks to pair again and holds no token.
- */
 export function createSecureAccessClientKeyStore(
     accountId: string
 ): AccessClientKeyStore {
@@ -70,11 +57,6 @@ export function createSecureAccessClientKeyStore(
     }
 }
 
-/**
- * This phone's copy of each Home's Backup key (ADR-0050), kept only while
- * this Account is an Owner there, in the Keychain or Keystore beside the
- * Access Client keys and never in a device backup.
- */
 export function createSecureBackupKeyStore(accountId: string): BackupKeyStore {
     const key = (controllerId: string) =>
         accountKey(accountId, `backup-key.${secureSegment(controllerId)}`)
@@ -88,7 +70,6 @@ export function createSecureBackupKeyStore(accountId: string): BackupKeyStore {
     })
 }
 
-/** The selected Home is an identity reference, kept beside credentials. */
 export type ActiveHomeStore = {
     get(): string | null
     set(controllerId: string): void
@@ -118,7 +99,6 @@ export function createSecureActiveHomeStore(
     }
 }
 
-/** Each Home's remembered subnet: a network hint that stays on this phone. */
 export function createSecureHomeSubnetStore(
     accountId: string
 ): HomeSubnetStore {
@@ -135,7 +115,6 @@ export function createSecureHomeSubnetStore(
     }
 }
 
-/** The IP address typed for each Home: it stays on this phone. */
 export function createSecureTypedAddressStore(
     accountId: string
 ): TypedAddressStore {
@@ -152,7 +131,6 @@ export function createSecureTypedAddressStore(
     }
 }
 
-/** Where each Home's Local link last opened, on this phone. */
 export function createSecureLastHostStore(
     accountId: string
 ): TypedAddressStore {
@@ -208,10 +186,6 @@ export function createSecureUpdateMemoryStore(
     }
 }
 
-/**
- * The last Home list from the cloud: identity references only, so a paired
- * phone can still open its Home and use LAN while the internet is down.
- */
 export type HomeListStore = {
     get(): MobileHome[] | null
     set(homes: MobileHome[]): void
@@ -236,14 +210,6 @@ export function createSecureHomeListStore(accountId: string): HomeListStore {
     }
 }
 
-/**
- * Homes cached from before ADR-0041 name Controller IDs their Controllers
- * have since re-derived. Deletes their keys and drops them from the cached
- * Home list and the active Home, so the phone pairs again. The secure store
- * can't list its keys, so the cached Home list is the index: call this
- * before the list is replaced from the cloud. It rewrites the list before
- * it first awaits.
- */
 export async function forgetOldControllerIds(accountId: string): Promise<void> {
     const homeList = createSecureHomeListStore(accountId)
     const homes = homeList.get() ?? []
@@ -263,7 +229,6 @@ export async function forgetOldControllerIds(accountId: string): Promise<void> {
     }
 }
 
-/** The Automation banners this Account dismissed on this phone (NEM-422). */
 export function createSecureAttentionDismissalStore(
     accountId: string
 ): AttentionDismissalStore {

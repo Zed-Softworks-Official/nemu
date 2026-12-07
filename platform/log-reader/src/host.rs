@@ -9,8 +9,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use crate::{Followed, LogSource, Origin, Recent, Service};
 
 const JOURNAL_CURSOR: &str = "-- cursor: ";
-/// How long Docker or journald may take to read a snapshot. Core waits a
-/// little longer for the reply.
 pub const READ_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub struct HostSource {
@@ -18,12 +16,8 @@ pub struct HostSource {
     read_timeout: Duration,
 }
 
-/// Where a snapshot of a host log ended: the arguments that follow the log
-/// from there.
 pub struct HostCursor {
     resume: Vec<String>,
-    /// Docker's `--since` includes lines stamped exactly at it, so the first
-    /// `count` lines with that `stamp` were already in the snapshot.
     seen: Seen,
 }
 
@@ -112,7 +106,6 @@ fn unix(moment: Duration) -> String {
     format!("{}.{:09}", moment.as_secs(), moment.subsec_nanos())
 }
 
-/// Splits Docker's `--timestamps` stamp from the line it prefixes.
 fn unstamp(line: &str) -> (&str, &str) {
     line.split_once(' ').unwrap_or((line, ""))
 }
@@ -228,8 +221,6 @@ impl LogSource for HostSource {
     }
 }
 
-/// Runs `command` in its own process group, and kills the group if it takes
-/// longer than `timeout`.
 fn bounded(mut command: Command, timeout: Duration) -> Result<Output, String> {
     let child = command
         .stdin(Stdio::null())
@@ -251,7 +242,6 @@ fn bounded(mut command: Command, timeout: Duration) -> Result<Output, String> {
     output.map_err(|error| format!("could not read the log: {error}"))
 }
 
-/// Docker runs `compose` as a child of its CLI, so the whole group goes.
 fn kill_group(group: u32) {
     let Ok(group) = libc::pid_t::try_from(group) else {
         return;

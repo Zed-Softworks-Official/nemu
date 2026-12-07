@@ -69,7 +69,6 @@ describe('Local pairing without a Pairing code (ADR-0039)', () => {
         )
         const sealed = { runId: 'run_1', enc: 'AA', ciphertext: 'AA' }
         assert.deepEqual(sealedPairRequestSchema.parse(sealed), sealed)
-        // The Account comes from the sealed Clerk token, never clear fields.
         assert.equal(
             sealedPairRequestSchema.safeParse({ ...sealed, userId: 'user_1' })
                 .success,

@@ -1,7 +1,3 @@
-/**
- * Which Devices a node is, and their IDs, names and kinds. Ported from the Rust
- * adapter's `map_node`.
- */
 import type { AttributeSnapshot, NodeId } from '../attributes.ts'
 import {
     ATTR_NODE_LABEL,
@@ -25,25 +21,16 @@ import {
 
 export type DeviceKind = 'light' | 'switch' | 'strip'
 
-/** One outlet of a strip: a Component of the strip Device. */
 export interface StripOutlet {
     endpoint: number
     name: string
 }
 
-/** One Nemu Device on a Matter node. */
 export interface EndpointDevice {
-    /**
-     * `{nodeId}` when the node is one Device, else `{nodeId}:{endpoint}`, as the
-     * Rust adapter (and the golden payloads) have it.
-     */
     id: string
     nodeId: NodeId
-    /** The endpoint that is controlled; a strip's first outlet. */
     endpoint: number
-    /** A strip's outlets, one Component each. */
     outlets?: StripOutlet[]
-    /** An endpoint that only measures power and energy, folded into this Device. */
     energyEndpoint?: number
     kind: DeviceKind
     defaultName: string
@@ -79,7 +66,6 @@ export function mapNode(
     const switches = functional
         .filter(([, kind]) => kind === 'switch')
         .map(([endpoint]) => endpoint)
-    // Two or more switches, or metered outlets, and no light are one strip.
     if (switches.length >= 2 && !hasLight) return strip(switches, energyOnly[0])
     if (energyOnly.length >= 2 && !hasLight) return strip(energyOnly)
     const single = functional.length === 1
@@ -101,10 +87,6 @@ export function mapNode(
     })
 }
 
-/**
- * `mapNode`, or for a node it cannot classify, one Device over every endpoint:
- * a switch for one endpoint, else a strip. Ported from `map_node_with_fallback`.
- */
 export function mapNodeWithFallback(
     nodeId: NodeId,
     snapshot: AttributeSnapshot
@@ -128,11 +110,6 @@ export function mapNodeWithFallback(
     return [device]
 }
 
-/**
- * The `{nodeId}:{endpoint}` IDs a node had before its endpoints were folded
- * into one Device, so Core can drop them. Empty unless the node is now one
- * Device with the bare node ID. Ported from `collapsed_legacy_ids`.
- */
 export function collapsedLegacyIds(
     nodeId: NodeId,
     snapshot: AttributeSnapshot
@@ -150,7 +127,6 @@ export function collapsedLegacyIds(
     return endpoints.map((endpoint) => `${nodeId}:${endpoint}`)
 }
 
-/** Whether a set naming this endpoint is for this Device. */
 export function deviceCoversEndpoint(
     device: EndpointDevice,
     endpoint: number
@@ -190,7 +166,6 @@ function endpointKind(
     return hasOnOff ? 'switch' : undefined
 }
 
-/** Controllable endpoints, and endpoints that only measure power and energy. */
 function classify(snapshot: AttributeSnapshot): {
     functional: [number, DeviceKind][]
     energyOnly: number[]

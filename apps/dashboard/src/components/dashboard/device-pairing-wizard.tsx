@@ -370,7 +370,6 @@ function ZigbeePrepareStep({
     )
 }
 
-/** Pairing codes and Wi-Fi credentials never cross Relay (ADR-0034, NEM-63). */
 function MatterNeedsHomeNetwork({ onBack }: { onBack: () => void }) {
     return (
         <Card className="mx-auto w-full max-w-2xl">
@@ -812,9 +811,7 @@ function MatterQrScanButton({ onCode }: { onCode: (code: string) => void }) {
                         onCode(match.rawValue)
                         stopScan()
                     }
-                } catch {
-                    // Frame not ready yet.
-                }
+                } catch {}
             }, 300)
         } catch {
             stopScan()
@@ -835,9 +832,7 @@ function MatterQrScanButton({ onCode }: { onCode: (code: string) => void }) {
                 item.rawValue.toUpperCase().startsWith('MT:')
             )
             if (match) onCode(match.rawValue)
-        } catch {
-            // Unreadable image.
-        }
+        } catch {}
     }
 
     return (

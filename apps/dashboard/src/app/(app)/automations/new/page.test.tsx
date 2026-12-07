@@ -43,7 +43,6 @@ function saveButton(): HTMLElement {
     return screen.getByRole('button', { name: 'Save Automation' })
 }
 
-/** Names it and keeps the action it starts with: the porch light on. */
 async function nameAndAction(user: UserEvent, name = 'Porch on') {
     await user.type(screen.getByLabelText('Name'), name)
     const action = part('Action 1')
@@ -55,7 +54,6 @@ async function nameAndAction(user: UserEvent, name = 'Porch on') {
     )
 }
 
-/** Saves and returns what reached the Controller. */
 async function save(
     user: UserEvent,
     controller: FakeController
@@ -538,7 +536,6 @@ describe('The action editor', () => {
         expect(within(action).getByLabelText('Set On/off')).not.toBeChecked()
         await user.click(within(action).getByLabelText('Set Outlet 2'))
 
-        // Setting an outlet sets only that outlet.
         expect(within(action).getByLabelText('Set Outlet 1')).not.toBeChecked()
         await chooseOption(
             user,

@@ -1,8 +1,3 @@
-/**
- * Seam 2 for Meters: an attribute snapshot in, the canonical publication out.
- * Ported from the Rust adapter's `meters.rs` tests and the power cases in
- * `mapping.rs`, with the same fixtures and expected outputs.
- */
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
@@ -176,9 +171,6 @@ describe('meterPublication', () => {
     })
 
     it('publishes a reset counter as its new absolute value, never a delta', () => {
-        // A Device that rebooted (or a replaced meter) reports a lower
-        // cumulative counter. The envelope carries the absolute reading and
-        // Core starts a new Meter epoch on the decrease (meter_epoch.rs).
         const before = publish(HARNESS_PLUG)
         const after = publish({ ...HARNESS_PLUG, '2/145/1': { energy: 2_000 } })
         assert.equal(
@@ -300,10 +292,6 @@ describe('verifiedPowerMilliwatts', () => {
         assert.equal(verifiedPowerMilliwatts({ '1/6/0': true }, 1), undefined)
     })
 
-    // TODO(NEM-113): the hardware spike has not run, so the root cause of the
-    // live `0 W` defect is unknown. This pins the correct output for a plug
-    // under load in the shape the matter.js session reports it. Confirm it
-    // against the cause once the spike finds it, and add that exact case.
     it('reports nonzero power for a plug under load (0 W regression)', () => {
         const loaded = {
             ...HARNESS_PLUG,

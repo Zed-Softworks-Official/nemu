@@ -17,7 +17,6 @@ import {
 
 export type ListedHome = { controllerId: string; name: string }
 
-/** The line that points the Canary dashboard's Account to its other Homes. */
 export function OtherHomesLink(props: { className?: string }) {
     return (
         <p className={props.className}>
@@ -32,10 +31,6 @@ export function OtherHomesLink(props: { className?: string }) {
     )
 }
 
-/**
- * The Account's Canary Homes, each opened through its own handoff page at
- * the section of `path`.
- */
 export function CanaryHomeList(props: { homes: ListedHome[]; path: string }) {
     return (
         <ItemGroup className="gap-2">
@@ -60,7 +55,6 @@ export function CanaryHomeList(props: { homes: ListedHome[]; path: string }) {
     )
 }
 
-/** Which Canary Home to open, when there is more than one. */
 export function ChooseCanaryHome(props: { homes: ListedHome[]; path: string }) {
     return (
         <main className="flex min-h-svh items-center justify-center bg-background p-6">
@@ -81,10 +75,6 @@ export function ChooseCanaryHome(props: { homes: ListedHome[]; path: string }) {
     )
 }
 
-/**
- * A Home the Canary Convex does not list. It links to the same path on the
- * Stable dashboard and never redirects there, so the two can't loop.
- */
 export function HomeNotOnCanary(props: { path: string }) {
     const otherHost = otherDashboardHost()
     return (

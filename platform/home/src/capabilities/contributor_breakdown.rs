@@ -1,8 +1,3 @@
-//! Downstream contributor rankings for one Home History result.
-//!
-//! The calculation is pure and is not stored. Percentages and Unattributed are
-//! returned only when aligned History proves them. Rankings stay signed and
-//! separate so generation does not cancel consumption.
 
 use chrono::{DateTime, Utc};
 use serde::Serialize;
@@ -26,7 +21,6 @@ pub(crate) enum SeriesProvenance {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BreakdownScope {
     pub(crate) device_key: String,
-    /// Empty for a Device meter. A non-empty path is that Device's Component.
     pub(crate) component_path: Vec<String>,
 }
 
@@ -42,7 +36,6 @@ pub(crate) struct MeterAccuracy {
 pub(crate) struct AlignedBucket {
     pub(crate) start: DateTime<Utc>,
     pub(crate) end: DateTime<Utc>,
-    /// Unknown stays absent. Callers must not substitute zero.
     pub(crate) value: Option<i64>,
     pub(crate) scale: u8,
 }
@@ -73,8 +66,6 @@ pub(crate) enum HomeMeterScope {
     },
 }
 
-/// Device keys a tested adapter profile has proved are disjoint.
-/// Beta does not accept an Owner-authored topology in place of this profile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DisjointDeviceProfile {
     pub(crate) device_keys: Vec<String>,
@@ -85,7 +76,6 @@ pub(crate) struct BreakdownInput {
     pub(crate) quantity: BreakdownQuantity,
     pub(crate) home_scope: HomeMeterScope,
     pub(crate) designation_boundary: bool,
-    /// Every Home-meter Capability that supplied the denominator.
     pub(crate) home_capability_ids: Vec<Uuid>,
     pub(crate) home: BreakdownMeter,
     pub(crate) contributors: Vec<BreakdownMeter>,
@@ -137,8 +127,6 @@ pub(crate) fn device_key(protocol: &str, external_id: &str) -> String {
     format!("{protocol}\u{1}{external_id}")
 }
 
-/// Accuracy from every constraint revision that overlaps the window.
-/// One revision without accuracy makes the meter unusable for percentages.
 pub(crate) fn accuracy_for_window(
     revisions: &[ConstraintRevision],
     start: DateTime<Utc>,
@@ -161,8 +149,6 @@ pub(crate) fn accuracy_for_window(
     conservative_accuracy(&parts)
 }
 
-/// The largest absolute error, relative error, and resolution among meters
-/// that must share one tolerance. Scales are normalized upward.
 pub(crate) fn conservative_accuracy(parts: &[MeterAccuracy]) -> Option<MeterAccuracy> {
     if parts.is_empty() {
         return None;
@@ -1321,7 +1307,6 @@ mod tests {
 
     #[test]
     fn tolerance_clamps_within_bounds_and_omits_unattributed_beyond_them() {
-        // Home bound = 5 absolute + ceil(200 * 10000 / 1_000_000) + ceil(4 / 2) = 5 + 2 + 2.
         let mut home = meter(
             1,
             "home",

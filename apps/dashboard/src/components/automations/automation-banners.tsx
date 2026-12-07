@@ -12,12 +12,6 @@ import { ClockAlertIcon, TriangleAlertIcon, XIcon } from 'lucide-react'
 import Link from 'next/link'
 import { useId, useState } from 'react'
 
-/**
- * Home-wide banners for Automations that went wrong (NEM-422): failed or
- * skipped runs, Automations needing attention, and, for Owners, schedules
- * paused by an untrustworthy clock. Hidden on a Controller without
- * Automations.
- */
 export function AutomationBanners() {
     const [store] = useState(webAttentionDismissalStore)
     const { items, timezone, dismiss } = useAutomationAttention(store)

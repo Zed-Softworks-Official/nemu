@@ -1,4 +1,3 @@
-//! Restoring a Home backup in Maintenance mode (ADR-0049).
 
 use std::cmp::Ordering;
 use std::io::{Read, Seek, SeekFrom};
@@ -16,15 +15,12 @@ use crate::stores::{self, RESTORE_STOPS, STORES};
 
 #[derive(Debug)]
 pub struct RestoreRequest {
-    /// The private Backup key, for this one restore.
     pub key: BackupPrivateKey,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestoreSummary {
-    /// The Release the backup was taken on.
     pub platform_version: String,
-    /// True when the backup came from an older Release and was migrated.
     pub migrated: bool,
 }
 
@@ -32,35 +28,24 @@ pub struct RestoreSummary {
 pub enum RestoreError {
     #[error("an Update, backup or restore is running")]
     Busy,
-    /// The backup is from a newer Release, which must be installed first.
     #[error("the backup is from Release {platform_version}, newer than this Home's")]
     NewerRelease { platform_version: String },
     #[error("the installed Release is not known")]
     ReleaseUnknown,
     #[error(transparent)]
     Archive(#[from] ArchiveError),
-    /// The restore failed and the previous Home is back.
     #[error("the restore failed and the previous Home was brought back: {0}")]
     RolledBack(String),
-    /// The restore could not start; nothing was changed.
     #[error("the restore could not start: {0}")]
     Failed(String),
-    /// The previous Home could not be brought back; Maintenance mode stays
-    /// and the Archiver retries when it next starts.
     #[error("the restore failed and the previous Home could not be brought back: {0}")]
     RollbackFailed(String),
 }
 
-/// A whole archive, kept where it can be read twice: once to authenticate
-/// it, then to restore it.
 pub trait StagedArchive: Read + Seek {}
 
 impl<T: Read + Seek> StagedArchive for T {}
 
-/// Replaces the Home with the backup staged in `input`, in Maintenance
-/// mode. The header, the Release, the key and every chunk are checked
-/// before anything stops. Any failure after that brings the previous Home
-/// back.
 pub fn restore(
     host: &Host<'_>,
     request: RestoreRequest,
@@ -69,9 +54,6 @@ pub fn restore(
     restore_with(host, request, input, &mut || {})
 }
 
-/// [`restore`], calling `accepted` once the header, the Release, the key
-/// and every chunk have passed and just before the Home stops: the last
-/// moment Core can still tell its Owner, because the restore stops Core.
 pub fn restore_with(
     host: &Host<'_>,
     request: RestoreRequest,
@@ -99,8 +81,6 @@ pub fn restore_with(
     accepted();
 
     let before = host.health.before_install();
-    // The journal comes first: a restart that finds it finishes or undoes
-    // the restore, and leaves Maintenance mode.
     write_journal(host.controller_dir, &Journal::default()).map_err(RestoreError::Failed)?;
     if let Err(error) = updater::set_maintenance_flag(host.controller_dir, true) {
         return match remove_journal(host.controller_dir) {
@@ -125,9 +105,6 @@ pub fn restore_with(
     }
 }
 
-/// Finishes a restore the Archiver stopped in the middle of: completes one
-/// that had passed its health gate, and otherwise brings the previous Home
-/// back. Does nothing when no restore was under way.
 pub fn recover_interrupted_restore(host: &Host<'_>) -> Result<(), String> {
     match read_journal(host.controller_dir)? {
         None => Ok(()),
@@ -137,7 +114,6 @@ pub fn recover_interrupted_restore(host: &Host<'_>) -> Result<(), String> {
     }
 }
 
-/// `true` when the backup is from an older Release and will be migrated.
 fn check_release(controller_dir: &Path, backup: &str) -> Result<bool, RestoreError> {
     let installed = updater::installed_release(controller_dir)
         .ok()
@@ -198,7 +174,6 @@ fn replace<R: Read>(
     )
 }
 
-/// Keeps the restored Home: drops what was set aside, leaves Maintenance mode.
 fn finish(host: &Host<'_>) -> Result<(), String> {
     host.database.discard_set_aside()?;
     stores::discard_set_aside(host.controller_dir).map_err(|error| error.to_string())?;
@@ -206,9 +181,6 @@ fn finish(host: &Host<'_>) -> Result<(), String> {
     updater::set_maintenance_flag(host.controller_dir, false)
 }
 
-/// Brings back every store a restore set aside, and the database, then
-/// starts the previous Home and leaves Maintenance mode. Each step does
-/// nothing once done, so a rollback that stopped partway runs again whole.
 fn roll_back(host: &Host<'_>) -> Result<(), String> {
     let dir = host.controller_dir;
     let _ = host.runtime.stop(RESTORE_STOPS);
@@ -227,20 +199,16 @@ fn roll_back(host: &Host<'_>) -> Result<(), String> {
     restart_previous(host)
 }
 
-/// Starts the Home a rollback brought back and leaves Maintenance mode.
 fn restart_previous(host: &Host<'_>) -> Result<(), String> {
     host.runtime.start(RESTART_ORDER)?;
     updater::set_maintenance_flag(host.controller_dir, false)?;
     remove_journal(host.controller_dir)
 }
 
-/// Services in the order a Home starts them.
 const RESTART_ORDER: &[&str] = &["mosquitto", "zigbee2mqtt", "nemu-matter", "nemu-core"];
 const HEALTH_GATE_SECS: u64 = 60;
 const HEALTH_GATE_LIMIT_SECS: u64 = 600;
 
-/// Core, and each adapter that was online before, must stay healthy for a
-/// minute, within ten.
 fn health_gate(host: &Host<'_>, before: HealthView) -> Result<(), String> {
     let zigbee = before.answered && before.zigbee_online;
     let matter = before.answered && before.matter_online;
@@ -270,13 +238,10 @@ fn health_gate(host: &Host<'_>, before: HealthView) -> Result<(), String> {
     }
 }
 
-/// What a restore has set aside, so a restart can finish or undo it.
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Journal {
-    /// The restored Home passed its gate; only cleanup is left.
     committed: bool,
-    /// The previous Home's stores are back; it only needs starting.
     #[serde(default)]
     brought_back: bool,
 }

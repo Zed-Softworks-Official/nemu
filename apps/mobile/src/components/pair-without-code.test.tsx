@@ -1,8 +1,3 @@
-// Pairing, Invitations and First-Owner claims from the screens, over the
-// app's WebSocket Local link (ADR-0044): each address on the fake Home
-// network answers `identify` and opens `ws://<address>:6368/link` to a
-// Controller that signs and seals its handshakes as Core does.
-
 import {
     type AccessClientKeyStore,
     pairOverLocalLink,
@@ -61,10 +56,6 @@ function Session(props: { invitations?: PendingInvitation[] }) {
     )
 }
 
-/**
- * A phone on `network`. mDNS finds `browsed`, every address by default;
- * pairing runs `pairOverLocalLink` on the Local link the phone opens.
- */
 function setup(network: FakeHomeNetwork, browsed?: string[]) {
     const keyStore: AccessClientKeyStore = createMemoryAccessClientKeyStore()
     const typedAddressStore = createMemoryTypedAddressStore()
@@ -87,7 +78,6 @@ function setup(network: FakeHomeNetwork, browsed?: string[]) {
             (browsed ?? network.hosts()).map((host) => ({ host })),
         openLink: network.openLink,
         connectors: {
-            // Once paired, the app's connection needs a fake to settle on.
             ...fakeControllerConnectors(
                 new FakeController({ controllerId: 'paired-home' })
             ),
@@ -122,7 +112,6 @@ async function expectPairedWith(
     const record = await keyStore.load(controller.controllerId)
     expect(record).not.toBeNull()
     if (!record) return
-    // The phone pinned the key that signed its Access grant.
     verifyGrant(
         record.enrollment.grant,
         controller.controllerId,
@@ -372,7 +361,6 @@ describe('Claiming a new Controller', () => {
                 `${GARDEN}: It could not prove it is your Home’s Controller`
             )
         ).toBeTruthy()
-        // Nothing secret was sent once the signed start did not verify.
         expect(impostor.handshakes.map((message) => message.type)).toEqual([
             'startPairing',
         ])
@@ -423,7 +411,6 @@ describe('A Member pairing a new phone', () => {
         await fireEvent.press(
             screen.getByRole('button', { name: 'Lake House' })
         )
-        // No code to type: one tap starts pairing.
         expect(screen.queryByLabelText(/code/i)).toBeNull()
         await fireEvent.press(
             screen.getByRole('button', { name: 'Pair this phone' })
@@ -449,7 +436,6 @@ describe('A Member pairing a new phone', () => {
             controllerId: lake.controllerId,
             name: 'Lake House',
         })
-        // mDNS is blocked for the Lake House's own address.
         const { tree, keyStore, typedAddressStore } = setup(network, [
             STUDIO,
             GARDEN,

@@ -27,17 +27,8 @@ import { colors } from '~/constants/colors'
 import { readMatterCode } from '~/lib/matter-code'
 import { addDeviceHref } from '~/lib/tab-routes'
 
-/**
- * Reads QR codes for the Matter step. The app passes the camera; tests pass
- * a stand-in. Without one, the Matter step takes a typed code only.
- */
 export type CodeScanner = ComponentType<{ onCode: (data: string) => void }>
 
-/**
- * The Devices tab: the Device list, and adding a Device whenever the phone
- * reaches the Controller. Every Membership may commission, with Matter only
- * on the Home network for now (ADR-0034). Adding opens as a sheet above the list.
- */
 export function DevicesTab() {
     const { live } = useHomeControl()
     const router = useRouter()
@@ -69,22 +60,11 @@ const MATTER_STAGES: Record<string, string> = {
     connected: 'Connected',
 }
 
-/**
- * Commission a Matter or Zigbee Device, then name it and choose its Room.
- * The phone hands the pairing code to the Controller, which stays the Matter
- * commissioner and fabric authority. Cancelling, or closing the sheet, stops
- * it on the Controller.
- *
- * The sheet stays open while the connection is re-checked, moves between LAN
- * and Relay, or drops, so commissioning the Controller already started is
- * picked up again once it is back.
- */
 export function AddDeviceSheet({
     Scanner,
     onClose,
 }: {
     Scanner?: CodeScanner
-    /** Unmounts this sheet, which stops commissioning on the Controller. */
     onClose: () => void
 }) {
     const { status } = useHomeControl()
@@ -207,7 +187,6 @@ function AddDeviceSteps({
             )
         }
         if (pairingKind === 'matter' && pairing.matterNeedsHomeNetwork) {
-            // Also reached when the phone leaves the Home network mid-flow.
             return (
                 <View className="gap-3">
                     <MatterNeedsHomeNetwork />
@@ -301,7 +280,6 @@ function AddDeviceSteps({
     )
 }
 
-/** Pairing codes and Wi-Fi credentials never cross Relay (ADR-0034, NEM-63). */
 function MatterNeedsHomeNetwork() {
     return (
         <Text accessibilityRole="alert" className="text-sm leading-relaxed">
@@ -328,7 +306,6 @@ function MatterCodeStep({
     const typed = readMatterCode(entry)
 
     function scanned(data: string) {
-        // The camera keeps reading; nothing scanned now is sent later.
         if (!reachable) return
         const reading = readMatterCode(data)
         if (reading.ok) onCode(reading.code)
@@ -462,7 +439,6 @@ const STEP_MARK: Record<StepState, string> = {
     upcoming: '○',
 }
 
-/** Every commissioning step, with the ones reached so far marked. */
 function CommissioningSteps({ progress }: { progress: CommissioningProgress }) {
     return (
         <View accessibilityLabel="Commissioning steps" className="gap-1">

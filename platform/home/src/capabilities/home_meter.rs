@@ -1,9 +1,3 @@
-//! Owner-designated Home meter periods.
-//!
-//! A designation names the Capabilities that define future Home results.
-//! Periods are immutable: closing one sets `effective_until` and leaves the
-//! capability ids in place. Readable designation rows and History stay on the
-//! Controller. This module does not write them to Convex.
 
 #![expect(
     clippy::redundant_field_names,
@@ -23,7 +17,6 @@ use crate::members::require_owner;
 use crate::pairing::members::find_member_by_user_id;
 use crate::state::Home;
 
-/// Closing a period touches only this column.
 pub(crate) fn close_period_sql() -> &'static str {
     "UPDATE home_meter_designation_periods \
      SET effective_until = $1 \
@@ -323,8 +316,6 @@ fn validate_selection(
     })
 }
 
-/// Device removal closes the active designation for that Device. Observations,
-/// rollups, and already closed periods stay.
 pub(crate) fn clear_active_designation(
     open: &DesignationPeriod,
     protocol: &str,
@@ -354,8 +345,6 @@ pub(crate) fn clear_active_designation(
     })
 }
 
-/// The same returning Capability ids can open a new period. A different meter
-/// stays undesignated. An open designation is left alone.
 pub(crate) fn restore_returning_identity(
     periods: &[DesignationPeriod],
     protocol: &str,

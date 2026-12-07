@@ -1,7 +1,3 @@
-// Privacy check (NEM-131): a sealed Relay envelope has room for routing
-// metadata and opaque sealed parts only. A bearer token, a Local session or
-// an Access grant cannot ride along in the clear, because every envelope
-// schema refuses fields it does not name.
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 

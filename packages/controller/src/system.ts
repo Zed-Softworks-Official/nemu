@@ -1,8 +1,3 @@
-/**
- * How every Control surface shows a System status reading, so the dashboard
- * and mobile word and colour the same reading the same way. Each surface maps
- * a level to its own styles.
- */
 import {
     ApiError,
     type LoggedService,
@@ -32,15 +27,12 @@ export const serviceStatusLabel: Record<ServiceStatus, string> = {
     down: 'Down',
 }
 
-/** The Controller clock's Trustworthy time (ADR-0048), as a System status fact. */
 export type TrustworthyTimeFact = {
     value: string
     level: 'ok' | 'warning'
-    /** What it means for the Home, when it needs saying. */
     note: string | null
 }
 
-/** How every surface words Trustworthy time; `null` for a Controller that predates it. */
 export function trustworthyTimeFact(
     trustworthy: boolean | undefined
 ): TrustworthyTimeFact | null {
@@ -54,10 +46,6 @@ export function trustworthyTimeFact(
           }
 }
 
-/**
- * What every surface says when a restore retired this Controller (NEM-480),
- * or `null` when it hasn't, or the Controller predates saying so.
- */
 export function replacedNotice(replaced: boolean | undefined): string | null {
     return replaced
         ? 'This Controller was replaced: its Home was restored onto another Controller, so it no longer reaches Nemu’s cloud.'
@@ -77,15 +65,12 @@ const SERVICE_LABELS: Record<string, string> = {
     convexLink: 'Convex link',
 }
 
-/** Whether the service runs as a process, so has a Service log. */
 export function hasServiceLog(service: string): service is LoggedService {
     return loggedServiceSchema.safeParse(service).success
 }
 
-/** The most lines a Service log view keeps while tailing; older ones drop off. */
 export const SERVICE_LOG_MAX_LINES = 2_000
 
-/** Why a Service log couldn't be shown, as each surface words it. */
 export type ServiceLogFailure =
     | 'ownerRequired'
     | 'logReaderUnavailable'
@@ -109,7 +94,6 @@ export function serviceLogFailureOf(error: unknown): ServiceLogFailure {
     }
 }
 
-/** A service this client doesn't know yet still shows, under its own name. */
 export function serviceLabel(service: string): string {
     const known = SERVICE_LABELS[service]
     if (known) return known
@@ -117,7 +101,6 @@ export function serviceLabel(service: string): string {
     return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
-/** The reading as text, or null when the Controller could not measure it. */
 export function formatReading(reading: Reading): string | null {
     return reading.value === null
         ? null
@@ -148,12 +131,10 @@ export function formatValue(value: number, unit: Reading['unit']): string {
     }
 }
 
-/** How long since `since`, an instant the protocol schema checked. */
 export function formatSince(since: string, now: number): string {
     return formatDuration(Math.max(0, (now - Date.parse(since)) / 1000))
 }
 
-/** How old readings taken at `readAt` are, as "3 min ago". */
 export function formatReadingAge(readAt: number, now: number): string {
     const seconds = (now - readAt) / 1000
     return seconds < 60

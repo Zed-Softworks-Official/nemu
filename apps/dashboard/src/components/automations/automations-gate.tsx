@@ -24,23 +24,16 @@ import {
     useRef,
 } from 'react'
 
-/** The Home's timezone and location, which editors and run times need. */
 export type HomeClock = HomeTimeAndPlace
 
 const HomeClockContext = createContext<HomeClock | null>(null)
 
-/** The Home timezone and location; only inside `AutomationsGate`. */
 export function useHomeClock(): HomeClock {
     const clock = useContext(HomeClockContext)
     if (!clock) throw new Error('useHomeClock needs an AutomationsGate')
     return clock
 }
 
-/**
- * Calls `onEvent` for every push that calls for reading the Automation list
- * again (`rereadsAutomationList`). Pushes carry ids only, so handlers read
- * again.
- */
 export function useAutomationEvents(onEvent: (event: DeviceEvent) => void) {
     const { connection } = useController()
     const handler = useRef(onEvent)
@@ -58,13 +51,6 @@ export function failureText(error: unknown): string {
     return error instanceof Error ? error.message : String(error)
 }
 
-/**
- * Shows its children only when the connected Controller announces
- * Automations, with the Home timezone and location read for them. The
- * session is read again on every new connection, so everything inside
- * mounts afresh and reads again after a reconnect, catching pushes lost
- * while away.
- */
 export function AutomationsGate({ children }: { children: ReactNode }) {
     const session = useControllerSession()
     if (session === null) {

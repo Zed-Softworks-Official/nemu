@@ -1,4 +1,3 @@
-/** The broker connection, over mqtt.js, with the Rust adapter's session settings. */
 import mqtt, { type MqttClient } from 'mqtt'
 import type { Config } from '../config.ts'
 import type { Log } from '../log.ts'
@@ -6,7 +5,6 @@ import type { MqttTransport } from './bus.ts'
 import { SUBSCRIPTIONS } from './topics.ts'
 
 export interface MqttConnection extends MqttTransport {
-    /** Called on every (re)connect, once the subscriptions are in place. */
     onConnect(listener: () => void | Promise<void>): void
     close(): Promise<void>
 }

@@ -19,9 +19,6 @@ pub struct ApplyUpdateResponse {
     pub(crate) started: bool,
 }
 
-/// Reads Release status for any active Owner or Member, and brings the
-/// Canary Convex registration in line with it.
-/// Home network and Relay both use this.
 pub async fn read_release_status(
     state: &Home,
     auth: &AuthenticatedClient,
@@ -35,9 +32,6 @@ pub async fn read_release_status(
     Ok(followed(state, status).await)
 }
 
-/// Reads the Release status the Updater knows without the channel manifest,
-/// for any active Owner or Member, and brings the Canary Convex registration
-/// in line with it. Home network and Relay both use this.
 pub async fn read_local_release_status(
     state: &Home,
     auth: &AuthenticatedClient,
@@ -63,9 +57,6 @@ fn read_error(error: ForwardError) -> Error {
     }
 }
 
-/// Forwards an Owner install to the Updater and records it in the Audit log.
-/// Home network and Relay both use this. A Member is refused. With
-/// `confirmed`, nothing starts unless the channel still serves that Release.
 pub async fn install_release(
     state: &Home,
     auth: &AuthenticatedClient,
@@ -95,9 +86,6 @@ pub async fn install_release(
     Ok(ApplyUpdateResponse { started: true })
 }
 
-/// Forwards an Owner rollback to the Updater and records it in the Audit log.
-/// Home network and Relay both use this. A Member is refused. There is no
-/// second confirmation step.
 pub async fn rollback_release(
     state: &Home,
     auth: &AuthenticatedClient,
@@ -114,18 +102,6 @@ pub async fn rollback_release(
     Ok(ApplyUpdateResponse { started: true })
 }
 
-/// Switches the Release channel for an Owner and, once the Updater has
-/// switched, records it in the Audit log. A refused switch records nothing.
-/// Home network and Relay both use this. A Member is refused.
-///
-/// The Canary Convex registration follows the channel (ADR-0045). A switch
-/// from Stable to Canary registers with the Canary Convex and publishes
-/// every projection there before the Updater is asked, and is refused,
-/// leaving the Home on Stable, when that fails. A switch to Stable leaves it
-/// after the Updater switches. When the Updater answers with an error, the
-/// Home leaves only if the Updater then reports Stable: it may have refused
-/// a Home already on Canary, or switched without its answer arriving. The
-/// reply comes once all of this is done.
 pub async fn switch_release_channel(
     state: &Home,
     auth: &AuthenticatedClient,
@@ -171,7 +147,6 @@ pub async fn switch_release_channel(
     Ok(outcome)
 }
 
-/// The Release channel the Updater reports now, read without the manifest.
 async fn current_channel(state: &Home) -> Result<std::result::Result<String, ForwardError>> {
     ask_updater(state, |updater| {
         updater
@@ -182,7 +157,6 @@ async fn current_channel(state: &Home) -> Result<std::result::Result<String, For
     .await
 }
 
-/// Registers with the Canary Convex the Canary manifest names.
 async fn join_canary_convex(state: &Home) -> Result<()> {
     let site_url = ask_updater(state, |updater| {
         updater.canary_convex_site_url(ReleaseChannel::Canary)
@@ -210,10 +184,6 @@ fn canary_registration_failed(message: &str) -> Error {
     Error::service_unavailable("canary_registration_failed", message)
 }
 
-/// Opens a browser's Updater link (ADR-0044) for any active Owner or Member.
-/// The Updater answers the offer, and Core signs that answer with the
-/// Controller identity key, which vouches for it: the browser trusts the
-/// Updater's link only because Core signed it.
 pub async fn open_updater_link(
     state: &Home,
     auth: &AuthenticatedClient,
@@ -237,9 +207,6 @@ pub async fn open_updater_link(
     ))
 }
 
-/// Runs `call` against the Updater on a blocking thread. Updater calls are
-/// blocking socket calls, and some wait on a manifest fetch, so they stay
-/// off the async workers.
 async fn ask_updater<T: Send + 'static>(
     state: &Home,
     call: impl FnOnce(&dyn UpdaterControl) -> T + Send + 'static,

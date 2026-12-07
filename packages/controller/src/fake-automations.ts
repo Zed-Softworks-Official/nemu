@@ -1,9 +1,3 @@
-/**
- * The Automation side of a `FakeController` (NEM-410): Automations, runs, the
- * attention summary, the Home timezone and the Home location, with the
- * Controller's refusal codes from the wire contract. Runs finish at once;
- * script each action's Command outcome with `actionOutcome`.
- */
 import {
     type AccountRef,
     ApiError,
@@ -34,7 +28,6 @@ import {
     type TriggerInput,
 } from '@nemu/protocol'
 
-/** What the fake needs from its Controller. */
 export type FakeAutomationHost = {
     devices(): Device[]
     role(): SessionRole
@@ -51,11 +44,6 @@ function now(): string {
     return new Date().toISOString()
 }
 
-/**
- * Now, or just after `previous` when that is not earlier: each change gets
- * a new `updatedAt`, as Core's microsecond clock gives it, so a client can
- * compare versions by it.
- */
 function changedAfter(previous: string): string {
     const at = Date.now()
     const before = Date.parse(previous)
@@ -71,7 +59,6 @@ function knownTimezone(timezone: string): boolean {
     }
 }
 
-/** Now as `YYYY-MM-DDTHH:MM` on the clock of `timezone`. */
 function localNow(timezone: string): string {
     const parts = Object.fromEntries(
         new Intl.DateTimeFormat('en-CA', {
@@ -137,40 +124,24 @@ function runOutcome(actions: ActionOutcome[]): RunOutcome {
 }
 
 export class FakeAutomations {
-    /** The Home timezone, or null when never set. */
     timezone: string | null = null
-    /** A timezone change waiting for the next local midnight. */
     nextTimezone: HomeTimezone['next'] = null
-    /** When a timezone change applies. Core uses the next local midnight. */
     nextLocalMidnight: () => string = () => {
         const midnight = new Date()
         midnight.setUTCHours(24, 0, 0, 0)
         return midnight.toISOString()
     }
     location: HomeLocation | null = null
-    /** Set while Time triggers are paused for an untrustworthy clock. */
     schedulesPaused: { since: string | null } | null = null
-    /** The caller, as Core records creators, editors and Run now. */
     caller: AccountRef = { accountId: 'account-1', name: 'Fake Account' }
     membershipId = 'membership-1'
-    /** Scripts each action's final Command outcome. Defaults to confirmed. */
     actionOutcome: (action: {
         deviceId: string
         payload: Record<string, unknown>
     }) => ActionOutcome = () => ({ outcome: 'confirmed', errorCode: null })
-    /**
-     * Set to refuse saves the fake can't judge, like a field the Device
-     * doesn't accept (`field_not_settable`).
-     */
     saveRefusal: ((input: AutomationInput) => ApiError | null) | null = null
-    /**
-     * Each Device's state fields, by Device id. A Device not here gets an
-     * on/off `state` when it reports one, as Core describes a switch.
-     */
     readonly stateFields = new Map<string, StateField[]>()
-    /** Automation, timezone and location requests that reached the Controller. */
     readonly requests: Array<{ type: string; via: 'lan' | 'relay' }> = []
-    /** Commands Automation runs sent, in order. */
     readonly commands: Array<{
         deviceId: string
         payload: Record<string, unknown>
@@ -178,22 +149,15 @@ export class FakeAutomations {
     }> = []
 
     private readonly automations = new Map<string, Automation>()
-    /** Each Automation's runs, newest first. */
     private readonly runs = new Map<string, AutomationRun[]>()
     private readonly host: FakeAutomationHost
 
-    /** Set while pushes are lost, as when Core falls behind. */
     private dropping = false
 
     constructor(host: FakeAutomationHost) {
         this.host = host
     }
 
-    /**
-     * Makes `change` without its pushes reaching clients, as when Core's
-     * watches fall behind, then tells clients so with `homeEventsMissed`
-     * (NEM-440).
-     */
     losePushes<T>(change: () => T): T {
         this.dropping = true
         try {
@@ -208,7 +172,6 @@ export class FakeAutomations {
         if (!this.dropping) this.host.emit(event)
     }
 
-    /** Every Automation, as `listAutomations` orders them. */
     list(): AutomationSummary[] {
         return [...this.automations.values()]
             .sort(
@@ -267,7 +230,6 @@ export class FakeAutomations {
         return structuredClone(automation)
     }
 
-    /** Run now: skips conditions, sends every action, and finishes at once. */
     runNow(automationId: string): AutomationRun {
         const automation = this.require(automationId)
         const at = now()
@@ -321,11 +283,6 @@ export class FakeAutomations {
         })
     }
 
-    /**
-     * Records a run as the engine would, newest first, and pushes it when
-     * final. Use it to script skipped or late runs.
-     * @internal
-     */
     recordRun(run: AutomationRun): AutomationRun {
         this.require(run.automationId)
         const runs = this.runs.get(run.automationId) ?? []
@@ -366,7 +323,6 @@ export class FakeAutomations {
         }
     }
 
-    /** The attention summary for the caller's role (wire contract). */
     attention(): AutomationAttention {
         const items: AttentionItem[] = []
         const schedules = [...this.automations.values()].some(
@@ -380,8 +336,6 @@ export class FakeAutomations {
         }
         const runItems: (AttentionItem & { at: string })[] = []
         const needs: AttentionItem[] = []
-        // Core orders by name, ignoring case, then id; runs at the same
-        // instant keep that order.
         const byName = [...this.automations.values()].sort(
             (a, b) =>
                 compare(a.name.toLowerCase(), b.name.toLowerCase()) ||
@@ -489,7 +443,6 @@ export class FakeAutomations {
         return { ...rounded }
     }
 
-    /** Clears the location; sun Automations then need attention. */
     clearLocation(): void {
         this.requireOwner()
         if (this.location === null) return
@@ -531,7 +484,6 @@ export class FakeAutomations {
             id,
             name: input.name.trim(),
             enabled: input.enabled,
-            // Saving a valid Automation clears what needed attention.
             needsAttention: null,
             createdBy: origin.createdBy,
             lastEditedBy: this.caller,
@@ -603,10 +555,6 @@ export class FakeAutomations {
         if (refusal) throw refusal
     }
 
-    /**
-     * Turning on an Automation whose only triggers are one-offs that have
-     * passed is refused, as Core does (story 14).
-     */
     private refuseOneOffsPassed(triggers: readonly TriggerInput[]): void {
         if (this.timezone === null || triggers.length === 0) return
         const current = localNow(this.timezone)
@@ -623,7 +571,6 @@ export class FakeAutomations {
         }
     }
 
-    /** `above` and `below` compare numbers, as Core checks (NEM-437). */
     private refuseThresholdOnText(input: AutomationInput): void {
         const watched = [...input.triggers, ...input.conditions].flatMap(
             (part) => (part.kind === 'state' ? [part] : [])
@@ -672,17 +619,11 @@ export class FakeAutomations {
         })
     }
 
-    /**
-     * Marks an Automation as needing attention, as Core does when a Device
-     * is removed.
-     * @internal
-     */
     markNeedsAttention(automationId: string, needs: NeedsAttention): void {
         this.require(automationId).needsAttention = structuredClone(needs)
         this.changed(automationId, 'updated')
     }
 
-    /** Every Device's state fields, as `listDeviceStateFields` lists them. */
     deviceStateFields(): DeviceStateFields[] {
         return this.host.devices().map((device) => ({
             deviceId: device.id,
