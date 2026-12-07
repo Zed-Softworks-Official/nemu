@@ -18,6 +18,9 @@ curve25519-dalek.workspace = true
 diesel.workspace = true
 hkdf.workspace = true
 libc.workspace = true
+# The Archiver ships as a bare host binary and the host has no libpq (Postgres
+# runs in Docker), so compile libpq in. It only talks to 127.0.0.1, so no TLS.
+pq-sys = { workspace = true, features = ["bundled_without_openssl"] }
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
