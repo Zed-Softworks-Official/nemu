@@ -70,8 +70,6 @@ pub use publish::{
 
 use version::PlatformVersion;
 
-/// Home data file under the Controller directory. A Release may replace stack
-/// files; it does not replace this file.
 pub const INSTALLED_RELEASE_FILE: &str = "updater/installed-release.json";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,12 +88,10 @@ impl ReleaseChannel {
     }
 }
 
-/// The verified Release the Home could install now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AvailableRelease {
     pub platform_version: String,
-    /// From the signed manifest. `None` when it was published without notes.
     pub release_notes: Option<String>,
 }
 
@@ -105,24 +101,14 @@ pub struct ReleaseStatus {
     pub platform_version: String,
     pub channel: ReleaseChannel,
     pub newer_release_available: bool,
-    /// Present exactly when `newer_release_available` is true.
     pub available_release: Option<AvailableRelease>,
-    /// True while an install or rollback holds maintenance.
     pub maintenance_mode: bool,
-    /// True when a Rollback snapshot is on disk. It stays until the next Release
-    /// replaces it.
     pub rollback_snapshot_available: bool,
-    /// True when a rollback could not finish. Maintenance stays until a later
-    /// rollback retry, and the failed Release is not applied again.
     pub rollback_stuck: bool,
-    /// The Update running now.
     #[serde(default)]
     pub update: Option<Update>,
-    /// How the last Update ended, until the next one starts.
     #[serde(default)]
     pub last_update_result: Option<UpdateResult>,
-    /// The Canary Convex site URL from the last verified Canary manifest.
-    /// Always `None` on Stable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub canary_convex_site_url: Option<String>,
 }
@@ -134,32 +120,20 @@ pub struct StoredRelease {
     pub channel: Option<ReleaseChannel>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub platform_version: Option<String>,
-    /// Home data. A Release does not overwrite this. Missing means one hour.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hourly_check_seconds: Option<u64>,
-    /// Unix seconds of the last hourly check. Missing means the check is due.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_hourly_check: Option<u64>,
-    /// Digests of the Release that was committed. A failed gate does not write these.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub services: Vec<crate::manifest::ServiceImage>,
-    /// Build identity of the committed Release. An Updater older than 0.1.3
-    /// ignores this, and drops it when it writes the file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build_identity: Option<String>,
-    /// Platform version left by a rollback. The snapshot copy of this file does
-    /// not carry it; rollback writes it again after that copy is restored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub declined_platform_version: Option<String>,
-    /// From the last verified manifest of the stored channel, while it is
-    /// Canary. An Updater older than this field drops it when it writes the
-    /// file; the next verified manifest restores it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub canary_convex_site_url: Option<String>,
 }
 
-/// The Canary Convex site URL a verified manifest of `channel` gives the
-/// Home. Stable never has one, whatever its manifest says.
 pub(crate) fn canary_convex_on(
     channel: ReleaseChannel,
     manifest: &ReleaseManifest,
@@ -182,13 +156,10 @@ pub enum StatusError {
     Manifest(String),
 }
 
-/// Orders two Platform versions by semver precedence. `None` when either is
-/// not a Platform version.
 pub fn compare_platform_versions(a: &str, b: &str) -> Option<std::cmp::Ordering> {
     Some(PlatformVersion::parse(a)?.cmp(&PlatformVersion::parse(b)?))
 }
 
-/// The installed Release home data. `None` before the first install.
 pub fn installed_release(controller_dir: &Path) -> Result<Option<StoredRelease>, StatusError> {
     read_stored_release(controller_dir)
 }
@@ -221,13 +192,6 @@ pub(crate) fn write_stored_release(
     std::fs::write(path, bytes).map_err(|error| StatusError::Write(error.to_string()))
 }
 
-/// Reports the installed Release and whether the stored channel has a newer one.
-///
-/// A newer Release is a verified manifest on that channel that
-/// `release_is_eligible` accepts. Otherwise it is [`local_status`].
-/// The `release_key` is the release-signing public key, not the
-/// Controller identity key. `:canary` and `:latest` are not consulted.
-/// Verification failure leaves Home data and stack files unchanged.
 pub fn status(
     controller_dir: &Path,
     manifests: &dyn ManifestHost,
@@ -247,11 +211,6 @@ pub fn status(
     Ok(report)
 }
 
-/// Reports the installed Release without reaching the network, so it never
-/// offers a newer one.
-///
-/// A Home with no stored channel is recorded as Stable. The Platform version
-/// is whatever Home data already holds; this does not invent one.
 pub fn local_status(controller_dir: &Path) -> Result<ReleaseStatus, StatusError> {
     installed_status(controller_dir).map(|(_, report)| report)
 }
@@ -314,11 +273,6 @@ fn newer_manifest_on_channel(
         }))
 }
 
-/// The one rule for status, the hourly check, an Owner install, and a channel
-/// switch. The Release must be newer than the installed version and than a
-/// version the Home declined, and must not carry a build the Home declined.
-/// A Home running a Release candidate does not take a Hotfix Release, which
-/// may be older code than the candidate.
 pub(crate) fn release_is_eligible(
     controller_dir: &Path,
     stored: &StoredRelease,

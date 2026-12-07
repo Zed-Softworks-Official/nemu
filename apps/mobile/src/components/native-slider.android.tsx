@@ -12,7 +12,6 @@ const CLEAR = {
     disabledInactiveTrackColor: 'transparent',
 } as const
 
-/** A Compose Slider. See `native-slider.tsx`. */
 export function NativeSlider({
     label,
     valueText,

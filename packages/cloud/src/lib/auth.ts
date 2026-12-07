@@ -20,16 +20,9 @@ export type ControllerIdentity = {
     controllerId: string
     tokenIdentifier: string
     issuer: string
-    /** The identity epoch the session's Controller instance runs at. */
     identityEpoch: number
 }
 
-/**
- * The identity epoch a Controller session states (NEM-147). Convex passes
- * a custom top-level JWT claim through `getUserIdentity()` under its own
- * name, a number staying a number: checked against a local Convex backend
- * with a session `mintControllerSession` signed (NEM-481).
- */
 function sessionIdentityEpoch(identity: UserIdentity): number {
     return parseIdentityEpoch(identity.identityEpoch) ?? INITIAL_IDENTITY_EPOCH
 }
@@ -75,20 +68,12 @@ export async function requireControllerIdentity(
     }
 }
 
-/**
- * The Controller an HTTP request's Controller session names, or null when
- * the request carries none (an Account's session is not one).
- */
 export async function sessionControllerId(
     ctx: Pick<ActionCtx, 'auth'>
 ): Promise<string | null> {
     return (await sessionController(ctx))?.controllerId ?? null
 }
 
-/**
- * The Controller an HTTP request's Controller session names and the
- * identity epoch it states, or null when the request carries none.
- */
 export async function sessionController(
     ctx: Pick<ActionCtx, 'auth'>
 ): Promise<{ controllerId: string; identityEpoch: number } | null> {
@@ -100,10 +85,6 @@ export async function sessionController(
     }
 }
 
-/**
- * The Account an HTTP request's session names, or null when it carries none
- * (a Controller session is not one).
- */
 export async function sessionAccountId(
     ctx: Pick<ActionCtx, 'auth'>
 ): Promise<string | null> {

@@ -6,7 +6,6 @@ import {
     otherDashboardStayUrl,
 } from '~/lib/channel-handoff'
 
-/** A step of a Channel handoff still under way. */
 export function HandoffProgress(props: { children: React.ReactNode }) {
     return (
         <output className="block text-center text-muted-foreground text-sm">
@@ -46,10 +45,6 @@ function failureMessage(failed: HandoffFailure, otherHost: string): string {
     }
 }
 
-/**
- * Where a Channel handoff that could not pair this dashboard ends: pairing
- * on the Home network, or the other dashboard without a redirect back.
- */
 export function HandoffFallback(props: { failed: HandoffFailure }) {
     const { failed } = props
     const otherHost = otherDashboardHost()

@@ -1,10 +1,5 @@
 import { bestPlan, type Plan, planForSlug } from './plans'
 
-// Clerk webhooks (NEM-462) are signed the Svix (Standard Webhooks) way:
-// HMAC-SHA256 over `${svix-id}.${svix-timestamp}.${body}` with the secret
-// after `whsec_`, base64, sent as space-separated `v1,<signature>` entries.
-
-/** How far a webhook's timestamp may be from now. */
 export const WEBHOOK_TOLERANCE_MS = 5 * 60 * 1000
 
 function base64Bytes(text: string): Uint8Array<ArrayBuffer> | null {
@@ -22,7 +17,6 @@ function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
     return diff === 0
 }
 
-/** Whether the request carries a valid, fresh signature over `body`. */
 export async function verifyWebhook(
     secret: string,
     headers: Headers,
@@ -60,7 +54,6 @@ export async function verifyWebhook(
         const [version, signature] = entry.split(',', 2)
         if (version !== 'v1' || !signature) continue
         const given = base64Bytes(signature)
-        // Check every entry, so the time taken says nothing about which.
         if (given && constantTimeEqual(given, expected)) valid = true
     }
     return valid
@@ -71,13 +64,11 @@ export type PlanEvent =
           kind: 'plan'
           accountId: string
           plan: Plan
-          /** When Clerk created the event, Unix milliseconds. */
           eventAt: number
       }
     | {
           kind: 'forget'
           accountId: string
-          /** When Clerk created the deletion event, Unix milliseconds. */
           eventAt: number
       }
     | { kind: 'ignored' }
@@ -95,10 +86,6 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isEventTime = (value: unknown): value is number =>
     typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 
-/**
- * What a Clerk event says about an Account's Plan, or null when it is not
- * an event of the shape its type promises.
- */
 export function planEvent(event: unknown): PlanEvent | null {
     if (!isRecord(event) || typeof event.type !== 'string') return null
     const data = event.data

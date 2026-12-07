@@ -1,7 +1,3 @@
-// The Home backup clear-header vectors (ADR-0049) that
-// `platform/backup-format` reads too, so the TypeScript and Rust readers of
-// a backup's header cannot drift apart (S11).
-
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { describe, it } from 'node:test'

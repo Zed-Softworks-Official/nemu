@@ -31,14 +31,12 @@ function browserIn(timezone: string) {
     })
 }
 
-/** Shows once the session has been read, whatever it announced. */
 function FeaturesRead() {
     return useControllerFeature('automations') === null ? null : (
         <p>Features read</p>
     )
 }
 
-/** Shows the transport in use and probes again on demand. */
 function Reconnect() {
     const { status, reprobe } = useController()
     return (
@@ -222,7 +220,6 @@ describe.each([
         expect(
             (screen.getByLabelText('Longitude') as HTMLInputElement).value
         ).toBe('2.29')
-        // Filling the form sends nothing until the Owner saves.
         expect(controller.automations.location).toBeNull()
         vi.unstubAllGlobals()
     })
@@ -317,7 +314,6 @@ describe.each([
         fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
         await screen.findByText('via offline')
 
-        // Changed while away: the push is lost with the connection.
         controller.automations.timezone = 'Asia/Tokyo'
         controller.automations.location = { latitude: 35.68, longitude: 139.69 }
         controller.lanReachable = lanReachable
@@ -341,7 +337,6 @@ describe.each([
         expect(await screen.findByText('Europe/London')).toBeTruthy()
         const requests = controller.automations.requests.length
 
-        // Changed while the link was down: the push never arrived.
         controller.automations.timezone = 'Asia/Tokyo'
         fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
 

@@ -170,7 +170,6 @@ describe('Settings page', () => {
         expect(
             screen.getByText('Invite someone to this home')
         ).toBeInTheDocument()
-        // Pairing needs no code any more (ADR-0039).
         expect(
             screen.queryByText('Add a device with a code')
         ).not.toBeInTheDocument()
@@ -325,7 +324,6 @@ describe('Settings page', () => {
         expect(
             within(people).queryByText(/still open with the old key/)
         ).toBeNull()
-        // Rows follow the Members' order: Ada, Cleo, Ben.
         const removeCleo = within(people).getAllByRole('button', {
             name: 'Remove',
         })[1]
@@ -369,7 +367,6 @@ describe('Settings page', () => {
         ).toBeNull()
         first.unmount()
 
-        // Another Owner's device demoted Cleo meanwhile.
         controller.rotateBackupKey()
         renderWithController(<SettingsPage />, controller)
 
@@ -419,7 +416,6 @@ describe('Settings page', () => {
                 'access-client-laptop',
             ])
         )
-        // Every request carried this browser's keys, never a token.
         expect(new Set(controller.presentedAccessClientIds)).toEqual(
             new Set([DASHBOARD_ACCESS_CLIENT_ID])
         )
@@ -719,11 +715,9 @@ describe('Settings page', () => {
         expect(
             within(people).getByText('ada@example.com · member')
         ).toBeInTheDocument()
-        // A Member can only remove themselves.
         expect(
             within(people).getAllByRole('button', { name: 'Remove' })
         ).toHaveLength(1)
-        // Every active Membership can read the installed Release (NEM-95).
         expect(await screen.findByText('2026.11.0')).toBeInTheDocument()
         expect(
             screen.getByText('Stable', { selector: 'p' })

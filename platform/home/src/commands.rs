@@ -59,9 +59,6 @@ impl CommandError {
     }
 }
 
-/// A Command the ledger has settled: `confirmed`, `failed` (with the
-/// `error_code` saying why, such as `dispatch_expired`) or `unconfirmed`.
-/// A Command first confirmed can later be failed by its adapter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FinalCommandOutcome {
     pub command_id: String,
@@ -104,13 +101,6 @@ fn stored_result(row: CommandRow) -> Result<CommandOutcome, CommandError> {
     }
 }
 
-/// Single command executor used by HTTP, WebSocket, and Relay.
-///
-/// The Command id is admitted to the ledger before MQTT publication. A retry
-/// returns the stored outcome and does not publish again.
-/// New Commands are not admitted in Maintenance mode, which only an Update
-/// or a Home restore holds. A Home backup does not.
-/// A Command still inside its retention window is a retry, not a new admission.
 pub(crate) fn admit_new_command(
     maintenance_mode: bool,
     retained_command: bool,
@@ -122,9 +112,6 @@ pub(crate) fn admit_new_command(
     }
 }
 
-/// `chain_depth` is how many Automation runs led to this Command (ADR-0047):
-/// 0 for a person's direct control. The state report that confirms the
-/// Command carries it on to the Device state changes.
 pub async fn execute_set(
     state: &Home,
     command_id: &str,
@@ -182,7 +169,6 @@ async fn publish_and_record(
     device: &Device,
     row: &CommandRow,
 ) -> Result<CommandOutcome, CommandError> {
-    // A backup pauses an adapter while it copies its store (ADR-0049).
     let protocol = device_protocol(device);
     state
         .backup_activity
@@ -232,7 +218,6 @@ async fn publish_and_record(
     }
 }
 
-/// The adapter stayed paused past the Command's dispatch window.
 async fn expire(
     state: &Home,
     device: &Device,
@@ -255,8 +240,6 @@ async fn expire(
     Err(CommandError::Failed(EXPIRED.to_string()))
 }
 
-/// Confirms the Commands the Device had accepted. Returns the chain depth the
-/// Device's new state inherits from them: the deepest one, or 0.
 pub(crate) async fn confirm_device(state: &Home, device_id: Uuid) -> u8 {
     match ledger::confirm_accepted(&state.db, device_id, Utc::now()).await {
         Ok(confirmed) => {
@@ -276,8 +259,6 @@ pub(crate) async fn confirm_device(state: &Home, device_id: Uuid) -> u8 {
     }
 }
 
-/// The adapter could not carry out a Command. Ends it as `failed` and tells
-/// connected clients, so nobody waits for a confirmation that cannot come.
 pub async fn fail_device_command(state: &Home, device_id: Uuid, command_id: &str) {
     match ledger::fail_from_adapter(&state.db, command_id, device_id, Utc::now()).await {
         Ok(Some(row)) => {
@@ -294,8 +275,6 @@ pub async fn fail_device_command(state: &Home, device_id: Uuid, command_id: &str
     }
 }
 
-/// Ends Commands whose dispatch window or confirmation deadline has passed
-/// by `now`, and forgets those past retention.
 pub async fn sweep(state: &Home, now: chrono::DateTime<Utc>) -> Result<(), String> {
     for row in ledger::sweep(&state.db, now).await? {
         announce(state, &row);
@@ -303,7 +282,6 @@ pub async fn sweep(state: &Home, now: chrono::DateTime<Utc>) -> Result<(), Strin
     Ok(())
 }
 
-/// Broadcasts the final outcome of a Command the ledger just settled.
 fn announce(state: &Home, row: &CommandRow) {
     let Some(outcome) = row.outcome_kind() else {
         return;
@@ -316,7 +294,6 @@ fn announce(state: &Home, row: &CommandRow) {
     });
 }
 
-/// Republish unexpired Commands that were admitted before a restart.
 pub async fn resume_pending(state: &Home, device: &Device) {
     let pending = match ledger::claim_pending(&state.db, device.id, Utc::now()).await {
         Ok(rows) => rows,

@@ -12,7 +12,6 @@ import { View } from 'react-native'
 import type { NativePickerProps } from '~/components/native-picker'
 import { Text } from '~/components/ui/text'
 
-/** A SwiftUI menu Picker. See `native-picker.tsx`. */
 export function NativePicker({
     label,
     options,
@@ -20,8 +19,6 @@ export function NativePicker({
     disabled,
     onChange,
 }: NativePickerProps) {
-    // SwiftUI moves its own selection on tap. Remounting returns it to
-    // `selected`, which stays the value the caller holds.
     const [generation, setGeneration] = useState(0)
     return (
         <View className="min-h-11 flex-row items-center justify-between gap-3">

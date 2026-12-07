@@ -6,14 +6,8 @@ import type { CodeScanner } from '~/components/add-device'
 import { Button } from '~/components/ui/button'
 import { Text } from '~/components/ui/text'
 
-/** Seconds before the same QR code is read again after a rejected scan. */
 const RESCAN_MS = 2_000
 
-/**
- * Scans QR codes with the phone camera for Matter commissioning. Kept apart
- * from the commissioning flow so tests can replace it, and so typed codes
- * work without a camera.
- */
 export const CameraCodeScanner: CodeScanner = ({ onCode }) => {
     const [permission, requestPermission] = useCameraPermissions()
     const last = useRef<{ data: string; at: number } | null>(null)

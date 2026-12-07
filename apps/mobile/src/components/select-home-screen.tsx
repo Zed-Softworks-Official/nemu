@@ -12,17 +12,12 @@ import { colors } from '~/constants/colors'
 
 const StyledSafeAreaView = styled(SafeAreaView)
 
-/** A pending Invitation, as the Controller signed it (NEM-135). */
 export type PendingInvitation = {
     controllerId: string
     invitationId: string
     homeName: string
 }
 
-/**
- * Pending Invitations to Homes this Account is not a Member of yet. Joining
- * pairs this phone on the Home's network; the Invitation is the approval.
- */
 function Invitations(props: { invitations: PendingInvitation[] }) {
     const { homes, joinHome } = useHomeSession()
     const open = props.invitations.filter(

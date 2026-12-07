@@ -39,7 +39,6 @@ function home(role: 'owner' | 'member' = 'owner') {
     })
 }
 
-/** What a tail told its listener. */
 function watching() {
     const seen = {
         lines: [] as string[],

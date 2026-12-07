@@ -1,17 +1,3 @@
-/**
- * Service: runs the request flows and keeps the published inventory in step
- * with the fabric. It speaks to Matter only through the session interface and
- * to Core only through the MQTT bus.
- *
- * Device state is published only from what a Device reports, never from what
- * was requested, so a Command is confirmed only once the Device confirms it.
- *
- * Devices come back after a restart from the fabric in the data directory, and
- * names, meter identities and Capability IDs from the stores beside it
- * (ADR-0014). A Home backup quiesces the adapter by pausing its container
- * (ADR-0013). Every store is written atomically, so the paused data directory
- * is a consistent copy.
- */
 import type { CommissioningStep, DeviceState } from '@nemu/protocol'
 import type { NodeId } from './attributes.ts'
 import {
@@ -44,14 +30,12 @@ import type { MqttBus, Online } from './mqtt/bus.ts'
 import { type Incoming, type Payload, transactionOf } from './mqtt/topics.ts'
 import { NameStore } from './stores/names.ts'
 
-/** Names given by rename, by Device ID. `NameStore` persists them. */
 export interface Names {
     get(id: string): string | undefined
     set(id: string, name: string): void
     retainOnly(keep: ReadonlySet<string>): void
 }
 
-/** Whether an `endpoint/cluster/attribute` key is a descriptor limit. */
 function isLimitPath(key: string): boolean {
     const [, cluster, attribute] = key.split('/').map(Number)
     return (
@@ -62,18 +46,12 @@ function isLimitPath(key: string): boolean {
 }
 
 export class Service {
-    /** Device ID to its Device. */
     #devices = new Map<string, EndpointDevice>()
-    /** Last state published per Device ID, to skip unchanged republishes. */
     #published = new Map<string, string>()
-    /** Last availability published per Device ID. */
     #availability = new Map<string, Online>()
-    /** Nodes being removed: their reports and reachability are ignored. */
     #removed = new Set<NodeId>()
     #commissioning: AbortController | undefined
-    /** The last step the commissioning in progress reached. */
     #reached: CommissioningStep = 'discovering'
-    /** Legacy Device IDs already announced as gone. */
     #leaves = new Set<string>()
 
     constructor(
@@ -92,12 +70,6 @@ export class Service {
         )
     }
 
-    /**
-     * Indexes the fabric's nodes and publishes the inventory. First, each of
-     * `goneDeviceIds` (Devices on the Rust adapter's fabric, NEM-121) leaves
-     * the Home as a removed Device does, unless a node on this fabric has
-     * that ID now.
-     */
     async start(goneDeviceIds: readonly string[] = []): Promise<void> {
         for (const nodeId of this.session.nodeIds()) this.#index(nodeId)
         for (const id of goneDeviceIds)
@@ -105,10 +77,6 @@ export class Service {
         await this.publishInventory()
     }
 
-    /**
-     * Tells Core a Device left (it tombstones it, ADR-0017) and clears its
-     * retained topics.
-     */
     async #announceGone(id: string): Promise<void> {
         await this.bus.event({
             type: 'device_leave',
@@ -123,13 +91,11 @@ export class Service {
             await this.bus.clearRetained(topic)
     }
 
-    /** Retained `bridge/devices`, then every Device's state and availability. */
     async publishInventory(): Promise<void> {
         await this.#publishDescriptors()
         for (const device of this.#devices.values()) {
             await this.#publishState(device, true)
             await this.#publishMeter(device, false)
-            // Unknown reachability (not yet connected) keeps the Rust answer.
             const online =
                 this.session.reachable(device.nodeId) === false
                     ? 'offline'
@@ -168,7 +134,6 @@ export class Service {
             return
         }
         const code = typeof payload.code === 'string' ? payload.code.trim() : ''
-        // An unreadable code gets the Rust adapter's answer for a missing one.
         if (!code || !this.session.isPairingCode(code)) {
             await this.bus.respond('commission', transaction, {
                 status: 'error',
@@ -179,7 +144,6 @@ export class Service {
         const wifi = wifiOf(payload)
         const attempt = new AbortController()
         this.#commissioning = attempt
-        // Acknowledge first: commissioning takes seconds, and over BLE 20–40 s.
         await this.bus.respond('commission', transaction, { status: 'ok' })
         this.#reached = 'discovering'
         await this.#progress('looking', 'Looking for your device')
@@ -232,11 +196,6 @@ export class Service {
         }
     }
 
-    /**
-     * The Rust adapter's `publish_progress`: both events, in this order. Then
-     * the stage's Protocol-neutral step on `bridge/commissioning`, which
-     * carries only the step.
-     */
     async #progress(stage: ProgressStage, message: string): Promise<void> {
         await this.bus.event({
             type: 'commission_progress',
@@ -253,11 +212,6 @@ export class Service {
         )
     }
 
-    /**
-     * The failed step on `bridge/commissioning`, then the Rust adapter's
-     * failed interview with its Owner-facing message. The step goes first so
-     * an Access Client has it when the failure ends its pairing view.
-     */
     async #interviewFailed(error: string, failed: FailedStep): Promise<void> {
         await this.bus.commissioning({ status: 'failed', ...failed })
         await this.bus.event({
@@ -273,20 +227,13 @@ export class Service {
         })
     }
 
-    /** Like the Rust adapter, rename sends no response. */
     async #rename(payload: Payload): Promise<void> {
         const { from, to } = payload
         if (typeof from !== 'string' || typeof to !== 'string' || !to) return
-        // Stored first, so a published name is never lost to a crash.
         this.names.set(from, to)
         await this.publishInventory()
     }
 
-    /**
-     * Removes the Device's node from the inventory at once, then from the
-     * fabric: decommissioned when it answers, forgotten when it does not, so a
-     * dead Device can't stay in the Home.
-     */
     async #remove(payload: Payload): Promise<void> {
         const transaction = transactionOf(payload)
         const id = payload.id
@@ -317,7 +264,6 @@ export class Service {
         })
     }
 
-    /** The Rust adapter's `drop_node`. */
     async #dropNode(nodeId: NodeId): Promise<void> {
         for (const device of this.#devicesOf(nodeId)) {
             const { id } = device
@@ -327,7 +273,6 @@ export class Service {
             await this.#announceGone(id)
             this.meters.forget(id)
         }
-        // Keep the names of the remaining Devices and their strip outlets.
         const keep = new Set(this.#devices.keys())
         for (const device of this.#devices.values())
             for (const outlet of device.outlets ?? [])
@@ -336,15 +281,9 @@ export class Service {
         await this.publishInventory()
     }
 
-    /**
-     * Offline when a node stops answering. When it answers again it is read
-     * afresh and the whole inventory is republished, as the Rust adapter does
-     * on recovery.
-     */
     async #onReachability(nodeId: NodeId, reachable: boolean): Promise<void> {
         if (this.#removed.has(nodeId)) return
         const devices = this.#devicesOf(nodeId)
-        // A node still being commissioned is published when that finishes.
         if (devices.length === 0) return
         if (!reachable) {
             for (const device of devices)
@@ -357,7 +296,6 @@ export class Service {
         if (this.#reindex(nodeId) || recovered) await this.publishInventory()
     }
 
-    /** Re-maps a node and says whether its Devices changed. */
     #reindex(nodeId: NodeId): boolean {
         const before = JSON.stringify(this.#devicesOf(nodeId))
         this.#index(nodeId)
@@ -385,8 +323,6 @@ export class Service {
         const { actions, ignored } = commandsForSet(payload)
         if (ignored.length > 0)
             this.log.info(`ignored set keys: ${ignored.join(', ')}`)
-        // Keep going after a failure, so one outlet of a strip does not stop
-        // the others, and report the first one.
         let failure: { error: unknown } | undefined
         for (const endpoint of targetEndpoints(device, payload)) {
             for (const action of actions) {
@@ -416,7 +352,6 @@ export class Service {
                 },
             })
         }
-        // No state here: the Device's report publishes it (#onAttributes).
     }
 
     async #onAttributes(
@@ -424,8 +359,6 @@ export class Service {
         changes: AttributeChanges
     ): Promise<void> {
         if (this.#removed.has(nodeId)) return
-        // A placeholder (a node restored before its attributes were stored)
-        // becomes its real Devices with the first report that maps.
         if (
             this.#devicesOf(nodeId).some(isPlaceholder) &&
             this.#reindex(nodeId)
@@ -438,21 +371,13 @@ export class Service {
         for (const device of [...this.#devices.values()]) {
             if (device.nodeId !== nodeId) continue
             indexed = true
-            // A meter report republishes the unchanged state too, as Rust's
-            // `publish_state` does (golden plug-load-changes).
             await this.#publishState(device, freshMeter)
             await this.#publishMeter(device, freshMeter)
         }
-        // New brightness or color temperature limits change the descriptor.
         if (indexed && Object.keys(changes).some(isLimitPath))
             await this.#publishDescriptors()
     }
 
-    /**
-     * Stores the Capability IDs Core assigned. Like the Rust adapter, they are
-     * stamped from the next fresh reading on: the unchanged envelope is not
-     * republished (golden quirk 4). The Device state is, as in Rust.
-     */
     async #capabilityIds(deviceId: string, payload: Payload): Promise<void> {
         if (!this.meters.assign(deviceId, payload)) return
         const device = this.#devices.get(deviceId)
@@ -510,11 +435,6 @@ export class Service {
             this.#published.set(device.id, serialised)
     }
 
-    /**
-     * Maps a node's snapshot to its Devices, replacing what it was before. A
-     * node in the fabric always has at least a placeholder Device, so one that
-     * failed late in commissioning still shows up in the Home.
-     */
     #index(nodeId: NodeId): void {
         for (const [id, device] of this.#devices) {
             if (device.nodeId === nodeId) this.#devices.delete(id)
@@ -522,14 +442,12 @@ export class Service {
         const snapshot = this.session.snapshot(nodeId)
         if (!snapshot) return
         for (const device of mapNodeOrPlaceholder(nodeId, snapshot)) {
-            // A strip outlet's name is stored as `{nodeId}#{endpoint}`, as in Rust.
             for (const outlet of device.outlets ?? []) {
                 const name = this.names.get(outletKey(nodeId, outlet.endpoint))
                 if (name) outlet.name = name
             }
             this.#devices.set(device.id, device)
         }
-        // Per-endpoint IDs a strip folded in leave, once each, as in Rust.
         for (const id of collapsedLegacyIds(nodeId, snapshot)) {
             if (this.#leaves.has(id)) continue
             this.#leaves.add(id)
@@ -541,7 +459,6 @@ export class Service {
     }
 }
 
-/** Home Wi-Fi from a commission request, as the Rust adapter read it. */
 function wifiOf(payload: Payload): WifiCredentials | undefined {
     const ssid =
         typeof payload.wifiSsid === 'string' ? payload.wifiSsid.trim() : ''
@@ -551,7 +468,6 @@ function wifiOf(payload: Payload): WifiCredentials | undefined {
     return { ssid, password }
 }
 
-/** The name-store key of a strip outlet, the Rust adapter's `{nodeId}#{endpoint}`. */
 function outletKey(nodeId: NodeId, endpoint: number): string {
     return `${nodeId}#${endpoint}`
 }

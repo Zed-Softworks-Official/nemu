@@ -12,31 +12,25 @@ pub const SNAPSHOT_MAX_BYTES: usize = 256 * 1024;
 const LINES_TO_SPOT_TRUNCATION: usize = SNAPSHOT_MAX_LINES + 1;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// New lines from a service, until `stop` is called or the service's log ends.
 pub struct Followed {
     pub lines: Box<dyn Iterator<Item = String> + Send>,
     pub stop: Box<dyn FnOnce() + Send>,
 }
 
-/// A service's most recent lines, and where they end.
 pub struct Recent<C> {
     pub lines: Vec<String>,
     pub end: C,
 }
 
 pub trait LogSource: Send + Sync {
-    /// A place between two lines of a service's log.
     type Cursor: Send;
 
-    /// The most recent `limit` lines, oldest first, written at or after
-    /// `since` (Unix seconds) when it is set.
     fn recent(
         &self,
         service: Service,
         since: Option<u64>,
         limit: usize,
     ) -> Result<Recent<Self::Cursor>, String>;
-    /// Every line written after `after`, then each new line as it is written.
     fn follow(&self, service: Service, after: Self::Cursor) -> Result<Followed, String>;
 }
 
@@ -79,8 +73,6 @@ enum Reply {
 }
 
 impl Reply {
-    /// Docker's and journald's own output may name Devices, so it stays in
-    /// the Log reader's journal, which is redacted when read.
     fn source_unavailable(service: Service, detail: &str) -> Self {
         eprintln!("log-reader: could not read the {service:?} log: {detail}");
         Self::error(
@@ -145,8 +137,6 @@ pub fn handle_connection<S: LogSource>(stream: UnixStream, source: &S) {
     }
 }
 
-/// The snapshot, where it ends, and the redactor that read it, which goes on
-/// to redact whatever follows.
 fn read_snapshot<S: LogSource>(
     source: &S,
     request: &Request,
@@ -164,7 +154,6 @@ struct Appended {
     line: String,
 }
 
-/// Follows from where the snapshot ends, so no line is sent twice or lost.
 fn snapshot_then_follow<S: LogSource>(
     source: &S,
     request: &Request,

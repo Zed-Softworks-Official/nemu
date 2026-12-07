@@ -1,28 +1,3 @@
-//! The Membership routing outbox (ADR-0005, NEM-133).
-//!
-//! Membership authority stays on the Controller; Convex holds only a routing
-//! projection, which it uses to decide which Accounts, and which of their
-//! Access Clients, may post Relay envelopes for this Home. Every change to
-//! whether an Account holds an active Membership lands in
-//! `membership_routing_outbox` from a trigger on `members`, and every Access
-//! Client paired or revoked under an active Membership from a trigger on
-//! `access_clients`, in the same transaction as the change. That covers
-//! pairing, accepting an Invitation, revoking an Access Client, removing a
-//! Member, Leaving a Home and anything else that writes those tables. An
-//! active projection names the Membership's Access Clients as they are when
-//! it is signed, so a later row never names fewer than are current.
-//!
-//! [`crate::pairing::outbox`] signs each row with the Controller's Ed25519
-//! identity key ([`crate::relay_crypto::projection`]) and publishes it,
-//! retrying until Convex acknowledges it. When the identity epoch changes (a
-//! restored Home), or the first time a Controller runs this code (alpha
-//! Memberships that predate the outbox), it first enqueues an `active` row
-//! for every active Membership, so Convex and the Access Clients learn the
-//! new epoch.
-//!
-//! A projection names the Membership's role as it is when signed, so Convex
-//! can tell the Home's Owners (ADR-0050). A role change under an active
-//! Membership republishes it, from a trigger on `members`.
 
 use std::future::Future;
 
@@ -38,12 +13,8 @@ use crate::relay_crypto::projection::{
 };
 use crate::state::Home;
 
-/// The identity epoch whose full set of active Memberships is already in
-/// the outbox.
 pub const ROUTING_EPOCH_SETTING: &str = "membership_routing_epoch";
 
-/// Where signed Membership routing projections go: Convex, or a fake in
-/// tests.
 pub trait ProjectionSink: Send + Sync {
     fn publish(
         &self,
@@ -70,11 +41,7 @@ struct PendingRow {
 
 pub struct PendingChange {
     row: PendingRow,
-    /// The Membership's Access Clients now, newest first up to
-    /// [`MAX_ROUTED_ACCESS_CLIENTS`], sorted by ID. Empty when ended.
     access_client_ids: Vec<String>,
-    /// The Membership's role now. A Membership already deleted was ended,
-    /// and an ended one names `member`, since it grants nothing.
     role: MembershipRoutingRole,
 }
 
@@ -122,7 +89,6 @@ fn routing_state(state: &str) -> Option<MembershipRoutingState> {
     }
 }
 
-/// The Membership routing outbox.
 pub struct RoutingOutbox;
 
 impl Outbox for RoutingOutbox {
@@ -240,8 +206,6 @@ impl Outbox for RoutingOutbox {
     }
 }
 
-/// Signs and publishes up to one batch of pending routing changes.
-/// The tests' entry point; Core publishes through [`outbox::run_publisher`].
 #[cfg_attr(not(test), allow(dead_code))]
 pub async fn publish_pending(state: &Home, sink: &impl ProjectionSink) -> Result<usize, String> {
     outbox::publish_pending::<RoutingOutbox>(state, ConvexDeployment::Production, sink).await

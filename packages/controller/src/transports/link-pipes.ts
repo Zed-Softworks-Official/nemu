@@ -6,10 +6,8 @@ import {
 } from './link-frames.ts'
 import type { AttachLinkPipe } from './local-link.ts'
 
-/** The largest message Core accepts on a link, as Core's own limit. */
 export const MAX_LINK_MESSAGE_BYTES = 32 * 1024 * 1024
 
-/** The part of an open `RTCDataChannel` a Local link uses. */
 export type LinkDataChannel = {
     send(data: Uint8Array<ArrayBuffer>): void
     close(): void
@@ -20,7 +18,6 @@ export type LinkDataChannel = {
     addEventListener(type: 'close', listener: () => void): void
 }
 
-/** The part of an open `WebSocket` a Local link uses. */
 export type LinkWebSocket = {
     send(data: string): void
     close(): void
@@ -39,11 +36,6 @@ function bytesOf(data: unknown): Uint8Array | null {
     return null
 }
 
-/**
- * A browser's data channel as a Local link: each message is split into
- * frames of at most 64 KB, and Core's frames are joined back into whole
- * messages. A frame that breaks the format closes the link.
- */
 export function dataChannelPipe(channel: LinkDataChannel): AttachLinkPipe {
     return (events) => {
         const reassembler = new FrameReassembler(MAX_LINK_MESSAGE_BYTES)
@@ -84,7 +76,6 @@ export function dataChannelPipe(channel: LinkDataChannel): AttachLinkPipe {
     }
 }
 
-/** The app's WebSocket as a Local link: one text message per message. */
 export function webSocketPipe(socket: LinkWebSocket): AttachLinkPipe {
     return (events) => {
         let open = true

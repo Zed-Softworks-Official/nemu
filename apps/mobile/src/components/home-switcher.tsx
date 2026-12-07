@@ -7,10 +7,6 @@ import { useHomeSession } from '~/components/home-session'
 import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 
-/**
- * The active Home, opening a list of the Account's Homes to switch to, or
- * Home selection to add one. `onDone` runs after either.
- */
 export function HomeSwitcher(props: { onDone: () => void }) {
     const { homes, activeHome, selectHome, switchHome } = useHomeSession()
     const [open, setOpen] = useState(false)

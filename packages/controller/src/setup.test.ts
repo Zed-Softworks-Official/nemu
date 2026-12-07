@@ -175,7 +175,6 @@ for (const via of ['lan', 'relay'] as const) {
             )
             const devices = await connection.getDevices()
             assert.equal(devices.find((d) => d.id === 'lamp')?.roomId, 'den')
-            // As in Core, the destination is checked before the Room exists.
             await assert.rejects(connection.deleteRoom('gone', 'gone'), {
                 code: 'invalid_destination',
             })

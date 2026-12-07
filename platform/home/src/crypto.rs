@@ -6,9 +6,6 @@ use sha2::{Digest, Sha256};
 
 const CONTROLLER_ID_LABEL: &[u8] = b"nemu-controller-id-v1";
 
-/// The Controller ID derived from the Controller's first Ed25519 identity
-/// key (ADR-0041). `@nemu/protocol` relay-crypto has the TypeScript twin;
-/// both are pinned by the `controllerId` wire vector.
 pub fn derive_controller_id(public_key: &[u8; 32]) -> String {
     let digest = Sha256::digest(crate::relay_crypto::wire::lv_cat(&[
         CONTROLLER_ID_LABEL,
@@ -59,8 +56,6 @@ impl ControllerKeypair {
     }
 }
 
-/// The Controller's X25519 key. Access Clients encrypt Relay requests to it
-/// (ADR-0001) and pin its public half during pairing (ADR-0037).
 #[derive(Clone)]
 pub struct ControllerEncryptionKey {
     pub secret_key: [u8; 32],

@@ -1,5 +1,3 @@
-//! The host Archiver (ADR-0049). `nemu-archiver.service` runs it with no
-//! arguments. The Controller directory is `NEMU_DIR`, default `/opt/nemu`.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -9,7 +7,6 @@ use archiver::daemon::{HostSource, SOCKET_PATH, discard_staged_restores, serve};
 use archiver::{Host, Postgres, recover_interrupted_backup, recover_interrupted_restore};
 use updater::{DockerComposeRuntime, HttpCoreHealth, SystemClock};
 
-/// The real host the daemon's jobs run against.
 struct Controller {
     dir: PathBuf,
     runtime: DockerComposeRuntime,

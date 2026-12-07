@@ -13,16 +13,6 @@ import {
     verified,
 } from './projections'
 
-// Signed Invitation projections (ADR-0005, NEM-135). The Controller is the
-// only Invitation authority: an Invitation is its pending Member. Convex
-// keeps the latest signed projection per Invitation, checked against the
-// Controller's registered key, and lists the pending ones to the invitee by
-// email. Nothing here makes, revokes or accepts an Invitation.
-
-/**
- * Stores an Invitation projection the session Controller signed, if it is
- * newer than the one held for its Invitation.
- */
 export async function publishInvitation(
     ctx: MutationCtx,
     signed: unknown,
@@ -65,11 +55,6 @@ export type PendingInvitation = {
     homeName: string
 }
 
-/**
- * The pending Invitations for this email. One from before a restore (an
- * older identity epoch than the Home's Memberships) is no longer the
- * Controller's, so it is left out.
- */
 export async function pendingInvitationsFor(
     ctx: QueryCtx,
     email: string

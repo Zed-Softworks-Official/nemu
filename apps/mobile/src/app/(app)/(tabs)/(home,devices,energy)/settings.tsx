@@ -13,7 +13,6 @@ import { ScreenHeader } from '~/components/screen-header'
 const StyledSafeAreaView = styled(SafeAreaView)
 
 export default function SettingsScreen() {
-    // One role read for every Owner-only part of Settings.
     return (
         <MembershipRoleProvider>
             <View className="flex-1 bg-background">

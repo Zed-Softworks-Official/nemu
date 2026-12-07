@@ -1,8 +1,3 @@
-// Pairing and First-Owner claims over a Local link (ADR-0044): the browser's
-// WebRTC link is set up through a fake Convex setup mailbox whose answer
-// Core signs, and the pairing runs as handshakes on that link to a fake
-// Controller that pairs with the same rules as Core.
-
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 import { verifyGrant } from '@nemu/protocol/relay-crypto'
@@ -139,7 +134,6 @@ describe('A First-Owner claim over a Local link', () => {
             controller.handshakes.map((message) => message.type),
             ['startPairing', 'pair']
         )
-        // The pairing token crossed the link only sealed.
         assert.equal(
             JSON.stringify(controller.handshakes).includes(TOKEN),
             false
@@ -198,7 +192,6 @@ describe('A First-Owner claim over a Local link', () => {
             state.phase === 'failed' ? state.reason : null,
             'controller_id_mismatch'
         )
-        // Nothing reached the Controller, and nothing secret was made.
         assert.deepEqual(controller.handshakes, [])
         assert.deepEqual(run.tokens, [])
         assert.equal(await run.keyStore.load(controller.controllerId), null)

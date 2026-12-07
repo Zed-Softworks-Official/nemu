@@ -66,10 +66,6 @@ export interface Broker extends Stoppable {
     url: string
 }
 
-/**
- * Mosquitto on a free local port: `MATTER_HARNESS_MQTT_URL` when set, else a
- * `mosquitto` binary on PATH, else the eclipse-mosquitto image in Docker.
- */
 export async function startBroker(runDir: string): Promise<Broker> {
     const external = process.env.MATTER_HARNESS_MQTT_URL
     if (external) return { url: external, stop: async () => {} }
@@ -107,11 +103,6 @@ export async function startBroker(runDir: string): Promise<Broker> {
     }
 }
 
-/**
- * Resolves once the broker answers an MQTT CONNECT. An accepted TCP connection
- * is not enough: Docker's userland proxy accepts on the published port before
- * Mosquitto listens in the container, then resets the connection.
- */
 export async function waitForBroker(
     url: string,
     timeoutMs = 20_000
@@ -119,7 +110,6 @@ export async function waitForBroker(
     const deadline = Date.now() + timeoutMs
     while (Date.now() < deadline) {
         try {
-            // allowRetries false: a close before CONNACK rejects instead of hanging.
             const client = await mqtt.connectAsync(
                 url,
                 {
@@ -150,13 +140,6 @@ const MATTERJS_ADAPTER = new URL(
     import.meta.url
 ).pathname
 
-/**
- * The adapter under test. `MATTER_HARNESS_ADAPTER_CMD` is a shell command that
- * starts any adapter speaking the MQTT contract; by default it is the matter.js
- * adapter's build (`pnpm --filter @nemu/matter-adapter build`). The adapter
- * receives the Controller's environment variables, with test certificates
- * accepted.
- */
 export function adapterCommand(): string {
     return (
         process.env.MATTER_HARNESS_ADAPTER_CMD ??
@@ -183,7 +166,6 @@ export class Adapter implements Stoppable {
                 MATTER_DATA_DIR: dataDir,
                 MATTER_PAA_DIR: join(dataDir, 'paa-roots'),
                 MATTER_CD_DIR: join(dataDir, 'cd-roots'),
-                // Dev/test only: accept the simulated Devices' test certificates.
                 MATTER_ALLOW_EXAMPLE_ROOTS: '1',
                 NO_COLOR: '1',
             },
@@ -191,10 +173,6 @@ export class Adapter implements Stoppable {
         logTo(this.#child, this.options.logFile)
     }
 
-    /**
-     * Freezes the adapter, as `docker compose pause` does when a Home backup
-     * quiesces it (ADR-0013), and thaws it again.
-     */
     pause(): void {
         this.#child?.kill('SIGSTOP')
     }
@@ -209,11 +187,6 @@ export class Adapter implements Stoppable {
     }
 }
 
-/**
- * The interface the simulated Devices advertise on: MATTER_HARNESS_MDNS_INTERFACE,
- * else the first up interface with an external IPv4 address that is not a
- * container bridge or tunnel.
- */
 export function mdnsInterface(): string {
     const chosen = process.env.MATTER_HARNESS_MDNS_INTERFACE
     if (chosen) return chosen
@@ -235,7 +208,6 @@ export function mdnsInterface(): string {
 
 const DEVICE_SCRIPT = new URL('./device.js', import.meta.url).pathname
 
-/** A simulated matter.js Device in its own process, on storage that survives a restart. */
 export class SimulatedDevice implements Stoppable {
     #child: ChildProcess | undefined
     manualPairingCode = ''
@@ -305,7 +277,6 @@ export class SimulatedDevice implements Stoppable {
         )
     }
 
-    /** Takes the Device off the network at once, as a pulled plug would. */
     async kill(): Promise<void> {
         if (this.#child) await stopChild(this.#child, 'SIGKILL')
         this.#child = undefined

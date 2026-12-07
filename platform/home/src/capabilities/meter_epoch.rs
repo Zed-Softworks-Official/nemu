@@ -1,22 +1,14 @@
-//! Measured energy from absolute cumulative counters.
-//!
-//! A Meter epoch starts on a decrease larger than the declared resolution, an adapter reset,
-//! or a caller-marked Capability identity change. Smaller backward movement is noise.
-//! Deltas never cross Meter epochs, History gaps, unavailable intervals, or uncertain identity.
-//! A Core State-epoch change is an ignored boundary.
 
 use chrono::{DateTime, Utc};
 use thiserror::Error;
 use uuid::Uuid;
 
-/// Caller-supplied closed time bound. `end` is exclusive of any later interval that merely touches it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct ClosedInterval {
     pub(crate) start: DateTime<Utc>,
     pub(crate) end: DateTime<Utc>,
 }
 
-/// Absolute cumulative counter sample. Values are imported or exported energy, not consumption deltas.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct CounterObservation {
     pub(crate) observed_at: DateTime<Utc>,
@@ -25,7 +17,6 @@ pub(super) struct CounterObservation {
     pub(crate) identity_changed: bool,
 }
 
-/// One Capability series. A different `capability_id` is a different series and starts its own epoch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct MeasuredEnergyQuery {
     pub(crate) capability_id: Uuid,
@@ -34,7 +25,6 @@ pub(super) struct MeasuredEnergyQuery {
     pub(crate) history_gaps: Vec<ClosedInterval>,
     pub(crate) unavailable: Vec<ClosedInterval>,
     pub(crate) uncertain_identity: Vec<ClosedInterval>,
-    /// Core State-epoch instants. They are ignored and never start a Meter epoch.
     pub(crate) state_epoch_changes: Vec<DateTime<Utc>>,
 }
 
@@ -99,7 +89,6 @@ pub(super) struct ObservationEndpoint {
     pub(crate) value: i64,
 }
 
-/// Endpoints of one within-epoch step. `measured` is the nonnegative fixed-point delta.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct CounterSegment {
     pub(crate) start: ObservationEndpoint,
@@ -147,8 +136,6 @@ pub(super) fn measure_energy(
     if query.resolution < 0 {
         return Err(MeterEpochError::InvalidResolution);
     }
-    // State-epoch changes are synchronization boundaries. They do not start a Meter epoch
-    // and they do not interrupt a trustworthy counter delta.
     let _state_epoch_changes = &query.state_epoch_changes;
     validate_intervals(
         query
@@ -209,10 +196,6 @@ pub(super) fn measure_energy(
     })
 }
 
-/// Allocate preserved segment endpoints again. The stored `measured` field is ignored so the
-/// fixed-point result depends only on the endpoint values, the resolution, and the buckets.
-/// Retention recomputes from the original observations through `measure_energy`. This checks
-/// that those endpoints reproduce the same rollup.
 #[cfg(test)]
 pub(super) fn recompute_from_endpoints(
     capability_id: Uuid,

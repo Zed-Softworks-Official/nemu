@@ -12,7 +12,6 @@ import { RestoreHome } from './restore-home'
 
 const RECOVERY_KEY = '765C-3ERV-BDBS-J98F-43XC-4NJB-JYVR-8GV1' // gitleaks:allow (a fixed test Recovery Key)
 
-/** A backup file whose clear header names `controllerId`'s Home. */
 function backupFile(
     controllerId: string,
     publicKey: Uint8Array = new Uint8Array(32)
@@ -109,7 +108,6 @@ describe('Restore a Home', () => {
             screen.getByRole('button', { name: 'Restore this Home' })
         )
 
-        // Restoring a Cloud backup reads its progress once a second.
         await waitFor(() => expect(onRestored).toHaveBeenCalledWith('lake'), {
             timeout: 5_000,
         })

@@ -1,12 +1,3 @@
-//! NEM-372: a Home on Canary keeps a second registration with the Canary
-//! Convex alongside production Convex (ADR-0045). Core runs its cloud link
-//! against two fake Convex deployments, as `main` wires it: the production
-//! Relay loop, and the Canary registration reconciled with the Canary Convex
-//! the Updater reports. Local link offers arrive over each Convex's live
-//! subscription (NEM-383), which the fakes serve when a test asks.
-//!
-//! These tests need the isolated test PostgreSQL
-//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -23,22 +14,17 @@ use nemu_relay::{
     CANARY_CONVEX_SITE_URL_SETTING, CanaryRegistration, RelayState, spawn_relay_loop,
 };
 
-/// The two deployments a Canary Home registers with.
 pub(super) struct Clouds {
     pub(super) production: FakeConvex,
     pub(super) canary: FakeConvex,
 }
 
-/// A Home with an Owner, whose outboxes start empty and which remembers no
-/// Canary registration.
 pub(super) async fn owned_home() -> (Home, Client) {
     let home = unclaimed_home().await;
     let owner = pair(&home, 81, identity_body("owner-1", "owner@example.com")).await;
     (home, owner)
 }
 
-/// A registered Home with no Members, whose outboxes start empty and which
-/// remembers no Canary registration.
 async fn unclaimed_home() -> Home {
     let home = Home::new().await;
     let conn = home.state.db.get().await.unwrap();
@@ -52,7 +38,6 @@ async fn unclaimed_home() -> Home {
     home
 }
 
-/// Whether `home` still remembers a Canary registration.
 async fn remembers_canary(home: &Home) -> bool {
     let conn = home.state.db.get().await.unwrap();
     conn.interact(|conn| {
@@ -74,8 +59,6 @@ pub(super) async fn clouds(home: &Home) -> Clouds {
     }
 }
 
-/// Core as it starts: the production Relay loop, and the Canary
-/// registration, which `reconcile` brings in line with the Updater.
 pub(super) fn start_core(home: &Home, clouds: &Clouds) -> Arc<CanaryRegistration> {
     let relay = RelayState::new(home.state.clone(), Some(clouds.production.link(home)));
     spawn_relay_loop(relay.clone(), None);
@@ -147,8 +130,6 @@ async fn joining_the_canary_convex_registers_and_publishes_before_it_returns() {
     assert!(clouds.canary.holds_invitation(&invitation));
 }
 
-/// Core's answer to `owner`'s request, read from `convex`'s mailbox once it
-/// appears there.
 async fn answered_through(
     convex: &FakeConvex,
     owner: &Client,
@@ -232,7 +213,6 @@ async fn a_stable_home_that_remembers_a_canary_registration_deregisters_until_it
     drop(before);
     clouds.canary.fail_deregistering(2);
 
-    // Core restarts on Stable, where the Updater reports no Canary Convex.
     let after = start_core(&home, &clouds);
     after.reconcile(Ok(None)).await;
 
@@ -241,8 +221,6 @@ async fn a_stable_home_that_remembers_a_canary_registration_deregisters_until_it
     })
     .await;
     assert_eq!(clouds.canary.calls("/controllers/deregister"), 3);
-    // Core forgets the URL only after the fake has answered, so wait for that
-    // before stopping it, or the next start deregisters again.
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
     while remembers_canary(&home).await {
         assert!(
@@ -253,7 +231,6 @@ async fn a_stable_home_that_remembers_a_canary_registration_deregisters_until_it
     }
     drop(after);
 
-    // It is forgotten: the next start has nothing to deregister.
     let calls = clouds.canary.all_calls();
     let again = start_core(&home, &clouds);
     again.reconcile(Ok(None)).await;
@@ -310,12 +287,10 @@ async fn an_unreachable_canary_convex_leaves_production_working() {
         clouds.production.registered() && clouds.production.holds_membership(&owner.membership_id)
     })
     .await;
-    // Nothing listens on port 1.
     let refusing = loopback("http://127.0.0.1:1", &home).site_url;
     assert!(canary.join(&refusing).await.is_err());
 }
 
-/// Answers every Local link offer, as Core's WebRTC endpoint would.
 struct AnswerEveryOffer;
 
 impl LinkOffers for AnswerEveryOffer {
@@ -327,8 +302,6 @@ impl LinkOffers for AnswerEveryOffer {
     }
 }
 
-/// Core as it starts, answering Local link offers on both deployments' live
-/// subscriptions, with both subscriptions connected.
 async fn start_core_answering_offers(home: &Home, clouds: &Clouds) -> Arc<CanaryRegistration> {
     let offers: Arc<dyn LinkOffers> = Arc::new(AnswerEveryOffer);
     let relay = RelayState::new(home.state.clone(), Some(clouds.production.live_link(home)));
@@ -418,8 +391,6 @@ async fn a_relay_request_on_the_production_subscription_is_answered_through_prod
     assert!(clouds.canary.replies().is_empty());
 }
 
-/// Opens `home`'s Claim window, as its first boot does, and returns the
-/// report that tells Convex so.
 async fn open_claim_window(home: &Home) -> serde_json::Value {
     let closes_at =
         nemu_home::pairing::claim::open_on_boot(&home.state.db, CONTROLLER_ID, chrono::Utc::now())
@@ -479,9 +450,6 @@ async fn a_stable_home_reports_its_claim_window_only_to_production() {
     assert_eq!(clouds.canary.all_calls(), 0);
 }
 
-/// NEM-497: a Canary Convex that refuses this Controller as retired is
-/// kept in the Home, as the production one is, so a restarted Core stays
-/// quiet on Canary too.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_canary_convex_that_retired_this_controller_is_kept_in_the_home() {

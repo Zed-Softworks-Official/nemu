@@ -1,6 +1,3 @@
-// Seam 3 (NEM-63 spec): RelayTransport against a faked Convex mailbox with a
-// sealing Controller behind it (`fake-relay-mailbox.ts`).
-
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it, mock } from 'node:test'
 import { NOT_CONNECTED_ERROR_CODE } from '@nemu/protocol'
@@ -50,7 +47,6 @@ async function relayWith(setup: Setup = {}) {
     return { mailbox, relay }
 }
 
-/** Runs `body` against a connected transport, then disconnects it. */
 async function withRelay(
     setup: Setup,
     body: (ctx: Awaited<ReturnType<typeof relayWith>>) => Promise<void>
@@ -64,7 +60,6 @@ async function withRelay(
     }
 }
 
-/** Actions the Controller opened, without the background capability watch. */
 function actions(mailbox: FakeRelayMailbox) {
     return mailbox.opened.filter((m) => m.type !== 'watchCapabilityChanges')
 }
@@ -186,7 +181,6 @@ describe('RelayTransport checks every reply against the pinned key', () => {
             async ({ mailbox, relay }) => {
                 mailbox.impostor = true
                 await assert.rejects(relay.getRooms(), /timed out/)
-                // Discarded, not kept for later.
                 await until(() => mailbox.stored.length === 0)
             }
         )
@@ -235,7 +229,6 @@ describe('RelayTransport checks every reply against the pinned key', () => {
     })
 })
 
-/** A connection over `relay` alone, whose pairing losses are recorded. */
 async function connectionOver(
     mailbox: FakeRelayMailbox,
     relay: RelayTransport
@@ -281,8 +274,6 @@ describe('RelayTransport keeps its keys whatever Convex does to a request', () =
                 commandTimeoutMs: 200,
             })
             const connection = await connectionOver(mailbox, relay)
-            // Even a Controller that answers a bad signature, signed with
-            // its real key, cannot answer the request the client sent.
             mailbox.answersBadSignatures = true
             mailbox.tamperRequest = (sealed) =>
                 sealed.header.requestId ===
@@ -311,7 +302,6 @@ describe('RelayTransport keeps its keys whatever Convex does to a request', () =
             answer: answering({ type: 'rooms', rooms }),
         })
         mailbox.answersBadSignatures = true
-        // The Controller holds another key for this Access Client.
         mailbox.heldSigningKey = ed25519PublicKey(new Uint8Array(32).fill(5))
         const connection = await connectionOver(mailbox, relay)
         try {
@@ -371,7 +361,6 @@ describe('RelayTransport recovers from signed refusals', () => {
         const { mailbox, relay } = await relayWith({
             answer: answering({ type: 'rooms', rooms }),
         })
-        // The Controller already accepted counters up to 500 from this client.
         mailbox.window = { highest: 500, seen: 1n }
         await relay.connect()
         try {
@@ -425,7 +414,6 @@ describe('RelayTransport recovers from signed refusals', () => {
 })
 
 describe('RelayTransport reads the signed Membership routing projection', () => {
-    // Distinct epochs addressed, since the background watch sends too.
     const epochsSent = (mailbox: FakeRelayMailbox) => [
         ...new Set(mailbox.wire.map((s) => s.header.identityEpoch)),
     ]
@@ -529,8 +517,6 @@ describe('RelayTransport reads the signed Membership routing projection', () => 
             async ({ mailbox, relay }) => {
                 await mailbox.publishMembership()
                 await relay.getRooms()
-                // Convex now refuses the send; the client re-reads the
-                // projection to learn why.
                 await mailbox.publishMembership({ state: 'ended' })
                 await assert.rejects(relay.getRooms(), {
                     code: 'membership_ended',
@@ -611,7 +597,6 @@ describe('RelayTransport writes while disconnected', () => {
 
     it('gives up on a write the socket dropped by its expiry', async () => {
         const { mailbox, relay } = await relayWith({ commandTimeoutMs: 20 })
-        // Convex took the request but nothing answers it.
         await relay.connect()
         try {
             const before = Date.now()
@@ -698,7 +683,6 @@ describe('Matter pairing codes and Wi-Fi credentials', () => {
         ]) {
             await assert.rejects(sent, { code: 'needs_local_link' })
         }
-        // Even a message forced past the types has no envelope.
         const forced = relay as unknown as {
             request(message: unknown): Promise<unknown>
         }
@@ -1281,10 +1265,6 @@ describe('RelayTransport acknowledges Relay replies', () => {
     })
 })
 
-// Capability-watch pushes (NEM-132): sealed by the Controller with the key
-// exported from the watch request and a counter nonce, opened here against
-// the pinned Controller key.
-
 const capabilityReading = {
     capabilityId: '6f1d7c6a-6a2e-4d0a-9c3e-3d6c1b9a4e21',
     device: { protocol: 'matter', externalId: 'plug-1' },
@@ -1319,7 +1299,6 @@ const watching: FakeAnswer = (message) => {
     return undefined
 }
 
-/** A connected transport with a live watch, recording what it emits. */
 async function withWatch(
     setup: Setup & { watchRenewalMs?: number },
     body: (
@@ -1405,7 +1384,6 @@ describe('RelayTransport capability pushes', () => {
                 )
             )
             assert.deepEqual(changes(events), [])
-            // The genuine push after them still arrives.
             await mailbox.push(capabilityChange(6))
             await until(() => changes(events).length === 1)
             assert.deepEqual(changes(events), [6])
@@ -1433,7 +1411,6 @@ describe('RelayTransport capability pushes', () => {
             const late = mailbox.deliver(first)
             await until(() => mailbox.acks.flat().includes(late))
             await tick()
-            // Counter 1 after counter 2 would roll the state back.
             assert.deepEqual(changes(events), [6])
         })
     })
@@ -1442,7 +1419,6 @@ describe('RelayTransport capability pushes', () => {
         await withWatch({}, async ({ mailbox, events }) => {
             const first = await mailbox.sealPush(capabilityChange(5))
             const second = await mailbox.sealPush(capabilityChange(6))
-            // One poll lists both, newest first.
             mailbox.deliver(second)
             mailbox.deliver(first)
             await until(() => changes(events).length === 2)
@@ -1452,7 +1428,7 @@ describe('RelayTransport capability pushes', () => {
 
     it('re-reads the snapshot when a push counter skips', async () => {
         await withWatch({}, async ({ mailbox, events }) => {
-            await mailbox.sealPush(capabilityChange(5)) // lost on the way
+            await mailbox.sealPush(capabilityChange(5))
             await mailbox.push(capabilityChange(6))
             await until(() =>
                 events.some((e) => e.type === 'capabilitySnapshot')
@@ -1467,7 +1443,6 @@ describe('RelayTransport capability pushes', () => {
     it('renews by naming its watch, and reads leftovers of the old one', async () => {
         await withWatch({ watchRenewalMs: 60 }, async ({ mailbox, events }) => {
             const firstWatch = mailbox.watchRequestIds()[0] ?? ''
-            // Sealed on the first watch before the renewal reached Core.
             const leftover = await mailbox.sealPush(
                 capabilityChange(5),
                 firstWatch
@@ -1520,7 +1495,6 @@ describe('RelayTransport capability pushes', () => {
             const pollsOfWatch = () =>
                 mailbox.queried.filter((ids) => ids.includes(watch)).length
             mailbox.revoke()
-            // The next renewal is refused, signed: pair again at home.
             await until(() =>
                 mailbox.wire.some((sealed) => sealed.header.requestId !== watch)
             )
@@ -1554,7 +1528,6 @@ describe('RelayTransport commissioning progress', () => {
             await mailbox.push(discovering)
             await mailbox.push(capabilityChange(5))
             await mailbox.push(failed)
-            // A retried commissioning repeats a step under a new counter.
             await mailbox.push(discovering)
             await until(() => events.length === 4)
             assert.deepEqual(events, [
@@ -1936,7 +1909,6 @@ describe('Automation requests over Relay (NEM-412)', () => {
             result: location,
         },
         setHomeLocation: {
-            // Rounded to about 1 km before it leaves this device.
             call: (relay) =>
                 relay.setHomeLocation({
                     latitude: 51.50735,

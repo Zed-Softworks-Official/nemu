@@ -3,12 +3,6 @@ import type { LocalReleaseStatus, UpdateStatusResponse } from '@nemu/protocol'
 import { useEffect, useState } from 'react'
 import { errorMessage, isConnected } from '~/lib/connection'
 
-/**
- * The Release status, read in two steps: the installed Release first, from
- * the local Release status, then whether a newer Release is available,
- * which waits for the channel manifest. A Controller that predates the
- * local Release status skips `checking`.
- */
 export type ReleaseRead =
     | { kind: 'reading' }
     | { kind: 'checking'; installed: LocalReleaseStatus }

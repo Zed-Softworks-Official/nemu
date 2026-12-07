@@ -1,27 +1,3 @@
-/**
- * Device lifecycle across adapter restarts and a Home backup (NEM-119), for
- * the matter.js adapter. Unlike cli.ts there is no golden file: the Rust
- * adapter recorded no restart. Each check compares the adapter with itself.
- *
- *   0. Start over a data directory the Rust adapter left (NEM-121): its
- *      Devices leave the Home, its stores move to `rust-adapter-archive/`,
- *      and the new node 1 does not inherit the Rust node 1's name.
- *   1. Commission the plug, rename it, and assign its Capability IDs.
- *   2. Quiesce the adapter as a Home backup does (pause, ADR-0013), copy its
- *      data directory, and resume it.
- *   3. Restart the adapter: the same Devices, names and Capability IDs come
- *      back from the data directory without commissioning, and the plug is
- *      controllable.
- *   4. Restore: start an adapter on the copy taken while paused. The same
- *      fabric and Devices come back.
- *   5. Take the plug offline: it becomes unavailable. Remove it: it leaves
- *      `bridge/devices`, and stays gone after another restart.
- *
- *   node dist/lifecycle.js
- *
- * MATTER_HARNESS_ADAPTER_CMD, MATTER_HARNESS_MQTT_URL and MATTER_HARNESS_KEEP
- * work as for cli.ts.
- */
 import assert from 'node:assert/strict'
 import { cp, mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -53,7 +29,6 @@ interface Descriptor {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-/** Messages since `from` on one topic, parsed; `null` for a cleared topic. */
 function since(recorder: Recorder, from: number, topic: string): unknown[] {
     return recorder.messages
         .slice(from)
@@ -107,7 +82,6 @@ async function main(): Promise<number> {
         let adapter: Adapter | undefined
         let runs = 0
         cleanup.push({ stop: async () => adapter?.stop() })
-        /** Starts an adapter on `dir`; returns the index its messages start at. */
         const startAdapter = (dir: string) => {
             runs += 1
             const from = recorder.messages.length
@@ -174,7 +148,6 @@ async function main(): Promise<number> {
         assert.ok(top.includes('rust-adapter-archive'), top.join(', '))
         assert.ok(!top.includes('adopted-nodes.json'), top.join(', '))
         assert.deepStrictEqual(
-            // The pending-leaves file goes once the leaves are published.
             (await readdir(join(dataDir, 'rust-adapter-archive')))
                 .filter((file) => file !== 'pending-device-leaves.json')
                 .sort(),
@@ -213,7 +186,6 @@ async function main(): Promise<number> {
                 capabilityId: assigned(capability.identity.kind),
             })),
         })
-        /** Waits for a reading of `power` mW that carries the assigned IDs. */
         const stamped = (from: number, power: number) =>
             waitFor(`a reading of ${power} mW with the assigned IDs`, () => {
                 const report = since(recorder, from, `${id}/observations`).at(
@@ -253,9 +225,6 @@ async function main(): Promise<number> {
         log('4. restore: the copy taken while quiesced brings back the fabric')
         await adapter?.stop()
         from = startAdapter(backupDir)
-        // The copy holds the fabric, the node and its name. matter.js may not
-        // yet have stored the node's attributes when the adapter was paused,
-        // so the Device can first appear as a placeholder until it reports.
         await waitFor('the restored inventory', () =>
             isDeepStrictEqual(devicesSince(from), before) ? true : undefined
         )

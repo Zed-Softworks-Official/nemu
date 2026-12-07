@@ -1,19 +1,9 @@
-/**
- * The assigned-Capability-ID store: the Capability IDs Core assigned over
- * `{id}/capability-ids`, per Device, keyed by Capability identity
- * (`kind|scopeKind|componentId`). Persisted so History, Automations and
- * Home-meter designations keep pointing at the same Capability after an
- * adapter restart or Controller update.
- *
- * The Rust adapter kept these in memory only; this file is new.
- */
 import { join } from 'node:path'
 import type { Log } from '../log.ts'
 import { isRecord, loadJsonFile, writeJsonAtomically } from './atomic-json.ts'
 
 export const CAPABILITY_ID_FILE = 'capability-ids.json'
 
-/** Capability identity key to the Capability ID Core assigned. */
 export type AssignedIds = Readonly<Record<string, string>>
 
 interface CapabilityIdFile {
@@ -32,14 +22,12 @@ export class CapabilityIdStore {
         this.#devices = new Map(Object.entries(file.devices))
     }
 
-    /** Loads `capability-ids.json` from the data dir. */
     static load(dataDir: string, log?: Log): CapabilityIdStore {
         const path = join(dataDir, CAPABILITY_ID_FILE)
         const loaded = loadJsonFile(path, parseFile, emptyFile, log)
         return new CapabilityIdStore(path, loaded.value, loaded.writable, log)
     }
 
-    /** A store that keeps nothing on disk. */
     static inMemory(): CapabilityIdStore {
         return new CapabilityIdStore(undefined, emptyFile(), false)
     }
@@ -48,7 +36,6 @@ export class CapabilityIdStore {
         return this.#devices.get(deviceId) ?? {}
     }
 
-    /** Replaces a Device's IDs. False (and no write) when they are unchanged. */
     set(deviceId: string, assigned: AssignedIds): boolean {
         if (sameIds(this.#devices.get(deviceId), assigned)) return false
         this.#devices.set(deviceId, { ...assigned })

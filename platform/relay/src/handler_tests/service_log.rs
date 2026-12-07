@@ -1,6 +1,3 @@
-//! Service logs (ADR-0042) as Controller requests: a snapshot on either
-//! path, and a live tail on a Local link whose lines are sealed pushes on
-//! that link. Ported from Core's LAN WebSocket tests.
 
 use std::sync::{Arc, Mutex};
 
@@ -16,8 +13,6 @@ use tokio::sync::mpsc;
 use super::{Client, Home, RequestPath, Watching, error_code, next_link_push};
 use nemu_home::test_support;
 
-/// The Log reader, as a test scripts it: what a snapshot returns, the
-/// requests it was asked, and the tails it is feeding.
 struct FakeLogReader {
     snapshot: ServiceLogSnapshot,
     asked: Mutex<Vec<(LoggedService, Option<DateTime<Utc>>)>>,
@@ -40,7 +35,6 @@ impl FakeLogReader {
         self.asked.lock().unwrap().clone()
     }
 
-    /// Appends `line` to every log being tailed.
     async fn append(&self, line: &str) {
         let tails = self.tails.lock().unwrap().clone();
         for tail in tails {
@@ -48,7 +42,6 @@ impl FakeLogReader {
         }
     }
 
-    /// How many tails Core still reads.
     fn live_tails(&self) -> usize {
         self.tails
             .lock()
@@ -92,7 +85,6 @@ async fn reading(logs: &Arc<FakeLogReader>) -> Home {
     Home::configured(move |home| home.service_log = logs).await
 }
 
-/// One open Local link, as its listener reads it.
 struct Link {
     path: RequestPath,
     pushes: crate::Pushes,
@@ -107,8 +99,6 @@ fn link(home: &Home) -> Link {
 }
 
 impl Client {
-    /// Starts a tail on `link`. The tail's pushes open with its request's
-    /// keys, as a watch's do.
     async fn tail(&mut self, home: &Home, link: &Link, request: Value) -> (Value, Watching) {
         let request_id = request["requestId"].as_str().unwrap().to_string();
         let mut action = request;
@@ -345,13 +335,11 @@ async fn a_tail_that_missed_revocations_ends_unless_its_access_client_is_still_a
         assert_eq!(reply, started(request_id, &[], false));
         tails.push(tail);
     }
-    // Both tails are reading their revocations before the flood.
     logs.append("ready").await;
     for _ in 0..2 {
         next_link_push(&mut link.pushes).await;
     }
 
-    // The owner is revoked while every tail is too far behind to hear it.
     test_support::delete_access_client_quietly(&home.state().home.db, owner.id.parse().unwrap())
         .await;
     test_support::flood_revocations(&home.state().home, 200);
@@ -394,7 +382,6 @@ async fn a_tail_ends_after_thirty_minutes_without_a_word_from_its_client_on_its_
         "session"
     );
     tokio::time::advance(std::time::Duration::from_secs(29 * 60)).await;
-    // A line pushed to the client is not a word from it.
     logs.append("still here").await;
     let push = next_link_push(&mut link.pushes).await;
     assert_eq!(

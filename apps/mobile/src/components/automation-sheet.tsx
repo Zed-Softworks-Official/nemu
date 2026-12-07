@@ -36,11 +36,6 @@ import { Button } from '~/components/ui/button'
 import { Text } from '~/components/ui/text'
 import { errorMessage } from '~/lib/connection'
 
-/**
- * One Automation (NEM-421): what it does, who made it, enable or disable,
- * Run now, edit, delete, and its run history. Follows pushes, so a change
- * made on another phone or by a run shows at once.
- */
 export function AutomationSheet({
     automationId,
     onClose,
@@ -126,8 +121,6 @@ function AutomationDetails({
 }) {
     const { loaded, setLoaded } = useAutomation(automationId)
     const [editing, setEditing] = useState(false)
-    // While editing, the editor stays open even if the Automation is
-    // deleted, so it can say so instead of vanishing.
     const [opened, setOpened] = useState<Automation | null>(null)
     const shown = loaded.state === 'loaded' ? loaded.automation : opened
 
@@ -318,7 +311,6 @@ function Overview({
                     {automation.conditions.map((condition, index) => (
                         <Text
                             className="text-foreground"
-                            // Conditions have no ids; their order is fixed.
                             key={`${condition.kind}-${index}`}
                         >
                             {conditionText(condition, { fields })}
@@ -360,10 +352,6 @@ function Overview({
 
 type Runs = { runs: AutomationRun[]; cursor: string | null }
 
-/**
- * Newest runs first, a page at a time. A finished run reads the first page
- * again and adds it on top, keeping older pages already shown.
- */
 function RunHistory({
     automation,
     timezone,

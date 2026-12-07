@@ -1,9 +1,3 @@
-/**
- * MQTT bus: the adapter's only link to Core (ADR-0002, ADR-0019). It parses
- * incoming topics, answers the health check, correlates responses by
- * `transaction`, and validates every outgoing payload against
- * `@nemu/protocol` before publishing it.
- */
 import {
     type BridgeCapabilityManifest,
     type BridgeDevice,
@@ -26,7 +20,6 @@ import type { z } from 'zod'
 import type { Log } from '../log.ts'
 import { type Incoming, parseIncoming, transactionOf } from './topics.ts'
 
-/** A broker connection. The real one wraps mqtt.js (`client.ts`). */
 export interface MqttTransport {
     publish(
         topic: string,
@@ -40,7 +33,6 @@ export interface MqttTransport {
 
 export type Online = 'online' | 'offline'
 
-/** A response body before the bus adds the request's `transaction`. */
 export type ResponseBody =
     | ({ status: 'ok' } & Record<string, unknown>)
     | ({ status: 'error'; error: string } & Record<string, unknown>)
@@ -56,7 +48,6 @@ export class MqttBus {
         transport.onMessage((topic, payload) => this.#receive(topic, payload))
     }
 
-    /** Receives every request except the health check, which the bus answers. */
     onRequest(handler: (incoming: Incoming) => void | Promise<void>): void {
         this.#handler = handler
     }
@@ -111,7 +102,6 @@ export class MqttBus {
         )
     }
 
-    /** Clears a retained topic with an empty payload. */
     async clearRetained(rest: string): Promise<boolean> {
         try {
             await this.transport.publish(`${this.base}/${rest}`, '', {
@@ -143,7 +133,6 @@ export class MqttBus {
         return this.#publish('bridge/event', bridgeEventSchema, event, false)
     }
 
-    /** Commissioning progress in Protocol-neutral steps (NEM-110). */
     commissioning(progress: CommissioningProgress): Promise<boolean> {
         return this.#publish(
             'bridge/commissioning',

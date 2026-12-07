@@ -28,24 +28,13 @@ type Approval = {
     controllerId: string
     path: string
     offer: ChannelHandoffOffer
-    /** This tab started the handoff, or the person said to pair. */
     confirmed: boolean
 }
 
-/** Why approving failed: Core refused, or the request never got an answer. */
 function approvalFailure(error: unknown): HandoffFailure {
     return error instanceof SignedRefusal ? 'refused' : 'unreachable'
 }
 
-/**
- * The paired dashboard's side of a Channel handoff (ADR-0046): approves the
- * other dashboard's offer for this browser's Membership, on a Local link or
- * over the Relay, and sends the grant back. The grant only ever goes to the
- * other dashboard this build names, never to a URL from the request. It
- * approves at once only a handoff this tab started; any other offer, which
- * anyone holding the Account's session could build, waits for the person
- * to say Pair.
- */
 export default function ApproveHandoffPage() {
     const { status, reprobe, approveChannelHandoff } = useController()
     const { isAuthenticated } = useConvexAuth()

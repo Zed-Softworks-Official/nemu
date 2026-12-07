@@ -4,7 +4,6 @@ import { View } from 'react-native'
 import { DeviceSheet } from '~/components/device-sheet'
 import { useCloseSheet } from '~/components/use-close-sheet'
 
-/** The Device sheet, presented natively by the tab Stack's layout. */
 export default function DeviceSheetRoute() {
     const { deviceId } = useLocalSearchParams<{ deviceId: string }>()
     const close = useCloseSheet()

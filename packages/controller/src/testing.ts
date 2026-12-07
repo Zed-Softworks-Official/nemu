@@ -1,14 +1,3 @@
-/**
- * Deterministic fake Controllers for tests at the Controller-provider seam.
- *
- * A `FakeController` stands in for one Home's Controller. Pass
- * `fakeControllerConnectors(...controllers)` as `connectors` to a
- * `ControllerConnection` (or `ControllerProvider`) and the real LAN-then-Relay
- * selection runs against scripted reachability, credentials, Devices, Rooms,
- * events, Command results, Device and Room setup (with Membership and
- * unsupported-Controller rejections), and commissioning over LAN and Relay
- * with progress events. Nothing touches the network.
- */
 import {
     type AccessClient,
     type AccessClientApproval,
@@ -118,41 +107,27 @@ import type {
 export type FakeControllerOptions = {
     controllerId: string
     name?: string
-    /** Where this Controller answers `identify` on the Home network. */
     baseUrl?: string
-    /** A Local link to this Controller opens. */
     lanReachable?: boolean
     relayReachable?: boolean
-    /** Access Client IDs already paired to this Membership. */
     acceptedAccessClients?: string[]
-    /** Access Client IDs of other Memberships; leaving never revokes these. */
     otherMembershipAccessClients?: string[]
     devices?: Device[]
     rooms?: Room[]
-    /** The designated Home meter, or null when none is set. */
     homeMeter?: HomeMeterDesignation | null
-    /** This Membership's role. Defaults to `member`. */
     role?: SessionRole
-    /**
-     * Features announced in the session. Defaults to `['automations']`;
-     * `[]` acts as an older Controller.
-     */
     features?: string[]
-    /** Convex's Cloud backup, which Core uploads to and downloads from. */
     cloud?: FakeCloud
 }
 
 type TransportMode = 'lan' | 'relay'
 
-/** What the client device under test reaches, whatever the Controller does. */
 export type FakeClientNetwork = {
     homeNetwork: boolean
-    /** Whether the device can tell if it is on the Home network. */
     homeNetworkSignal: boolean
     relay: boolean
 }
 
-/** The key fields a restore came with. */
 type RestoreKeyFields = Omit<
     BeginRestoreRequest,
     'confirm' | 'previousControllerRetired'
@@ -162,9 +137,7 @@ export class FakeController {
     readonly controllerId: string
     name: string
     baseUrl: string
-    /** A Local link to the Controller opens. */
     lanReachable: boolean
-    /** The Controller answers over the Relay. */
     relayReachable: boolean
     readonly clientNetwork: FakeClientNetwork = {
         homeNetwork: true,
@@ -174,24 +147,15 @@ export class FakeController {
     devices: Device[]
     rooms: Room[]
     homeMeter: HomeMeterDesignation | null
-    /** Override to script History. By default History is not scripted. */
     history: (query: HistoryQuery) => HistoryQueryRead = () => {
         throw new Error('History is not scripted on FakeController')
     }
-    /** History queries received, in order, with the transport that carried them. */
     readonly historyQueries: Array<{
         query: HistoryQuery
         via: TransportMode
     }> = []
-    /** False when the Controller is reached but fails to return its Devices. */
     devicesAvailable = true
-    /** Set false to act as a Controller that cannot answer a Rooms request. */
     roomsAvailable = true
-    /**
-     * Override to script Command outcomes. By default, Core refuses a new
-     * Command while an Update or a restore holds Maintenance mode and accepts
-     * it otherwise.
-     */
     commandResult: (command: DeviceCommand) => CommandResult = () =>
         this.releaseStatus?.maintenanceMode
             ? {
@@ -208,108 +172,59 @@ export class FakeController {
                   ok: true,
                   outcome: 'accepted',
               }
-    /** Commands received, in order, with the transport that carried them. */
     readonly commands: Array<{ command: DeviceCommand; via: TransportMode }> =
         []
-    /** Set false to act as a Membership that is no longer active. */
     membershipActive = true
-    /** Set false to act as a Controller that predates Device and Room setup. */
     setupSupported = true
-    /** Setup requests that reached this Controller, with their transport. */
     readonly setupRequests: Array<{ type: string; via: TransportMode }> = []
-    /** Device tombstones kept for removed Devices (ADR-0017). */
     readonly removedDevices: Device[] = []
     private createdRooms = 0
-    /**
-     * The Access Client ID behind every request, or null for a request made
-     * without keys. Never a bearer token: there are none.
-     */
     readonly presentedAccessClientIds: Array<string | null> = []
-    /** Set true to act as the Home's last Owner, who cannot leave. */
     lastOwner = false
-    /** Transports that carried a successful `leaveHome`. */
     readonly leftVia: TransportMode[] = []
-    /** Transports that carried a successful `revokeCurrent`. */
     readonly revokedVia: TransportMode[] = []
-    /** Seconds Zigbee permit-join was last opened for; 0 when closed. */
     zigbeeJoinOpenFor = 0
-    /** The Matter commissioning in progress on this Controller, if any. */
     matterCommissioning: CommissionRequest | null = null
-    /** Wi-Fi the Controller has saved for Matter commissioning. */
     matterWifi: MatterWifiResponse = { configured: false }
-    /** Commissioning requests that reached this Controller. */
     readonly commissioningRequests: Array<{
         type: string
         via: TransportMode
     }> = []
-    /**
-     * Audit log entries for commissioning started over Relay, as Core writes
-     * them: the protocol only, never a Device identifier.
-     */
     readonly relayCommissioningAudit: Array<{ protocol: 'zigbee' }> = []
-    /** Household members the Controller lists. */
     members: HouseholdMember[] = []
-    /** Access Clients the Controller lists. */
     accessClients: AccessClient[] = []
-    /** Access Client IDs revoked through `revokeAccessClient`, in order. */
     readonly revokedAccessClients: string[] = []
-    /** Access Client approval requests, pending or decided, oldest first. */
     approvals: AccessClientApproval[] = []
-    /** Approval decisions that reached this Controller, in order. */
     readonly approvalDecisions: Array<{
         approvalId: string
         decision: AccessClientApprovalDecision
         via: TransportMode
     }> = []
-    /** Channel handoffs this Controller paired, in order. */
     readonly channelHandoffs: Array<{
         offer: Omit<ChannelHandoffRequest, 'type'>
         accessClientId: string
         via: TransportMode
     }> = []
-    /**
-     * Set to a Core refusal code, such as `channel_handoff_other_account`,
-     * to refuse every Channel handoff with it.
-     */
     channelHandoffRefusal: string | null = null
-    /** The Home's current Backup key, which only Owners get on a Local link. */
     backupKey: BackupKey = newBackupKey(1)
-    /** The path each `getBackupKey` that reached this Controller came on. */
     readonly backupKeyRequests: TransportMode[] = []
-    /** Rewrites the `getBackupKey` reply, to fake a Controller sending a bad one. */
     backupKeyReply: (reply: BackupKeyReply) => BackupKeyReply = (reply) => reply
 
-    /** How many Recovery Keys `replaceRecoveryKey` made. */
     recoveryKeysIssued = 0
-    /** Records of local Home backups, newest first (NEM-146). */
     localBackups: LocalBackupRecord[] = []
-    /** The file a local backup saves. */
     homeBackupFile: Uint8Array = new TextEncoder().encode('NEMUHOME fake Home')
-    /** The most one backup piece carries, each way. */
     backupPieceBytes = 5
-    /** Restores this Controller took, with the key fields they came with. */
     readonly restores: Array<{
         key: RestoreKeyFields
         file: Uint8Array
     }> = []
-    /**
-     * How the last piece of a restore is answered: `started`, no answer
-     * because Core stops (`unanswered`), or a refusal before anything stops.
-     */
     restoreAnswer:
         | 'started'
         | 'unanswered'
         | { refuse: string; platformVersion?: string } = 'started'
-    /**
-     * How the Archiver finishes a restore it accepted; a `failed` outcome's
-     * code and Release when set.
-     */
     restoreFailure: { code: string; platformVersion?: string } | null = null
-    /** The last restore's outcome, as the Archiver keeps it. */
     restoreOutcome: RestoreOutcome | null = null
-    /** Convex's Cloud backup, when this Controller has a Convex link. */
     readonly cloud: FakeCloud | null
-    /** Cloud backup's settings and Last backup, as Core keeps them. */
     cloudBackup: Pick<
         CloudBackupStatus,
         'enabled' | 'backupTime' | 'lastBackup' | 'lastSuccessAt'
@@ -319,11 +234,8 @@ export class FakeController {
         lastBackup: null,
         lastSuccessAt: null,
     }
-    /** Nights in a row without a successful Cloud backup; Owners see a banner at 3. */
     cloudBackupNightsWithoutSuccess = 0
-    /** A Cloud backup restore before the Archiver took it; Core forgets it on restart. */
     cloudRestoreProgress: CloudRestoreProgress | null = null
-    /** @internal */
     backupTransfers = {
         download: null as { id: string; offset: number } | null,
         upload: null as {
@@ -336,61 +248,32 @@ export class FakeController {
         runs: 0,
     }
 
-    /**
-     * Makes the next Backup key generation, as Core does when an Owner is
-     * demoted, removed or leaves, or an Owner's Access Client is revoked.
-     */
     rotateBackupKey(): void {
         this.backupKey = newBackupKey(this.backupKey.generation + 1)
     }
-    /** Installed Release status, or null when the Controller cannot read it. */
     releaseStatus: UpdateStatusResponse | null = null
 
-    /** This Membership's role, reported by `getSession` over LAN and Relay. */
     role: SessionRole
-    /**
-     * Features announced in the session. Without `automations`, every
-     * Automation, Home timezone and Home location request answers
-     * `unsupported_action`, as an older Controller does.
-     */
     features: string[]
-    /**
-     * Automations, runs, the attention summary, the Home timezone and the
-     * Home location this Controller keeps (NEM-410).
-     */
     readonly automations: FakeAutomations
-    /** The System status Core returns, the same for every Membership. */
     systemStatus: SystemStatus = healthySystemStatus()
-    /** Transports that carried a System status read. */
     readonly systemStatusRequests: TransportMode[] = []
-    /** The stored Health trend Core returns, the same for every Membership. */
     healthTrend: HealthTrend = { samples: [], events: [] }
-    /** The most samples one Health trend reply carries, as Core caps it. */
     healthTrendPageSize = 500
-    /** Set true to act as a Controller that answers but cannot read its trend. */
     healthTrendUnreadable = false
-    /** Health trend reads, with the transport and `since` each carried. */
     readonly healthTrendRequests: {
         via: TransportMode
         since: string | undefined
     }[] = []
-    /** The Service log snapshot the Log reader returns, for any service. */
     serviceLog: ServiceLogSnapshot = { lines: [], truncated: false }
-    /** Set false to act as a Controller whose Log reader isn't answering. */
     logReaderAvailable = true
-    /**
-     * What Core sends right behind a tail's snapshot, in the same batch, so
-     * the client hears it before it sees the tail start.
-     */
     serviceLogTailBurst: {
         lines: string[]
         end?: Exclude<ServiceLogTailEndReason, 'lanLost'>
     } = { lines: [] }
-    /** Service log reads Core passed to the Log reader. */
     readonly serviceLogRequests: ({
         via: TransportMode
     } & ServiceLogRequest)[] = []
-    /** Service log tails Core started. */
     readonly serviceLogTailRequests: ({
         via: TransportMode
     } & ServiceLogRequest)[] = []
@@ -398,54 +281,26 @@ export class FakeController {
         transport: FakeTransport
         listener: ServiceLogTailListener
     }>()
-    /** Transports that carried a session read. */
     readonly sessionRequests: TransportMode[] = []
-    /** Transports that carried a Release status read. */
     readonly releaseStatusRequests: TransportMode[] = []
-    /** The Release a rollback returns to. */
     previousPlatformVersion = '0.0.0'
-    /**
-     * Whether the Updater serves its LAN Update status (port 6369). It
-     * answers while Core restarts, to a client on the Home network.
-     */
     updaterServing = true
-    /**
-     * Set false to act as a Controller that predates Update records: Release
-     * status carries no Update or result, and no LAN status endpoint answers.
-     */
     reportsUpdates = true
-    /**
-     * Set false to act as a Controller that predates the local Release
-     * status: it answers `unsupported_action`.
-     */
     reportsLocalReleaseStatus = true
-    /**
-     * While set, a full Release status read waits for it, as Core waits for
-     * the channel manifest. The local Release status does not wait.
-     */
     releaseCheck: Promise<void> | null = null
-    /**
-     * Set false to act as a Home that can't register with the Canary Convex:
-     * a switch to Canary is refused and the Home stays on its channel.
-     */
     canaryConvexReachable = true
-    /** Installs and rollbacks that reached this Controller. */
     readonly releaseUpdates: Array<{
         type: UpdateKind
         via: TransportMode
-        /** The confirmed Release, when the client sent one. */
         platformVersion?: string
     }> = []
-    /** Release channel switches that reached this Controller. */
     readonly releaseChannelSwitches: Array<{
         channel: ReleaseChannel
         via: TransportMode
     }> = []
     private reachableBeforeRestart: { lan: boolean; relay: boolean } | null =
         null
-    /** Access Clients the Controller still accepts. */
     private readonly active: Set<string>
-    /** Every Access Client ever paired; revoking one leaves a tombstone. */
     private readonly paired: Set<string>
     private readonly otherMembership: Set<string>
     private readonly transports = new Set<FakeTransport>()
@@ -478,7 +333,6 @@ export class FakeController {
         })
     }
 
-    /** The session's Membership role; an inactive Membership is refused. */
     session(): SessionResponse {
         if (!this.membershipActive) {
             throw new ApiError(
@@ -502,15 +356,10 @@ export class FakeController {
         return accessClientId !== null && this.active.has(accessClientId)
     }
 
-    /** Revokes an Access Client from the Controller's side; it is tombstoned. */
     revokeAccessClient(accessClientId: string): void {
         this.active.delete(accessClientId)
     }
 
-    /**
-     * Forgets an Access Client without a tombstone, as a restored Home does
-     * one paired after its backup was taken.
-     */
     forgetAccessClient(accessClientId: string): void {
         this.active.delete(accessClientId)
         this.paired.delete(accessClientId)
@@ -521,10 +370,6 @@ export class FakeController {
         return `${this.controllerId}-access-client-${this.issued}`
     }
 
-    /**
-     * Local pairing with Access Client keys, as a granted sealed pair request
-     * would end. The fake authorizes key clients by their Access Client ID.
-     */
     pairAccessClient(accessClientId?: string): {
         accessClientId: string
         membershipId: string
@@ -535,7 +380,6 @@ export class FakeController {
         return { accessClientId: id, membershipId: 'membership' }
     }
 
-    /** True for an Access Client ID this Controller tombstoned. */
     tombstoned(accessClientId: string | null): boolean {
         return (
             accessClientId !== null &&
@@ -544,10 +388,6 @@ export class FakeController {
         )
     }
 
-    /**
-     * `leaveHome`: ends this Membership and revokes all of its Access
-     * Clients; an Owner leaving rotates the Backup key, as Core does.
-     */
     leaveHome(via: TransportMode): void {
         if (!this.membershipActive) {
             throw new ApiError(
@@ -570,20 +410,12 @@ export class FakeController {
         if (this.role === 'owner') this.rotateBackupKey()
     }
 
-    /**
-     * `revokeCurrent`: revokes only the presenting Access Client; an
-     * Owner's rotates the Backup key, as Core does.
-     */
     revokeCurrent(accessClientId: string, via: TransportMode): void {
         this.active.delete(accessClientId)
         this.revokedVia.push(via)
         if (this.role === 'owner') this.rotateBackupKey()
     }
 
-    /**
-     * Deliver an event to every connected transport. Approval events go out
-     * on the LAN WebSocket only; Relay approvers list instead.
-     */
     emit(event: DeviceEvent): void {
         for (const transport of this.transports) {
             if (
@@ -595,20 +427,17 @@ export class FakeController {
         }
     }
 
-    /** A new Access Client asks for approval, as Core announces it. */
     requestApproval(approval: AccessClientApproval): void {
         this.approvals = [...this.approvals, structuredClone(approval)]
         this.emit({ type: 'accessClientApproval', approval })
     }
 
-    /** Pending requests this approver may decide. */
     pendingApprovals(): AccessClientApproval[] {
         return structuredClone(
             this.approvals.filter((approval) => approval.state === 'pending')
         )
     }
 
-    /** Approves or denies a pending request, with Core's refusals. */
     decideApproval(
         approvalId: string,
         decision: AccessClientApprovalDecision,
@@ -636,11 +465,6 @@ export class FakeController {
         return decided
     }
 
-    /**
-     * A Channel handoff, as Core pairs it: a new Access Client of this
-     * Membership, labeled for its dashboard. The fake has no Accounts, so
-     * only `channelHandoffRefusal` refuses one. @internal
-     */
     approveChannelHandoff(
         offer: Omit<ChannelHandoffRequest, 'type'>,
         via: TransportMode
@@ -676,33 +500,20 @@ export class FakeController {
         }
     }
 
-    /** Report Matter commissioning progress, as the Controller does. */
     commissionProgress(stage: string, message?: string): void {
         this.emit({ type: 'commissionProgress', stage, message })
     }
 
-    /**
-     * Report a Protocol-neutral commissioning step, as the Controller does:
-     * over the LAN WebSocket and as a sealed push on the Relay watch.
-     */
     commissioningStep(progress: CommissioningProgress): void {
         this.emit({ type: 'commissioningStep', ...progress })
     }
 
-    /** A new Device joins the Home, ending any commissioning in progress. */
     joinDevice(device: Device): void {
         this.devices = [...this.devices, structuredClone(device)]
         this.matterCommissioning = null
         this.emit({ type: 'deviceJoined', device: structuredClone(device) })
     }
 
-    /**
-     * Apply one commissioning request with the Controller's rules: active
-     * Owners and Members only, and nothing carrying a Matter pairing code or
-     * Wi-Fi credentials off a Local link (ADR-0034, ADR-0044). Zigbee commissioning
-     * started over Relay is audited before it starts.
-     * @internal
-     */
     commission<T>(
         type: ControllerRequest['type'],
         via: TransportMode,
@@ -718,11 +529,6 @@ export class FakeController {
         return apply()
     }
 
-    /**
-     * @internal Core's one Local link rule (ADR-0044): the requests in
-     * `LOCAL_LINK_ONLY_REQUESTS` run only on a Local link, which a `lan`
-     * transport stands in for. Each refusal keeps the code Core sends.
-     */
     refuseOffLocalLink(
         type: ControllerRequest['type'],
         via: TransportMode
@@ -740,7 +546,6 @@ export class FakeController {
         )
     }
 
-    /** @internal */
     requireOwner(): void {
         this.requireActiveMembership()
         if (this.role !== 'owner') {
@@ -752,7 +557,6 @@ export class FakeController {
         }
     }
 
-    /** @internal */
     requireActiveMembership(): void {
         if (!this.membershipActive) {
             throw new ApiError(
@@ -763,11 +567,6 @@ export class FakeController {
         }
     }
 
-    /**
-     * Release status as Core returns it: any active Owner or Member may read
-     * it; installing and rolling back stay Owner-only.
-     * @internal
-     */
     readRelease(via: TransportMode): UpdateStatusResponse {
         this.requireActiveMembership()
         const release = this.releaseAsRead()
@@ -789,11 +588,6 @@ export class FakeController {
         return older
     }
 
-    /**
-     * The local Release status as Core returns it, without the newer
-     * Release that only the channel manifest tells.
-     * @internal
-     */
     readLocalRelease(): LocalReleaseStatus {
         if (!this.reportsLocalReleaseStatus) {
             throw new ApiError(
@@ -810,11 +604,6 @@ export class FakeController {
         return local
     }
 
-    /**
-     * Starts an install or rollback as Core does: Owners only. The Home
-     * enters maintenance and answers; it restarts on `restart()`.
-     * @internal
-     */
     startReleaseUpdate({
         type,
         via,
@@ -852,7 +641,6 @@ export class FakeController {
         return { started: true }
     }
 
-    /** Owners only, as in Core. @internal */
     switchReleaseChannel({
         channel,
         via,
@@ -881,7 +669,6 @@ export class FakeController {
         update.stepProgress = stepProgress
     }
 
-    /** @internal */
     readLanUpdateStatus(): LanUpdateStatus {
         if (
             !this.clientNetwork.homeNetwork ||
@@ -901,7 +688,6 @@ export class FakeController {
             : { updating: false, kind: null, step: null, stepProgress: null }
     }
 
-    /** @internal Convex's Cloud backup, which this fake needs a `cloud` for. */
     requireCloud(): FakeCloud {
         if (!this.cloud) {
             throw new ApiError('cloud_unavailable', 'No Convex link', 503)
@@ -909,7 +695,6 @@ export class FakeController {
         return this.cloud
     }
 
-    /** @internal What `getCloudBackupStatus` answers. */
     cloudBackupStatus(): CloudBackupStatus {
         return {
             ...structuredClone(this.cloudBackup),
@@ -922,10 +707,6 @@ export class FakeController {
         }
     }
 
-    /**
-     * The Controller restarts: nothing answers over LAN or Relay, and Core's
-     * Local links close as it stops.
-     */
     restart(): void {
         this.reachableBeforeRestart ??= {
             lan: this.lanReachable,
@@ -937,7 +718,6 @@ export class FakeController {
         }
     }
 
-    /** The Controller is back, on the transports it answered before. */
     finishRestart(): void {
         if (!this.reachableBeforeRestart) return
         this.cloudRestoreProgress = null
@@ -946,10 +726,6 @@ export class FakeController {
         this.reachableBeforeRestart = null
     }
 
-    /**
-     * Ends the update. A failed install returns to the Release it replaced,
-     * which stays available, as on a Home whose health gate failed.
-     */
     finishReleaseUpdate(
         outcome: 'installed' | 'rolledBack' | 'notApplied' | 'rollbackStuck'
     ): void {
@@ -1007,10 +783,6 @@ export class FakeController {
         return this.releaseStatus
     }
 
-    /**
-     * The System status Core would return: the same for an Owner and a Member.
-     * @internal
-     */
     readSystemStatus(via: TransportMode): SystemStatus {
         if (!this.membershipActive) {
             throw new ApiError(
@@ -1023,10 +795,6 @@ export class FakeController {
         return structuredClone(this.systemStatus)
     }
 
-    /**
-     * The Health trend Core would return: only points newer than `since`.
-     * @internal
-     */
     readHealthTrend(via: TransportMode, since?: string): HealthTrendPage {
         if (!this.membershipActive) {
             throw new ApiError(
@@ -1036,8 +804,6 @@ export class FakeController {
             )
         }
         if (this.healthTrendUnreadable) {
-            // As each transport reports it: an HTTP 500 over LAN, a signed
-            // refusal with no HTTP status over Relay.
             const [code, message] = ['internal', 'health trend query failed']
             throw via === 'relay'
                 ? new SignedRefusal(code, message)
@@ -1059,11 +825,6 @@ export class FakeController {
         })
     }
 
-    /**
-     * The Service log snapshot Core would return: Owners only, and refused
-     * when the Log reader isn't answering.
-     * @internal
-     */
     readServiceLog(
         via: TransportMode,
         request: ServiceLogRequest
@@ -1073,11 +834,6 @@ export class FakeController {
         return structuredClone(this.serviceLog)
     }
 
-    /**
-     * A tail on `transport`, as Core runs one on the LAN WebSocket: Owners
-     * only, and at most four on the Controller.
-     * @internal
-     */
     startServiceLogTail(
         transport: FakeTransport,
         request: ServiceLogRequest,
@@ -1108,15 +864,10 @@ export class FakeController {
         }
     }
 
-    /** Appends `line` to every Service log being tailed. */
     appendServiceLog(line: string): void {
         for (const { listener } of this.serviceLogTails) listener.onLine(line)
     }
 
-    /**
-     * Core ends every running tail: after 30 minutes without a message from
-     * its client (`idle`), or because the service's log ended (`closed`).
-     */
     endServiceLogTailsFromCore(
         reason: Exclude<ServiceLogTailEndReason, 'lanLost'>
     ): void {
@@ -1126,7 +877,6 @@ export class FakeController {
         }
     }
 
-    /** @internal Ends the tails `transport` carries. */
     endServiceLogTails(
         transport: FakeTransport,
         reason: ServiceLogTailEndReason
@@ -1160,17 +910,11 @@ export class FakeController {
         }
     }
 
-    /** Replace Devices and tell clients to refetch inventory. */
     setDevices(devices: Device[]): void {
         this.devices = devices
         this.emit({ type: 'resync' })
     }
 
-    /**
-     * Apply one setup request with the Controller's rules: active Owners and
-     * Members only, the same outcome over LAN and Relay.
-     * @internal
-     */
     setup<T>(type: string, via: TransportMode, apply: () => T): T {
         if (!this.setupSupported) {
             throw new ApiError(
@@ -1189,14 +933,12 @@ export class FakeController {
         return apply()
     }
 
-    /** @internal */
     renameDevice({ deviceId, name }: RenameDeviceRequest): Device {
         const device = this.requireDevice(deviceId)
         device.name = requireName(name)
         return structuredClone(device)
     }
 
-    /** @internal */
     assignRoom({ deviceId, componentId, roomId }: AssignRoomRequest): Device {
         const device = this.requireDevice(deviceId)
         if (roomId !== null) this.requireRoom(roomId)
@@ -1212,14 +954,12 @@ export class FakeController {
         return structuredClone(device)
     }
 
-    /** @internal */
     removeDevice(deviceId: string): void {
         const device = this.requireDevice(deviceId)
         this.devices = this.devices.filter((other) => other !== device)
         this.removedDevices.push(device)
     }
 
-    /** @internal */
     createRoom({ name, sortOrder }: CreateRoomRequest): Room {
         this.createdRooms += 1
         const room = {
@@ -1231,7 +971,6 @@ export class FakeController {
         return structuredClone(room)
     }
 
-    /** @internal */
     updateRoom(roomId: string, patch: PatchRoomRequest): Room {
         const room = this.requireRoom(roomId)
         if (patch.name !== undefined) room.name = requireName(patch.name)
@@ -1239,14 +978,12 @@ export class FakeController {
         return structuredClone(room)
     }
 
-    /** Room deletions this Controller carried out, in order. */
     readonly deletedRooms: Array<{
         roomId: string
         destinationRoomId: string | null
         via: TransportMode
     }> = []
 
-    /** Audit log entries for Room deletions, with Core's detail. */
     readonly roomDeletionAudit: Array<{
         roomId: string
         roomName: string
@@ -1255,12 +992,6 @@ export class FakeController {
         componentsMoved: number
     }> = []
 
-    /**
-     * @internal Like Core: moves every Device in the Room, and every
-     * Component explicitly assigned to it, to the destination, then deletes
-     * the Room. A Component moving to No Room loses its explicit
-     * assignment. An invalid destination changes nothing.
-     */
     deleteRoom(
         roomId: string,
         destinationRoomId: string | null,
@@ -1326,7 +1057,6 @@ export class FakeController {
         return room
     }
 
-    /** The Home network drops: the Local link closes, and Relay still answers. */
     loseLan(): void {
         this.lanReachable = false
         for (const transport of this.transports) {
@@ -1334,7 +1064,6 @@ export class FakeController {
         }
     }
 
-    /** Disconnect live transports, as if the network dropped. */
     goOffline(): void {
         this.lanReachable = false
         this.relayReachable = false
@@ -1352,7 +1081,6 @@ export class FakeController {
         return new FakeTransport(this, mode, accessClientId)
     }
 
-    /** @internal */
     track(transport: FakeTransport, connected: boolean): void {
         if (connected) this.transports.add(transport)
         else this.transports.delete(transport)
@@ -1362,7 +1090,6 @@ export class FakeController {
 export class FakeTransport implements ControllerTransport {
     readonly mode: TransportMode
     private readonly controller: FakeController
-    /** The Access Client this transport acts for, or null without keys. */
     readonly accessClientId: string | null
     private readonly listeners = new Set<(event: DeviceEvent) => void>()
     private readonly closedListeners = new Set<() => void>()
@@ -1389,8 +1116,6 @@ export class FakeTransport implements ControllerTransport {
             throw new ApiError('network_error', 'Network Error')
         }
         this.failed = false
-        // A Local link's first watch is answered, or refused, by the
-        // Controller, as the envelope client's is.
         if (this.mode === 'lan') this.authorize()
         this.controller.track(this, true)
     }
@@ -1409,7 +1134,6 @@ export class FakeTransport implements ControllerTransport {
         this.controller.endServiceLogTails(this, 'lanLost')
     }
 
-    /** Core went away, so the link fails and says it closed. */
     close(): void {
         this.fail()
         for (const listener of [...this.closedListeners]) listener()
@@ -1468,7 +1192,6 @@ export class FakeTransport implements ControllerTransport {
         deviceId: string,
         patch: PatchDeviceRequest
     ): Promise<Device> {
-        // As on the Controller: the Room is checked before the rename.
         let device: Device | undefined
         if (patch.roomId !== undefined) {
             device = await this.assignRoom({ deviceId, roomId: patch.roomId })
@@ -1653,8 +1376,6 @@ export class FakeTransport implements ControllerTransport {
             file.set(part, at)
             at += part.length
         }
-        // Core refuses another Controller's backup once its header arrives,
-        // unless the Owner confirmed that Controller is retired (NEM-147).
         if (
             !upload.previousControllerRetired &&
             isAnotherControllersBackup(file, controller.controllerId)
@@ -1671,10 +1392,6 @@ export class FakeTransport implements ControllerTransport {
         return { state: 'started' }
     }
 
-    /**
-     * The Archiver takes a file to restore: it records the restore and its
-     * outcome and Core stops, or it refuses before anything stops.
-     */
     private acceptRestore(key: RestoreKeyFields, file: Uint8Array): void {
         const controller = this.controller
         const answer = controller.restoreAnswer
@@ -1715,7 +1432,6 @@ export class FakeTransport implements ControllerTransport {
             )
         }
         controller.restores.push({ key, file })
-        // Core stops once the Archiver accepts the file.
         controller.restart()
     }
 
@@ -1742,7 +1458,6 @@ export class FakeTransport implements ControllerTransport {
         return this.controller.cloudBackupStatus()
     }
 
-    /** Takes the Cloud backup at once, where Core runs it in the background. */
     async backUpNow(): Promise<CloudBackupStatus> {
         this.ownerRequest('backUpNow')
         const controller = this.controller
@@ -1791,11 +1506,8 @@ export class FakeTransport implements ControllerTransport {
                 state: 'downloading',
                 received: 0,
             }
-            // Core answers once the download starts, then hands it over.
             setTimeout(() => {
                 try {
-                    // Core refuses another Controller's backup once its
-                    // header arrives, unless that one is retired (NEM-147).
                     if (
                         !previousControllerRetired &&
                         isAnotherControllersBackup(
@@ -1838,7 +1550,6 @@ export class FakeTransport implements ControllerTransport {
         this.controller.requireOwner()
     }
 
-    /** Reading saved Wi-Fi is not a commissioning step, so it isn't recorded. */
     async getMatterWifi(): Promise<MatterWifiResponse> {
         this.authorize()
         this.controller.refuseOffLocalLink('getMatterWifi', this.mode)
@@ -1957,10 +1668,6 @@ export class FakeTransport implements ControllerTransport {
         this.automation('clearHomeLocation', (a) => a.clearLocation())
     }
 
-    /**
-     * As Core answers an Automation, Home timezone or Home location request:
-     * `unsupported_action` from a Controller without the feature.
-     */
     private automation<T>(type: string, apply: (a: FakeAutomations) => T): T {
         this.authorize()
         if (!this.controller.features.includes('automations')) {
@@ -2035,7 +1742,6 @@ export class FakeTransport implements ControllerTransport {
         return structuredClone(this.controller.members)
     }
 
-    /** Owners only; demoting an Owner rotates the Backup key, as Core does. */
     async setMemberRole(
         memberId: string,
         role: MembershipRole
@@ -2069,12 +1775,6 @@ export class FakeTransport implements ControllerTransport {
         return structuredClone(changed)
     }
 
-    /**
-     * Ends a Membership, or a pending one's Invitation. The fake doesn't
-     * know which Member is calling, so it lets anyone remove anyone; Core
-     * lets a Member remove only themselves. Removing an active Owner
-     * rotates the Backup key, as Core does.
-     */
     async removeMember(memberId: string): Promise<void> {
         this.authorize()
         const members = this.controller.members
@@ -2082,7 +1782,6 @@ export class FakeTransport implements ControllerTransport {
         if (!member) {
             throw new SignedRefusal('member_not_found', 'No such member', 404)
         }
-        // As Core: a Member removes only themselves.
         const callerUserId = this.controller.accessClients.find(
             (client) => client.id === this.accessClientId
         )?.userId
@@ -2104,7 +1803,6 @@ export class FakeTransport implements ControllerTransport {
         if (activeOwner) this.controller.rotateBackupKey()
     }
 
-    /** Owners only, on a Local link: a new Recovery Key, shown once. */
     async replaceRecoveryKey(): Promise<string> {
         this.authorize()
         this.controller.refuseOffLocalLink('replaceRecoveryKey', this.mode)
@@ -2118,7 +1816,6 @@ export class FakeTransport implements ControllerTransport {
         return structuredClone(this.controller.accessClients)
     }
 
-    /** Revoking an active Owner's Access Client rotates the Backup key, as Core does. */
     async revokeAccessClient(accessClientId: string): Promise<void> {
         this.authorize()
         const { accessClients, members } = this.controller
@@ -2134,7 +1831,6 @@ export class FakeTransport implements ControllerTransport {
         )
         this.controller.revokeAccessClient(accessClientId)
         this.controller.revokedAccessClients.push(accessClientId)
-        // As Core, which deletes the revoked device.
         this.controller.accessClients = accessClients.filter(
             (client) => client.id !== accessClientId
         )
@@ -2164,7 +1860,6 @@ export class FakeTransport implements ControllerTransport {
     async getReleaseStatus(): Promise<UpdateStatusResponse> {
         this.authorize()
         await this.controller.releaseCheck
-        // The rule lives on the controller so LAN and Relay agree.
         return this.controller.readRelease(this.mode)
     }
 
@@ -2225,7 +1920,6 @@ export class FakeTransport implements ControllerTransport {
         if (id === null) {
             throw new ApiError('not_paired', 'No keys for this Home')
         }
-        // As the envelope client reports them once verified: a sealed reply.
         if (this.controller.tombstoned(id)) {
             throw new SignedRefusal(
                 'tombstoned_access_client',
@@ -2255,7 +1949,6 @@ function requireName(raw: string): string {
     return name
 }
 
-/** A healthy Raspberry Pi 5 Controller with every service up. */
 export function healthySystemStatus(): SystemStatus {
     const gib = 1024 ** 3
     const since = '2026-11-30T12:00:00Z'
@@ -2307,7 +2000,6 @@ export function healthySystemStatus(): SystemStatus {
     }
 }
 
-/** Core's refusal when it can't register with the Canary Convex. */
 const CANARY_REGISTRATION_FAILED =
     'The Home couldn’t register with the Canary cloud service, so it stays on Stable. Try again later.'
 
@@ -2323,11 +2015,6 @@ function newBackupKey(generation: number): BackupKey {
     }
 }
 
-/**
- * Connectors that route Local links, the Relay, and the Updater's status to
- * fake Controllers. A Local link opens to the Controller of that Home while
- * this device is on its network and it answers there.
- */
 export function fakeControllerConnectors(
     ...controllers: FakeController[]
 ): ControllerConnectors {
@@ -2367,12 +2054,6 @@ export function fakeControllerConnectors(
     }
 }
 
-/**
- * Pairs `keyStore` with a fake Controller the way `pairLocally` does:
- * new keys from the store, an enrollment from the Controller, then `save`.
- * The grant and pinned keys are placeholders; fake transports never check
- * them.
- */
 export async function pairFakeAccessClient(
     controller: FakeController,
     keyStore: AccessClientKeyStore,
@@ -2397,11 +2078,6 @@ export async function pairFakeAccessClient(
     return record
 }
 
-/**
- * Keeps `keys` with a fake Controller's Channel handoff grant, as
- * `collectChannelHandoff` does with a real one. The fake's grant, keys and
- * signatures are placeholders, which `collectChannelHandoff` would refuse.
- */
 export async function collectFakeChannelHandoff(
     keyStore: AccessClientKeyStore,
     keys: AccessClientKeys,
@@ -2422,7 +2098,6 @@ export async function collectFakeChannelHandoff(
     return record
 }
 
-/** A placeholder enrollment; fake transports never check keys or grants. */
 function fakeRecord(
     controllerId: string,
     accessClientId: string,
@@ -2444,20 +2119,9 @@ function fakeRecord(
     }
 }
 
-/**
- * A memory key store already holding keys for each Home, keyed by
- * Controller ID: `{ 'home-a': 'client-a' }` is this client paired with
- * `home-a` as Access Client `client-a`. Give the fake Controller the same ID
- * in `acceptedAccessClients`.
- */
-/**
- * A Home backup file whose clear header says what `header` does, as
- * `readBackupHeader` reads it, followed by `payloadBytes` random bytes.
- */
 export function fakeBackupFile(header: {
     controllerId: string
     keyGeneration?: number
-    /** The Backup public key, 32 bytes; zeros by default. */
     publicKey?: Uint8Array
     platformVersion?: string
     createdAt?: number
@@ -2519,12 +2183,6 @@ export { FakeCloud, type FakeCloudGrant } from './fake-cloud.ts'
 export type { FakePairingControllerOptions } from './fake-pairing-controller.ts'
 export { FakePairingController } from './fake-pairing-controller.ts'
 
-/**
- * Opens a Local link to an unclaimed fake Controller, as Restore a Home
- * does: each call is a new link, since Core restarts during the restore.
- * Like a real Local link, it opens only to the Controller asked for, and
- * the restored Home answers as the backup's.
- */
 export function fakeLocalLinkTo(
     pairing: FakePairingController
 ): (controllerId: string, signal?: AbortSignal) => Promise<LocalLink> {

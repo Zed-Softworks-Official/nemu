@@ -33,13 +33,6 @@ import {
     query,
 } from './_generated/server'
 
-// Privacy (ADR-0001): nothing in this module logs, and errors carry only a
-// code. Envelope fields never reach a log line or an error message.
-
-/**
- * Whether a Relay message may still be handed out. Reads filter on this so an
- * expired message is never returned, however late the cleanup sweep runs.
- */
 function isLive(message: Doc<'relayMessages'>, now: number): boolean {
     return message.deleteAt > now
 }
@@ -52,14 +45,6 @@ const toClientMessageValidator = v.object({
 
 type AuthedCtx = (QueryCtx | MutationCtx) & { identity: { subject: string } }
 
-/**
- * Relay routes on the signed Membership routing projection (NEM-133): only
- * an Account the Controller last said holds an active Membership may post
- * to or read from this Home's mailbox, and only as an Access Client that
- * projection names. A header's `accessClientId` is the sender's to write,
- * so without this an Account could spend another's rate limit or read and
- * acknowledge its replies.
- */
 async function isRoutedTo(
     ctx: AuthedCtx,
     controllerId: string,
@@ -102,8 +87,6 @@ async function writeToClient(ctx: MutationCtx, input: SealedToClient) {
 
     const isPush = 'counter' in header
     if (!isPush) {
-        // Privacy: delete the request as soon as it's answered. A push leaves
-        // its watch request to expire on its own schedule.
         const answered = await ctx.db
             .query('relayMessages')
             .withIndex('by_request', (q) =>
@@ -133,11 +116,6 @@ async function writeToClient(ctx: MutationCtx, input: SealedToClient) {
     })
 }
 
-/**
- * The caller's signed Membership routing projection for one Membership, or
- * null. Clients verify it against their pinned Controller key and take the
- * current identity epoch from it.
- */
 export const membership = authedQuery({
     args: {
         controllerId: v.string(),
@@ -154,12 +132,6 @@ export const membership = authedQuery({
     },
 })
 
-/**
- * The Controller publishes a signed projection from its outbox. Takes any
- * value: the signature check, against the Controller's registered key, is
- * the gate. The HTTP route has checked the Controller session, and the
- * projection must name that Controller.
- */
 export const publishMembershipInternal = internalMutation({
     args: {
         controllerId: v.string(),
@@ -172,19 +144,11 @@ export const publishMembershipInternal = internalMutation({
             args.signed,
             args.controllerId
         )
-        // An Owner joining, leaving or changing role can change the Home's
-        // Cloud backup entitlement (NEM-462).
         if (outcome === 'stored') await reevaluate(ctx, args.controllerId)
         return outcome
     },
 })
 
-/**
- * An Access Client hands a sealed request to its Controller. Convex checks
- * only routing metadata: that the Account's projection names the Access
- * Client, the header's shape and expiry, and rate limits per Controller,
- * per Account and per Access Client.
- */
 export const send = authedMutation({
     args: {
         sealed: sealedRequestValidator,
@@ -193,8 +157,6 @@ export const send = authedMutation({
     handler: async (ctx, args) => {
         const sealed = checkSealedRequest(args.sealed)
         const { header } = sealed
-        // Routing metadata only: the signed projection names this
-        // Account's Access Clients; the envelope stays opaque.
         if (
             !(await isRoutedTo(ctx, header.controllerId, header.accessClientId))
         ) {
@@ -207,8 +169,6 @@ export const send = authedMutation({
             throw relayError('expired')
         }
 
-        // A failed limit throws, and the mutation rolls back any tokens the
-        // other limits already took.
         await relayRateLimiter.limit(ctx, 'relayPerAccount', {
             key: ctx.identity.subject,
             throws: true,
@@ -233,7 +193,6 @@ export const send = authedMutation({
     },
 })
 
-/** Responses and pushes for one Access Client's requests. */
 export const responses = authedQuery({
     args: {
         controllerId: v.string(),
@@ -275,10 +234,6 @@ export const responses = authedQuery({
     },
 })
 
-/**
- * IDs that are missing, already deleted, malformed or not the caller's are
- * skipped quietly, so acknowledging twice is harmless.
- */
 export const acknowledge = authedMutation({
     args: {
         messageIds: v.array(v.string()),
@@ -328,7 +283,6 @@ export const controllerExists = internalQuery({
     },
 })
 
-/** HTTP fallback read for Controllers without a Convex session. */
 export const pendingForController = internalQuery({
     args: {
         controllerId: v.string(),
@@ -341,7 +295,6 @@ export const pendingForController = internalQuery({
     },
 })
 
-/** Subscription target for the controller Convex Rust client. */
 export const pendingForMe = query({
     args: {},
     returns: v.array(sealedRequestValidator),
@@ -365,7 +318,6 @@ export const respondAsController = mutation({
     },
 })
 
-/** HTTP fallback write, for the Controller whose session the route checked. */
 export const respondInternal = internalMutation({
     args: {
         controllerId: v.string(),
@@ -380,11 +332,6 @@ export const respondInternal = internalMutation({
     },
 })
 
-/**
- * Backstop sweep for Relay messages nobody collected. Batched and
- * self-rescheduling so a burst drains without exceeding per-mutation write
- * limits.
- */
 export const cleanup = internalMutation({
     args: {},
     returns: v.number(),

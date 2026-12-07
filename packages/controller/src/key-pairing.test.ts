@@ -1,7 +1,3 @@
-// Seam 3 (NEM-63 spec): pairing with the Recovery Key and Access Client
-// keys, as CPace handshakes on a Local link. The Recovery Key is the only
-// pairing secret left (ADR-0039).
-
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 import {
@@ -37,7 +33,6 @@ async function home(
     })
 }
 
-/** Pairs with the Recovery Key over a new Local link to `lan`. */
 function pairWithRecoveryKey(
     lan: FakePairingController,
     input: Omit<PairWithRecoveryKeyInput, 'controllerId'> & {
@@ -53,7 +48,6 @@ function pairWithRecoveryKey(
     })
 }
 
-/** The handshake types `lan` was sent, in order. */
 const sent = (lan: FakePairingController) =>
     lan.handshakes.map((message) => message.type)
 
@@ -96,7 +90,6 @@ describe('Recovery Key pairing on a Local link', () => {
         assert.deepEqual(grant.signingKey, record.keys.signingKey)
         assert.deepEqual(grant.encryptionKey, record.keys.encryptionKey)
 
-        // The key never goes over the wire, and nothing asks for a bearer token.
         assert.equal(
             JSON.stringify(lan.handshakes).includes(RECOVERY_KEY),
             false
@@ -106,12 +99,10 @@ describe('Recovery Key pairing on a Local link', () => {
             'exchangePairingKeys',
             'confirmPairing',
         ])
-        // A CPace run names its secret: a bare start is a signed run.
         assert.deepEqual(lan.handshakes[0], {
             type: 'startPairing',
             secret: 'recoveryKey',
         })
-        // The Account comes from the `nemu-pairing` token alone.
         assert.deepEqual(templates, ['nemu-pairing'])
         const exchange = lan.handshakes[1]
         assert.equal(exchange?.type, 'exchangePairingKeys')
@@ -126,7 +117,6 @@ describe('Recovery Key pairing on a Local link', () => {
             'sealedToken',
             'ya',
         ])
-        // Sealed to the Controller: a listener on the link never reads it.
         assert.equal(JSON.stringify(lan.handshakes).includes(TOKEN), false)
         assert.deepEqual(lan.pairingTokens, [TOKEN])
     })
@@ -159,7 +149,6 @@ describe('Recovery Key pairing on a Local link', () => {
             }),
             { code: 'invalid_recovery_key' }
         )
-        // No run, so no guess spent.
         assert.deepEqual(sent(lan), [])
     })
 
@@ -177,7 +166,6 @@ describe('Recovery Key pairing on a Local link', () => {
             { code: 'invalid_recovery_key' }
         )
         assert.equal(await keyStore.load(lan.controllerId), null)
-        // It never sends its confirmation tag to a Controller it could not verify.
         assert.equal(sent(lan).includes('confirmPairing'), false)
     })
 
@@ -205,8 +193,6 @@ describe('Recovery Key pairing on a Local link', () => {
         assert.equal(sent(lan).includes('confirmPairing'), false)
     })
 
-    // Rust's `verify_strict` and the clients must never disagree about a
-    // key, so a small-order or torsion key is refused before it is pinned.
     const signingKey = ed25519PublicKey(new Uint8Array(32).fill(3))
     const encryptionKey = x25519PublicKey(new Uint8Array(32).fill(4))
     const weakKeys: Array<

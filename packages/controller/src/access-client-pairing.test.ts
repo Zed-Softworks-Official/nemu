@@ -1,6 +1,3 @@
-// The Access Client pairing state machine with the Controller faked behind
-// an in-memory Local link. Pairing asks Convex nothing.
-
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 import { ApiError } from '@nemu/protocol'
@@ -33,7 +30,6 @@ async function lanController(options: FakePairingControllerOptions = {}) {
     return new FakePairingController(options)
 }
 
-/** Opens a Local link to `controller`'s Core. */
 async function linkTo(controller: FakePairingController) {
     const core = new FakeLinkController({ pairing: controller })
     const link = new LocalLink(dataChannelPipe(core.connect()))
@@ -44,7 +40,6 @@ async function linkTo(controller: FakePairingController) {
 function setup(
     home: FakePairingController,
     options: {
-        /** The Controller the link reaches; `home` unless set. */
         reaches?: FakePairingController
         overrides?: Partial<AccessClientPairingOptions>
         onAwaitingApproval?: (approvalId: string) => void
@@ -117,7 +112,6 @@ describe('Access Client pairing for the selected Home', () => {
             claimed.recoveryKey
         )
 
-        // Any other pairing ends without one.
         const owned = await lanController()
         const next = setup(owned)
         await next.pairing.start()
@@ -177,7 +171,6 @@ describe('Access Client pairing for the selected Home', () => {
 
         await pairing.start()
 
-        // Relay never pairs: a new Access Client pairs on the home network.
         assert.deepEqual(phases(states), ['idle', 'discovering', 'failed'])
         const state = pairing.getState()
         assert.equal(failedReason(state), 'not_on_home_network')
@@ -304,7 +297,6 @@ describe('Access Client pairing for the selected Home', () => {
         }
         pairing.cancel()
         assert.equal(pairing.getState().phase, 'cancelled')
-        // An approval landing after the cancel changes nothing.
         home.decide(approvalId, 'approved')
         await run
 

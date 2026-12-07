@@ -1,10 +1,4 @@
-/*
- * Shared design tokens for web (Next) and native (NativeWind).
- * Keep web-only CSS (typeset, shadcn base, animations) out of this file.
- */
-
 @theme inline {
-    /* next/font sets --font-manrope on web; mobile falls back to system */
     --font-heading: var(--font-manrope, ui-sans-serif);
     --font-sans: var(--font-manrope, ui-sans-serif);
     --color-sidebar-ring: var(--sidebar-ring);
@@ -49,7 +43,6 @@
     --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* Light mode — quiet neutral surfaces with blue reserved for emphasis */
 :root {
     --background: oklch(0.99 0 0);
     --foreground: oklch(0.18 0.008 256.84);
@@ -77,7 +70,6 @@
     --chart-4: oklch(0.76 0.11 215);
     --chart-5: oklch(0.5 0.12 256.84);
     --radius: 0.5rem;
-    /* Inset chrome: a restrained rail behind the content surface */
     --sidebar: oklch(0.97 0.008 256.84);
     --sidebar-foreground: oklch(0.24 0.012 256.84);
     --sidebar-primary: oklch(0.6461 0.1825 256.84);
@@ -88,7 +80,6 @@
     --sidebar-ring: oklch(0.6461 0.1825 256.84);
 }
 
-/* Dark mode — class strategy for web (next-themes); see mobile for system appearance */
 .dark {
     --background: oklch(0.2084 0.0025 247.95);
     --foreground: oklch(0.96 0.005 256.84);
@@ -115,7 +106,6 @@
     --chart-3: oklch(0.68 0.14 274);
     --chart-4: oklch(0.8 0.11 215);
     --chart-5: oklch(0.58 0.12 256.84);
-    /* Inset chrome: elevated rail; content card sits on --background */
     --sidebar: oklch(0.18 0.008 247.95);
     --sidebar-foreground: oklch(0.94 0.008 256.84);
     --sidebar-primary: oklch(0.6461 0.1825 256.84);

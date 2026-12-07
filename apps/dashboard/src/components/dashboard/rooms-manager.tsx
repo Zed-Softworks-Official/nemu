@@ -55,7 +55,6 @@ import {
 } from 'lucide-react'
 import { type FormEvent, useCallback, useEffect, useState } from 'react'
 
-/** The "Move Devices to" choice for No Room; a Select item can't be empty. */
 const NO_ROOM = 'no-room'
 
 export function RoomsManager() {
@@ -80,7 +79,6 @@ export function RoomsManager() {
     const [deletingId, setDeletingId] = useState<string | null>(null)
     const [actionError, setActionError] = useState<Error | null>(null)
     const [deleteOpenId, setDeleteOpenId] = useState<string | null>(null)
-    /** The chosen destination Room's ID, or `null` for No Room. */
     const [deleteDestination, setDeleteDestination] = useState<string | null>(
         null
     )

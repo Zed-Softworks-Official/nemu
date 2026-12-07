@@ -1,9 +1,3 @@
-// Restore a Home onto new hardware from the phone (NEM-464): during the
-// Claim window of an unclaimed Controller, an Owner picks a Cloud backup
-// of a Home they own, confirms the old Controller is retired, and the new
-// Controller downloads the backup with a one-time grant. The key goes
-// over the Local link: this phone's Backup key, or the Recovery Key.
-
 import {
     type AccessClientKeyStore,
     type BackupKeyStore,
@@ -59,11 +53,9 @@ function Session() {
 type Phone = {
     keyStore: AccessClientKeyStore
     backupKeyStore: BackupKeyStore
-    /** The restored Home as the phone's connection reaches it. */
     restored: FakeController
 }
 
-/** A phone on `network`, signed in as an Owner of Lake House. */
 function setup(network: FakeHomeNetwork, cloud: FakeCloud, phone: Phone) {
     let selected: string | null = null
     const services: HomeSessionServices = {
@@ -102,7 +94,6 @@ function setup(network: FakeHomeNetwork, cloud: FakeCloud, phone: Phone) {
     )
 }
 
-/** New hardware on the Home network, and Lake House's Cloud backup. */
 function world(keyGeneration = 1) {
     const cloud = new FakeCloud({ plan: 'supporter' })
     cloud.homeNames.set(LAKE, 'Lake House')
@@ -248,8 +239,6 @@ describe('Restore a Home on new hardware', () => {
     })
 
     it('asks for the Recovery Key when this phone keeps only a newer Backup key than the backup’s', async () => {
-        // An Owner went after the backup, so Core rotated the key and this
-        // phone replaced its copy; only the Recovery Key opens the backup.
         const { network, cloud, target } = world(1)
         const backupKeyStore = createMemoryBackupKeyStore()
         await backupKeyStore.save(LAKE, {
@@ -300,7 +289,6 @@ describe('Restore a Home on new hardware', () => {
             setup(network, cloud, {
                 keyStore: fakeAccessClientKeyStore({ [LAKE]: 'phone' }),
                 backupKeyStore,
-                // The restored Home predates this phone.
                 restored: new FakeController({
                     controllerId: LAKE,
                     name: 'Lake House',

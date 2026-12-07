@@ -5,7 +5,6 @@ import { SharedSession } from './shared-session.ts'
 
 const OWNER: SessionResponse = { role: 'owner', features: ['automations'] }
 
-/** A session read the test answers, counting each one. */
 function reads() {
     const answers: Array<(session: SessionResponse | Error) => void> = []
     return {
@@ -40,7 +39,6 @@ describe('One session read per connection (NEM-430)', () => {
         assert.deepEqual(shared.current(), OWNER)
         assert.equal(told, 4)
 
-        // A caller that arrives later is served the same read.
         shared.subscribe(() => {})
         assert.equal(session.count(), 1)
         for (const stop of stops) stop()
@@ -62,7 +60,6 @@ describe('One session read per connection (NEM-430)', () => {
         await settle()
         assert.deepEqual(shared.current(), OWNER)
 
-        // The same transport again is the same connection.
         shared.connect('relay')
         assert.equal(session.count(), 2)
     })

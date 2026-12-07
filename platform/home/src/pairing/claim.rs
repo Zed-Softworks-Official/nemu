@@ -1,14 +1,3 @@
-//! The Claim window and the First-Owner claim (ADR-0039).
-//!
-//! An unclaimed Controller accepts its first Owner only while its Claim
-//! window is open. The window opens at the Controller's first registration
-//! with Convex when the Home has no Members, on boot after an OS-level reset
-//! has removed every Member, and from the host with `nemu-core claim open`.
-//! It never opens before the first registration (ADR-0041). It closes at the first claim, or
-//! [`CLAIM_WINDOW`] after it opened. The state is one `claim_window` row.
-//!
-//! Only the host sees who claimed the Home ([`ClaimStatus`]). Unauthenticated
-//! LAN endpoints get [`is_claimable`] and nothing more.
 
 use std::fmt;
 
@@ -23,10 +12,8 @@ use crate::identity::{self, REGISTERED_CONTROLLER_ID_SETTING, set_string};
 use crate::pairing::members::normalize_email;
 use crate::state::DbPool;
 
-/// How long a Claim window stays open.
 pub(crate) const CLAIM_WINDOW: Duration = Duration::minutes(30);
 
-/// The host command that reopens the window, as Owners are told to run it.
 pub(crate) const OPEN_COMMAND: &str = "nemu-core claim open";
 
 #[derive(Debug, Clone, Queryable, Selectable)]
@@ -44,15 +31,10 @@ impl WindowRow {
     }
 }
 
-/// Whether the Home is claimed, as the host sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ClaimStatus {
-    /// The Home has Members. `email` is the Account that claimed it, or the
-    /// earliest Owner for a Home set up before the Claim window existed.
     Claimed { email: Option<String> },
-    /// No Members, and a First-Owner claim is accepted until `expires_at`.
     Open { expires_at: DateTime<Utc> },
-    /// No Members, and no claim is accepted until the host reopens the window.
     Closed,
 }
 
@@ -60,8 +42,6 @@ fn timestamp(at: DateTime<Utc>) -> String {
     at.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
-/// One line for `nemu-core claim status`. The first word (`claimed`, `open`
-/// or `closed`) is stable, so the installer can poll it.
 impl fmt::Display for ClaimStatus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -78,26 +58,19 @@ impl fmt::Display for ClaimStatus {
     }
 }
 
-/// What a host `claim open` did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpenOutcome {
     Opened {
         expires_at: DateTime<Utc>,
     },
-    /// The Home already has Members. An OS-level reset undoes a claim.
     AlreadyClaimed(ClaimStatus),
-    /// The Controller hasn't registered with Convex yet (ADR-0041).
     Unregistered,
 }
 
-/// What a First-Owner claim did.
 #[derive(Debug)]
 pub(crate) enum ClaimOutcome {
-    /// The Account is the first Owner and the window is closed.
     Claimed(Member),
-    /// The Home has no Members and its window is closed or expired.
     WindowClosed,
-    /// The Home has Members now, so the claim is no claim at all.
     AlreadyClaimed,
 }
 
@@ -144,7 +117,6 @@ fn status_on(conn: &mut Conn, now: DateTime<Utc>) -> QueryResult<ClaimStatus> {
     })
 }
 
-/// Opens (or reopens) the window from `now`. The caller holds the row lock.
 fn open_on(conn: &mut Conn, now: DateTime<Utc>) -> QueryResult<DateTime<Utc>> {
     let expires_at = now + CLAIM_WINDOW;
     diesel::insert_into(claim_window::table)
@@ -183,17 +155,10 @@ pub async fn status(pool: &DbPool, now: DateTime<Utc>) -> Result<ClaimStatus, St
     interact(pool, move |conn| Ok(status_on(conn, now)?)).await
 }
 
-/// Whether a First-Owner claim would be accepted now. This is all an
-/// unauthenticated caller may learn about the claim.
 pub async fn is_claimable(pool: &DbPool, now: DateTime<Utc>) -> Result<bool, String> {
     Ok(matches!(status(pool, now).await?, ClaimStatus::Open { .. }))
 }
 
-/// Whether Core answers a Local link offer from the Account `subject`, whose
-/// Convex-verified email is `email` (ADR-0044). A claimed Home answers only
-/// an Account with a Membership in it or a pending Invitation to it; an
-/// unclaimed one answers anyone while its Claim window is open, and nobody
-/// otherwise.
 pub async fn may_open_link(
     pool: &DbPool,
     subject: &str,
@@ -233,10 +198,6 @@ fn registered_on(conn: &mut Conn, controller_id: &str) -> Result<bool, anyhow::E
     identity::registered_on(conn, controller_id).map_err(anyhow::Error::msg)
 }
 
-/// After Convex accepted a registration: the first one for this Controller
-/// ID records that it is registered and opens the window of a Home with no
-/// Members, so its 30 minutes start now. Returns the expiry when it opened
-/// one.
 pub async fn record_registration(
     pool: &DbPool,
     controller_id: &str,
@@ -258,9 +219,6 @@ pub async fn record_registration(
     .await
 }
 
-/// At boot, once registered: reopens the window when the Home has no
-/// Members and its window was claimed by Members an OS-level reset has since
-/// removed, or was never opened. Returns the expiry when it opened one.
 pub async fn open_on_boot(
     pool: &DbPool,
     controller_id: &str,
@@ -281,8 +239,6 @@ pub async fn open_on_boot(
     .await
 }
 
-/// `nemu-core claim open`: reopens the window of an unclaimed Home whose
-/// Controller has registered, and records that the host opened it.
 pub async fn open_from_host(
     pool: &DbPool,
     controller_id: &str,
@@ -316,12 +272,6 @@ pub async fn open_from_host(
     .await
 }
 
-/// Step 1 of authority resolution, inside the caller's transaction: the
-/// Account becomes the first Owner if the Home has no Members and its window
-/// is open, and the window closes. The row lock makes two racing claims
-/// resolve to one Owner. The caller binds the Owner's Access Client in the
-/// same transaction, so a failed bind leaves the Home unclaimed and its
-/// window open.
 pub(crate) fn claim_first_owner_on(
     conn: &mut Conn,
     account: &AccountIdentity,

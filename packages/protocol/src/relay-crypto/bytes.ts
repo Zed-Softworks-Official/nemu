@@ -1,7 +1,3 @@
-// Byte encodings shared by every Relay crypto module. These are hand-written
-// so they run on Hermes without TextDecoder, Buffer or atob.
-
-/** Largest integer both Rust and JavaScript represent exactly. */
 export const MAX_SAFE_INTEGER = Number.MAX_SAFE_INTEGER
 
 export function concatBytes(...parts: Uint8Array[]): Uint8Array {
@@ -16,7 +12,6 @@ export function concatBytes(...parts: Uint8Array[]): Uint8Array {
     return out
 }
 
-/** Constant-time for equal lengths. */
 export function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
     if (a.length !== b.length) return false
     let diff = 0
@@ -24,7 +19,6 @@ export function equalBytes(a: Uint8Array, b: Uint8Array): boolean {
     return diff === 0
 }
 
-/** draft-irtf-cfrg-cpace `prepend_len`: LEB128 length, then the data. */
 export function prependLen(data: Uint8Array): Uint8Array {
     const prefix: number[] = []
     let length = data.length
@@ -35,12 +29,10 @@ export function prependLen(data: Uint8Array): Uint8Array {
     return concatBytes(Uint8Array.from(prefix), data)
 }
 
-/** draft-irtf-cfrg-cpace `lv_cat`. */
 export function lvCat(...parts: Uint8Array[]): Uint8Array {
     return concatBytes(...parts.map(prependLen))
 }
 
-/** Splits an `lv_cat` encoding back into its parts, or `null`. */
 export function lvSplit(data: Uint8Array): Uint8Array[] | null {
     const parts: Uint8Array[] = []
     let offset = 0
@@ -105,7 +97,6 @@ export function utf8Encode(text: string): Uint8Array {
     return Uint8Array.from(out)
 }
 
-/** Strict UTF-8 decoding; returns `null` for invalid input. */
 export function utf8Decode(bytes: Uint8Array): string | null {
     let text = ''
     let i = 0
@@ -156,7 +147,6 @@ const B64URL =
     'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'
 const B64URL_INDEX = new Map([...B64URL].map((char, index) => [char, index]))
 
-/** Unpadded base64url. */
 export function b64urlEncode(bytes: Uint8Array): string {
     let out = ''
     for (let i = 0; i < bytes.length; i += 3) {
@@ -172,10 +162,6 @@ export function b64urlEncode(bytes: Uint8Array): string {
     return out
 }
 
-/**
- * Strict unpadded base64url: rejects padding, other alphabets and
- * non-canonical trailing bits. Returns `null` on any of them.
- */
 export function b64urlDecode(text: string): Uint8Array | null {
     if (text.length % 4 === 1) return null
     const out = new Uint8Array(Math.floor((text.length * 6) / 8))

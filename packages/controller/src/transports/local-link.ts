@@ -15,42 +15,24 @@ import type {
     EnvelopeCarrier,
 } from './carrier.ts'
 
-/** What a channel under a Local link reports: each whole message, and its end. */
 export type LinkPipeEvents = {
     message(text: string): void
     close(): void
 }
 
-/** A channel that is already open: a WebSocket, or a framed data channel. */
 export type LinkPipe = {
-    /** Sends one whole message. Throws once the channel has closed. */
     send(text: string): void
     close(): void
 }
 
-/** Starts listening to an open channel; its events flow from this call on. */
 export type AttachLinkPipe = (events: LinkPipeEvents) => LinkPipe
 
 export type LocalLinkOptions = {
-    /**
-     * How often an idle link says it is still there. Core closes a link
-     * that has sent it nothing for 120 s.
-     */
     keepaliveMs?: number
-    /** How long a pairing handshake waits for Core's reply. */
     handshakeTimeoutMs?: number
-    /**
-     * How long a reply or push waits to be read. Past the envelope
-     * client's command timeout nobody asks for it: a late reply, or a
-     * line pushed to a tail already closed.
-     */
     holdMs?: number
 }
 
-/**
- * Replies and pushes held before the envelope client reads them. Past this
- * the link closes, and the client opens a new one or falls back.
- */
 const MAX_HELD = 512
 
 type Held = CarriedEnvelope & {
@@ -70,14 +52,6 @@ export function linkClosed(): ApiError {
     return new ApiError(NOT_CONNECTED_ERROR_CODE, 'The Local link closed')
 }
 
-/**
- * One Local link to the Controller (ADR-0044), whatever carries it. It
- * sends sealed requests and pairing handshakes, holds the sealed responses
- * and pushes Core sends back until the envelope client reads them, and
- * keeps the link from going idle. Core answers handshakes in no particular
- * order relative to each other, and a reply names no request, so this link
- * runs one handshake at a time.
- */
 export class LocalLink {
     private readonly pipe: LinkPipe
     private readonly held: Held[] = []
@@ -103,7 +77,6 @@ export class LocalLink {
         )
     }
 
-    /** Aborted once the link has closed, from either end. */
     get closed(): AbortSignal {
         return this.ended.signal
     }
@@ -118,7 +91,6 @@ export class LocalLink {
         this.end()
     }
 
-    /** Runs one pairing handshake once those before it are answered. */
     handshake(message: PairingHandshake): Promise<PairingHandshakeReply> {
         const run = this.handshakes.then(() => this.runHandshake(message))
         this.handshakes = run.catch(() => {})
@@ -162,8 +134,6 @@ export class LocalLink {
                 reject(linkClosed())
                 return
             }
-            // A reply names no handshake, so one that comes late would
-            // settle the next: the link closes instead.
             const timer = setTimeout(() => {
                 this.waiting = null
                 reject(new ApiError('timeout', 'The Controller did not answer'))
@@ -231,7 +201,6 @@ export class LocalLink {
             heldAt: now,
         })
         if (this.held.length > MAX_HELD) {
-            // The reader has fallen behind: a fresh link, not a lost reply.
             this.close()
             return
         }
@@ -258,16 +227,8 @@ export class LocalLink {
     }
 }
 
-/** Opens a Local link, or rejects once `signal` aborts. */
 export type OpenLocalLink = (signal: AbortSignal) => Promise<LocalLink>
 
-/**
- * A Local link as a carrier for the envelope client. Every request it
- * carries arrives tagged as a Local link request, so Presence checks and
- * the Matter, Wi-Fi and Service log tail requests run on it. Core answers
- * on the link a request came in on, so a request whose link closed is
- * never answered.
- */
 export class LocalLinkCarrier implements EnvelopeCarrier {
     readonly mode = 'lan' as const
     private readonly openLink: OpenLocalLink

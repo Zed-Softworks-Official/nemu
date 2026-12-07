@@ -1,18 +1,3 @@
-//! The long-lived Updater daemon (ADR-0033).
-//!
-//! It runs the hourly Release check and answers Owner requests that Core
-//! forwards over a Unix socket under the Controller directory. Core enforces
-//! Owner and Member roles before it forwards; the socket's file ownership
-//! keeps anything other than `nemu-core` out. There is no token.
-//!
-//! Each connection carries one JSON request line and gets one JSON response
-//! line. Install and rollback are started in the background and answered
-//! immediately, because they recreate `nemu-core`, which holds the other end
-//! of the socket. One operation runs at a time.
-//!
-//! An `openLink` request carries a browser's offer for the Updater link
-//! (ADR-0044). The socket is the only way an offer reaches the link endpoint.
-
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -27,12 +12,8 @@ use crate::clock_sync::{ClockSync, ClockSyncSource, KernelClockSync};
 use crate::link::{LinkAnswer, UpdaterLinks};
 use crate::{ReleaseChannel, ReleaseStatus};
 
-/// Socket path relative to the Controller directory.
 pub const SOCKET_PATH: &str = "run/updater.sock";
-/// Exit code the daemon uses after it commits or restores an Updater binary,
-/// so the wrapper starts that binary. The wrapper does not count it as a crash.
 pub const EXIT_RESTART_FOR_BINARY: i32 = 75;
-/// Container user that runs `nemu-core` (platform/core/Dockerfile).
 pub const DEFAULT_CLIENT_UID: u32 = 10001;
 const HOURLY_TICK_SECS: u64 = 60;
 const REQUEST_TIMEOUT_SECS: u64 = 30;
@@ -41,13 +22,9 @@ const REQUEST_TIMEOUT_SECS: u64 = 30;
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum Request {
     Status,
-    /// [`Request::Status`] without the channel manifest download, so it
-    /// answers without the network. The System status asks for it.
     LocalStatus,
-    /// Cheap: reads the maintenance flag only. Core asks before each Command.
     Maintenance,
     Install {
-        /// The Release an Owner confirmed. A Core that predates it sends none.
         #[serde(default, rename = "platformVersion")]
         platform_version: Option<String>,
     },
@@ -55,19 +32,13 @@ pub enum Request {
     SwitchChannel {
         channel: ReleaseChannel,
     },
-    /// A browser's Updater link offer, which Core passes on for the Access
-    /// Client `client`.
     OpenLink {
         client: String,
         offer: String,
     },
-    /// The Canary Convex site URL `channel`'s verified manifest names. It
-    /// saves no channel and installs nothing; Core asks before it switches.
     CanaryConvexSiteUrl {
         channel: ReleaseChannel,
     },
-    /// Whether the host's NTP has synchronized the clock (ADR-0048). It only
-    /// reads; nothing sets the clock.
     ClockSync,
 }
 
@@ -75,7 +46,6 @@ pub enum Request {
 #[serde(rename_all = "camelCase")]
 pub struct SwitchOutcome {
     pub channel: ReleaseChannel,
-    /// True when the chosen channel has a newer Release and its install started.
     pub installed: bool,
 }
 
@@ -106,8 +76,6 @@ pub enum Response {
         ok: bool,
         error: String,
     },
-    /// Before [`Response::CanaryConvex`]: untagged, that variant's optional
-    /// field would read any `{"ok": true}` answer as its own.
     ClockSync {
         ok: bool,
         #[serde(rename = "clockSync")]
@@ -129,8 +97,6 @@ impl Response {
     }
 }
 
-/// What the daemon does for each request. The host implementation drives the
-/// library against the Controller directory; tests use a fake.
 pub trait UpdaterOps: Send + Sync {
     fn status(&self) -> Result<ReleaseStatus, String>;
     fn local_status(&self) -> Result<ReleaseStatus, String>;
@@ -143,7 +109,6 @@ pub trait UpdaterOps: Send + Sync {
     fn clock_sync(&self) -> ClockSync;
 }
 
-/// Answers one request line.
 pub fn handle_line(line: &str, ops: &dyn UpdaterOps) -> Response {
     let request: Request = match serde_json::from_str(line.trim()) {
         Ok(request) => request,
@@ -191,9 +156,6 @@ pub fn handle_line(line: &str, ops: &dyn UpdaterOps) -> Response {
     result.unwrap_or_else(Response::error)
 }
 
-/// Binds the control socket. A stale socket from an earlier run is removed.
-/// The directory only lets others traverse it; the socket belongs to
-/// `client_uid` with mode 0600, so only `nemu-core` (and root) can connect.
 pub fn bind(socket: &Path, client_uid: u32) -> std::io::Result<UnixListener> {
     if let Some(parent) = socket.parent() {
         std::fs::create_dir_all(parent)?;
@@ -212,14 +174,11 @@ pub(crate) fn chown(path: &Path, uid: u32) -> std::io::Result<()> {
     let bytes = std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str());
     let path = std::ffi::CString::new(bytes)
         .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
-    // Only root can give the socket away. A non-root run (tests, development)
-    // keeps its own ownership. The group is unchanged: mode 0600 grants none.
     // SAFETY: `geteuid` takes no arguments and cannot fail.
     if unsafe { libc::geteuid() } != 0 {
         return Ok(());
     }
     // SAFETY: `path` is a NUL-terminated C string that outlives the call. A gid of `u32::MAX`
-    // is `(gid_t)-1`, which leaves the group unchanged.
     let rc = unsafe { libc::chown(path.as_ptr(), uid, u32::MAX) };
     if rc == 0 {
         Ok(())
@@ -228,7 +187,6 @@ pub(crate) fn chown(path: &Path, uid: u32) -> std::io::Result<()> {
     }
 }
 
-/// Serves requests until the process exits.
 pub fn serve(listener: UnixListener, ops: Arc<dyn UpdaterOps>) {
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
@@ -255,7 +213,6 @@ fn answer(stream: UnixStream, ops: &dyn UpdaterOps) {
     let _ = writer.write_all(&bytes);
 }
 
-/// The daemon's operations on a Controller directory.
 pub struct HostOps {
     controller_dir: PathBuf,
     busy: Arc<AtomicBool>,
@@ -271,7 +228,6 @@ impl HostOps {
         }
     }
 
-    /// The same operations, answering Updater link offers on `links`.
     pub fn with_links(self, links: UpdaterLinks) -> Self {
         Self {
             links: Some(links),
@@ -279,8 +235,6 @@ impl HostOps {
         }
     }
 
-    /// Runs `work` on its own thread while holding the one-operation slot.
-    /// `Err` when another operation already holds it.
     fn in_background(
         &self,
         name: &'static str,
@@ -303,7 +257,6 @@ impl HostOps {
         Ok(())
     }
 
-    /// Starts the hourly check loop on its own thread.
     pub fn spawn_hourly(self: &Arc<Self>) {
         let ops = Arc::clone(self);
         std::thread::spawn(move || {
@@ -332,8 +285,6 @@ impl HostOps {
     }
 }
 
-/// A committed install or a rollback changes the binary the wrapper runs.
-/// Exiting lets the wrapper start it.
 fn restart_if_binary_changed(controller_dir: &Path, before: u64) {
     if crate::install::current_generation(controller_dir) != before {
         eprintln!("updater: the Updater binary changed; restarting");
@@ -690,8 +641,6 @@ mod tests {
         );
     }
 
-    /// Core sends the confirmed version to Updaters already installed on
-    /// Homes. This is the request type they run.
     #[test]
     fn an_updater_that_predates_the_confirmed_version_ignores_it() {
         #[derive(serde::Deserialize, Debug, PartialEq)]
@@ -727,7 +676,6 @@ mod tests {
 
     #[test]
     fn the_socket_answers_one_line_per_connection() {
-        // A Unix socket path must fit in 104 bytes; macOS TMPDIR is too long.
         let dir = std::path::Path::new("/tmp").join(format!(
             "nemu-sock-{}-{}",
             std::process::id(),
@@ -775,8 +723,6 @@ mod tests {
         use crate::ClockSync;
         use crate::test_support::*;
 
-        /// Core asks whether the host's NTP has synchronized the clock
-        /// (ADR-0048); the fake host stands in for the kernel's answer.
         #[test]
         fn the_clock_sync_request_answers_the_hosts_ntp_status() {
             let home = TempHome::new();

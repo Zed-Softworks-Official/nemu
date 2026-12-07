@@ -1,15 +1,3 @@
-//! CPace (draft-irtf-cfrg-cpace-21) on ristretto255 with SHA-512, in the
-//! initiator-responder setting, plus Nemu's pairing binding (ADR-0037).
-//!
-//! The Access Client is the initiator (A) and the Controller the responder (B):
-//!
-//! 1. A -> B: `Ya`, `ADa` (the Access Client's Ed25519 and X25519 public keys)
-//! 2. B -> A: `Yb`, `ADb` (the Controller's keys) and B's confirmation tag `Tb`
-//! 3. A -> B: A's confirmation tag `Ta`
-//!
-//! The PRS is the Recovery Key's Owner-recovery derivation. The channel identifier binds the run to the
-//! Controller ID and the protocol version; `sid` is a fresh nonce both sides
-//! know before the run. Key confirmation follows the draft's section 10.4.
 
 use curve25519_dalek::ristretto::{CompressedRistretto, RistrettoPoint};
 use curve25519_dalek::scalar::Scalar;
@@ -23,30 +11,22 @@ use super::wire::{lv_cat, lv_split, prepend_len_size};
 
 pub(crate) const DSI: &[u8] = b"CPaceRistretto255";
 const DSI_ISK: &[u8] = b"CPaceRistretto255_ISK";
-/// SHA-512 input block size.
 const S_IN_BYTES: usize = 128;
 
-/// Channel identifier label; changes with any incompatible pairing change.
 pub(crate) const PAIRING_LABEL: &[u8] = b"nemu-pairing-v1";
 const ACCESS_CLIENT_AD_LABEL: &[u8] = b"access-client";
 const CONTROLLER_AD_LABEL: &[u8] = b"controller";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum CpaceError {
-    /// The peer's share is not a canonical ristretto255 encoding, or is the
-    /// identity element.
     #[error("invalid_point")]
     InvalidPoint,
     #[error("invalid_associated_data")]
     InvalidAssociatedData,
-    /// The peer's confirmation tag is wrong: a wrong Recovery Key, a changed
-    /// transcript, or a different channel.
     #[error("confirmation_failed")]
     ConfirmationFailed,
 }
 
-// ---------------------------------------------------------------------------
-// Draft functions (section 7 and 8.3), exposed for the draft's test vectors.
 
 pub(crate) fn generator_string(prs: &[u8], ci: &[u8], sid: &[u8]) -> Vec<u8> {
     let len_zpad = S_IN_BYTES.saturating_sub(prepend_len_size(prs) + prepend_len_size(DSI) + 1);
@@ -59,8 +39,6 @@ pub(crate) fn calculate_generator(prs: &[u8], ci: &[u8], sid: &[u8]) -> Ristrett
     RistrettoPoint::from_uniform_bytes(&hash)
 }
 
-/// Draft section 8.3 `sample_scalar`: 32 random bytes with the bits above
-/// `group_size_bits` (252) cleared.
 pub(crate) fn sample_scalar() -> [u8; 32] {
     let mut bytes = [0u8; 32];
     rand::rng().fill_bytes(&mut bytes);
@@ -72,8 +50,6 @@ pub(crate) fn scalar_mult(y: &[u8; 32], g: &RistrettoPoint) -> [u8; 32] {
     (Scalar::from_bytes_mod_order(*y) * g).compress().to_bytes()
 }
 
-/// Returns `None` where the draft returns `G.I`: an encoding that fails to
-/// decode, or a product that is the identity.
 pub(crate) fn scalar_mult_vfy(y: &[u8; 32], x: &[u8]) -> Option<[u8; 32]> {
     let point = CompressedRistretto::from_slice(x).ok()?.decompress()?;
     let k = Scalar::from_bytes_mod_order(*y) * point;
@@ -110,8 +86,6 @@ pub(crate) fn sid_output_ir(ya: &[u8], ad_a: &[u8], yb: &[u8], ad_b: &[u8]) -> [
     hasher.finalize().into()
 }
 
-/// Draft section 10.4: `MAC(H(b"CPaceMac" || sid || ISK), lv_cat(Y, AD))`
-/// with HMAC-SHA-512.
 pub(crate) fn confirmation_tag(sid: &[u8], isk: &[u8; 64], y: &[u8], ad: &[u8]) -> [u8; 64] {
     let mut hasher = Sha512::new();
     hasher.update(b"CPaceMac");
@@ -124,18 +98,11 @@ pub(crate) fn confirmation_tag(sid: &[u8], isk: &[u8; 64], y: &[u8], ad: &[u8]) 
     mac.finalize().into_bytes().into()
 }
 
-// ---------------------------------------------------------------------------
-// Nemu pairing binding.
 
-/// Inputs both sides know before pairing starts.
 #[derive(Debug, Clone, Copy)]
 pub struct PairingContext<'a> {
-    /// The password: the Recovery Key's Owner-recovery derivation
-    /// (`recovery_key::RecoveryKey::owner_recovery_secret`), never the
-    /// Recovery Key itself.
     pub prs: &'a [u8],
     pub controller_id: &'a str,
-    /// A fresh per-attempt nonce, chosen by the Controller.
     pub sid: &'a [u8],
 }
 
@@ -149,7 +116,6 @@ impl PairingContext<'_> {
     }
 }
 
-/// A party's long-term public keys, carried in the CPace associated data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PartyKeys {
     pub signing_key: [u8; 32],
@@ -196,7 +162,6 @@ pub struct ResponderMessage {
     pub tag_b: [u8; 64],
 }
 
-/// The Access Client's side of a pairing run.
 pub struct Initiator {
     sid: Vec<u8>,
     scalar: [u8; 32],
@@ -205,10 +170,8 @@ pub struct Initiator {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InitiatorOutcome {
-    /// The Access Client's confirmation tag, sent to the Controller.
     pub tag_a: [u8; 64],
     pub(crate) isk: [u8; 64],
-    /// The Controller keys to pin, authenticated by the shared secret.
     pub controller_keys: PartyKeys,
 }
 
@@ -217,7 +180,6 @@ impl Initiator {
         Self::start_with_scalar(ctx, own, sample_scalar())
     }
 
-    /// Deterministic variant for wire vectors.
     pub(crate) fn start_with_scalar(
         ctx: &PairingContext<'_>,
         own: &PartyKeys,
@@ -258,7 +220,6 @@ impl Initiator {
     }
 }
 
-/// The Controller's side of a pairing run, waiting for the Access Client's tag.
 pub(crate) struct Responder {
     expected_tag_a: [u8; 64],
     isk: [u8; 64],
@@ -268,7 +229,6 @@ pub(crate) struct Responder {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ResponderOutcome {
     pub(crate) isk: [u8; 64],
-    /// The Access Client keys to bind into an Access grant.
     pub(crate) access_client_keys: PartyKeys,
 }
 
@@ -281,7 +241,6 @@ impl Responder {
         Self::respond_with_scalar(ctx, own, msg, sample_scalar())
     }
 
-    /// Deterministic variant for wire vectors.
     pub(crate) fn respond_with_scalar(
         ctx: &PairingContext<'_>,
         own: &PartyKeys,

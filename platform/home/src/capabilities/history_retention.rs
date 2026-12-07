@@ -1,6 +1,3 @@
-//! Correction-window recomputation and convergent History retention.
-//!
-//! Readable History stays on the Controller. Checkpoints are relational rows, not JSON.
 
 #![expect(
     clippy::redundant_field_names,
@@ -27,9 +24,7 @@ use super::meter_epoch::{
     self, CounterObservation, EnergyCounterRollup, MeasuredEnergyQuery, MeterEpoch,
 };
 
-/// History budget fraction that starts cleanup. 90 percent, integer arithmetic.
 pub(super) const CLEANUP_START_PERCENT: u128 = 90;
-/// Cleanup keeps going until usage is strictly below this fraction of the budget.
 pub(super) const CLEANUP_STOP_PERCENT: u128 = 80;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -173,7 +168,6 @@ pub(super) fn retained_until(instant: DateTime<Utc>, retain: RetainFor) -> Optio
     }
 }
 
-/// True when `now` is strictly after the retention instant. The boundary itself is still kept.
 pub(super) fn past_retention(
     instant: DateTime<Utc>,
     now: DateTime<Utc>,
@@ -312,8 +306,6 @@ pub(super) fn recompute_series(
         return Ok(RecomputedRollups::empty());
     }
     let mut rollups = RecomputedRollups::empty();
-    // One resolution per call. Overlapping buckets of different resolutions would split one
-    // counter delta across every bucket instead of recomputing each tier on its own.
     match request.kind {
         CapabilityKind::Power => {
             for (resolution, group) in buckets_by_resolution(&buckets) {
@@ -583,7 +575,6 @@ pub(super) struct BucketUpsert {
     pub(crate) value: i64,
 }
 
-/// In-memory stand-in for the existing `ON CONFLICT` rollup upserts.
 #[cfg(test)]
 pub(super) fn upsert_bucket_rows(table: &mut Vec<BucketUpsert>, rows: &[BucketUpsert]) {
     for row in rows {
@@ -798,7 +789,6 @@ pub(super) fn plan_cleanup(input: &CleanupInput<'_>) -> Vec<CleanupAction> {
     actions
 }
 
-/// Inputs the running sweep loads after diagnostic partitions have already been pruned.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct SweepSnapshot {
     pub(crate) now: DateTime<Utc>,
@@ -827,8 +817,6 @@ pub(super) fn planned_drops(snapshot: &SweepSnapshot) -> Vec<HistoryRange> {
     .collect()
 }
 
-/// Applies only the ranges `planned_drops` returns, in that order. Daily stays last
-/// because the planner already orders it.
 pub(super) fn apply_planned_drops(
     snapshot: &SweepSnapshot,
     mut apply: impl FnMut(&HistoryRange) -> Result<(), String>,

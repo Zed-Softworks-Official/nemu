@@ -249,12 +249,10 @@ impl CapabilityService {
         );
     }
 
-    /// This Home's History health: open gaps, coverage, and queue pressure.
     pub fn history_health(&self) -> super::admission_journal::HistoryHealth {
         self.admission.health()
     }
 
-    /// Where this Home's PostgreSQL keeps its data, for History budgeting.
     pub(crate) fn postgres_data_dir(&self) -> Arc<super::history_budget::PostgresDataDir> {
         Arc::clone(&self.postgres_data_dir)
     }

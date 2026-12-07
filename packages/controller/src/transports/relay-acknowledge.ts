@@ -10,10 +10,6 @@ export type RelayAcknowledgeRef = FunctionReference<
     unknown
 >
 
-/**
- * Deletes used Relay responses from Convex without waiting. A failure is
- * ignored: the backstop sweep removes the messages once they expire.
- */
 export function acknowledgeRelayResponses(
     convex: ConvexReactClient,
     acknowledge: RelayAcknowledgeRef,

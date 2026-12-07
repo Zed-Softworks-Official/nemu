@@ -1,16 +1,3 @@
-//! Device commissioning: Matter code entry, the Controller's saved Matter
-//! Wi-Fi, and Zigbee permit-join.
-//!
-//! Each operation is one function that the LAN HTTP handler and the Relay
-//! handler both call, so authorization cannot differ between the two paths
-//! (ADR-0023). Every active Membership may commission (ADR-0034), but nothing
-//! carrying a Matter pairing code or Wi-Fi credentials crosses Relay until
-//! its envelopes are encrypted end to end (NEM-63): over Relay only Zigbee
-//! permit-join, and cancelling Matter, are available. Each commissioning started over Relay writes one Audit log
-//! entry before it starts, naming the Membership, the Access Client, and the
-//! protocol, and carrying no Device identifiers. The Controller stays the only
-//! Matter commissioner and fabric authority (ADR-0007): the phone only sends
-//! the pairing code.
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -27,21 +14,15 @@ use crate::state::{DbPool, Home};
 const KEY_WIFI_SSID: &str = "matter_wifi_ssid";
 const KEY_WIFI_PASSWORD: &str = "matter_wifi_password";
 
-/// Seconds the Zigbee network stays open when the caller does not say.
 const DEFAULT_PERMIT_JOIN_SECONDS: u32 = 120;
-/// Zigbee2MQTT's longest permit-join window.
 const MAX_PERMIT_JOIN_SECONDS: u32 = 254;
 
-/// The path a commissioning request arrived on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Via {
     Lan,
     Relay,
 }
 
-/// A Matter commissioning request: a QR `MT:` payload or an 11/21-digit
-/// manual code. Wi-Fi is reused from the Controller's saved network when
-/// omitted.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommissionRequest {
@@ -52,8 +33,6 @@ pub struct CommissionRequest {
     pub(crate) wifi_password: Option<String>,
 }
 
-/// The Controller's saved Matter Wi-Fi. The password never leaves the
-/// Controller.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MatterWifi {
@@ -62,9 +41,6 @@ pub struct MatterWifi {
     pub(crate) network_name: Option<String>,
 }
 
-/// The Audit log entry for one commissioning started over Relay. It names
-/// the Membership, the Access Client, and the protocol, and nothing that
-/// identifies a Device: no pairing code, network name, or Device ID.
 pub(crate) fn relay_commissioning_audit(
     member: &Member,
     client: &AuthenticatedClient,
@@ -90,7 +66,6 @@ pub(crate) fn relay_commissioning_audit(
     }
 }
 
-/// Start Matter commissioning on the Controller.
 pub async fn commission_matter(
     state: &Home,
     auth: &AuthenticatedClient,
@@ -113,8 +88,6 @@ pub async fn commission_matter(
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty());
-    // Omitted vs Some("") must stay distinct so saved-SSID fallback only
-    // happens when the client did not send a password at all.
     let provided_password = request.wifi_password.as_deref();
 
     let (ssid, password) = if let Some(ssid) = provided_ssid {
@@ -150,7 +123,6 @@ pub async fn commission_matter(
     Ok(())
 }
 
-/// Abort in-flight Matter commissioning.
 pub async fn cancel_matter_commission(
     state: &Home,
     auth: &AuthenticatedClient,
@@ -164,7 +136,6 @@ pub async fn cancel_matter_commission(
     Ok(())
 }
 
-/// Whether the Controller has a saved Matter Wi-Fi network, and its name.
 pub async fn read_matter_wifi(
     state: &Home,
     auth: &AuthenticatedClient,
@@ -177,7 +148,6 @@ pub async fn read_matter_wifi(
     })
 }
 
-/// Save the Wi-Fi network the Controller hands to Matter Devices.
 pub async fn save_matter_wifi(
     state: &Home,
     auth: &AuthenticatedClient,
@@ -193,9 +163,6 @@ pub async fn save_matter_wifi(
     })
 }
 
-/// Open the Zigbee network for `seconds` (120 when omitted), or close it with
-/// 0. Returns the window actually applied. Only opening it counts as
-/// commissioning.
 pub async fn permit_zigbee_join(
     state: &Home,
     auth: &AuthenticatedClient,
@@ -222,8 +189,6 @@ fn permit_join_seconds(seconds: Option<u32>) -> u32 {
         .min(MAX_PERMIT_JOIN_SECONDS)
 }
 
-/// The entry is written before commissioning starts, so a commissioning
-/// started over Relay is never missing from the Audit log.
 async fn audit_relay_start(
     pool: &DbPool,
     via: Via,
@@ -240,7 +205,6 @@ async fn audit_relay_start(
         .map_err(Error::internal)
 }
 
-/// Active Owners and Members may commission Devices (ADR-0006, ADR-0034).
 async fn authorize_caller(state: &Home, auth: &AuthenticatedClient) -> Result<Member, Error> {
     let (member, _) = active_membership(&state.db, auth).await?;
     Ok(member)
@@ -461,8 +425,6 @@ mod tests {
         assert_eq!(validate_wifi_credentials("home", "").unwrap(), "home");
     }
 
-    /// One Relay commissioning writes one Audit log entry with no Device
-    /// identifiers; a LAN commissioning writes none.
     #[tokio::test]
     #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
     async fn relay_commissioning_writes_one_audit_entry_without_device_identifiers() {

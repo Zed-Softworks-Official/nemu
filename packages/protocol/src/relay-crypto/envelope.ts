@@ -1,6 +1,3 @@
-// Sealed Relay requests, responses and pushes. Twin of Core's
-// `relay_crypto::envelope`; see that module for the construction.
-
 import { sha256 } from '@noble/hashes/sha2.js'
 import { randomBytes } from '@noble/hashes/utils.js'
 import { z } from 'zod'
@@ -33,7 +30,6 @@ const PUSH_LABEL = utf8Encode('nemu-relay-push-v1')
 const RESPONSE_KEY_LABEL = utf8Encode('nemu-relay-response-key')
 const PUSH_KEY_LABEL = utf8Encode('nemu-relay-push-key')
 
-/** Allowed clock skew past `expiresAt`. */
 export const CLOCK_SKEW_MS = 60_000
 const MAX_ID_BYTES = 256
 
@@ -74,7 +70,6 @@ export const requestHeaderSchema = z.strictObject({
     accessClientId: id,
     requestId: id,
     counter,
-    /** Milliseconds since the Unix epoch. */
     expiresAt: safeUint,
 })
 export type RequestHeader = z.infer<typeof requestHeaderSchema>
@@ -91,7 +86,6 @@ export const pushHeaderSchema = z.strictObject({
     controllerId: id,
     identityEpoch: safeUint,
     accessClientId: id,
-    /** The request that registered the watch. */
     requestId: id,
     counter,
 })
@@ -131,10 +125,6 @@ export function encodeRequestHeader(header: RequestHeader): Uint8Array {
     )
 }
 
-/**
- * The bytes a response binds: its header and the digest of the exact request
- * it answers (`requestDigest`).
- */
 export function encodeResponseHeader(
     header: ResponseHeader,
     requestDigest: Uint8Array
@@ -185,10 +175,6 @@ function sameResponseHeader(a: ResponseHeader, b: ResponseHeader): boolean {
     )
 }
 
-/**
- * Keys exported from a request's HPKE context. The Access Client holds them
- * from sealing, the Controller from opening.
- */
 export type RequestKeys = {
     responseKey: Uint8Array
     pushKey: Uint8Array
@@ -238,16 +224,11 @@ function openOrThrow(
     }
 }
 
-// ---------------------------------------------------------------------------
-// Requests
-
 export type SealRequestInput = {
     header: RequestHeader
     plaintext: Uint8Array
-    /** The Controller's X25519 key, pinned at pairing. */
     controllerEncryptionKey: Uint8Array
     accessClientSigner: Ed25519Signer
-    /** Derives the HPKE ephemeral key; wire vectors only. */
     ikmE?: Uint8Array
 }
 
@@ -283,7 +264,6 @@ export async function sealRequest(
     }
 }
 
-/** What the Controller knows about an Access Client. */
 export type AccessClientStatus =
     | { status: 'active'; signingKey: Uint8Array }
     | { status: 'tombstoned' }
@@ -299,15 +279,9 @@ export type OpenedRequest = {
     header: RequestHeader
     plaintext: Uint8Array
     keys: RequestKeys
-    /** The Access Client's window with this counter accepted. */
     window: ReplayWindow
 }
 
-/**
- * Opens a request as the Controller. Checks run in the spec's order and all
- * before decryption: wrong Home, retired identity epoch, expiry, unknown or
- * tombstoned Access Client, signature, replayed counter.
- */
 export function openRequest(input: {
     sealed: SealedRequest
     controllerEncryptionSecret: Uint8Array
@@ -366,12 +340,6 @@ export function openRequest(input: {
     }
 }
 
-/**
- * SHA-256 of `lvCat(header, enc, ciphertext, signature)`: the request exactly
- * as sent. A response binds it, so a reply to a request Convex rewrote (a new
- * counter, a flipped signature byte) never answers the one the client sent,
- * although both share `enc` and so the response key.
- */
 export function requestDigest(sealed: SealedRequest): Uint8Array {
     const enc = b64urlDecodeLength(sealed.enc, 32)
     const signature = b64urlDecodeLength(sealed.signature, 64)
@@ -388,13 +356,6 @@ export function requestDigest(sealed: SealedRequest): Uint8Array {
     )
 }
 
-/**
- * The response and push keys of a request, from its HPKE encapsulation
- * alone. Nothing is decrypted or checked, so these keys only let the
- * Controller answer a request `openRequest` refused with a sealed, signed
- * refusal that only the request's sender can open, bound to the request as
- * received (`requestDigest`). Twin of Core's `reply_keys`.
- */
 export function replyKeys(input: {
     sealed: SealedRequest
     controllerEncryptionSecret: Uint8Array
@@ -410,9 +371,6 @@ export function replyKeys(input: {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Responses
-
 type SealResponseInput = {
     request: SealedRequest
     keys: RequestKeys
@@ -420,20 +378,12 @@ type SealResponseInput = {
     controllerSigner: Ed25519Signer
 }
 
-/**
- * Seals the response to `request`, exactly as the Controller received it,
- * under a random nonce sent in front of the ciphertext.
- */
 export function sealResponse(
     input: SealResponseInput
 ): Promise<SealedResponse> {
     return sealResponseWithNonce(input, randomBytes(NONCE_LENGTH))
 }
 
-/**
- * Wire vectors only, so not exported from the package. A nonce must never
- * repeat under one response key.
- */
 export async function sealResponseWithNonce(
     input: SealResponseInput,
     nonce: Uint8Array
@@ -453,11 +403,6 @@ export async function sealResponseWithNonce(
     }
 }
 
-/**
- * Opens a response as the Access Client, against the request it sent and
- * the Controller signing key pinned at pairing. A reply the Controller
- * sealed to any other request, however close, fails its signature check.
- */
 export function openResponse(input: {
     sealed: SealedResponse
     request: SealedRequest
@@ -488,10 +433,6 @@ export function openResponse(input: {
     )
 }
 
-// ---------------------------------------------------------------------------
-// Pushes
-
-/** Seals push `counter` (from 1) on the watch `watch` registered. */
 export async function sealPush(input: {
     watch: RequestHeader
     keys: RequestKeys
@@ -518,7 +459,6 @@ export async function sealPush(input: {
     }
 }
 
-/** Opens a push as the Access Client and advances the watch's window. */
 export function openPush(input: {
     sealed: SealedPush
     watch: RequestHeader

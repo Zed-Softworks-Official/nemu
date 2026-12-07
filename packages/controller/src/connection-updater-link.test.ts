@@ -1,7 +1,3 @@
-// The browser's Updater link (ADR-0044): while the dashboard has a Local
-// link to Core, it asks Core to set up a second link to the Updater, and
-// follows a running Update over it while Core is down.
-
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, describe, it, mock } from 'node:test'
 import type { UpdateStatusResponse } from '@nemu/protocol'
@@ -31,7 +27,6 @@ import {
 
 const MINUTE = 60_000
 
-/** A Home whose Controller ID derives from the fake Controller's key. */
 const HOME = deriveControllerId(
     ed25519PublicKey(new FakeRelayMailbox().controllerSigningSecret)
 )

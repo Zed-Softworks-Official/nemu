@@ -1,6 +1,3 @@
-//! Fakes of the host the Updater drives, for crates that share its container
-//! runtime abstraction (the Archiver, ADR-0049). Enabled by `test-support`.
-
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -8,8 +5,6 @@ use crate::install::{Clock, ContainerRuntime, CoreHealth, HealthView, ImagePull,
 
 type PauseHook = Box<dyn Fn(&str) + Send + Sync>;
 
-/// A container runtime that records each call. A call named with
-/// [`FakeRuntime::fail_next`] fails once.
 #[derive(Default)]
 pub struct FakeRuntime {
     log: Mutex<Vec<String>>,
@@ -24,27 +19,22 @@ impl FakeRuntime {
         Self::default()
     }
 
-    /// Every call so far, as `"<operation> <services>"`.
     pub fn log(&self) -> Vec<String> {
         self.log.lock().expect("log").clone()
     }
 
-    /// Services paused now.
     pub fn paused(&self) -> Vec<String> {
         self.paused.lock().expect("paused").clone()
     }
 
-    /// Services stopped now.
     pub fn stopped(&self) -> Vec<String> {
         self.stopped.lock().expect("stopped").clone()
     }
 
-    /// The next call whose log line starts with `call` fails.
     pub fn fail_next(&self, call: &str) {
         self.failing.lock().expect("failing").push(call.to_string());
     }
 
-    /// Runs `hook` with the service name while it is paused.
     pub fn on_pause(&self, hook: impl Fn(&str) + Send + Sync + 'static) {
         *self.on_pause.lock().expect("hook") = Some(Box::new(hook));
     }
@@ -138,7 +128,6 @@ impl ContainerRuntime for FakeRuntime {
     }
 }
 
-/// Core health that is either fully up or not answering.
 pub struct FakeHealth {
     healthy: AtomicBool,
 }
@@ -180,7 +169,6 @@ impl CoreHealth for FakeHealth {
     }
 }
 
-/// A clock whose waits return at once, having moved to the deadline.
 #[derive(Default)]
 pub struct FakeClock {
     now: AtomicU64,

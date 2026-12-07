@@ -22,7 +22,6 @@ export type TrackedCommand = {
     | { phase: CommandFinalFailure; message: string }
 )
 
-/** Core marks a Command unconfirmed after 30s; allow for the trip back. */
 export const CONFIRMATION_WINDOW_MS = 35_000
 const CONFIRMED_DISPLAY_MS = 2_500
 
@@ -30,7 +29,6 @@ function commandKey(deviceId: string, controlKey: string): string {
     return `${deviceId}/${controlKey}`
 }
 
-/** Only a value the Device reports confirms a Command. */
 function deviceReports(
     device: Device | undefined,
     controlKey: string,
@@ -50,11 +48,6 @@ function splitKey(key: string): [string, string] {
     return [key.slice(0, slash), key.slice(slash + 1)]
 }
 
-/**
- * Tracks each control's Command in memory while it is on its way. Commands
- * are never stored or resent: `send` does nothing unless the Controller is
- * reachable right now.
- */
 export function useCommandTracker(options: {
     devices: Device[] | undefined
     live: boolean
@@ -146,7 +139,6 @@ export function useCommandTracker(options: {
         [confirm, confirmationWindowMs, update]
     )
 
-    // Resolve pending Commands from the state Devices report.
     useEffect(() => {
         for (const [key, command] of Object.entries(commandsRef.current)) {
             if (command.phase !== 'pending') continue
@@ -158,7 +150,6 @@ export function useCommandTracker(options: {
         }
     }, [devices, confirm])
 
-    // Over LAN the Controller also says when an accepted Command failed.
     const requestIds = useRef(new Map<string, string>())
     useEffect(
         () =>
@@ -209,7 +200,6 @@ export function useCommandTracker(options: {
             const attempt = (attempts.current.get(key) ?? 0) + 1
             attempts.current.set(key, attempt)
             update(key, { phase: 'sending', desired })
-            // A send with no answer must not hold the control forever.
             timers.current.set(
                 key,
                 setTimeout(() => {

@@ -1,5 +1,3 @@
-//! The Convex [`Sink`] for the signed-projection outboxes
-//! ([`nemu_home::pairing::outbox`]).
 
 use std::sync::Arc;
 
@@ -10,9 +8,6 @@ use nemu_home::pairing::outbox::{PublishOutcome, Sink};
 
 use crate::registration::ControllerSessions;
 
-/// Publishes to a Convex endpoint over HTTP with the Controller session, as
-/// `{ signed }`. Convex checks the signature against the Controller public
-/// key it registered.
 pub(crate) struct HttpSink {
     url: String,
     convex: Arc<ControllerSessions>,

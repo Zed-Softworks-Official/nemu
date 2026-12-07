@@ -3,11 +3,9 @@ import { brightnessRange, brightnessToPercent } from '@nemu/protocol'
 import { normalizeHex } from '~/lib/device-commands'
 import { presentDevice } from '~/lib/device-presentation'
 
-/** Devices round what they are asked for; mobile allows the same. */
 const BRIGHTNESS_TOLERANCE_PERCENT = 1
 const COLOR_TEMP_TOLERANCE_MIREDS = 1
 
-/** The control a Command sets. A newer Command replaces one to the same. */
 export function commandControl(payload: DeviceState): string {
     if (payload.outlet !== undefined) return `outlet:${payload.outlet}`
     if (payload.brightness !== undefined) return 'brightness'
@@ -17,7 +15,6 @@ export function commandControl(payload: DeviceState): string {
     return 'power'
 }
 
-/** Whether `device` now reports what `payload` asked `before` for. */
 export function reportsRequested(
     payload: DeviceState,
     device: Device,
@@ -29,7 +26,6 @@ export function reportsRequested(
         case 'brightness': {
             const range = brightnessRange(device)
             const requested = Number(payload.brightness)
-            // A light moved to its minimum may only report that it is off.
             if (requested <= range.min && !presented.enabled) return true
             return (
                 presented.level !== undefined &&
@@ -59,10 +55,6 @@ export function reportsRequested(
     }
 }
 
-/**
- * A light reports color in its own space and clips it to what it can show, so
- * it rarely reports the hex it was sent. Any new color counts.
- */
 function reportsColor(
     payload: DeviceState,
     device: Device,

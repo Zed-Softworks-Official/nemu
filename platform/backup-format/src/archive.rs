@@ -1,24 +1,3 @@
-//! The Home backup archive format (ADR-0049).
-//!
-//! ```text
-//! "NEMUHOME" | u32 header length | header JSON | chunk* | signature
-//! chunk = u32 ciphertext length | ChaCha20-Poly1305(plaintext <= 64 KiB)
-//! signature = Ed25519(identity key, "nemu home backup signature v1" | SHA-256(all before it))
-//! ```
-//!
-//! The header is readable without a key: it carries everything needed to
-//! list a backup. The payload is encrypted to the Backup public key: an
-//! ephemeral X25519 key agrees a secret with it, HKDF-SHA256 turns that into
-//! the chunk key, and each chunk's nonce is its index plus a last-chunk flag,
-//! so reordered, dropped or appended chunks fail. Every chunk authenticates
-//! the header too. The header's key check, derived from the same secret but
-//! not from the header, tells a wrong key from a damaged header.
-//!
-//! Anyone can encrypt to a Backup public key, which every header shows, so
-//! the archive ends with the Controller's identity-key signature over
-//! everything before it (S5). The header names that key; Core checks it
-//! derives the header's Controller ID (ADR-0041), and a reader refuses an
-//! archive whose signature doesn't verify under it.
 
 use std::io::{self, Read, Write};
 
@@ -43,21 +22,16 @@ const MAX_HEADER: u32 = 1024 * 1024;
 const KEY_INFO: &[u8] = b"nemu home backup v1";
 const KEY_CHECK_INFO: &[u8] = b"nemu home backup key check v1";
 const SIGNATURE_LABEL: &[u8] = b"nemu home backup signature v1";
-/// An Ed25519 signature.
 pub const SIGNATURE_BYTES: usize = 64;
 
-/// The Release a backup was taken on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArchiveRelease {
     pub platform_version: String,
-    /// The service image digests of that Release's manifest.
     #[serde(default)]
     pub services: Vec<ServiceImage>,
 }
 
-/// One service image of a Release, pinned by digest, as the Updater's
-/// manifest names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceImage {
@@ -66,34 +40,20 @@ pub struct ServiceImage {
     pub digest: String,
 }
 
-/// Everything needed to list a backup without decrypting it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArchiveHeader {
     pub format_version: u32,
     pub release: ArchiveRelease,
-    /// The Backup key generation that opens it.
     pub key_generation: u32,
-    /// Unix seconds.
     pub created_at: u64,
     pub controller_id: String,
-    /// The Controller's Ed25519 identity key, base64: the archive's
-    /// signature verifies under it, and it derives `controller_id`.
     pub identity_key: String,
-    /// The Backup public key of that generation, base64: Core checks a
-    /// supplied private key against it before the restore starts.
     pub public_key: String,
-    /// That generation's private key wrapped to the Recovery Key (ADR-0050),
-    /// base64, when the Home had one: how new hardware opens the backup
-    /// with only the Recovery Key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recovery_wrap: Option<String>,
-    /// The wrapped key material: the ephemeral X25519 public key and the
-    /// HKDF salt, base64.
     pub ephemeral_public_key: String,
     pub salt: String,
-    /// Proves a key agrees the chunk secret without depending on the rest
-    /// of the header, base64.
     pub key_check: String,
 }
 
@@ -111,7 +71,6 @@ pub enum ArchiveError {
     Truncated,
     #[error("the backup is larger than {0} bytes")]
     TooLarge(u64),
-    /// The archive isn't signed by the identity key its header names.
     #[error("the backup is not signed by the Controller it names")]
     BadSignature,
     #[error("{0}")]
@@ -119,7 +78,6 @@ pub enum ArchiveError {
 }
 
 impl ArchiveError {
-    /// The archive error an I/O error carries, if any.
     pub fn from_io(error: &io::Error) -> Self {
         error
             .get_ref()
@@ -139,28 +97,21 @@ impl ArchiveError {
     }
 }
 
-/// What the header records about the Home, beside the key material.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeaderFields {
     pub release: ArchiveRelease,
     pub created_at: u64,
     pub controller_id: String,
-    /// The Controller's Ed25519 identity public key, which signs it.
     pub identity_key: [u8; 32],
-    /// The Backup key generation wrapped to the Recovery Key, if any.
     pub recovery_wrap: Option<Vec<u8>>,
 }
 
-/// What the Controller's identity key signs to sign an archive whose bytes
-/// before the signature hash to `digest`.
 pub fn signed_message(digest: &[u8; 32]) -> Vec<u8> {
     [SIGNATURE_LABEL, digest.as_slice()].concat()
 }
 
-/// Signs an archive's digest with the Controller's identity key.
 pub type Signer<'a> = dyn FnMut(&[u8; 32]) -> Result<[u8; SIGNATURE_BYTES], String> + 'a;
 
-/// Encrypts as it writes. Nothing is buffered beyond one chunk.
 pub struct ArchiveWriter<W: Write> {
     inner: W,
     cipher: ChaCha20Poly1305,
@@ -173,7 +124,6 @@ pub struct ArchiveWriter<W: Write> {
 }
 
 impl<W: Write> ArchiveWriter<W> {
-    /// Writes the header. Fails once more than `cap` bytes would be written.
     pub fn start(
         inner: W,
         fields: HeaderFields,
@@ -224,8 +174,6 @@ impl<W: Write> ArchiveWriter<W> {
         Ok(writer)
     }
 
-    /// Seals the last chunk and signs the archive with `sign`. Returns the
-    /// sink and the bytes written.
     pub fn finish(mut self, sign: &mut Signer<'_>) -> Result<(W, u64), ArchiveError> {
         self.seal(true)?;
         let digest: [u8; 32] = self.digest.clone().finalize().into();
@@ -238,7 +186,6 @@ impl<W: Write> ArchiveWriter<W> {
         Ok((self.inner, self.written))
     }
 
-    /// Writes bytes the signature covers.
     fn emit(&mut self, bytes: &[u8]) -> Result<(), ArchiveError> {
         self.count(bytes.len())?;
         self.digest.update(bytes);
@@ -290,7 +237,6 @@ impl<W: Write> Write for ArchiveWriter<W> {
     }
 }
 
-/// Reads the header, which needs no key.
 pub fn read_header<R: Read + ?Sized>(
     inner: &mut R,
 ) -> Result<(ArchiveHeader, Vec<u8>), ArchiveError> {
@@ -306,9 +252,6 @@ pub fn read_header<R: Read + ?Sized>(
     Ok((parse_header(&bytes)?, bytes))
 }
 
-/// The header at the start of `prefix`, for a reader that gets an archive
-/// in pieces: `None` until the whole header has arrived. Fails as soon as
-/// what arrived can't be an archive.
 pub fn header_in(prefix: &[u8]) -> Result<Option<(ArchiveHeader, Vec<u8>)>, ArchiveError> {
     let magic = &prefix[..prefix.len().min(MAGIC.len())];
     if !MAGIC.starts_with(magic) {
@@ -353,8 +296,6 @@ fn parse_header(bytes: &[u8]) -> Result<ArchiveHeader, ArchiveError> {
     Ok(header)
 }
 
-/// Decrypts as it reads. Fails on a chunk that does not authenticate, and
-/// on an archive that ends before its last chunk or carries data after it.
 pub struct ArchiveReader<R: Read> {
     inner: R,
     cipher: ChaCha20Poly1305,
@@ -368,9 +309,6 @@ pub struct ArchiveReader<R: Read> {
 }
 
 impl<R: Read> ArchiveReader<R> {
-    /// Opens the payload after [`read_header`]. Checks the key and decrypts
-    /// the first chunk now, so a wrong key or a damaged header fails before
-    /// anything else happens.
     pub fn open(
         inner: R,
         header: &ArchiveHeader,
@@ -408,8 +346,6 @@ impl<R: Read> ArchiveReader<R> {
         Ok(reader)
     }
 
-    /// Reads to the end, and confirms the signature follows the last chunk,
-    /// verifies under the header's identity key, and ends the archive.
     pub fn finish(mut self) -> Result<(), ArchiveError> {
         let mut rest = Vec::new();
         self.read_to_end(&mut rest)
@@ -489,7 +425,6 @@ fn decode_32(text: &str) -> Result<[u8; 32], ArchiveError> {
         .ok_or(ArchiveError::Corrupt)
 }
 
-/// The signature's running digest, once the magic, length and header are in.
 fn header_prefix_digest(header_bytes: &[u8]) -> Sha256 {
     let mut digest = Sha256::new();
     digest.update(MAGIC);
@@ -535,9 +470,6 @@ fn expand(
     out
 }
 
-/// What the header records to tell a wrong key from a damaged header. It
-/// comes from the shared secret by its own HKDF label, so it says nothing
-/// about the chunk key.
 fn key_check(
     shared: &[u8; 32],
     salt: &[u8; 32],
@@ -554,8 +486,6 @@ fn nonce(counter: u64, last: bool) -> Nonce {
     bytes.into()
 }
 
-/// A [`Signer`] holding an Ed25519 identity secret, for tests and tools
-/// that sign without Core.
 pub fn signer(
     identity_secret: &[u8; 32],
 ) -> impl FnMut(&[u8; 32]) -> Result<[u8; SIGNATURE_BYTES], String> + use<> {
@@ -656,7 +586,6 @@ mod tests {
         let plain = vec![5u8; 150_000];
         let archive = seal(&plain, &owner);
 
-        // The last chunk's tag, just before the signature.
         let mut flipped = archive.clone();
         let last = flipped.len() - super::SIGNATURE_BYTES - 1;
         flipped[last] ^= 1;
@@ -692,8 +621,6 @@ mod tests {
         assert_eq!(open(&renamed, &key(8, 1)), Err(ArchiveError::WrongKey));
     }
 
-    /// S5: an archive signed by any key but the one its header names is
-    /// refused, however well it decrypts.
     #[test]
     fn an_archive_signed_by_another_key_is_refused() {
         let owner = key(7, 1);
@@ -727,8 +654,6 @@ mod tests {
     }
 }
 
-/// The clear-header vectors `packages/controller` reads too (S11), so the
-/// two readers cannot drift apart.
 #[cfg(test)]
 mod header_vectors {
     use super::*;

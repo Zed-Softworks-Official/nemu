@@ -11,10 +11,6 @@ import { Text } from '~/components/ui/text'
 
 const pad = (value: number) => String(value).padStart(2, '0')
 
-/**
- * The wall-clock value as a phone-local Date. Only its fields are read
- * back, so the phone's own timezone never shifts the Home's time.
- */
 function toDate(mode: 'time' | 'date', value: string): Date {
     if (mode === 'time') {
         const [hours, minutes] = value.split(':').map(Number)
@@ -30,7 +26,6 @@ function fromDate(mode: 'time' | 'date', date: Date): string {
         : `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
 
-/** A SwiftUI DatePicker. See `native-time-field.tsx`. */
 export function NativeTimeField({
     label,
     mode,

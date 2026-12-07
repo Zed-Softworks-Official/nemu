@@ -1,9 +1,3 @@
-//! Publisher entry point. `publish-release decide` reads a release request and
-//! writes the decision; it needs no key. `publish-release plan` reads a publish
-//! request and writes the plan. Both read JSON on stdin and write JSON on
-//! stdout. The release-signing key is `NEMU_RELEASE_SIGNING_KEY` (base64 of
-//! the 32-byte ed25519 seed). It is not written to either.
-
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::process::ExitCode;
@@ -77,7 +71,6 @@ struct PlanOutput<'a> {
     #[serde(flatten)]
     decision: &'a PublishDecision,
     signed_manifest: String,
-    /// Base64 of the manifest each moved channel serves, keyed by channel.
     channel_manifests: BTreeMap<&'static str, String>,
     version_tags: &'a [ImageTag],
     pointer_tags: &'a [ImageTag],

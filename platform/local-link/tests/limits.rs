@@ -139,7 +139,6 @@ async fn a_link_whose_reader_falls_behind_still_answers_and_closes_on_time() {
         .unwrap();
     browser.accept_answer(&answer.sdp).await;
 
-    // More than the link queues, none of them read.
     for i in 0..100 {
         browser.send(format!("message {i}").as_bytes()).await;
     }

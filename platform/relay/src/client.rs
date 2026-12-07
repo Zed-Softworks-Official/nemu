@@ -1,13 +1,3 @@
-//! Core's side of the Relay mailbox in Convex: it reads sealed requests for
-//! this Controller (a `relay:pendingForMe` subscription, or the HTTP
-//! fallback) and posts each sealed reply back, along with the sealed
-//! capability pushes of [`crate::watches`]. Everything about a
-//! request, from its checks to its reply, is [`crate::handler`]'s.
-//!
-//! On the same connection it reads browsers' Local link offers
-//! (`setup:offersForMe`) and posts the answers [`LinkOffers`] signs. Offers
-//! have no HTTP fallback: a browser waits only seconds for an answer before
-//! it uses the Relay, so a 15-second poll would never answer in time.
 
 use std::collections::{HashSet, VecDeque};
 use std::pin::Pin;
@@ -34,18 +24,11 @@ use nemu_home::pairing::outbox::{ConvexDeployment, run_publisher};
 use nemu_home::pairing::routing::RoutingOutbox;
 use nemu_home::relay_crypto::envelope::SealedRequest;
 
-/// HTTP fallback poll interval when the WebSocket client is unavailable.
 const FALLBACK_POLL_INTERVAL_MS: u64 = 15_000;
 const IDLE_BACKOFF_MS: u64 = 5_000;
 const FALLBACK_ROUNDS_BEFORE_RETRY: u32 = 4;
-/// How long the subscription may take to connect and deliver its first
-/// mailbox listing before the loop falls back to HTTP polling.
 const SUBSCRIPTION_HANDSHAKE: Duration = Duration::from_secs(10);
-/// Requests recently handled, so a stale subscription result that still
-/// lists one does not hand it to the handler twice.
 const RECENTLY_HANDLED: usize = 1024;
-/// Sealed pushes waiting to be posted. Past this a Relay push is dropped,
-/// and its watch's next push skips a counter.
 pub(crate) const PUSH_QUEUE: usize = 256;
 
 enum RespondVia<'a> {
@@ -53,12 +36,6 @@ enum RespondVia<'a> {
     Http(&'a ConvexLink),
 }
 
-/// Starts push delivery, then runs the Relay loop on the production link,
-/// registering first, once a restore that started this Core is kept.
-/// Pushes reach open Local links whether or not Convex is configured or
-/// reachable (ADR-0003); the Relay is only one of their paths. `offers`
-/// answers browsers' Local link offers; with `None` they are left to expire.
-/// A Canary registration runs its own loop ([`crate::CanaryRegistration`]).
 pub fn spawn_relay_loop(state: RelayState, offers: Option<Arc<dyn LinkOffers>>) {
     let (relay_pushes, sealed) = mpsc::channel::<RelayPush>(PUSH_QUEUE);
     tokio::spawn(CapabilityPushes::new(state.clone()).run(relay_pushes));
@@ -69,8 +46,6 @@ pub fn spawn_relay_loop(state: RelayState, offers: Option<Arc<dyn LinkOffers>>) 
     };
     state.home.health.set_relay(false);
     tokio::spawn(async move {
-        // A restored Home tells Convex of its new identity epoch only once
-        // the Archiver keeps it (NEM-147).
         nemu_home::home_backups::until_restore_commits(&state.home).await;
         if let Err(error) = link.sessions.keep_retirement_in(&state.home.db).await {
             warn!(%error, "reading whether this Controller was replaced failed");
@@ -89,8 +64,6 @@ pub fn spawn_relay_loop(state: RelayState, offers: Option<Arc<dyn LinkOffers>>) 
     });
 }
 
-/// Publishes the Membership routing and Invitation outboxes to `link`,
-/// until Convex refuses this Controller as one a restore retired.
 pub(crate) fn spawn_publishers(
     state: &RelayState,
     link: &ConvexLink,
@@ -116,9 +89,6 @@ pub(crate) fn spawn_publishers(
     ]
 }
 
-/// Reads `link`'s Relay mailbox and Local link offers, and answers each on
-/// `link`, for as long as the task runs, or until Convex refuses this
-/// Controller as one a restore retired.
 pub(crate) async fn run_link(
     state: RelayState,
     link: ConvexLink,
@@ -154,7 +124,6 @@ pub(crate) async fn run_link(
     );
 }
 
-/// One Relay loop: the Home, and the Convex link it reads and answers on.
 struct Relay<'a> {
     state: &'a RelayState,
     link: &'a ConvexLink,
@@ -166,17 +135,12 @@ impl Relay<'_> {
         RequestPath::Relay(self.deployment)
     }
 
-    /// The production subscription is the Relay of the System status.
     fn set_health(&self, up: bool) {
         if self.deployment == ConvexDeployment::Production {
             self.state.home.health.set_relay(up);
         }
     }
 
-    /// Registers again, after Convex stopped answering. Logs and carries on
-    /// on failure; the next round tries again. Only the production
-    /// registration is recorded in the Home, since only it opens the Claim
-    /// window.
     async fn reregister(&self) {
         let registered = match self.deployment {
             ConvexDeployment::Production => self.link.sessions.register(&self.state.home.db).await,
@@ -188,9 +152,6 @@ impl Relay<'_> {
     }
 }
 
-/// Retries recording the registration until the Home holds it, since a
-/// healthy relay never re-registers and the gate stays closed until then.
-/// A replaced Controller is never accepted again, so it stops waiting.
 fn spawn_registration_recorder(state: RelayState, convex: Arc<ControllerSessions>) {
     let sessions = Arc::clone(&convex);
     sessions.spawn_until_retired(async move {
@@ -205,23 +166,16 @@ fn spawn_registration_recorder(state: RelayState, convex: Arc<ControllerSessions
     });
 }
 
-/// Posts the Relay watches' sealed pushes to their deployment's mailbox one
-/// at a time, so they arrive in counter order. A push for a deployment with
-/// no link is dropped.
 fn spawn_relay_pushes(state: RelayState, mut sealed: mpsc::Receiver<RelayPush>) {
     tokio::spawn(async move {
         while let Some((deployment, push)) = sealed.recv().await {
             let Some(link) = state.link(deployment) else {
                 continue;
             };
-            // A Controller Convex retired posts nothing more, and its
-            // registration already said why once (NEM-497).
             if link.sessions.retired() {
                 continue;
             }
             if let Err(error) = respond(RespondVia::Http(&link), &push).await {
-                // The watch's next push skips a counter, so its client
-                // sees the gap and re-reads the capability snapshot.
                 warn!(%error, ?deployment, "failed to post a capability push");
             }
         }
@@ -249,8 +203,6 @@ type Subscribed = (
     Option<(Arc<dyn LinkOffers>, Listing)>,
 );
 
-/// Connects and subscribes, returning once Convex has listed the mailbox:
-/// its first result is what shows the connection works.
 async fn subscribe(
     relay: &Relay<'_>,
     offers: Option<Arc<dyn LinkOffers>>,
@@ -272,7 +224,6 @@ async fn subscribe(
     Ok((connection, sub, offers))
 }
 
-/// Requests handled lately, oldest first.
 #[derive(Default)]
 struct Handled {
     order: VecDeque<String>,
@@ -285,7 +236,6 @@ impl Handled {
         json!([header.access_client_id, header.request_id, header.counter]).to_string()
     }
 
-    /// Records `sealed`; `false` when it was already handled.
     fn first_time(&mut self, sealed: &SealedRequest) -> bool {
         let key = Self::key(sealed);
         if !self.keys.insert(key.clone()) {
@@ -362,9 +312,6 @@ async fn relay_pending_messages(
     }
 }
 
-/// Offers already handed to the answerer, so a listing that still shows one
-/// while it is being answered does not answer it twice. Offers expire within
-/// minutes, so the most recent few are enough.
 #[derive(Default)]
 struct Answered(VecDeque<String>);
 
@@ -393,8 +340,6 @@ fn parse_offers(value: JsonValue) -> Result<Vec<LinkOffer>, String> {
         .collect())
 }
 
-/// Answers one offer off the subscription loop, since gathering takes a
-/// moment, and posts the signed answer.
 fn spawn_answer(
     answerer: Arc<dyn LinkOffers>,
     connection: Arc<dyn LiveConnection>,
@@ -469,8 +414,6 @@ async fn poll_and_process_http(relay: &Relay<'_>) -> Result<usize, String> {
     Ok(requests.len())
 }
 
-/// The mailbox's sealed requests. One this Controller cannot read is
-/// skipped, not the batch; it expires from the mailbox on its own.
 fn sealed_requests(list: JsonValue) -> Result<Vec<SealedRequest>, String> {
     let JsonValue::Array(rows) = list else {
         return Err("pending requests are not a list".to_string());
@@ -481,8 +424,6 @@ fn sealed_requests(list: JsonValue) -> Result<Vec<SealedRequest>, String> {
         .collect())
 }
 
-/// Convex numbers are doubles, which export as JSON floats (`1.0`). The
-/// header's integers are read back as integers.
 fn integral_numbers(value: JsonValue) -> JsonValue {
     match value {
         JsonValue::Number(number) => match number.as_f64() {
@@ -508,7 +449,6 @@ fn integral_numbers(value: JsonValue) -> JsonValue {
     }
 }
 
-/// Posts a sealed response or push to the mailbox.
 async fn respond(respond_via: RespondVia<'_>, reply: &impl Serialize) -> Result<(), String> {
     let sealed = serde_json::to_value(reply).map_err(|e| format!("reply encode failed: {e}"))?;
     match respond_via {

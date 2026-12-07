@@ -51,7 +51,6 @@ const cloud = vi.hoisted(() => ({
             }) => Promise<ControllerOnYourNetwork[]>
         >(),
 }))
-/** The Home network: which Controllers a Local link reaches, and how they pair. */
 const network = vi.hoisted(() => ({
     open: vi.fn<(options: OpenWebRtcLinkOptions) => Promise<LocalLink>>(),
     pair: vi.fn<
@@ -123,17 +122,14 @@ vi.mock('~/lib/access-client-keys', () => ({
     },
 }))
 
-/** A backup file whose clear header names `controllerId`'s Home. */
 function backupFile(controllerId: string): File {
     return new File([fakeBackupFile({ controllerId })], 'old-home.nemubackup')
 }
 
-/** A Local link to `controllerId`, as far as these tests need one. */
 function linkTo(controllerId: string): LocalLink {
     return { controllerId, close: () => {} } as unknown as LocalLink
 }
 
-/** Keeps what a granted pairing would, so the state machine commits it. */
 async function grant(keyStore: AccessClientKeyStore, controllerId = HOME) {
     await keyStore.save({
         keys: {} as never,
@@ -178,7 +174,6 @@ function openClaimLink(controller: string) {
     )
 }
 
-/** The Controller IDs a Local link was opened to. */
 function linkedTo(): string[] {
     return network.open.mock.calls.map(([options]) => options.controllerId)
 }
@@ -494,10 +489,8 @@ describe('SetupPage', () => {
             expect(input?.key).toEqual({ recoveryKey: 'KEY0-KEY0' })
             await input?.openLink(HOME)
             expect(linkedTo()).toEqual([HOME])
-            // The restored Home answers as the backup's Controller.
             await input?.openLink(GARAGE)
             expect(linkedTo()).toEqual([HOME, GARAGE])
-            // The restored Controller is the old Home's, under its ID.
             expect(getRememberedControllerId()).toBe(GARAGE)
             expect(network.pair).not.toHaveBeenCalled()
         })

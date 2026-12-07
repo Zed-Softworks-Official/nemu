@@ -262,9 +262,6 @@ async fn only_an_owner_reads_the_update_results_version_and_reason() {
     }
 }
 
-/// An Updater, starting on Stable, that switches channel, or refuses to. It
-/// notes each channel it is asked for, and whether the Canary Convex then
-/// held the Home's registration and the Owner's Membership.
 struct SwitchingUpdater {
     canary_convex_site_url: Option<String>,
     answer: Mutex<Answer>,
@@ -285,13 +282,10 @@ impl SwitchingUpdater {
         *self.answer.lock().unwrap() = answer;
     }
 
-    /// Moves the Home to `channel` without Core asking, as a restore or an
-    /// installer run does.
     fn now_on(&self, channel: &str) {
         *self.channel.lock().unwrap() = channel.to_string();
     }
 
-    /// Waits, blocking its thread, until the test lets `call` through.
     fn pass_gate(&self, call: &str) -> Result<(), String> {
         let Some(gate) = &self.gate else {
             return Ok(());
@@ -305,14 +299,11 @@ impl SwitchingUpdater {
     }
 }
 
-/// Holds each Updater call until the test lets it through. A call made on
-/// an async worker holds the worker, so the test can't let it through.
 struct Gate {
     reached: tokio::sync::mpsc::UnboundedSender<String>,
     let_through: Mutex<mpsc::Receiver<()>>,
 }
 
-/// The test's side of a [`Gate`].
 struct GateKeeper {
     reached: tokio::sync::mpsc::UnboundedReceiver<String>,
     let_through: mpsc::Sender<()>,
@@ -334,7 +325,6 @@ fn gate() -> (Gate, GateKeeper) {
 }
 
 impl GateKeeper {
-    /// Lets each of `calls` through, in order, once the Updater reaches it.
     async fn let_through(&mut self, calls: &[&str]) {
         for call in calls {
             let reached = tokio::time::timeout(Duration::from_secs(10), self.reached.recv())
@@ -347,13 +337,10 @@ impl GateKeeper {
     }
 }
 
-/// How the Updater answers a channel switch.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Answer {
     Switches,
-    /// Refuses, staying on its channel, as one already in maintenance does.
     Refuses,
-    /// Switches, but its answer never reaches Core, which times out.
     SwitchesUnanswered,
 }
 
@@ -426,15 +413,12 @@ impl UpdaterControl for SwitchingUpdater {
     }
 }
 
-/// How the Updater answers in a test.
 struct Manifest {
     canary_convex_site_url: Option<String>,
     answer: Answer,
     gate: Option<Gate>,
 }
 
-/// A Home with an Owner, wired as `main` wires Core: production Convex, a
-/// Canary Convex registration handed to the Home, and `manifest`'s Updater.
 struct Switching {
     home: Home,
     owner: Client,
@@ -501,8 +485,6 @@ impl Switching {
             .await
     }
 
-    /// The channel switch Audit records this test wrote, newest first.
-    /// Earlier tests' records share the Audit log.
     async fn channel_switch_audit(&self) -> Vec<Value> {
         nemu_home::audit::list_recent(&self.home.state.db, 200)
             .await
@@ -553,7 +535,6 @@ async fn a_switch_to_canary_registers_with_the_canary_convex_before_the_updater_
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn an_unreachable_canary_convex_refuses_the_switch_and_leaves_the_home_on_stable() {
     let _home = nemu_db::HOME_TABLES.lock().await;
-    // Nothing listens on port 1.
     let switching = switching(|_| Manifest {
         canary_convex_site_url: Some("http://127.0.0.1:1".to_string()),
         answer: Answer::Switches,
@@ -690,8 +671,6 @@ async fn a_switch_asks_the_updater_without_holding_an_async_worker() {
     })
     .await;
 
-    // A single-threaded test runtime: an Updater call held on its worker
-    // stops the keeper from ever letting it through.
     let (reply, ()) = tokio::join!(
         switching.switch_to("canary"),
         keeper.let_through(&["canary_convex_site_url", "switch_channel"]),

@@ -24,10 +24,6 @@ const StyledSafeAreaView = styled(SafeAreaView)
 
 const UPDATE_NOTICE_MS = 8_000
 
-/**
- * Replaces the app rather than covering it: a native `formSheet` stays above
- * any overlay, so only unmounting it gets the page on top.
- */
 export function UpdatingGate({ children }: { children: ReactNode }) {
     const { followedUpdate } = useController()
     const shown = isShownUpdate(followedUpdate)

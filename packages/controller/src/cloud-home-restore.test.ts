@@ -1,9 +1,3 @@
-// Restore a Home onto new hardware from an Owner's device (NEM-464): the
-// Owner picks one of the Cloud backups of Homes they own, the new
-// Controller downloads it with a one-time grant, and the key that opens it
-// is the Backup key this device keeps, or the Recovery Key when it keeps
-// none of that generation.
-
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 import { ApiError } from '@nemu/protocol'
@@ -41,7 +35,6 @@ afterEach(() => {
 
 const fast = { pollIntervalMs: 2, timeoutMs: 2_000 }
 
-/** The Owner's phone reached the old Home at home, so it keeps its key. */
 async function ownerPhoneOf(controller: FakeController) {
     const store = createMemoryBackupKeyStore()
     const connection = new ControllerConnection({
@@ -68,12 +61,9 @@ function oldHome() {
     })
 }
 
-/** New hardware, unclaimed, its Claim window open. */
 function newController(cloud: FakeCloud) {
     const pairing = new FakePairingController({ cloud })
     const core = new FakeLinkController({ pairing })
-    // As on a real Local link, a link opens only to the Controller asked
-    // for: the restored Home answers as the backup's.
     const openLink = async (controllerId: string) => {
         if (controllerId !== pairing.answersAs) {
             throw new ApiError('not_on_home_network', 'Not on this network')

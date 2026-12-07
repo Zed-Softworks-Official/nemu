@@ -1,6 +1,3 @@
-// NEM-370 (ADR-0045): a Controller removes itself from a Convex deployment,
-// so the Canary Convex holds nothing about a Home that has left Canary.
-
 import rateLimiter from '@convex-dev/rate-limiter/test'
 import { convexTest } from 'convex-test'
 import { afterEach, describe, expect, test, vi } from 'vitest'
@@ -14,17 +11,12 @@ const STAYING = 'nemu_fedcba9876543210'
 const DEVICE_ID = 'zigbee-0x00124b0012345678'
 
 type TableName = keyof typeof schema.tables
-/**
- * Tables keyed by a Controller ID. An Account's Plan and its deletion
- * belong to no Home, and a Cloud backup's grants go with the backup.
- */
 const TABLES = (Object.keys(schema.tables) as TableName[]).filter(
     (table) =>
         table !== 'accountPlans' &&
         table !== 'deletedAccounts' &&
         table !== 'cloudBackupGrants'
 )
-/** Spent challenges stay until they expire, so none can be replayed. */
 const DELETED_TABLES = TABLES.filter(
     (table) => table !== 'spentControllerChallenges'
 )
@@ -37,7 +29,6 @@ function setup() {
 
 type TestConvex = ReturnType<typeof setup>
 
-/** One row in every Controller table for this Controller. */
 async function seed(t: TestConvex, controllerId: string) {
     const later = Date.now() + 60_000
     await t.run(async (ctx) => {
@@ -113,7 +104,6 @@ async function seed(t: TestConvex, controllerId: string) {
     })
 }
 
-/** Every grant and stored file left, for any Controller. */
 async function grantsAndFiles(t: TestConvex) {
     return await t.run(async (ctx) => ({
         grants: (await ctx.db.query('cloudBackupGrants').collect()).length,
@@ -121,7 +111,6 @@ async function grantsAndFiles(t: TestConvex) {
     }))
 }
 
-/** How many rows each table holds for this Controller. */
 async function rowsFor(t: TestConvex, controllerId: string) {
     return await t.run(async (ctx) => {
         const counts: Partial<Record<TableName, number>> = {}
@@ -174,7 +163,6 @@ describe('Deregistering a Controller', () => {
         }
         expect(left.spentControllerChallenges).toBe(1)
         expect(await rowsFor(t, STAYING)).toEqual(staying)
-        // The leaving Home's backup took its archive and grant with it.
         expect(await grantsAndFiles(t)).toEqual({ grants: 1, files: 1 })
     })
 

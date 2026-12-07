@@ -21,7 +21,6 @@ async function signingKey() {
 export const mintControllerSession = internalAction({
     args: {
         controllerId: v.string(),
-        /** The identity epoch the Controller instance runs at (NEM-147). */
         identityEpoch: v.number(),
     },
     returns: v.object({

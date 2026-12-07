@@ -1,7 +1,3 @@
-//! Convex's live functions on one cloud link: the subscriptions the Relay
-//! loop reads and the mutations it answers with, in JSON. [`ConvexLive`]
-//! runs them over the Convex client's WebSocket; a fake Convex can serve
-//! them itself.
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -14,29 +10,23 @@ use serde_json::Value as JsonValue;
 
 use crate::registration::ControllerSessions;
 
-/// A subscription's results, one per change.
 pub type Listing = Pin<Box<dyn Stream<Item = Result<JsonValue, String>> + Send>>;
 
 pub type LiveFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
 
-/// Connects to a Convex deployment's live functions.
 pub trait Live: Send + Sync {
-    /// A connection that authenticates with `sessions`' Controller session.
     fn connect<'a>(
         &'a self,
         sessions: &'a Arc<ControllerSessions>,
     ) -> LiveFuture<'a, Arc<dyn LiveConnection>>;
 }
 
-/// One live connection to a Convex deployment.
 pub trait LiveConnection: Send + Sync {
     fn subscribe<'a>(&'a self, query: &'static str) -> LiveFuture<'a, Listing>;
 
-    /// Runs mutation `name` with the fields of the JSON object `args`.
     fn mutation<'a>(&'a self, name: &'static str, args: JsonValue) -> LiveFuture<'a, ()>;
 }
 
-/// The live functions of the Convex deployment at a cloud URL.
 pub struct ConvexLive {
     cloud_url: String,
 }
@@ -119,8 +109,6 @@ fn json_result(result: FunctionResult) -> Result<JsonValue, String> {
     }
 }
 
-/// A link with no live functions, such as a fake Convex over plain HTTP:
-/// connecting fails at once, so the Relay loop reads its mailbox over HTTP.
 #[cfg(feature = "test-support")]
 pub(crate) struct NoLive;
 

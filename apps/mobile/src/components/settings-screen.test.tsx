@@ -6,13 +6,11 @@ import { HomeSessionProvider, type MobileHome } from '~/components/home-session'
 import { pairedServices } from '~/test/home-session-services'
 import SettingsScreen from '../app/(app)/(tabs)/(home,devices,energy)/settings'
 
-// Settings opens the update sheet; update-sheet.test.tsx covers the routes.
 jest.mock('expo-router', () => ({
     useRouter: () => ({ push: () => {} }),
     useSegments: () => [],
 }))
 
-// The header's menu button needs the drawer navigator, which isn't under test.
 jest.mock('~/components/drawer-menu-button', () => ({
     DrawerMenuButton: () => null,
 }))

@@ -1,5 +1,3 @@
-//! The Home's file stores beside the database, and the adapter containers
-//! that write them.
 
 use std::fs;
 use std::io::{self, Read, Write};
@@ -10,7 +8,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::payload::{EntryKind, Owner, PayloadReader, PayloadWriter};
 
-/// An adapter whose Commands Core queues while its container is paused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Adapter {
@@ -18,8 +15,6 @@ pub enum Adapter {
     Matter,
 }
 
-/// One store: a directory under the Controller directory, and the service
-/// paused while it is copied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Store {
     pub name: &'static str,
@@ -28,7 +23,6 @@ pub struct Store {
     pub adapter: Option<Adapter>,
 }
 
-/// Every file store in a Home backup. The database is the other store.
 pub const STORES: &[Store] = &[
     Store {
         name: "identity",
@@ -56,8 +50,6 @@ pub const STORES: &[Store] = &[
     },
 ];
 
-/// Services a restore stops while it replaces the stores: everything that
-/// writes them, and Core.
 pub const RESTORE_STOPS: &[&str] = &["nemu-core", "nemu-matter", "zigbee2mqtt", "mosquitto"];
 
 const SET_ASIDE_DIR: &str = "archiver/before-restore";
@@ -66,7 +58,6 @@ pub(crate) fn store_named(name: &str) -> Option<&'static Store> {
     STORES.iter().find(|store| store.name == name)
 }
 
-/// Writes a store's tree into the payload, as `<store>/<relative path>`.
 pub(crate) fn copy_store<W: Write>(
     writer: &mut PayloadWriter<W>,
     controller_dir: &Path,
@@ -109,11 +100,6 @@ fn copy_entry<W: Write>(writer: &mut PayloadWriter<W>, path: &Path, name: &str) 
     Ok(())
 }
 
-/// Writes one file, directory or link entry under its store. An archive is
-/// untrusted until it is restored, so the entry never goes through a link
-/// (not even one the archive planted itself), never keeps a setuid, setgid
-/// or sticky bit, and is owned as the store's root was in the Home being
-/// replaced, not as the archive says.
 pub(crate) fn write_entry<R: Read>(
     reader: &mut PayloadReader<R>,
     controller_dir: &Path,
@@ -161,9 +147,6 @@ pub(crate) fn write_entry<R: Read>(
     }
 }
 
-/// The path of `rest` under the store's `root`, once no part of it (the
-/// root, a directory on the way, or the entry itself) is a link. Missing
-/// directories on the way are made, as real directories.
 fn refuse_links(root: &Path, rest: &str) -> io::Result<PathBuf> {
     let through_link = || {
         io::Error::new(
@@ -200,8 +183,6 @@ fn refuse_links(root: &Path, rest: &str) -> io::Result<PathBuf> {
     Ok(path)
 }
 
-/// Who owns a restored store's entries: whoever owned its root in the Home
-/// being replaced, or the directory it lives in when it had none.
 fn store_owner(controller_dir: &Path, store: &Store) -> io::Result<(u32, u32)> {
     let aside = set_aside_path(controller_dir, store);
     let meta = match fs::symlink_metadata(&aside) {
@@ -226,16 +207,12 @@ fn set_aside_path(controller_dir: &Path, store: &Store) -> PathBuf {
     controller_dir.join(SET_ASIDE_DIR).join(store.name)
 }
 
-/// Where a store that did not exist is marked as set aside, so a rollback
-/// knows to remove what the restore wrote there.
 fn absent_marker(controller_dir: &Path, store: &Store) -> PathBuf {
     controller_dir
         .join(SET_ASIDE_DIR)
         .join(format!("{}.absent", store.name))
 }
 
-/// Moves a store out of the way of a restore. A store that does not exist
-/// is set aside as absent.
 pub(crate) fn set_aside(controller_dir: &Path, store: &Store) -> io::Result<()> {
     let aside = set_aside_path(controller_dir, store);
     let absent = absent_marker(controller_dir, store);
@@ -253,9 +230,6 @@ pub(crate) fn set_aside(controller_dir: &Path, store: &Store) -> io::Result<()> 
     fs::rename(live, aside)
 }
 
-/// Removes what a restore wrote and brings back the store it set aside.
-/// Safe to run again after it stopped partway: once the store is back,
-/// nothing is set aside for it, and it does nothing.
 pub(crate) fn bring_back(controller_dir: &Path, store: &Store) -> io::Result<()> {
     let live = controller_dir.join(store.dir);
     let aside = set_aside_path(controller_dir, store);
@@ -274,7 +248,6 @@ pub(crate) fn bring_back(controller_dir: &Path, store: &Store) -> io::Result<()>
     }
 }
 
-/// Deletes the stores set aside, once the restored Home is healthy.
 pub(crate) fn discard_set_aside(controller_dir: &Path) -> io::Result<()> {
     remove(&controller_dir.join(SET_ASIDE_DIR))
 }

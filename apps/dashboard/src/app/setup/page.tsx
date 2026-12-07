@@ -36,7 +36,6 @@ import {
 import { useCloudBackupConvex } from '~/lib/cloud-backup-convex'
 import { CONVEX_SITE_URL, localLinkSetupApi } from '~/lib/local-link'
 
-/** The Controller this browser pairs with over a Local link. */
 type Target = {
     controllerId: string
     name: string
@@ -50,13 +49,11 @@ type Phase =
     | 'saving'
     | 'restore'
 
-/** The Controller a claim link names (`/setup?controller=<Controller ID>`). */
 type Claim =
     | { kind: 'none' }
     | { kind: 'invalid' }
     | { kind: 'link'; controllerId: string }
 
-/** The Controllers on this network waiting to be claimed. */
 type OnYourNetwork =
     | { kind: 'looking' }
     | { kind: 'listed'; controllers: ControllerOnYourNetwork[] }
@@ -68,11 +65,6 @@ const CONVEX_PAIR_POLL_MS = 1_000
 const UNSUPPORTED_BROWSER_MESSAGE =
     'This browser can’t keep the keys Nemu needs to pair. On iPhone or iPad, use the Nemu app instead. On a computer, use Chrome, Edge or Firefox.'
 
-/**
- * Waits until Nemu cloud lists the Home for this Account. Convex learns of
- * a Membership only from the Controller's signed projection (NEM-135), which
- * the Controller publishes a few seconds after pairing.
- */
 async function waitForHome(
     convex: ReturnType<typeof useConvex>,
     controllerId: string
@@ -90,7 +82,6 @@ async function waitForHome(
     )
 }
 
-/** What each reason to pair again tells the person, for every reason. */
 const PAIR_AGAIN_MESSAGES: Record<PairAgainReason, string> = {
     not_paired:
         'This browser’s keys for your Home are gone. Pair it again at home.',
@@ -104,7 +95,6 @@ const PAIR_AGAIN_MESSAGES: Record<PairAgainReason, string> = {
         'You are no longer a Member of this Home. Ask an Owner for a new Invitation.',
 }
 
-/** Why this browser was sent back to pair, from `?pairAgain=`. */
 function pairAgainMessage(reason: string | null): string | null {
     if (!reason) return null
     return isPairAgainReason(reason)
@@ -112,7 +102,6 @@ function pairAgainMessage(reason: string | null): string | null {
         : 'Pair this browser again at home.'
 }
 
-/** What `?controller=` names, if anything. */
 function readClaim(params: URLSearchParams): Claim {
     if (!params.has('controller')) return { kind: 'none' }
     const controllerId = claimLinkControllerId(params.toString())
@@ -182,10 +171,6 @@ function PairingProgress(props: {
     }
 }
 
-/**
- * The Home's Recovery Key, shown once after a First-Owner claim (ADR-0012).
- * It is never kept here, and the Controller never sends it again.
- */
 function RecoveryKeyNotice(props: {
     recoveryKey: string
     onStored: () => void
@@ -216,16 +201,13 @@ function RecoveryKeyNotice(props: {
     )
 }
 
-/** A claim link names a Controller by ID only; it has no name until it pairs. */
 const NEW_CONTROLLER_NAME = 'your new controller'
 
 function OnYourNetworkList(props: {
     listing: OnYourNetwork
     disabled: boolean
-    /** The Account can pair another way, so no claim is nothing to report. */
     hideWhenEmpty: boolean
     onClaim: (target: Target) => void
-    /** Restore a Home onto the Controller instead of claiming it. */
     onRestore: (target: Target) => void
     onLookAgain: () => void
 }) {
@@ -317,8 +299,6 @@ export default function SetupPage() {
         api.invitations.listMine,
         isSignedIn ? {} : 'skip'
     )
-    // The Homes the Account belongs to. A Member's new browser pairs with
-    // one of them on the Member's Account; it is no claim.
     const homes = useQuery(api.controllers.listMine, isSignedIn ? {} : 'skip')
 
     const [phase, setPhase] = useState<Phase>('discover')
@@ -337,10 +317,7 @@ export default function SetupPage() {
     const [openHomeName, setOpenHomeName] = useState<string | null>(null)
     const [error, setError] = useState<string | null>(null)
     const [pairAgain, setPairAgain] = useState<string | null>(null)
-    // The remembered Home this browser already holds keys for.
     const [pairedId, setPairedId] = useState<string | null>(null)
-    // Pairing needs non-extractable Web Crypto Ed25519 and X25519 keys
-    // (ADR-0001); null while the check runs.
     const [browserSupported, setBrowserSupported] = useState<boolean | null>(
         null
     )
@@ -386,9 +363,6 @@ export default function SetupPage() {
         const params = new URLSearchParams(window.location.search)
         setPairAgain(pairAgainMessage(params.get('pairAgain')))
         setClaim(readClaim(params))
-        // Only keys count: a bearer token from before them is not paired.
-        // A paired Home Nemu cloud lists needs no finishing, so this browser
-        // came to pair another one.
         const rememberedId = getRememberedControllerId()
         if (!rememberedId) return
         let live = true
@@ -449,20 +423,12 @@ export default function SetupPage() {
             const run = createAccessClientPairing({
                 home: next,
                 keyStore: dashboardKeyStore,
-                // A Local link (ADR-0044): opened only once the Controller's
-                // answer verifies against `next.controllerId`, and only over a
-                // direct route on the Home network.
                 openLocalLink: (signal) =>
                     openWebRtcLink({
                         controllerId: next.controllerId,
                         setup,
                         signal,
                     }),
-                // Local pairing (ADR-0039): the Controller proves itself with
-                // the key its Controller ID derives from, this browser proves
-                // its Account with a `nemu-pairing` Clerk token. The Controller
-                // decides whether this claims a new Controller, accepts an
-                // Invitation or pairs an Owner's or a Member's new browser.
                 pairOnLocalLink: async (link, staging, progress) => {
                     await pairOverLocalLink(link, {
                         ...progress,
@@ -479,7 +445,6 @@ export default function SetupPage() {
                 setPairing(state)
                 if (state.phase !== 'paired') return
                 setRememberedControllerId(state.controllerId)
-                // A bearer token from before Access Client keys is dead.
                 discardLegacyClientTokens()
                 if (state.recoveryKey) {
                     setRecoveryKey({
@@ -496,7 +461,6 @@ export default function SetupPage() {
         [convex, finish, label]
     )
 
-    /** Restore a Home (NEM-463) onto an unclaimed Controller. */
     function startRestore(next: Target) {
         machine.current?.cancel()
         setError(null)
@@ -504,7 +468,6 @@ export default function SetupPage() {
         setPhase('restore')
     }
 
-    // A Canary Home's Cloud backups are in production Convex (ADR-0045).
     const cloudBackupConvex = useCloudBackupConvex()
     const restoreCloud = useMemo<CloudBackupSource | null>(
         () =>
@@ -515,9 +478,6 @@ export default function SetupPage() {
     )
 
     async function finishRestore(homeControllerId: string) {
-        // The restored Controller is that Home's, under its Controller ID.
-        // This browser opens it if it was paired before the backup;
-        // otherwise the Home asks it to pair again.
         setRememberedControllerId(homeControllerId)
         await reprobe().catch(() => {})
         router.replace('/')

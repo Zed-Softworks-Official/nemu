@@ -37,7 +37,6 @@ export default function RootLayout() {
         }
     }, [fontsLoaded, fontError])
 
-    // Keep splash up until fonts are ready so the first paint is Manrope.
     if (!fontsLoaded && !fontError) {
         return null
     }

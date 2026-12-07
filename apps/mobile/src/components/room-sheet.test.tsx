@@ -18,8 +18,6 @@ import { useEffect } from 'react'
 
 import { RoomsView } from '~/components/control-surface'
 
-// The drawer animates with Reanimated, whose Jest mock can't load under
-// Reanimated 4.7. Render its content and scene without the animation.
 jest.mock('react-native-drawer-layout', () => {
     const { createContext } = require('react')
     const { View } = require('react-native')
@@ -42,7 +40,6 @@ const LAMP: Device = {
     online: true,
     state: { state: 'OFF', brightness: 127 },
 }
-/** In the Bedroom, with two outlets explicitly assigned to the Living Room. */
 const STRIP: Device = {
     id: 'strip',
     name: 'Power Strip',
@@ -65,16 +62,10 @@ function CaptureReprobe() {
     return null
 }
 
-/** Native tabs mount every tab; show a tab's list only while it is active. */
 function OnTab({ tab, children }: { tab: string; children: React.ReactNode }) {
     return useSegments().includes(tab as never) ? children : null
 }
 
-/**
- * The signed-in route tree with its real layouts and the real Room sheet
- * routes. Only the tab roots are stand-ins: they show the Room list without
- * the greeting, which needs Clerk.
- */
 function routes(controller: FakeController) {
     const accessClientKeyStore = fakeAccessClientKeyStore({
         [controller.controllerId]: 'phone-access-client',
@@ -109,7 +100,6 @@ function routes(controller: FakeController) {
     }
 }
 
-/** The list behind an open sheet is hidden from accessibility, not gone. */
 const behind = { includeHiddenElements: true }
 
 const button = (name: string | RegExp) => screen.getByRole('button', { name })
@@ -186,7 +176,6 @@ describe.each([
         ])
         const devices = within(await screen.findByLabelText('Devices'))
         expect(devices.getByText('Reading Lamp')).toBeTruthy()
-        // Its Components are here, so deleting the Room moves it too.
         expect(devices.getByText('Power Strip')).toBeTruthy()
         expect(
             devices.getByText('Only some of its Components are in this Room')
@@ -325,7 +314,6 @@ describe.each([
         const controller = home()
         const rendered = await openDelete(controller, 'Living Room')
         await press('Attic')
-        // Someone else deletes the Attic while this sheet is open.
         controller.rooms = controller.rooms.filter((r) => r.id !== 'attic')
 
         await press('Delete Living Room')
@@ -339,7 +327,6 @@ describe.each([
         expect(
             screen.getByLabelText('Devices in Living Room', behind)
         ).toBeTruthy()
-        // The gone Room is no longer offered, nor silently kept.
         expect(destinations()).toEqual(['No Room', 'Bedroom'])
         expect(screen.getByText('2 Devices will move to No Room.')).toBeTruthy()
     })
@@ -354,7 +341,6 @@ describe.each([
         await act(() => reprobe())
 
         await screen.findByText('Showing the last known state')
-        // Same layout: the edit in progress and the confirmation stay.
         expect(screen.getByLabelText('Room name').props).toMatchObject({
             value: 'Lounge',
             editable: false,

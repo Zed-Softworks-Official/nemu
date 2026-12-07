@@ -1,10 +1,3 @@
-//! NEM-461: the Home's Backup key (ADR-0050). Owner Access Clients hold it,
-//! Member Access Clients never do, and a change to who is an Owner makes a
-//! new generation. Driven through Core's sealed request handler on a Local
-//! link and over the Relay.
-//!
-//! These tests need the isolated test PostgreSQL
-//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
 use chrono::Utc;
 use serde_json::{Value, json};
@@ -23,14 +16,12 @@ use nemu_home::relay_crypto::recovery_key::RecoveryKey;
 use nemu_home::relay_crypto::wire::b64url_decode_32;
 use nemu_relay::handler::RequestPath;
 
-/// The Backup key as an Access Client holds it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct HeldKey {
     generation: u64,
     private_key: [u8; 32],
 }
 
-/// `getBackupKey` on a Local link: the key, or Core's refusal.
 async fn try_backup_key(home: &Home, client: &Client) -> Result<HeldKey, Value> {
     let reply = home.ask(client, json!({ "type": "getBackupKey" })).await;
     if reply["type"] != "backupKey" {
@@ -63,15 +54,11 @@ async fn an_owner_access_client_holds_the_backup_key_and_a_member_one_never_does
 
     let held = backup_key(&home, &owner).await;
     assert_eq!(held.generation, 1);
-    // It is the Home's one key: asking again gives the same one.
     assert_eq!(backup_key(&home, &owner).await, held);
 
     let refused = try_backup_key(&home, &member).await.unwrap_err();
     assert_eq!(code(&refused), "owner_required", "{refused}");
 
-    // Relay envelopes are sealed end to end (NEM-63): Convex carries only
-    // ciphertext, so an Owner away from home gets the key over the Relay
-    // too, and a Member doesn't.
     let over_relay = home
         .ask_over_relay(&owner, json!({ "type": "getBackupKey" }))
         .await;
@@ -102,18 +89,14 @@ async fn a_promoted_member_gets_the_backup_key_and_a_demoted_owner_loses_the_nex
     } = household().await;
     let first = backup_key(&home, &owner).await;
 
-    // Only an Owner changes roles.
     let refused = set_role(&home, &member, &member, "owner").await;
     assert_eq!(code(&refused), "owner_required", "{refused}");
     assert!(try_backup_key(&home, &member).await.is_err());
 
-    // Becoming an Owner gives the Account's Access Clients the Backup key.
     let promoted = set_role(&home, &owner, &member, "owner").await;
     assert_eq!(body_of(promoted, "member")["member"]["role"], "owner");
     assert_eq!(backup_key(&home, &member).await, first);
 
-    // Demoting that Owner makes the next generation, which only the
-    // remaining Owner's Access Clients receive.
     let demoted = set_role(&home, &owner, &member, "member").await;
     assert_eq!(body_of(demoted, "member")["member"]["role"], "member");
     let refused = try_backup_key(&home, &member).await.unwrap_err();
@@ -122,7 +105,6 @@ async fn a_promoted_member_gets_the_backup_key_and_a_demoted_owner_loses_the_nex
     assert_eq!(next.generation, first.generation + 1);
     assert_ne!(next.private_key, first.private_key);
 
-    // The last Owner can't be demoted.
     let last = set_role(&home, &owner, &owner, "member").await;
     assert_eq!(code(&last), "last_owner", "{last}");
     let unknown = set_role(&home, &owner, &member, "admin").await;
@@ -130,7 +112,6 @@ async fn a_promoted_member_gets_the_backup_key_and_a_demoted_owner_loses_the_nex
     assert_eq!(backup_key(&home, &owner).await, next);
 }
 
-/// A Household with a second Owner, and the Backup key both hold.
 async fn two_owners() -> (Household, Client, HeldKey) {
     let household = household().await;
     household
@@ -184,13 +165,11 @@ async fn removing_an_owner_or_revoking_their_access_client_makes_a_generation_th
         let next = backup_key(&home, &owner).await;
         assert_eq!(next.generation, held.generation + 1, "{trigger}");
         assert_ne!(next.private_key, held.private_key, "{trigger}");
-        // Cloud backup hears about the new generation.
         assert_eq!(
             *generations.borrow(),
             Some(u32::try_from(next.generation).unwrap()),
             "{trigger}"
         );
-        // The removed Access Client can't ask for it.
         let refused = try_backup_key(&home, &second).await.unwrap_err();
         assert!(!refused.to_string().contains("privateKey"), "{trigger}");
     }
@@ -224,8 +203,6 @@ async fn a_member_leaving_or_losing_an_access_client_keeps_the_backup_key() {
     assert_eq!(backup_key(&home, &owner).await, held);
 }
 
-/// `replaceRecoveryKey` on `path`: the new Recovery Key as shown, or Core's
-/// refusal.
 async fn try_replace_on(
     home: &Home,
     path: RequestPath,
@@ -296,14 +273,11 @@ async fn an_owner_replaces_the_recovery_key_on_a_local_link_and_the_old_one_stop
         RecoveryKey::parse(&old).unwrap().as_bytes()
     );
 
-    // It is shown once: a retry of the same request doesn't send it again.
     let retried = try_replace_on(&home, home.link(), &owner, &request_id)
         .await
         .unwrap_err();
     assert_eq!(code(&retried), "recovery_key_not_resent", "{retried}");
 
-    // NEM-475: the replacement is audited once, naming the Owner and the
-    // Access Client that made it, and the record never carries the key.
     let records = home.audit_records().await;
     let replaced: Vec<&Value> = records
         .iter()
@@ -324,7 +298,6 @@ async fn an_owner_replaces_the_recovery_key_on_a_local_link_and_the_old_one_stop
         "{records:#?}"
     );
 
-    // Only the new one authorizes Owner recovery now.
     let wrong = try_recover(&home, &old, 91, &owner_token())
         .await
         .unwrap_err();
@@ -335,8 +308,6 @@ async fn an_owner_replaces_the_recovery_key_on_a_local_link_and_the_old_one_stop
     assert_eq!(recovered["membershipId"], owner.membership_id.as_str());
 }
 
-/// NEM-145 follow-up: a Home claimed before there were Recovery Keys has
-/// none, and replacing it makes its first.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn an_owner_of_a_home_without_a_recovery_key_makes_its_first_one() {
@@ -358,9 +329,6 @@ async fn an_owner_of_a_home_without_a_recovery_key_makes_its_first_one() {
         .expect("the first Recovery Key recovers the Owner");
 }
 
-/// NEM-145 follow-up: when the claim's reply, the only one that carries the
-/// Recovery Key, never reaches the Owner, they pair again as the Owner and
-/// replace it.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn an_owner_whose_claim_reply_was_lost_replaces_the_recovery_key() {
@@ -395,7 +363,6 @@ async fn restore_key(
         .map_err(|error| error.code)
 }
 
-/// Wipes the Controller's Backup keys, as on hardware that never held them.
 async fn wipe_backup_keys(home: &Home) {
     use diesel::prelude::*;
     let conn = home.state.db.get().await.unwrap();
@@ -424,10 +391,8 @@ async fn a_backup_opens_with_cores_own_key_or_else_an_owners_key_or_the_recovery
     assert_eq!(u64::from(after.generation), held.generation);
     assert_eq!(after.public_key, hpke::public_key(&held.private_key));
 
-    // This Controller holds the generation, so it needs no key.
     assert_eq!(restore_key(&home, &after, None).await, Ok(held.private_key));
 
-    // Hardware that doesn't hold it needs one.
     wipe_backup_keys(&home).await;
     assert_eq!(
         restore_key(&home, &after, None).await,
@@ -444,8 +409,6 @@ async fn a_backup_opens_with_cores_own_key_or_else_an_owners_key_or_the_recovery
         Err("wrong_backup_key".into())
     );
 
-    // The new Recovery Key unwraps the current Backup key; the old one
-    // doesn't, though it still opens backups made before the replacement.
     assert_eq!(
         restore_key(
             &home,
@@ -480,9 +443,6 @@ async fn a_backup_opens_with_cores_own_key_or_else_an_owners_key_or_the_recovery
     );
 }
 
-/// P2 (NEM-461): after the Recovery Key is replaced, the old one never
-/// unwraps the current Backup key, even from a header made before the
-/// replacement: the replacement starts a new generation.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn the_old_recovery_key_never_unwraps_the_current_backup_key() {
@@ -538,7 +498,6 @@ async fn convex_never_receives_the_backup_key_or_anything_from_the_recovery_key(
     let mut secrets = vec![shown.clone(), shown.replace('-', "")];
     secrets.extend(spellings(recovery_key.as_bytes()));
     secrets.extend(spellings(recovery_key.backup_wrap_key().expose_for_test()));
-    // Nor does the Controller keep the Recovery Key or what unwraps.
     let kept = kept_settings(&home).await;
     for secret in &secrets {
         assert!(

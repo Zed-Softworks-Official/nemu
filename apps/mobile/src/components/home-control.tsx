@@ -31,22 +31,14 @@ const NO_CAPABILITIES: readonly CapabilityCurrentState[] = []
 
 type HomeControlValue = {
     status: ConnectionStatus
-    /** LAN or Relay reaches the Controller, so state is current. */
     live: boolean
-    /** Devices or Capabilities on screen are from before the connection dropped. */
     stale: boolean
     devices: Device[] | undefined
     rooms: Room[] | undefined
-    /** The Controller was reached but did not return its Rooms. */
     roomsFailed: boolean
     capabilities: readonly CapabilityCurrentState[]
-    /** False while `capabilities` is a previous snapshot. */
     capabilitiesCurrent: boolean
     loadFailed: boolean
-    /**
-     * Why the Controller, though reached, did not return its Devices. Any
-     * Devices shown are from an earlier read.
-     */
     loadError: string | null
     reconnect: () => void
     commandFor: (
@@ -59,21 +51,14 @@ type HomeControlValue = {
         desired: boolean | number
     ) => void
     dismissCommand: (deviceId: string, controlKey: string) => void
-    /** Reload Devices and Rooms, for example after a setup action. */
     refreshInventory: () => Promise<void>
-    /** Outcome of a setup action whose subject left the screen. */
     notice: string | null
     showNotice: (message: string) => void
     dismissNotice: () => void
-    /**
-     * Setup outcomes by subject, kept here so feedback survives a Device
-     * card moving to another Room section.
-     */
     setupState: (key: string) => SetupState
     setSetupState: (key: string, state: SetupState) => void
 }
 
-/** Outcome of one Device or Room setup action. */
 export type SetupState =
     | { phase: 'idle' }
     | { phase: 'saving' }
@@ -84,17 +69,11 @@ const IDLE: SetupState = { phase: 'idle' }
 
 const HomeControlContext = createContext<HomeControlValue | null>(null)
 
-/**
- * Last-seen Home state for the Control surface, in memory for this session
- * only. Everything comes from the shared Controller provider; nothing here
- * chooses a transport or is written to disk.
- */
 export function HomeControlProvider({
     children,
     confirmationWindowMs = CONFIRMATION_WINDOW_MS,
 }: {
     children: ReactNode
-    /** How long an accepted Command may wait for confirming Device state. */
     confirmationWindowMs?: number
 }) {
     const { connection, getRooms, reprobe, sendCommand } = useController()
@@ -115,7 +94,6 @@ export function HomeControlProvider({
     }, [])
     const live = isConnected(status)
 
-    // The Controller session clears its view on disconnect; keep the last one.
     const lastView = useRef<CapabilityView | null>(view)
     if (view) lastView.current = view
     const shownView = view ?? lastView.current
@@ -125,7 +103,6 @@ export function HomeControlProvider({
             setRooms(await getRooms())
             setRoomsFailed(false)
         } catch {
-            // Keep the Rooms already shown; connection status explains why.
             setRoomsFailed(true)
         }
     }, [getRooms])
@@ -152,8 +129,6 @@ export function HomeControlProvider({
         void reprobe()
     }, [reprobe])
 
-    // The Controller's retry loop only looks for LAN. Coming back to the app
-    // is when a person expects Relay to be tried again too.
     useEffect(() => {
         const subscription = AppState.addEventListener('change', (next) => {
             if (

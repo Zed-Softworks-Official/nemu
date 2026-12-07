@@ -4,12 +4,6 @@ import { normalizeEmail } from '../lib/email'
 import { pendingInvitationsFor, publishInvitation } from '../lib/invitations'
 import { internalMutation } from './_generated/server'
 
-// Invitations (NEM-135). The Controller is the only Invitation authority:
-// Owners invite and revoke through the Controller's `inviteMember` and
-// `removeMember`, over a Local link or Relay, and an invitee accepts at home. Convex
-// only lists what the Controller signed.
-
-/** The caller's pending Invitations, found by their Account's email. */
 export const listMine = authedQuery({
     args: {},
     returns: v.array(
@@ -26,11 +20,6 @@ export const listMine = authedQuery({
     },
 })
 
-/**
- * The Controller publishes a signed Invitation projection from its outbox.
- * The HTTP route has checked the Controller session; the signature, against
- * the Controller's registered key, is the gate.
- */
 export const publishInternal = internalMutation({
     args: {
         controllerId: v.string(),

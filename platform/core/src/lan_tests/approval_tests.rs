@@ -1,11 +1,3 @@
-//! Access Client approval (ADR-0039, NEM-166), on a Local link and over the
-//! Relay: a request to pair a Member's new Access Client waits until another
-//! Access Client of its Membership, or an Owner, approves, then gives the new
-//! Access Client its Access grant. Pairing on a Local link needs no approval,
-//! so these tests create requests directly, as Relay pairing will.
-//!
-//! These tests need the isolated test PostgreSQL
-//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
 use ed25519_dalek::SigningKey;
 use serde_json::{Value, json};
@@ -20,7 +12,6 @@ use nemu_home::relay_crypto::grant::verify_grant;
 use nemu_home::relay_crypto::wire::b64url_decode;
 use nemu_home::test_support;
 
-/// An Access Client already paired to `member`.
 async fn approver(home: &Home, member: Uuid, seed: u8) -> Client {
     let (signing, keys) = new_keys(seed);
     let id = Uuid::new_v4();
@@ -47,7 +38,6 @@ async fn approver(home: &Home, member: Uuid, seed: u8) -> Client {
     }
 }
 
-/// A Home with an Owner and a Member, each with one Access Client.
 struct Household {
     home: Home,
     owner: Uuid,
@@ -75,15 +65,12 @@ async fn household() -> Household {
     }
 }
 
-/// A new Access Client that asked for approval.
 struct Waiting {
     signing: SigningKey,
     keys: PartyKeys,
     approval_id: String,
 }
 
-/// Asks for approval of fresh keys for the Account, as a request made over
-/// the Relay will: pairing on a Local link needs none.
 async fn request(home: &Home, seed: u8, user_id: &str) -> Waiting {
     try_request(home, seed, user_id).await.unwrap()
 }
@@ -94,7 +81,6 @@ async fn try_request(home: &Home, seed: u8, user_id: &str) -> Result<Waiting, St
         .await
         .map_err(|error| error.code)?;
     let approval_id = created.approval_id;
-    // 256 random bits: the waiting client's only credential.
     assert_eq!(b64url_decode(&approval_id).unwrap().len(), 32);
     let ttl = created.expires_at - home.state.approvals.now();
     assert!(ttl <= APPROVAL_TTL && ttl > APPROVAL_TTL - chrono::Duration::seconds(30));
@@ -105,8 +91,6 @@ async fn try_request(home: &Home, seed: u8, user_id: &str) -> Result<Waiting, St
     })
 }
 
-/// The approval request's status, as the waiting Access Client reads it on
-/// a Local link, without the reply's `type`.
 async fn status(home: &Home, waiting: &Waiting) -> Value {
     let mut body = read_status(home, &waiting.approval_id).await;
     assert_eq!(body["type"], "approvalStatus", "{body}");
@@ -149,8 +133,6 @@ async fn decide(
     Ok(body["approval"].clone())
 }
 
-/// The approved Access Client, from its status, checked like the client
-/// checks it.
 async fn collect(home: &Home, waiting: &Waiting, membership: Uuid) -> Client {
     let body = status(home, waiting).await;
     assert_eq!(body["state"], "approved", "{body}");
@@ -179,8 +161,6 @@ async fn collect(home: &Home, waiting: &Waiting, membership: Uuid) -> Client {
     }
 }
 
-/// This Membership's approval records for `action`. The Audit log outlives
-/// each test's Home, so records are matched by Membership.
 fn approval_records<'a>(records: &'a [Value], action: &str, member: Uuid) -> Vec<&'a Value> {
     records
         .iter()
@@ -192,7 +172,6 @@ fn approval_records<'a>(records: &'a [Value], action: &str, member: Uuid) -> Vec
         .collect()
 }
 
-/// The approval ID is a credential; the Audit log never holds it.
 fn assert_no_approval_id(records: &[Value], waiting: &Waiting) {
     let text = serde_json::to_string(records).unwrap();
     assert!(!text.contains(&waiting.approval_id));
@@ -210,7 +189,6 @@ async fn a_member_approves_their_new_access_client_over_lan() {
     let pending = status(home, &waiting).await;
     assert_eq!(pending["state"], "pending");
     assert!(pending["expiresAt"].is_string());
-    // Nothing the waiting keys seal is answered yet.
     let unbound = Client {
         signing: waiting.signing.clone(),
         keys: waiting.keys,
@@ -222,7 +200,6 @@ async fn a_member_approves_their_new_access_client_over_lan() {
     let refused_unbound = home.ask(&unbound, json!({ "type": "getSession" })).await;
     assert_eq!(code(&refused_unbound), "unknown_access_client");
 
-    // The request is a live event and in the Member's list.
     let event = events.recv().await.unwrap();
     assert_eq!(event.approval_id, waiting.approval_id);
     assert_eq!(event.state, "pending");
@@ -246,13 +223,11 @@ async fn a_member_approves_their_new_access_client_over_lan() {
     assert_eq!(events.recv().await.unwrap().state, "approved");
     assert!(list(home, &household.member_client).await.is_empty());
 
-    // The new Access Client collects its grant and its requests answer.
     let paired = collect(home, &waiting, household.member).await;
     assert_eq!(
         home.ask(&paired, json!({ "type": "getSession" })).await,
         json!({ "type": "session", "role": "member", "features": ["automations"] })
     );
-    // A decided request can't be decided again.
     assert_eq!(
         decide(home, &household.member_client, &waiting.approval_id, "deny")
             .await
@@ -260,7 +235,6 @@ async fn a_member_approves_their_new_access_client_over_lan() {
         refused("approval_not_pending")
     );
 
-    // Requested, approved and paired are audited, with the approver.
     let records = home.audit_records().await;
     let requested = approval_records(&records, "approval_requested", household.member);
     assert_eq!(requested.len(), 1);
@@ -331,7 +305,6 @@ async fn a_member_lists_and_approves_over_relay() {
         household.member_client.access_client_id
     );
 
-    // A refusal over Relay carries the same code as on a Local link.
     let again = home
         .ask_over_relay(
             relay,
@@ -375,7 +348,6 @@ async fn a_denied_request_and_an_expired_one_get_no_grant() {
         refused("approval_not_pending")
     );
 
-    // Neither got an Access Client: fresh requests with the same keys work.
     request(home, 12, "member-1").await;
 
     let records = home.audit_records().await;
@@ -386,7 +358,6 @@ async fn a_denied_request_and_an_expired_one_get_no_grant() {
         denials[0]["detail"]["approverAccessClientId"],
         household.member_client.access_client_id
     );
-    // Expiry is audited once, however often the request is read.
     let expiries = approval_records(&records, "approval_expired", household.member);
     assert_eq!(expiries.len(), 1);
     assert_eq!(
@@ -397,7 +368,6 @@ async fn a_denied_request_and_an_expired_one_get_no_grant() {
     assert_no_approval_id(&records, &denied);
     assert_no_approval_id(&records, &expiring);
 
-    // An unknown ID reads as not found.
     let unknown = read_status(home, "not-an-approval").await;
     assert_eq!(code(&unknown), "approval_not_found", "{unknown}");
 }
@@ -416,7 +386,6 @@ async fn an_owner_approves_for_a_member_who_cannot_decide_for_another() {
     let waiting = request(home, 14, "member-1").await;
     let others_own = request(home, 15, "member-2").await;
 
-    // Another Membership neither sees nor decides it.
     let others = list(home, &other_client).await;
     let ids: Vec<_> = others.iter().map(|a| a["approvalId"].clone()).collect();
     assert_eq!(ids, vec![json!(others_own.approval_id)]);
@@ -426,7 +395,6 @@ async fn an_owner_approves_for_a_member_who_cannot_decide_for_another() {
             .err(),
         refused("approval_not_found")
     );
-    // Nor can a Member decide another Membership's request.
     assert_eq!(
         decide(
             home,
@@ -440,7 +408,6 @@ async fn an_owner_approves_for_a_member_who_cannot_decide_for_another() {
     );
     assert_eq!(status(home, &waiting).await["state"], "pending");
 
-    // An Owner's list covers every Membership, and an Owner may approve.
     let listed = list(home, &household.owner_client).await;
     let ids: Vec<_> = listed.iter().map(|a| a["approvalId"].clone()).collect();
     assert_eq!(
@@ -485,12 +452,10 @@ async fn a_membership_holds_at_most_three_pending_requests() {
         try_request(home, 30, "member-1").await.err(),
         refused("too_many_pending_approvals")
     );
-    // The limit is per Membership.
     home.member(Some("member-2"), "other@example.com", "member", "active")
         .await;
     request(home, 31, "member-2").await;
 
-    // Deciding one frees a slot, and so does expiry.
     decide(
         home,
         &household.member_client,
@@ -514,7 +479,6 @@ async fn approvals_survive_a_restart() {
     let household = household().await;
     let waiting = request(&household.home, 40, "member-1").await;
 
-    // A new Core on the same database and keys.
     let mut state = super::fixture::app_state(household.home.state.db.clone());
     state.identity = household.home.state.identity.clone();
     let mut home = household.home;

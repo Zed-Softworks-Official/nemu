@@ -209,9 +209,6 @@ impl CurrentState {
                 {
                     CurrentStateDisposition::Older
                 }
-                // An incompatible report has no observed_at. It can refresh a
-                // current value that also has no time, but it cannot replace a
-                // timed value or clear that timestamp.
                 (Some(_), None) => CurrentStateDisposition::Older,
                 _ => apply_observation(
                     self.epoch,

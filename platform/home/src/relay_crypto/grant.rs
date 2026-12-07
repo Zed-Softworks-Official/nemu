@@ -1,9 +1,3 @@
-//! Access grants: Controller-signed EdDSA JWS (RFC 7515 compact form) that
-//! bind an Access Client's two public keys to one Membership.
-//!
-//! A grant carries no role; the Controller looks the role up per request. It
-//! stays valid offline until revoked and survives a Home restore, so it
-//! carries no identity epoch and no expiry.
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
@@ -13,7 +7,6 @@ use super::wire::{
 };
 
 pub(crate) const GRANT_TYPE: &str = "nemu-access-grant+jwt";
-/// The exact protected header every grant carries.
 const PROTECTED_HEADER: &str = r#"{"alg":"EdDSA","typ":"nemu-access-grant+jwt"}"#;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,15 +14,11 @@ pub struct AccessGrant {
     pub(crate) controller_id: String,
     pub access_client_id: String,
     pub membership_id: String,
-    /// The Access Client's Ed25519 public key.
     pub signing_key: [u8; 32],
-    /// The Access Client's X25519 public key.
     pub encryption_key: [u8; 32],
-    /// Issue time, seconds since the Unix epoch.
     pub(crate) issued_at: u64,
 }
 
-/// JSON claim set, in serialization order.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Claims {
@@ -78,7 +67,6 @@ pub(crate) fn issue_grant(grant: &AccessGrant, controller_signing_key: &SigningK
     format!("{signing_input}.{}", b64url_encode(&signature.to_bytes()))
 }
 
-/// Verifies a grant against the Controller's Ed25519 key and ID.
 pub fn verify_grant(
     jws: &str,
     controller_id: &str,

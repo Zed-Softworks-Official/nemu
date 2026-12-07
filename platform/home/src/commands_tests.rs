@@ -1,5 +1,3 @@
-//! Final Command outcomes, driven the way adapters and the retention sweep
-//! settle Commands.
 
 use std::sync::Arc;
 
@@ -22,7 +20,6 @@ fn home_recording() -> (Home, Arc<RecordingPublisher>) {
     (home, publisher)
 }
 
-/// A light that has reported, so it is available for Commands.
 async fn reporting_light(home: &Home) -> Device {
     let external_id = format!("0x{}", &uuid::Uuid::new_v4().simple().to_string()[..16]);
     let device = home
@@ -45,8 +42,6 @@ fn command_id(name: &str) -> String {
     format!("test:{name}:{}", uuid::Uuid::new_v4())
 }
 
-/// The final outcome broadcast for `command_id`, skipping other Commands
-/// the shared test database settles meanwhile.
 fn settled(
     outcomes: &mut broadcast::Receiver<FinalCommandOutcome>,
     command_id: &str,
@@ -82,7 +77,6 @@ async fn the_ledger_broadcasts_each_final_command_outcome() {
     let lamp = reporting_light(&home).await;
     let mut outcomes = home.command_outcomes.subscribe();
 
-    // Confirmed by the Device's next state report.
     let confirmed = command_id("confirmed");
     let accepted = execute_set(&home, &confirmed, lamp.id, json!({ "state": "ON" }), 0)
         .await
@@ -96,7 +90,6 @@ async fn the_ledger_broadcasts_each_final_command_outcome() {
         [outcome(&confirmed, &lamp, CommandOutcome::Confirmed, None)]
     );
 
-    // Failed by the adapter.
     let failed = command_id("failed");
     execute_set(&home, &failed, lamp.id, json!({ "state": "OFF" }), 0)
         .await
@@ -112,7 +105,6 @@ async fn the_ledger_broadcasts_each_final_command_outcome() {
         )]
     );
 
-    // Never confirmed before the deadline.
     let unconfirmed = command_id("unconfirmed");
     execute_set(&home, &unconfirmed, lamp.id, json!({ "state": "ON" }), 0)
         .await
@@ -130,7 +122,6 @@ async fn the_ledger_broadcasts_each_final_command_outcome() {
         )]
     );
 
-    // Never published.
     let refused = command_id("refused");
     publisher.refuse(&refused);
     let error = execute_set(&home, &refused, lamp.id, json!({ "state": "ON" }), 0)

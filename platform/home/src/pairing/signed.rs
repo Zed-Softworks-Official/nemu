@@ -1,20 +1,3 @@
-//! Local pairing without a Pairing code (ADR-0039): the Controller's side of
-//! the signed start and the sealed pair request. The envelope and its
-//! transcripts are [`crate::relay_crypto::local_pairing`]; this module runs
-//! the steps around it.
-//!
-//! 1. [`start`]: a fresh run and nonce, signed by the Controller's identity
-//!    key. The Access Client checks that key against Convex before it sends
-//!    anything secret.
-//! 2. [`pair`]: open the sealed request against that run, refuse tombstoned
-//!    keys, verify the `nemu-pairing` token, resolve the Account's authority,
-//!    then bind the keys and issue the Access grant. Every authority binds
-//!    at once: pairing runs only on a Local link, where the Account and LAN
-//!    presence are enough (ADR-0039).
-//!
-//! Runs share [`super::exchange::PairingRuns`] with CPace, so they have the
-//! same TTL and cap. Each run takes one request, which consumes it: a
-//! replayed or second request finds no run. Pairing is LAN-only.
 
 use crate::error::ErrorKind;
 use diesel::Connection;
@@ -35,11 +18,6 @@ use crate::relay_crypto::local_pairing::{
 use crate::relay_crypto::recovery_key::{RecoveryKey, seal_for_first_owner};
 use crate::state::Home;
 
-/// A paired Access Client: bound by a First-Owner claim, an Owner's or a
-/// Member's Account, or an accepted Invitation, with its grant. A
-/// First-Owner claim also carries the Home's new Recovery Key, sealed under
-/// the pair request's reply key (`recovery_key::seal_for_first_owner`); this
-/// is the only time the Controller ever has it.
 #[derive(Debug)]
 pub struct PairOutcome {
     pub paired: PairedAccessClient,
@@ -61,7 +39,6 @@ fn controller_start<'a>(
     }
 }
 
-/// Step 1: a fresh run, signed by the Controller's identity key.
 pub fn start(state: &Home) -> SignedPairingStart {
     let (run_id, nonce) = state.pairing_runs.insert_signed();
     let run_id = run_id.to_string();
@@ -121,8 +98,6 @@ pub(crate) async fn verify_account(state: &Home, token: &str) -> Result<AccountI
     verifier.verify(token).await.map_err(account_refused)
 }
 
-/// Step 2: open the sealed request for `run_id` and pair on the Account's
-/// authority.
 pub async fn pair(state: &Home, run_id: Uuid, sealed: &SealedPairRequest) -> Result<PairOutcome> {
     let nonce = state
         .pairing_runs
@@ -167,20 +142,12 @@ pub async fn pair(state: &Home, run_id: Uuid, sealed: &SealedPairRequest) -> Res
     .await
 }
 
-/// What the pairing transaction bound.
 struct Bound {
     membership_id: Uuid,
     access_client_id: Uuid,
     recovery_key: Option<RecoveryKey>,
 }
 
-/// Resolves the verified Account's authority and binds the Access Client in
-/// one transaction, so a First-Owner claim or an Invitation acceptance
-/// commits only with its Access Client: a refused bind leaves the Home
-/// unclaimed with its Claim window open, or the Invitation pending. An
-/// Owner's or a Member's request binds like a claim. A First-Owner claim
-/// makes the Home's Recovery Key in the same transaction and seals it under
-/// `reply_key` for the pair reply.
 pub async fn authorize_and_bind(
     state: &Home,
     account: AccountIdentity,
@@ -240,9 +207,6 @@ pub async fn authorize_and_bind(
     })
 }
 
-/// Restore a Home (NEM-146): takes the signed run `run_id`, and opens the
-/// key the Access Client sealed to it, if it sent one. Each run opens one
-/// key, as it pairs one Access Client.
 pub fn restore_key_from_run(
     state: &Home,
     run_id: Uuid,

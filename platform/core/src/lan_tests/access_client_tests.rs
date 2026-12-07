@@ -1,9 +1,3 @@
-//! Access Clients on a Local link: the grant pairing hands out, the role
-//! looked up on every request, revocation, leaving a Home, and Access Client
-//! tombstones (NEM-127).
-//!
-//! These tests need the isolated test PostgreSQL
-//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
 use diesel::prelude::*;
 use serde_json::{Value, json};
@@ -26,8 +20,6 @@ async fn status_of(home: &Home, access_client_id: &str) -> AccessClientStatus {
         .unwrap()
 }
 
-/// Pairing again with the keys of `seed` is refused, and fresh keys
-/// (`fresh_seed`) still pair.
 async fn assert_keys_refused(home: &Home, seed: u8, fresh_seed: u8, identity: Value) {
     assert_eq!(
         try_pair(home, seed, identity.clone())
@@ -47,7 +39,6 @@ async fn the_first_owners_grant_binds_its_keys_and_its_requests_answer_as_the_ow
 
     let owner = pair(&home, 1, identity_body("owner-1", "owner@example.com")).await;
 
-    // The grant binds the Access Client's own keys.
     let grant = verify_grant(&owner.grant, CONTROLLER_ID, &owner.pinned.signing_key).unwrap();
     assert_eq!(grant.access_client_id, owner.access_client_id);
     assert_eq!(grant.membership_id, owner.membership_id);
@@ -92,7 +83,6 @@ async fn the_role_is_looked_up_on_every_request() {
     .unwrap()
     .unwrap();
 
-    // Same keys, same grant: the promotion applies at once.
     assert_eq!(
         home.ask(&client, get_session()).await,
         json!({ "type": "session", "role": "owner", "features": ["automations"] })
@@ -112,7 +102,6 @@ async fn a_revoked_access_client_is_refused_at_once() {
     let phone = pair(&home, 11, identity_body("member-1", "member@example.com")).await;
     let tablet = pair(&home, 12, identity_body("member-1", "member@example.com")).await;
 
-    // Owners list Access Clients and revoke one by its Access Client ID.
     let listed = home
         .ask(&owner, json!({ "type": "listAccessClients" }))
         .await;
@@ -133,11 +122,9 @@ async fn a_revoked_access_client_is_refused_at_once() {
         )
         .await;
     assert!(done(&revoked), "{revoked}");
-    // Revoked, not unknown: the tombstone names it (NEM-127).
     let refused = home.ask(&tablet, get_session()).await;
     assert_eq!(code(&refused), "tombstoned_access_client", "{refused}");
 
-    // An Access Client revokes itself.
     assert!(done(
         &home.ask(&phone, json!({ "type": "revokeCurrent" })).await
     ));
@@ -184,16 +171,13 @@ async fn revoking_an_access_client_tombstones_its_id_and_keys() {
         .await;
     assert!(done(&revoked), "{revoked}");
 
-    // The ID is refused on a Local link and by the Relay check.
     assert_eq!(
         status_of(&home, &phone.access_client_id).await,
         AccessClientStatus::Tombstoned
     );
     let refused = home.ask(&phone, get_session()).await;
     assert_eq!(code(&refused), "tombstoned_access_client", "{refused}");
-    // Its keys never get a new grant, under any new ID.
     assert_keys_refused(&home, 41, 42, identity_body("owner-1", "owner@example.com")).await;
-    // Others are unaffected; unknown IDs stay unknown.
     assert!(matches!(
         status_of(&home, &owner.access_client_id).await,
         AccessClientStatus::Active { .. }
@@ -221,8 +205,6 @@ async fn revoking_the_current_access_client_tombstones_it() {
         status_of(&home, &phone.access_client_id).await,
         AccessClientStatus::Tombstoned
     );
-    // The Home has no Access Client left, so the first-Owner path is open
-    // again, but not to the revoked keys.
     assert_keys_refused(&home, 43, 44, identity_body("owner-1", "owner@example.com")).await;
 }
 
@@ -250,7 +232,6 @@ async fn leaving_a_home_tombstones_every_access_client_of_the_membership() {
         assert_eq!(code(&refused), "tombstoned_access_client", "{refused}");
     }
 
-    // Invited back, the Account pairs only with new keys.
     home.member(None, "member@example.com", "member", "pending")
         .await;
     assert_keys_refused(
@@ -321,7 +302,6 @@ async fn restoring_tombstones_never_brings_a_revoked_access_client_back() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let home = Home::new().await;
     let phone = pair(&home, 52, identity_body("owner-1", "owner@example.com")).await;
-    // The backup's Home had revoked these keys; this Home still holds them.
     let restored = ArchivedAccessClientTombstone {
         access_client_id: uuid::Uuid::new_v4(),
         signing_key: phone.keys.signing_key.to_vec(),
@@ -333,7 +313,6 @@ async fn restoring_tombstones_never_brings_a_revoked_access_client_back() {
     conn.interact(move |conn| {
         conn.transaction(|conn| {
             restore_tombstones_on(conn, std::slice::from_ref(&archived))?;
-            // Restoring the same backup twice changes nothing.
             restore_tombstones_on(conn, std::slice::from_ref(&archived))
         })
     })

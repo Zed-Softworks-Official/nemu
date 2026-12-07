@@ -12,15 +12,6 @@ import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 import { errorMessage } from '~/lib/connection'
 
-/**
- * Runs one Device or Room setup action against the Controller and reloads
- * the Room and Device lists afterwards. Only runs while LAN or Relay reaches
- * the Controller (inside a `ControllerSheet`, while the sheet's Controller
- * is reachable); nothing is kept to send later.
- *
- * Owners and Members may both set up Devices and Rooms. Whatever the
- * Controller refuses is shown as the Controller gave it.
- */
 export function useSetupAction(key: string) {
     const { refreshInventory, setupState, setSetupState } = useHomeControl()
     const { reachable: live } = useControllerSheet()
@@ -57,7 +48,6 @@ function describeRefusal(cause: unknown): string {
     return errorMessage(cause, 'The Controller did not accept the change.')
 }
 
-/** Command-style feedback for one setup action. */
 export function SetupStatus({
     state,
     onDismiss,
@@ -137,19 +127,12 @@ export function SetupTextInput({
     )
 }
 
-/**
- * Name a Device and choose its Room, saved together. Room assignment here is
- * Device level only; Component Rooms stay on the dashboard.
- *
- * Shared by Device setup and the end of commissioning.
- */
 export function DeviceNameAndRoom({
     device,
     onSaved,
     saveTitle = 'Save',
 }: {
     device: Device
-    /** Called with what was saved. */
     onSaved?: (saved: { name: string; roomId: string | null }) => void
     saveTitle?: string
 }) {
@@ -201,7 +184,6 @@ export function DeviceNameAndRoom({
     )
 }
 
-/** The picker value for no Room; Room IDs are never empty. */
 const NO_ROOM = ''
 
 export function RoomChoice({

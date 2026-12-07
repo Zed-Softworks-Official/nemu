@@ -17,8 +17,6 @@ import {
 } from 'expo-router/testing-library'
 import { Text } from 'react-native'
 
-// The drawer animates with Reanimated, whose Jest mock can't load under
-// Reanimated 4.7. Render its content beside the scene, without animation.
 jest.mock('react-native-drawer-layout', () => {
     const { createContext } = require('react')
     const { View } = require('react-native')
@@ -86,7 +84,6 @@ const MORNING: AutomationInput = {
     actions: [{ deviceId: LAMP_ID, payload: { state: 'ON' } }],
 }
 
-/** The signed-in tree with the real layouts and Automation routes. */
 function routes(controller: FakeController) {
     const accessClientKeyStore = fakeAccessClientKeyStore({
         [controller.controllerId]: 'phone-access-client',
@@ -114,7 +111,6 @@ function routes(controller: FakeController) {
     }
 }
 
-/** Screens behind an open sheet are hidden from accessibility, not gone. */
 const behind = { includeHiddenElements: true }
 
 const button = (name: string | RegExp) => screen.getByRole('button', { name })
@@ -129,7 +125,6 @@ const type = (label: string, value: string) =>
         fireEvent.changeText(screen.getByLabelText(label), value)
     })
 const card = (label: string) => within(screen.getByLabelText(label))
-/** The options a picker inside a card offers, in order. */
 const options = (cardLabel: string, picker: string) =>
     within(card(cardLabel).getByLabelText(picker))
         .getAllByRole('button')
@@ -150,7 +145,6 @@ const pressIn = (cardLabel: string, name: string) =>
     act(async () => {
         fireEvent.press(card(cardLabel).getByRole('button', { name }))
     })
-/** Problems the editor lists before it lets you save. */
 const problems = () =>
     within(screen.getByLabelText('Before you save'))
         .queryAllByText(/.+/)
@@ -384,7 +378,6 @@ describe.each([
             )
         ).toBeTruthy()
 
-        // Another phone renames it and turns it back on.
         await act(async () => {
             controller.automations.update(morning.id, {
                 ...MORNING,
@@ -511,7 +504,6 @@ describe.each([
         expect(
             history().getAllByText('Started by trigger 1 (time)')
         ).toHaveLength(10)
-        // Read in the Home timezone: 07:00 UTC is 2 AM in New York.
         expect(history().getByText(/^Nov 12, 2026,? 2:00/)).toBeTruthy()
 
         await press('Show older runs')
@@ -524,7 +516,6 @@ describe.each([
             screen.queryByRole('button', { name: 'Show older runs' })
         ).toBeNull()
 
-        // A run that finishes now joins the top, keeping the older pages.
         await act(async () => {
             controller.automations.runNow(morning.id)
         })
@@ -561,7 +552,6 @@ describe.each([
         )
     })
 
-    /** A dimmable lamp, a sensor that only reports, and a two-outlet strip. */
     function withFields(controller: FakeController): FakeController {
         controller.automations.stateFields.set(LAMP_ID, [
             {
@@ -784,7 +774,6 @@ describe.each([
         const controller = withFields(home())
         await openNew(controller)
 
-        // The sensor only reports, so it can't be an action's Device.
         expect(options('Action 1', 'Device')).toEqual([
             'Reading Lamp',
             'Power Strip',
@@ -804,7 +793,6 @@ describe.each([
         expect(isDisabled('Create Automation')).toBe(true)
         await typeIn('Action 1', 'Brightness', '200')
 
-        // One outlet per action: setting an outlet sets only that outlet.
         await press('Add action')
         await pick('Action 2', 'Device', 'Power Strip')
         await act(async () => {
@@ -898,7 +886,6 @@ describe.each([
         await openAutomation(controller, 'Morning lights')
         await press('Edit')
 
-        // Nothing changed while pushes were lost: no warning.
         await act(async () => {
             controller.automations.losePushes(() => undefined)
         })
@@ -998,7 +985,6 @@ describe.each([
         const controller = home([])
         await renderRouter(routes(controller), { initialUrl: '/energy' })
         await screen.findByRole('button', { name: /^Settings / })
-        // The session is read; the link stays away.
         await act(async () => {})
         expect(
             screen.queryByRole('button', { name: /^Automations / })

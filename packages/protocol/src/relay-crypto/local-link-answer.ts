@@ -1,17 +1,3 @@
-// The Controller's signed answer to a browser's Local link offer (ADR-0044).
-// The browser posts a WebRTC offer for a Controller ID to the Convex setup
-// mailbox; Core answers it and signs the answer with its Ed25519 identity
-// key. The signature binds the Controller ID, the key, the browser's offer,
-// the whole answer SDP and its DTLS fingerprint, so neither Convex nor anyone
-// on the network can swap the answer or point the browser at another peer.
-// The browser trusts the data channel only after `verifyLocalLinkAnswer`
-// accepts the answer for the Controller ID it expected (ADR-0041). Twin of
-// Core's `relay_crypto::local_link_answer`.
-//
-// Core also vouches for the Updater's answer to an Updater link with the
-// same key. Each peer's answer is signed under its own label, so an answer
-// for one can never open a link to the other.
-
 import { z } from 'zod'
 
 import { b64urlDecodeLength, b64urlEncode, lvCat, utf8Encode } from './bytes.ts'
@@ -23,7 +9,6 @@ export const UPDATER_LINK_ANSWER_LABEL = utf8Encode(
     'nemu-updater-link-answer-v1'
 )
 
-/** Who answered: Core itself, or the Updater, which Core vouches for. */
 export type LocalLinkPeer = 'core' | 'updater'
 
 const LABELS: Record<LocalLinkPeer, Uint8Array> = {
@@ -34,13 +19,9 @@ const LABELS: Record<LocalLinkPeer, Uint8Array> = {
 export type LocalLinkAnswer = {
     peer: LocalLinkPeer
     controllerId: string
-    /** The Ed25519 Controller identity key the Controller ID derives from. */
     publicKey: Uint8Array
-    /** The browser's offer SDP, exactly as it posted it. */
     offer: string
-    /** The Controller's answer SDP. */
     answer: string
-    /** The answer's `a=fingerprint` value, such as `sha-256 AB:CD:…`. */
     fingerprint: string
 }
 
@@ -70,7 +51,6 @@ export class LocalLinkAnswerError extends Error {
     }
 }
 
-/** The bytes the Controller signs. */
 export function localLinkAnswerMessage(answer: LocalLinkAnswer): Uint8Array {
     return lvCat(
         LABELS[answer.peer],
@@ -98,7 +78,6 @@ export async function signLocalLinkAnswer(
     }
 }
 
-/** Every `a=fingerprint:` value in an SDP. */
 function fingerprints(sdp: string): string[] {
     return sdp
         .split(/\r?\n/)
@@ -107,14 +86,6 @@ function fingerprints(sdp: string): string[] {
         .map((line) => line.slice('a=fingerprint:'.length))
 }
 
-/**
- * Verifies an untrusted signed answer from the setup mailbox, or Core's
- * vouching for the Updater's: it must come from the key that the expected
- * Controller ID derives from, be signed for the expected peer, answer this
- * browser's `offer`, and carry the signed DTLS fingerprint and no other.
- * Returns the answer SDP to hand to `setRemoteDescription`. Throws a
- * `LocalLinkAnswerError`.
- */
 export function verifyLocalLinkAnswer(
     signed: unknown,
     expected: { peer: LocalLinkPeer; controllerId: string; offer: string }

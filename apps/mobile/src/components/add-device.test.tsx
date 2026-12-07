@@ -23,8 +23,6 @@ import {
 import { Button } from '~/components/ui/button'
 import { Text } from '~/components/ui/text'
 
-// The drawer animates with Reanimated, whose Jest mock can't load under
-// Reanimated 4.7. Render its content and scene without the animation.
 jest.mock('react-native-drawer-layout', () => {
     const { createContext } = require('react')
     const { View } = require('react-native')
@@ -37,7 +35,6 @@ jest.mock('react-native-drawer-layout', () => {
     }
 })
 
-// The route passes the camera; the stand-in below replaces it.
 jest.mock('~/components/camera-code-scanner', () => ({
     CameraCodeScanner: (props: { onCode: (data: string) => void }) => (
         <FakeScanner {...props} />
@@ -75,7 +72,6 @@ const ZIGBEE_SENSOR: Device = {
     state: {},
 }
 
-/** Stands in for the camera: each press "scans" the next queued code. */
 const scans: string[] = []
 const FakeScanner: CodeScanner = ({ onCode }) => (
     <Button
@@ -98,7 +94,6 @@ function home(lanReachable: boolean, role: SessionRole = 'member') {
     })
 }
 
-/** Lets a test re-check the connection, as the app does after a blip. */
 let reprobe: () => Promise<void>
 
 function Connection() {
@@ -123,10 +118,6 @@ function Connection() {
     )
 }
 
-/**
- * The signed-in route tree with its real layouts and the real add-Device
- * sheet route. Only the tab roots are stand-ins, without the header.
- */
 async function renderDevicesTab(
     controller: FakeController,
     {
@@ -182,7 +173,6 @@ async function renderDevicesTab(
     )
 }
 
-/** The list behind an open sheet is hidden from accessibility, not gone. */
 const behind = { includeHiddenElements: true }
 
 const button = (name: string | RegExp) => screen.getByRole('button', { name })
@@ -241,7 +231,6 @@ describe('Adding a Device on the Home network', () => {
             type: 'commissionMatter',
             via: 'lan',
         })
-        // Back on the Device list, which now has the new Device.
         await screen.findByText('Hall Light')
     })
 
@@ -442,8 +431,6 @@ describe('Adding a Device while the connection changes', () => {
         expect(screen.getByText('✓ Looking for your Device')).toBeTruthy()
         expect(screen.getByText('○ Joining your Home')).toBeTruthy()
 
-        // Over Relay the step arrives as a sealed push on the watch and
-        // shows the same way.
         controller.lanReachable = false
         await act(() => reprobe())
         await screen.findByText('Connected over relay')
@@ -477,7 +464,6 @@ describe('Adding a Device while the connection changes', () => {
                 step: 'configuring_network',
                 reason: 'network_rejected',
             })
-            // On LAN the older failed interview follows; it changes nothing.
             if (lanReachable) {
                 controller.emit({
                     type: 'interview',
@@ -529,11 +515,9 @@ describe('Adding a Device while the connection changes', () => {
                 screen.queryByText('Showing the last known state')
             ).toBeNull()
         )
-        // Nothing was queued, and commissioning was never stopped.
         expect(controller.commissioningRequests).toEqual(before)
         expect(controller.matterCommissioning).not.toBeNull()
 
-        // The Device joined meanwhile; the sheet picks it up.
         controller.devices = [
             ...controller.devices,
             structuredClone(MATTER_BULB),
@@ -586,7 +570,6 @@ describe('Adding a Device while the connection changes', () => {
             '34970112332'
         )
 
-        // The connection has not noticed yet.
         controller.lanReachable = false
         await press('Add Device')
 
@@ -653,7 +636,6 @@ describe('The add-Device sheet', () => {
             screen.getByRole('header', { name: 'Add a Device' })
         ).toBeTruthy()
         expect(screen.getByText('Desk Plug', behind)).toBeTruthy()
-        // A native sheet over the tab Stack, not a replacement screen.
         expect(
             screen.container.queryAll(
                 (node) => node.props.stackPresentation === 'formSheet'
@@ -735,7 +717,6 @@ describe('Adding a Device over Relay', () => {
             ])
             await screen.findByText(/Searching/)
 
-            // Over Relay no join event arrives; the Device list shows it.
             controller.devices = [
                 ...controller.devices,
                 structuredClone(ZIGBEE_SENSOR),

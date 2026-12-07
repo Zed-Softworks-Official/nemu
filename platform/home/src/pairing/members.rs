@@ -18,7 +18,6 @@ pub(crate) fn normalize_email(email: &str) -> Result<String, String> {
     Ok(email)
 }
 
-/// The role an active Membership holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum MembershipRole {
@@ -26,12 +25,9 @@ pub(crate) enum MembershipRole {
     Member,
 }
 
-/// Why a caller does not act as an active Membership.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum MembershipRefusal {
-    /// The Access Client has no Membership.
     Unauthenticated,
-    /// The Membership is inactive, or its role is unknown.
     Inactive,
     Internal(String),
 }
@@ -52,8 +48,6 @@ impl From<MembershipRefusal> for Error {
     }
 }
 
-/// The active role behind a stored role and status. Everything every active
-/// Owner and Member may do is authorized by this succeeding.
 pub(crate) fn active_role(role: &str, status: &str) -> Result<MembershipRole, MembershipRefusal> {
     match (role, status) {
         ("", _) => Err(MembershipRefusal::Unauthenticated),
@@ -63,7 +57,6 @@ pub(crate) fn active_role(role: &str, status: &str) -> Result<MembershipRole, Me
     }
 }
 
-/// The calling Access Client's Membership and role, when it is active.
 pub(crate) async fn active_membership(
     pool: &DbPool,
     auth: &AuthenticatedClient,
@@ -202,9 +195,6 @@ pub async fn insert_member(
     .map_err(|e| format!("db interact error: {e}"))?
 }
 
-/// Activates a pending Invitation for `user_id`, inside the caller's
-/// transaction. `None` when the row is no longer a pending Invitation: an
-/// Owner revoked it, or it was accepted, after the caller read it.
 pub(crate) fn activate_pending_member_on(
     conn: &mut PgConnection,
     id: Uuid,
@@ -253,9 +243,6 @@ pub async fn activate_member(
     .map_err(|e| format!("db interact error: {e}"))?
 }
 
-/// Deletes a Membership with its Access Clients. Ending an active Owner's
-/// Membership makes the next Backup key generation in the same transaction
-/// (ADR-0050); the caller announces it once this returns.
 pub async fn delete_member(
     pool: &DbPool,
     controller_id: &str,

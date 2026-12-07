@@ -25,12 +25,6 @@ const CHANNEL_LABELS: Record<LocalReleaseStatus['channel'], string> = {
     canary: 'Canary',
 }
 
-/**
- * The installed Release and whether a newer one is available, for every
- * active Membership (NEM-95). Owners can install an update and roll back
- * (NEM-96). All of it works the same over LAN and Relay. The installed
- * Release shows before the channel manifest says whether a newer one is out.
- */
 export function ReleaseSettings() {
     const { activeHome } = useHomeSession()
     const { status } = useController()
@@ -143,7 +137,6 @@ function InstalledRelease({
 
 const ROLLBACK_NOT_STARTED = 'The Controller did not start the rollback'
 
-/** Hidden for Members; the Controller refuses them either way. */
 function OwnerReleaseActions({
     installed,
     live,
@@ -161,7 +154,6 @@ function OwnerReleaseActions({
     const [error, setError] = useState<string | null>(null)
     const { maintenanceMode, rollbackStuck } = installed
     const canRollBack = installed.rollbackSnapshotAvailable || rollbackStuck
-    // A stuck rollback holds maintenance; retrying it is the way out.
     const rollbackOff = !live || starting || (maintenanceMode && !rollbackStuck)
 
     async function rollBack() {

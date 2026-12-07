@@ -24,12 +24,6 @@ import {
     sessionHttp,
 } from './controllers'
 
-// Controller endpoints (ADR-0009, NEM-134). A Controller proves itself only
-// at `/controllers/register` and `/controllers/session`, by signing a nonce
-// from `/controllers/challenge`. Every other Controller endpoint accepts only
-// the Controller session that `/controllers/session` mints, sent as a bearer
-// token, and serves only the Controller it names.
-
 const http = httpRouter()
 
 http.route({
@@ -56,7 +50,6 @@ http.route({
     handler: deregisterHttp,
 })
 
-/** Needs a Controller session; lists that Controller's sealed requests. */
 export const relayPendingHttp = httpAction(
     withControllerSession(async (ctx, _req, controllerId) => {
         const exists = await ctx.runQuery(internal.relay.controllerExists, {
@@ -77,16 +70,11 @@ export const relayPendingHttp = httpAction(
     })
 )
 
-/**
- * Needs a Controller session. Body: `{ sealed }`, a response or push from
- * that Controller.
- */
 export const relayRespondHttp = httpAction(
     withControllerSession(async (ctx, req, controllerId) => {
         const body = await readJson(req)
         if (!body) return jsonError(400, 'Invalid JSON')
 
-        // Privacy: a bad envelope gets a fixed message, never an echo of itself.
         const sealed = parseSealedToClient(body.sealed)
         if (!sealed) {
             return jsonError(400, 'malformed')
@@ -113,11 +101,6 @@ export const relayRespondHttp = httpAction(
     })
 )
 
-/**
- * A signed projection endpoint. Needs a Controller session. Body:
- * `{ signed }`, a projection from that Controller's outbox. 200
- * `{ outcome: 'stored' | 'stale' }`; both mean Core may mark it published.
- */
 function projectionPublishHttp(
     publish: (
         ctx: ActionCtx,
@@ -138,7 +121,6 @@ function projectionPublishHttp(
                 )
                 return json(200, { outcome })
             } catch (error) {
-                // Privacy: codes only, never an echo of the projection.
                 const code = errorCode(error)
                 switch (code) {
                     case 'malformed':
@@ -156,7 +138,6 @@ function projectionPublishHttp(
     )
 }
 
-/** Signed Membership routing projections (NEM-133). */
 export const membershipPublishHttp = projectionPublishHttp(
     async (ctx, controllerId, signed) =>
         await ctx.runMutation(internal.relay.publishMembershipInternal, {
@@ -165,7 +146,6 @@ export const membershipPublishHttp = projectionPublishHttp(
         })
 )
 
-/** Signed Invitation projections (NEM-135). */
 export const invitationPublishHttp = projectionPublishHttp(
     async (ctx, controllerId, signed) =>
         await ctx.runMutation(internal.invitations.publishInternal, {
@@ -198,11 +178,6 @@ http.route({
     handler: relayRespondHttp,
 })
 
-/**
- * Needs a Controller session. Body: `{ open: true, closesAt }` (ms) or
- * `{ open: false }`. An HTTP route because only a request carries the
- * address Convex keeps while the window is open.
- */
 export const claimWindowHttp = httpAction(
     withControllerSession(async (ctx, req, controllerId) => {
         const body = await readJson(req)
@@ -234,8 +209,6 @@ export const claimWindowHttp = httpAction(
     })
 )
 
-// The dashboard calls the listing from its own origin with an Account bearer
-// token and no cookies, so any origin may read it.
 const LISTING_CORS = {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET',
@@ -250,11 +223,6 @@ function withCors(response: Response): Response {
     return response
 }
 
-/**
- * Needs an Account session. The Controllers whose Claim window is open on
- * the caller's public network: `{ controllers: [{ controllerId, name }] }`.
- * An HTTP route because a query over the websocket carries no address.
- */
 export const onYourNetworkHttp = httpAction(async (ctx, req) => {
     if (!(await sessionAccountId(ctx))) {
         return withCors(jsonError(401, 'unauthorized'))
@@ -288,9 +256,6 @@ http.route({
     ),
 })
 
-// Cloud backups (ADR-0050, NEM-462). Each POST needs a Controller session
-// and serves only that Controller. A download is a GET whose grant token is
-// the credential, so a browser link works.
 for (const [path, handler] of [
     ['/backups/opt-in', optInHttp],
     ['/backups/status', statusHttp],
@@ -308,7 +273,6 @@ http.route({
     handler: downloadHttp,
 })
 
-/** Clerk Billing webhooks, signed by Svix: an Account's Plan. */
 http.route({
     path: '/clerk/webhook',
     method: 'POST',

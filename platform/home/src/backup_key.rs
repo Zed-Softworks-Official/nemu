@@ -1,23 +1,3 @@
-//! The Home's Backup key (ADR-0050): an X25519 key pair with a generation
-//! number. Every Home backup is encrypted to the newest generation's public
-//! half ([`current_public_key`], the Archiver's backup input). Core keeps
-//! every generation's private half; Owner Access Clients fetch the current
-//! one on a Local link or over the Relay, in envelopes sealed end to end
-//! ([`get_backup_key`]); and each generation is wrapped
-//! to the Recovery Key's Backup-wrap derivation, whose public half is all
-//! the Controller keeps of it (`relay_crypto::recovery_key`).
-//!
-//! Core makes generation 1 when the Home is claimed, or on first start for
-//! a Home claimed before there were Backup keys ([`ensure`]). It makes the
-//! next one ([`rotate_on`]) in the same transaction that ends an Owner
-//! Membership, demotes an Owner or revokes an Owner Access Client, so
-//! whoever lost access never holds the generation new backups use.
-//! [`BackupKeyGenerations`] tells Cloud backup about a new generation.
-//!
-//! A restore needs the generation the backup was made with
-//! ([`restore_key`]): Core's own when the backup is this Controller's and
-//! it still holds that generation, otherwise one an Owner's Access Client
-//! passes, or the Recovery Key.
 
 use diesel::PgConnection;
 use diesel::prelude::*;
@@ -36,13 +16,10 @@ use crate::relay_crypto::recovery_key::{RecoveryKey, wrap_to_recovery_key};
 use crate::relay_crypto::wire::{b64url_decode_32, b64url_encode, lv_cat};
 use crate::state::{DbPool, Home};
 
-/// Settings key holding the public half of the Recovery Key's Backup-wrap
-/// derivation, base64url: what each new generation is wrapped to.
 pub const RECOVERY_WRAP_PUBLIC_KEY_SETTING: &str = "recovery_wrap_public_key";
 
 const WRAP_CONTEXT_LABEL: &[u8] = b"nemu-backup-key-v1";
 
-/// The public half of a Backup key generation.
 pub fn public_half(key: &BackupPrivateKey) -> BackupPublicKey {
     BackupPublicKey {
         key: hpke::public_key(key.secret()),
@@ -50,7 +27,6 @@ pub fn public_half(key: &BackupPrivateKey) -> BackupPublicKey {
     }
 }
 
-/// What a wrap of `generation` is bound to.
 pub fn wrap_context(controller_id: &str, generation: u32) -> Vec<u8> {
     lv_cat(&[
         WRAP_CONTEXT_LABEL,
@@ -59,9 +35,6 @@ pub fn wrap_context(controller_id: &str, generation: u32) -> Vec<u8> {
     ])
 }
 
-/// The newest generation Core has told anyone about. Cloud backup (NEM-462)
-/// subscribes, takes a backup with a new generation and then deletes the
-/// Cloud backups under older ones.
 pub struct BackupKeyGenerations(watch::Sender<Option<u32>>);
 
 impl Default for BackupKeyGenerations {
@@ -153,8 +126,6 @@ fn wrap_on(
         .transpose()
 }
 
-/// Makes the next generation, wrapped to the Recovery Key if the Home has
-/// one. Concurrent callers queue on the table lock, so each makes its own.
 fn create_next_on(conn: &mut PgConnection, controller_id: &str) -> Result<u32, String> {
     diesel::sql_query("LOCK TABLE backup_keys IN SHARE ROW EXCLUSIVE MODE")
         .execute(conn)
@@ -179,7 +150,6 @@ fn create_next_on(conn: &mut PgConnection, controller_id: &str) -> Result<u32, S
     Ok(generation)
 }
 
-/// Makes generation 1 if the Home has no Backup key yet.
 pub(crate) fn ensure_on(conn: &mut PgConnection, controller_id: &str) -> Result<(), String> {
     let exists = current_on(conn)
         .map_err(|e| format!("reading the Backup key failed: {e}"))?
@@ -190,20 +160,10 @@ pub(crate) fn ensure_on(conn: &mut PgConnection, controller_id: &str) -> Result<
     Ok(())
 }
 
-/// Makes the next generation. Called in the transaction that takes an
-/// Owner's access away, so it commits only with that change.
 pub(crate) fn rotate_on(conn: &mut PgConnection, controller_id: &str) -> Result<u32, String> {
     create_next_on(conn, controller_id)
 }
 
-/// Keeps `key` as what new generations are wrapped to, inside the
-/// transaction that makes or replaces the Recovery Key, and starts the next
-/// generation (the first, for a Home without one) wrapped to it. The
-/// current generation is never rewrapped: backups made with it carry the
-/// old Recovery Key's wrap in their clear headers, so the old Recovery Key
-/// must never unwrap the generation new backups use (NEM-461). Older
-/// generations keep their wraps, and their backups open with the old
-/// Recovery Key or an Owner device.
 pub(crate) fn wrap_new_generations_to_on(
     conn: &mut PgConnection,
     controller_id: &str,
@@ -217,7 +177,6 @@ pub(crate) fn wrap_new_generations_to_on(
     create_next_on(conn, controller_id).map(|_| ())
 }
 
-/// A transaction whose steps report errors as text.
 pub(crate) fn transaction<T>(
     conn: &mut PgConnection,
     run: impl FnOnce(&mut PgConnection) -> Result<T, String>,
@@ -239,8 +198,6 @@ async fn with_conn<T: Send + 'static>(
     crate::db_conn::interact(pool, run).await?
 }
 
-/// Makes the Home's first Backup key if it is claimed and has none: for a
-/// Home claimed before Backup keys existed. Core runs it at start.
 pub async fn ensure(state: &Home) -> Result<(), String> {
     let controller_id = state.identity.controller_id.clone();
     with_conn(&state.db, move |conn| {
@@ -258,15 +215,12 @@ pub async fn ensure(state: &Home) -> Result<(), String> {
     announce(state).await
 }
 
-/// Tells [`BackupKeyGenerations`] subscribers the current generation.
-/// Callers run it after a change that may have rotated the key commits.
 pub(crate) async fn announce(state: &Home) -> Result<(), String> {
     let generation = current_generation(&state.db).await?;
     state.backup_keys.announce(generation);
     Ok(())
 }
 
-/// The current generation. `None` before the Home is claimed.
 pub(crate) async fn current_generation(pool: &DbPool) -> Result<Option<u32>, String> {
     with_conn(pool, |conn| {
         current_on(conn)
@@ -276,8 +230,6 @@ pub(crate) async fn current_generation(pool: &DbPool) -> Result<Option<u32>, Str
     .await
 }
 
-/// The current generation's public half: what the next backup is
-/// encrypted to. `None` before the Home is claimed.
 pub async fn current_public_key(pool: &DbPool) -> Result<Option<BackupPublicKey>, String> {
     with_conn(pool, |conn| {
         current_on(conn)
@@ -290,7 +242,6 @@ pub async fn current_public_key(pool: &DbPool) -> Result<Option<BackupPublicKey>
     .await
 }
 
-/// The current Backup key as an Owner Access Client keeps it.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupKeyResource {
@@ -299,9 +250,6 @@ pub struct BackupKeyResource {
     private_key: String,
 }
 
-/// The current Backup key, for an Owner's Access Client to keep. Over the
-/// Relay it travels in an envelope sealed end to end, so Convex never sees
-/// it (ADR-0050).
 pub async fn get_backup_key(state: &Home, auth: &AuthenticatedClient) -> Result<BackupKeyResource> {
     require_owner(state, auth).await?;
     let controller_id = state.identity.controller_id.clone();
@@ -323,24 +271,15 @@ pub async fn get_backup_key(state: &Home, auth: &AuthenticatedClient) -> Result<
     })
 }
 
-/// What a backup's header records about the Backup key it was made with
-/// (the Archiver writes it, NEM-460): enough to pick or unwrap the key
-/// without decrypting anything.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BackupKeyHeader {
     pub controller_id: String,
-    /// The Controller's Ed25519 identity public key, which signs the
-    /// archive and derives `controller_id` (ADR-0041).
     pub identity_key: [u8; 32],
     pub generation: u32,
     pub public_key: [u8; 32],
-    /// The generation's private key wrapped to the Recovery Key, if the
-    /// Home had one when the backup was made.
     pub recovery_wrap: Option<Vec<u8>>,
 }
 
-/// The header for a backup made now, with the current generation. `None`
-/// before the Home is claimed.
 pub async fn header_for_new_backup(state: &Home) -> Result<Option<BackupKeyHeader>, String> {
     let controller_id = state.identity.controller_id.clone();
     let identity_key = state
@@ -364,13 +303,8 @@ pub async fn header_for_new_backup(state: &Home) -> Result<Option<BackupKeyHeade
     .await
 }
 
-/// A Backup key a restore request carries, for a backup Core can't open
-/// with its own.
 pub enum SuppliedBackupKey {
-    /// From an Owner's Access Client, over a Local link.
     FromAccessClient([u8; 32]),
-    /// The Recovery Key as the Owner typed it, which unwraps the header's
-    /// `recovery_wrap`.
     RecoveryKey(String),
 }
 
@@ -395,11 +329,6 @@ fn held_on(conn: &mut PgConnection, generation: u32) -> Result<Option<BackupPriv
         .map_err(|e| format!("reading the Backup key failed: {e}"))
 }
 
-/// The restore-key rule (ADR-0050): the private key that opens a backup
-/// with `header`. Core uses its own when the backup is this Controller's
-/// and it still holds that generation. Otherwise `supplied` must be the key
-/// from an Owner's Access Client, or the Recovery Key that unwraps the
-/// header's wrap. Either must match the header's public key.
 pub async fn restore_key(
     state: &Home,
     header: &BackupKeyHeader,

@@ -1,6 +1,3 @@
-//! PostgreSQL storage for Device and Room setup: Device tombstones
-//! (ADR-0017), Component Room assignments, and Room deletion that moves the
-//! Room's contents to a destination.
 
 use std::collections::BTreeMap;
 
@@ -18,18 +15,14 @@ use crate::devices::DeviceType;
 pub(crate) enum RoomDeletion {
     Deleted(RoomMove),
     NotFound,
-    /// The destination is the Room being deleted.
     DestinationIsRoom,
-    /// The destination Room does not exist.
     DestinationNotFound,
 }
 
-/// What a Room deletion moved, and where.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RoomMove {
     pub(crate) room_id: Uuid,
     pub(crate) room_name: String,
-    /// `None` is No Room.
     pub(crate) destination: Option<Uuid>,
     pub(crate) devices_moved: usize,
     pub(crate) components_moved: usize,
@@ -58,7 +51,6 @@ pub(crate) fn room_exists(conn: &mut PgConnection, room_id: Uuid) -> QueryResult
     .get_result(conn)
 }
 
-/// `None` clears the assignment so the Component inherits its Device's Room.
 pub(crate) fn set_component_room(
     conn: &mut PgConnection,
     device_id: Uuid,
@@ -88,7 +80,6 @@ pub(crate) fn set_component_room(
     Ok(())
 }
 
-/// Component Room assignments for every Device, keyed by Device ID.
 pub(crate) fn load_component_rooms(
     conn: &mut PgConnection,
 ) -> QueryResult<BTreeMap<Uuid, BTreeMap<String, Uuid>>> {
@@ -109,8 +100,6 @@ pub(crate) fn load_component_rooms(
     Ok(by_device)
 }
 
-/// Ends the Device's active identity and keeps its identity and metadata as
-/// a Device tombstone. Returns the tombstone, or `None` when no such Device.
 pub(crate) fn tombstone_and_delete_device(
     conn: &mut PgConnection,
     device_id: Uuid,
@@ -162,13 +151,6 @@ pub(crate) fn tombstone_and_delete_device(
     })
 }
 
-/// In one transaction: moves every Device in the Room, and every Component
-/// explicitly assigned to it, to `destination` (`None` is No Room), writes the
-/// Audit log entry that `audit` builds, and deletes the Room. Nothing changes
-/// unless every step succeeds.
-///
-/// `component_rooms.room_id` is not nullable, so a Component moving to No Room
-/// loses its explicit assignment and follows its Device's Room again.
 pub(crate) fn delete_room_moving_contents(
     conn: &mut PgConnection,
     room_id: Uuid,
@@ -189,7 +171,6 @@ pub(crate) fn delete_room_moving_contents(
             return Ok(RoomDeletion::NotFound);
         };
         if let Some(destination) = destination {
-            // Keep the destination from being deleted while contents move in.
             let present = rooms::table
                 .filter(rooms::id.eq(destination))
                 .select(rooms::id)
@@ -231,7 +212,6 @@ mod tests {
     use super::*;
     use crate::db::models::{NewDevice, NewRoom, Room};
 
-    /// Runs `test` on a connection to the isolated test database.
     async fn on_test_database(test: impl FnOnce(&mut PgConnection) + Send + 'static) {
         let conn = nemu_db::test_pool()
             .get()

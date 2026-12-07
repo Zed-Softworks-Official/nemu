@@ -1,22 +1,3 @@
-//! Verified local pairing (ADR-0037): the Controller's side of CPace.
-//!
-//! A pairing run is three requests on the home network:
-//!
-//! 1. [`start_run`]: the Controller picks a fresh `sid` and signs a start
-//!    for the run, as a signed run does, so the Access Client can seal to it.
-//! 2. [`exchange`]: the Access Client sends `Ya`, its public keys and the
-//!    Account's `nemu-pairing` token sealed to the signed start (a passive
-//!    listener never sees it); the Controller verifies the token, then
-//!    answers with `Yb`, its public keys and its confirmation tag. This step
-//!    takes one guess from the Recovery Key.
-//! 3. [`confirm`]: the Access Client sends its confirmation tag. Only then
-//!    does the Controller check that the verified Account is an active Owner
-//!    and issue an Access grant.
-//!
-//! CPace now serves only Recovery Key Owner authorization (ADR-0012). The
-//! verified token names the Account, so recovery can't claim an arbitrary
-//! one. Every other pairing is a signed run (ADR-0039, [`super::signed`]).
-//! Runs live in Controller memory only.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::Mutex;
@@ -49,26 +30,18 @@ use crate::relay_crypto::local_pairing::{
 use crate::relay_crypto::public_keys::{acceptable_encryption_key, acceptable_signing_key};
 use crate::state::Home;
 
-/// How long a run may take from start to confirmation.
 pub(crate) const RUN_TTL: Duration = Duration::from_secs(120);
-/// Runs held at once; the oldest is dropped beyond this.
 const MAX_RUNS: usize = 32;
 pub(crate) const SID_LEN: usize = 16;
-/// Recovery Key guesses allowed per [`RECOVERY_WINDOW`].
 pub const MAX_RECOVERY_ATTEMPTS: usize = 5;
 pub(crate) const RECOVERY_WINDOW: Duration = Duration::from_secs(60 * 60);
 
-/// The secret a CPace run is keyed by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PairingSecret {
-    /// The offline Recovery Key: authorizes a new Owner Access Client only.
     RecoveryKey,
 }
 
-/// What the Access Client sends with its CPace message. The Account is never
-/// taken from the client: only the pairing token, sealed to the run, which
-/// the Controller opens and verifies.
 #[derive(Debug, Clone)]
 pub struct PairingClaims {
     pub client_label: String,
@@ -79,7 +52,6 @@ pub struct PairingClaims {
 pub struct StartedRun {
     pub run_id: Uuid,
     pub sid: [u8; SID_LEN],
-    /// The run's start, signed by the Controller's identity key.
     pub start: SignedPairingStart,
 }
 
@@ -97,18 +69,13 @@ struct Run {
     flow: Flow,
 }
 
-/// What a run is for. CPace and signed runs share the TTL and the cap.
 enum Flow {
-    /// A CPace run (ADR-0037).
     Cpace(CpaceRun),
-    /// A signed start awaiting its sealed pair request (ADR-0039). Holds the
-    /// nonce the Controller signed; the run is consumed by its one request.
     Signed { nonce: [u8; START_NONCE_LEN] },
 }
 
 struct CpaceRun {
     sid: [u8; SID_LEN],
-    /// The nonce of the run's signed start, which its sealed token names.
     nonce: [u8; START_NONCE_LEN],
     secret: PairingSecret,
     stage: Stage,
@@ -122,7 +89,6 @@ enum Stage {
 struct Exchanged {
     responder: Responder,
     client_label: String,
-    /// The Account the verified pairing token names.
     account: AccountIdentity,
 }
 
@@ -132,7 +98,6 @@ struct Inner {
     recovery_attempts: VecDeque<Instant>,
 }
 
-/// Pairing runs in progress, in Controller memory.
 #[derive(Default)]
 pub struct PairingRuns {
     inner: Mutex<Inner>,
@@ -159,15 +124,12 @@ impl PairingRuns {
         (run_id, sid, nonce)
     }
 
-    /// Starts a signed run with a fresh nonce.
     pub(crate) fn insert_signed(&self) -> (Uuid, [u8; START_NONCE_LEN]) {
         let mut nonce = [0u8; START_NONCE_LEN];
         rand::rng().fill_bytes(&mut nonce);
         (self.insert_flow(Flow::Signed { nonce }), nonce)
     }
 
-    /// Removes a live signed run and returns its nonce. Like every step, this
-    /// consumes the run, so a sealed request can never be replayed.
     pub(crate) fn take_signed(&self, run_id: Uuid) -> Option<[u8; START_NONCE_LEN]> {
         match self.take(run_id)?.flow {
             Flow::Signed { nonce } => Some(nonce),
@@ -203,8 +165,6 @@ impl PairingRuns {
         run_id
     }
 
-    /// Removes and returns a live run. Every step consumes the run it acts on,
-    /// so a step can never be repeated.
     fn take(&self, run_id: Uuid) -> Option<Run> {
         let run = self.lock().runs.remove(&run_id)?;
         (run.started_at.elapsed() < RUN_TTL).then_some(run)
@@ -214,7 +174,6 @@ impl PairingRuns {
         self.lock().runs.insert(run_id, run);
     }
 
-    /// Takes one Recovery Key guess, or `false` when they are used up.
     fn take_recovery_attempt(&self) -> bool {
         let now = Instant::now();
         let mut inner = self.lock();
@@ -237,8 +196,6 @@ impl PairingRuns {
     }
 }
 
-/// The Recovery Key didn't match. CPace can't tell a wrong key from an
-/// impostor Controller, so neither side learns more than this.
 fn recovery_refused() -> Error {
     Error::new(
         ErrorKind::Unauthorized,
@@ -273,7 +230,6 @@ fn controller_keys(state: &Home) -> PartyKeys {
     }
 }
 
-/// Step 1: a fresh run, its `sid`, and its signed start.
 pub fn start_run(state: &Home, secret: PairingSecret) -> StartedRun {
     let (run_id, sid, nonce) = state.pairing_runs.insert(secret);
     let signing_key = controller_keys(state).signing_key;
@@ -300,7 +256,6 @@ fn run_start<'a>(
     }
 }
 
-/// Opens the run's sealed `nemu-pairing` token.
 fn open_token(
     state: &Home,
     run_id: Uuid,
@@ -343,9 +298,6 @@ fn validate_token(pairing_token: &str) -> Result<()> {
     Ok(())
 }
 
-/// Step 2: verify the Account's pairing token, then answer the Access
-/// Client's CPace message. Takes one guess from the secret the run is keyed
-/// by, and only for a verified Account.
 pub async fn exchange(
     state: &Home,
     run_id: Uuid,
@@ -364,14 +316,9 @@ pub async fn exchange(
     let pairing_token = open_token(state, run_id, &run.nonce, &claims.sealed_token)?;
     validate_token(&pairing_token)?;
 
-    // Verified before a guess is spent, so a caller without a valid token
-    // can't use up the Recovery Key's attempts.
     let account = verify_account(state, &pairing_token).await?;
     let secret = match run.secret {
         PairingSecret::RecoveryKey => {
-            // Only the Recovery Key's Owner-recovery derivation is kept
-            // (`pairing::recovery_key`); it is the CPace password both
-            // sides use.
             let kept = super::recovery_key::owner_recovery_secret(&state.db)
                 .await
                 .map_err(Error::internal)?
@@ -411,8 +358,6 @@ pub async fn exchange(
     Ok(reply)
 }
 
-/// Step 3: check the Access Client's confirmation tag, then bind its keys to
-/// a Membership and issue the Access grant.
 pub async fn confirm(state: &Home, run_id: Uuid, tag_a: &[u8]) -> Result<PairedAccessClient> {
     let run = state.pairing_runs.take(run_id).ok_or_else(run_not_found)?;
     let Flow::Cpace(run) = run.flow else {
@@ -436,7 +381,6 @@ pub async fn confirm(state: &Home, run_id: Uuid, tag_a: &[u8]) -> Result<PairedA
             "The Access Client's public keys are not usable",
         ));
     }
-    // Refused before the Recovery Key attempts are reset.
     if keys_tombstoned(&state.db, keys.signing_key, keys.encryption_key)
         .await
         .map_err(Error::internal)?
@@ -462,7 +406,6 @@ pub async fn confirm(state: &Home, run_id: Uuid, tag_a: &[u8]) -> Result<PairedA
     .await
 }
 
-/// The keys an Access Client pairs with, and its label.
 #[derive(Debug, Clone)]
 pub struct AccessClientBinding {
     pub label: String,
@@ -485,11 +428,6 @@ fn bind_refused(error: AccessClientInsertError) -> Error {
     }
 }
 
-/// Binds new Access Client keys to `member` and audits the pairing under
-/// `method`, inside the caller's transaction. Returns the new Access
-/// Client's ID; the caller issues the grant ([`grant_for`]) once the
-/// transaction commits. A refusal is an error, so the caller's transaction
-/// rolls back whatever it wrote before the bind.
 pub(crate) fn bind_access_client_on(
     conn: &mut PgConnection,
     member: &Member,
@@ -526,7 +464,6 @@ pub(crate) fn bind_access_client_on(
     Ok(access_client_id)
 }
 
-/// The Access grant for an Access Client bound to `membership_id`.
 pub(crate) fn grant_for(
     state: &Home,
     access_client_id: Uuid,
@@ -552,8 +489,6 @@ pub(crate) fn grant_for(
     }
 }
 
-/// Binds new Access Client keys to an existing `member` in a transaction of
-/// its own, audits the pairing under `method`, and issues the Access grant.
 pub async fn bind_access_client(
     state: &Home,
     member: &Member,
@@ -587,8 +522,6 @@ pub async fn bind_access_client(
     Ok(grant_for(state, bound, member.id, &binding))
 }
 
-/// Recovery authorizes a new Access Client for an Owner who lost every other
-/// one, so the verified Account must already hold an active Owner Membership.
 async fn recovering_owner(state: &Home, user_id: &str) -> Result<Member> {
     let member = crate::pairing::members::find_member_by_user_id(&state.db, user_id.trim())
         .await

@@ -49,12 +49,10 @@ describe('Home timezone list (NEM-429)', () => {
         assert.deepEqual(searchTimezones('Kiev'), ['Europe/Kyiv'])
         assert.deepEqual(searchTimezones('saigon'), ['Asia/Ho_Chi_Minh'])
         assert.deepEqual(searchTimezones('asia/rangoon'), ['Asia/Yangon'])
-        // Zones merged into another with the same clocks since 1970.
         assert.deepEqual(searchTimezones('amsterdam'), ['Europe/Brussels'])
     })
 
     it('offers a timezone once, however many of its names match', () => {
-        // America/Buenos_Aires is the old name of the listed one.
         assert.deepEqual(searchTimezones('buenos'), [
             'America/Argentina/Buenos_Aires',
         ])

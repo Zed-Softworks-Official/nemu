@@ -76,7 +76,6 @@ describe('Commissioning over Relay', () => {
         assert.equal(connection.getStatus().mode, 'relay')
         const transport = controller.createTransport('relay', 'client')
 
-        // The connection refuses, and so does the Controller if it is asked.
         for (const target of [connection, transport]) {
             await assert.rejects(
                 target.commissionMatter({ code: '34970112332' }),

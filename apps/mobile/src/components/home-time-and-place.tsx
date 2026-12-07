@@ -23,18 +23,8 @@ import { Text } from '~/components/ui/text'
 import { colors } from '~/constants/colors'
 import { errorMessage, isConnected } from '~/lib/connection'
 
-/** What a screen says when the Home timezone and location can't be read. */
 export const HOME_READ_FAILED = 'Could not read the Home settings.'
 
-/**
- * The Home timezone and the optional Home location (NEM-415) in Settings.
- * Owners change them; Members see them. Shown only when the Controller
- * announces Automations, which are what use them.
- *
- * The session is read again on every new connection and is unknown until
- * then, so the card mounts afresh and reads both settings again after a
- * reconnect, catching pushes lost while away (NEM-438).
- */
 export function HomeTimeAndPlace() {
     const supported = useControllerFeature('automations')
     const role = useMembershipRole()
@@ -158,7 +148,6 @@ function OwnerForm({
     const live = isConnected(status)
     const saved = current.timezone
     const [timezone, setTimezone] = useState(() => formTimezone(saved))
-    // Typing searches the list; picking a match ends the search.
     const [searching, setSearching] = useState(false)
     const [latitude, setLatitude] = useState(
         coordinateText(current.location?.latitude)
@@ -169,14 +158,11 @@ function OwnerForm({
     const [busy, setBusy] = useState(false)
     const [error, setError] = useState<string | null>(null)
 
-    // A saved or pushed change replaces what the form shows.
     useEffect(() => {
         setTimezone(formTimezone(saved))
         setSearching(false)
     }, [saved])
     const matches = searching ? searchTimezones(timezone) : []
-    // The prefilled timezone stays saveable even when the phone names it by
-    // a name neither the list nor its old names know.
     const choosable =
         isListedTimezone(timezone) || timezone === formTimezone(saved)
     useEffect(() => {
@@ -235,7 +221,6 @@ function OwnerForm({
                     'Allow location access in Settings, or type the coordinates.'
                 )
             }
-            // Approximate is enough: it is rounded to about 1 km anyway.
             const { coords } = await Location.getCurrentPositionAsync({
                 accuracy: Location.Accuracy.Low,
             })

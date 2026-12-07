@@ -35,7 +35,6 @@ vi.mock('~/lib/navigate-away', () => ({
 }))
 
 const HOME = 'lake'
-/** A restore reads its outcome once a second while the Controller restarts. */
 const RESTORED = { timeout: 10_000 }
 
 beforeEach(() => {

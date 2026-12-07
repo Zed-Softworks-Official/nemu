@@ -1,14 +1,6 @@
-/** Attribute snapshots shared by the Meters tests. */
 import type { AttributeSnapshot } from '../attributes.ts'
 import { deviceTypes } from '../mapping/fixtures.test-support.ts'
 
-/**
- * The Rust adapter's `plug-under-load` fixture
- * (`platform/matter/fixtures/plug-under-load.json`, deleted with the Rust
- * adapter in NEM-121; see git history), unchanged: ActivePower reads 0 while
- * RMSPower shows a 60 W load, and the energy record carries a Device end
- * timestamp.
- */
 export const PLUG_UNDER_LOAD_FIXTURE: AttributeSnapshot = {
     '0/29/0': [{ '0': 22, '1': 1 }],
     '0/40/3': 'Smart Plug',
@@ -22,7 +14,6 @@ export const PLUG_UNDER_LOAD_FIXTURE: AttributeSnapshot = {
     '2/6/0': true,
 }
 
-/** The Rust meter tests' inline `plug_under_load()` (no Device timestamp). */
 export const PLUG_UNDER_LOAD: AttributeSnapshot = {
     '0/29/0': deviceTypes(22),
     '0/40/3': 'Smart Plug',

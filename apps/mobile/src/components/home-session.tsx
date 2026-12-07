@@ -57,124 +57,60 @@ import {
 import type { LanBrowser } from '~/lib/mdns-browser'
 import type { ActiveHomeStore } from '~/lib/secure-credential-store'
 
-/**
- * A Home this phone can pair with: one the Account holds a Membership in
- * (from `controllers.listMine`), one it is invited to, or a new Controller
- * it is claiming.
- */
 export type MobileHome = {
     controllerId: string
     name: string
-    /**
-     * The Controller's IP address the person typed, for a network that
-     * blocks mDNS. It stays on this phone.
-     */
     address?: string
 }
 
-/** How this phone is joining a Home it holds no Membership in yet. */
 export type JoinKind = 'claim' | 'invitation'
 
-/** A Controller that answered on this network, by its own identity. */
 export type LanController =
     | {
           kind: 'registered'
           controllerId: string
           name: string
-          /** Where it answered: an IP address or an mDNS host name. */
           host: string
-          /** The person typed this address. */
           typed: boolean
-          /** Whether it accepts a First-Owner claim now. */
           claimable: boolean
       }
-    /** Not registered with Nemu cloud yet, so it shows no ID (ADR-0041). */
     | { kind: 'connecting'; name: string; host: string }
 
-/** What a search of this network found, and where nothing answered. */
 export type FoundControllers = {
     controllers: LanController[]
-    /** Each address searched where no Controller answered. */
     unanswered: LinkAttempt[]
 }
 
-/**
- * Everything the Home session needs from the platform and the cloud.
- * Tests replace these with a fake Controller and in-memory stores.
- */
 export type HomeSessionServices = {
-    /** This phone's Access Client keys, one record per Home. */
     accessClientKeyStore: AccessClientKeyStore
-    /** This phone's copy of each Home's Backup key, while an Owner there. */
     backupKeyStore?: BackupKeyStore
-    /**
-     * Convex's Cloud backups (`api.cloudBackups`), for Restore a Home onto
-     * new hardware. Without it, the phone offers no restore.
-     */
     cloudBackups?: { convex: CloudBackupConvex; api: CloudBackupApi }
     activeHomeStore: ActiveHomeStore
     homeSubnetStore: HomeSubnetStore
-    /** The IP address typed for each Home, kept only on this phone. */
     typedAddressStore: TypedAddressStore
-    /**
-     * Where each Home's Local link last opened, kept on this phone so the
-     * Updater can be read there after a restart while Core is down.
-     */
     lastHostStore: TypedAddressStore
     updateMemoryStore?: UpdateMemoryStore
-    /** Override Controller network access (tests only). */
     connectors?: Partial<ControllerConnectors>
-    /** This phone's network state; expo-network by default. */
     network?: NetworkReader
-    /**
-     * Asks the Controller at a URL who it is; `identifyController` by
-     * default.
-     */
     identify?: (baseUrl: string) => Promise<IdentifyResponse>
-    /**
-     * Pairing on a Local link to the Home's Controller
-     * (`pairOverLocalLink` with `keyStore: staging` and `progress`). The
-     * Controller decides whether this pairs a Member's or an Owner's new
-     * phone, accepts an Invitation or makes the first Owner of a new
-     * Controller.
-     */
     pairOnLink: (
         home: MobileHome,
         link: LocalLink,
         staging: AccessClientKeyStore,
         progress: LocalPairingProgress
     ) => Promise<void>
-    /** Opens the WebSocket Local link at a URL; `openWebSocketLink` by default. */
     openLink?: OpenLink
-    /**
-     * mDNS browsing for Controllers on this network. Without it, the phone
-     * looks only at the address the person typed.
-     */
     browseLan?: LanBrowser
 }
 
 export type HomeRoute = 'loading' | 'select-home' | 'pair' | 'app'
 
-/**
- * Restore a Home onto the Controller being claimed, instead of claiming it
- * (NEM-464): from a Cloud backup of a Home this Account owns.
- */
 export type HomeRestore = {
-    /** The Cloud backups of every Home this Account owns, newest first. */
     listBackups: () => Promise<RestorableCloudBackup[]>
-    /**
-     * Restores `backup` onto the Controller being claimed. Ask the Owner to
-     * confirm the old Controller is retired first. Uses this phone's
-     * Backup key, or `recoveryKey` when given.
-     */
     restore: (
         backup: RestorableCloudBackup,
         options: { recoveryKey?: string; onStarted?: () => void }
     ) => Promise<OwnedHomeRestoreResult>
-    /**
-     * Opens the restored Home. When this phone has no keys there, or the
-     * restored Home doesn't know it, it is sent to pair again.
-     */
     openRestoredHome: (backup: RestorableCloudBackup) => void
 }
 
@@ -184,58 +120,25 @@ type HomeSessionValue = {
     paired: boolean
     route: HomeRoute
     selectHome: (controllerId: string) => void
-    /**
-     * Pair with a Home this Account holds no Membership in yet: claim a new
-     * Controller, or accept an Invitation. The Controller decides.
-     */
     joinHome: (home: MobileHome, kind: JoinKind) => void
-    /** How the active Home is being joined, or null for a Membership. */
     joining: JoinKind | null
-    /**
-     * Every Controller that answers on this network, at `typed` and at the
-     * addresses mDNS finds, once each, by `controllerId`, in the order they
-     * were found.
-     */
     findControllers: (
         signal?: AbortSignal,
         typed?: string | null
     ) => Promise<FoundControllers>
-    /** The active Home's typed IP address, if any. */
     typedAddress: string | null
-    /** Keeps an IP address for the active Home on this phone, or forgets it. */
     setTypedAddress: (address: string | null) => void
-    /**
-     * Why each address the active Home's last pairing tried did not link,
-     * in order. Empty when it found no address at all.
-     */
     linkAttempts: LinkAttempt[]
-    /** Return to Home selection. Credentials stay with their Home. */
     switchHome: () => void
     createPairing: (home: MobileHome) => AccessClientPairing
-    /** Called after the person acknowledges a successful pairing. */
     completePairing: () => void
-    /**
-     * Drop this phone's Access Client keys for the active Home only. Does not
-     * revoke on the Controller: Settings offers it on its own only as
-     * "Remove this phone" when the Controller is unreachable, and after
-     * the Controller has confirmed a revocation or a Leave. `notice` is
-     * shown on the pairing screen that follows.
-     */
     clearPairing: (notice?: string) => void
-    /** Why this Home's pairing was cleared, when the phone should say so. */
     pairingNotice: string | null
-    /** Restore a Home onto the Controller being claimed; null without Convex. */
     homeRestore: HomeRestore | null
 }
 
 const HomeSessionContext = createContext<HomeSessionValue | null>(null)
 
-/**
- * Asks every address who it is and keeps one entry per `controllerId`, so
- * the person picks a Controller by its identity, never by whichever
- * address answered first (ADR-0008). A Controller still connecting has no
- * ID yet, so it is listed once per address.
- */
 export async function findLanControllers(
     addresses: LocalAddress[],
     identify: (baseUrl: string) => Promise<IdentifyResponse>
@@ -286,7 +189,6 @@ export async function findLanControllers(
     return found
 }
 
-/** Browses mDNS, finding nothing when browsing fails. */
 async function browse(
     browseLan: LanBrowser | undefined,
     signal?: AbortSignal
@@ -296,7 +198,6 @@ async function browse(
 }
 
 type HomeSessionProviderProps = {
-    /** `undefined` while the Home list is loading. */
     homes: MobileHome[] | undefined
     services: HomeSessionServices
     convex?: ConvexReactClient
@@ -305,11 +206,6 @@ type HomeSessionProviderProps = {
     children: ReactNode
 }
 
-/**
- * Holds the active Home for this installation and scopes the shared
- * ControllerProvider to it: LAN discovery, Relay routing, and the Access
- * Client credential all belong to the selected Home (ADR-0008).
- */
 export function HomeSessionProvider({
     homes,
     services,
@@ -334,28 +230,20 @@ export function HomeSessionProvider({
     } = services
     const openLink = services.openLink ?? openAppLink
     const [selectedId, setSelectedId] = useState(() => activeHomeStore.get())
-    // A Home being claimed or joined by Invitation. It is not in the Home
-    // list until the Controller records the Membership in Convex.
     const [join, setJoin] = useState<{
         home: MobileHome
         kind: JoinKind
     } | null>(null)
-    // This session's own pairing change, which outranks the stored read.
     const [pairingChange, setPairingChange] = useState<{
         controllerId: string
         paired: boolean
         notice?: string
     } | null>(null)
 
-    // Keep one object per Home value. The Home list reloads when pairing
-    // records its Membership, and a new object would restart that pairing.
-    // A Home being joined keeps the values it was joined with, so the
-    // Membership appearing in the list mid-pairing does not restart it.
     const joined = join && join.home.controllerId === selectedId ? join : null
     const found =
         joined?.home ?? homes?.find((home) => home.controllerId === selectedId)
     const foundName = found?.name
-    // A typed address change bumps this, so the active Home reads it again.
     const [typedRevision, setTypedRevision] = useState(0)
     const foundAddress = useMemo(() => {
         void typedRevision
@@ -376,8 +264,6 @@ export function HomeSessionProvider({
     )
     const joining = joined?.kind ?? null
 
-    // Whether this phone holds keys for the active Home. Only keys count: a
-    // bearer-token credential from before them is not paired.
     const activeId = activeHome?.controllerId ?? null
     const [stored, setStored] = useState<{
         controllerId: string
@@ -433,7 +319,6 @@ export function HomeSessionProvider({
 
     const joinHome = useCallback(
         (home: MobileHome, kind: JoinKind) => {
-            // An address typed to find a new Controller stays with it.
             if (home.address) {
                 typedAddressStore.set(home.controllerId, home.address)
                 setTypedRevision((n) => n + 1)
@@ -509,10 +394,6 @@ export function HomeSessionProvider({
             ? attempts.attempts
             : NO_ATTEMPTS
 
-    /**
-     * Opens a Local link to `home`: at its typed address and the address it
-     * last linked at first, then at every address mDNS finds.
-     */
     const reachHome = useCallback(
         async (
             home: MobileHome,
@@ -564,7 +445,6 @@ export function HomeSessionProvider({
             return createAccessClientPairing({
                 home,
                 keyStore: accessClientKeyStore,
-                // mDNS browsing, then `identify` at each address it found.
                 linkTimeoutMs: 15_000,
                 openLocalLink: (signal) => {
                     tried.length = 0
@@ -596,8 +476,6 @@ export function HomeSessionProvider({
         [accessClientKeyStore, reachHome, services]
     )
 
-    // Homes restored in this session, so losing this phone's pairing there
-    // says why.
     const [restoredHomes, setRestoredHomes] = useState<ReadonlySet<string>>(
         () => new Set()
     )
@@ -612,8 +490,6 @@ export function HomeSessionProvider({
                 restoreHomeFromOwnedCloudBackup({
                     backup,
                     controllerId: target.controllerId,
-                    // The restored Home answers as the backup's Controller,
-                    // where the new one did.
                     openLink: (controllerId, signal) =>
                         reachHome(
                             { ...target, controllerId },
@@ -628,7 +504,6 @@ export function HomeSessionProvider({
                 }),
             openRestoredHome: (backup) => {
                 const { controllerId } = backup
-                // The restored Home answers where the new Controller did.
                 const host =
                     target.address ?? lastHostStore.get(target.controllerId)
                 if (host) lastHostStore.set(controllerId, host)
@@ -669,8 +544,6 @@ export function HomeSessionProvider({
     const homeAddress = activeHome?.address
     const controllerConnectors = useMemo<Partial<ControllerConnectors>>(
         () => ({
-            // At home the app reaches the Controller only over its Local
-            // link (ADR-0044).
             openLocalLink: ({ controllerId, signal }) =>
                 reachHome(
                     {
@@ -680,10 +553,6 @@ export function HomeSessionProvider({
                     },
                     signal
                 ),
-            // While Core restarts, the Updater answers its status in plain
-            // HTTP: at the host the Local link last opened at, even before
-            // a restart of this app, or at an address mDNS advertises for
-            // this Home.
             readUpdaterStatus: ({ controllerId }) =>
                 readUpdaterStatusNear({
                     controllerId,
@@ -750,13 +619,11 @@ export function HomeSessionProvider({
             <ControllerProvider
                 accessClientKeyStore={accessClientKeyStore}
                 autoStart={paired}
-                // A new Home gets a new connection; nothing carries over.
                 backupKeyStore={backupKeyStore}
                 connectors={controllerConnectors}
                 controllerId={activeHome?.controllerId ?? null}
                 convex={convex}
                 key={activeHome?.controllerId ?? 'no-home'}
-                // mDNS browsing, then `identify` at each address it found.
                 localLinkTimeoutMs={15_000}
                 relayAllowed={relayAllowed}
                 relayApi={relayApi}
@@ -787,7 +654,6 @@ function isMismatch(error: unknown): boolean {
     )
 }
 
-/** What each reason to pair again tells the person, for every reason. */
 const PAIR_AGAIN_NOTICES: Record<
     PairAgainReason,
     (homeName: string) => string
@@ -811,21 +677,15 @@ export function pairAgainNotice(
     return PAIR_AGAIN_NOTICES[reason](homeName)
 }
 
-/**
- * Sends the person to pairing, with the reason, when the Controller says
- * this phone must pair again: its keys are lost, or it was revoked.
- */
 function PairAgainWatcher(props: {
     home: MobileHome
     onLost: (notice: string) => void
-    /** The Home was restored from a backup in this session. */
     restored: boolean
 }) {
     const { pairingLoss } = useController()
     const { home, onLost, restored } = props
     useEffect(() => {
         if (pairingLoss?.controllerId !== home.controllerId) return
-        // A restored Home has no Access Client paired after its backup.
         onLost(
             restored && pairingLoss.reason === 'unknown_access_client'
                 ? `${home.name} was restored from a backup taken before this phone was paired. Pair it again at home.`
@@ -835,7 +695,6 @@ function PairAgainWatcher(props: {
     return null
 }
 
-/** Remembers this phone's subnet while the Controller answers over LAN. */
 function HomeNetworkWatcher(props: { homeNetwork: HomeNetwork }) {
     const { status } = useController()
     const { homeNetwork } = props
@@ -858,10 +717,6 @@ export function useHomeSession(): HomeSessionValue {
     return value
 }
 
-/**
- * Pairing for the active Home. The session is cancelled when the screen
- * unmounts so late results are never stored.
- */
 export function useAccessClientPairing(): {
     home: MobileHome | null
     state: AccessClientPairingState

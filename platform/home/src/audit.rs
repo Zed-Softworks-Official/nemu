@@ -15,33 +15,18 @@ pub enum AuditKind {
     AccessClientPaired,
     AccessClientRevoked,
     Update,
-    /// Restore is not implemented yet. The store accepts the record when it is.
     #[allow(dead_code)]
     Restore,
     DeviceRemoval,
-    /// An Automation was created, edited, enabled, disabled or deleted
-    /// (NEM-416). The `action` detail says which.
     AutomationChange,
     HistoryBudgetChange,
     HomeMeterDesignation,
-    /// A commissioning started over Relay by any Membership (ADR-0034).
     RelayCommissioning,
     RoomDeletion,
-    /// An Access Client approval request and its outcome (ADR-0039). The
-    /// `action` detail is `approval_requested`, `approval_approved`,
-    /// `approval_denied` or `approval_expired`; an approved Access Client
-    /// also gets its own `AccessClientPaired` record.
     AccessClientApproval,
-    /// The Claim window (ADR-0039): the host opening it
-    /// (`open_claim_window`) and the First-Owner claim that closes it
-    /// (`first_owner_claim`).
     ClaimWindow,
-    /// An Owner set the Home timezone (NEM-415).
     HomeTimezoneChange,
-    /// An Owner set or cleared the Home location (NEM-415).
     HomeLocationChange,
-    /// An Owner replaced the Recovery Key (NEM-475). The detail names the
-    /// Access Client that did it, never the key.
     RecoveryKeyReplacement,
 }
 

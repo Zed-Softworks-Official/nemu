@@ -1,9 +1,3 @@
-//! Seam 1 (NEM-259 spec), NEM-261: a Service log snapshot through Core's
-//! Local link and its Relay handler, with a fake Log reader. Tails down a
-//! Local link are tested with the Relay handler (`handler_tests/service_log.rs`).
-//!
-//! These tests need the isolated test PostgreSQL
-//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
 use std::sync::{Arc, Mutex};
 
@@ -19,8 +13,6 @@ use serde_json::{Value, json};
 use super::fixture::{CONTROLLER_ID, Client, body_of, code};
 use super::system_status_tests::{Household, household, service};
 
-/// The Log reader, as a test scripts it: what a snapshot returns, the
-/// requests it was asked, and the tails it is feeding.
 pub(super) struct FakeLogReader {
     snapshot: Mutex<Result<ServiceLogSnapshot, LogReaderFailure>>,
     asked: Mutex<Vec<(LoggedService, Option<DateTime<Utc>>)>>,
@@ -51,7 +43,6 @@ impl FakeLogReader {
         self.asked.lock().unwrap().clone()
     }
 
-    /// Appends `line` to every log being tailed.
     pub(super) async fn append(&self, line: &str) {
         let tails = self.tails.lock().unwrap().clone();
         for tail in tails {
@@ -195,7 +186,6 @@ async fn service_log_over_relay(household: &Household, client: &Client, action: 
     household.home.ask_over_relay(client, action).await
 }
 
-/// The snapshot `client` is given over a Local link, without its `type`.
 async fn snapshot(household: &Household, client: &Client, action: Value) -> Value {
     body_of(
         household.home.ask(client, action).await,
@@ -203,10 +193,8 @@ async fn snapshot(household: &Household, client: &Client, action: Value) -> Valu
     )
 }
 
-/// Convex refuses a Relay reply whose ciphertext is longer than this.
 const MAX_OPAQUE_CHARS: usize = 256 * 1024;
 
-/// 500 lines of 524 bytes: both of the Log reader's caps, nearly full.
 fn full_snapshot() -> Vec<String> {
     (0..500)
         .map(|n| format!("{n:04} {}", "x".repeat(519)))
@@ -229,8 +217,6 @@ async fn a_full_snapshot_over_a_local_link_keeps_its_newest_lines_and_its_trunca
     )
     .await;
 
-    // A Local link carries the same sealed reply as the Relay, so it keeps
-    // the same newest lines.
     assert_eq!(body["truncated"], true);
     let kept: Vec<String> = serde_json::from_value(body["lines"].clone()).unwrap();
     assert!(kept.len() > 300, "only {} lines kept", kept.len());
@@ -260,8 +246,6 @@ async fn a_full_snapshot_over_relay_keeps_its_newest_lines_in_a_reply_convex_acc
     assert_eq!(kept, lines[lines.len() - kept.len()..]);
 }
 
-/// The Owner's `action` over Relay: the reply ciphertext's length, as
-/// Convex sees it, and the opened reply.
 async fn sealed_relay_reply(
     household: &Household,
     action: serde_json::Value,

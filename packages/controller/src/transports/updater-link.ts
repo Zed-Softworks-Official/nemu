@@ -4,12 +4,7 @@ import type { AttachLinkPipe, LinkPipe } from './local-link.ts'
 import { linkClosed } from './local-link.ts'
 
 export type UpdaterLinkOptions = {
-    /**
-     * How often an idle link says it is still there. The Updater closes a
-     * link that has sent it nothing for 120 s.
-     */
     keepaliveMs?: number
-    /** How long a status read waits for the Updater. */
     readTimeoutMs?: number
 }
 
@@ -18,18 +13,11 @@ type Waiting = {
     reject(error: unknown): void
 }
 
-/** The status body, naming the read it answers. */
 const statusReplySchema = z.intersection(
     z.object({ read: z.number().int() }),
     lanUpdateStatusSchema
 )
 
-/**
- * The browser's link to the Updater (ADR-0044), which Core set up and
- * vouched for. It carries only the ADR-0043 status body: each numbered
- * `{"type":"status","read":n}` is answered with it and the same `read`, so
- * the late reply to a read that timed out answers nothing.
- */
 export class UpdaterLink {
     private readonly pipe: LinkPipe
     private readonly ended = new AbortController()
@@ -50,7 +38,6 @@ export class UpdaterLink {
         )
     }
 
-    /** Aborted once the link has closed, from either end. */
     get closed(): AbortSignal {
         return this.ended.signal
     }
@@ -65,7 +52,6 @@ export class UpdaterLink {
         this.end()
     }
 
-    /** The Updater's status body, or a rejection once the link fails. */
     readStatus(): Promise<LanUpdateStatus> {
         return new Promise((resolve, reject) => {
             if (!this.isOpen()) return reject(linkClosed())

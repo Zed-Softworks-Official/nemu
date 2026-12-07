@@ -9,7 +9,6 @@ type DeviceControlSliderProps = {
     max: number
     step?: number
     disabled?: boolean
-    /** When true, only commit on pointer/keyboard release (remote mode). */
     commitOnRelease: boolean
     ariaLabel: string
     onCommit: (value: number) => void

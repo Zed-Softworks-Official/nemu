@@ -1,9 +1,3 @@
-// Builds the shared Relay crypto wire vectors from fixed keys and nonces.
-// `vectors.test.ts` checks that this output equals
-// `testdata/relay-crypto/vectors.json`, and regenerates the file when run
-// with NEMU_WRITE_VECTORS=1. Core's tests rebuild every case from the same
-// inputs and must produce the same bytes.
-
 import { ed25519 } from '@noble/curves/ed25519.js'
 import { bytesToNumberLE, numberToBytesLE } from '@noble/curves/utils.js'
 import { sha256, sha512 } from '@noble/hashes/sha2.js'
@@ -70,12 +64,10 @@ import {
 } from './projection.ts'
 import { ed25519PublicKey, ed25519Signer } from './signing.ts'
 
-/** Deterministic 32 bytes for a vector input. */
 function seed(name: string): Uint8Array {
     return sha256(utf8Encode(`nemu-relay-vectors/${name}`))
 }
 
-/** A CPace scalar with the bits above 252 cleared, as `sample_scalar` does. */
 function scalar(name: string): Uint8Array {
     const bytes = seed(name)
     bytes[31] = (bytes[31] ?? 0) & 0x0f
@@ -113,7 +105,6 @@ function keysJson(keys: RequestKeys) {
     }
 }
 
-/** RFC 9180 appendix A.2.1 (base mode, this suite). */
 const HPKE_RFC9180 = {
     info: '4f6465206f6e2061204772656369616e2055726e',
     ikmE: '909a9b35d3dc4713a5e72a4da274b55d3d3821a37e5d099e74a647db583a904b',
@@ -182,7 +173,6 @@ const NON_CANONICAL_POINT =
     '2b3c6b8c4f3800e7aef6864025b4ed79bd599117e427c41bd47d93d654b4a51c'
 const IDENTITY_POINT = '00'.repeat(32)
 
-/** draft-irtf-cfrg-cpace-21 appendix B.3 (ristretto255, SHA-512). */
 const CPACE_DRAFT = {
     prs: '50617373776f7264',
     ci: '0b415f696e69746961746f720b425f726573706f6e646572',
@@ -211,17 +201,10 @@ const CPACE_DRAFT = {
     invalidPoints: [NON_CANONICAL_POINT, IDENTITY_POINT],
 }
 
-/**
- * Ed25519 edge cases where verifiers disagree (small-order and torsion
- * points, non-canonical encodings, cofactored vs cofactorless checks). Core
- * (`verify_strict` plus its key checks) and `signing.ts` must refuse every
- * one of them.
- */
 function ed25519EdgeCases() {
     const Point = ed25519.Point
     const L = Point.Fn.ORDER
     const P = Point.Fp.ORDER
-    // A point of order 8 (the standard torsion generator encoding).
     const torsion = Point.fromHex(
         'c7176a703d4dd84fba3c0b760d10670f2a2053fa2c39ccc64ec7fd7792ac037a'
     )
@@ -229,8 +212,6 @@ function ed25519EdgeCases() {
         bytesToNumberLE(sha512(utf8Encode(`ed25519-edge/${name}`))) % L
     const a = scalar('a')
     const publicKey = Point.BASE.multiply(a)
-    // The y of a point of large order that has a second, non-canonical
-    // encoding (y + p still fits in 255 bits).
     let nonCanonical = ''
     for (let y = 2n; y < 19n && !nonCanonical; y++) {
         try {
@@ -238,12 +219,8 @@ function ed25519EdgeCases() {
             if (!point.isSmallOrder()) {
                 nonCanonical = hexEncode(numberToBytesLE(y + P, 32))
             }
-        } catch {
-            // not on the curve
-        }
+        } catch {}
     }
-    // [S]B - [k]A equals R minus a torsion point: a cofactored verifier
-    // (noble's default) accepts this, a cofactorless one refuses it.
     const message = utf8Encode('cofactored only')
     const r = scalar('r')
     const rPoint = Point.BASE.multiply(r).add(torsion)
@@ -327,8 +304,6 @@ function pairingVectors(controller: Party, accessClient: Party) {
     )
     const substituted = controllerAssociatedData(publicKeys(accessClient))
 
-    // An Access Client that guessed the wrong code computes its tag from its
-    // own view of the run; the Controller must refuse it.
     const guesser = new CpaceInitiator(
         { ...ctx, prs: utf8Encode('000000') },
         publicKeys(accessClient),
@@ -372,7 +347,6 @@ function pairingVectors(controller: Party, accessClient: Party) {
             isk: hexEncode(outcome.isk),
         },
         rejections: {
-            /** The initiator finishes against these replies. */
             initiator: [
                 {
                     name: 'the Controller used a different Pairing code',
@@ -397,7 +371,6 @@ function pairingVectors(controller: Party, accessClient: Party) {
                     expectedError: 'invalid_point',
                 },
             ],
-            /** The responder answers these first messages. */
             responder: [
                 {
                     name: 'the Access Client sent the identity element',
@@ -418,7 +391,6 @@ function pairingVectors(controller: Party, accessClient: Party) {
                     expectedError: 'invalid_associated_data',
                 },
             ],
-            /** The responder answers `ya`/`adA`, then checks `tagA`. */
             confirmation: [
                 {
                     name: 'the Access Client used a different Pairing code',
@@ -458,7 +430,6 @@ async function localPairingVectors(
     })
 
     const request = (label: string): PairRequest => ({
-        // Opaque here; the Controller verifies the real Clerk token.
         pairingToken: 'nemu-pairing-token/user_2abc',
         signingKey: hexDecode(accessClient.signingPublic),
         encryptionKey: hexDecode(accessClient.encryptionPublic),
@@ -678,7 +649,6 @@ async function localPairingVectors(
     })
 
     return {
-        /** Signed by `keys.controller`. */
         start: {
             ...startJson(start),
             message: hexEncode(pairingStartMessage(start)),
@@ -687,7 +657,6 @@ async function localPairingVectors(
             ),
             signed,
         },
-        /** A Recovery Key run's `nemu-pairing` token, sealed to `start`. */
         recoveryToken: {
             pairingToken: base.pairingToken,
             ikmE: hexEncode(seed('local-pairing/ikm/recovery-token')),
@@ -696,14 +665,12 @@ async function localPairingVectors(
                 base.pairingToken,
                 seed('local-pairing/ikm/recovery-token')
             ),
-            /** Sealed to `otherRun`, so `start` refuses it. */
             otherRun: sealRecoveryToken(
                 otherRun,
                 base.pairingToken,
                 seed('local-pairing/ikm/recovery-token')
             ),
         },
-        /** Restore a Home's key, sealed to `start` (NEM-146). */
         restoreKey: {
             backupKey: {
                 key: hexEncode(seed('local-pairing/restore-key/backup-key')),
@@ -723,20 +690,17 @@ async function localPairingVectors(
                     seed('local-pairing/ikm/restore-key')
                 ),
             },
-            /** Sealed to `otherRun`, so `start` refuses it. */
             otherRun: sealRestoreKey(
                 otherRun,
                 { backupKey: seed('local-pairing/restore-key/backup-key') },
                 seed('local-pairing/ikm/restore-key')
             ),
         },
-        /** Proofs by `keys.accessClient`, sealed to `keys.controller`. */
         requests: [
             await requestVector('pair request', 'Alex’s iPhone'),
             await requestVector('pair request, ASCII label', 'Kitchen iPad'),
         ],
         rejections: {
-            /** The Access Client checks each against `controllerId`, which the signing key must derive. */
             starts: [
                 await startRejection(
                     'signed by another key',
@@ -788,7 +752,6 @@ async function localPairingVectors(
                     'malformed'
                 ),
             ],
-            /** The Controller opens each against `start`. */
             requests: rejectedRequests,
         },
     }
@@ -824,7 +787,6 @@ async function sealVector(
     return { name, plaintext, ikmE: hexEncode(ikmE), sealed, keys }
 }
 
-/** Flips bits in the second-last base64url character, keeping it valid. */
 function tamper(text: string): string {
     const replacement = text.at(-2) === 'A' ? 'B' : 'A'
     return `${text.slice(0, -2)}${replacement}${text.at(-1)}`
@@ -871,8 +833,6 @@ export async function buildRelayCryptoVectors() {
         },
         hexDecode(responseNonce)
     )
-    // The Controller's genuine answers to copies of `command` that Convex
-    // rewrote: they share its `enc`, so its response key.
     const refusal = utf8Encode(
         '{"type":"commandResult","ok":false,"error":{"code":"unknown_access_client","message":"pair again"}}'
     )
@@ -903,7 +863,6 @@ export async function buildRelayCryptoVectors() {
         },
         hexDecode('3132333435363738393a3b3c')
     )
-    // Signed by the Controller, but too short to hold a nonce.
     const nonceless = hexDecode('0102030405')
     const noncelessResponse: SealedResponse = {
         header: response.header,
@@ -930,9 +889,6 @@ export async function buildRelayCryptoVectors() {
             plaintext: '{"deviceId":"dev_1","capability":"on","value":false}',
         },
         {
-            // Commissioning progress rides the capability watch (NEM-123):
-            // the same key and the next counter. Core's serialization of
-            // this step must produce these exact bytes.
             name: 'commissioning step',
             plaintext:
                 '{"type":"commissioningStep","status":"failed","step":"configuring_network","reason":"network_rejected"}',
@@ -1031,7 +987,6 @@ export async function buildRelayCryptoVectors() {
         signer(controller),
         registration
     )
-    // Version 1 signed the LAN address too (NEM-338 retired it).
     const version1RegistrationSignature = await signer(controller).sign(
         lvCat(
             utf8Encode('nemu-controller-register-v1'),
@@ -1126,7 +1081,6 @@ export async function buildRelayCryptoVectors() {
         },
         ed25519: ed25519EdgeCases(),
         pairing: pairingVectors(controller, accessClient),
-        /** Pairing without a Pairing code (ADR-0039, NEM-160). */
         localPairing: await localPairingVectors(
             controller,
             accessClient,
@@ -1136,7 +1090,6 @@ export async function buildRelayCryptoVectors() {
             name: v.name,
             plaintext: v.plaintext,
             ikmE: v.ikmE,
-            /** The Controller key the request is sealed to. */
             sealedTo: v === toImpostor ? 'impostor' : 'controller',
             sealed: v.sealed,
             ...keysJson(v.keys),
@@ -1165,19 +1118,16 @@ export async function buildRelayCryptoVectors() {
                 jws: grantJws,
             },
         ],
-        /** Signed by `keys.controller` (NEM-133). */
         membershipProjections: [
             { name: 'active Membership', signed: signedActive },
             { name: 'ended Membership', signed: signedEnded },
             { name: 'active Member', signed: signedMember },
         ],
-        /** Signed by `keys.controller` (NEM-135). */
         invitationProjections: [
             { name: 'pending Invitation', signed: signedPendingInvitation },
             { name: 'accepted Invitation', signed: signedAcceptedInvitation },
             { name: 'revoked Invitation', signed: signedRevokedInvitation },
         ],
-        /** Signed by `keys.controller` for a Channel handoff reply (NEM-379). */
         controllerEncryptionKeys: [
             {
                 name: 'Controller encryption key',
@@ -1185,14 +1135,12 @@ export async function buildRelayCryptoVectors() {
                 signed: signedEncryptionKey,
             },
         ],
-        /** Signed by the key each registers (NEM-134). */
         controllerRegistrations: [
             {
                 name: 'Controller registration',
                 ...registrationJson(registration, registrationSignature),
             },
         ],
-        /** Signed by `keys.controller` over a Convex nonce (NEM-134). */
         controllerSessions: [
             {
                 name: 'Controller session challenge',
@@ -1200,7 +1148,6 @@ export async function buildRelayCryptoVectors() {
             },
         ],
         rejections: {
-            /** Verified against `controllerId` and `keys.controller`. */
             controllerEncryptionKeys: [
                 {
                     name: 'with the key swapped for another',
@@ -1246,7 +1193,6 @@ export async function buildRelayCryptoVectors() {
                     expectedError: 'malformed',
                 },
             ],
-            /** Each must fail verification against its own `publicKey`. */
             controllerRegistrations: [
                 {
                     name: 'claiming the Controller key, signed by another',
@@ -1275,7 +1221,6 @@ export async function buildRelayCryptoVectors() {
                     }),
                 },
             ],
-            /** Each must fail verification against `keys.controller`. */
             controllerSessions: [
                 {
                     name: 'over another nonce',
@@ -1296,11 +1241,6 @@ export async function buildRelayCryptoVectors() {
                     }),
                 },
             ],
-            /**
-             * Opened by the Controller with `policy`, its encryption secret,
-             * an Access Client in `accessClient` state and a window that has
-             * accepted `acceptedCounters`.
-             */
             requests: [
                 {
                     name: 'addressed to another Home',
@@ -1389,7 +1329,6 @@ export async function buildRelayCryptoVectors() {
                     expectedError: 'decrypt_failed',
                 },
             ],
-            /** Opened by the Access Client against `request`. */
             responses: [
                 {
                     name: 'signed by a key other than the pinned one',
@@ -1434,7 +1373,6 @@ export async function buildRelayCryptoVectors() {
                     expectedError: 'bad_signature',
                 },
             ],
-            /** Opened against `request` with `acceptedCounters` already seen. */
             pushes: [
                 {
                     name: 'replayed',
@@ -1475,7 +1413,6 @@ export async function buildRelayCryptoVectors() {
                     expectedError: 'bad_signature',
                 },
             ],
-            /** Verified against `controllerId` and the Controller's key. */
             invitationProjections: [
                 {
                     name: 'signed by a key other than the Controller',
@@ -1538,7 +1475,6 @@ export async function buildRelayCryptoVectors() {
                     expectedError: 'malformed',
                 },
             ],
-            /** Verified against `controllerId` and the Controller's key. */
             membershipProjections: [
                 {
                     name: 'signed by a key other than the Controller',
@@ -1668,7 +1604,6 @@ export async function buildRelayCryptoVectors() {
                 },
             ],
         },
-        /** Each step applies one counter to the window built so far. */
         replayWindow: [
             {
                 name: 'accepts out-of-order counters once',

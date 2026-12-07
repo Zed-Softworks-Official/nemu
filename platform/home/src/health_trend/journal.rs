@@ -1,10 +1,3 @@
-//! A copy of the Health trend on Core's own disk, outside every Rollback
-//! snapshot tree and the Home backup. A rollback returns PostgreSQL to how it
-//! stood before an install; on its next start Core restores the newer rows
-//! from here. A Home restored onto new hardware has no journal.
-//!
-//! One JSON entry per line. A line that doesn't parse, such as one cut short
-//! by a crash or naming a service a newer Release added, is skipped.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -17,8 +10,6 @@ use super::{KEPT_FOR, ServiceEvent, TrendSample};
 use crate::capabilities::admission_journal::write_fsynced;
 use crate::system::Service;
 
-/// Entries past [`KEPT_FOR`] stay until the next compaction, so the file
-/// is rewritten once an hour, not on every sample.
 const COMPACT_EVERY: Duration = Duration::hours(1);
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -77,8 +68,6 @@ impl TrendJournal {
     }
 }
 
-/// What PostgreSQL keeps too: samples from the last 24 hours, and events
-/// from them or that give a service its current status.
 fn kept(entries: Vec<Entry>, oldest: DateTime<Utc>) -> Vec<Entry> {
     let mut latest: HashMap<Service, (DateTime<Utc>, usize)> = HashMap::new();
     for (index, entry) in entries.iter().enumerate() {

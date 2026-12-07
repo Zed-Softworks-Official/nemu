@@ -379,7 +379,6 @@ function hsvToHex(h: number, s: number, v: number): string {
     return rgbToHex((r + m) * 255, (g + m) * 255, (b + m) * 255)
 }
 
-/** Approximate CIE 1931 xy → sRGB hex for UI display. */
 function xyToHex(x: number, y: number): string {
     if (y <= 0) return '#FFFFFF'
     const z = 1 - x - y

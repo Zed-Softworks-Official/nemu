@@ -12,10 +12,6 @@ import type { HomeSessionServices } from '~/components/home-session'
 import type { HomeSubnetStore, NetworkReader } from '~/lib/home-network'
 import type { TypedAddressStore } from '~/lib/local-link-reach'
 
-/**
- * This phone's network as `controller.clientNetwork` describes it: on the
- * Home Wi-Fi, on cellular, or on a network it can't identify.
- */
 export function fakePhoneNetwork(controller: FakeController): NetworkReader {
     const type = () => {
         const { homeNetwork, homeNetworkSignal } = controller.clientNetwork
@@ -33,7 +29,6 @@ export function fakePhoneNetwork(controller: FakeController): NetworkReader {
     }
 }
 
-/** Subnets kept in memory, which outlive a provider like the secure store. */
 export function createMemoryHomeSubnetStore(): HomeSubnetStore {
     const subnets = new Map<string, string>()
     return {
@@ -47,7 +42,6 @@ export function createMemoryHomeSubnetStore(): HomeSubnetStore {
     }
 }
 
-/** Typed addresses kept in memory, as the secure store keeps them. */
 export function createMemoryTypedAddressStore(): TypedAddressStore {
     const addresses = new Map<string, string>()
     return {
@@ -61,29 +55,18 @@ export function createMemoryTypedAddressStore(): TypedAddressStore {
     }
 }
 
-/**
- * A Local link that is open and carries nothing, for tests whose pairing
- * stands in for the Controller's handshakes.
- */
 export function idleLocalLink(): LocalLink {
     return new LocalLink(() => ({ send: () => {}, close: () => {} }))
 }
 
-/** Every Local link fails to open: the app falls back to its fake LAN. */
 export async function noLocalLink(): Promise<LocalLink> {
     throw new Error('No Local link in this test')
 }
 
-/**
- * Home session services for tests: an in-memory key store paired with each
- * given Home under the given Access Client ID, and fake Controller access
- * for `controller`. The active Home starts as `selected`.
- */
 export async function pairedServices(
     controller: FakeController,
     options: {
         selected?: string | null
-        /** Access Client ID per Controller to pair this phone with. */
         paired?: Array<[FakeController, string]>
     } = {}
 ): Promise<{
@@ -118,7 +101,6 @@ export async function pairedServices(
             ...fakeControllerConnectors(controller),
             openLocalLink: noLocalLink,
         },
-        // Whichever address pairing asks, this Home answers.
         identify: async () => {
             if (!controller.lanReachable) {
                 throw new Error('Network Error')

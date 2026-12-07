@@ -1,7 +1,3 @@
-// Credential stores for Access Client keys (NEM-130): the byte store mobile
-// puts in the operating system's key store, the dashboard's Web Crypto store,
-// and staging for one pairing run.
-
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 import { ApiError } from '@nemu/protocol'
@@ -81,7 +77,6 @@ function memorySecrets(): AccessClientSecretStorage & {
     }
 }
 
-/** IndexedDB keeps structured clones, which keep CryptoKeys opaque. */
 function memoryDatabase(): AccessClientKeyDatabase & {
     values: Map<string, unknown>
 } {
@@ -206,10 +201,6 @@ function holdsX25519Key(value: unknown): boolean {
     return Object.values(value).some(holdsX25519Key)
 }
 
-/**
- * IndexedDB as iOS Safari 27 runs it: a value holding an X25519 CryptoKey
- * saves without error, then reads back as null. Ed25519 keys survive.
- */
 function safariDatabase(): ReturnType<typeof memoryDatabase> {
     const database = memoryDatabase()
     return {
@@ -241,7 +232,6 @@ describe('Web Access Client key store (dashboard)', () => {
         assert.deepEqual(record.enrollment, enrollment(LAKE))
         assert.deepEqual(persisted, ['persist'], 'asks for persistent storage')
 
-        // What IndexedDB holds: CryptoKeys whose bytes nobody can export.
         const stored = database.values.get(LAKE) as Record<string, unknown>
         for (const field of ['signingPrivateKey', 'encryptionPrivateKey']) {
             const key = stored[field]

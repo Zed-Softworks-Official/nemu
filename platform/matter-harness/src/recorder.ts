@@ -5,7 +5,6 @@ export interface Received extends RawMessage {
     at: number
 }
 
-/** Records every message under the base topic and publishes requests to it. */
 export class Recorder {
     readonly messages: Received[] = []
     #client: MqttClient | undefined

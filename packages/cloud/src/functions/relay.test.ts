@@ -46,11 +46,6 @@ async function seedController(t: TestConvex, controllerId = CONTROLLER_ID) {
     })
 }
 
-/**
- * The Account holds an active Membership by the latest signed routing
- * projection, which is what Relay routes on (NEM-133). Seeded as a stored
- * row; `membershipRoutes.test.ts` covers publishing and its signature check.
- */
 type RouteSeed = {
     controllerId?: string
     userId?: string
@@ -105,8 +100,6 @@ function account(t: TestConvex, subject: string) {
     return t.withIdentity({ subject, issuer: 'https://clerk.nemu.test' })
 }
 
-// Opaque blobs: Convex must store and return them byte for byte and never
-// look inside. Distinctive values make the logging check meaningful.
 function opaque(label: string) {
     return `${label}-c2VjcmV0LWhvbWUtY29udGVudHM`
 }
@@ -347,8 +340,6 @@ describe('Relay envelope storage', () => {
     test('routes from a retired identity epoch no longer count', async () => {
         const { t, client } = setup()
         await seedController(t)
-        // A restore republished the Home's Memberships under epoch 2, and
-        // this Account was not among them.
         await seedRoute(t, { identityEpoch: 1, sequence: 9 })
         await seedRoute(t, {
             userId: 'user-2',
@@ -375,7 +366,6 @@ describe('Relay envelope storage', () => {
 })
 
 describe('Relay routes only an Account’s own Access Clients', () => {
-    // Another Account's Access Client, on a Home both Accounts belong to.
     const THEIRS = 'access-client-of-user-2'
 
     async function twoMembers() {
@@ -668,7 +658,6 @@ describe('Relay rate limits', () => {
             })
         ).rejects.toThrow('RateLimited')
 
-        // Another Member of the Home is not held back.
         await account(t, 'user-2').mutation(api.relay.send, {
             sealed: sealedRequest({
                 requestId: 'theirs',
@@ -759,7 +748,6 @@ describe('Relay stops serving a Controller instance a restore retired (NEM-147)'
     test('the retired instance neither reads the mailbox nor answers from it', async () => {
         const { t, client } = setup()
         await seedController(t)
-        // The restored Home republished every Membership under epoch 2.
         await seedRoute(t, { identityEpoch: 2 })
         const sealed = sealedRequest()
         await client.mutation(api.relay.send, { sealed })
@@ -929,7 +917,6 @@ describe('Relay logging', () => {
             sealed: sealedResponse(),
         })
         await client.query(api.relay.responses, responsesFor(['req']))
-        // Failure paths must not echo the envelope either.
         await capture(() =>
             client.mutation(api.relay.send, {
                 sealed: sealedRequest({ counter: 0 }),

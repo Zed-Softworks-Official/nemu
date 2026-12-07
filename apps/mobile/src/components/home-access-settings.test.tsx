@@ -29,7 +29,6 @@ function Session() {
 }
 
 async function setup(controller: FakeController) {
-    // This phone is paired with both Homes, under its own Access Client IDs.
     const city = new FakeController({ controllerId: 'city' })
     const { services, keyStore } = await pairedServices(controller, {
         paired: [
@@ -55,7 +54,6 @@ describe.each([
         return new FakeController({
             controllerId: 'lake',
             lanReachable,
-            // This Membership's dashboard browser; the phone pairs below.
             acceptedAccessClients: ['browser'],
             otherMembershipAccessClients: ['someone-else'],
         })
@@ -132,7 +130,6 @@ describe.each([
         await screen.findByRole('button', {
             name: 'Remove this phone from Lake House',
         })
-        // Revoked elsewhere, e.g. by an Owner, while this screen was open.
         controller.revokeAccessClient('phone')
 
         await fireEvent.press(
@@ -167,7 +164,6 @@ describe.each([
             screen.getByText('This phone was already removed from Lake House.')
         ).toBeTruthy()
         expect(controller.leftVia).toEqual([])
-        // The phone still revoked its own Access Client on the way out.
         expect(controller.accepts('phone')).toBe(false)
         expect(controller.accepts('browser')).toBe(true)
         expect(await paired('lake')).toBeNull()
@@ -216,7 +212,6 @@ describe('Settings when the Controller is unreachable over LAN and Relay', () =>
         await screen.findByText('Pair with Lake House')
         expect(await paired('lake')).toBeNull()
         expect(await paired('city')).toBe('city-phone')
-        // Nothing was revoked on the Controller.
         expect(controller.accepts('phone')).toBe(true)
     })
 })

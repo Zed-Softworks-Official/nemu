@@ -9,30 +9,20 @@ export interface Harness {
     recorder: Recorder
     adapter: Adapter
     devices: Record<DeviceKind, SimulatedDevice>
-    /** Node ID to Device name, filled in as each Device is commissioned. */
     names: Record<string, string>
-    /** Device ID the adapter published for each simulated Device. */
     ids: Partial<Record<DeviceKind, string>>
-    /** The steps and topics this run checks. */
     scope: Scope
 }
 
 interface Step {
     name: string
     act(harness: Harness): Promise<void>
-    /** The step is done once this holds over its messages and they have gone quiet. */
     until?(messages: readonly Received[], harness: Harness): boolean
-    /** Time to keep recording even if `until` already holds. */
     minMs?: number
     timeoutMs?: number
 }
 
 const QUIET_MS = Number(process.env.MATTER_HARNESS_QUIET_MS ?? 3_000)
-/**
- * How long the plug stays off. matter.js notices a silent node only when its
- * subscription times out (up to about 70 s with the adapter's 20 s ceiling), so
- * a shorter outage would end before the plug could show as unavailable.
- */
 const OFFLINE_MS = Number(process.env.MATTER_HARNESS_OFFLINE_MS ?? 90_000)
 
 const latest = (messages: readonly Received[], topic: string): unknown => {
@@ -82,7 +72,6 @@ const stateIs =
         )
     }
 
-/** Learns the new Device's ID and node ID from `bridge/devices`. */
 const commissioned =
     (kind: DeviceKind) => (messages: readonly Received[], harness: Harness) => {
         if (harness.ids[kind]) return true
@@ -121,7 +110,6 @@ const outletsOf = (
     return Array.isArray(outlets) ? (outlets as OutletState[]) : []
 }
 
-/** The strip's outlets report these states, in order. */
 const outletsAre =
     (...expected: string[]) =>
     (messages: readonly Received[], harness: Harness) => {
@@ -132,7 +120,6 @@ const outletsAre =
         )
     }
 
-/** Sets one outlet, named by the ID the adapter published for it. */
 const setOutlet =
     (index: number, transaction: string, payload: Record<string, unknown>) =>
     (harness: Harness) => {
@@ -143,7 +130,6 @@ const setOutlet =
         )
     }
 
-/** An absent Device, so a commission attempt is still running when it is cancelled. */
 const ABSENT_DEVICE_CODE = ManualPairingCodeCodec.encode({
     discriminator: 2304,
     passcode: 20202023,
@@ -165,7 +151,6 @@ export const STEPS: Step[] = [
         until: (messages, harness) => {
             if (!commissioned('plug')(messages, harness)) return false
             const id = deviceId(harness, 'plug')
-            // Wait for the first reading, unless this run leaves meters out.
             return includesTopic(harness.scope, `${id}/observations`)
                 ? latest(messages, `${id}/observations`) !== undefined
                 : latest(messages, id) !== undefined
@@ -189,7 +174,6 @@ export const STEPS: Step[] = [
                 })),
             })
         },
-        // The Rust adapter applies assigned IDs from the next fresh observation on.
         minMs: 5_000,
     },
     {
@@ -318,7 +302,6 @@ export const STEPS: Step[] = [
         until: (messages) =>
             responded('commission', 'commission-absent')(messages) &&
             responded('commission/cancel', 'commission-cancel')(messages),
-        // Let the cancelled attempt finish before the next request.
         minMs: 20_000,
     },
     {
@@ -333,14 +316,9 @@ export const STEPS: Step[] = [
             latest(messages, deviceId(harness, 'light')) === null,
     },
     {
-        // The Rust adapter gives the next Device the removed light's node ID,
-        // and its controller keeps the light's cached operational record, so
-        // it would reach the light instead. The light leaves the network and
-        // a restart clears the cache, as it would for an Owner.
         name: 'adapter-restarts',
         act: async (harness) => {
             await harness.devices.light.kill()
-            // Its Device ID may come back as the strip's.
             delete harness.ids.light
             await harness.adapter.stop()
             harness.adapter.start()

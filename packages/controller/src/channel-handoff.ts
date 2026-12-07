@@ -1,10 +1,3 @@
-// Channel handoff (ADR-0046): the Stable and Canary dashboards are different
-// origins, so a browser's Access Client keys can't move between them. The
-// new dashboard makes its own keys and offers their public halves, with its
-// Account proof, to the dashboard that is already paired; that one approves
-// the handoff on a Local link or over the Relay and hands the Access grant
-// back. Offer and grant travel by top-level navigation, never through Convex.
-
 import {
     ApiError,
     type ApprovedChannelHandoff,
@@ -33,24 +26,16 @@ import {
     verifiedEnrollment,
 } from './pairing.ts'
 
-/** What the new dashboard offers the paired one. */
 export const channelHandoffOfferSchema = channelHandoffRequestSchema.omit({
     type: true,
 })
 export type ChannelHandoffOffer = z.infer<typeof channelHandoffOfferSchema>
 
-/**
- * What the approving dashboard hands back: the Controller's reply, with the
- * new Access Client's grant and the Controller's signed encryption key, and
- * the Controller signing key the approver pinned at its own pairing,
- * base64url.
- */
 export const channelHandoffGrantSchema = approvedChannelHandoffSchema.extend({
     controllerSigningKey: z.string().min(1),
 })
 export type ChannelHandoffGrant = z.infer<typeof channelHandoffGrantSchema>
 
-/** The offer for `keys`, made on the new dashboard. */
 export async function createChannelHandoffOffer(input: {
     dashboard: ReleaseChannel
     keys: AccessClientKeys
@@ -64,7 +49,6 @@ export async function createChannelHandoffOffer(input: {
     }
 }
 
-/** The grant for an approved offer, with the approver's pinned signing key. */
 export function channelHandoffGrant(
     approved: ApprovedChannelHandoff,
     pinned: Pick<AccessClientEnrollment, 'controllerSigningKey'>
@@ -98,12 +82,6 @@ function signedEncryptionKey(
     }
 }
 
-/**
- * Keeps `keys` with the grant a Channel handoff returned, on the new
- * dashboard. The Controller signing key must derive `controllerId`
- * (ADR-0041), and must have signed both the grant, for exactly `keys`, and
- * the Controller encryption key.
- */
 export async function collectChannelHandoff(input: {
     controllerId: string
     keys: AccessClientKeys

@@ -1,8 +1,3 @@
-// The backups module (NEM-463): what the dashboard's Backups page and mobile
-// show of a Home's backups, and what an Owner may do from where they are.
-// It joins the local backup records Core keeps with the Cloud backups Convex
-// keeps, newest first, and says which ones open only with an older key.
-
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 import { ApiError } from '@nemu/protocol'
@@ -79,9 +74,8 @@ describe('loadBackups', () => {
         const controller = home(cloud)
         const older = cloud.store(HOME, new Uint8Array(10))
         const newer = cloud.store(HOME, new Uint8Array(20))
-        cloud.backupsOf(HOME) // both kept
+        cloud.backupsOf(HOME)
         const now = Date.now()
-        // Ages that interleave with the Cloud backups' `Date.now()` times.
         controller.localBackups = [
             localRecord('local-new', new Date(now + 60_000).toISOString()),
             localRecord('local-old', new Date(now - 60_000).toISOString()),
@@ -186,12 +180,10 @@ describe('backupKeyChangedSinceSeen', () => {
         const changed = () =>
             backupKeyChangedSinceSeen({ connection, controllerId: HOME, store })
 
-        // A client that never looked has nothing to compare against.
         assert.equal(await changed(), false)
         assert.equal(await changed(), false)
         controller.rotateBackupKey()
         assert.equal(await changed(), true)
-        // Seen now: it says so once.
         assert.equal(await changed(), false)
     })
 

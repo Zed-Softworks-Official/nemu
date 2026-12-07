@@ -1,9 +1,3 @@
-//! Browser Local links (ADR-0044): a host-only WebRTC data channel endpoint.
-//!
-//! The endpoint answers a browser's offer and hands back the answer and a
-//! [`Link`] that carries whole messages. Every link of one endpoint shares
-//! one UDP port per local address. It never signs answers or reads what
-//! the messages hold: the caller signs the [`Answer`] and owns the protocol.
 
 mod frame;
 mod mux;
@@ -36,8 +30,6 @@ const INBOUND_QUEUE: usize = 32;
 const PACKET_QUEUE: usize = 256;
 const COMMAND_QUEUE: usize = 8;
 
-/// Identifies who opened a link before it carries an Access Client's
-/// requests (an Account, for a browser), for the per-client limit.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ClientKey(String);
 
@@ -49,17 +41,10 @@ impl ClientKey {
 
 #[derive(Debug, Clone)]
 pub struct EndpointConfig {
-    /// UDP addresses every link listens on; all links share each address's
-    /// port. A wildcard address means every non-loopback interface of that
-    /// family. Port `0` picks one port per address, bound on first use.
     pub bind: Vec<SocketAddr>,
     pub max_links_per_client: usize,
-    /// A link whose browser has not opened its data channel this long after
-    /// the answer is closed.
     pub connect_timeout: Duration,
-    /// A link that receives no message for this long after it opens is closed.
     pub idle_timeout: Duration,
-    /// A link whose browser sends a larger message is closed.
     pub max_message_bytes: usize,
 }
 
@@ -92,16 +77,12 @@ pub enum Error {
     Closed,
 }
 
-/// The endpoint's answer to a browser offer. The caller signs it.
 #[derive(Debug, Clone)]
 pub struct Answer {
     pub sdp: String,
-    /// The answer's `a=fingerprint` value, such as `sha-256 AB:CD:…`.
     pub fingerprint: String,
 }
 
-/// Answers offers and drives their links. Dropping it closes every link
-/// and, with them, its sockets.
 pub struct Endpoint {
     config: EndpointConfig,
     links: Arc<Mutex<HashMap<ClientKey, usize>>>,
@@ -167,8 +148,6 @@ impl Endpoint {
     }
 }
 
-/// A link's place in its client's limit, given back once when the link
-/// closes, whether the caller dropped it or the endpoint closed it.
 struct Slot {
     links: Arc<Mutex<HashMap<ClientKey, usize>>>,
     client: Mutex<Option<ClientKey>>,
@@ -253,7 +232,6 @@ fn sdp_attribute<'a>(sdp: &'a str, name: &str) -> Option<&'a str> {
     })
 }
 
-/// One browser's data channel. Dropping it closes the link.
 pub struct Link {
     slot: Arc<Slot>,
     inbound: mpsc::Receiver<Vec<u8>>,
@@ -266,26 +244,20 @@ enum Command {
 }
 
 impl Link {
-    /// The next whole message, or `None` once the link has closed.
     pub async fn recv(&mut self) -> Option<Vec<u8>> {
         self.inbound.recv().await
     }
 
-    /// Gives back the link's place in its client's limit, once the link is
-    /// counted elsewhere (against its Access Client's own limit). The link
-    /// stays open.
     pub fn release_slot(&self) {
         self.slot.release();
     }
 
-    /// The route ICE selected, once the browser has connected.
     pub async fn route(&self) -> Option<Route> {
         let (reply, route) = oneshot::channel();
         self.commands.send(Command::Route(reply)).await.ok()?;
         route.await.ok()?
     }
 
-    /// Sends one whole message, waiting for the browser's channel to open.
     pub async fn send(&self, message: &[u8]) -> Result<(), Error> {
         let (reply, sent) = oneshot::channel();
         self.commands
@@ -330,8 +302,6 @@ impl Driver {
         let mut deadline = Instant::now() + self.connect_timeout;
         let mut waiting: Vec<(Vec<u8>, oneshot::Sender<bool>)> = Vec::new();
         let mut reassembler = Reassembler::new(self.max_message_bytes);
-        // A whole message the reader has no room for yet. While one waits,
-        // the channel is read no further, but timers and commands still run.
         let mut held: Option<Vec<u8>> = None;
         loop {
             self.flush().await;

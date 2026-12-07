@@ -4,7 +4,6 @@ import { cn } from '@nemu/ui/lib/utils'
 import Image, { type ImageProps } from 'next/image'
 import { Fragment } from 'react'
 
-/** Native logo asset ratio (4147×1626). */
 const LOGO_ASPECT = 4147 / 1626
 
 type LogoProps = Omit<ImageProps, 'src' | 'alt'>

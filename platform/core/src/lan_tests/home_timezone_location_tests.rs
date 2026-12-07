@@ -1,9 +1,3 @@
-//! NEM-415: the Home timezone and the Home location, set by Owners and read
-//! by every Membership, through Core's sealed request handler on a Local link
-//! and over the Relay.
-//!
-//! These tests need the isolated test PostgreSQL
-//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
 use std::sync::Arc;
 
@@ -17,7 +11,6 @@ use super::fixture::{Client, Home, body_of, code};
 use super::system_status_tests::{Household, household};
 use nemu_relay::handler::RequestPath;
 
-/// Both paths a client reaches Core on.
 const PATHS: [&str; 2] = ["local link", "relay"];
 
 fn path(home: &Home, name: &str) -> RequestPath {
@@ -58,7 +51,6 @@ async fn an_owner_sets_the_home_timezone_and_every_membership_reads_it_on_either
             "{name}"
         );
 
-        // The first timezone applies at once: there is no earlier period.
         let first = ask(
             &home,
             name,
@@ -71,7 +63,6 @@ async fn an_owner_sets_the_home_timezone_and_every_membership_reads_it_on_either
         let read = ask(&home, name, &member, json!({ "type": "getHomeTimezone" })).await;
         assert_eq!(body_of(read, "homeTimezone"), expected, "{name}");
 
-        // A change waits for the next midnight in the new timezone.
         let before = Utc::now();
         let changed = ask(
             &home,
@@ -146,7 +137,6 @@ async fn a_member_reads_the_home_location_but_only_an_owner_sets_it_rounded() {
             json!({ "location": null }),
             "{name}"
         );
-        // Clearing again changes nothing and still answers.
         let again = ask(&home, name, &owner, json!({ "type": "clearHomeLocation" })).await;
         assert_eq!(
             body_of(again, "homeLocation"),
@@ -244,7 +234,6 @@ async fn a_retried_write_returns_its_stored_reply_and_changes_nothing_again() {
         let tokyo = json!({ "type": "setHomeTimezone", "timezone": "Asia/Tokyo" });
         let pending = ask(&home, name, &owner, tokyo).await;
 
-        // The reply to the first write was lost; the client sends it again.
         let retried = home.ask_as(path(&home, name), &owner, "tz-1", london).await;
         assert_eq!(retried, first, "{name}");
         let read = ask(&home, name, &owner, json!({ "type": "getHomeTimezone" })).await;
@@ -286,19 +275,16 @@ async fn each_change_to_the_home_timezone_or_location_is_audited_with_its_owner(
 
     let sets = [
         json!({ "type": "setHomeTimezone", "timezone": "Europe/London" }),
-        // Unchanged: nothing to audit.
         json!({ "type": "setHomeTimezone", "timezone": "Europe/London" }),
         json!({ "type": "setHomeLocation", "latitude": 51.5, "longitude": -0.1 }),
         json!({ "type": "setHomeLocation", "latitude": 51.6, "longitude": -0.1 }),
         json!({ "type": "clearHomeLocation" }),
-        // Already clear: nothing to audit.
         json!({ "type": "clearHomeLocation" }),
     ];
     for action in sets {
         home.ask(&owner, action).await;
     }
 
-    // Newest first: this household's changes, then its pairings.
     let records = home.audit_records().await;
     let ours: Vec<(&str, &str)> = records
         .iter()
@@ -320,8 +306,6 @@ async fn each_change_to_the_home_timezone_or_location_is_audited_with_its_owner(
         ],
         "{records:#?}"
     );
-    // The audit log keeps a year of records, so it never says where the
-    // Home is: clearing the location withdraws it (story 54).
     let locations: Vec<(&Value, &Value)> = records
         .iter()
         .filter(|record| record["kind"] == "home_location_change")
@@ -402,8 +386,6 @@ async fn a_backup_restored_on_new_hardware_keeps_the_home_timezone_and_location(
     );
 }
 
-/// NEM-449: open clients re-read the Home timezone and location when a
-/// restore changes them, and only then.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_restore_that_changes_the_home_timezone_or_location_is_announced() {
@@ -440,15 +422,11 @@ async fn a_restore_that_changes_the_home_timezone_or_location_is_announced() {
         ["homeTimezoneChanged", "homeLocationChanged"]
     );
 
-    // Restoring the same backup again changes neither.
     let restored = home.ask_over_relay(&owner, import).await;
     assert_eq!(restored["type"], "historyBackupRestored", "{restored}");
     assert_eq!(home_settings_events(&mut events), Vec::<String>::new());
 }
 
-/// NEM-427: the backup and the Home both have an open timezone period, and
-/// the database allows only one. The Home's own timezone was set on purpose,
-/// so it stays.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_backup_restored_into_a_home_with_its_own_timezone_keeps_the_home_timezone() {
@@ -464,7 +442,6 @@ async fn a_backup_restored_into_a_home_with_its_own_timezone_keeps_the_home_time
         .await;
     assert_eq!(backup["type"], "historyBackup", "{backup}");
 
-    // The Home starts over with another timezone, opened after the backup.
     nemu_home::test_support::clear_home_timezone_and_location(&home.state.db).await;
     home.ask(
         &owner,
@@ -496,7 +473,6 @@ async fn a_backup_restored_into_a_home_with_its_own_timezone_keeps_the_home_time
     }
 }
 
-/// The `type` of each Home event sent since `events` subscribed.
 fn sent_events(events: &mut tokio::sync::broadcast::Receiver<DeviceEvent>) -> Vec<String> {
     std::iter::from_fn(|| events.try_recv().ok())
         .map(|event| {
@@ -542,7 +518,6 @@ async fn each_home_timezone_or_location_change_is_announced_to_open_clients() {
             "{name}"
         );
 
-        // A write that changes nothing has nothing to announce.
         ask(&home, name, &owner, timezone).await;
         ask(&home, name, &owner, clear).await;
         assert_eq!(sent_events(&mut events), Vec::<String>::new(), "{name}");

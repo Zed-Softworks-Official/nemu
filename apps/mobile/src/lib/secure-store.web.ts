@@ -1,12 +1,5 @@
 import type { SecureKeyValueStore } from '~/lib/secure-store'
 
-/**
- * expo-secure-store has no synchronous reads in a browser, so the web
- * target, used only to check mobile screens during development, keeps
- * credentials in localStorage. The dashboard is the shipped web client;
- * a production web build of this app refuses to start rather than keep
- * Access Client keys where any script on the origin can read them.
- */
 export function createDevWebStore(
     storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>,
     { dev }: { dev: boolean }
@@ -23,7 +16,6 @@ export function createDevWebStore(
     }
 }
 
-/** Unused on the web; kept so callers share one import with the phone. */
 export const KEY_OPTIONS = {}
 
 const store = createDevWebStore(globalThis.localStorage, { dev: __DEV__ })

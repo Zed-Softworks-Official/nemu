@@ -38,8 +38,6 @@ const convex = new ConvexReactClient(
     env.EXPO_PUBLIC_CONVEX_URL.replace(/\/$/, '')
 )
 
-// Sealed envelopes only (ADR-0001): RelayTransport seals every request with
-// this phone's Access Client keys from the secure store.
 const relayApi: RelayApi = {
     send: api.relay.send,
     responses: api.relay.responses,
@@ -47,8 +45,6 @@ const relayApi: RelayApi = {
     membership: api.relay.membership,
 }
 
-// Restore a Home lists Cloud backups and asks Convex for a one-time
-// download grant for the new Controller; the key never goes through Convex.
 const cloudBackupApi: CloudBackupApi = {
     listForHome: api.cloudBackups.listForHome,
     listMine: api.cloudBackups.listMine,
@@ -68,7 +64,6 @@ function AccountHomeSession(props: { children: React.ReactNode }) {
     const { userId } = useAuth()
     const accountId = userId ?? 'signed-out'
     return (
-        // Stores and the connection belong to one Account.
         <AccountHomes accountId={accountId} key={accountId}>
             {props.children}
         </AccountHomes>
@@ -79,7 +74,6 @@ function AccountHomes(props: { accountId: string; children: React.ReactNode }) {
     const { accountId } = props
     const { isAuthenticated } = useConvexAuth()
     const { getToken } = useAuth()
-    // Read at pairing time. A changed token getter must not restart pairing.
     const getTokenRef = useRef(getToken)
     getTokenRef.current = getToken
 
@@ -118,12 +112,6 @@ function AccountHomes(props: { accountId: string; children: React.ReactNode }) {
             lastHostStore: createSecureLastHostStore(accountId),
             updateMemoryStore: createSecureUpdateMemoryStore(accountId),
             browseLan: browseMdns,
-            // Local pairing (ADR-0039) on the WebSocket Local link
-            // (ADR-0044): the Controller proves itself with the key its
-            // Controller ID derives from, this phone proves its Account with
-            // a `nemu-pairing` Clerk token. The Controller decides whether
-            // this pairs an Owner's or a Member's new phone, accepts an
-            // Invitation or makes the first Owner.
             pairOnLink: async (home, link, staging, progress) => {
                 await pairOverLocalLink(link, {
                     ...progress,

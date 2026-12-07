@@ -1,4 +1,3 @@
-/** Reading values out of an attribute snapshot. */
 import { type AttributeSnapshot, attributeKey } from '../attributes.ts'
 import {
     ATTR_DEVICE_TYPE_LIST,
@@ -16,7 +15,6 @@ export function attr(
     return snapshot[attributeKey(endpoint, cluster, attribute)]
 }
 
-/** A struct field by field ID (`"0"`) or by one of its names. */
 export function structField(
     value: unknown,
     fieldId: number,
@@ -40,7 +38,6 @@ export function asText(value: unknown): string | undefined {
     return typeof value === 'string' ? value.trim() : undefined
 }
 
-/** Every endpoint other than the root, ascending. */
 export function listEndpoints(snapshot: AttributeSnapshot): number[] {
     const endpoints = new Set<number>()
     for (const key of Object.keys(snapshot)) {

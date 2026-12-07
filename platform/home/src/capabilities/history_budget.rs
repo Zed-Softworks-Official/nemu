@@ -1,6 +1,3 @@
-//! History budget, physical usage, and the hard free-space floor.
-//!
-//! Readable History stays on the Controller. These figures are not written to Convex.
 
 #![expect(
     clippy::redundant_field_names,
@@ -18,9 +15,6 @@ use crate::state::DbPool;
 
 pub(crate) const GIB: u64 = 1024 * 1024 * 1024;
 
-/// Relations whose `pg_total_relation_size` counts as History. Absent names are ignored.
-/// Indexes and partitions are included by `pg_total_relation_size` on each parent.
-/// Future rollup, Meter-epoch, and designation tables are queried when present.
 pub(crate) const HISTORY_RELATIONS: &[&str] = &[
     "capability_observations",
     "capability_observation_keys",
@@ -147,7 +141,6 @@ pub(crate) fn default_budget_bytes(filesystem_total_bytes: u64) -> u64 {
     filesystem_total_bytes.saturating_div(10).min(2 * GIB)
 }
 
-/// Hard free-space floor. `updater_required_bytes` defaults to 0 until an updater reports a requirement.
 pub(crate) fn free_space_floor(filesystem_total_bytes: u64, updater_required_bytes: u64) -> u64 {
     let fifteen_percent = filesystem_total_bytes.saturating_mul(15) / 100;
     fifteen_percent.max(8 * GIB).max(updater_required_bytes)
@@ -269,9 +262,6 @@ pub(crate) fn history_budget_view(
     }
 }
 
-/// Where PostgreSQL keeps its data: the host's configured directory, else
-/// the one PostgreSQL reported once on the existing pool. The live floor
-/// check and the budget API both read it.
 pub(crate) struct PostgresDataDir {
     configured: Option<std::path::PathBuf>,
     reported: std::sync::OnceLock<std::path::PathBuf>,
@@ -305,7 +295,6 @@ impl PostgresDataDir {
         let _ = self.reported.set(path);
     }
 
-    /// Asks PostgreSQL for its data directory, unless it is already known.
     fn learn(&self, conn: &mut PgConnection) -> QueryResult<()> {
         if self.is_known() {
             return Ok(());
@@ -330,7 +319,6 @@ impl PostgresDataDir {
     }
 }
 
-/// A failed measurement does not block admission.
 pub(crate) fn disk_floor_from_stats(measurement: Result<FilesystemUsage, Unavailable>) -> bool {
     match measurement {
         Ok(stats) => admission_blocked(stats.free_bytes, free_space_floor(stats.total_bytes, 0)),
@@ -345,8 +333,6 @@ pub(crate) fn live_disk_floor_breached(data_dir: &PostgresDataDir) -> bool {
     disk_floor_from_stats(data_dir.usage())
 }
 
-/// Reads `data_directory` once on the Home's control pool. Admission never
-/// calls this.
 pub async fn resolve_data_directory(home: &crate::Home) -> Result<(), String> {
     let data_dir = home.capabilities.postgres_data_dir();
     if data_dir.is_known() {
@@ -367,7 +353,6 @@ pub async fn load_snapshot(home: &crate::Home) -> Result<BudgetSnapshot, String>
         .map_err(|error| error.to_string())?
 }
 
-/// History usage alone, which needs no disk reading.
 pub(crate) async fn history_usage(home: &crate::Home) -> Result<u64, String> {
     let conn = home.db.get().await.map_err(|error| error.to_string())?;
     let rows = conn

@@ -1,4 +1,3 @@
-/** Attribute snapshots shared by the Mapping tests. */
 import type { AttributeSnapshot } from '../attributes.ts'
 import {
     DEVICE_TYPE_AGGREGATOR,
@@ -8,14 +7,9 @@ import {
     DEVICE_TYPE_ROOT_NODE,
 } from './clusters.ts'
 
-/** A Descriptor DeviceTypeList as the Rust adapter decoded it (field IDs). */
 export const deviceTypes = (...types: number[]) =>
     types.map((deviceType) => ({ '0': deviceType, '1': 1 }))
 
-/**
- * The harness plug as the matter.js session reports it: struct fields by name,
- * an outlet on endpoint 1 and an electrical sensor on endpoint 2.
- */
 export const HARNESS_PLUG: AttributeSnapshot = {
     '0/29/0': [{ deviceType: DEVICE_TYPE_ROOT_NODE, revision: 5 }],
     '0/40/1': 'Nemu Harness',
@@ -30,7 +24,6 @@ export const HARNESS_PLUG: AttributeSnapshot = {
     '2/145/1': { energy: 1_500_000 },
 }
 
-/** The Rust adapter's `folds_energy_onto_single_plug` case. */
 export const PLUG_WITH_AGGREGATOR_METER: AttributeSnapshot = {
     '0/29/0': deviceTypes(DEVICE_TYPE_ROOT_NODE),
     '0/40/3': 'Smart Plug',
@@ -40,7 +33,6 @@ export const PLUG_WITH_AGGREGATOR_METER: AttributeSnapshot = {
     '2/6/0': true,
 }
 
-/** The Rust adapter's `bulb_attrs`. */
 export const BULB: AttributeSnapshot = {
     '0/29/0': deviceTypes(DEVICE_TYPE_ROOT_NODE),
     '0/40/3': 'Bulb A19',
@@ -49,10 +41,6 @@ export const BULB: AttributeSnapshot = {
     '1/8/0': 180,
 }
 
-/**
- * The harness light as the matter.js session reports it: a color-temperature
- * light at level 100 and 250 mireds, with the Device's own limits.
- */
 export const HARNESS_LIGHT: AttributeSnapshot = {
     '0/29/0': [{ deviceType: DEVICE_TYPE_ROOT_NODE, revision: 5 }],
     '0/40/1': 'Nemu Harness',
@@ -70,7 +58,6 @@ export const HARNESS_LIGHT: AttributeSnapshot = {
     '1/768/16396': 400,
 }
 
-/** The Rust adapter's `strip_attrs`: three outlets and an aggregator meter. */
 export const STRIP: AttributeSnapshot = {
     '0/29/0': deviceTypes(DEVICE_TYPE_ROOT_NODE),
     '0/40/1': 'Acme',
@@ -89,7 +76,6 @@ export const STRIP: AttributeSnapshot = {
     '4/6/0': false,
 }
 
-/** The harness strip as the matter.js session reports it: two outlets. */
 export const HARNESS_STRIP: AttributeSnapshot = {
     '0/29/0': [{ deviceType: DEVICE_TYPE_ROOT_NODE, revision: 5 }],
     '0/40/1': 'Nemu Harness',

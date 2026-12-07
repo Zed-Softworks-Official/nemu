@@ -1,15 +1,9 @@
-// The sliding replay window for per-Access Client counters. Twin of Core's
-// `relay_crypto::replay`: the highest accepted counter plus a bitmap of the
-// 64 counters ending at it. Counters start at 1.
-
 export const REPLAY_WINDOW_SIZE = 64
 
 const WINDOW_MASK = (1n << 64n) - 1n
 
 export type ReplayWindow = {
-    /** Highest accepted counter, or 0 when nothing has been accepted. */
     readonly highest: number
-    /** Bit `i` is set when counter `highest - i` has been accepted. */
     readonly seen: bigint
 }
 
@@ -21,11 +15,6 @@ export type ReplayResult =
     | { ok: true; window: ReplayWindow }
     | { ok: false; reason: ReplayRejection }
 
-/**
- * Returns the window after accepting `counter`, or why it is refused. The
- * input window never changes, so a caller commits the result only once the
- * rest of its checks pass.
- */
 export function acceptCounter(
     window: ReplayWindow,
     counter: number

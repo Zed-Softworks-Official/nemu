@@ -1,19 +1,3 @@
-/**
- * Reads the node IDs out of the Rust adapter's fabric file,
- * `controller-state.bin`. The `matter-controller` crate (0.7) wrote it as one
- * Matter TLV structure:
- *
- * ```text
- * root:   Structure { C0: version, C1: Array[fabric] }
- * fabric: Structure { ..., C5: Array[device], ... }
- * device: Structure { C0: node_id, ... }
- * ```
- *
- * Only the Device node IDs are read. The file also holds the old fabric's
- * private keys; nothing else here is kept or logged.
- */
-
-/** A decoded TLV element: its context tag (if any) and value. */
 interface Element {
     tag: number | undefined
     value: Value
@@ -119,10 +103,6 @@ function member(container: Value, tag: number): Value | undefined {
     return container.find((element) => element.tag === tag)?.value
 }
 
-/**
- * The node IDs of every Device on every fabric in the file, as decimal
- * strings. Throws on a file that isn't this TLV layout.
- */
 export function rustFabricNodeIds(bytes: Uint8Array): string[] {
     const reader = new Reader(bytes)
     const root = reader.element()

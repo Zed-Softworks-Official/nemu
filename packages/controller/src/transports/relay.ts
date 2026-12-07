@@ -30,20 +30,13 @@ import {
     type RelayAcknowledgeRef,
 } from './relay-acknowledge.ts'
 
-/**
- * A response or push in the mailbox, as `relay:responses` returns it. Its
- * `kind` shares the mailbox's validator, so the type allows `request`.
- */
 type RelayToClientDoc = {
     _id: string
     kind: 'request' | 'response' | 'push'
     sealed: SealedResponse | SealedPush
 }
 
-/** The Convex Relay functions (NEM-128): sealed envelopes only. */
 export type RelayApi = {
-    // Return type is intentionally loose so generated Convex Id<"relayMessages">
-    // (and similar) assign without casts at the app boundary.
     send: FunctionReference<
         'mutation',
         'public',
@@ -57,11 +50,6 @@ export type RelayApi = {
         RelayToClientDoc[]
     >
     acknowledge: RelayAcknowledgeRef
-    /**
-     * The caller's signed Membership routing projection (NEM-133). Never
-     * trusted as returned: the transport verifies it against the pinned
-     * Controller key.
-     */
     membership: FunctionReference<
         'query',
         'public',
@@ -75,13 +63,7 @@ type RelayMailboxOptions = {
     api: RelayApi
     controllerId: string
     keyStore: AccessClientKeyStore
-    /**
-     * How long a read of the signed Membership routing projection stays
-     * fresh before a request re-reads it. A send Convex refuses for want of
-     * an active Membership always re-reads it.
-     */
     membershipRefreshMs?: number
-    /** How long `connect()` waits for Convex to be reachable. */
     connectTimeoutMs?: number
 }
 
@@ -95,15 +77,8 @@ function relayDisconnected(): ApiError {
     )
 }
 
-/** Convex refuses `relay:send` with this when the projection is not active. */
 const NO_MEMBERSHIP_CODE = 'no_membership'
 
-/**
- * The Relay as a carrier: Convex mailbox functions that hold sealed
- * envelopes (ADR-0001). Convex sees only the clear header. Its routing
- * rests on the signed Membership routing projection, which this carrier
- * reads and applies once it verifies against the pinned Controller key.
- */
 class RelayMailboxCarrier implements EnvelopeCarrier {
     readonly mode = 'relay' as const
 
@@ -113,7 +88,6 @@ class RelayMailboxCarrier implements EnvelopeCarrier {
     private readonly keyStore: AccessClientKeyStore
     private readonly membershipRefreshMs: number
     private readonly connectTimeoutMs: number
-    /** When the projection was last read, in ms; never at first. */
     private membershipReadAt = Number.NEGATIVE_INFINITY
 
     constructor(options: RelayMailboxOptions) {
@@ -125,10 +99,6 @@ class RelayMailboxCarrier implements EnvelopeCarrier {
         this.connectTimeoutMs = options.connectTimeoutMs ?? 5_000
     }
 
-    /**
-     * Resolves once Convex's socket is up. Convex queues work while offline,
-     * so without this a phone with no network would report Relay as connected.
-     */
     async open(closed: AbortSignal): Promise<void> {
         if (this.isReady()) return
         await new Promise<void>((resolve, reject) => {
@@ -160,12 +130,6 @@ class RelayMailboxCarrier implements EnvelopeCarrier {
         return relayDisconnected()
     }
 
-    /**
-     * Reads the signed Membership routing projection and applies what it
-     * says once it verifies against the pinned Controller key: a newer
-     * identity epoch is saved, an ended Membership throws
-     * `membership_ended`. Anything unverifiable changes nothing.
-     */
     async current(
         record: AccessClientRecord,
         { force = false }: { force?: boolean } = {}
@@ -198,7 +162,6 @@ class RelayMailboxCarrier implements EnvelopeCarrier {
         return next
     }
 
-    /** Sends a sealed request, explaining a refusal for want of a Membership. */
     async send(
         record: AccessClientRecord,
         sealed: SealedRequest,
@@ -211,8 +174,6 @@ class RelayMailboxCarrier implements EnvelopeCarrier {
             )
         } catch (error) {
             if (convexErrorCode(error) !== NO_MEMBERSHIP_CODE) throw error
-            // Convex says this Account has no active Membership here. Only
-            // the Controller's signature can say it ended.
             await this.current(record, { force: true })
             throw new ApiError(
                 NO_MEMBERSHIP_CODE,
@@ -238,11 +199,6 @@ class RelayMailboxCarrier implements EnvelopeCarrier {
     }
 }
 
-/**
- * The envelope client over the Relay mailbox. It has no way to send a
- * Matter pairing code or Wi-Fi credentials (ADR-0034's interim limit,
- * until NEM-98). Capability snapshots use the same messages as LAN.
- */
 export class RelayTransport extends EnvelopeClient {
     constructor(options: RelayTransportOptions) {
         const {
@@ -266,7 +222,6 @@ export class RelayTransport extends EnvelopeClient {
     }
 }
 
-/** Stops waiting for a send that Convex is holding. */
 async function settleBy(sent: Promise<unknown>, deadline: number) {
     let timer: ReturnType<typeof setTimeout> | undefined
     try {
@@ -286,7 +241,6 @@ async function settleBy(sent: Promise<unknown>, deadline: number) {
 
 const convexErrorSchema = z.object({ data: z.object({ code: z.string() }) })
 
-/** The `code` a ConvexError carries in its data, if any. */
 function convexErrorCode(error: unknown): string | null {
     const parsed = convexErrorSchema.safeParse(error)
     return parsed.success ? parsed.data.data.code : null

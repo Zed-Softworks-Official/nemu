@@ -1,9 +1,3 @@
-//! Local links (ADR-0044): the app's WebSocket and the browser's WebRTC data
-//! channel. Each carries the messages of [`nemu_relay::link`] to the sealed
-//! handler as Local link requests, which prove Presence. A link counts only
-//! inside the Home network ([`nemu_local_link::same_home_network`]): a link
-//! whose message arrives from outside it is closed unanswered, so its client
-//! falls back to the Relay.
 
 mod webrtc;
 mod ws;
@@ -22,33 +16,17 @@ pub(crate) use webrtc::OfferRefused;
 pub use webrtc::{LocalLinks, endpoint_config};
 pub use ws::routes;
 
-/// Requests one link may have in flight. Past this the link is read no
-/// further until one finishes. Replies queue unbounded, so a finished
-/// request never waits on the link it is answering.
 const IN_FLIGHT_PER_LINK: usize = 8;
-/// A link its client sends nothing on for this long is closed. Only the
-/// client's messages move it: Core's replies and pushes do not.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
-/// A message the link has not taken in this long closes it, as to a peer
-/// that stopped reading.
 const SEND_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// One Local link, whatever carries it.
 trait Carrier: Send {
-    /// The next whole message, or `None` once the link has closed.
     fn recv(&mut self) -> impl Future<Output = Option<Vec<u8>>> + Send;
     fn send(&mut self, message: Vec<u8>) -> impl Future<Output = Result<(), ()>> + Send;
-    /// Whether a message arriving now came from the Home network; otherwise
-    /// the link is closed.
     fn on_home_network(&self) -> impl Future<Output = bool> + Send;
-    /// The link now carries an Access Client's requests, and counts against
-    /// that Access Client's limit instead of whatever limited it before.
     fn claimed(&mut self) {}
 }
 
-/// Serves one link until it closes. Requests run concurrently, and each
-/// reply goes back on the link it came from. Pushes for Access Clients
-/// whose pushes go down this link are sent as they arrive.
 async fn serve(relay: RelayState, mut carrier: impl Carrier) {
     let (link, mut pushes) = relay.open_links.open();
     let in_flight = Arc::new(Semaphore::new(IN_FLIGHT_PER_LINK));
@@ -95,7 +73,6 @@ async fn serve(relay: RelayState, mut carrier: impl Carrier) {
     }
 }
 
-/// Whether the link took `message` within [`SEND_TIMEOUT`].
 async fn sent(carrier: &mut impl Carrier, message: Vec<u8>) -> bool {
     matches!(
         timeout(SEND_TIMEOUT, carrier.send(message)).await,
@@ -108,13 +85,10 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    /// A link whose messages come from `home_network` or not, recording what
-    /// Core sends back.
     struct FakeCarrier {
         inbox: mpsc::UnboundedReceiver<Vec<u8>>,
         sent: mpsc::UnboundedSender<Vec<u8>>,
         home_network: bool,
-        /// Sends never finish, as to a peer that stopped reading.
         stalled: bool,
     }
 
@@ -166,7 +140,6 @@ mod tests {
         )
     }
 
-    /// A message Core answers without a database: an unknown handshake.
     const ANSWERED: &[u8] = br#"{"type":"handshake","message":{"type":"nope"}}"#;
 
     #[tokio::test(start_paused = true)]

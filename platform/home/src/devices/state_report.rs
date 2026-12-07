@@ -1,4 +1,3 @@
-//! Device state reports, as an adapter hands them to the Home.
 
 use chrono::Utc;
 use serde_json::{Value as JsonValue, json};
@@ -10,10 +9,6 @@ use crate::diagnostics::{self, DiagnosticKind, DiagnosticWrite};
 use crate::events::DeviceEvent;
 use crate::state::Home;
 
-/// Records the state `device` reported: it confirms the Commands sent to the
-/// Device, publishes a Device state change for each changed field, and tells
-/// connected clients. A `retained` report is one the broker replayed, so it
-/// confirms nothing.
 pub async fn record_state(home: &Home, device: &Device, state: JsonValue, retained: bool) {
     let chain_depth = if retained {
         0

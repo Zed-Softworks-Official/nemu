@@ -1,6 +1,3 @@
-//! HPKE base mode (RFC 9180) for one suite only:
-//! DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20-Poly1305
-//! (`kem_id` 0x0020, `kdf_id` 0x0001, `aead_id` 0x0003).
 
 use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, KeyInit as AeadKeyInit, Nonce};
@@ -21,7 +18,6 @@ pub(crate) const NONCE_LEN: usize = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum HpkeError {
-    /// The X25519 shared secret was all zeros (a low-order public key).
     #[error("invalid_public_key")]
     InvalidPublicKey,
     #[error("decrypt_failed")]
@@ -53,12 +49,10 @@ fn labeled_expand(suite_id: &[u8], prk: &[u8; 32], label: &[u8], info: &[u8], ou
         .expect("HPKE never asks for more than 255 blocks");
 }
 
-/// X25519 public key for a secret key.
 pub fn public_key(secret_key: &[u8; 32]) -> [u8; 32] {
     MontgomeryPoint::mul_base_clamped(*secret_key).to_bytes()
 }
 
-/// RFC 9180 section 7.1.3 `DeriveKeyPair` for X25519.
 pub(crate) fn derive_key_pair(ikm: &[u8]) -> ([u8; 32], [u8; 32]) {
     let dkp_prk = labeled_extract(KEM_SUITE_ID, b"", b"dkp_prk", ikm);
     let mut secret_key = [0u8; 32];
@@ -90,7 +84,6 @@ fn extract_and_expand(dh: &[u8; 32], kem_context: &[u8]) -> [u8; 32] {
     shared_secret
 }
 
-/// An HPKE encryption context (RFC 9180 section 5.2).
 pub struct Context {
     key: [u8; KEY_LEN],
     base_nonce: [u8; NONCE_LEN],
@@ -156,14 +149,12 @@ impl Context {
         ciphertext
     }
 
-    /// The sequence number only advances when the ciphertext opens.
     pub(crate) fn open(&mut self, aad: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>, HpkeError> {
         let plaintext = aead_open(&self.key, &self.nonce(), aad, ciphertext)?;
         self.seq += 1;
         Ok(plaintext)
     }
 
-    /// RFC 9180 section 5.3 secret export.
     pub(crate) fn export(&self, exporter_context: &[u8], out: &mut [u8]) {
         labeled_expand(
             HPKE_SUITE_ID,
@@ -175,7 +166,6 @@ impl Context {
     }
 }
 
-/// `SetupBaseS` with a random ephemeral key.
 pub(crate) fn setup_base_sender(
     recipient_public_key: &[u8; 32],
     info: &[u8],
@@ -185,7 +175,6 @@ pub(crate) fn setup_base_sender(
     setup_base_sender_with_ikm(recipient_public_key, info, &ikm)
 }
 
-/// `SetupBaseS` with the ephemeral key derived from `ikm_e`, for wire vectors.
 pub fn setup_base_sender_with_ikm(
     recipient_public_key: &[u8; 32],
     info: &[u8],
@@ -200,7 +189,6 @@ pub fn setup_base_sender_with_ikm(
     Ok((enc, Context::key_schedule(&shared_secret, info)))
 }
 
-/// `SetupBaseR`.
 pub(crate) fn setup_base_receiver(
     enc: &[u8; 32],
     recipient_secret_key: &[u8; 32],
@@ -214,7 +202,6 @@ pub(crate) fn setup_base_receiver(
     Ok(Context::key_schedule(&shared_secret, info))
 }
 
-/// ChaCha20-Poly1305 with an explicit nonce, for keys exported from a context.
 pub(crate) fn aead_seal(
     key: &[u8; KEY_LEN],
     nonce: &[u8; NONCE_LEN],

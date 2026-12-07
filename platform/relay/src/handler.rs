@@ -1,26 +1,3 @@
-//! Core's handler for sealed requests (ADR-0001, NEM-129, ADR-0044).
-//!
-//! A request arrives as a [`SealedRequest`] on a [`RequestPath`]: the Relay
-//! mailbox or a Local link. The path only decides which actions may run
-//! ([`dispatch::parse_action`]); everything else is the same on both. Before
-//! anything is decrypted, [`open_request`] rejects, in order: a wrong Home, a
-//! retired identity epoch, an expired envelope (60 seconds of clock skew), an
-//! unknown or tombstoned Access Client, a bad signature, and a counter that
-//! is outside the window or already seen. The handler then persists the
-//! Access Client's replay window, runs the action as that Access Client, and
-//! seals and signs the reply with the key exported from the request.
-//!
-//! Every write's reply is stored under `(accessClientId, requestId)` for 24
-//! hours, so a retry returns it without running again; a different body
-//! under the same requestId is refused. Reads store nothing.
-//!
-//! A request refused before decryption is still answered, sealed to the
-//! request's own HPKE encapsulation and signed, so the Access Client learns
-//! why (pair again, re-address to the current epoch, or move its counter
-//! past the window) and nobody else can read the answer. Every reply binds
-//! the request exactly as received, so a reply to a request Convex rewrote
-//! never answers the one its Access Client sent. A malformed envelope, one
-//! for another Controller, or one with a bad signature is dropped.
 
 use chrono::{DateTime, Utc};
 use serde_json::{Value as JsonValue, json};
@@ -46,19 +23,13 @@ use nemu_home::relay_crypto::envelope::{
 use nemu_home::relay_requests::{self, Claim};
 use nemu_protocol::relay_error;
 
-/// The path a sealed request arrived on. A push for its Access Client goes
-/// down an open Local link if it has one, otherwise over the Relay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RequestPath {
-    /// A direct connection over the Home network.
     LocalLink(LocalLinkId),
-    /// The Relay mailbox in a Convex deployment, which its reply and pushes
-    /// go back through (ADR-0045).
     Relay(ConvexDeployment),
 }
 
 impl RequestPath {
-    /// The Relay mailbox in production Convex.
     pub const RELAY: Self = Self::Relay(ConvexDeployment::Production);
 
     pub fn is_relay(self) -> bool {
@@ -66,11 +37,6 @@ impl RequestPath {
     }
 }
 
-/// Handles one sealed request that arrived on `path`. Returns the sealed
-/// reply to send back on it, or `None` when the request is dropped. On a
-/// Local link, the first Access Client authenticated on it claims the link,
-/// and a client past its link limit has the link closed and the request
-/// dropped.
 pub async fn handle_sealed_request(
     state: &RelayState,
     path: RequestPath,
@@ -79,22 +45,16 @@ pub async fn handle_sealed_request(
     match handle(state, path, sealed).await {
         Ok(reply) => reply,
         Err(error) => {
-            // The error never carries envelope contents.
             warn!(%error, "relay request failed");
             reply_without_opening(state, sealed, &internal_error())
         }
     }
 }
 
-/// Handles one pairing handshake message that arrived on `path`, from a
-/// client with no Access grant yet, and returns the reply. It isn't sealed,
-/// and runs only on a Local link ([`crate::handshake`]).
 pub async fn handle_handshake(state: &RelayState, path: RequestPath, message: &[u8]) -> JsonValue {
     crate::handshake::handle(state, path, message).await
 }
 
-/// How stale an Access Client's last-seen time may get before a request
-/// moves it, so a busy client doesn't write it on every request.
 const LAST_SEEN_RESOLUTION: chrono::Duration = chrono::Duration::minutes(5);
 
 struct Caller {
@@ -111,8 +71,6 @@ async fn handle(
     let identity_epoch = current_identity_epoch(&state.home).await?;
     let now_ms = u64::try_from(Utc::now().timestamp_millis()).unwrap_or(0);
 
-    // Looked up first because `open_request` takes the answer; it is used
-    // only after the Home, epoch, and expiry checks pass.
     let (status, caller) = lookup(state, &sealed.header.access_client_id).await?;
     let window = match &caller {
         Some(caller) => relay_requests::load_window(&state.home.db, caller.id).await?,
@@ -143,7 +101,6 @@ async fn handle(
         return Ok(None);
     };
     if !relay_requests::accept_counter(&state.home.db, caller.id, opened.header.counter).await? {
-        // Another delivery of this request took its counter first.
         return Ok(None);
     }
     if let RequestPath::LocalLink(link) = path {
@@ -177,8 +134,6 @@ async fn handle(
     Ok(seal(state, sealed, &opened.keys, &reply))
 }
 
-/// The Access Client's status for `open_request`, and the caller to run its
-/// action as. Tombstones (NEM-127) win over a live row.
 async fn lookup(
     state: &RelayState,
     access_client_id: &str,
@@ -193,8 +148,6 @@ async fn lookup(
     let Some((access_client, member)) = find_access_client(&state.home.db, id).await? else {
         return Ok((AccessClientStatus::Unknown, None));
     };
-    // Same caller as over LAN, so every handler authorizes it the same way.
-    // The role is read from the Membership on every request.
     let last_seen_at = access_client.last_seen_at;
     let auth = AuthenticatedClient {
         access_client_id: access_client.id,
@@ -211,7 +164,6 @@ async fn lookup(
     ))
 }
 
-/// Runs the action, answering a write's retry from its stored outcome.
 async fn run(
     state: &RelayState,
     caller: &Caller,
@@ -244,8 +196,6 @@ async fn run(
         Claim::Retry(Some(stored)) => {
             serde_json::from_str(&stored).map_err(|e| format!("stored outcome unreadable: {e}"))
         }
-        // A Command's outcome lives in the Command ledger, which answers its
-        // retry without dispatching again.
         Claim::Retry(None) if action.is_command() => {
             Ok(dispatch::dispatch(state, &caller.auth, path, request, &ledger_id, action).await)
         }
@@ -272,7 +222,6 @@ async fn run(
     }
 }
 
-/// The reply to a request refused before decryption, or `None` to drop it.
 fn rejection_reply(
     rejection: RelayRejection,
     identity_epoch: u64,
@@ -280,10 +229,6 @@ fn rejection_reply(
 ) -> Option<JsonValue> {
     let pair_again = "This device is no longer paired with this Home. Pair it again at home.";
     let (code, message, details) = match rejection {
-        // Not ours, or not a request: nothing to answer. A bad signature is
-        // not answered either: anyone can flip a byte in the mailbox, so the
-        // Access Client could not tell whose mistake it was, and a signed
-        // refusal must never be something Convex can earn for it.
         RelayRejection::Malformed
         | RelayRejection::WrongController
         | RelayRejection::MismatchedHeader
@@ -325,7 +270,6 @@ fn internal_error() -> JsonValue {
     )
 }
 
-/// Seals `reply` to `request`, bound to it exactly as received.
 fn seal(
     state: &RelayState,
     request: &SealedRequest,
@@ -341,7 +285,6 @@ fn seal(
     .ok()
 }
 
-/// Seals `reply` to a request that was not opened.
 fn reply_without_opening(
     state: &RelayState,
     sealed: &SealedRequest,

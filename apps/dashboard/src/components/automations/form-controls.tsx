@@ -14,7 +14,6 @@ import {
 import { cn } from '@nemu/ui/lib/utils'
 import { type ComponentProps, type ReactNode, useId } from 'react'
 
-/** A labelled control in the editor's grid. */
 export function LabeledField({
     label,
     children,
@@ -55,10 +54,6 @@ export function SelectField({
         <LabeledField label={label}>
             {(id) => (
                 <Select
-                    // Inside a form, Radix mirrors the value into a hidden
-                    // select. When the value and options change together, that
-                    // select reports '' before its new options arrive. No
-                    // option is '', so that report is never a choice.
                     onValueChange={(next) => {
                         if (next !== '') onChange(next)
                     }}
@@ -153,7 +148,6 @@ export function WeekdayPicker({
     )
 }
 
-/** A bordered group with a legend, read by assistive tech as one part. */
 export function PartFieldset({
     legend,
     onRemove,

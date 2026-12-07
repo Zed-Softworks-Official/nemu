@@ -68,7 +68,6 @@ describe('ControllerConnection for a selected Home', () => {
             devices.map((device) => device.id),
             ['lamp']
         )
-        // Home A's keys, never Home B's.
         assert.deepEqual(home.presentedAccessClientIds.at(-1), 'client-a')
     })
 
@@ -239,8 +238,6 @@ describe('ControllerConnection for a selected Home', () => {
         await connection.start()
         assert.equal(connection.getStatus().mode, 'relay')
 
-        // The Controller revoked this Access Client; the Local link's first
-        // watch sees it, and later upgrades must not attach without keys.
         home.lanReachable = true
         home.revokeAccessClient('client-a')
         await new Promise((resolve) => setTimeout(resolve, 30))
@@ -360,7 +357,6 @@ function held(): Held {
     return { wait, release }
 }
 
-/** Connectors whose steps a test can hold, over one fake Controller. */
 function slowSession(home: FakeController) {
     const fake = fakeControllerConnectors(home)
     const steps: {
@@ -404,7 +400,6 @@ function slowSession(home: FakeController) {
         }),
         connectors,
         reprobeIntervalMs,
-        // On the Relay, every tick tries a Local link.
         localLinkRetryMs: 0,
     })
     return { connection, steps }
@@ -640,7 +635,6 @@ describe('Leaving a Home and Access Client revocation', () => {
             return new FakeController({
                 controllerId: HOME_A,
                 lanReachable: mode === 'lan',
-                // This Membership's phone and browser, and another Member.
                 acceptedAccessClients: ['phone', 'browser'],
                 otherMembershipAccessClients: ['someone-else'],
             })

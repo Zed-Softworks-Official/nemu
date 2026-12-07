@@ -666,7 +666,6 @@ describe('Automation replies (NEM-410)', () => {
             ...body,
             timezone: null,
         })
-        // NEM-451: the Home timezone the banners show times in.
         const { timezone: _, ...without } = body
         assert.equal(controllerReplySchema.safeParse(without).success, false)
     })

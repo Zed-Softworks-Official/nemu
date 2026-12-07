@@ -1,12 +1,3 @@
-//! First install of a Release on a Home that has no Updater yet.
-//!
-//! The installer runs this before the stack starts, so a Home is on a signed
-//! Release from its first boot (ADR-0033). There is nothing running to
-//! snapshot or health-gate: the stack files, digests, and Updater binary of
-//! the channel's verified manifest are laid down, and the installer then
-//! starts the stack. A Home that already stores a Platform version is left
-//! alone; it updates through the daemon, not through the installer.
-
 use std::path::Path;
 
 use ed25519_dalek::VerifyingKey;
@@ -20,9 +11,9 @@ use crate::{ReleaseChannel, read_stored_release, verify_manifest, write_stored_r
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BootstrapOutcome {
-    /// The channel's Release was laid down.
-    Installed { platform_version: String },
-    /// The Home already had a Release. Nothing was changed.
+    Installed {
+        platform_version: String,
+    },
     AlreadyInstalled {
         platform_version: String,
         channel: ReleaseChannel,
@@ -50,9 +41,6 @@ impl From<InstallError> for BootstrapError {
     }
 }
 
-/// Lays down the verified Release of `channel` on a Home with no Release.
-///
-/// The key is the Home's pin when one exists, otherwise `release_key`.
 pub fn bootstrap(
     controller_dir: &Path,
     channel: ReleaseChannel,

@@ -1,13 +1,8 @@
-//! The clients' Home timezone list (`@nemu/controller/timezones`, generated
-//! into `timezone-data.ts`) is a fixed tzdata snapshot; this Controller
-//! checks saved names against chrono-tz's own (NEM-439). Fails when either moves on and a name the clients offer
-//! would be refused.
 
 use nemu_home::home_timezone;
 
 const CLIENT_LIST: &str = include_str!("../../../packages/controller/src/timezone-data.ts");
 
-/// The quoted names in the `IANA_TIMEZONES` array.
 fn listed_names() -> Vec<String> {
     let from = CLIENT_LIST
         .find("export const IANA_TIMEZONES")

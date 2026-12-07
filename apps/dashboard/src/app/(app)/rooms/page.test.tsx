@@ -25,7 +25,6 @@ const LAMP: Device = {
     state: { state: 'ON' },
 }
 
-/** In the Office, with one outlet explicitly assigned to the Living Room. */
 const STRIP: Device = {
     id: 'strip',
     name: 'Power Strip',
@@ -220,7 +219,6 @@ describe('Rooms page', () => {
             within(dialog).getByRole('combobox', { name: 'Move Devices to' }),
             'Office'
         )
-        // Someone else deletes Office while this dialog is open.
         controller.rooms = controller.rooms.filter((r) => r.id !== 'office')
         await user.click(
             within(dialog).getByRole('button', { name: 'Delete room' })
