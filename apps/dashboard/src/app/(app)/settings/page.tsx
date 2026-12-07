@@ -1099,9 +1099,9 @@ function ClientRow({
 }
 
 /**
- * Pending Access Client approval requests (ADR-0039): a Member's new phone
- * or browser waits here for one tap. Over LAN or Relay; an Owner sees every
- * Membership's requests.
+ * Pending Access Client approval requests (ADR-0039), kept for pairing
+ * requests made over the Relay; pairing on a Local link needs none. Decided
+ * over LAN or Relay; an Owner sees every Membership's requests.
  */
 function ApprovalsCard({
     connected,
