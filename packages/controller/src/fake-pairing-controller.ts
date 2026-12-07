@@ -52,8 +52,9 @@ export type FakePairingControllerOptions = {
     advertisedKeys?: Keys
     /**
      * How a sealed pair request resolves: an Access grant (a claim, an
-     * Owner's Account, or an Invitation), an approval request (a Member's
-     * new Access Client), or an error code such as `not_a_member`.
+     * Owner's or a Member's Account, or an Invitation), an approval request
+     * (kept for pairing over the Relay), or an error code such as
+     * `not_a_member`.
      */
     pairOutcome?: 'paired' | 'awaitingApproval' | { refuse: string }
 }

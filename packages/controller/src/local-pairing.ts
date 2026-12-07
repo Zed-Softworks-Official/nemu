@@ -45,7 +45,7 @@ export type LocalPairingStep =
     | { step: 'verifyingController' }
     /** The Controller checked out; the sealed request is on its way. */
     | { step: 'pairing' }
-    /** A Member's new Access Client: waiting for another one to approve. */
+    /** An approval request: waiting for another Access Client to approve. */
     | { step: 'awaitingApproval'; approvalId: string; expiresAt: string }
 
 /** How the state machine follows and stops a run. */

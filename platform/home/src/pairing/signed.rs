@@ -167,6 +167,13 @@ pub async fn pair(state: &Home, run_id: Uuid, sealed: &SealedPairRequest) -> Res
     .await
 }
 
+/// What the pairing transaction bound.
+struct Bound {
+    membership_id: Uuid,
+    access_client_id: Uuid,
+    recovery_key: Option<RecoveryKey>,
+}
+
 /// Resolves the verified Account's authority and binds the Access Client in
 /// one transaction, so a First-Owner claim or an Invitation acceptance
 /// commits only with its Access Client: a refused bind leaves the Home
@@ -185,39 +192,41 @@ pub async fn authorize_and_bind(
         .get()
         .await
         .map_err(|error| Error::internal(format!("db pool error: {error}")))?;
-    let (membership_id, access_client_id, recovery_key) = {
+    let bound = {
         let binding = binding.clone();
         let controller_id = state.identity.controller_id.clone();
         conn.interact(move |conn| {
-            conn.transaction(
-                |conn| -> Result<(Uuid, Uuid, Option<RecoveryKey>), PairingError> {
-                    let (member, method) =
-                        match resolve_pairing_authority_on(conn, &account, chrono::Utc::now())? {
-                            PairingAuthority::FirstOwnerClaim(owner) => {
-                                (owner, "first_owner_claim")
-                            }
-                            PairingAuthority::InvitationAccepted(member) => (member, "invitation"),
-                            PairingAuthority::Owner(owner) => (owner, "owner"),
-                            PairingAuthority::Member(member) => (member, "member"),
-                        };
-                    let access_client_id =
-                        bind_access_client_on(conn, &member, &binding, &serde_json::json!(method))?;
-                    let recovery_key = if method == "first_owner_claim" {
-                        Some(
-                            recovery_key::create_on(conn, &controller_id)
-                                .map_err(Error::internal)?,
-                        )
-                    } else {
-                        None
+            conn.transaction(|conn| -> Result<Bound, PairingError> {
+                let (member, method) =
+                    match resolve_pairing_authority_on(conn, &account, chrono::Utc::now())? {
+                        PairingAuthority::FirstOwnerClaim(owner) => (owner, "first_owner_claim"),
+                        PairingAuthority::InvitationAccepted(member) => (member, "invitation"),
+                        PairingAuthority::Owner(owner) => (owner, "owner"),
+                        PairingAuthority::Member(member) => (member, "member"),
                     };
-                    Ok((member.id, access_client_id, recovery_key))
-                },
-            )
+                let access_client_id =
+                    bind_access_client_on(conn, &member, &binding, &serde_json::json!(method))?;
+                let recovery_key = if method == "first_owner_claim" {
+                    Some(recovery_key::create_on(conn, &controller_id).map_err(Error::internal)?)
+                } else {
+                    None
+                };
+                Ok(Bound {
+                    membership_id: member.id,
+                    access_client_id,
+                    recovery_key,
+                })
+            })
         })
         .await
         .map_err(|error| Error::internal(format!("db interact error: {error}")))?
         .map_err(Error::from)?
     };
+    let Bound {
+        membership_id,
+        access_client_id,
+        recovery_key,
+    } = bound;
     Ok(PairOutcome {
         recovery_key: recovery_key.map(|key| {
             seal_for_first_owner(
