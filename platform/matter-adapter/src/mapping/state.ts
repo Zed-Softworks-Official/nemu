@@ -1,4 +1,3 @@
-/** The Device state published on `{id}`, from what the Device reported. */
 import type { DeviceState } from '@nemu/protocol'
 import type { AttributeSnapshot } from '../attributes.ts'
 import {
@@ -18,7 +17,6 @@ export function stateForDevice(
     device: EndpointDevice,
     snapshot: AttributeSnapshot
 ): DeviceState {
-    // A strip nests each outlet's state, with its Component ID and name.
     const state: Record<string, unknown> = device.outlets
         ? {
               outlets: device.outlets.map((outlet) => ({

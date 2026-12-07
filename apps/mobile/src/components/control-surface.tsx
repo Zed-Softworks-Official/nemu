@@ -27,7 +27,6 @@ import {
 
 const UNASSIGNED = 'Not in a Room'
 
-/** Says how this phone reaches the Controller and what that means. */
 export function ConnectionBanner() {
     const { status, stale, reconnect } = useHomeControl()
 
@@ -86,7 +85,6 @@ export function ConnectionBanner() {
     }
 }
 
-/** Says the Controller was reached but did not return its Devices, and why. */
 export function LoadErrorBanner() {
     const { devices, loadError, refreshInventory } = useHomeControl()
     const [retrying, setRetrying] = useState(false)
@@ -148,7 +146,6 @@ type Section = {
     id: string
     title: string
     devices: Device[]
-    /** The Room itself, absent for Devices not in a Room. */
     room?: Room
 }
 
@@ -177,13 +174,10 @@ export function groupDevicesByRoom(
     return sections
 }
 
-/** The Home's Devices in their Rooms, the only control grouping. */
 export function RoomsView() {
     const router = useRouter()
     const segments = useSegments()
     const { devices, live, rooms, roomsFailed } = useHomeControl()
-    // Without Room names a Device with a Room must not be presented as
-    // having none. An older Controller does not answer Rooms over Relay.
     if (rooms === undefined) {
         return (
             <SurfaceBody>
@@ -214,7 +208,6 @@ export function RoomsView() {
     )
 }
 
-/** A Room's name opens its sheet; nothing is edited inline here. */
 function RoomSection({ section }: { section: Section }) {
     const router = useRouter()
     const segments = useSegments()
@@ -314,11 +307,6 @@ function SurfaceBody({ children }: { children: React.ReactNode }) {
     )
 }
 
-/**
- * One Device in a list. Its power toggle sends the on/off Command right
- * away; the rest of the card opens the Device sheet, which holds every
- * control and the Device's setup. Nothing is edited inline here.
- */
 export function DeviceCard({ device }: { device: Device }) {
     const { capabilities, capabilitiesCurrent, commandFor, stale } =
         useHomeControl()
@@ -329,7 +317,6 @@ export function DeviceCard({ device }: { device: Device }) {
         (control): control is ControlOf<'toggle'> =>
             control.kind === 'toggle' && control.key === 'power'
     )
-    // Levels are set in the Device sheet; the card only shows them.
     const levels = controls.filter((control) => control.kind === 'level')
     const presented = capabilitiesForDevice(device, capabilities)
 
@@ -389,13 +376,11 @@ export function DeviceCard({ device }: { device: Device }) {
     )
 }
 
-/** Whether the Device is reachable, or that what is shown is old. */
 export function availabilityLabel(device: Device, stale: boolean): string {
     if (stale) return 'Last known'
     return device.online ? 'Online' : 'Device offline'
 }
 
-/** The Device's Capability readings, each marked when it is old. */
 export function CapabilityReadings({
     capabilities,
     current,
@@ -419,7 +404,6 @@ export function CapabilityReadings({
     ))
 }
 
-/** A labelled control with its Command's progress, as in the Device sheet. */
 export function ControlRow({
     device,
     control,
@@ -443,11 +427,6 @@ export function ControlRow({
     )
 }
 
-/**
- * Sending is allowed only while the Controller is reachable and the Device
- * online, and one Command per control at a time. Inside a `ControllerSheet`
- * this follows the sheet's reachability.
- */
 function useControl(device: Device, control: DeviceControl) {
     const { commandFor, sendControl, dismissCommand } = useHomeControl()
     const { reachable } = useControllerSheet()
@@ -486,8 +465,6 @@ function ToggleInput({
             disabled={!enabled}
             label={name}
             onValueChange={send}
-            // The reported value, not the request: a pending Command has
-            // not changed the Device yet.
             value={control.on}
         />
     )
@@ -511,8 +488,6 @@ function LevelRow({
                 enabled={enabled}
                 name={name}
                 onRelease={send}
-                // While a Command is on its way the slider keeps the chosen
-                // value. Any outcome returns it to what the Device reports.
                 value={
                     inFlight && command
                         ? (command.desired as number)

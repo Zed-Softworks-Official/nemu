@@ -55,7 +55,6 @@ export const deviceEventSchema = z.discriminatedUnion('type', [
         type: z.literal('health'),
         mqtt: z.boolean(),
         zigbee: z.boolean(),
-        // Optional so old cores without a Matter bridge still parse.
         matter: z.boolean().optional(),
         db: z.boolean(),
     }),

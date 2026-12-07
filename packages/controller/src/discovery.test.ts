@@ -1,6 +1,3 @@
-// Core's unauthenticated `identify` and the Updater's plain-HTTP status,
-// the two reads left on the home network outside a Local link.
-
 import assert from 'node:assert/strict'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'

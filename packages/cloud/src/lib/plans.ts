@@ -1,27 +1,16 @@
 import type { QueryCtx } from '../functions/_generated/server'
 import { currentEpoch } from './membershipRoutes'
 
-// Plans (NEM-462, ADR-0050). A Plan belongs to an Account; a Home's Cloud
-// backup entitlement is the best Plan among its Owners, by the latest
-// signed routing projections at the Home's current identity epoch.
-// Members' Plans never count.
-
 export const PLANS = ['community', 'supporter', 'whale'] as const
 
 export type Plan = (typeof PLANS)[number]
 
-/** How many Cloud backups Convex keeps for a Home on each Plan. */
 export const PLAN_RETENTION: Record<Plan, number> = {
     community: 0,
     supporter: 2,
     whale: 7,
 }
 
-/**
- * Clerk Billing plan slugs and the Plan each one is. Any other slug,
- * including Clerk's free plan, is Community. The owner must keep this in
- * step with the plans in the Clerk dashboard.
- */
 export const CLERK_PLAN_SLUGS: Readonly<Record<string, Plan>> = {
     supporter: 'supporter',
     whale: 'whale',
@@ -52,7 +41,6 @@ export async function accountPlan(
     return row?.plan ?? 'community'
 }
 
-/** The Accounts with an active Owner route at the Home's current epoch. */
 export async function homeOwners(
     ctx: QueryCtx,
     controllerId: string
@@ -91,7 +79,6 @@ export async function isHomeOwner(
     )
 }
 
-/** The Homes where this Account is an Owner now. */
 export async function homesOwnedBy(
     ctx: QueryCtx,
     accountId: string
@@ -115,7 +102,6 @@ export async function homesOwnedBy(
 
 export type Entitlement = { plan: Plan; retention: number }
 
-/** The best Plan among the Home's Owners, and the retention it buys. */
 export async function homeEntitlement(
     ctx: QueryCtx,
     controllerId: string

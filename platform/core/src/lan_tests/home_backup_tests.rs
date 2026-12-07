@@ -1,14 +1,3 @@
-//! NEM-146: Owners save the whole Home as a local backup file and restore
-//! one, on this Controller or, during the Claim window, onto new hardware.
-//! Driven through Core's sealed request handler and pairing handshakes.
-//!
-//! The Archiver is faked, but its archives are real: it writes them with
-//! the `archiver` crate's format, so the header Core reads and the key Core
-//! picks are checked by actually opening the archive. That a restored
-//! archive brings back the same Home is the Archiver's own tests.
-//!
-//! These tests need the isolated test PostgreSQL
-//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
 use std::io::{Read, Write};
 use std::sync::Mutex;
@@ -40,14 +29,10 @@ use super::local_pairing_tests::start;
 use super::system_status_tests::{Household, household};
 
 pub(super) const RELEASE: &str = "0.4.10";
-/// What the fake Archiver backs up: enough for a few restore pieces.
 pub(super) const HOME_BYTES: usize = 1536 * 1024 + 123;
-/// A Home whose saved file spans more than one piece.
 const LARGE_HOME_BYTES: usize = 5 * 1024 * 1024 + 123;
-/// What the client sends per restore piece in these tests.
 const UPLOAD_PIECE: usize = 1024 * 1024;
 
-/// What the fake Archiver restored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Restored {
     pub(super) controller_id: String,
@@ -55,23 +40,15 @@ pub(super) struct Restored {
     pub(super) payload: Vec<u8>,
 }
 
-/// The Archiver, writing and reading real archives.
 pub(super) struct FakeArchiver {
-    /// How big a Home it backs up.
     pub(super) home_bytes: std::sync::atomic::AtomicUsize,
-    /// The key each backup was encrypted to.
     pub(super) backups: Mutex<Vec<BackupKeyHeader>>,
     pub(super) restored: Mutex<Vec<Restored>>,
-    /// The next restore fails with this once it has the archive.
     refuse: Mutex<Option<ArchiverError>>,
-    /// The next backup waits this long before its first data.
     slow_start: Mutex<Option<std::time::Duration>>,
-    /// The next restore waits this long before it reads its archive.
     slow_read: Mutex<Option<std::time::Duration>>,
     pub(super) last: Mutex<Option<LastRestore>>,
-    /// Each uploaded archive, by the URL it went to (Cloud backup).
     pub(super) uploads: Mutex<Vec<(String, Vec<u8>)>>,
-    /// The next backups fail with these, in order.
     pub(super) failures: Mutex<std::collections::VecDeque<ArchiverError>>,
 }
 
@@ -95,7 +72,6 @@ pub(super) fn home_payload(bytes: usize) -> Vec<u8> {
     (0..bytes).map(|i| (i % 251) as u8).collect()
 }
 
-/// A real archive of [`home_payload`] for `key`, signed by `sign`.
 pub(super) fn archive_for(
     key: &BackupKeyHeader,
     bytes: usize,
@@ -104,7 +80,6 @@ pub(super) fn archive_for(
     archive_on(RELEASE, key, bytes, sign)
 }
 
-/// [`archive_for`], taken on Release `platform_version`.
 fn archive_on(
     platform_version: &str,
     key: &BackupKeyHeader,
@@ -136,12 +111,10 @@ fn archive_on(
     archive
 }
 
-/// Signs as the Home `home` does.
 pub(super) fn signed_by(home: &Home) -> impl FnMut(&[u8; 32]) -> Result<[u8; 64], String> {
     archiver::archive::signer(&home.state.identity.keypair.signing_key.to_bytes())
 }
 
-/// An archive for `key` that this Controller never made.
 fn forged_archive(key: &BackupKeyHeader) -> Vec<u8> {
     archive_for(key, HOME_BYTES, &mut archiver::archive::signer(&[66; 32]))
 }
@@ -249,7 +222,6 @@ impl ArchiverControl for FakeArchiver {
     }
 }
 
-/// What an archive holds, opened with `key`.
 fn open(archive: &[u8], key: &[u8; 32], generation: u32) -> Vec<u8> {
     let mut input = archive;
     let (header, header_bytes) = read_header(&mut input).unwrap();
@@ -295,8 +267,6 @@ pub(super) async fn backups() -> Backups {
 }
 
 impl Backups {
-    /// Saves a local backup on a Local link: the file's bytes and the last
-    /// piece's reply.
     async fn save(&self) -> (Vec<u8>, Value) {
         let started = self
             .home
@@ -333,8 +303,6 @@ impl Backups {
     }
 }
 
-/// Sends `archive` in pieces, starting with a few bytes so the header
-/// arrives split. Returns the last reply, or the first refusal.
 async fn upload(archive: &[u8], mut send: impl AsyncFnMut(usize, &[u8], bool) -> Value) -> Value {
     let mut offset = 0;
     let mut sizes = std::iter::once(5).chain(std::iter::repeat(UPLOAD_PIECE));
@@ -351,12 +319,10 @@ async fn upload(archive: &[u8], mut send: impl AsyncFnMut(usize, &[u8], bool) ->
     }
 }
 
-/// Restores `archive` onto the Owner's Home, carrying `key` fields.
 async fn restore_with(backups: &Backups, archive: &[u8], key: Value) -> Value {
     restore_counting(backups, archive, key, || {}).await
 }
 
-/// [`restore_with`] with no key fields, calling `sent` for each piece sent.
 async fn upload_restore(backups: &Backups, archive: &[u8], sent: impl FnMut()) -> Value {
     restore_counting(backups, archive, json!({}), sent).await
 }
@@ -396,14 +362,11 @@ async fn restore_counting(
     .await
 }
 
-/// `fields`, with the Owner confirming the Controller the backup came from
-/// is retired.
 fn retired(mut fields: Value) -> Value {
     fields["previousControllerRetired"] = json!(true);
     fields
 }
 
-/// The Backup key the Owner's Access Client holds.
 pub(super) async fn owner_backup_key(backups: &Backups) -> ([u8; 32], u32) {
     let reply = backups
         .home
@@ -416,8 +379,6 @@ pub(super) async fn owner_backup_key(backups: &Backups) -> ([u8; 32], u32) {
     )
 }
 
-/// A backup made on another Controller, as new hardware sees it: its key
-/// and the Recovery Key that wraps it.
 pub(super) struct ForeignBackup {
     pub(super) archive: Vec<u8>,
     pub(super) key: [u8; 32],
@@ -467,7 +428,6 @@ async fn an_owner_saves_the_home_as_a_file_and_the_backup_is_recorded() {
 
     let (file, last) = backups.save().await;
 
-    // The file is the Archiver's archive, encrypted to the Home's Backup key.
     let asked = backups.archiver.backups.lock().unwrap()[0].clone();
     assert_eq!(asked.controller_id, CONTROLLER_ID);
     assert_eq!(asked.generation, generation);
@@ -485,7 +445,6 @@ async fn an_owner_saves_the_home_as_a_file_and_the_backup_is_recorded() {
     assert_eq!(record["savedBy"]["email"], "owner@example.com");
     assert_eq!(record["createdAt"], "2023-11-14T22:13:20Z");
 
-    // Asking for the last piece again, as a retry does, records nothing new.
     let again = backups
         .read(
             &last["downloadId"],
@@ -498,7 +457,6 @@ async fn an_owner_saves_the_home_as_a_file_and_the_backup_is_recorded() {
     assert_eq!(listed["keyGeneration"], generation);
     assert_eq!(listed["localBackups"], json!([record]));
 
-    // Deleting the record leaves the file alone; it only tidies the list.
     let deleted = backups
         .home
         .ask(
@@ -575,7 +533,6 @@ async fn saving_and_restoring_are_refused_over_the_relay() {
     }
     assert!(backups.archiver.backups.lock().unwrap().is_empty());
 
-    // The records and the outcome are only reads, so the Relay may carry them.
     let listed = backups
         .home
         .ask_over_relay(&backups.owner, json!({ "type": "listBackups" }))
@@ -618,8 +575,6 @@ async fn restoring_its_own_backup_needs_no_key_once_the_owner_confirms() {
     assert_eq!(restored[0].controller_id, CONTROLLER_ID);
     assert!(restored[0].payload == home_payload(HOME_BYTES));
 
-    // Core is stopped by now on a real Controller; once it is back, the
-    // Owner reads how the restore ended.
     let outcome = backups
         .home
         .ask(&backups.owner, json!({ "type": "getRestoreOutcome" }))
@@ -641,7 +596,6 @@ async fn new_hardware_needs_an_owner_backup_key_or_the_recovery_key() {
     online(&backups.home);
     let foreign = foreign_backup();
 
-    // This Controller doesn't hold the other Controller's key.
     let refused = restore_with(&backups, &foreign.archive, retired(json!({}))).await;
     assert_eq!(code(&refused), "backup_key_required", "{refused}");
 
@@ -661,7 +615,6 @@ async fn new_hardware_needs_an_owner_backup_key_or_the_recovery_key() {
     assert_eq!(code(&wrong), "wrong_recovery_key", "{wrong}");
     assert!(backups.archiver.restored.lock().unwrap().is_empty());
 
-    // The key from an Owner's Access Client opens it.
     let started = restore_with(
         &backups,
         &foreign.archive,
@@ -670,7 +623,6 @@ async fn new_hardware_needs_an_owner_backup_key_or_the_recovery_key() {
     .await;
     assert_eq!(started["state"], "started", "{started}");
 
-    // So does the Recovery Key, when no Owner device is left.
     let started = restore_with(
         &backups,
         &foreign.archive,
@@ -702,12 +654,10 @@ async fn a_backup_from_a_newer_release_names_the_release_to_install() {
 
     assert_eq!(code(&refused), "backup_newer_release", "{refused}");
     assert_eq!(refused["error"]["details"]["platformVersion"], "0.5.0");
-    // The upload ended with the refusal: trying again starts a new one.
     let again = restore_with(&backups, &file, json!({})).await;
     assert_eq!(again["state"], "started", "{again}");
 }
 
-/// An Updater that knows only which Release is installed.
 struct InstalledUpdater(&'static str);
 
 impl UpdaterControl for InstalledUpdater {
@@ -747,8 +697,6 @@ impl UpdaterControl for InstalledUpdater {
     }
 }
 
-/// NEM-476: the header names the backup's Release, so Core refuses a newer
-/// one as soon as the header has arrived, not after the whole file.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_backup_from_a_newer_release_is_refused_once_its_header_arrives() {
@@ -785,10 +733,8 @@ async fn a_backup_from_a_newer_release_is_refused_once_its_header_arrives() {
 
     assert_eq!(code(&refused), "backup_newer_release", "{refused}");
     assert_eq!(refused["error"]["details"]["platformVersion"], "0.5.0");
-    // The header is in the first full piece; the rest is never sent.
     assert_eq!(pieces, 2, "{refused}");
     assert!(backups.archiver.restored.lock().unwrap().is_empty());
-    // The upload ended with the refusal: a backup from this Release goes on.
     let (file, _) = backups.save().await;
     let again = restore_with(&backups, &file, json!({})).await;
     assert_eq!(again["state"], "started", "{again}");
@@ -851,11 +797,8 @@ async fn a_retried_piece_changes_nothing_and_a_gap_is_refused() {
     assert_eq!(rest["state"], "started", "{rest}");
 }
 
-/// What these tests use for the two minutes after which Core abandons an
-/// untouched save or restore.
 const IDLE_LIMIT: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// [`backups`], abandoning untouched transfers after [`IDLE_LIMIT`].
 async fn backups_idle_after_limit() -> Backups {
     let Backups {
         mut home,
@@ -874,10 +817,6 @@ async fn backups_idle_after_limit() -> Backups {
     }
 }
 
-/// NEM-478: a save the Owner keeps reading goes on, however long the
-/// Archiver takes; one nobody reads for the idle limit is dropped, and
-/// another save can start. Driven through `home_backups` itself: sealing a
-/// whole piece in a debug build takes longer than these tests' idle limit.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_save_nobody_reads_is_abandoned_after_the_idle_limit() {
@@ -886,13 +825,10 @@ async fn a_save_nobody_reads_is_abandoned_after_the_idle_limit() {
 
     let _home = nemu_db::HOME_TABLES.lock().await;
     let backups = backups_idle_after_limit().await;
-    // Over four pieces, so three reads leave the save unfinished.
     backups
         .archiver
         .home_bytes
         .store(4 * PIECE_BYTES, std::sync::atomic::Ordering::Relaxed);
-    // Waiting on the Archiver is not idling: the first read takes longer
-    // than the limit.
     *backups.archiver.slow_start.lock().unwrap() = Some(IDLE_LIMIT * 3 / 2);
     let state = &backups.home.state;
     let owner = AuthenticatedClient {
@@ -908,7 +844,6 @@ async fn a_save_nobody_reads_is_abandoned_after_the_idle_limit() {
     let busy = save_local_backup(state, &owner).await.err().unwrap();
     assert_eq!(busy.code, "backup_busy", "{busy:?}");
 
-    // Read for longer than the limit in all, but never idle for it.
     let mut offset = 0;
     for _ in 0..3 {
         let piece = read_local_backup(state, &owner, &download_id, offset)
@@ -928,8 +863,6 @@ async fn a_save_nobody_reads_is_abandoned_after_the_idle_limit() {
     assert!(save_local_backup(state, &owner).await.is_ok());
 }
 
-/// NEM-478: a restore nobody sends to for the idle limit is dropped before
-/// the Archiver gets the whole file, and another restore can start.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_restore_nobody_sends_to_is_abandoned_after_the_idle_limit() {
@@ -964,9 +897,6 @@ async fn a_restore_nobody_sends_to_is_abandoned_after_the_idle_limit() {
     assert_eq!(again["type"], "restoreUpload", "{again}");
 }
 
-/// NEM-483: a restore whose pieces wait on a slow Archiver for longer than
-/// the idle limit goes on: waiting for the Archiver to take a piece is not
-/// idling.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_restore_waiting_on_a_slow_archiver_is_not_abandoned() {
@@ -983,7 +913,6 @@ async fn a_restore_waiting_on_a_slow_archiver_is_not_abandoned() {
         .await;
     let upload_id = body_of(started, "restoreUpload")["uploadId"].clone();
 
-    // More pieces than Core queues for the Archiver, so one waits for it.
     let size = file.len().div_ceil(16);
     let mut longest_wait = std::time::Duration::ZERO;
     let mut answer = Value::Null;
@@ -1014,7 +943,6 @@ async fn a_restore_waiting_on_a_slow_archiver_is_not_abandoned() {
     assert_eq!(backups.archiver.restored.lock().unwrap().len(), 1);
 }
 
-/// A Controller fresh from the box: no Members, its Claim window open.
 pub(super) async fn unclaimed() -> (Home, std::sync::Arc<FakeArchiver>) {
     let home = Home::new().await;
     claim::open_on_boot(&home.state.db, CONTROLLER_ID, Utc::now())
@@ -1023,9 +951,6 @@ pub(super) async fn unclaimed() -> (Home, std::sync::Arc<FakeArchiver>) {
     with_archiver(home)
 }
 
-/// Restore a Home through pairing handshakes, with `key` sealed to the
-/// Controller's signed start, the Owner having confirmed the Controller the
-/// backup came from is retired.
 async fn restore_home(home: &Home, archive: &[u8], key: Option<RestoreKeyPayload>) -> Value {
     restore_home_confirming(home, archive, key, true).await
 }
@@ -1093,8 +1018,6 @@ async fn restore_a_home_on_new_hardware_during_the_claim_window() {
     assert_eq!(started["state"], "started", "{started}");
     assert_eq!(archiver.restored.lock().unwrap().len(), 2);
 
-    // The unclaimed Controller tells how the last restore went, to whoever
-    // is on the Home network, until it has a Home.
     let outcome = home
         .handshake(json!({ "type": "getHomeRestoreOutcome" }))
         .await;
@@ -1111,12 +1034,10 @@ async fn restore_a_home_needs_an_open_claim_window_on_an_unclaimed_controller() 
     let foreign = foreign_backup();
     let key = || Some(RestoreKeyPayload::BackupKey(foreign.key));
 
-    // Never opened.
     let (home, archiver) = with_archiver(Home::new().await);
     let refused = restore_home(&home, &foreign.archive, key()).await;
     assert_eq!(code(&refused), "claim_window_closed", "{refused}");
 
-    // A claimed Home is restored by its Owners, with confirmation.
     let backups = backups().await;
     let refused = restore_home(&backups.home, &foreign.archive, key()).await;
     assert_eq!(code(&refused), "claim_window_closed", "{refused}");
@@ -1126,7 +1047,6 @@ async fn restore_a_home_needs_an_open_claim_window_on_an_unclaimed_controller() 
         .await;
     assert_eq!(code(&outcome), "home_claimed", "{outcome}");
 
-    // Over the Relay, never.
     let over_relay = home
         .handshake_on(
             nemu_relay::handler::RequestPath::RELAY,
@@ -1137,11 +1057,6 @@ async fn restore_a_home_needs_an_open_claim_window_on_an_unclaimed_controller() 
     assert!(archiver.restored.lock().unwrap().is_empty());
 }
 
-/// A Controller fresh from a Restore a Home has the restored Home, so it is
-/// claimed, yet the Owner's client still reads how the restore went before
-/// anyone signs in: the restored Core runs during the Archiver's health
-/// gate, and a gate that fails brings the unclaimed Controller back. A Home
-/// an Owner restored in place keeps its outcome to its Owners.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_controller_just_restored_by_restore_a_home_tells_how_it_went() {
@@ -1158,7 +1073,6 @@ async fn a_controller_just_restored_by_restore_a_home_tells_how_it_went() {
     assert_eq!(started["state"], "started", "{started}");
     let last = archiver.last.lock().unwrap().clone().unwrap();
 
-    // The restored Core: the backup's Home, claimed, during the gate.
     let restored = backups().await;
     *restored.archiver.last.lock().unwrap() = Some(LastRestore {
         outcome: RestoreOutcome::Running { started_at: 1 },
@@ -1190,7 +1104,6 @@ async fn a_controller_just_restored_by_restore_a_home_tells_how_it_went() {
         "restored"
     );
 
-    // An Owner's restore in place.
     let (file, _) = restored.save().await;
     let started = restore_with(&restored, &file, json!({})).await;
     assert_eq!(started["state"], "started", "{started}");
@@ -1206,10 +1119,6 @@ async fn a_controller_just_restored_by_restore_a_home_tells_how_it_went() {
     assert_eq!(code(&progress), "home_claimed", "{progress}");
 }
 
-/// NEM-478: a Member's Access Client in the backup is accepted by the
-/// restored Home, on a Local link and over the Relay, still as a Member:
-/// the carry-over the restored Core applies takes away only what was
-/// revoked. The Archiver's own tests show the database comes back whole.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_member_access_client_is_accepted_by_the_restored_home() {
@@ -1222,8 +1131,6 @@ async fn a_member_access_client_is_accepted_by_the_restored_home() {
     )
     .await;
     let (file, _) = backups.save().await;
-    // The Member's other device is revoked after the backup, so the
-    // carry-over holds its tombstone.
     let revoked = backups
         .home
         .ask(
@@ -1288,8 +1195,6 @@ async fn an_access_client_revoked_after_the_backup_stays_revoked_after_the_resto
     let started = restore_with(&backups, &file, json!({})).await;
     assert_eq!(started["state"], "started", "{started}");
 
-    // The restored database is the backup's: the Access Client is back and
-    // the tombstone made after the backup is gone.
     conn.interact(move |conn| {
         super::fixture::clear_tombstones(conn)?;
         diesel::insert_into(access_clients::table)
@@ -1312,7 +1217,6 @@ async fn an_access_client_revoked_after_the_backup_stays_revoked_after_the_resto
         "the backup's Access Client: {back}"
     );
 
-    // The restored Core starts by taking the replaced Home's tombstones.
     nemu_home::home_backups::keep_after_restore(&backups.home.state)
         .await
         .unwrap();
@@ -1320,18 +1224,13 @@ async fn an_access_client_revoked_after_the_backup_stays_revoked_after_the_resto
     assert_eq!(refused["ok"], false, "{refused}");
 }
 
-// ---- NEM-147: a restored Home moves to a new identity epoch ----
 
-/// The restored Core starting: it takes what the Home it replaced handed
-/// over before it serves anyone.
 async fn restored_core_starts(backups: &Backups) {
     nemu_home::home_backups::keep_after_restore(&backups.home.state)
         .await
         .unwrap();
 }
 
-/// The epoch the Home's signed `retired_epoch` refusal names for a request
-/// addressed to `epoch`, or `None` when the request was answered.
 async fn epoch_named_to(backups: &Backups, client: &Client, epoch: u64) -> Option<u64> {
     let reply = backups
         .home
@@ -1355,19 +1254,13 @@ async fn a_restored_home_raises_its_identity_epoch_once_and_access_clients_follo
 
     restored_core_starts(&backups).await;
 
-    // Envelopes addressed to the old epoch get the signed refusal naming
-    // the new one; the same Access Clients, re-addressed, are answered
-    // without pairing again.
     assert_eq!(epoch_named_to(&backups, &backups.owner, 1).await, Some(2));
     assert_eq!(epoch_named_to(&backups, &backups.owner, 2).await, None);
     assert_eq!(epoch_named_to(&backups, &backups.member, 2).await, None);
 
-    // Core starting again after the same restore raises nothing.
     restored_core_starts(&backups).await;
     assert_eq!(epoch_named_to(&backups, &backups.owner, 2).await, None);
 
-    // Every Membership routing projection is republished under the new
-    // epoch, which is how Convex learns of it.
     let convex = super::routing_tests::FakeConvex::for_home(&backups.home);
     super::routing_tests::drain(&backups.home, &convex).await;
     for client in [&backups.owner, &backups.member] {
@@ -1378,7 +1271,6 @@ async fn a_restored_home_raises_its_identity_epoch_once_and_access_clients_follo
     }
 }
 
-/// The restored database holds the epoch the backup was taken at.
 async fn restored_database_at_epoch(backups: &Backups, epoch: u64) {
     nemu_home::identity::write_setting(
         &backups.home.state.db,
@@ -1396,7 +1288,6 @@ async fn the_new_epoch_is_past_both_the_backup_and_the_home_it_replaced() {
     let backups = backups().await;
     let (file, _) = backups.save().await;
 
-    // A Home already at epoch 3 restores a backup taken at epoch 1.
     restored_database_at_epoch(&backups, 3).await;
     let started = restore_with(&backups, &file, json!({})).await;
     assert_eq!(started["state"], "started", "{started}");
@@ -1404,7 +1295,6 @@ async fn the_new_epoch_is_past_both_the_backup_and_the_home_it_replaced() {
     restored_core_starts(&backups).await;
     assert_eq!(epoch_named_to(&backups, &backups.owner, 3).await, Some(4));
 
-    // A backup taken at epoch 6 restored over that Home.
     let started = restore_with(&backups, &file, json!({})).await;
     assert_eq!(started["state"], "started", "{started}");
     restored_database_at_epoch(&backups, 6).await;
@@ -1420,8 +1310,6 @@ async fn a_restore_that_brought_the_old_home_back_keeps_its_epoch() {
     let (file, _) = backups.save().await;
     let started = restore_with(&backups, &file, json!({})).await;
     assert_eq!(started["state"], "started", "{started}");
-    // The restored Home failed its health gate and the Archiver brought the
-    // replaced one back.
     if let Some(last) = backups.archiver.last.lock().unwrap().as_mut() {
         last.outcome = RestoreOutcome::Failed {
             started_at: 1,
@@ -1446,8 +1334,6 @@ async fn restoring_another_controllers_backup_needs_the_owner_to_confirm_it_is_r
     let foreign = foreign_backup();
     let key = json!({ "backupKey": b64url_encode(&foreign.key) });
 
-    // The backup names another Controller, which would answer for the same
-    // Home if it ran on.
     let refused = restore_with(&backups, &foreign.archive, key.clone()).await;
     assert_eq!(
         code(&refused),
@@ -1459,7 +1345,6 @@ async fn restoring_another_controllers_backup_needs_the_owner_to_confirm_it_is_r
     let started = restore_with(&backups, &foreign.archive, retired(key)).await;
     assert_eq!(started["state"], "started", "{started}");
 
-    // Restore a Home on new hardware is always another Controller's backup.
     let (home, archiver) = unclaimed().await;
     let refused = restore_home_confirming(
         &home,
@@ -1478,8 +1363,6 @@ async fn restoring_another_controllers_backup_needs_the_owner_to_confirm_it_is_r
 
 type Pending<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
 
-/// Convex, as a restore asks it which identity epoch a Controller runs at.
-/// `None` is a Convex that can't be reached.
 pub(super) struct EpochsOnConvex(Option<std::collections::HashMap<String, u64>>);
 
 impl EpochsOnConvex {
@@ -1497,7 +1380,6 @@ impl EpochsOnConvex {
     }
 }
 
-/// Links `home` to a Convex that knows of no other Controller's epoch.
 fn online(home: &Home) {
     home.state.cloud_backups.keep(EpochsOnConvex::knowing(&[]));
 }
@@ -1542,8 +1424,6 @@ async fn a_backup_older_than_the_retired_homes_last_restore_still_moves_past_it(
     let _home = nemu_db::HOME_TABLES.lock().await;
     let backups = backups().await;
     let foreign = foreign_backup();
-    // The Controller the backup came from was restored in place since: it
-    // runs at epoch 5, the backup and this hardware at 1.
     backups
         .home
         .state
@@ -1566,12 +1446,10 @@ async fn another_controllers_backup_is_refused_while_convex_cant_say_its_epoch()
     let foreign = foreign_backup();
     let key = || Some(RestoreKeyPayload::BackupKey(foreign.key));
 
-    // No link to Convex at all.
     let (home, archiver) = unclaimed().await;
     let refused = restore_home(&home, &foreign.archive, key()).await;
     assert_eq!(code(&refused), "retired_epoch_unknown", "{refused}");
 
-    // Convex can't be reached.
     home.state.cloud_backups.keep(EpochsOnConvex::unreachable());
     let refused = restore_home(&home, &foreign.archive, key()).await;
     assert_eq!(code(&refused), "retired_epoch_unknown", "{refused}");
@@ -1587,8 +1465,6 @@ async fn a_restored_home_goes_live_on_convex_only_once_its_restore_is_kept() {
     let started = restore_with(&backups, &file, json!({})).await;
     assert_eq!(started["state"], "started", "{started}");
     let restored = backups.archiver.last.lock().unwrap().clone().unwrap();
-    // The restored Core runs during the Archiver's health gate, and the
-    // Archiver may still bring the replaced Home back.
     *backups.archiver.last.lock().unwrap() = Some(LastRestore {
         outcome: RestoreOutcome::Running { started_at: 1 },
         ..restored.clone()
@@ -1607,7 +1483,6 @@ async fn a_restored_home_goes_live_on_convex_only_once_its_restore_is_kept() {
         .expect("live once the restore is kept")
         .unwrap();
 
-    // Any other start goes live at once.
     tokio::time::timeout(
         std::time::Duration::from_secs(1),
         nemu_home::home_backups::until_restore_commits(&backups.home.state),
@@ -1616,8 +1491,6 @@ async fn a_restored_home_goes_live_on_convex_only_once_its_restore_is_kept() {
     .unwrap();
 }
 
-/// S7: Core takes no more of a restore than a backup can be, and refuses it
-/// while it streams, before the Archiver stages it.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_restore_larger_than_any_backup_is_refused_while_it_streams() {
@@ -1646,9 +1519,6 @@ async fn a_restore_larger_than_any_backup_is_refused_while_it_streams() {
     assert!(backups.archiver.restored.lock().unwrap().is_empty());
 }
 
-/// S5: an archive this Controller holds the key for, but which it didn't
-/// sign, is refused. Anyone can encrypt to the Backup public key a header
-/// names; only the Controller can sign with its identity key.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_backup_this_controller_did_not_sign_is_refused() {
@@ -1665,8 +1535,6 @@ async fn a_backup_this_controller_did_not_sign_is_refused() {
     let forger = ed25519_dalek::SigningKey::from_bytes(&[66; 32])
         .verifying_key()
         .to_bytes();
-    // Naming the forger's own identity key, or this Controller's while the
-    // forger signs.
     for identity_key in [forger, own_identity_key(&backups.home)] {
         let forged = forged_archive(&header(identity_key));
 
@@ -1677,8 +1545,6 @@ async fn a_backup_this_controller_did_not_sign_is_refused() {
     }
 }
 
-/// S5: another Controller's backup must name the identity key its
-/// Controller ID derives from.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn another_controllers_backup_must_name_the_key_its_id_derives_from() {
@@ -1722,10 +1588,8 @@ fn own_identity_key(home: &Home) -> [u8; 32] {
         .to_bytes()
 }
 
-/// The identity secret of the Controller [`foreign_backup`]s come from.
 const FOREIGN_IDENTITY: [u8; 32] = [55; 32];
 
-/// The ID of the Controller [`foreign_backup`]s come from.
 pub(super) fn foreign_controller_id() -> String {
     nemu_home::crypto::derive_controller_id(
         &ed25519_dalek::SigningKey::from_bytes(&FOREIGN_IDENTITY)

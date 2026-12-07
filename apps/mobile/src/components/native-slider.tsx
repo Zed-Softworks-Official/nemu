@@ -1,27 +1,17 @@
 import { useRef } from 'react'
 
 export type NativeSliderProps = {
-    /** Spoken name of the slider; no visible label is drawn. */
     label: string
-    /** Spoken value, such as "2700 K". */
     valueText: string
     value: number
     min: number
     max: number
     disabled: boolean
-    /** Leave the track unpainted, for one drawn behind the slider. */
     clearTrack: boolean
-    /** Called as the thumb moves. */
     onValueChange: (value: number) => void
-    /** Called once when a drag that moved the thumb ends. */
     onRelease: (value: number) => void
 }
 
-/**
- * A slider that says when it is let go. iOS uses a SwiftUI Slider and Android
- * a Compose Slider (the `.ios` and `.android` files); this range input is the
- * web fallback and the stand-in under Jest.
- */
 export function NativeSlider({
     label,
     valueText,

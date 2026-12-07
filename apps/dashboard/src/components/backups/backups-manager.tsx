@@ -101,17 +101,10 @@ function restoreOutcomeMessage(
 }
 
 export type BackupsManagerProps = {
-    /** Convex's Cloud backup; without it only local records show. */
     cloud: CloudBackupSource | null
-    /** This browser's Backup keys, for a backup of another Controller. */
     backupKeyStore?: BackupKeyStore
 }
 
-/**
- * The Owner-only Backups page (NEM-463): every backup of the Home, newest
- * first, with the Cloud backup settings and the actions an Owner can take
- * from where this browser is. Members see none of it.
- */
 export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
     const { connection, status } = useController()
     const session = useControllerSession()
@@ -172,8 +165,6 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
         ) : null
 
     if (!session) {
-        // A restore restarts the Controller, and one that doesn't know this
-        // browser any more never answers again: keep saying how it went.
         return (
             <Page>
                 {restoreNotice}
@@ -475,7 +466,6 @@ export function BackupsManager({ cloud, backupKeyStore }: BackupsManagerProps) {
                         >
                             Restore from a file
                         </Button>
-                        {/* Reached only through Restore from a file. */}
                         <input
                             aria-hidden
                             aria-label="Backup file to restore"

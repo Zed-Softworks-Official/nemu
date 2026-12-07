@@ -1,5 +1,3 @@
-//! The Archiver (ADR-0049): the host daemon that takes, encrypts and restores
-//! Home backups while the Home keeps running.
 
 pub use nemu_backup_format::{archive, keys};
 mod backup;

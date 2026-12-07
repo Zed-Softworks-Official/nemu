@@ -1,8 +1,3 @@
-//! Core's Relay loop on its Convex subscription: a subscription that never
-//! connects falls back to HTTP polling (NEM-384).
-//!
-//! These tests need the isolated test PostgreSQL
-//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};

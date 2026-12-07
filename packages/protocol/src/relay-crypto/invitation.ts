@@ -1,11 +1,3 @@
-// Signed Invitation projections (ADR-0005, NEM-135). The Controller is the
-// only Invitation authority: an Invitation is its pending Member. Each time
-// the Controller creates, revokes or accepts one, it signs a projection and
-// publishes it through its outbox. Convex keeps the latest one per
-// Invitation and lists the pending ones to the invitee by email, so the
-// invitee's app can say "accept this at home". Twin of Core's
-// `relay_crypto::invitation`.
-
 import { z } from 'zod'
 
 import {
@@ -27,7 +19,6 @@ const id = z
     .min(1)
     .refine((value) => utf8Encode(value).length <= MAX_ID_BYTES)
 const safeUint = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER)
-/** Normalized as the Controller stores it: trimmed and lowercase. */
 const email = z
     .string()
     .refine(
@@ -41,14 +32,11 @@ export const invitationStateSchema = z.enum(['pending', 'revoked', 'accepted'])
 export type InvitationState = z.infer<typeof invitationStateSchema>
 
 export const invitationProjectionSchema = z.strictObject({
-    /** The Home, named by its Controller. */
     controllerId: id,
     identityEpoch: safeUint,
-    /** The Controller's pending Member ID. */
     invitationId: id,
     email,
     state: invitationStateSchema,
-    /** Grows with every Invitation change this Controller publishes. */
     sequence: safeUint,
 })
 export type InvitationProjection = z.infer<typeof invitationProjectionSchema>
@@ -61,7 +49,6 @@ export type SignedInvitationProjection = z.infer<
     typeof signedInvitationProjectionSchema
 >
 
-/** The bytes the Controller signs. */
 export function encodeInvitationProjection(
     projection: InvitationProjection
 ): Uint8Array {
@@ -87,11 +74,6 @@ export async function signInvitationProjection(
     return { projection: parsed, signature: b64urlEncode(signature) }
 }
 
-/**
- * Verifies an untrusted Invitation projection against the Controller's ID
- * and its registered Ed25519 key. Strict verification. Throws a
- * `ProjectionError` with the same codes as Membership projections.
- */
 export function verifyInvitationProjection(
     signed: unknown,
     controllerId: string,

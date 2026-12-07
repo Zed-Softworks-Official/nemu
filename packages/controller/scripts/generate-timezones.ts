@@ -1,13 +1,3 @@
-/**
- * Regenerates `src/timezone-data.ts`, the Home timezone list and its old
- * names, from an IANA tzdata release (NEM-441).
- *
- *   node --experimental-strip-types scripts/generate-timezones.ts [--release 2027a] [--tzdata <dir>] [--check]
- *
- * `--release` defaults to the release the committed file names; the script
- * downloads it from data.iana.org unless `--tzdata` names an extracted copy.
- * `--check` writes nothing and fails when the committed file differs.
- */
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -15,7 +5,6 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 
-/** The tzdata files holding Zone and Link lines. */
 const DATA_FILES = [
     'africa',
     'antarctica',
@@ -35,11 +24,6 @@ export type TimezoneData = {
     aliases: Record<string, string>
 }
 
-/**
- * The listed timezones: `zone1970.tab`'s, plus UTC. Each alias is a Link
- * (followed through other Links) to a listed timezone, with `Etc/UTC` read
- * as UTC; Links to unlisted zones (`Etc/GMT`) are left out.
- */
 export function timezoneData(
     zone1970Tab: string,
     dataFiles: string[]
@@ -83,7 +67,6 @@ function key(text: string): string {
     return /^[A-Za-z_$][\w$]*$/.test(text) ? text : quote(text)
 }
 
-/** `src/timezone-data.ts` for `data`, formatted as Biome would. */
 export function renderTimezoneData(
     release: string,
     data: TimezoneData
@@ -124,7 +107,6 @@ function committedRelease(): string {
     return match[1]
 }
 
-/** An extracted tzdata release in a fresh temporary directory. */
 async function download(release: string): Promise<string> {
     const url = `https://data.iana.org/time-zones/releases/tzdata${release}.tar.gz`
     const response = await fetch(url)

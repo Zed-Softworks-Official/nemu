@@ -1,14 +1,3 @@
-/**
- * Home backups on an Access Client (NEM-146, ADR-0049, ADR-0050): an Owner
- * saves the whole Home as a file, lists and deletes the records Core keeps
- * of those files, restores a file onto the Home's Controller, and restores
- * a Home onto an unclaimed Controller. Files move in pieces over a Local
- * link and never go through Convex; neither does the key that opens them.
- *
- * A restore stops Core, so the last piece may get no answer. Each restore
- * reads the outcome Core held before it, then waits for a different one
- * once Core is back.
- */
 import {
     ApiError,
     BACKUP_NEWER_RELEASE_ERROR_CODE,
@@ -34,36 +23,24 @@ import type { LocalLink } from './transports/local-link.ts'
 
 export type { RestoreKey }
 
-/** What a backup file's clear header says about it. */
 export type BackupFileHeader = {
     controllerId: string
     keyGeneration: number
-    /** The Backup public key of that generation, 32 bytes. */
     publicKey: Uint8Array
-    /** The Release the backup was taken on. */
     platformVersion: string
-    /** Unix seconds. */
     createdAt: number
 }
 
-// The format as platform/backup-format writes it; the vectors in
-// packages/protocol/testdata/home-backup keep the two readers in step.
 const MAGIC = 'NEMUHOME'
 const FORMAT_VERSION = 1
 const MAX_HEADER_BYTES = 1024 * 1024
 
-/** Standard base64, as the Archiver writes the header's keys. */
 function base64Decode(text: string): Uint8Array | null {
     return b64urlDecode(
         text.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
     )
 }
 
-/**
- * Reads a backup file's clear header: which Controller and Backup key
- * generation it belongs to, and the Release it was taken on. Null when the
- * file is not a Home backup.
- */
 export function readBackupHeader(file: Uint8Array): BackupFileHeader | null {
     if (file.length < MAGIC.length + 4) return null
     const magic = new TextDecoder().decode(file.subarray(0, MAGIC.length))
@@ -107,11 +84,6 @@ export function readBackupHeader(file: Uint8Array): BackupFileHeader | null {
     }
 }
 
-/**
- * The Backup key this Access Client keeps that opens `file`, or null: it
- * must be the file's Home's, of the file's generation. Without one, a
- * restore onto new hardware needs the Recovery Key.
- */
 export async function backupKeyFor(
     file: Uint8Array,
     store: BackupKeyStore
@@ -130,12 +102,6 @@ export async function backupKeyFor(
     return { backupKey: key.privateKey }
 }
 
-/**
- * Whether `file` is a backup of a Controller other than `controllerId`.
- * Restoring it moves that Controller's Home here (NEM-147), so first ask
- * the Owner to turn that Controller off for good and confirm it is retired,
- * then restore with `previousControllerRetired`.
- */
 export function isAnotherControllersBackup(
     file: Uint8Array,
     controllerId: string
@@ -144,10 +110,6 @@ export function isAnotherControllersBackup(
     return header !== null && header.controllerId !== controllerId
 }
 
-/**
- * Whether a restore was refused because the Owner hasn't confirmed the
- * Controller the backup came from is retired.
- */
 export function needsRetirementConfirmation(error: unknown): boolean {
     return (
         error instanceof ApiError &&
@@ -155,12 +117,6 @@ export function needsRetirementConfirmation(error: unknown): boolean {
     )
 }
 
-/**
- * Why Core refused a restore for want of a key that opens the backup:
- * `wrong` when it doesn't hold the backup's key and the key given (if any)
- * didn't open it, `invalid` when the text given isn't a Recovery Key. Null
- * for any other refusal. The one list of these codes for every restore.
- */
 export function restoreKeyRefusal(code: string): 'wrong' | 'invalid' | null {
     switch (code) {
         case 'backup_key_required':
@@ -174,19 +130,10 @@ export function restoreKeyRefusal(code: string): 'wrong' | 'invalid' | null {
     }
 }
 
-/**
- * Whether a restore was refused because Core doesn't hold the key the
- * backup was made under, and the key given (if any) didn't open it: ask for
- * the Recovery Key from then, or restore from an Owner device that holds it.
- */
 export function needsRestoreKey(error: unknown): boolean {
     return error instanceof ApiError && restoreKeyRefusal(error.code) !== null
 }
 
-/**
- * The newer Release a restore was refused for, to offer to install it and
- * then try again; null for any other error.
- */
 export function newerReleaseToInstall(error: unknown): string | null {
     if (
         !(error instanceof ApiError) ||
@@ -200,20 +147,13 @@ export function newerReleaseToInstall(error: unknown): string | null {
         : null
 }
 
-/** How much of a file has moved. */
 export type BackupTransferProgress = { bytes: number; total: number | null }
 
 export type SavedLocalBackup = {
-    /** The backup file, for the Owner to keep. */
     file: Uint8Array
-    /** The record Core kept of it. */
     backup: LocalBackupRecord
 }
 
-/**
- * Saves the Home as a backup file on this device: Core takes a Home
- * backup and this client pulls it in pieces. Owners only, on a Local link.
- */
 export async function saveLocalBackup(
     connection: ControllerConnection,
     options: { onProgress?: (progress: BackupTransferProgress) => void } = {}
@@ -260,11 +200,6 @@ type PieceAnswer =
     | { state: 'received'; received: number }
     | { state: 'started' }
 
-/**
- * Sends `file` in pieces of at most `pieceBytes`, from where Core says it
- * is. Resolves once the last piece is sent: answered `started`, or not
- * answered because Core stopped. A refusal still throws.
- */
 async function upload(
     file: Uint8Array,
     pieceBytes: number,
@@ -302,22 +237,15 @@ async function upload(
 }
 
 type WaitOptions = WaitForOutcomeOptions & {
-    /** Connects again after a read that got no answer. */
     reconnect?: () => Promise<void>
 }
 
 export type WaitForOutcomeOptions = {
-    /** How often to ask while Core restarts. One second by default. */
     pollIntervalMs?: number
-    /** When to give up. Fifteen minutes by default. */
     timeoutMs?: number
     signal?: AbortSignal
 }
 
-/**
- * Asks `read` until it gives a finished outcome that isn't `previous`,
- * ignoring errors while Core is away.
- */
 export async function waitForOutcome<T, U extends T>(
     read: () => Promise<T>,
     finished: (value: T) => value is U,
@@ -347,7 +275,6 @@ export async function waitForOutcome<T, U extends T>(
 
 export type FinishedRestore = Exclude<RestoreOutcome, { state: 'running' }>
 
-/** Whether `outcome` is a finished restore other than `previous`. */
 export function isNewFinishedRestore(
     outcome: RestoreOutcome | null,
     previous: RestoreOutcome | null
@@ -359,7 +286,6 @@ export function isNewFinishedRestore(
     )
 }
 
-/** `key` as a restore request's `backupKey` or `recoveryKey` field. */
 export function restoreKeyFields(key: RestoreKey | null | undefined) {
     if (!key) return {}
     return 'backupKey' in key
@@ -369,11 +295,6 @@ export function restoreKeyFields(key: RestoreKey | null | undefined) {
 
 export const signedRefusal = (error: unknown) => error instanceof SignedRefusal
 
-/**
- * Throws once the connection learned it must pair again, as when a restored
- * Home doesn't know this Access Client because it paired after the backup
- * was taken: no outcome read will ever be answered.
- */
 export function refuseIfUnpaired(connection: ControllerConnection): void {
     const loss = connection.getPairingLoss()
     if (loss) {
@@ -386,30 +307,12 @@ export function refuseIfUnpaired(connection: ControllerConnection): void {
 
 export type RestoreBackupFileInput = WaitForOutcomeOptions & {
     file: Uint8Array
-    /**
-     * The key that opens the file, when this Controller doesn't hold it:
-     * see `backupKeyFor`, or the Recovery Key the Owner typed.
-     */
     key?: RestoreKey | null
-    /**
-     * The Owner confirmed the Controller the file came from is retired:
-     * needed when `isAnotherControllersBackup`, or Core refuses the restore
-     * (`needsRetirementConfirmation`).
-     */
     previousControllerRetired?: boolean
     onProgress?: (progress: BackupTransferProgress) => void
-    /** Called once the file is with the Controller and Core stops. */
     onStarted?: () => void
 }
 
-/**
- * Restores `file` onto the Home's Controller, replacing the Home. Call it
- * only after the Owner confirms. Owners only, on a Local link. Resolves
- * with how the restore ended, read once Core is back: a `failed` outcome
- * with `backup_newer_release` names the Release to install first. Throws
- * when Core refuses before the restore starts, such as for a missing or
- * wrong key.
- */
 export async function restoreBackupFile(
     connection: ControllerConnection,
     input: RestoreBackupFileInput
@@ -437,18 +340,15 @@ export async function restoreBackupFile(
         },
         (outcome): outcome is FinishedRestore =>
             isNewFinishedRestore(outcome, previous),
-        // Core restarted, so the link it answered on is gone.
         { ...input, reconnect: () => connection.reprobe() },
         signedRefusal
     )
 }
 
-/** A Restore a Home handshake Core refused. */
 export class HandshakeRefusal extends ApiError {}
 
 const handshakeRefusal = (error: unknown) => error instanceof HandshakeRefusal
 
-/** Sends one handshake and returns Core's answer, or throws its refusal. */
 export async function askHandshake<T extends string>(
     link: LocalLink,
     message: Parameters<LocalLink['handshake']>[0],
@@ -475,31 +375,15 @@ export async function askHandshake<T extends string>(
     >
 }
 
-/**
- * How Restore a Home ended. Once restored, the Controller has its Home
- * again and answers only its Members: sign in as an Owner of that Home.
- */
 export type HomeRestoreResult =
     | { state: 'restored' }
     | Extract<RestoreOutcome, { state: 'failed' }>
 
-/**
- * Opens a Local link to the Controller `controllerId`. Core restarts during
- * a Restore a Home, which closes the link, so the outcome is read on a new
- * one: the restored Home answers as the backup's Controller, and a restore
- * that fails brings the unclaimed one back.
- */
 export type OpenHomeRestoreLink = (
     controllerId: string,
     signal?: AbortSignal
 ) => Promise<LocalLink>
 
-/**
- * Reads how a Restore a Home ended, each time on a new link: from the
- * restored Home, as `homeControllerId`, or else from the unclaimed
- * Controller a failed restore brought back. A restored Home answers
- * `running` until the Archiver's health gate keeps it.
- */
 export async function waitForHomeRestore(
     input: WaitForOutcomeOptions & {
         controllerId: string
@@ -541,32 +425,15 @@ export async function waitForHomeRestore(
 }
 
 export type RestoreHomeInput = WaitForOutcomeOptions & {
-    /** The unclaimed Controller, as discovery found it. */
     controllerId: string
-    /** Opens a Local link to the Controller `controllerId`. */
     openLink: OpenHomeRestoreLink
     file: Uint8Array
-    /**
-     * The key that opens the file: see `backupKeyFor`, or the Recovery Key
-     * the Owner typed. It is sealed to the Controller's signed start.
-     */
     key: RestoreKey | null
-    /**
-     * The Owner confirmed that the Controller the backup came from is
-     * retired, turned off for good: the restored one takes over its Home
-     * and identity, and Convex refuses the old one (NEM-147). Ask before
-     * calling.
-     */
     previousControllerRetired: true
     onProgress?: (progress: BackupTransferProgress) => void
     onStarted?: () => void
 }
 
-/**
- * Restore a Home: restores `file` onto an unclaimed Controller whose Claim
- * window is open, instead of claiming it. Nothing secret is sent before
- * the Controller's signed start verifies against `controllerId`.
- */
 export async function restoreHomeOverLocalLink(
     input: RestoreHomeInput
 ): Promise<HomeRestoreResult> {

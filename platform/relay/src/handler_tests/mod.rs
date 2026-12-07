@@ -1,11 +1,3 @@
-//! Seam 2 (NEM-63 spec): Core's Relay handler in-process, fed sealed
-//! envelopes from a fake Relay mailbox. The Access Client side seals with
-//! Core's own `relay_crypto`, which the shared wire vectors tie to the
-//! TypeScript client, and checks every reply against the Controller key it
-//! pinned at pairing.
-//!
-//! These tests need the isolated test PostgreSQL
-//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
 use std::sync::Arc;
 
@@ -54,9 +46,6 @@ fn controller_identity() -> Arc<ControllerIdentity> {
     })
 }
 
-/// Every path between one Access Client and Core: what the client sends on
-/// a path, Core handles as arriving there; what Core answers, the client
-/// reads.
 struct Mailbox {
     state: RelayState,
 }
@@ -67,8 +56,6 @@ impl Mailbox {
     }
 }
 
-/// An Access Client paired with the Home, holding the Controller keys it
-/// pinned at pairing.
 struct Client {
     id: String,
     signing: SigningKey,
@@ -112,7 +99,6 @@ impl Client {
         self.seal_with(header, &action, &self.signing.clone())
     }
 
-    /// Opens Core's reply against the pinned Controller key.
     fn open(&self, sent: &Sent, reply: Option<SealedResponse>) -> Value {
         let reply = reply.expect("Core answers this request");
         let plaintext = open_response(
@@ -142,12 +128,10 @@ impl Home {
         }
     }
 
-    /// A Home whose adapters are `commands`.
     async fn with_commands(commands: Arc<dyn nemu_home::CommandPublisher>) -> Self {
         Self::configured(|home| home.commands = commands).await
     }
 
-    /// A Home that `configure` set up.
     async fn configured(configure: impl FnOnce(&mut nemu_home::Home)) -> Self {
         let mut home = test_support::home(empty_home().await, CONTROLLER_ID);
         home.identity = controller_identity();
@@ -163,12 +147,10 @@ impl Home {
         &self.mailbox.state
     }
 
-    /// A path on a Local link nobody reads pushes from.
     fn local_link(&self) -> RequestPath {
         RequestPath::LocalLink(self.state().open_links.open().0)
     }
 
-    /// Restarts Core on the same database and keys.
     fn restart(&self) -> Self {
         let state = self.state();
         Self {
@@ -246,7 +228,6 @@ async fn a_sealed_request_is_answered_as_its_access_client() {
     let mut client = home.client("user_owner", "owner", 1).await;
 
     let sent = client.seal("r1", json!({ "type": "getSession" }));
-    // Convex sees the header and opaque bytes, never the action.
     let on_the_wire = serde_json::to_string(&sent.sealed).unwrap();
     assert!(!on_the_wire.contains("getSession"), "{on_the_wire}");
 
@@ -280,7 +261,6 @@ async fn requests_sent_together_on_one_local_link_are_each_answered_once() {
             json!({ "type": "session", "role": "owner", "features": ["automations"] })
         );
     }
-    // A true replay is still refused.
     let replayed = home.exchange_on(path, &client, &sent[3]).await;
     assert_eq!(error_code(&replayed), "replayed", "{replayed}");
 }
@@ -294,7 +274,6 @@ async fn a_replayed_request_claims_no_local_link() {
     let sent = client.seal("r1", json!({ "type": "getSession" }));
     let links: Vec<_> = (0..8).map(|_| home.state().open_links.open()).collect();
 
-    // One recorded request, sent down every link at once.
     futures_util::future::join_all(links.iter().map(|(link, _)| {
         home.mailbox
             .deliver(RequestPath::LocalLink(*link), &sent.sealed)
@@ -354,7 +333,6 @@ async fn a_member_reads_the_health_trend_over_the_relay() {
     assert_eq!(newer["events"], json!([]), "{newer}");
 }
 
-/// Convex refuses a Relay reply whose ciphertext is longer than this.
 const MAX_OPAQUE_CHARS: usize = 256 * 1024;
 
 #[tokio::test]
@@ -371,7 +349,6 @@ async fn a_full_day_of_health_trend_arrives_in_replies_convex_accepts() {
     let day: Vec<_> = (0..24 * 60)
         .map(|minute| start + Duration::minutes(minute))
         .collect();
-    // A change at every sample's instant puts one on each page's edge.
     test_support::seed_health_trend(&home.state().home.db, day.clone(), day.clone()).await;
 
     let (mut samples, mut events) = (Vec::new(), Vec::new());
@@ -418,7 +395,6 @@ async fn a_full_day_of_health_trend_arrives_in_replies_convex_accepts() {
     assert_eq!(events, expected);
 }
 
-/// When `client` was last seen, as `listAccessClients` reports it.
 async fn last_seen(home: &Home, client: &mut Client) -> Value {
     let sent = client.seal(
         &Uuid::new_v4().to_string(),
@@ -521,7 +497,6 @@ async fn a_retired_epoch_is_answered_with_the_current_one_and_readdressed() {
     let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
     let mut client = home.client("user_owner", "owner", 1).await;
-    // A restore moved the Home to epoch 2.
     let conn = home.state().home.db.get().await.unwrap();
     conn.interact(|conn| nemu_home::identity::set_string(conn, IDENTITY_EPOCH_SETTING, "2"))
         .await
@@ -553,7 +528,6 @@ async fn an_envelope_past_its_expiry_and_skew_is_refused() {
     assert_eq!(error_code(&reply), "request_expired");
     assert_eq!(home.count_rooms("Late Room").await, 0);
 
-    // Inside the 60 seconds of skew it still runs.
     let mut header = client.header("r2");
     header.expires_at = now_ms() - CLOCK_SKEW + 5_000;
     let sent = client.seal_with(header, &action, &client.signing);
@@ -580,7 +554,6 @@ async fn unknown_and_tombstoned_access_clients_are_told_to_pair_again() {
 
     let sent = client.seal("r2", json!({ "type": "revokeCurrent" }));
     assert_eq!(home.exchange(&client, &sent).await["ok"], true);
-    // Revocation tombstoned it, so it can never come back.
     let sent = client.seal("r3", json!({ "type": "getSession" }));
     let reply = home.exchange(&client, &sent).await;
     assert_eq!(error_code(&reply), "tombstoned_access_client");
@@ -606,8 +579,6 @@ async fn a_request_signed_by_another_key_gets_no_reply() {
         &json!({ "type": "createRoom", "name": "Forged Room" }),
         &impostor,
     );
-    // Whoever signed it, the Controller answers nothing: a signed
-    // `bad_signature` would let Convex make a client drop its keys.
     assert!(
         home.mailbox
             .deliver(RequestPath::RELAY, &sent.sealed)
@@ -617,9 +588,6 @@ async fn a_request_signed_by_another_key_gets_no_reply() {
     assert_eq!(home.count_rooms("Forged Room").await, 0);
 }
 
-/// Convex rewrites a client's request in the mailbox. Nothing the Controller
-/// sends back may open as the reply to the request the client sent, so no
-/// refusal it earns can make that client drop its keys.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_tampered_request_earns_no_reply_its_sender_accepts() {
@@ -645,9 +613,6 @@ async fn a_tampered_request_earns_no_reply_its_sender_accepts() {
         );
     }
 
-    // A rewrite the Controller refuses before the signature check
-    // (expired) is answered, but bound to the rewritten request: it does not
-    // open as the reply to the one the client sent.
     let mut expired = sent.sealed.clone();
     expired.header.expires_at = now_ms() - CLOCK_SKEW - 1_000;
     let reply = home
@@ -667,7 +632,6 @@ async fn a_tampered_request_earns_no_reply_its_sender_accepts() {
     );
     assert_eq!(home.count_rooms("Tampered").await, 0);
 
-    // The untouched request still runs.
     assert_eq!(home.exchange(&client, &sent).await["type"], "room");
 }
 
@@ -684,15 +648,12 @@ async fn one_counter_spans_both_paths() {
     );
     let second = client.seal("second", json!({ "type": "getSession" }));
 
-    // Sent in order, but the Local link delivers first: within the replay
-    // window, the later counter does not shut out the earlier one.
     assert_eq!(
         home.exchange_on(link, &client, &second).await["type"],
         "session"
     );
     assert_eq!(home.exchange(&client, &first).await["type"], "room");
 
-    // A request replayed on the other path is refused.
     let replayed = home.exchange_on(link, &client, &first).await;
     assert_eq!(error_code(&replayed), "replayed", "{replayed}");
     let replayed = home.exchange(&client, &second).await;
@@ -709,7 +670,6 @@ async fn a_replayed_counter_is_refused_even_after_a_restart() {
     let sent = client.seal("r1", json!({ "type": "createRoom", "name": "Once Room" }));
     assert_eq!(home.exchange(&client, &sent).await["type"], "room");
 
-    // Someone who recorded the envelope sends it again, to a restarted Core.
     let restarted = home.restart();
     let reply = restarted.exchange(&client, &sent).await;
     assert_eq!(error_code(&reply), "replayed");
@@ -727,15 +687,12 @@ async fn a_counter_behind_the_window_is_refused_with_the_highest_seen() {
     let sent = client.seal("r1", json!({ "type": "getSession" }));
     assert_eq!(home.exchange(&client, &sent).await["type"], "session");
 
-    // A client that lost its counter starts again from 1.
     client.counter = 0;
     let sent = client.seal("r2", json!({ "type": "getSession" }));
     let reply = home.exchange(&client, &sent).await;
     assert_eq!(error_code(&reply), "outside_window");
     assert_eq!(reply["error"]["details"]["highestCounter"], 100);
 
-    // Counters inside the window but out of order still work, which is what
-    // several tabs sending at once look like.
     client.counter = 90;
     let sent = client.seal("r3", json!({ "type": "getSession" }));
     assert_eq!(home.exchange(&client, &sent).await["type"], "session");
@@ -753,8 +710,6 @@ async fn a_retried_write_returns_its_stored_outcome_without_running_again() {
     let created = home.exchange(&client, &first).await;
     assert_eq!(created["type"], "room");
 
-    // The reply was lost; the client seals the same request again under a
-    // new counter.
     let retry = client.seal("write-1", action);
     assert_eq!(home.restart().exchange(&client, &retry).await, created);
     assert_eq!(home.count_rooms("Retry Room").await, 1);
@@ -776,7 +731,6 @@ async fn a_reused_request_id_with_a_different_body_is_refused() {
     );
     assert_eq!(home.count_rooms("Second").await, 0);
 
-    // Another Access Client's requestIds are its own.
     let mut other_client = home.client("user_two", "owner", 4).await;
     let theirs = other_client.seal("write-1", json!({ "type": "createRoom", "name": "Second" }));
     assert_eq!(home.exchange(&other_client, &theirs).await["type"], "room");
@@ -817,7 +771,6 @@ async fn reads_store_no_outcome() {
 
     let sent = client.seal("read-1", json!({ "type": "getSession" }));
     assert_eq!(home.exchange(&client, &sent).await["role"], "owner");
-    // The same requestId may carry another read.
     let sent = client.seal("read-1", json!({ "type": "listMembers" }));
     assert_eq!(home.exchange(&client, &sent).await["type"], "members");
 }
@@ -877,7 +830,6 @@ async fn local_link_only_actions_are_refused_over_the_relay_and_pass_on_a_local_
     }
 }
 
-/// A Matter adapter that records what it is asked to commission.
 #[derive(Default)]
 struct RecordingMatter {
     commissioned: std::sync::Mutex<Vec<Value>>,
@@ -1049,15 +1001,11 @@ async fn matter_wifi_is_saved_and_read_on_a_local_link_without_its_password() {
     assert_eq!(read, expected);
 }
 
-// ---------------------------------------------------------------------------
-// Capability-watch pushes (NEM-132)
 
 use crate::watches::{CAPABILITY_WATCH_TTL, CapabilityPushes, Push};
 use nemu_home::relay_crypto::envelope::{SealedPush, open_push};
 use nemu_home::relay_crypto::replay::ReplayWindow;
 
-/// A watch as its Access Client holds it: the registering request's header
-/// and keys, and the pushes it has accepted so far.
 struct Watching {
     sent: Sent,
     window: ReplayWindow,
@@ -1091,7 +1039,6 @@ impl Client {
         }
     }
 
-    /// Opens a push against the watch and the pinned Controller key.
     fn open_push(&self, watching: &mut Watching, push: &SealedPush) -> Value {
         let (plaintext, window) = open_push(
             push,
@@ -1144,11 +1091,9 @@ async fn each_change_is_sealed_to_the_watch_with_a_rising_counter() {
     assert_eq!((first.len(), second.len()), (1, 1));
     assert_eq!(first[0].header.counter, 1);
     assert_eq!(second[0].header.counter, 2);
-    // Bound to the Access Client and the watch's request, nothing else.
     assert_eq!(first[0].header.access_client_id, client.id);
     assert_eq!(first[0].header.request_id, "w1");
 
-    // Convex sees the push header and opaque bytes.
     let on_the_wire = serde_json::to_value(&first[0]).unwrap();
     let mut keys: Vec<_> = on_the_wire.as_object().unwrap().keys().cloned().collect();
     keys.sort();
@@ -1158,7 +1103,6 @@ async fn each_change_is_sealed_to_the_watch_with_a_rising_counter() {
     let expected = serde_json::to_value(&event).unwrap();
     assert_eq!(client.open_push(&mut watching, &first[0]), expected);
     assert_eq!(client.open_push(&mut watching, &second[0]), expected);
-    // The client refuses the same push twice.
     assert!(
         open_push(
             &first[0],
@@ -1178,7 +1122,6 @@ async fn a_renewal_replaces_only_the_watch_it_names() {
     let home = Home::new().await;
     let mut client = home.client("user_owner", "owner", 1).await;
     let mut pushes = CapabilityPushes::new(home.state().clone());
-    // Two tabs of one browser share an Access Client and watch separately.
     let tab_a = client.watch(&home, "tab-a-1", None).await;
     let mut tab_b = client.watch(&home, "tab-b-1", None).await;
     let mut tab_a_renewed = client.watch(&home, "tab-a-2", Some("tab-a-1")).await;
@@ -1186,7 +1129,6 @@ async fn a_renewal_replaces_only_the_watch_it_names() {
     let sealed = pushes.seal(&change(&home)).await;
     assert_eq!(sealed.len(), 2);
     assert!(pushes_on(&sealed, &tab_a).is_empty());
-    // The renewed watch starts its own counter at 1, under its own key.
     let on_renewed = pushes_on(&sealed, &tab_a_renewed);
     assert_eq!(on_renewed[0].header.counter, 1);
     client.open_push(&mut tab_a_renewed, on_renewed[0]);
@@ -1206,7 +1148,6 @@ async fn a_watch_ends_at_its_ttl() {
     let later =
         std::time::Instant::now() + CAPABILITY_WATCH_TTL + std::time::Duration::from_secs(1);
     assert!(pushes.seal_at(&change(&home), later).await.is_empty());
-    // Expired for good: nothing comes back once the clock is "now" again.
     assert!(pushes.seal(&change(&home)).await.is_empty());
 }
 
@@ -1228,7 +1169,6 @@ async fn revoking_an_access_client_ends_its_watch_at_once() {
     assert_eq!(sealed.len(), 1, "only the laptop still watches");
     assert_eq!(pushes_on(&sealed, &laptop_watch).len(), 1);
 
-    // A revoked client cannot register a new watch either.
     let sent = phone.seal("phone-w2", json!({ "type": "watchCapabilityChanges" }));
     assert_eq!(
         error_code(&home.exchange(&phone, &sent).await),
@@ -1264,8 +1204,6 @@ async fn removing_a_member_ends_their_watches_at_once() {
     assert_eq!(pushes_on(&sealed, &owner_watch).len(), 1);
 }
 
-// ---------------------------------------------------------------------------
-// Commissioning progress over Relay (NEM-123)
 
 use nemu_home::commissioning_progress::{
     CommissioningFailureReason, CommissioningProgress, CommissioningStep,
@@ -1276,14 +1214,12 @@ use nemu_home::pairing::outbox::ConvexDeployment;
 
 use crate::watches::RelayPush;
 
-/// Runs the push loop as the Relay client does, returning its sealed pushes.
 fn push_loop(home: &Home) -> tokio::sync::mpsc::Receiver<RelayPush> {
     let (out, sealed) = tokio::sync::mpsc::channel(16);
     tokio::spawn(CapabilityPushes::new(home.state().clone()).run(out));
     sealed
 }
 
-/// The next Relay push, and the Convex deployment it goes through.
 async fn next_relay_push(sealed: &mut tokio::sync::mpsc::Receiver<RelayPush>) -> RelayPush {
     tokio::time::timeout(std::time::Duration::from_secs(5), sealed.recv())
         .await
@@ -1291,7 +1227,6 @@ async fn next_relay_push(sealed: &mut tokio::sync::mpsc::Receiver<RelayPush>) ->
         .expect("the push loop is running")
 }
 
-/// The next Relay push, which goes through production Convex.
 async fn next_push(sealed: &mut tokio::sync::mpsc::Receiver<RelayPush>) -> SealedPush {
     let (deployment, push) = next_relay_push(sealed).await;
     assert_eq!(deployment, ConvexDeployment::Production);
@@ -1305,7 +1240,6 @@ async fn next_link_push(pushes: &mut crate::Pushes) -> SealedPush {
         .expect("the link is open")
 }
 
-/// What the adapter publishes on `bridge/commissioning`, as Core reads it.
 fn adapter_step(home: &Home, payload: Value) {
     let progress = parse_commissioning_progress(&payload.to_string()).unwrap();
     home.state()
@@ -1338,7 +1272,6 @@ async fn a_push_goes_down_an_open_local_link_and_never_also_over_the_relay() {
         adapter_step(&home, step(n));
         let on_link = next_link_push(&mut link_pushes).await;
         assert_eq!(phone.open_push(&mut phone_on_link, &on_link)["step"], *name);
-        // The laptop has no Local link, so its push still goes over the Relay.
         let on_relay = next_push(&mut relay).await;
         assert_eq!(on_relay.header.request_id, "laptop-relay");
         assert_eq!(
@@ -1351,7 +1284,6 @@ async fn a_push_goes_down_an_open_local_link_and_never_also_over_the_relay() {
         "the phone's push also went over the Relay"
     );
 
-    // Once the link closes, the phone's pushes go over the Relay again.
     drop(link_pushes);
     adapter_step(&home, step(2));
     let mut by_watch = std::collections::HashMap::new();
@@ -1462,13 +1394,10 @@ async fn an_approval_request_is_pushed_to_each_approver_down_one_path() {
     let approval_id =
         test_support::request_approval(&home.state().home, "user_member", "new phone", 9).await;
 
-    // The requesting Membership's client has a Local link, so its push goes
-    // there and not also over the Relay.
     let on_link = member.open_push(&mut member_on_link, &next_link_push(&mut link_pushes).await);
     assert_eq!(on_link["type"], "accessClientApproval", "{on_link}");
     assert_eq!(on_link["approval"]["approvalId"], approval_id.as_str());
     assert_eq!(on_link["approval"]["state"], "pending");
-    // The Owner may decide it; the other Member may not, so it sees nothing.
     let on_relay = next_push(&mut relay).await;
     assert_eq!(on_relay.header.request_id, "owner-relay");
     let for_owner = owner.open_push(&mut owner_watch, &on_relay);
@@ -1479,7 +1408,6 @@ async fn an_approval_request_is_pushed_to_each_approver_down_one_path() {
         "an extra push went over the Relay"
     );
 
-    // Deciding it is pushed too.
     let sent = owner.seal(
         "decide",
         json!({ "type": "decideAccessClientApproval", "approvalId": approval_id, "decision": "deny" }),
@@ -1503,7 +1431,6 @@ async fn commissioning_progress_is_sealed_on_the_capability_watch() {
     let mut member_watch = member.watch(&home, "member-w", None).await;
     let mut sealed = push_loop(&home);
 
-    // The older events carry free text, so they stay on the LAN WebSocket.
     home.state().home.emit(DeviceEvent::CommissionProgress {
         stage: "wifi".into(),
         message: Some("Sending your Wi-Fi details".into()),
@@ -1527,7 +1454,6 @@ async fn commissioning_progress_is_sealed_on_the_capability_watch() {
     let on_owner = on_watch(&pushes, &owner_watch);
     let on_member = on_watch(&pushes, &member_watch);
     assert_eq!((on_owner.len(), on_member.len()), (2, 2));
-    // Each watch's own counter, as capability changes use.
     assert_eq!(
         on_owner
             .iter()
@@ -1536,7 +1462,6 @@ async fn commissioning_progress_is_sealed_on_the_capability_watch() {
         [1, 2]
     );
 
-    // Convex sees the push header and opaque bytes, nothing of the step.
     for push in &pushes {
         let on_the_wire = serde_json::to_value(push).unwrap().to_string();
         for clear in ["commissioningStep", "discovering", "configuring_network"] {
@@ -1560,7 +1485,6 @@ async fn commissioning_progress_is_sealed_on_the_capability_watch() {
         assert_eq!(client.open_push(watching, pushes[1]), failed);
     }
 
-    // Progress and capability changes share the watch's counter.
     let event = change(&home);
     let next = CapabilityPushes::new(home.state().clone())
         .seal(&event)
@@ -1573,9 +1497,6 @@ async fn commissioning_progress_is_sealed_on_the_capability_watch() {
     );
 }
 
-/// The privacy check of `commissioning_progress.rs`, carried through to the
-/// Relay: whatever the adapter publishes, a watch only ever opens a step,
-/// a status and a reason.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn no_pairing_code_passcode_or_wifi_credential_reaches_a_watch() {
@@ -1596,7 +1517,6 @@ async fn no_pairing_code_passcode_or_wifi_credential_reaches_a_watch() {
     for (key, value) in secrets {
         let mut payload = json!({ "status": "active", "step": "configuring_network" });
         payload[key] = json!(value);
-        // Refused at the MQTT boundary, so never an event to push.
         assert!(parse_commissioning_progress(&payload.to_string()).is_err());
     }
     for progress in [
@@ -1624,14 +1544,11 @@ async fn no_pairing_code_passcode_or_wifi_credential_reaches_a_watch() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Local link pushes without Convex (ADR-0003: the Home works with no internet)
 
 use crate::registration::{
     ControllerSession, ControllerSessions, ConvexAuthTransport, RegisterBody, SessionBody,
 };
 
-/// A Convex that never answers, as during an internet outage.
 struct Unreachable;
 
 type Never<'a, T> =
@@ -1652,7 +1569,6 @@ impl ConvexAuthTransport for Unreachable {
 }
 
 impl Home {
-    /// This Home with Convex configured but unreachable.
     fn offline(self) -> Self {
         let mut state = self.mailbox.state;
         let sessions = ControllerSessions::new(
@@ -1696,7 +1612,6 @@ async fn local_link_pushes_keep_flowing_while_convex_is_unreachable() {
     let mut phone = home.client("user_owner", "owner", 1).await;
     let mut laptop = home.client("user_member", "member", 2).await;
     crate::spawn_relay_loop(home.state().clone(), None);
-    // The laptop is away: its pushes wait on the Relay, which never takes them.
     let _laptop_on_relay = laptop.watch(&home, "laptop-relay", None).await;
     let (link, mut link_pushes) = home.state().open_links.open();
     let mut phone_on_link = phone
@@ -1711,7 +1626,6 @@ async fn local_link_pushes_keep_flowing_while_convex_is_unreachable() {
     }
 }
 
-/// A Convex that refuses this Controller as an instance a restore retired.
 struct Retired;
 
 impl ConvexAuthTransport for Retired {
@@ -1728,8 +1642,6 @@ impl ConvexAuthTransport for Retired {
     }
 }
 
-/// NEM-492: once Convex refuses this Controller as retired, the background
-/// loops that call Convex end instead of waking on their timers for good.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn the_convex_loops_end_once_convex_retires_this_controller() {
@@ -1764,7 +1676,6 @@ async fn the_convex_loops_end_once_convex_retires_this_controller() {
     }
 }
 
-// Automation changes (NEM-416)
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
@@ -1858,7 +1769,6 @@ async fn each_automation_change_is_pushed_to_every_watch_with_its_id_only() {
     }
 }
 
-// Schedules pausing or resuming (NEM-418)
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
@@ -1885,7 +1795,6 @@ async fn schedules_pausing_or_resuming_is_pushed_to_every_watch() {
     assert_eq!(laptop.open_push(&mut laptop_on_relay, &on_relay), expected);
 }
 
-// A lagged event stream (NEM-440)
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
@@ -1899,8 +1808,6 @@ async fn a_lagged_event_stream_tells_every_watch_to_read_again() {
     let mut phone_on_link = phone
         .watch_on(&home, RequestPath::LocalLink(link), "phone-link", None)
         .await;
-    // Subscribed, but not reading yet: the Home sends more than the events
-    // channel holds, so the oldest are dropped.
     let pushes = CapabilityPushes::new(home.state().clone());
     for _ in 0..1_024 {
         home.state()

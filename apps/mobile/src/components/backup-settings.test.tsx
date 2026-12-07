@@ -7,18 +7,15 @@ import { HomeSessionProvider, type MobileHome } from '~/components/home-session'
 import { pairedServices } from '~/test/home-session-services'
 import SettingsScreen from '../app/(app)/(tabs)/(home,devices,energy)/settings'
 
-// Settings opens the update sheet; update-sheet.test.tsx covers the routes.
 jest.mock('expo-router', () => ({
     useRouter: () => ({ push: () => {} }),
     useSegments: () => [],
 }))
 
-// The header's menu button needs the drawer navigator, which isn't under test.
 jest.mock('~/components/drawer-menu-button', () => ({
     DrawerMenuButton: () => null,
 }))
 
-// The share sheet is the seam: what the phone hands it.
 const mockShared: Array<{ file: Uint8Array; name: string }> = []
 jest.mock('~/lib/backup-file', () => ({
     shareBackupFile: async (file: Uint8Array, name: string) => {
@@ -105,7 +102,6 @@ describe('Backups in Settings', () => {
         expect(screen.queryByText(OLD_FILES_KEEP_OLD_KEY)).toBeNull()
         screen.unmount()
 
-        // Someone stopped being an Owner, so Core made a new Backup key.
         controller.rotateBackupKey()
         await renderSettings(controller)
         expect(await screen.findByText(OLD_FILES_KEEP_OLD_KEY)).toBeTruthy()

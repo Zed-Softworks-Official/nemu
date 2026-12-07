@@ -1,11 +1,3 @@
-//! Local pairing without a Pairing code (ADR-0039, NEM-163), as handshakes
-//! on a Local link: the signed start, the sealed pair request, Account proof with
-//! a `nemu-pairing` token, and Invitation acceptance by pairing. The Access
-//! Client side runs on Core's own envelope code, which the shared wire
-//! vectors tie to the TypeScript client. Clerk's JWKS is a fixed test double.
-//!
-//! These tests need the isolated test PostgreSQL
-//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
 use std::sync::Arc;
 
@@ -30,7 +22,6 @@ const KEY_A: &[u8] = include_bytes!("../../../home/fixtures/clerk-test-rsa-a.der
 const KEY_B: &[u8] = include_bytes!("../../../home/fixtures/clerk-test-rsa-b.der");
 const JWKS: &[u8] = include_bytes!("../../../home/fixtures/clerk-test-jwks.json");
 
-/// Trusts only `test-key-a` from the fixture JWKS.
 pub(crate) fn test_account_verifier() -> AccountVerifier {
     let keys = parse_jwks(JWKS)
         .unwrap()
@@ -80,19 +71,16 @@ fn claims(user_id: &str, email: &str) -> Value {
     })
 }
 
-/// A valid `nemu-pairing` token for the Account.
 pub(super) fn token(user_id: &str, email: &str) -> String {
     sign_token(KEY_A, &claims(user_id, email))
 }
 
-/// A correctly signed `nemu-pairing` token for the Account that has expired.
 pub(super) fn expired_token(user_id: &str, email: &str) -> String {
     let mut claims = claims(user_id, email);
     claims["exp"] = json!(now() - 120);
     sign_token(KEY_A, &claims)
 }
 
-/// The Controller's signed start, checked as the Access Client checks it.
 pub(super) struct Started {
     pub(super) run_id: String,
     pub(super) controller_id: String,
@@ -119,7 +107,6 @@ pub(super) async fn start(home: &Home) -> Started {
     started_from(home, &body)
 }
 
-/// The signed start in `body`, checked as the Access Client checks it.
 pub(super) fn started_from(home: &Home, body: &Value) -> Started {
     let field = |name: &str| body[name].as_str().unwrap().to_string();
     let started = Started {
@@ -129,7 +116,6 @@ pub(super) fn started_from(home: &Home, body: &Value) -> Started {
         signing_key: b64url_decode_32(&field("signingKey")).unwrap(),
         encryption_key: b64url_decode_32(&field("encryptionKey")).unwrap(),
     };
-    // The keys are the Controller's own, and its identity key signed them.
     assert_eq!(started.controller_id, CONTROLLER_ID);
     assert_eq!(
         started.signing_key,
@@ -182,8 +168,6 @@ pub(super) fn seal(
     local_pairing::seal_with_ikm(&started.start(), &request(keys, token), signing, &ikm()).unwrap()
 }
 
-/// [`seal`], also keeping the key Core seals a First-Owner claim's Recovery
-/// Key under.
 pub(super) fn seal_keeping_reply_key(
     started: &Started,
     signing: &SigningKey,
@@ -199,7 +183,6 @@ pub(super) fn seal_keeping_reply_key(
     .unwrap()
 }
 
-/// Sends a sealed request; on refusal, Core's error code.
 pub(super) async fn send(home: &Home, sealed: &SealedPairRequest) -> Result<Value, String> {
     let reply = home
         .handshake(json!({ "type": "pair", "request": sealed }))
@@ -233,8 +216,6 @@ pub(super) fn refused(code: &str) -> Option<String> {
     Some(code.to_string())
 }
 
-/// A Home with an active Owner and a pending Invitation for
-/// `guest@example.com`.
 async fn home_with_invitation() -> (Home, uuid::Uuid) {
     let home = Home::new().await;
     home.member(Some("owner-1"), "owner@example.com", "owner", "active")
@@ -245,7 +226,6 @@ async fn home_with_invitation() -> (Home, uuid::Uuid) {
     (home, invited)
 }
 
-/// An Access Client of the Owner.
 async fn owner(home: &Home, seed: u8) -> Client {
     pair(home, seed, identity_body("owner-1", "owner@example.com")).await
 }
@@ -256,7 +236,6 @@ async fn an_invited_account_pairs_by_its_verified_token_and_the_acceptance_is_au
     let _home = nemu_db::HOME_TABLES.lock().await;
     let (home, invited) = home_with_invitation().await;
 
-    // The token's email matches the Invitation whatever its case.
     let guest = try_pair_signed(&home, 60, &token("guest-1", "Guest@Example.com"))
         .await
         .unwrap();
@@ -278,7 +257,6 @@ async fn an_invited_account_pairs_by_its_verified_token_and_the_acceptance_is_au
         (guest.keys.signing_key, guest.keys.encryption_key)
     );
 
-    // The Membership is active for the token's Account.
     assert_eq!(
         home.ask(&guest, json!({ "type": "getSession" })).await,
         json!({ "type": "session", "role": "member", "features": ["automations"] })
@@ -295,7 +273,6 @@ async fn an_invited_account_pairs_by_its_verified_token_and_the_acceptance_is_au
     assert_eq!(member["userId"], "guest-1");
     assert_eq!(member["displayName"], "Grace Hopper");
 
-    // The acceptance and the pairing are both in the Audit log.
     let records = home.audit_records().await;
     let accepted = records
         .iter()
@@ -331,8 +308,6 @@ async fn a_token_for_another_account_cannot_accept_the_invitation() {
             .err(),
         refused("not_a_member")
     );
-    // The invited user ID with someone else's email is still someone else:
-    // only the token's email matches an Invitation.
     assert_eq!(
         try_pair_signed(&home, 63, &token("guest-1", "stranger@example.com"))
             .await
@@ -340,7 +315,6 @@ async fn a_token_for_another_account_cannot_accept_the_invitation() {
         refused("not_a_member")
     );
 
-    // The client can't name an Account: identity fields are not accepted.
     let (signing, keys) = new_keys(64);
     let started = start(&home).await;
     let mut body = serde_json::to_value(seal(
@@ -357,7 +331,6 @@ async fn a_token_for_another_account_cannot_accept_the_invitation() {
         .await;
     assert_eq!(code(&refused), "protocol_mismatch", "{refused}");
 
-    // Nothing was spent: the invited Account still accepts.
     let guest = try_pair_signed(&home, 65, &token("guest-1", "guest@example.com"))
         .await
         .unwrap();
@@ -370,7 +343,6 @@ async fn a_nemu_pairing_token_pairs_and_a_convex_token_is_refused() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let (home, invited) = home_with_invitation().await;
 
-    // The token Convex receives on every call can't pair (ADR-0039).
     let mut convex = claims("guest-1", "guest@example.com");
     convex["aud"] = json!("convex");
     assert_eq!(
@@ -403,7 +375,6 @@ async fn expired_forged_and_unverified_tokens_are_refused() {
             .err(),
         invalid
     );
-    // Signed by a key Clerk never published, under Clerk's key ID.
     let forged = sign_token(KEY_B, &claims("guest-1", "guest@example.com"));
     assert_eq!(try_pair_signed(&home, 67, &forged).await.err(), invalid);
     let mut other_audience = claims("guest-1", "guest@example.com");
@@ -424,7 +395,6 @@ async fn expired_forged_and_unverified_tokens_are_refused() {
     );
     assert_eq!(try_pair_signed(&home, 70, "not.a.jwt").await.err(), invalid);
 
-    // A valid token still accepts afterwards.
     try_pair_signed(&home, 71, &token("guest-1", "guest@example.com"))
         .await
         .unwrap();
@@ -447,7 +417,6 @@ async fn tombstoned_keys_are_refused_before_authority() {
         .await;
     assert!(done(&revoked), "{revoked}");
 
-    // A second Invitation would authorize this Account, but not these keys.
     home.member(None, "guest2@example.com", "member", "pending")
         .await;
     assert_eq!(
@@ -456,12 +425,10 @@ async fn tombstoned_keys_are_refused_before_authority() {
             .err(),
         refused("tombstoned_access_client")
     );
-    // Even with no valid token, tombstoned keys are refused as such.
     assert_eq!(
         try_pair_signed(&home, 72, "not.a.jwt").await.err(),
         refused("tombstoned_access_client")
     );
-    // Fresh keys pair, so the Invitation was never spent.
     try_pair_signed(&home, 74, &token("guest-2", "guest2@example.com"))
         .await
         .unwrap();
@@ -475,7 +442,6 @@ async fn forged_proofs_reused_nonces_and_replays_are_refused() {
     let guest_token = token("guest-1", "guest@example.com");
     let (signing, keys) = new_keys(75);
 
-    // The transcript is signed by a key other than the one it binds.
     let started = start(&home).await;
     let impostor = SigningKey::from_bytes(&[99u8; 32]);
     assert_eq!(
@@ -485,8 +451,6 @@ async fn forged_proofs_reused_nonces_and_replays_are_refused() {
         refused("invalid_pair_proof")
     );
 
-    // A request carrying an earlier run's nonce, sealed and signed for this
-    // run, is refused.
     let earlier = start(&home).await;
     let current = start(&home).await;
     let request = request(&keys, &guest_token);
@@ -508,7 +472,6 @@ async fn forged_proofs_reused_nonces_and_replays_are_refused() {
         send(&home, &reused).await.err(),
         refused("invalid_pair_request")
     );
-    // A request sealed for the earlier run doesn't open for another one.
     let for_earlier = seal(&earlier, &signing, &keys, &guest_token);
     let other = start(&home).await;
     let mut moved = for_earlier.clone();
@@ -518,13 +481,11 @@ async fn forged_proofs_reused_nonces_and_replays_are_refused() {
         refused("invalid_pair_request")
     );
 
-    // A valid request pairs once; its replay finds no run.
     assert!(send(&home, &for_earlier).await.is_ok());
     assert_eq!(
         send(&home, &for_earlier).await.err(),
         refused("pairing_run_not_found")
     );
-    // A CPace run, or an unknown one, takes no sealed request.
     let cpace = home
         .handshake(json!({ "type": "startPairing", "secret": "recoveryKey" }))
         .await;
@@ -549,8 +510,6 @@ async fn an_unclaimed_home_pairs_no_one_outside_its_claim_window() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let home = Home::new().await;
 
-    // With no Members, the First-Owner claim needs the Claim window, which
-    // this Home never opened (claim_window_tests covers the claim itself).
     assert_eq!(
         try_pair_signed(&home, 77, &token("owner-1", "owner@example.com"))
             .await
@@ -568,10 +527,6 @@ async fn an_owner_pairs_on_account_authority_without_an_approval() {
         .member(Some("owner-1"), "owner@example.com", "owner", "active")
         .await;
 
-    // The Owner's Account and LAN presence are the authority (ADR-0039),
-    // whether or not the Membership has an Access Client: the second
-    // browser stands in for one whose stored keys were lost, which leaves
-    // the first Access Client on the Controller.
     for seed in [79, 80] {
         let browser = try_pair_signed(&home, seed, &token("owner-1", "owner@example.com"))
             .await
@@ -609,8 +564,6 @@ async fn a_member_pairs_on_a_local_link_on_account_authority_without_an_approval
         .member(Some("member-1"), "member@example.com", "member", "active")
         .await;
 
-    // A Member's Account and LAN presence are the authority, as an Owner's
-    // are: no approval, with or without an Access Client already paired.
     for seed in [81, 82] {
         let browser = try_pair_signed(&home, seed, &token("member-1", "member@example.com"))
             .await
@@ -657,7 +610,6 @@ async fn a_controller_without_an_account_verifier_refuses_to_pair() {
 async fn a_refused_bind_leaves_the_invitation_pending() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let (home, invited) = home_with_invitation().await;
-    // The Owner's Access Client already holds the keys of seed 80.
     owner(&home, 80).await;
 
     assert_eq!(
@@ -678,7 +630,6 @@ async fn a_refused_bind_leaves_the_invitation_pending() {
             && record["detail"]["memberId"] == invited.to_string()
     }));
 
-    // The Invitation was never spent: fresh keys accept it.
     let guest = try_pair_signed(&home, 82, &token("guest-1", "guest@example.com"))
         .await
         .unwrap();
@@ -694,7 +645,6 @@ async fn only_a_pending_invitation_activates() {
     let (home, invited) = home_with_invitation().await;
     let db = &home.state.db;
 
-    // An Owner revoked the Invitation after the pairing read it.
     delete_member(db, CONTROLLER_ID, invited, None)
         .await
         .unwrap();
@@ -705,7 +655,6 @@ async fn only_a_pending_invitation_activates() {
     );
     assert!(get_member(db, invited).await.unwrap().is_none());
 
-    // An active Membership is not an Invitation either.
     let active = home
         .member(Some("member-1"), "member@example.com", "member", "active")
         .await;

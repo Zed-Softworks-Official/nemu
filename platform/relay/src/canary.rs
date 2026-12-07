@@ -1,17 +1,3 @@
-//! Core's second registration, with the Canary Convex, kept while the Home
-//! is on Canary (ADR-0045). It is the production registration's twin: the
-//! same Controller identity, challenge signing and session handling, pointed
-//! at the site URL the Canary Release manifest names. Its Relay loop answers
-//! on the Canary Convex, and the projection outboxes publish to it on their
-//! own schedule, so a Canary Convex that is down never holds up production.
-//! It reports the Claim window there too, so the Canary dashboard can list
-//! an unclaimed Canary Controller on the user's network.
-//!
-//! The Home remembers the Canary Convex it registered with in the setting
-//! [`CANARY_CONVEX_SITE_URL_SETTING`], written before Core first contacts
-//! it and deleted only once it has deregistered. That lets a Home back on
-//! Stable, where the Updater names no Canary Convex, find the one to leave,
-//! even after a restart.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -35,20 +21,15 @@ use crate::link::LinkOffers;
 use crate::outbox_sink::HttpSink;
 use crate::state::{ConvexLink, RelayState};
 
-/// The Canary Convex site URL this Home holds a registration with.
 pub const CANARY_CONVEX_SITE_URL_SETTING: &str = "canary_convex_site_url";
 
-/// What Convex refuses a session with once it holds nothing for the
-/// Controller, which is what deregistering leaves.
 const UNKNOWN_CONTROLLER: &str = "unknown_controller";
 
 const MIN_RETRY: Duration = Duration::from_secs(1);
 const MAX_RETRY: Duration = Duration::from_secs(5 * 60);
 
-/// Builds the link to a Canary Convex site URL.
 type Connect = dyn Fn(&str) -> Result<ConvexLink, String> + Send + Sync;
 
-/// The Canary Convex registration: none, running, or leaving.
 pub struct CanaryRegistration {
     state: RelayState,
     offers: Option<Arc<dyn LinkOffers>>,
@@ -58,17 +39,12 @@ pub struct CanaryRegistration {
 
 #[derive(Default)]
 struct Tasks {
-    /// The running registration's Relay loop and publishers.
     running: Vec<JoinHandle<()>>,
-    /// The Canary Convex site URL the running registration uses.
     running_site_url: Option<String>,
-    /// A deregistration from the Canary Convex at this site URL, retrying in
-    /// the background.
     leaving: Option<(String, JoinHandle<()>)>,
 }
 
 impl Drop for Tasks {
-    /// A registration that goes away takes its tasks with it.
     fn drop(&mut self) {
         for task in self.running.drain(..) {
             task.abort();
@@ -103,9 +79,6 @@ impl Tasks {
 }
 
 impl CanaryRegistration {
-    /// `connect` builds the link to a Canary Convex site URL; Core passes
-    /// [`ConvexLink::canary`]. `offers` answers browsers' Local link offers
-    /// that arrive through the Canary Convex.
     pub fn new(
         state: RelayState,
         offers: Option<Arc<dyn LinkOffers>>,
@@ -119,12 +92,6 @@ impl CanaryRegistration {
         })
     }
 
-    /// Brings the registration in line with the Canary Convex the Updater
-    /// reports: registers with it, or deregisters a remembered one when it
-    /// reports none. When the site URL isn't known, because the Updater
-    /// can't be read or names none yet, a remembered registration is kept. A registration already in line is left as it
-    /// is, so this runs after every status read. Never waits on the Canary
-    /// Convex.
     pub async fn reconcile(&self, reported: Result<Option<String>, String>) {
         let remembered = match self.remembered().await {
             Ok(remembered) => remembered,
@@ -156,10 +123,6 @@ impl CanaryRegistration {
         }
     }
 
-    /// Registers with the Canary Convex at `site_url` and publishes every
-    /// projection there, returning once both are done, then keeps the
-    /// registration running. On failure it leaves again, so nothing stays
-    /// behind in the Canary Convex.
     pub async fn join(&self, site_url: &str) -> Result<(), String> {
         let joined = self.start(site_url, Confirm::BeforeReturning).await;
         if joined.is_err() {
@@ -168,10 +131,6 @@ impl CanaryRegistration {
         joined
     }
 
-    /// Stops the Canary registration and deregisters from the Canary Convex,
-    /// which deletes every row it holds for this Controller. Returns at
-    /// once; a failed deregister retries in the background until it
-    /// succeeds, and again after a restart.
     pub async fn leave(&self) {
         let mut tasks = self.tasks.lock().await;
         tasks.stop(&self.state);
@@ -193,8 +152,6 @@ impl CanaryRegistration {
         if confirm == Confirm::InBackground && tasks.running_with(site_url) {
             return Ok(());
         }
-        // A deregister already sent may have deleted every row, so a
-        // registration that stops one publishes everything again.
         let mut rejoining = false;
         if let Some((leaving, _)) = &tasks.leaving
             && leaving == site_url
@@ -205,8 +162,6 @@ impl CanaryRegistration {
         }
         tasks.stop(&self.state);
         let link = (self.connect)(site_url)?;
-        // As the production link does: a retirement Convex announced is
-        // kept in the Home, and one kept there before is taken up (NEM-497).
         link.sessions
             .keep_retirement_in(&self.state.home.db)
             .await?;
@@ -303,8 +258,6 @@ impl CanaryConvexRegistration for CanaryRegistration {
     }
 }
 
-/// Whether [`CanaryRegistration::start`] registers and publishes before it
-/// returns, or leaves both to the running registration.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Confirm {
     BeforeReturning,
@@ -320,8 +273,6 @@ where
     Ok(())
 }
 
-/// One deregistration. A Canary Convex that no longer knows the Controller
-/// has nothing left to delete.
 async fn deregister(connect: &Connect, site_url: &str) -> Result<(), String> {
     let link = connect(site_url)?;
     let response = match link

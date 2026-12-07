@@ -1,11 +1,3 @@
-//! The Updater link (ADR-0044): a browser's WebRTC data channel to the
-//! Updater on UDP 6369, host candidates only, that keeps showing the Update
-//! step while Core is down. Offers reach it only through the control socket,
-//! which only Core can open; Core vouches for the answer in its own signed
-//! response. The link serves only the 6369 status body: each
-//! `{"type":"status","read":n}` message is answered with it and the same
-//! `read`, so a browser never takes a late answer for a later read.
-
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,14 +10,12 @@ use crate::lan_status::{LAN_STATUS_PORT, LanStatus, lan_status};
 
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The Updater's answer to a browser's offer, which Core signs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LinkAnswer {
     pub answer: String,
     pub fingerprint: String,
 }
 
-/// Every link shares UDP 6369, on every interface.
 pub fn endpoint_config() -> EndpointConfig {
     EndpointConfig {
         bind: vec![
@@ -36,7 +26,6 @@ pub fn endpoint_config() -> EndpointConfig {
     }
 }
 
-/// The link endpoint, run on its own runtime thread.
 pub struct UpdaterLinks {
     runtime: tokio::runtime::Handle,
     endpoint: Arc<Endpoint>,
@@ -59,7 +48,6 @@ impl UpdaterLinks {
         })
     }
 
-    /// Answers `offer` for Access Client `client` and serves the link it opens.
     pub fn answer(&self, client: &str, offer: &str) -> Result<LinkAnswer, String> {
         let (reply, answered) = std::sync::mpsc::channel();
         let endpoint = Arc::clone(&self.endpoint);

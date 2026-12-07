@@ -1,7 +1,3 @@
-//! Cloud backup's link to Convex (ADR-0050, NEM-462), over the Controller
-//! session: the `/backups/*` HTTP actions. Convex never receives a key;
-//! these calls carry only an opt-in, an upload's storage reference and its
-//! creation time, size, Release and Backup key generation.
 
 use std::sync::Arc;
 
@@ -17,7 +13,6 @@ use crate::registration::ControllerSessions;
 
 type Pending<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
 
-/// How many downloaded pieces wait for the restore to take them.
 const DOWNLOAD_AHEAD: usize = 64;
 
 pub struct ConvexCloudBackups {
@@ -54,7 +49,6 @@ impl ConvexCloudBackups {
     }
 }
 
-/// Convex refuses with a bare code.
 fn refusal(status: reqwest::StatusCode, body: Option<JsonValue>) -> CloudError {
     let code = body
         .as_ref()
@@ -143,8 +137,6 @@ impl CloudBackupLink for ConvexCloudBackups {
 
     fn download<'a>(&'a self, url: &'a str) -> Pending<'a, Result<Download, CloudError>> {
         Box::pin(async move {
-            // Only grants on this Controller's own Convex: the session goes
-            // nowhere else.
             if !url.starts_with(&format!("{}/backups/download?", self.site_url)) {
                 return Err(CloudError::Refused("not_a_download_grant".into()));
             }

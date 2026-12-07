@@ -22,7 +22,6 @@ import { localLinkSetupApi } from '~/lib/local-link'
 const convexUrl = env.NEXT_PUBLIC_CONVEX_URL.replace(/\/$/, '')
 const convex = new ConvexReactClient(convexUrl)
 
-// A Canary Home's Cloud backups are in production Convex (ADR-0045).
 const backupConvexUrl = cloudBackupConvexUrl({
     channel: DASHBOARD_CHANNEL,
     convexUrl,
@@ -33,8 +32,6 @@ const cloudBackupConvex =
         ? convex
         : new ConvexReactClient(backupConvexUrl)
 
-// Sealed envelopes only (ADR-0001): RelayTransport seals every request with
-// this browser's Access Client keys.
 const relayApi: RelayApi = {
     send: api.relay.send,
     responses: api.relay.responses,

@@ -10,12 +10,6 @@ import { errorMessage, isConnected } from '~/lib/connection'
 
 type Pending = 'remove' | 'leave'
 
-/**
- * Access Client revocation and Leaving a Home for the active Home.
- *
- * Any Membership may ask; the Controller decides, and any refusal is shown
- * as the Controller gave it.
- */
 export function HomeAccessSettings() {
     const { activeHome, clearPairing, switchHome } = useHomeSession()
     const { status, revokeCurrentAccessClient, leaveHome } = useController()
@@ -62,10 +56,6 @@ export function HomeAccessSettings() {
             }
         } catch (cause) {
             if (credentialRejected(cause)) {
-                // The Controller no longer accepts this phone: it was
-                // already removed. Revoke what may remain (an Access Client
-                // whose Membership is inactive), then clear this Home's
-                // keys on the phone.
                 if (action === 'leave') {
                     await revokeCurrentAccessClient().catch(() => {})
                 }
@@ -168,12 +158,10 @@ function Confirmation({
     )
 }
 
-/** Refusals that mean the Controller no longer accepts this phone. */
 const REMOVED_CODES = new Set<string>([
     'unauthorized',
     'not_found',
     'inactive_membership',
-    // The Controller no longer knows, or has revoked, this Access Client.
     ...PAIR_AGAIN_ERROR_CODES,
 ])
 

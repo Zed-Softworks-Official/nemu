@@ -1,10 +1,3 @@
-// Writes a signed channel manifest to the release-channels Blob store, which
-// get.nemu.sh serves at /releases/<channel>.json. The store is not trusted:
-// the installer and Updater verify the signature against the pinned key.
-//
-// Usage: node publish-channel-manifest.mjs <canary|stable> <manifest.json>
-// Needs BLOB_READ_WRITE_TOKEN and @vercel/blob resolvable from this file.
-
 import { readFile } from 'node:fs/promises'
 import { put } from '@vercel/blob'
 

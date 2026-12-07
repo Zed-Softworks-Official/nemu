@@ -36,7 +36,6 @@ export const updateStepLabel: Record<UpdateStep, string> = {
     rollingBack: 'Rolling back',
 }
 
-/** Owners only: why the Home went back to its previous Release. */
 export const rollbackReasonCopy: Record<RollbackReason, string> = {
     healthCheckFailed: 'The new Release didn’t pass its health check.',
     recreateFailed: 'The new Release’s services didn’t start.',

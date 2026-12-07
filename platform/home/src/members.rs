@@ -118,7 +118,6 @@ pub async fn remove_member(
         }
     }
 
-    // Deleting the Member deletes (and tombstones) its Access Clients.
     let access_clients: Vec<Uuid> = list_access_clients(&state.db)
         .await
         .map_err(Error::internal)?
@@ -157,11 +156,6 @@ pub async fn remove_member(
     }
 }
 
-/// Makes a Membership an Owner or a Member (ADR-0006). Owner-only. The last
-/// Owner can't be demoted. Demoting an Owner makes the next Backup key
-/// generation in the same transaction, so the demoted Account's Access
-/// Clients never hold the key new backups use (ADR-0050). Promoting one
-/// changes no key: the new Owner's Access Clients fetch the current one.
 pub async fn set_member_role(
     state: &Home,
     auth: &AuthenticatedClient,
@@ -190,8 +184,6 @@ pub async fn set_member_role(
     let updated = conn
         .interact(move |conn| {
             conn.transaction(|conn| -> Result<Member, PairingError> {
-                // Locked so two Owners demoting each other can't both pass
-                // the last-Owner check.
                 let owners = members::table
                     .filter(members::role.eq("owner"))
                     .filter(members::status.eq("active"))
@@ -245,21 +237,11 @@ pub async fn set_member_role(
     Ok(MemberResource::from(&updated))
 }
 
-/// Where a pairing without a Pairing code gets its authority (ADR-0039).
 #[derive(Debug)]
 pub(crate) enum PairingAuthority {
-    /// A First-Owner claim during the Claim window: the Account is now the
-    /// Home's first Owner.
     FirstOwnerClaim(Member),
-    /// A pending Invitation for the Account's verified email, now active for
-    /// that Account. The Invitation is the Owner's approval.
     InvitationAccepted(Member),
-    /// An active Owner: the Owner's Account and LAN presence are the
-    /// authority, as for the First-Owner claim (NEM-193).
     Owner(Member),
-    /// An active Member who is not an Owner: the Member's Account and LAN
-    /// presence are the authority, as for an Owner. Pairing runs only on a
-    /// Local link, so an Access Client approval is never needed here.
     Member(Member),
 }
 
@@ -280,8 +262,6 @@ fn not_a_member() -> Error {
     )
 }
 
-/// Why a pairing transaction ended without binding anything. Either one
-/// rolls back everything the transaction wrote.
 #[derive(Debug)]
 pub(crate) enum PairingError {
     Refused(Error),
@@ -309,18 +289,6 @@ impl From<PairingError> for Error {
     }
 }
 
-/// Resolves a verified Account's authority to pair a new Access Client, in
-/// the spec's order (NEM-159 "Authority resolution"), inside the caller's
-/// transaction. The caller binds the Access Client in that same
-/// transaction, so a claim or an accepted Invitation is undone when the
-/// bind fails. The Account comes only from a verified `nemu-pairing` token.
-/// The caller refuses tombstoned keys before calling this.
-///
-/// 1. No Members yet: a First-Owner claim if the Claim window is open.
-/// 2. An active Owner: pair on the Owner's Account (NEM-193).
-/// 3. Another active Membership: pair on the Member's Account.
-/// 4. A pending Invitation for the verified email: accept it.
-/// 5. Otherwise `not_a_member`.
 pub(crate) fn resolve_pairing_authority_on(
     conn: &mut diesel::PgConnection,
     account: &AccountIdentity,
@@ -332,8 +300,6 @@ pub(crate) fn resolve_pairing_authority_on(
     match claim::claim_first_owner_on(conn, account, now) {
         Ok(ClaimOutcome::Claimed(owner)) => return Ok(PairingAuthority::FirstOwnerClaim(owner)),
         Ok(ClaimOutcome::WindowClosed) => return Err(claim_window_closed().into()),
-        // The Home has Members (perhaps from a claim that just won the
-        // race); resolve as on a claimed Home.
         Ok(ClaimOutcome::AlreadyClaimed) => {}
         Err(ClaimError::InvalidEmail(message)) => {
             return Err(Error::bad_request("invalid_email", message).into());
@@ -366,8 +332,6 @@ pub(crate) fn resolve_pairing_authority_on(
     else {
         return Err(not_a_member().into());
     };
-    // Only a still-pending Invitation activates: an Owner may have revoked
-    // it since the read above.
     let Some(accepted) = activate_pending_member_on(
         conn,
         invitation.id,
@@ -395,7 +359,6 @@ pub(crate) fn resolve_pairing_authority_on(
     Ok(PairingAuthority::InvitationAccepted(accepted))
 }
 
-/// The caller's Membership, which must be active. Owners and Members both pass.
 pub async fn require_active_member(state: &Home, auth: &AuthenticatedClient) -> Result<Member> {
     let member = member_for_client(state, auth).await?.ok_or_else(|| {
         Error::forbidden(

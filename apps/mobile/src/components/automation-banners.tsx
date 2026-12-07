@@ -14,20 +14,9 @@ import { Button } from '~/components/ui/button'
 import { Text } from '~/components/ui/text'
 import { automationSheetHref } from '~/lib/tab-routes'
 
-/**
- * Where this phone keeps the banners its viewer dismissed. The signed-in
- * app provides one per account; without one, dismissals last until the
- * banners unmount.
- */
 export const AttentionDismissalsContext =
     createContext<AttentionDismissalStore | null>(null)
 
-/**
- * Home-wide banners for Automations that went wrong (NEM-422): failed or
- * skipped runs, Automations needing attention, and, for Owners, schedules
- * paused by an untrustworthy clock. Hidden on a Controller without
- * Automations.
- */
 export function AutomationBanners() {
     const provided = useContext(AttentionDismissalsContext)
     const [fallback] = useState(createMemoryAttentionDismissalStore)

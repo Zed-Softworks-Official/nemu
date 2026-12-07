@@ -168,9 +168,6 @@ pub(crate) fn translate_zigbee(
         .join(";");
     let (observation_id, observed_at, time_trust) =
         reused_identity(cursor, &fingerprint, received_at, retained);
-    // Zigbee2MQTT does not publish a tested fixed-point encoding. Omit the
-    // envelope version so Core keeps the reading as current state and does
-    // not invent a History-eligible schema.
     let manifest = AdapterCapabilityManifest {
         schema_version: 1,
         supported_observation_envelope_versions: Vec::new(),
@@ -182,9 +179,6 @@ pub(crate) fn translate_zigbee(
     };
     let report = AdapterObservationReport {
         schema_version: None,
-        // The cursor keeps a retry identity for the adapter journal. The
-        // report itself stays untimed: this profile is not a History schema,
-        // so Core must not be handed an invented observation id or observed_at.
         observation_id: None,
         observed_at: None,
         time_trust,

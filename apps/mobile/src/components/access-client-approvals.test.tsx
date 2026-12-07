@@ -57,7 +57,6 @@ describe.each([
         })
         await renderApprovals(controller)
 
-        // Relay connects after LAN is given up on, which takes longer.
         expect(
             await screen.findByText('Ben’s new phone', {}, { timeout: 5000 })
         ).toBeTruthy()

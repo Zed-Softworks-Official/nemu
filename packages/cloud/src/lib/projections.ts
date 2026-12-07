@@ -3,10 +3,6 @@ import type { QueryCtx } from '../functions/_generated/server'
 import { decodePublicKey } from './controllerChallenge'
 import { codedError } from './errors'
 
-// What the signed Membership routing projections (NEM-133) and the signed
-// Invitation projections (NEM-135) share: the Controller that may publish
-// one, its registered key, and refusals that carry only a code.
-
 export type PublishOutcome = 'stored' | 'stale'
 
 export type ProjectionPublishErrorCode =
@@ -28,10 +24,6 @@ export async function controllerFor(ctx: QueryCtx, controllerId: string) {
         .unique()
 }
 
-/**
- * The registered key of the Controller a projection names, which must be
- * the Controller whose session is publishing it.
- */
 export async function publishingControllerKey(
     ctx: QueryCtx,
     projectionControllerId: string,
@@ -47,7 +39,6 @@ export async function publishingControllerKey(
     return key
 }
 
-/** Runs a protocol verifier, turning its refusal into a coded error. */
 export function verified<T>(verify: () => T): T {
     try {
         return verify()

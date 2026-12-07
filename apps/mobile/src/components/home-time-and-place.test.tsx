@@ -58,7 +58,6 @@ afterEach(() => {
     jest.clearAllMocks()
 })
 
-/** Shows the transport in use and probes again on press. */
 function Reconnect() {
     const { status, reprobe } = useController()
     return (
@@ -68,7 +67,6 @@ function Reconnect() {
     )
 }
 
-/** Shows once the session has been read, whatever it announced. */
 function FeaturesRead() {
     return useControllerFeature('automations') === null ? null : (
         <Text>Features read</Text>
@@ -266,7 +264,6 @@ describe.each([
         expect(Location.getCurrentPositionAsync).toHaveBeenCalledWith({
             accuracy: Location.Accuracy.Low,
         })
-        // Nothing reaches the Controller until the Owner saves.
         expect(controller.automations.location).toBeNull()
     })
 
@@ -363,7 +360,6 @@ describe.each([
         await fireEvent.press(screen.getByRole('button', { name: /Reconnect/ }))
         await screen.findByText('Reconnect via offline')
 
-        // Changed while away: the push is lost with the connection.
         controller.automations.timezone = 'Asia/Tokyo'
         controller.automations.location = { latitude: 35.68, longitude: 139.69 }
         controller.lanReachable = lanReachable
@@ -380,7 +376,6 @@ describe.each([
         await renderSettings(controller)
         expect(await screen.findByText('Europe/London')).toBeTruthy()
 
-        // Changed while the link was down: the push never arrived.
         controller.automations.timezone = 'Asia/Tokyo'
         await fireEvent.press(screen.getByRole('button', { name: /Reconnect/ }))
 

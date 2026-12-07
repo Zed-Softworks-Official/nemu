@@ -1,10 +1,3 @@
-/**
- * Read a Matter pairing code from a QR scan or typed entry. The phone only
- * checks the code's shape; the Controller decodes it and commissions the
- * Device (it remains the Matter commissioner and fabric authority).
- *
- * `problem` is null when nothing has been entered yet.
- */
 export type MatterCodeReading =
     | { ok: true; code: string }
     | { ok: false; problem: string | null }
@@ -47,7 +40,6 @@ export function readMatterCode(raw: string): MatterCodeReading {
     return { ok: true, code: digits }
 }
 
-// Matter manual pairing codes end in a Verhoeff check digit.
 const D = [
     [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
     [1, 2, 3, 4, 0, 6, 7, 8, 9, 5],

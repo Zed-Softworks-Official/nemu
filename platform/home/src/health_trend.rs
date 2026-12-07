@@ -1,10 +1,3 @@
-//! The Health trend: 24 hours of the Controller's own health, kept in
-//! PostgreSQL so it survives a restart. Core samples the host once a minute
-//! and records an event each time a service's status changes.
-//!
-//! It is not History. Its tables are outside the History budget, the Home
-//! backup carries none of it, and a restore starts with an empty series.
-//! Core also keeps it in a [`journal`] that a rollback leaves alone.
 
 mod journal;
 
@@ -24,12 +17,8 @@ use journal::Entry;
 pub(crate) use journal::TrendJournal;
 
 const SAMPLE_INTERVAL: Duration = Duration::minutes(1);
-/// The sampler's 15 s ticks can land a moment before the minute; such a
-/// tick still takes the sample, so samples don't slip to 75 s apart.
 const SAMPLE_EARLY_BY: Duration = Duration::seconds(5);
 const KEPT_FOR: Duration = Duration::hours(24);
-/// About 80 KB of samples, so a reply sealed for the Relay stays well
-/// under the size Convex accepts.
 const SAMPLES_PER_REPLY: usize = 500;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Queryable, Insertable)]
@@ -59,14 +48,11 @@ pub struct ServiceEvent {
 pub struct HealthTrend {
     pub samples: Vec<TrendSample>,
     pub events: Vec<ServiceEvent>,
-    /// More is newer than the last sample: read again with it as `since`.
     pub more: bool,
 }
 
-/// Each service's last recorded status and when it changed.
 pub(crate) type LastChanges = HashMap<Service, (ServiceStatus, DateTime<Utc>)>;
 
-/// One minute's host readings, before they are stored.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct HostSample {
     pub(crate) cpu_percent: Option<f64>,
@@ -75,16 +61,11 @@ pub(crate) struct HostSample {
     pub(crate) disk_used_bytes: Option<u64>,
 }
 
-/// What this Core has written: when it last sampled, each service's last
-/// recorded status, and the newest time stored, read from the database on
-/// first use.
 #[derive(Debug)]
 pub(crate) struct TrendRecorder {
     journal: TrendJournal,
     last_sampled: Option<DateTime<Utc>>,
     recorded: Option<HashMap<Service, ServiceStatus>>,
-    /// A client may have read up to here with `since`, so a change stored
-    /// later goes after it.
     newest: Option<DateTime<Utc>>,
 }
 
@@ -103,8 +84,6 @@ impl TrendRecorder {
         &self.journal.path
     }
 
-    /// Stores a sample when a minute has passed since the last one, and an
-    /// event for each service whose status differs from the last recorded.
     pub(crate) async fn record(
         &mut self,
         pool: &DbPool,
@@ -166,9 +145,6 @@ impl TrendRecorder {
         Ok(())
     }
 
-    /// On first use, restores what a rollback took from the trend and
-    /// returns each service's last recorded status and when it changed.
-    /// Core is left out so that this start shows on the timeline.
     pub(crate) async fn start(&mut self, pool: &DbPool) -> Result<Option<LastChanges>> {
         if self.recorded.is_some() {
             return Ok(None);
@@ -201,7 +177,6 @@ impl TrendRecorder {
     }
 }
 
-/// Adds the journaled samples and events PostgreSQL doesn't have.
 fn restore(conn: &mut PgConnection, journaled: Vec<Entry>) -> QueryResult<()> {
     conn.transaction(|conn| {
         let mut events = Vec::new();
@@ -231,7 +206,6 @@ fn stored_sample(at: DateTime<Utc>, host: HostSample) -> TrendSample {
     }
 }
 
-/// PostgreSQL keeps microseconds; a `since` a client got back must match.
 fn to_stored_precision(at: DateTime<Utc>) -> DateTime<Utc> {
     at.duration_trunc(Duration::microseconds(1)).unwrap_or(at)
 }
@@ -281,7 +255,6 @@ fn insert_events(conn: &mut PgConnection, changed: &[ServiceEvent]) -> QueryResu
     Ok(())
 }
 
-/// Each service's newest event, which gives its current status.
 fn latest_events() -> events::BoxedQuery<'static, diesel::pg::Pg> {
     events::table
         .order((
@@ -332,7 +305,6 @@ pub async fn read_health_trend(
         let events = event_query
             .load::<(String, String, DateTime<Utc>)>(conn)?
             .into_iter()
-            // A service a newer Release recorded, read after a rollback.
             .filter_map(|(service, status, at)| {
                 Some(ServiceEvent {
                     service: parse(&service)?,
@@ -350,7 +322,6 @@ pub async fn read_health_trend(
     .await
 }
 
-/// The name a value has on the wire, which is also how it is stored.
 fn text<T: Serialize>(value: &T) -> String {
     match serde_json::to_value(value) {
         Ok(serde_json::Value::String(name)) => name,

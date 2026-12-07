@@ -49,7 +49,6 @@ export const historyQueryFields = {
     freshnessLimitMs: z.number().int().positive(),
     maxPoints: z.number().int().positive().max(1000),
     cursor: z.string().min(1).optional(),
-    /** Home queries may rank downstream contributors on this same response. */
     breakdown: z.boolean().optional(),
 }
 
@@ -59,7 +58,6 @@ export const historyQueryMessageSchema = z.object({
 })
 export type HistoryQueryMessage = z.infer<typeof historyQueryMessageSchema>
 
-/** Same historyQuery type. Core already stored the query on the cursor. */
 export const historyCursorMessageSchema = z.object({
     type: z.literal('historyQuery'),
     cursor: z.string().min(1),
@@ -242,7 +240,6 @@ export type ExportHistoryBackupMessage = z.infer<
 
 export const importHistoryBackupMessageSchema = z.object({
     type: z.literal('importHistoryBackup'),
-    /** Ciphertext. The Controller keeps the backup key. */
     archive: z.string().min(1),
 })
 export type ImportHistoryBackupMessage = z.infer<
@@ -259,10 +256,6 @@ export type HistoryBackupResult = z.infer<typeof historyBackupResultSchema>
 export const historyBackupRestoredSchema = z.object({
     type: z.literal('historyBackupRestored'),
     requestId: z.string(),
-    /**
-     * Backed-up Automations the restore left out because the Home already
-     * had 200 (NEM-436), oldest first. An older Controller sends none.
-     */
     automationsNotRestored: z
         .array(
             z.object({

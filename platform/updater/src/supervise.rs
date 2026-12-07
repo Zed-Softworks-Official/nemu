@@ -1,13 +1,3 @@
-//! The wrapper process `nemu-updater.service` starts (ADR-0028, ADR-0033).
-//!
-//! The wrapper is the binary the installer placed at `updater/wrapper`; a
-//! Release does not replace it. It runs the installed Updater binary
-//! (`updater/bin/{generation}`) as the daemon. A binary that fails its
-//! startup check, or exits within a minute three times in a row, is skipped
-//! and the previous generation is started instead. When no installed binary
-//! starts, the wrapper runs its own daemon so Owner requests and the hourly
-//! check still work.
-
 use std::collections::HashSet;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -17,15 +7,12 @@ use std::time::{Duration, Instant};
 use crate::daemon::EXIT_RESTART_FOR_BINARY;
 use crate::install::{BINARY_DIR, current_generation};
 
-/// Text `version` prints. The startup check and the installer look for it.
 pub const VERSION_BANNER: &str = "nemu-updater";
 const CRASH_WINDOW: Duration = Duration::from_secs(60);
 const CRASH_LIMIT: u32 = 3;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 const RESTART_DELAY: Duration = Duration::from_secs(2);
 
-/// The binary to start: the newest generation not yet marked failed, or
-/// `None` when every installed generation has failed.
 pub fn choose_generation(
     controller_dir: &Path,
     newest: u64,
@@ -37,7 +24,6 @@ pub fn choose_generation(
     })
 }
 
-/// True when `binary version` answers with the banner within the timeout.
 pub fn passes_startup_check(binary: &Path) -> bool {
     let _ = std::fs::set_permissions(binary, std::fs::Permissions::from_mode(0o755));
     let Ok(mut child) = Command::new(binary)
@@ -72,7 +58,6 @@ pub fn passes_startup_check(binary: &Path) -> bool {
     }
 }
 
-/// Supervises the daemon forever.
 pub fn run(controller_dir: &Path, own_binary: &Path) -> ! {
     let mut failed = HashSet::new();
     let mut crashes = 0u32;

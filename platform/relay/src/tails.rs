@@ -1,10 +1,3 @@
-//! Service log tails (ADR-0042) on Local links. A `tailServiceLog` request
-//! answers with the log's snapshot; each later line is a sealed push down
-//! the link the request arrived on, under that request's push key, as a
-//! capability watch's are. A tail ends when its Access Client ends it, when
-//! the log stops, when its link closes, when its Access Client is revoked,
-//! or after [`TAIL_IDLE`] without a request from its client on the link. It
-//! never moves to the Relay.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -25,13 +18,10 @@ use nemu_home::relay_crypto::envelope::{
 };
 use nemu_home::service_log::{LiveTail, ServiceLogRequest, start_service_log_tail};
 
-/// A tail ends once its client sends nothing on its link for this long.
 pub(crate) const TAIL_IDLE: Duration = Duration::from_secs(30 * 60);
 
-/// A tail is named by its Access Client and its request's requestId.
 type TailKey = (Uuid, String);
 
-/// The running tails. Memory only: a restart ends them with their links.
 #[derive(Default)]
 pub struct ServiceLogTails {
     running: Mutex<HashMap<TailKey, JoinHandle<()>>>,
@@ -42,8 +32,6 @@ impl ServiceLogTails {
         self.running.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Ends the tail `request_id` names, and answers once its log is
-    /// released. Ending one that already ended is not an error.
     pub(crate) async fn end(&self, access_client_id: Uuid, request_id: &str) -> JsonValue {
         let tail = self
             .lock()
@@ -56,7 +44,6 @@ impl ServiceLogTails {
     }
 }
 
-/// Starts a tail on `link` and answers with its snapshot, or the refusal.
 pub(crate) async fn start(
     state: &RelayState,
     auth: &AuthenticatedClient,
@@ -89,7 +76,6 @@ pub(crate) async fn start(
     Ok(reply)
 }
 
-/// Pushes the tail's lines down `link` until it ends, then forgets it.
 async fn stream(
     state: RelayState,
     link: LocalLinkId,
@@ -143,8 +129,6 @@ async fn stream(
     state.service_log_tails.lock().remove(&key);
 }
 
-/// Revocations were missed: whether the database still serves the tail's
-/// Access Client. A failed check ends the tail; its client can start it again.
 async fn still_active(state: &RelayState, access_client_id: Uuid) -> bool {
     match access_client_status(&state.home.db, &access_client_id.to_string()).await {
         Ok(status) => matches!(status, AccessClientStatus::Active { .. }),

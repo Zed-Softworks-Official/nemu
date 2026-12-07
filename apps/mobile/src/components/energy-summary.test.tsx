@@ -89,7 +89,6 @@ function answer(seriesList: Series[]): HistoryQueryRead {
     }
 }
 
-/** Imported 1.5 kWh and Exported 0.25 kWh, fully covered. */
 function fullDay(query: HistoryQuery): HistoryQueryRead {
     return query.metric === 'importedEnergy'
         ? answer([series(IMPORTED_ID, [point(1200), point(300)])])
@@ -330,7 +329,6 @@ describe('refreshing today’s energy while the screen is open', () => {
 
     it('starts a new day when the day rolls over', async () => {
         const controller = home()
-        // 50 ms before local midnight; the clock then moves on.
         const midnight = new Date(2026, 10, 23, 0, 0, 0, 0)
         const clock = midnight.getTime() - 50
         const startedAt = Date.now()

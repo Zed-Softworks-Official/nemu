@@ -1,9 +1,3 @@
-// A Controller's pairing for tests: local pairing (signed start, sealed pair
-// request, Access Client approval) and CPace pairing with the Recovery Key,
-// answered as handshakes on a Local link, on the protocol package's crypto
-// core. Core answers the same handshakes; the shared wire vectors tie the
-// two crypto implementations together.
-
 import type {
     CloudRestoreProgress,
     PairingHandshake,
@@ -34,32 +28,14 @@ import { readBackupHeader } from './home-backups.ts'
 type Keys = { signingKey: Uint8Array; encryptionKey: Uint8Array }
 
 export type FakePairingControllerOptions = {
-    /** Convex's Cloud backup, for Restore a Home from a Cloud backup. */
     cloud?: FakeCloud
-    /** Claim this ID instead of the one its key derives. */
     controllerId?: string
-    /**
-     * The Recovery Key this Controller's CPace runs are keyed by, as the
-     * Owner types it. A new random one by default.
-     */
     recoveryKey?: string
-    /**
-     * Whether a paired sealed request is a First-Owner claim, whose reply
-     * carries the Recovery Key sealed under the request's reply key.
-     */
     firstOwnerClaim?: boolean
-    /** Answer pairing with these keys instead of the ones it signs with. */
     advertisedKeys?: Keys
-    /**
-     * How a sealed pair request resolves: an Access grant (a claim, an
-     * Owner's or a Member's Account, or an Invitation), an approval request
-     * (kept for pairing over the Relay), or an error code such as
-     * `not_a_member`.
-     */
     pairOutcome?: 'paired' | 'awaitingApproval' | { refuse: string }
 }
 
-/** An approval request this Controller holds for a waiting Access Client. */
 type FakeApproval = Keys & {
     state: 'pending' | 'approved' | 'denied' | 'expired'
     userId: string
@@ -76,27 +52,16 @@ class Refusal extends Error {
     }
 }
 
-/** A Restore a Home this Controller took, as Core hands it to the Archiver. */
 export type FakeHomeRestore = {
-    /** The key that came sealed to the run, opened. */
     key: RestoreKey | null
     file: Uint8Array
 }
 
-/** How the fake Archiver answers a Restore a Home's last piece. */
 export type FakeHomeRestoreAnswer =
-    /** Accepts it and says so, then restores the Home. */
     | 'restored'
-    /** Accepts it, and Core stops before it answers; the Home is restored. */
     | 'unanswered'
-    /** Refuses it before stopping anything, as for a newer Release. */
     | { refuse: string; platformVersion?: string }
-    /** Accepts it, then the restore fails and the Controller comes back unclaimed. */
     | { fail: string }
-    /**
-     * Accepts it, and the restored Home starts, then fails the Archiver's
-     * health gate: the unclaimed Controller comes back.
-     */
     | { gateFails: string }
 
 function failedRestore(startedAt: number, code: string): RestoreOutcome {
@@ -121,12 +86,9 @@ export class FakePairingController {
     readonly encryptionSecret = crypto.getRandomValues(new Uint8Array(32))
     readonly signingKey: Uint8Array
     readonly encryptionKey: Uint8Array
-    /** Every pairing token a sealed pair request or token carried, in order. */
     readonly pairingTokens: string[] = []
-    /** Every handshake a Local link carried, in order. */
     readonly handshakes: PairingHandshake[] = []
     pairOutcome: NonNullable<FakePairingControllerOptions['pairOutcome']>
-    /** The Recovery Key, as the Owner types it. */
     readonly recoveryKey: string
     firstOwnerClaim: boolean
 
@@ -143,27 +105,13 @@ export class FakePairingController {
     private readonly starts = new Map<string, PairingStart>()
     private readonly approvals = new Map<string, FakeApproval>()
 
-    /** Restore a Home works only while this is open and nobody claimed it. */
     claimWindowOpen = true
-    /** The Controller has a Home: after a claim, or a Restore a Home. */
     claimed = false
-    /** The most one restore piece may carry. */
     restorePieceBytes = 5
-    /** How the last piece of a Restore a Home is answered. */
     homeRestoreAnswer: FakeHomeRestoreAnswer = 'restored'
-    /** Restores this Controller took, in order. */
     readonly homeRestores: FakeHomeRestore[] = []
-    /** The last restore's outcome, as the Archiver keeps it. */
     homeRestoreOutcome: RestoreOutcome | null = null
-    /**
-     * The Controller a new link reaches: once a restore restarts Core, the
-     * restored Home answers as the backup's Controller.
-     */
     answersAs: string
-    /**
-     * How many outcome reads a restored Home answers `running` for, during
-     * the Archiver's health gate.
-     */
     healthGateReads = 0
     private gate: {
         reads: number
@@ -178,7 +126,6 @@ export class FakePairingController {
     } | null = null
     private restoreRuns = 0
     private readonly cloud: FakeCloud | null
-    /** A Cloud backup restore before the Archiver took it. */
     private cloudRestoreProgress: CloudRestoreProgress | null = null
 
     constructor(options: FakePairingControllerOptions = {}) {
@@ -199,21 +146,18 @@ export class FakePairingController {
         }
     }
 
-    /** Decides a pending approval request, or lets it expire. */
     decide(approvalId: string, state: 'approved' | 'denied' | 'expired'): void {
         const approval = this.approvals.get(approvalId)
         if (!approval) throw new Error(`no approval ${approvalId}`)
         approval.state = state
     }
 
-    /** IDs of the approval requests still pending, oldest first. */
     pendingApprovals(): string[] {
         return [...this.approvals]
             .filter(([, approval]) => approval.state === 'pending')
             .map(([id]) => id)
     }
 
-    /** Answers a pairing handshake in the shape Core answers it on a link. */
     async handshake(message: PairingHandshake): Promise<unknown> {
         this.handshakes.push(message)
         try {
@@ -307,8 +251,6 @@ export class FakePairingController {
             throw new Refusal('invalid_pair_request')
         }
         this.pairingTokens.push(opened.pairingToken)
-        // The fake takes the token itself as the Account; Core verifies it
-        // with Clerk.
         const userId = opened.pairingToken
         const keys = {
             signingKey: opened.signingKey,
@@ -351,14 +293,12 @@ export class FakePairingController {
         }
     }
 
-    /** A Home a Restore a Home brought tells how it went to anyone. */
     private requireUnclaimedOrHomeRestored() {
         if (this.claimed && this.homeRestoreOutcome === null) {
             throw new Refusal('home_claimed')
         }
     }
 
-    /** The outcome, ending the health gate once its reads are up. */
     private readRestoreOutcome(): RestoreOutcome | null {
         const gate = this.gate
         if (!gate) return this.homeRestoreOutcome
@@ -393,7 +333,6 @@ export class FakePairingController {
         }
     }
 
-    /** Core downloads the Cloud backup itself, then hands it over. */
     private beginHomeCloudRestore(
         message: Extract<PairingHandshake, { type: 'beginHomeCloudRestore' }>
     ) {
@@ -438,11 +377,6 @@ export class FakePairingController {
         }
     }
 
-    /**
-     * The run's start, checked, and the key sealed to it, opened. The
-     * backup is always another Controller's, so the Owner must have
-     * confirmed that one is retired.
-     */
     private openRestoreRun(
         runId: string,
         sealedKey: Parameters<typeof openRestoreKey>[0] | undefined,
@@ -502,15 +436,10 @@ export class FakePairingController {
         const header = readBackupHeader(file)
         if (!header) throw new Refusal('not_a_backup')
         this.finishHomeRestore(upload.key, file, header.controllerId)
-        // Core stops before it answers: the link gives up waiting.
         if (answer === 'unanswered') return await new Promise(() => {})
         return { type: 'restoreProgress', state: 'started' }
     }
 
-    /**
-     * The Archiver takes a Home to restore: it records the restore and its
-     * outcome, or refuses before anything stops.
-     */
     private finishHomeRestore(
         key: RestoreKey | null,
         file: Uint8Array,
@@ -531,7 +460,6 @@ export class FakePairingController {
             this.cloudRestoreProgress = null
             return
         }
-        // Core restarts as the restored Home.
         this.claimed = true
         this.answersAs = homeControllerId
         const restored: RestoreOutcome = {
@@ -566,7 +494,6 @@ export class FakePairingController {
         if (approval.state !== 'approved') {
             return { type, state: approval.state }
         }
-        // The grant is collected once, as Core hands it over once.
         this.approvals.delete(approvalId)
         return {
             type,
@@ -576,11 +503,9 @@ export class FakePairingController {
     }
 
     private async startRecovery(secret: string) {
-        // Recovery Key is the only CPace secret left.
         if (secret !== 'recoveryKey') throw new Refusal('bad_request')
         const runId = crypto.randomUUID()
         const sid = crypto.getRandomValues(new Uint8Array(16))
-        // Signed with its own keys; `advertised` stands in only for CPace.
         const start = this.newStart(runId, {
             signingKey: this.signingKey,
             encryptionKey: this.encryptionKey,
@@ -604,7 +529,6 @@ export class FakePairingController {
         const { type: _, runId, ...body } = message
         const run = this.runs.get(runId)
         if (!run) throw new Refusal('pairing_run_not_found')
-        // As Core, which takes the Account from the token alone.
         const fields = Object.keys(body).sort().join(',')
         if (fields !== 'adA,clientLabel,sealedToken,ya') {
             throw new Refusal('bad_request')
@@ -629,7 +553,6 @@ export class FakePairingController {
             this.advertised,
             { ya: bytes(body.ya), adA: bytes(body.adA) }
         )
-        // The fake takes the token itself as the Account.
         run.userId = pairingToken
         const { yb, adB, tagB } = run.responder.message
         return {

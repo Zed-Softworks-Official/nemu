@@ -20,14 +20,8 @@ const KEY_ENCRYPTION_PUBLIC_KEY: &str = "encryption_public_key";
 pub struct ControllerIdentity {
     pub controller_id: String,
     pub name: String,
-    /// Ed25519 identity key.
     pub keypair: ControllerKeypair,
-    /// X25519 key, created and stored the same way.
     pub encryption_key: ControllerEncryptionKey,
-    /// The identity epoch this Controller instance started at, which it
-    /// states to Convex. Only a restore raises the epoch, and the restored
-    /// Core does so before it loads its identity
-    /// (`home_backups::keep_after_restore`).
     pub identity_epoch: u64,
 }
 
@@ -166,8 +160,6 @@ pub async fn write_setting(pool: &DbPool, key: &str, value: &str) -> Result<(), 
         .map_err(|error| format!("db interact error: {error}"))?
 }
 
-/// Deletes `key` while it still holds `value`, so a newer value written
-/// meanwhile stays.
 pub async fn clear_setting_if(pool: &DbPool, key: &str, value: &str) -> Result<(), String> {
     let key = key.to_string();
     let value = value.to_string();
@@ -204,25 +196,16 @@ pub fn set_string(conn: &mut PgConnection, key: &str, value: &str) -> Result<(),
     Ok(())
 }
 
-/// The identity epoch of a Home that has never been restored onto a new
-/// Controller instance.
 pub const INITIAL_IDENTITY_EPOCH: u64 = 1;
 
-/// The settings key a Home restore raises (`home_backups::keep_after_restore`).
-/// Changing it republishes every Membership routing projection
-/// (`pairing::routing`).
 pub const IDENTITY_EPOCH_SETTING: &str = "identity_epoch";
 
-/// The Controller's current identity epoch, on `conn`.
 pub fn identity_epoch_on(conn: &mut PgConnection) -> Result<u64, String> {
     Ok(get_string(conn, IDENTITY_EPOCH_SETTING)?
         .and_then(|value| value.parse().ok())
         .unwrap_or(INITIAL_IDENTITY_EPOCH))
 }
 
-/// The Controller's current identity epoch. Access Clients learn it from
-/// the signed Membership routing projection, with the signed
-/// `retired_epoch` reply as a backstop.
 pub async fn current_identity_epoch(state: &crate::Home) -> Result<u64, String> {
     let conn = state
         .db
@@ -234,12 +217,8 @@ pub async fn current_identity_epoch(state: &crate::Home) -> Result<u64, String> 
         .map_err(|e| format!("db interact error: {e}"))?
 }
 
-/// The settings key holding the Controller ID Convex last accepted a
-/// registration for. The Controller is registered while it equals the
-/// current Controller ID, so re-deriving the ID (ADR-0041) unregisters it.
 pub const REGISTERED_CONTROLLER_ID_SETTING: &str = "registered_controller_id";
 
-/// Whether Convex has accepted a registration for this Controller ID.
 pub async fn is_registered(pool: &DbPool, controller_id: &str) -> Result<bool, String> {
     let controller_id = controller_id.to_string();
     let conn = pool
@@ -255,8 +234,6 @@ pub fn registered_on(conn: &mut PgConnection, controller_id: &str) -> Result<boo
     Ok(get_string(conn, REGISTERED_CONTROLLER_ID_SETTING)?.as_deref() == Some(controller_id))
 }
 
-/// The Controller ID the server last derived and stored, for host commands
-/// that run without loading the identity key.
 pub async fn stored_controller_id(pool: &DbPool) -> Result<Option<String>, String> {
     read_setting(pool, KEY_CONTROLLER_ID).await
 }
@@ -293,7 +270,6 @@ mod tests {
         );
     }
 
-    /// What Core kept for its LAN TLS until NEM-337 retired it.
     const LAN_TLS_SETTINGS: [&str; 8] = [
         "tls_cert_pem",
         "tls_key_pem",
@@ -348,7 +324,6 @@ mod tests {
         let _home = crate::db::HOME_TABLES.lock().await;
         let pool = crate::db::test_pool();
         let kept = load_or_create_identity(&pool, "Home").await.unwrap();
-        // The `controller` signing key of the shared relay-crypto vectors.
         let vector_key = base64::engine::general_purpose::STANDARD.encode(
             hex::decode("3acff3161e1e1581410cf9fb3ec8f0cf75488c5e4df1b5a9d36fe6ed98b5d88d")
                 .unwrap(),

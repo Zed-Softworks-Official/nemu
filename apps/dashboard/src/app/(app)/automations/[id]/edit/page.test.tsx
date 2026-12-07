@@ -217,7 +217,6 @@ describe('Editing an Automation', () => {
         })
         await renderEdit(controller, created.id)
 
-        // A missed change to another Automation is not a conflict.
         act(() => {
             controller.automations.losePushes(() =>
                 controller.automations.update(other.id, {

@@ -1,8 +1,3 @@
-// The Controller ID is derived from the Controller's first Ed25519 identity
-// key (ADR-0041), so no other key can hold it. Core's `crypto` and
-// `identity` modules are the Rust twins; both are pinned by the
-// `controllerId` wire vector.
-
 import { sha256 } from '@noble/hashes/sha2.js'
 
 import { hexEncode, lvCat, utf8Encode } from './bytes.ts'

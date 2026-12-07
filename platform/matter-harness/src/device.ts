@@ -1,15 +1,3 @@
-/**
- * One simulated Matter Device, run as its own process so the harness can take
- * it offline (kill it) and bring it back (start it again on the same storage).
- *
- *   node dist/device.js <plug|light|strip> <storageDir> <port> <discriminator> <passcode>
- *
- * The strip is a node with one On/Off Plug-in Unit endpoint per outlet.
- *
- * Prints one JSON line `{"ready":true,"manualPairingCode":...}` on stdout once
- * it is advertising. Reads JSON lines on stdin:
- *   {"op":"power","activePower":<mW>,"voltage":<mV>,"activeCurrent":<mA>,"energyImported":<mWh>}
- */
 import { createInterface } from 'node:readline'
 import {
     DeviceTypeId,
@@ -47,8 +35,6 @@ Logger.level =
         : LogLevel.WARN
 const environment = Environment.default
 environment.vars.set('storage.path', storageDir)
-// One interface only. Advertising loopback and bridge addresses too lets the
-// commissioner reach the Device twice over, which can wedge its CASE session.
 const mdnsInterface = process.env.MATTER_HARNESS_MDNS_INTERFACE
 if (mdnsInterface) environment.vars.set('mdns.networkInterface', mdnsInterface)
 
@@ -69,8 +55,6 @@ const accuracyRange = {
     fixedMax: 1,
 }
 
-// An on-network Device still reports NetworkCommissioning on its root endpoint,
-// and the Rust commissioner reads its FeatureMap.
 const RootEndpoint = ServerNode.RootEndpoint.with(
     NetworkCommissioningServer.with('EthernetNetworkInterface')
 )

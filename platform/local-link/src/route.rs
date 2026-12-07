@@ -6,8 +6,6 @@ use rtc::peer_connection::transport::{RTCIceCandidate, RTCIceCandidateType};
 pub enum CandidateKind {
     Host,
     ServerReflexive,
-    /// An address learned from the peer's own traffic, such as a browser
-    /// that offered only an mDNS `.local` name.
     PeerReflexive,
     Relay,
 }
@@ -18,7 +16,6 @@ pub struct RouteEnd {
     pub address: SocketAddr,
 }
 
-/// The candidate pair ICE selected for a link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Route {
     pub local: RouteEnd,
@@ -26,8 +23,6 @@ pub struct Route {
 }
 
 impl Route {
-    /// Whether the link runs directly between two addresses on the Home
-    /// network, which is how a Local link proves Presence (ADR-0044).
     pub fn is_lan_host_route(&self) -> bool {
         self.local.kind == CandidateKind::Host
             && matches!(
@@ -64,10 +59,6 @@ fn candidate_kind(kind: RTCIceCandidateType) -> Option<CandidateKind> {
     }
 }
 
-/// Whether a connection between `local` (Core's end) and `remote` (the
-/// client's) runs inside the Home network: both private or link-local IPv4,
-/// both IPv6 link-local or unique local, both loopback, or global IPv6 in the
-/// same /64. Every Local link carrier asks this one rule (ADR-0044).
 pub fn same_home_network(local: IpAddr, remote: IpAddr) -> bool {
     match (local.to_canonical(), remote.to_canonical()) {
         (IpAddr::V4(local), IpAddr::V4(remote)) => {

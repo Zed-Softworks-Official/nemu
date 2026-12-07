@@ -1,8 +1,3 @@
-//! Host daemons a Release carries beside the Updater: the Log reader
-//! (ADR-0042) and the Archiver (ADR-0049). Each rides in the manifest as a
-//! base64 stack file per architecture, runs as its own systemd unit, and has
-//! no fallback wrapper: the next Release replaces a broken one.
-
 use std::path::Path;
 
 use base64::Engine;
@@ -20,11 +15,6 @@ pub enum HostBinary {
 impl HostBinary {
     pub const ALL: [Self; 2] = [Self::LogReader, Self::Archiver];
 
-    /// Where a Release carries the binary for `arch`, base64-encoded.
-    ///
-    /// It rides as a stack file, not a manifest field: every Updater since
-    /// 0.1.0 skips a stack path it does not know, but rejects a field it does
-    /// not know. No Updater writes it to the Controller directory.
     pub fn stack_path(self, arch: UpdaterArch) -> &'static str {
         match (self, arch) {
             (Self::LogReader, UpdaterArch::Amd64) => "log-reader/amd64.base64",
@@ -34,7 +24,6 @@ impl HostBinary {
         }
     }
 
-    /// The binary its unit runs, under the Controller directory.
     pub const fn path(self) -> &'static str {
         match self {
             Self::LogReader => "log-reader/nemu-logs",
@@ -42,7 +31,6 @@ impl HostBinary {
         }
     }
 
-    /// Its copy in the Rollback snapshot.
     pub(crate) fn previous(self) -> &'static str {
         match self {
             Self::LogReader => "previous-log-reader",
@@ -71,8 +59,6 @@ impl HostBinary {
         }
     }
 
-    /// The binary the Release carries for `arch`. `None` for a Release
-    /// published before this daemon existed.
     pub(crate) fn decode(
         self,
         manifest: &ReleaseManifest,
@@ -85,8 +71,6 @@ impl HostBinary {
         BASE64.decode(file.contents.trim()).map(Some)
     }
 
-    /// Writes the binary in place of the running one. `false` when it already
-    /// has these bytes, so the service need not restart.
     pub(crate) fn place(self, controller_dir: &Path, bytes: &[u8]) -> std::io::Result<bool> {
         use std::os::unix::fs::PermissionsExt;
 
@@ -97,7 +81,6 @@ impl HostBinary {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        // Renamed over the running binary, which a write in place would fail on.
         let staged = path.with_extension("next");
         std::fs::write(&staged, bytes)?;
         std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755))?;
@@ -105,8 +88,6 @@ impl HostBinary {
         Ok(true)
     }
 
-    /// Writes its systemd unit to `unit` as the installer does. `false` when
-    /// it already says this.
     pub(crate) fn install_unit(self, unit: &Path, controller_dir: &Path) -> std::io::Result<bool> {
         let text = format!(
             "[Unit]

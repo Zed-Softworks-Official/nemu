@@ -1,11 +1,3 @@
-/**
- * The Automation editor's checks, shared by the dashboard and the mobile
- * app: the same checks the Controller makes, so the editor explains a
- * problem before saving instead of after, and words for a refusal when the
- * Controller still says no. Fields are named in words (`fieldLabel`).
- *
- * A number someone is still typing may be `NaN`; the checks say so.
- */
 import {
     type ActionInput,
     ApiError,
@@ -29,11 +21,9 @@ export const NAME_LIMIT = 100
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/
 const DATE = /^\d{4}-\d{2}-\d{2}$/
 
-/** What the Home offers an Automation. */
 export type AutomationContext = {
     timezone: string | null
     hasLocation: boolean
-    /** Each Device's state fields, by Device id. */
     fields: ReadonlyMap<string, StateField[]>
     deviceName: DeviceNames
 }
@@ -44,7 +34,6 @@ export function fieldsByDevice(
     return new Map(devices.map((device) => [device.deviceId, device.fields]))
 }
 
-/** Fields a State trigger or condition can watch. */
 export function observableFields(
     context: Pick<AutomationContext, 'fields'>,
     deviceId: string
@@ -52,7 +41,6 @@ export function observableFields(
     return (context.fields.get(deviceId) ?? []).filter((f) => f.observable)
 }
 
-/** Fields an action can set. */
 export function settableFields(
     context: Pick<AutomationContext, 'fields'>,
     deviceId: string
@@ -60,12 +48,10 @@ export function settableFields(
     return (context.fields.get(deviceId) ?? []).filter((f) => f.settable)
 }
 
-/** An outlet of a strip; an action that sets one sets nothing else (NEM-426). */
 export function isOutletField(name: string): boolean {
     return name.startsWith('outlet_')
 }
 
-/** Whether anything runs on the Home clock, which needs the Home timezone. */
 export function usesClock(input: AutomationInput): boolean {
     return (
         input.triggers.some((t) => t.kind !== 'state') ||
@@ -97,10 +83,6 @@ function isNumber(value: unknown): value is number {
     return typeof value === 'number' && Number.isFinite(value)
 }
 
-/**
- * Why `value` can't be `field`'s, or null when it can. `anyNumber` lets a
- * watched value fall outside the range a Device accepts in a Command.
- */
 function valueProblem(
     field: StateField,
     value: unknown,
@@ -261,11 +243,6 @@ function countProblem(
         : null
 }
 
-/**
- * Everything that would stop the Controller saving `input`, in words, each
- * part's problems led by its place ("Trigger 2: …"). Empty means it can be
- * sent.
- */
 export function automationProblems(
     input: AutomationInput,
     context: AutomationContext
@@ -348,15 +325,12 @@ function detailsField(
     return null
 }
 
-/** Whether a Home with `count` Automations can't have another (story 10). */
 export function atAutomationLimit(count: number): boolean {
     return count >= AUTOMATION_LIMITS.automations
 }
 
-/** What a Home at its Automation limit tells the person. */
 export const AUTOMATION_LIMIT_TEXT = `This Home has ${AUTOMATION_LIMITS.automations} Automations, the most it can have. Delete one to add another.`
 
-/** Why the Controller refused to save an Automation, in words. */
 export function refusalText(
     error: unknown,
     context: Pick<AutomationContext, 'deviceName'>

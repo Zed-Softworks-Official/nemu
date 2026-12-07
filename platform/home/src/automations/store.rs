@@ -1,6 +1,3 @@
-//! The Home's Automations (NEM-416): any active Membership lists, reads,
-//! creates, edits, enables, disables and deletes them. Every change is
-//! audited with the actor's Account and pushed to open clients.
 
 use std::collections::HashMap;
 
@@ -31,7 +28,6 @@ use crate::home_timezone;
 use crate::members::require_active_member;
 use crate::state::{DbPool, Home};
 
-/// A stored Automation, which the History backup also carries as it is.
 #[derive(
     Debug, Clone, PartialEq, Eq, Queryable, Selectable, Insertable, Serialize, Deserialize,
 )]
@@ -53,7 +49,6 @@ pub(crate) struct AutomationRow {
     pub(crate) actions: JsonValue,
 }
 
-/// Every Automation, ordered by name (ignoring case) then id.
 pub async fn list_for_client(home: &Home, auth: &AuthenticatedClient) -> Result<AutomationList> {
     require_active_member(home, auth).await?;
     let (rows, last_runs) = interact(&home.db, |conn| {
@@ -112,11 +107,9 @@ pub async fn create_for_client(
     let input = validated(home, input).await?;
     let actor = account_ref(&member);
     let audit_actor = auth.user_id.clone();
-    // The engine's clock, so Time triggers can tell what passed before a save.
     let now = home.automations.now();
     let row = interact(&home.db, move |conn| {
         conn.transaction(|conn| {
-            // One create at a time, so two can't both take the last place.
             diesel::sql_query("LOCK TABLE automations IN SHARE ROW EXCLUSIVE MODE")
                 .execute(conn)?;
             let count: i64 = automations::table.count().get_result(conn)?;
@@ -157,8 +150,6 @@ pub async fn create_for_client(
     reply(home, row).await
 }
 
-/// Replaces the whole Automation. A valid save clears any needs-attention
-/// reason.
 pub async fn update_for_client(
     home: &Home,
     auth: &AuthenticatedClient,
@@ -166,7 +157,6 @@ pub async fn update_for_client(
     input: AutomationInput,
 ) -> Result<AutomationReply> {
     let member = require_active_member(home, auth).await?;
-    // A missing Automation answers that before anything about the input.
     get_existing(&home.db, automation_id).await?;
     let input = validated(home, input).await?;
     let actor = account_ref(&member);
@@ -245,7 +235,6 @@ pub async fn set_enabled_for_client(
     reply(home, row).await
 }
 
-/// Deletes the Automation with its runs.
 pub async fn delete_for_client(
     home: &Home,
     auth: &AuthenticatedClient,
@@ -295,8 +284,6 @@ pub(super) fn find(
         .optional()
 }
 
-/// The Account a change is recorded against: kept as it is now, so it
-/// survives the person leaving the Home.
 pub(super) fn account_ref(member: &Member) -> Option<AccountRef> {
     member.user_id.as_ref().map(|account_id| AccountRef {
         account_id: account_id.clone(),
@@ -308,7 +295,6 @@ pub(super) fn account_ref(member: &Member) -> Option<AccountRef> {
     })
 }
 
-/// `input` checked against what the Home has now.
 async fn validated(home: &Home, input: AutomationInput) -> Result<AutomationInput> {
     let now = Utc::now();
     let timezone_set = home_timezone::read_at(&home.db, now)
@@ -344,9 +330,6 @@ async fn validated(home: &Home, input: AutomationInput) -> Result<AutomationInpu
     Ok(input)
 }
 
-/// An enabled Automation whose only triggers are one-offs that have passed
-/// would never run, nor disable itself after running (story 14), so it is
-/// refused: pick a later time, or save it disabled.
 async fn check_can_run_again(home: &Home, triggers: &[Trigger]) -> Result<()> {
     if triggers
         .iter()
@@ -365,8 +348,6 @@ async fn check_can_run_again(home: &Home, triggers: &[Trigger]) -> Result<()> {
 }
 
 pub(super) fn audit_record(actor: Option<String>, action: &str, row: &AutomationRow) -> AuditWrite {
-    // The audit log stays on the Controller, Owner-only, so it may name the
-    // Automation.
     AuditWrite {
         kind: AuditKind::AutomationChange,
         actor_user_id: actor,
@@ -389,7 +370,6 @@ async fn reply(home: &Home, row: AutomationRow) -> Result<AutomationReply> {
     })
 }
 
-/// The current name of every Device in the Home.
 pub(super) async fn device_names(home: &Home) -> HashMap<Uuid, String> {
     home.registry
         .list()
@@ -399,8 +379,6 @@ pub(super) async fn device_names(home: &Home) -> HashMap<Uuid, String> {
         .collect()
 }
 
-/// A stored Automation, naming each Device as it is called now, or as it was
-/// last called when it is gone.
 pub(crate) fn to_automation(
     row: AutomationRow,
     names: &HashMap<Uuid, String>,
@@ -455,7 +433,6 @@ pub(crate) fn to_automation(
     })
 }
 
-/// Every Automation, for the History backup. Runs stay out of it.
 pub(crate) fn load_archived(conn: &mut PgConnection) -> QueryResult<Vec<AutomationRow>> {
     automations::table
         .select(AutomationRow::as_select())
@@ -463,8 +440,6 @@ pub(crate) fn load_archived(conn: &mut PgConnection) -> QueryResult<Vec<Automati
         .load(conn)
 }
 
-/// The Home's Automations plus each backed-up one it doesn't have: an
-/// Automation the Home already has was kept or edited on purpose.
 pub(crate) fn merge_archived(
     current: &[AutomationRow],
     archive: &[AutomationRow],
@@ -478,7 +453,6 @@ pub(crate) fn merge_archived(
     merged
 }
 
-/// An Automation a restore left out because the Home was full.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NotRestored {
@@ -486,23 +460,16 @@ pub struct NotRestored {
     pub name: String,
 }
 
-/// What a restore did to the Home's Automations.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RestoredAutomations {
-    /// The Automations it added, which open clients must hear about.
     pub added: Vec<Uuid>,
-    /// Backed-up Automations past the 200-Automation limit, oldest first.
     pub not_restored: Vec<NotRestored>,
 }
 
-/// Restores backed-up Automations the Home doesn't have, oldest first, while
-/// the Home has room for them. One that names a Device this Home doesn't
-/// have needs attention until someone edits it.
 pub(crate) fn restore_on(
     conn: &mut PgConnection,
     restored: &[AutomationRow],
 ) -> QueryResult<RestoredAutomations> {
-    // Counted under the lock creates take, so neither can pass the limit.
     diesel::sql_query("LOCK TABLE automations IN SHARE ROW EXCLUSIVE MODE").execute(conn)?;
     let ids: Vec<Uuid> = restored.iter().map(|row| row.id).collect();
     let present: Vec<Uuid> = automations::table
@@ -550,14 +517,12 @@ pub(crate) fn restore_on(
     Ok(outcome)
 }
 
-/// Tells open clients about each Automation a committed restore added.
 pub(crate) fn announce_restored(home: &Home, restored: &RestoredAutomations) {
     for automation_id in &restored.added {
         announce(home, *automation_id, AutomationChange::Created);
     }
 }
 
-/// Each Device a stored Automation names, once, with the name it kept.
 fn named_devices(row: &AutomationRow) -> Vec<RemovedDevice> {
     let triggers: Vec<Trigger> = serde_json::from_value(row.triggers.clone()).unwrap_or_default();
     let conditions: Vec<Condition> =
@@ -596,7 +561,6 @@ fn named_devices(row: &AutomationRow) -> Vec<RemovedDevice> {
     named
 }
 
-/// Each Automation's latest run.
 fn last_runs(conn: &mut PgConnection) -> QueryResult<HashMap<Uuid, AutomationRunSummary>> {
     use crate::db::schema::automation_runs as runs;
 
@@ -644,7 +608,6 @@ pub(super) fn to_json<T: Serialize>(value: &T) -> QueryResult<JsonValue> {
         .map_err(|error| diesel::result::Error::SerializationError(Box::new(error)))
 }
 
-/// Reads back an Automation or run as stored.
 pub(super) fn from_json<T: DeserializeOwned>(value: JsonValue) -> Result<T> {
     serde_json::from_value(value).map_err(|error| {
         Error::internal(format!("a stored Automation does not read back: {error}"))

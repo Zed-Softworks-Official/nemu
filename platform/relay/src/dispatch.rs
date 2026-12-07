@@ -1,8 +1,3 @@
-//! The Controller requests a sealed request can carry, on any path, and
-//! running them.
-//!
-//! A request's plaintext is one action as JSON (`{"type": ...}`); the reply's
-//! plaintext is one message in the same shape LAN callers get (ADR-0023).
 
 use serde::de::value::StrDeserializer;
 use serde::{Deserialize, Serialize};
@@ -31,7 +26,6 @@ use nemu_protocol::{DecisionBody, relay_error};
 use crate::handler::RequestPath;
 use crate::state::RelayState;
 
-/// The domain [`Decision`] a wire [`DecisionBody`] names.
 fn into_decision(body: DecisionBody) -> Decision {
     match body {
         DecisionBody::Approve => Decision::Approve,
@@ -61,7 +55,6 @@ pub(crate) enum ControllerRequest {
         #[serde(rename = "memberId")]
         member_id: String,
     },
-    /// Owner-only.
     #[serde(rename = "setMemberRole")]
     SetMemberRole {
         #[serde(rename = "memberId")]
@@ -75,8 +68,6 @@ pub(crate) enum ControllerRequest {
         #[serde(rename = "accessClientId")]
         access_client_id: String,
     },
-    /// Access Client approval (ADR-0039): approvers list and decide over
-    /// Relay. Pairing itself is LAN-only.
     #[serde(rename = "listAccessClientApprovals")]
     ListAccessClientApprovals,
     #[serde(rename = "decideAccessClientApproval")]
@@ -85,8 +76,6 @@ pub(crate) enum ControllerRequest {
         approval_id: String,
         decision: DecisionBody,
     },
-    /// Channel handoff (ADR-0046): pairs the other channel's dashboard for
-    /// the caller's own Membership, on a Local link or over the Relay.
     #[serde(rename = "approveChannelHandoff")]
     ApproveChannelHandoff {
         #[serde(flatten)]
@@ -100,7 +89,6 @@ pub(crate) enum ControllerRequest {
     GetCapabilitySnapshot,
     #[serde(rename = "watchCapabilityChanges")]
     WatchCapabilityChanges {
-        /// The requestId of the watch this one renews, which it replaces.
         #[serde(default)]
         renews: Option<String>,
     },
@@ -126,7 +114,6 @@ pub(crate) enum ControllerRequest {
     LocalReleaseStatus,
     #[serde(rename = "installRelease")]
     InstallRelease {
-        /// The Release the Owner confirmed. Absent from older clients.
         #[serde(rename = "platformVersion", default)]
         platform_version: Option<String>,
     },
@@ -146,7 +133,6 @@ pub(crate) enum ControllerRequest {
         device_id: String,
         #[serde(rename = "componentId", default)]
         component_id: Option<String>,
-        /// Required; `null` clears the Room.
         #[serde(
             rename = "roomId",
             deserialize_with = "nemu_protocol::required_nullable"
@@ -165,7 +151,6 @@ pub(crate) enum ControllerRequest {
         #[serde(flatten)]
         patch: setup::DevicePatch,
     },
-    /// Renames one outlet of a Matter power strip.
     #[serde(rename = "patchOutlet")]
     PatchOutlet {
         #[serde(rename = "deviceId")]
@@ -198,27 +183,21 @@ pub(crate) enum ControllerRequest {
     DeleteRoom {
         #[serde(rename = "roomId")]
         room_id: String,
-        /// Required; `null` moves the Room's contents to No Room.
         #[serde(
             rename = "destinationRoomId",
             deserialize_with = "nemu_protocol::required_nullable"
         )]
         destination_room_id: Option<String>,
     },
-    /// Carries no pairing code or Wi-Fi details, so a commissioning started
-    /// over LAN can still be stopped after the client moves to Relay.
     #[serde(rename = "cancelMatterCommission")]
     CancelMatterCommission,
-    /// [`LocalLinkOnly`]: carries a pairing code and Wi-Fi credentials.
     #[serde(rename = "commissionMatter")]
     CommissionMatter {
         #[serde(flatten)]
         request: nemu_home::commissioning::CommissionRequest,
     },
-    /// [`LocalLinkOnly`]
     #[serde(rename = "getMatterWifi")]
     GetMatterWifi,
-    /// [`LocalLinkOnly`]: carries Wi-Fi credentials.
     #[serde(rename = "saveMatterWifi")]
     SaveMatterWifi {
         #[serde(rename = "wifiSsid")]
@@ -245,32 +224,26 @@ pub(crate) enum ControllerRequest {
         #[serde(flatten)]
         request: nemu_home::service_log::ServiceLogRequest,
     },
-    /// [`LocalLinkOnly`]: its lines are pushes down the link.
     #[serde(rename = "tailServiceLog")]
     TailServiceLog {
         #[serde(flatten)]
         request: nemu_home::service_log::ServiceLogRequest,
     },
-    /// Ends the tail started by the request `requestId` names.
     #[serde(rename = "endServiceLogTail")]
     EndServiceLogTail {
         #[serde(rename = "requestId")]
         request_id: String,
     },
-    /// [`LocalLinkOnly`]: a browser's offer for a link to the Updater.
     #[serde(rename = "openUpdaterLink")]
     OpenUpdaterLink { offer: String },
     #[serde(rename = "getHomeTimezone")]
     GetHomeTimezone,
-    /// Owner-only.
     #[serde(rename = "setHomeTimezone")]
     SetHomeTimezone { timezone: String },
     #[serde(rename = "getHomeLocation")]
     GetHomeLocation,
-    /// Owner-only. Core rounds the coordinates before storing them.
     #[serde(rename = "setHomeLocation")]
     SetHomeLocation { latitude: f64, longitude: f64 },
-    /// Owner-only.
     #[serde(rename = "clearHomeLocation")]
     ClearHomeLocation,
     #[serde(rename = "listDeviceStateFields")]
@@ -319,49 +292,34 @@ pub(crate) enum ControllerRequest {
     },
     #[serde(rename = "getAutomationAttention")]
     GetAutomationAttention,
-    /// Owner-only, on a Local link or over the Relay: Relay envelopes are
-    /// sealed end to end, so the Backup key never reaches Convex
-    /// (ADR-0050).
     #[serde(rename = "getBackupKey")]
     GetBackupKey,
-    /// [`LocalLinkOnly`], Owner-only: its reply carries the new Recovery
-    /// Key, which is never stored ([`ControllerRequest::outcome_to_store`]).
     #[serde(rename = "replaceRecoveryKey")]
     ReplaceRecoveryKey,
-    /// Owner-only: the records of local Home backups (NEM-146).
     #[serde(rename = "listBackups")]
     ListBackups,
-    /// Owner-only. The file stays wherever the Owner saved it.
     #[serde(rename = "deleteLocalBackup")]
     DeleteLocalBackup {
         #[serde(rename = "backupId")]
         backup_id: String,
     },
-    /// [`LocalLinkOnly`], Owner-only: starts a local Home backup for this
-    /// Access Client to read.
     #[serde(rename = "saveLocalBackup")]
     SaveLocalBackup,
-    /// [`LocalLinkOnly`], Owner-only: one piece of the local backup.
     #[serde(rename = "readLocalBackup")]
     ReadLocalBackup {
         #[serde(rename = "downloadId")]
         download_id: String,
         offset: u64,
     },
-    /// [`LocalLinkOnly`], Owner-only, confirmed: starts restoring a backup
-    /// file onto this Controller, with a key when it holds none for it.
     #[serde(rename = "beginRestore")]
     BeginRestore {
         #[serde(default)]
         confirm: bool,
-        /// The Owner confirms the Controller a backup of another came from
-        /// is retired (NEM-147).
         #[serde(default, rename = "previousControllerRetired")]
         previous_controller_retired: bool,
         #[serde(flatten)]
         key: nemu_home::home_backups::RestoreKey,
     },
-    /// [`LocalLinkOnly`], Owner-only: one piece of the file being restored.
     #[serde(rename = "uploadRestorePiece")]
     UploadRestorePiece {
         #[serde(rename = "uploadId")]
@@ -371,30 +329,20 @@ pub(crate) enum ControllerRequest {
         #[serde(default)]
         last: bool,
     },
-    /// Owner-only: how the last restore ended, read once Core is back.
     #[serde(rename = "getRestoreOutcome")]
     GetRestoreOutcome,
-    /// Owner-only: Cloud backup's settings, Last backup status and what
-    /// Convex says of the Home's Plan and backups (NEM-462).
     #[serde(rename = "getCloudBackupStatus")]
     GetCloudBackupStatus,
-    /// Owner-only. Off deletes the Home's Cloud backups.
     #[serde(rename = "setCloudBackup")]
     SetCloudBackup { on: bool },
-    /// Owner-only: `HH:MM` in the Home timezone.
     #[serde(rename = "setCloudBackupTime")]
     SetCloudBackupTime { time: String },
-    /// Owner-only: takes a Cloud backup now.
     #[serde(rename = "backUpNow")]
     BackUpNow,
-    /// [`LocalLinkOnly`], Owner-only, confirmed: restores a Cloud backup
-    /// onto this Controller from a download grant Convex made for it.
     #[serde(rename = "restoreCloudBackup")]
     RestoreCloudBackup {
         #[serde(default)]
         confirm: bool,
-        /// The Owner confirms the Controller a backup of another came from
-        /// is retired (NEM-147).
         #[serde(default, rename = "previousControllerRetired")]
         previous_controller_retired: bool,
         #[serde(rename = "downloadUrl")]
@@ -402,14 +350,11 @@ pub(crate) enum ControllerRequest {
         #[serde(flatten)]
         key: nemu_home::home_backups::RestoreKey,
     },
-    /// Owner-only: a Cloud backup restore before the Archiver takes it.
     #[serde(rename = "getCloudRestoreProgress")]
     GetCloudRestoreProgress,
 }
 
 impl ControllerRequest {
-    /// Reads change nothing and store no outcome. Every other action is a
-    /// write: its outcome is stored, and a retry gets it back.
     pub(crate) fn is_read(&self) -> bool {
         matches!(
             self,
@@ -446,9 +391,6 @@ impl ControllerRequest {
                 | ControllerRequest::GetRestoreOutcome
                 | ControllerRequest::GetCloudBackupStatus
                 | ControllerRequest::GetCloudRestoreProgress
-                // Pieces are megabytes and answer to their offset: a retry
-                // of one gets the same piece, or changes nothing, so no
-                // outcome is stored for them.
                 | ControllerRequest::ReadLocalBackup { .. }
                 | ControllerRequest::UploadRestorePiece { .. }
         )
@@ -458,9 +400,6 @@ impl ControllerRequest {
         matches!(self, ControllerRequest::Command { .. })
     }
 
-    /// What a retry of this write gets back. A new Recovery Key is shown
-    /// once: its reply is never written down, so a retry learns only that
-    /// it was sent.
     pub(crate) fn outcome_to_store(is_recovery_key: bool, reply: &JsonValue) -> JsonValue {
         if is_recovery_key && reply["type"] == "recoveryKey" {
             return error_message(
@@ -472,33 +411,16 @@ impl ControllerRequest {
     }
 }
 
-/// A retried `replaceRecoveryKey` whose new Recovery Key was already sent.
 pub(crate) const RECOVERY_KEY_NOT_RESENT: &str = "recovery_key_not_resent";
 
-/// Why a decrypted request could not become an action (ADR-0016).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ActionRejection {
-    /// This Controller does not know the requested action.
     UnsupportedAction { action: String },
-    /// A [`LocalLinkOnly`] action that arrived over the Relay.
     NeedsLocalLink(LocalLinkOnly),
-    /// A known action arrived in a shape this Controller cannot read.
     ProtocolMismatch { detail: String },
-    /// Not a JSON action at all. Carries no detail, because a parse error
-    /// can quote the plaintext.
     Unreadable,
 }
 
-/// Actions the Controller runs only for a request that arrived on a Local
-/// link. The rule is checked on the action's type before its contents are
-/// parsed, so a refusal never reads or quotes them.
-///
-/// Matter commissioning and Matter Wi-Fi carry pairing codes and Wi-Fi
-/// credentials: ADR-0034's interim limit stands until NEM-98 lifts it, and
-/// clients refuse to send them over the Relay. A Service log tail streams
-/// (ADR-0042). An Updater link is set up only while the browser has a Local
-/// link to Core (ADR-0044). A Presence check that gains a request belongs
-/// here too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum LocalLinkOnly {
@@ -516,8 +438,6 @@ pub(crate) enum LocalLinkOnly {
 }
 
 impl LocalLinkOnly {
-    /// The Local-link-only action named `action`: each variant's name is
-    /// its action, as in [`ControllerRequest`].
     fn of(action: &str) -> Option<Self> {
         Self::deserialize(StrDeserializer::<serde::de::value::Error>::new(action)).ok()
     }
@@ -529,8 +449,6 @@ impl LocalLinkOnly {
             .unwrap_or_default()
     }
 
-    /// The refusal of this action over the Relay. Clients read these codes,
-    /// so each keeps the one it had before Local links.
     fn refusal(self) -> JsonValue {
         match self {
             Self::TailServiceLog => error_message(
@@ -598,7 +516,6 @@ pub(crate) fn parse_action(
     })
 }
 
-/// The error answering a refused action.
 pub(crate) fn rejection_reply(rejection: &ActionRejection) -> JsonValue {
     match rejection {
         ActionRejection::UnsupportedAction { action } => error_message(
@@ -617,8 +534,6 @@ pub(crate) fn rejection_reply(rejection: &ActionRejection) -> JsonValue {
     }
 }
 
-/// Runs `action` for `auth` and returns the reply message. A Command is
-/// admitted to the Command ledger under `command_ledger_id`.
 pub(crate) async fn dispatch(
     state: &RelayState,
     auth: &AuthenticatedClient,
@@ -700,8 +615,6 @@ pub(crate) async fn dispatch(
             serde_json::to_value(&event).unwrap_or(JsonValue::Null)
         }
         ControllerRequest::WatchCapabilityChanges { renews } => {
-            // Bound to the Access Client; pushes are sealed with the key
-            // exported from this request.
             match crate::watches::register(
                 state,
                 auth.access_client_id,
@@ -1142,15 +1055,9 @@ pub(crate) async fn dispatch(
     }
 }
 
-/// Convex refuses a Relay reply whose ciphertext is longer than 256 Ki
-/// characters. Base64url adds a third to the sealed bytes, and the nonce and
-/// tag add 28; this plaintext size leaves room for both.
 const MAX_REPLY_PLAINTEXT_BYTES: usize = 190 * 1024;
-/// The reply's fields around its lines.
 const SNAPSHOT_REPLY_OVERHEAD: usize = 64;
 
-/// The newest lines that fit one Relay reply. A Log reader snapshot can be
-/// larger, so the older lines are left out and the snapshot is `truncated`.
 fn fit_in_reply(snapshot: ServiceLogSnapshot) -> ServiceLogSnapshot {
     let mut bytes = SNAPSHOT_REPLY_OVERHEAD;
     let kept = snapshot
@@ -1194,7 +1101,6 @@ fn build_command_result(
     message
 }
 
-/// The message `body` builds, or the error as a LAN caller would get it.
 fn typed_outcome<T, E: Into<Error>>(
     result: Result<T, E>,
     body: impl FnOnce(T) -> JsonValue,
@@ -1205,7 +1111,6 @@ fn typed_outcome<T, E: Into<Error>>(
     }
 }
 
-/// The LAN response body, plus the Relay message `type`.
 fn body_outcome<T: serde::Serialize, E: Into<Error>>(
     message_type: &str,
     result: Result<T, E>,
@@ -1239,8 +1144,6 @@ fn done_outcome<E: Into<Error>>(result: Result<(), E>) -> JsonValue {
     }
 }
 
-/// An error over Relay carries the same code, message, and details as on LAN.
-/// The Relay has no status: only the code tells the client what happened.
 pub(crate) fn api_error_message(error: &Error) -> JsonValue {
     let mut body = json!({ "code": error.code, "message": error.message });
     if let Some(details) = &error.details {
@@ -1280,8 +1183,6 @@ mod tests {
             ));
         }
         assert_eq!(LocalLinkOnly::of("getRooms"), None);
-        // Relay envelopes are sealed end to end: an Owner away from home
-        // gets the Backup key over the Relay too (ADR-0050).
         assert_eq!(LocalLinkOnly::of("getBackupKey"), None);
     }
 }

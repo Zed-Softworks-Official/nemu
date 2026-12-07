@@ -1,9 +1,3 @@
-// Cloud backup on an Access Client (NEM-462): an Owner turns the nightly
-// Cloud backup on or off, sets its time, takes one now, and restores one
-// onto the Home's Controller or, with Restore a Home, onto new hardware.
-// Convex keeps the sealed archives and makes the one-time download grants;
-// Core downloads the archive itself, and the key never goes through Convex.
-
 import assert from 'node:assert/strict'
 import { afterEach, describe, it } from 'node:test'
 import { ApiError } from '@nemu/protocol'
@@ -62,7 +56,6 @@ async function connected(via: 'lan' | 'relay', controller: FakeController) {
 
 const fast = { pollIntervalMs: 2, timeoutMs: 2_000 }
 
-/** An archive whose clear header names `controllerId`'s Home. */
 const archiveOf = (controllerId: string) => fakeBackupFile({ controllerId })
 
 describe('Cloud backup settings', () => {
@@ -202,8 +195,6 @@ describe('Restore a Home from a Cloud backup', () => {
     function unclaimed(cloud: FakeCloud) {
         const pairing = new FakePairingController({ cloud })
         const core = new FakeLinkController({ pairing })
-        // As on a real Local link, a link opens only to the Controller asked
-        // for: the restored Home answers as the backup's.
         const openLink = async (controllerId: string) => {
             if (controllerId !== pairing.answersAs) {
                 throw new ApiError('not_on_home_network', 'Not on this network')
@@ -279,7 +270,6 @@ describe('Restore a Home from a Cloud backup', () => {
         await assert.rejects(
             restoreHomeFromCloudBackup({
                 controllerId: 'ctl_someone_else',
-                // A link that reaches another Controller than the one asked for.
                 openLink: () => openLink(pairing.answersAs),
                 convex: cloud.convex,
                 api: cloud.api,

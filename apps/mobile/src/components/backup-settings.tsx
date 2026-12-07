@@ -27,13 +27,6 @@ type Save =
     | { kind: 'saved' }
     | { kind: 'error'; message: string }
 
-/**
- * Backups for Owners (NEM-464): the Last backup status, Back up now, the
- * banner after three nights without a Cloud backup, and saving a backup
- * file through the share sheet on the Home network, and, once, that the
- * Backup key changed since this phone last looked. The rest of backup
- * settings live on the dashboard's Backups page. Members see none of it.
- */
 export function BackupSettings() {
     return (
         <OwnerOnly>

@@ -1,23 +1,3 @@
-//! Access Client approval (ADR-0039, NEM-166). A request asks to pair a new
-//! Access Client to an active Membership. Any Access Client of the same
-//! Membership can approve or deny, and so can any Owner, over LAN or Relay
-//! (`api::approvals`). Pairing on a Local link needs no approval: the
-//! Account and LAN presence are the authority. Approval is for a request
-//! made over the Relay, which Core does not accept yet.
-//!
-//! Requests are stored in PostgreSQL (`access_client_approvals`), so they
-//! survive a restart. Each is pending for [`APPROVAL_TTL`], then expires. A
-//! Membership has at most [`MAX_PENDING_PER_MEMBERSHIP`] pending requests.
-//! Expiry is applied at the start of every operation here, and by the sweep
-//! in [`spawn_expiry_loop`], so each expired request is audited once.
-//!
-//! The waiting Access Client reads its request by `approval_id`: 256 random
-//! bits, its only credential. Approvers see it too, since they may decide;
-//! the Access grant it collects is bound to keys only the new client holds.
-//! The Audit log records the request's non-secret `id` instead.
-//!
-//! Live events go to [`ApprovalHub`]. The LAN WebSocket forwards each one
-//! only to eligible approvers (`api::ws`).
 
 use std::sync::Mutex;
 use std::time::Duration as StdDuration;
@@ -41,18 +21,13 @@ use crate::relay_crypto::grant::{AccessGrant, issue_grant};
 use crate::relay_crypto::wire::b64url_encode;
 use crate::state::Home;
 
-/// How long a request stays pending.
 pub const APPROVAL_TTL: Duration = Duration::minutes(5);
-/// Pending requests one Membership may hold at once.
 pub const MAX_PENDING_PER_MEMBERSHIP: i64 = 3;
-/// How long a decided or expired request stays readable by its client.
 const DECIDED_RETENTION: Duration = Duration::hours(1);
 const SWEEP_INTERVAL: StdDuration = StdDuration::from_secs(15);
 
-/// Live approval events, and the clock approvals run on.
 pub struct ApprovalHub {
     events: broadcast::Sender<AccessClientApproval>,
-    /// Added to the wall clock. Tests move time forward with it.
     offset: Mutex<Duration>,
 }
 
@@ -70,7 +45,6 @@ impl ApprovalHub {
         Utc::now() + *self.offset.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Moves this Controller's approval clock forward.
     #[cfg(any(test, feature = "test-support"))]
     pub fn advance(&self, by: Duration) {
         *self.offset.lock().unwrap_or_else(|e| e.into_inner()) += by;
@@ -87,7 +61,6 @@ impl ApprovalHub {
     }
 }
 
-/// An approval request as approvers see it (`accessClientApprovalSchema`).
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AccessClientApproval {
@@ -101,14 +74,12 @@ pub struct AccessClientApproval {
 }
 
 impl AccessClientApproval {
-    /// Whether `approver`'s Membership may see and decide this request.
     pub fn eligible(&self, approver: &Member) -> bool {
         approver.status == "active"
             && (approver.role == "owner" || approver.id.to_string() == self.membership_id)
     }
 }
 
-/// What the waiting Access Client reads.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ApprovalStatus {
     Pending {
@@ -131,13 +102,9 @@ pub enum Decision {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ApprovalError {
-    /// The Membership already holds [`MAX_PENDING_PER_MEMBERSHIP`] requests.
     TooManyPending,
-    /// No request by this ID, or none the approver may decide.
     NotFound,
-    /// The request was already decided or has expired.
     NotPending(String),
-    /// The requesting Membership is no longer active.
     MembershipInactive,
     KeysInUse,
     Tombstoned,
@@ -160,7 +127,6 @@ impl From<AccessClientInsertError> for ApprovalError {
     }
 }
 
-/// A new request: the requesting Membership and the new Access Client.
 #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
 pub(crate) struct NewApproval<'a> {
     pub(crate) member: &'a Member,
@@ -169,7 +135,6 @@ pub(crate) struct NewApproval<'a> {
     pub(crate) encryption_key: [u8; 32],
 }
 
-/// The created request, for the pair response.
 #[derive(Debug, Clone)]
 pub struct CreatedApproval {
     pub approval_id: String,
@@ -249,7 +214,6 @@ fn audit_detail(action: &str, row: &Row, extra: serde_json::Value) -> serde_json
     detail
 }
 
-/// Expires every pending request past its deadline, auditing each once.
 fn expire_due_on(
     conn: &mut PgConnection,
     now: DateTime<Utc>,
@@ -282,8 +246,6 @@ fn expire_due_on(
     Ok(views)
 }
 
-/// Runs `body` in a transaction after expiring due requests, then emits
-/// the expiries and whatever `body` returns as live events.
 async fn with_expiry<T, F>(state: &Home, body: F) -> Result<T, ApprovalError>
 where
     T: Send + 'static,
@@ -318,10 +280,6 @@ where
     Ok(value)
 }
 
-/// Creates a pending request for `new.member`, refusing a fourth one.
-// Pairing runs only on a Local link, where a Member pairs on their own
-// Account, so nothing creates approval requests yet. Pairing over the Relay
-// will, so the request path stays (ADR-0039).
 #[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
 pub(crate) async fn request(
     state: &Home,
@@ -331,8 +289,6 @@ pub(crate) async fn request(
     let label = new.label.to_string();
     let (signing_key, encryption_key) = (new.signing_key, new.encryption_key);
     let created = with_expiry(state, move |conn, now| {
-        // Locking the Membership serializes concurrent requests for it, so
-        // the pending count can't be raced past the limit.
         let member: Member = members::table
             .find(member_id)
             .for_update()
@@ -387,7 +343,6 @@ pub(crate) async fn request(
     Ok(created)
 }
 
-/// The request's status, read by its `approval_id`.
 pub async fn status(state: &Home, approval_id: &str) -> Result<ApprovalStatus, ApprovalError> {
     let approval_id = approval_id.to_string();
     let status = with_expiry(state, move |conn, _| {
@@ -419,8 +374,6 @@ pub async fn status(state: &Home, approval_id: &str) -> Result<ApprovalStatus, A
     Ok(status)
 }
 
-/// Pending requests `approver` may decide: every Membership's for an Owner,
-/// else the approver's own Membership's.
 pub(crate) async fn list_pending(
     state: &Home,
     approver: &Member,
@@ -449,8 +402,6 @@ pub(crate) async fn list_pending(
     Ok(approvals)
 }
 
-/// Approves or denies a pending request. Approval binds the new Access
-/// Client and issues its Access grant in the same transaction.
 pub(crate) async fn decide(
     state: &Home,
     approver: &Member,
@@ -474,7 +425,6 @@ pub(crate) async fn decide(
             .find(row.member_id)
             .for_update()
             .first(conn)?;
-        // A request the approver may not decide is not one they can see.
         if !view(&row, &requester.email).eligible(&approver) {
             return Err(ApprovalError::NotFound);
         }
@@ -565,7 +515,6 @@ pub(crate) async fn decide(
                         ),
                     },
                 )?;
-                // Every pairing path writes this record (`bind_access_client`).
                 audit::insert_on(
                     conn,
                     &AuditWrite {
@@ -595,7 +544,6 @@ pub(crate) async fn decide(
     Ok(decided)
 }
 
-/// Expires due requests and forgets decided ones past their retention.
 pub(crate) async fn sweep(state: &Home) -> Result<(), ApprovalError> {
     with_expiry(state, |conn, now| {
         diesel::delete(
@@ -609,7 +557,6 @@ pub(crate) async fn sweep(state: &Home) -> Result<(), ApprovalError> {
     .await
 }
 
-/// Sweeps on a timer, so approvers see expiries without asking.
 pub fn spawn_expiry_loop(state: Home) {
     tokio::spawn(async move {
         let mut tick = tokio::time::interval(SWEEP_INTERVAL);
@@ -653,8 +600,6 @@ impl From<ApprovalError> for crate::error::Error {
     }
 }
 
-/// Pending requests the caller may decide. An Owner's list covers every
-/// Membership.
 pub async fn list_access_client_approvals(
     state: &crate::Home,
     auth: &crate::caller::AuthenticatedClient,
@@ -663,8 +608,6 @@ pub async fn list_access_client_approvals(
     Ok(list_pending(state, &approver).await?)
 }
 
-/// Approves or denies a pending request, recording the caller's Access
-/// Client as the approver.
 pub async fn decide_access_client_approval(
     state: &crate::Home,
     auth: &crate::caller::AuthenticatedClient,

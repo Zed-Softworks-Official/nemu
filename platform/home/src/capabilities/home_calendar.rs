@@ -1,13 +1,8 @@
-//! Home calendar buckets and prospective timezone periods.
-//!
-//! Observations stay UTC instants. Daily and monthly buckets retain the IANA
-//! timezone id used to create them. Readable History stays on the Controller.
 
 use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc};
 use chrono_tz::Tz;
 use thiserror::Error;
 
-/// UTC bounds of one local day or month, tagged with the timezone that defined it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CalendarBucket {
     pub timezone: String,
@@ -16,7 +11,6 @@ pub struct CalendarBucket {
     pub partial: bool,
 }
 
-/// One prospective Home timezone. Bounds are UTC instants, half-open.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TimezonePeriod {
     pub timezone: String,
@@ -24,7 +18,6 @@ pub struct TimezonePeriod {
     pub effective_until: Option<DateTime<Utc>>,
 }
 
-/// Closing the open period and opening the next one at a future midnight.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TimezoneChange {
     pub closed: TimezonePeriod,
@@ -69,8 +62,6 @@ pub fn monthly_bucket(
     natural_month(timezone, tz, start_date)
 }
 
-/// A change requested at `requested_at` takes effect at the next midnight in
-/// `new_timezone`. The old period keeps its timezone and earlier bounds.
 pub fn schedule_timezone_change(
     current: &TimezonePeriod,
     new_timezone: &str,
@@ -105,8 +96,6 @@ pub fn schedule_timezone_change(
     })
 }
 
-/// Rebuilds every local day in a closed period. Days the period does not cover
-/// completely are partial. An open period has no finite end.
 pub fn daily_buckets(period: &TimezonePeriod) -> Result<Vec<CalendarBucket>, CalendarError> {
     let until = period.effective_until.ok_or(CalendarError::OpenPeriod)?;
     if until <= period.effective_from {
@@ -193,10 +182,6 @@ fn next_month(date: NaiveDate) -> Result<NaiveDate, CalendarError> {
     NaiveDate::from_ymd_opt(year, month, 1).ok_or(CalendarError::DateOverflow)
 }
 
-/// Next local midnight strictly after `instant`. An exact midnight waits for
-/// the following one, so a timezone change does not take effect immediately.
-/// When daylight saving skips that midnight, the change takes effect at the
-/// first instant that exists after it.
 pub fn next_local_midnight(tz: Tz, instant: DateTime<Utc>) -> Result<DateTime<Utc>, CalendarError> {
     let date = instant.with_timezone(&tz).date_naive();
     let midnight = date
@@ -204,8 +189,6 @@ pub fn next_local_midnight(tz: Tz, instant: DateTime<Utc>) -> Result<DateTime<Ut
         .ok_or(CalendarError::DateOverflow)?
         .and_hms_opt(0, 0, 0)
         .ok_or(CalendarError::DateOverflow)?;
-    // A skipped hour starts and ends on a whole minute in every zone tzdata
-    // knows, so the first minute that exists is the first instant that does.
     (0..=MINUTES_PER_DAY)
         .find_map(|minute| {
             tz.from_local_datetime(&(midnight + chrono::Duration::minutes(minute)))
@@ -350,8 +333,6 @@ mod tests {
 
     #[test]
     fn a_change_into_a_zone_whose_midnight_is_skipped_starts_at_the_first_instant_after_it() {
-        // Havana springs forward at midnight: 2026-03-08 00:00 never happens,
-        // and the clock reads 01:00 at 05:00 UTC.
         let new_york = TimezonePeriod {
             timezone: "America/New_York".to_owned(),
             effective_from: utc(2026, 1, 1, 5, 0, 0),

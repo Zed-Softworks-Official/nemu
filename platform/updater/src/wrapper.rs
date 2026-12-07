@@ -1,10 +1,3 @@
-//! The wrapper pins the release-signing public key.
-//!
-//! The first wrapper is the pin file already on the Home. A Release does not
-//! sign that file, and a Release cannot create it. A later Release may carry
-//! a new pin. The Home installs that pin only after the health gate and keeps
-//! the previous wrapper.
-
 use std::path::Path;
 
 use base64::Engine;
@@ -14,15 +7,10 @@ use ed25519_dalek::VerifyingKey;
 pub(crate) const CURRENT_PIN: &str = "updater/release-public-key";
 pub(crate) const PREVIOUS_WRAPPER: &str = "updater/previous-wrapper";
 
-/// The pin the current wrapper trusts. Missing means this Home has no wrapper yet.
 pub(crate) fn load_pin(controller_dir: &Path) -> Option<VerifyingKey> {
     read_pin_file(&controller_dir.join(CURRENT_PIN))
 }
 
-/// Replaces the current pin and keeps the previous wrapper.
-///
-/// A Home with no pin file is left unchanged. The first wrapper is the one
-/// placed with the Home, not one a Release writes.
 pub(crate) fn commit_pin(controller_dir: &Path, next: &VerifyingKey) -> Result<(), std::io::Error> {
     let current = controller_dir.join(CURRENT_PIN);
     if !current.is_file() {

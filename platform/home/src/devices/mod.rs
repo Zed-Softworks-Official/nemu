@@ -20,13 +20,8 @@ pub use state_fields::{
 };
 pub use state_report::record_state;
 
-/// A Device row as the registry holds it.
 pub use nemu_db::models::Device;
 
-/// The MQTT topic segment core addresses a device by: z2m routes by friendly
-/// name, the matter bridge routes by external id (`nodeId` for strips and
-/// single endpoints, `nodeId:endpoint` when a node is still split) because
-/// Matter has no bridge-side friendly names.
 pub fn device_topic_id(device: &Device) -> &str {
     match device_protocol(device) {
         Protocol::Zigbee => &device.friendly_name,

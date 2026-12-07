@@ -1,6 +1,5 @@
 import { Text, TextInput } from 'react-native'
 
-/** PostScript / expo-font names for Manrope weights */
 export const Manrope = {
     regular: 'Manrope_400Regular',
     medium: 'Manrope_500Medium',
@@ -10,10 +9,6 @@ export const Manrope = {
 
 export type ManropeWeight = keyof typeof Manrope
 
-/**
- * Map Tailwind / NativeWind font classes to a Manrope family.
- * RN ignores fontWeight for custom fonts — the family name is the weight.
- */
 export function manropeFamilyFromClassName(className?: string): string {
     if (!className) return Manrope.regular
     if (
@@ -39,15 +34,9 @@ export function manropeFamilyFromClassName(className?: string): string {
     return Manrope.regular
 }
 
-/**
- * Apply Manrope as the default for any Text / TextInput that still
- * comes from react-native (third-party or missed imports).
- * Call once at app startup, after fonts are loaded.
- */
 export function applyManropeDefaults() {
     const base = { fontFamily: Manrope.regular }
 
-    // defaultProps is deprecated in React types but still honored by RN.
     const textDefaults = Text as typeof Text & {
         defaultProps?: { style?: unknown }
     }

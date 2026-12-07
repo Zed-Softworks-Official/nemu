@@ -1,18 +1,3 @@
-//! NEM-462: nightly Cloud backups. Owners switch Cloud backup on and off,
-//! set its time and take one now; Core runs the nightly backup at the set
-//! time in the Home timezone, retries a failure an hour later, keeps the
-//! Last backup status and the nights without success, takes a Cloud backup
-//! when the Backup key rotates, and restores a Cloud backup over a Local
-//! link. Driven through Core's sealed request handler, pairing handshakes
-//! and [`cloud_backups::run_due`] at chosen instants.
-//!
-//! The Archiver is `home_backup_tests`' fake, writing real archives. Convex
-//! is faked behind Core's Cloud backup link: it decides entitlement and
-//! opt-in, takes uploads and records them, and hands back an archive for a
-//! download grant.
-//!
-//! These tests need the isolated test PostgreSQL
-//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -42,7 +27,6 @@ type Pending<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Se
 const UPLOAD_URL: &str = "https://convex.test/api/storage/upload?token=t";
 const GRANT_URL: &str = "https://convex.test/backups/download?grant=g";
 
-/// Convex, as Cloud backup sees it.
 #[derive(Default)]
 struct FakeCloud {
     state: Mutex<CloudState>,
@@ -52,16 +36,11 @@ struct FakeCloud {
 struct CloudState {
     entitled: bool,
     opted_in: bool,
-    /// Calls to switch Cloud backup off, each deleting the Home's backups.
     opt_outs: usize,
     recorded: Vec<RecordedUpload>,
-    /// The generations Core asked to delete older Cloud backups below.
     cleanups: Vec<u32>,
-    /// What a download grant hands back.
     archive: Option<Vec<u8>>,
-    /// Download grants Core redeemed.
     downloads: Vec<String>,
-    /// Upload URLs Core asked for.
     upload_urls: usize,
 }
 
@@ -208,8 +187,6 @@ impl Cloud {
     }
 }
 
-/// An Owner's Home with Cloud backup's link to a Convex that `cloud` fakes,
-/// in the Europe/Berlin timezone.
 async fn cloud_home(cloud: Arc<FakeCloud>) -> Cloud {
     let backups = backups().await;
     backups.home.state.cloud_backups.keep(cloud.clone());
@@ -224,7 +201,6 @@ async fn cloud_home(cloud: Arc<FakeCloud>) -> Cloud {
     Cloud { backups, cloud }
 }
 
-/// `hh:mm` on `day` January 2026, Berlin time (UTC+1).
 fn berlin(day: u32, hour: u32, minute: u32) -> DateTime<Utc> {
     chrono_tz::Europe::Berlin
         .with_ymd_and_hms(2026, 1, day, hour, minute, 0)
@@ -248,7 +224,6 @@ async fn cloud_backup_switches_on_only_for_an_entitled_home_and_off_deletes_its_
     assert_eq!(status["timezone"], "Europe/Berlin");
     assert_eq!(status["cloud"]["plan"], "community");
 
-    // No Owner on the Supporter Plan: Convex refuses, and it stays off.
     let refused = cloud
         .ask(json!({ "type": "setCloudBackup", "on": true }))
         .await;
@@ -264,7 +239,6 @@ async fn cloud_backup_switches_on_only_for_an_entitled_home_and_off_deletes_its_
     );
     assert_eq!(cloud.cloud.recorded().len(), 1);
 
-    // Off deletes the Home's Cloud backups, and the nightly backup stops.
     let off = cloud
         .ask(json!({ "type": "setCloudBackup", "on": false }))
         .await;
@@ -305,19 +279,14 @@ async fn the_nightly_backup_runs_once_a_night_at_the_set_time_in_the_home_timezo
     cloud.switch_on().await;
     let (_, generation) = owner_backup_key(&cloud.backups).await;
 
-    // 03:30 Berlin is 02:30 UTC: not yet at 03:29 Berlin, even though it is
-    // past 02:30 UTC.
     assert_eq!(cloud.run_at(berlin(5, 3, 29)).await, None);
     assert_eq!(
         cloud.run_at(berlin(5, 3, 30)).await,
         Some(Attempt::Succeeded)
     );
-    // Once a night.
     assert_eq!(cloud.run_at(berlin(5, 3, 31)).await, None);
     assert_eq!(cloud.run_at(berlin(5, 23, 59)).await, None);
 
-    // The Archiver uploaded to the URL Convex issued, and Convex recorded
-    // where it went, its size, Release and key generation. Nothing else.
     let uploads = cloud.archiver().uploads.lock().unwrap().clone();
     assert_eq!(uploads.len(), 1);
     assert_eq!(uploads[0].0, UPLOAD_URL);
@@ -341,7 +310,6 @@ async fn the_nightly_backup_runs_once_a_night_at_the_set_time_in_the_home_timezo
     assert_eq!(status["banner"], false);
     assert_eq!(status["cloud"]["backups"], 1);
 
-    // An Owner moves it to 01:15; the next night runs then.
     let moved = cloud
         .ask(json!({ "type": "setCloudBackupTime", "time": "01:15" }))
         .await;
@@ -373,7 +341,6 @@ async fn a_failed_night_is_retried_an_hour_later_and_three_lost_nights_show_the_
         let status = cloud.status().await;
         assert_eq!(status["lastBackup"]["state"], "failed");
         assert_eq!(status["lastBackup"]["code"], "backup_failed");
-        // The night isn't lost until its retry fails.
         assert_eq!(status["nightsWithoutSuccess"], night - 1);
         assert_eq!(
             status["nextBackupAt"],
@@ -383,7 +350,6 @@ async fn a_failed_night_is_retried_an_hour_later_and_three_lost_nights_show_the_
         assert_eq!(cloud.run_at(berlin(day, 4, 29)).await, None);
         let retry = cloud.run_at(berlin(day, 4, 30)).await.unwrap();
         assert!(matches!(retry, Attempt::Failed { .. }), "{retry:?}");
-        // Once only.
         assert_eq!(cloud.run_at(berlin(day, 5, 30)).await, None);
         let status = cloud.status().await;
         assert_eq!(status["nightsWithoutSuccess"], night);
@@ -391,8 +357,6 @@ async fn a_failed_night_is_retried_an_hour_later_and_three_lost_nights_show_the_
     }
     assert!(cloud.cloud.recorded().is_empty());
 
-    // A night whose retry succeeds is a good night: the count and the banner
-    // go.
     cloud.fail_next([failed_disk()]);
     cloud.run_at(berlin(8, 3, 30)).await.unwrap();
     assert_eq!(
@@ -419,7 +383,6 @@ async fn a_night_is_skipped_during_an_update_and_a_backup_over_4_gib_says_how_to
     assert_eq!(status["lastBackup"]["state"], "skipped");
     assert_eq!(status["lastBackup"]["reason"], "An Update was running.");
     assert_eq!(status["nightsWithoutSuccess"], 1);
-    // A skipped night isn't retried.
     assert_eq!(cloud.run_at(berlin(5, 4, 30)).await, None);
 
     cloud.fail_next([ArchiverError::TooLarge, ArchiverError::TooLarge]);
@@ -470,7 +433,6 @@ async fn back_up_now_takes_a_cloud_backup_and_reports_it() {
         status["lastBackup"]["state"] == "succeeded"
     })
     .await;
-    // Back up now doesn't use up the night.
     assert_eq!(
         cloud.run_at(berlin(5, 3, 30)).await,
         Some(Attempt::Succeeded)
@@ -501,7 +463,6 @@ async fn a_new_backup_key_takes_a_cloud_backup_then_deletes_older_generations() 
             .any(|u| u.key_generation == after)
     })
     .await;
-    // Once the new generation's backup is recorded, the older ones go.
     wait_for(|| cloud.cloud.state.lock().unwrap().cleanups.contains(&after)).await;
     let recorded = cloud.cloud.recorded();
     assert!(
@@ -510,8 +471,6 @@ async fn a_new_backup_key_takes_a_cloud_backup_then_deletes_older_generations() 
     );
 }
 
-/// NEM-497: a Controller Convex refused as replaced by a restore takes no
-/// more Cloud backups, so it doesn't record a failure every night.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_replaced_controller_takes_no_more_cloud_backups() {
@@ -525,9 +484,6 @@ async fn a_replaced_controller_takes_no_more_cloud_backups() {
     assert!(cloud.status().await["lastBackup"].is_null());
 }
 
-/// The Home a restore brought runs during the Archiver's health gate, while
-/// the Archiver still holds its lock. The Cloud backup it owes waits until
-/// the restore is kept: no upload URL from Convex, no `backup_busy`.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_restored_home_takes_its_cloud_backup_only_once_its_restore_is_kept() {
@@ -538,7 +494,6 @@ async fn a_restored_home_takes_its_cloud_backup_only_once_its_restore_is_kept() 
         cloud.run_at(berlin(5, 3, 30)).await,
         Some(Attempt::Succeeded)
     );
-    // A backup is owed whatever the time: the Backup key rotated.
     let after = rotate(&cloud).await;
     let asked_before = cloud.cloud.state.lock().unwrap().upload_urls;
     *cloud.archiver().last.lock().unwrap() = Some(LastRestore {
@@ -560,7 +515,6 @@ async fn a_restored_home_takes_its_cloud_backup_only_once_its_restore_is_kept() 
         "nothing recorded while the restore runs"
     );
 
-    // The Archiver keeps the restore and lets go of its lock.
     cloud.archiver().failures.lock().unwrap().clear();
     *cloud.archiver().last.lock().unwrap() = Some(LastRestore {
         outcome: RestoreOutcome::Restored {
@@ -585,8 +539,6 @@ async fn a_restored_home_takes_its_cloud_backup_only_once_its_restore_is_kept() 
     .await;
 }
 
-/// Demotes a second Owner, which rotates the Backup key. Returns the new
-/// generation.
 async fn rotate(cloud: &Cloud) -> u32 {
     let household = &cloud.backups;
     household
@@ -618,7 +570,6 @@ async fn a_rotations_cloud_backup_is_retried_until_older_generations_are_deleted
         cloud.run_at(berlin(5, 3, 30)).await,
         Some(Attempt::Succeeded)
     );
-    // No rotation watch runs: what is owed survives a restart.
     let after = rotate(&cloud).await;
     cloud.fail_next([failed_disk()]);
 
@@ -626,7 +577,6 @@ async fn a_rotations_cloud_backup_is_retried_until_older_generations_are_deleted
         cloud.run_at(berlin(5, 10, 0)).await,
         Some(Attempt::Failed { .. })
     ));
-    // The failed rotation backup waits an hour, like a nightly retry.
     assert_eq!(cloud.run_at(berlin(5, 10, 30)).await, None);
     assert_eq!(
         cloud.run_at(berlin(5, 11, 0)).await,
@@ -638,7 +588,6 @@ async fn a_rotations_cloud_backup_is_retried_until_older_generations_are_deleted
         recorded.iter().all(|upload| upload.key_generation == after),
         "{recorded:?}"
     );
-    // Nothing more is owed until the next night.
     assert_eq!(cloud.run_at(berlin(5, 12, 0)).await, None);
 }
 
@@ -668,7 +617,6 @@ async fn an_owner_restores_a_cloud_backup_on_a_local_link() {
         .await;
     assert_eq!(code(&unconfirmed), "confirmation_required", "{unconfirmed}");
 
-    // This Controller holds the backup's key: no key needed.
     let started = cloud.ask(restore).await;
     assert_eq!(
         body_of(started, "cloudRestoreProgress")["progress"]["state"],
@@ -686,7 +634,6 @@ async fn an_owner_restores_a_cloud_backup_on_a_local_link() {
 async fn a_failed_cloud_restore_download_says_why() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let cloud = cloud_home(FakeCloud::entitled()).await;
-    // Convex hands back something that isn't a Home backup.
     cloud.cloud.state.lock().unwrap().archive = Some(b"not a backup at all".to_vec());
 
     let started = cloud
@@ -721,8 +668,6 @@ async fn restore_a_home_on_new_hardware_from_a_cloud_backup() {
     let foreign = foreign_backup();
     cloud.state.lock().unwrap().archive = Some(foreign.archive.clone());
 
-    // The backup is another Controller's: the Owner must confirm that one
-    // is retired (NEM-147) before anything downloads.
     let unconfirmed = start(&home).await;
     let refused = home
         .handshake(json!({
@@ -737,9 +682,6 @@ async fn restore_a_home_on_new_hardware_from_a_cloud_backup() {
         "{refused}"
     );
 
-    // The Owner's Access Client passes the Backup key, sealed to the
-    // Controller's signed start, and the grant's URL; the Controller
-    // downloads the archive itself.
     let started = start(&home).await;
     let sealed = seal_restore_key_with_ikm(
         &started.start(),
@@ -763,7 +705,6 @@ async fn restore_a_home_on_new_hardware_from_a_cloud_backup() {
     wait_for(|| !archiver.restored.lock().unwrap().is_empty()).await;
     assert_eq!(archiver.restored.lock().unwrap()[0].key_generation, 4);
 
-    // Over the Relay, never.
     let over_relay = home
         .handshake_on(
             nemu_relay::handler::RequestPath::RELAY,
@@ -807,7 +748,6 @@ async fn the_cloud_backup_link_talks_to_convex_over_the_controller_session() {
     link.sessions.register(&home.state.db).await.unwrap();
     let cloud = ConvexCloudBackups::new(&link.site_url, Arc::clone(&link.sessions));
 
-    // Convex's refusals come back as what they mean.
     assert_eq!(cloud.upload_url().await, Err(CloudError::NotEntitled));
     assert_eq!(
         cloud.delete_older_generations(2).await,
@@ -832,9 +772,6 @@ async fn the_cloud_backup_link_talks_to_convex_over_the_controller_session() {
         })
         .await
         .unwrap();
-    // The record carries the four fields Convex may know, and the storage
-    // reference with the upload's SHA-256, which ties it to this Home. No
-    // key.
     assert_eq!(
         convex.cloud_records(),
         [json!({
@@ -847,8 +784,6 @@ async fn the_cloud_backup_link_talks_to_convex_over_the_controller_session() {
         })]
     );
 
-    // A grant downloads with the Controller session, through Convex's
-    // redirect to storage.
     let grant = format!("{}/backups/download?grant=g", link.site_url);
     let mut download = cloud.download(&grant).await.unwrap();
     let mut downloaded = Vec::new();
@@ -861,7 +796,6 @@ async fn the_cloud_backup_link_talks_to_convex_over_the_controller_session() {
         cloud.download(&unknown).await.err(),
         Some(CloudError::Refused("grant_not_found".into()))
     );
-    // The session goes only to this Controller's own Convex.
     assert_eq!(
         cloud
             .download("https://elsewhere.test/backups/download?grant=g")

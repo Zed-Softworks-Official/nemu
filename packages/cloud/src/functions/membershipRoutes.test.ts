@@ -1,7 +1,3 @@
-// Seam 4 (NEM-133): Convex keeps the latest signed Membership routing
-// projection per Membership, checks every one against the Controller's
-// registered key, and routes Relay on it.
-
 import rateLimiter from '@convex-dev/rate-limiter/test'
 import {
     ed25519PublicKey,
@@ -77,7 +73,6 @@ async function signed(
     )
 }
 
-/** Posts as the Controller session for `as`; `as: null` sends none. */
 async function publish(
     t: TestConvex,
     body: unknown,
@@ -236,7 +231,6 @@ describe('Publishing Membership routing projections', () => {
             ['ended', 6],
         ])
 
-        // A restored Home's new epoch wins even with a rewound sequence.
         await publish(t, await body({ identityEpoch: 2, sequence: 1 }))
         expect(
             (await routes(t)).map((r) => [r.state, r.identityEpoch, r.sequence])

@@ -27,13 +27,8 @@ import { colors } from '~/constants/colors'
 import { roomDeletedNotice, sortRooms } from '~/lib/room-presentation'
 
 const NO_ROOM = 'No Room'
-/** No Room's picker value; Room IDs are never empty. */
 const NO_ROOM_VALUE = ''
 
-/**
- * Everything about one Room: its name, the Devices in it, and deleting it.
- * Renames apply at once; deleting asks where its Devices go first.
- */
 export function RoomSheet({
     roomId,
     onClose,
@@ -45,7 +40,6 @@ export function RoomSheet({
         useHomeControl()
     const room = rooms?.find((candidate) => candidate.id === roomId)
 
-    // Outcomes from an earlier opening don't belong to this one.
     useEffect(() => {
         for (const subject of ['room-rename', 'room-delete']) {
             setSetupState(`${subject}:${roomId}`, { phase: 'idle' })
@@ -170,10 +164,6 @@ function RoomRename({ room }: { room: Room }) {
     )
 }
 
-/**
- * Deletes the Room after asking where its Devices go. The Controller moves
- * everything and deletes the Room in one step, or changes nothing.
- */
 function RoomDeletion({
     room,
     contents,
@@ -191,7 +181,6 @@ function RoomDeletion({
     )
     const [confirming, setConfirming] = useState(false)
     const [chosen, setChosen] = useState(NO_ROOM_VALUE)
-    // Without the Devices the confirmation can't say what will move.
     const enabled = reachable && !busy && contents !== undefined
 
     if (!confirming || contents === undefined) {
@@ -216,8 +205,6 @@ function RoomDeletion({
             .filter((other) => other.id !== room.id)
             .map((other) => ({ value: other.id, label: other.name })),
     ]
-    // A chosen Room that has since been deleted falls back to No Room, so
-    // what is shown is always what is sent.
     const destination = options.find((option) => option.value === chosen)
     const destinationId = destination?.value || null
     const destinationName = destination?.label ?? NO_ROOM
@@ -277,7 +264,6 @@ function RoomDeletion({
     )
 }
 
-/** Names and creates a Room, then closes. */
 export function CreateRoomSheet({ onClose }: { onClose: () => void }) {
     const { setSetupState } = useHomeControl()
 

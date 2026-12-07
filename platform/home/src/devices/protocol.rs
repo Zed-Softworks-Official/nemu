@@ -1,4 +1,3 @@
-/// Device bus protocol behind an MQTT bridge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Protocol {
     Zigbee,

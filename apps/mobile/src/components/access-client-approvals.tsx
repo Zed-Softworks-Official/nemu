@@ -9,12 +9,6 @@ import { Button } from '~/components/ui/button'
 import { Text } from '~/components/ui/text'
 import { isConnected } from '~/lib/connection'
 
-/**
- * Pending Access Client approval requests (ADR-0039): a new phone or
- * browser of this Membership waits here for one tap, over LAN or Relay. An
- * Owner sees every Membership's requests. The Controller decides who may
- * approve and shows only those.
- */
 export function AccessClientApprovals() {
     const { status } = useController()
     const { approvals, error, busyApprovalId, decideError, decide } =

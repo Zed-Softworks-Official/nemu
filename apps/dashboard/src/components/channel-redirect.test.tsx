@@ -44,7 +44,6 @@ function openOn(dashboard: ReleaseChannel, path: string) {
     window.history.replaceState(null, '', path)
 }
 
-/** Long enough for a connected dashboard to have redirected, as the redirect tests show. */
 async function settled() {
     await new Promise((resolve) => setTimeout(resolve, 200))
 }

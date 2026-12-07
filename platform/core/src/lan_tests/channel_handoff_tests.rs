@@ -1,12 +1,3 @@
-//! Channel handoff (ADR-0046, NEM-371): a paired Access Client approves a
-//! new Access Client for its own Membership on the other channel's
-//! dashboard, on a Local link or over the Relay. The new Access Client sends
-//! nothing to the Controller itself: its public keys and Account proof reach
-//! the approver by a top-level navigation, and its Access grant comes back
-//! the same way.
-//!
-//! These tests need the isolated test PostgreSQL
-//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
 use std::sync::Arc;
 
@@ -29,7 +20,6 @@ use nemu_home::updater_control::{
     ReleaseStatus, SwitchChannelOutcome, UpdaterControl, UpdaterLinkAnswer,
 };
 
-/// An Access Client already paired to `member`.
 async fn paired(home: &Home, member: Uuid, seed: u8) -> Client {
     let (signing, keys) = new_keys(seed);
     let id = Uuid::new_v4();
@@ -56,7 +46,6 @@ async fn paired(home: &Home, member: Uuid, seed: u8) -> Client {
     }
 }
 
-/// A Home with an Owner and a Member, each with one Access Client.
 struct Household {
     home: Home,
     owner: Uuid,
@@ -84,7 +73,6 @@ async fn household() -> Household {
     }
 }
 
-/// The other dashboard's new Access Client: keys only it holds.
 struct NewDashboard {
     signing: SigningKey,
     keys: PartyKeys,
@@ -105,8 +93,6 @@ fn handoff(dashboard: &str, new: &NewDashboard, pairing_token: &str) -> Value {
     })
 }
 
-/// The Controller encryption key in the reply, checked as the new dashboard
-/// checks it: signed by the Controller's identity key.
 fn signed_encryption_key(
     reply: &Value,
     signing_key: &[u8; 32],
@@ -123,8 +109,6 @@ fn signed_encryption_key(
     )
 }
 
-/// The new Access Client, from the approver's reply, checked as the new
-/// dashboard checks it.
 fn collect(home: &Home, reply: &Value, new: &NewDashboard, membership: Uuid) -> Client {
     assert_eq!(reply["type"], "channelHandoff", "{reply}");
     assert_eq!(reply["controllerId"], CONTROLLER_ID);
@@ -230,7 +214,6 @@ async fn the_new_dashboard_refuses_an_encryption_key_the_controller_did_not_sign
         .await;
     collect(home, &reply, &canary, household.member);
 
-    // An approver that swaps in a key of its own.
     let mut tampered = reply.clone();
     tampered["controllerEncryptionKey"] = json!(b64url_encode(&canary.keys.encryption_key));
     assert_eq!(
@@ -238,14 +221,12 @@ async fn the_new_dashboard_refuses_an_encryption_key_the_controller_did_not_sign
         Err(EncryptionKeyRejection::BadSignature)
     );
 
-    // The real key, checked against another identity key.
     assert_eq!(
         signed_encryption_key(&reply, &canary.keys.signing_key),
         Err(EncryptionKeyRejection::BadSignature)
     );
 }
 
-/// The refusal's code, after checking the reply is one.
 fn refusal(reply: &Value) -> &str {
     assert_eq!(reply["type"], "commandResult", "{reply}");
     assert_eq!(reply["ok"], false, "{reply}");
@@ -260,7 +241,6 @@ async fn a_handoff_pairs_only_the_approvers_own_account_and_membership() {
     let home = &household.home;
     let canary = new_dashboard(11);
 
-    // Another Account's proof: even a Member of this Home.
     let others = home
         .ask_over_relay(
             &household.member_client,
@@ -269,7 +249,6 @@ async fn a_handoff_pairs_only_the_approvers_own_account_and_membership() {
         .await;
     assert_eq!(refusal(&others), "channel_handoff_other_account");
 
-    // An Owner can't hand off for another Membership's Account.
     let for_member = home
         .ask_over_relay(
             &household.owner_client,
@@ -278,7 +257,6 @@ async fn a_handoff_pairs_only_the_approvers_own_account_and_membership() {
         .await;
     assert_eq!(refusal(&for_member), "channel_handoff_other_account");
 
-    // An Account outside the Home.
     let stranger = home
         .ask(
             &household.member_client,
@@ -291,7 +269,6 @@ async fn a_handoff_pairs_only_the_approvers_own_account_and_membership() {
         .await;
     assert_eq!(refusal(&stranger), "channel_handoff_other_account");
 
-    // An Account proof that does not verify.
     let forged = home
         .ask(
             &household.member_client,
@@ -300,7 +277,6 @@ async fn a_handoff_pairs_only_the_approvers_own_account_and_membership() {
         .await;
     assert_eq!(refusal(&forged), "invalid_account_proof");
 
-    // Nothing was bound: the same keys still hand off for their own Account.
     let reply = home
         .ask_over_relay(
             &household.owner_client,
@@ -350,7 +326,6 @@ async fn a_revoked_or_inactive_approver_cannot_hand_off() {
         .await;
     assert_eq!(refusal(&from_inactive), "inactive_membership");
 
-    // Neither bound the keys.
     let reply = home
         .ask_over_relay(
             &household.member_client,
@@ -360,8 +335,6 @@ async fn a_revoked_or_inactive_approver_cannot_hand_off() {
     collect(home, &reply, &canary, household.member);
 }
 
-/// An Updater that switches channel without installing anything. Its
-/// Canary manifest names `canary_convex_site_url`.
 struct SwitchingUpdater {
     canary_convex_site_url: String,
     channel: std::sync::Mutex<String>,
@@ -507,7 +480,6 @@ async fn the_canary_dashboard_hands_off_back_to_the_stable_one_on_a_local_link()
         "stable"
     );
 
-    // The same keys can't be handed off twice.
     let again = home
         .ask(
             &household.member_client,
@@ -516,7 +488,6 @@ async fn the_canary_dashboard_hands_off_back_to_the_stable_one_on_a_local_link()
         .await;
     assert_eq!(refusal(&again), "access_client_keys_in_use");
 
-    // Nor can a dashboard nobody runs.
     let unknown = home
         .ask(
             &household.member_client,

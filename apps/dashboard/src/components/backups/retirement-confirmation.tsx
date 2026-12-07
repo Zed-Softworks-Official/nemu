@@ -1,8 +1,3 @@
-/**
- * The Owner confirms the Controller a backup came from is retired before
- * restoring it elsewhere (NEM-147): the restored Controller takes over its
- * Home and identity, and the old one stops working for good.
- */
 export function RetirementConfirmation(props: {
     checked: boolean
     onChange: (checked: boolean) => void

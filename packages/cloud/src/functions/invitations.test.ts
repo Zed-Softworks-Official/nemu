@@ -1,9 +1,3 @@
-// NEM-135: Convex holds no Membership role and makes no Membership. The
-// Controller publishes signed Invitation projections, Convex keeps the
-// latest per Invitation and lists the pending ones to the invitee by email,
-// and the Account's Homes come from its active Membership routing
-// projections.
-
 import rateLimiter from '@convex-dev/rate-limiter/test'
 import {
     ed25519PublicKey,
@@ -23,7 +17,6 @@ const modules = import.meta.glob('./**/*.*s')
 
 const CONTROLLER_ID = 'nemu_0123456789abcdef0123456789abcdef'
 const OTHER_CONTROLLER_ID = 'nemu_fedcba9876543210fedcba9876543210'
-// A random ID from before ADR-0041.
 const OLD_FORMAT_CONTROLLER_ID = 'nemu_4adba782be5d6af8'
 const controllerSecret = new Uint8Array(32).fill(7)
 const impostorSecret = new Uint8Array(32).fill(9)
@@ -159,8 +152,6 @@ describe('Signed Invitation projections', () => {
     })
 
     test('an Invitation names its Controller and Home, and never a LAN hostname', async () => {
-        // An invited browser reaches the Controller by its ID over a Local
-        // link (ADR-0044). A hostname left from before NEM-338 is not shown.
         const t = setup()
         const hostname = 'nemu-0123456789abcdef.lan.nemu.sh'
         await seedController(t, CONTROLLER_ID, 'Lake House', hostname)
@@ -319,7 +310,6 @@ describe("An Account's Homes", () => {
         await seedController(t)
         const owner = t.withIdentity(account('user-owner'))
         await publishMembership(t)
-        // The restored Home no longer has this Membership.
         await publishMembership(t, {
             identityEpoch: 2,
             membershipId: 'membership-2',
@@ -367,7 +357,6 @@ describe('No Membership authority in Convex', () => {
                 ).includes('role')
             )
             .map(([name]) => name)
-        // The Controller signs it (NEM-462); Convex never decides a role.
         expect(withRole).toEqual(['membershipRoutes'])
     })
 

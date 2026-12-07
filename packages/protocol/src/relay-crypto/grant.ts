@@ -1,8 +1,3 @@
-// Access grants: Controller-signed EdDSA JWS (RFC 7515 compact form) that
-// bind an Access Client's two public keys to one Membership. Twin of Core's
-// `relay_crypto::grant`. A grant carries no role, no identity epoch and no
-// expiry.
-
 import { z } from 'zod'
 
 import {
@@ -21,11 +16,8 @@ export type AccessGrant = {
     controllerId: string
     accessClientId: string
     membershipId: string
-    /** The Access Client's Ed25519 public key. */
     signingKey: Uint8Array
-    /** The Access Client's X25519 public key. */
     encryptionKey: Uint8Array
-    /** Issue time, seconds since the Unix epoch. */
     issuedAt: number
 }
 
@@ -60,7 +52,6 @@ export async function issueGrant(
     grant: AccessGrant,
     controllerSigner: Ed25519Signer
 ): Promise<string> {
-    // Key order matches Core's serialization so both produce the same bytes.
     const payload = JSON.stringify({
         controllerId: grant.controllerId,
         accessClientId: grant.accessClientId,
@@ -85,7 +76,6 @@ function decodeJson(segment: string): unknown {
     }
 }
 
-/** Verifies a grant against the Controller's Ed25519 key and ID. */
 export function verifyGrant(
     jws: string,
     controllerId: string,

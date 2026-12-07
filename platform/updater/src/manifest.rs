@@ -5,10 +5,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::ReleaseChannel;
 
-/// Compose services a Release pins by digest.
-///
-/// The interim tag follower is not one of them. A Release does not become
-/// available because `:canary` or `:latest` moved.
 pub const RELEASE_SERVICES: [&str; 5] = [
     "mosquitto",
     "zigbee2mqtt",
@@ -19,13 +15,8 @@ pub const RELEASE_SERVICES: [&str; 5] = [
 
 pub(crate) const STACK_FILES: [&str; 2] = ["docker-compose.yml", "mosquitto/mosquitto.conf"];
 
-/// Where a Canary Release manifest names the Canary Convex site URL
-/// (ADR-0045). A stack file, like the Log reader, so an Updater that predates
-/// it skips it instead of rejecting the manifest. No Updater writes it to the
-/// Controller directory, and it is not part of the build.
 pub const CANARY_CONVEX_STACK_PATH: &str = "channel/canary-convex-site-url";
 
-/// The Canary Convex site URL a verified manifest names, if any.
 pub fn canary_convex_site_url(manifest: &ReleaseManifest) -> Option<String> {
     manifest
         .stack_files
@@ -35,7 +26,6 @@ pub fn canary_convex_site_url(manifest: &ReleaseManifest) -> Option<String> {
         .filter(|url| url.starts_with("https://"))
 }
 
-/// One service image, pinned by digest. `image` is the repository without a tag.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ServiceImage {
@@ -44,10 +34,6 @@ pub struct ServiceImage {
     pub digest: String,
 }
 
-/// Stack file bytes the Release may replace wholesale.
-///
-/// Paths are relative to the Controller directory: `docker-compose.yml` and
-/// `mosquitto/mosquitto.conf`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StackFile {
@@ -55,10 +41,6 @@ pub struct StackFile {
     pub contents: String,
 }
 
-/// Explicit migration of a Nemu-owned Zigbee setting.
-///
-/// The keys a Release may migrate are `mqtt`, `homeassistant`, `frontend`,
-/// and `availability`. Serial settings and network state are not migrations.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SettingMigration {
@@ -66,7 +48,6 @@ pub struct SettingMigration {
     pub value: String,
 }
 
-/// Updater binaries for the two supported architectures, base64-encoded.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UpdaterBinaries {
@@ -74,11 +55,6 @@ pub struct UpdaterBinaries {
     pub arm64: String,
 }
 
-/// The published description of one Release.
-///
-/// The Platform version is not a crate version and not an image tag. The
-/// channel is not part of the manifest; Stable and Canary are different
-/// documents the host serves.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ReleaseManifest {
@@ -87,26 +63,14 @@ pub struct ReleaseManifest {
     pub stack_files: Vec<StackFile>,
     pub migrations: Vec<SettingMigration>,
     pub updater: UpdaterBinaries,
-    /// Next wrapper pin: base64 of the 32-byte ed25519 release-signing public
-    /// key. Omitted when this Release does not rotate that key. The signature
-    /// covers the field when it is present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next_pin: Option<String>,
-    /// What changed, as plain text for the Owner who confirms the install.
-    /// An Updater at Platform version 0.1.1 or older rejects a manifest that
-    /// has this field, so it is omitted unless the publisher opts in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_notes: Option<String>,
-    /// True on a Hotfix Release. A Home running a Release candidate does not
-    /// install it. An Updater older than Platform version 0.1.3 rejects a
-    /// manifest that has this field, so it is omitted unless true.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hotfix: bool,
 }
 
-/// A Release manifest and the ed25519 signature over its canonical JSON.
-///
-/// The signature uses the release key. It is not the Controller identity key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SignedReleaseManifest {
@@ -134,9 +98,6 @@ pub enum ManifestHostError {
     Unavailable(String),
 }
 
-/// Where channel manifests and floating image tags are published.
-///
-/// `image_tag` is the fake registry lookup. A moved tag is not a Release.
 pub trait ManifestHost: Send + Sync {
     fn fetch(&self, channel: ReleaseChannel) -> Result<Option<Vec<u8>>, ManifestHostError>;
 
@@ -146,7 +107,6 @@ pub trait ManifestHost: Send + Sync {
     }
 }
 
-/// A host that has not published a manifest.
 pub struct MissingManifestHost;
 
 impl ManifestHost for MissingManifestHost {
@@ -155,7 +115,6 @@ impl ManifestHost for MissingManifestHost {
     }
 }
 
-/// Canonical bytes the release key signs. Publishers and the Updater both use this.
 pub fn manifest_signing_bytes(manifest: &ReleaseManifest) -> Vec<u8> {
     serde_json::to_vec(manifest).expect("release manifest serializes")
 }

@@ -72,12 +72,6 @@ const CONDITION_KIND_LABELS: Record<ConditionInput['kind'], string> = {
     state: 'Device state',
 }
 
-/**
- * Creates or replaces an Automation (NEM-421). It offers only what the
- * Home and its Devices allow (times once the Home timezone is set, sunrise
- * and sunset once the Home location is, fields each Device reports or
- * accepts) and lists every problem before it lets you save.
- */
 export function AutomationEditor({
     automation,
     onCancel,
@@ -208,7 +202,6 @@ function EditorForm({
                     <TriggerCard
                         context={context}
                         disabled={busy}
-                        // Triggers keep their ids; new ones go by position.
                         key={trigger.id ?? `new-${index}`}
                         number={index + 1}
                         onChange={(next) =>
@@ -410,7 +403,6 @@ function AddButton({
     )
 }
 
-/** One numbered trigger, condition or action, with its Remove button. */
 function PartCard({
     label,
     removeLabel,
@@ -471,7 +463,6 @@ function TriggerCard({
                 disabled={disabled}
                 label="Type"
                 onChange={(kind) =>
-                    // A new kind is a new trigger, with a new id and history.
                     onChange(newTrigger(kind as TriggerInput['kind'], context))
                 }
                 options={kindOptions(
@@ -736,7 +727,6 @@ function SunFields({
 
 type Direction = 'at' | 'before' | 'after'
 
-/** "At", or so many minutes before or after the sun event. */
 function SunOffset({
     offsetMinutes,
     prefix,
@@ -748,7 +738,6 @@ function SunOffset({
     disabled: boolean
     onChange: (offsetMinutes: number) => void
 }) {
-    // Kept apart from the number so "Before" holds while the minutes are 0.
     const [direction, setDirection] = useState<Direction>(
         offsetMinutes < 0 ? 'before' : offsetMinutes > 0 ? 'after' : 'at'
     )
@@ -834,10 +823,6 @@ function WeekdayChips({
     )
 }
 
-/**
- * A number typed as text. What isn't a number yet is passed on as `NaN`
- * (or `null` when `optional` and empty) for the editor to point out.
- */
 function NumberField({
     label,
     value,
@@ -855,7 +840,6 @@ function NumberField({
 }) {
     const shown = value === null || Number.isNaN(value) ? '' : String(value)
     const [text, setText] = useState(shown)
-    // A value set from elsewhere (a new field, say) replaces what was typed.
     useEffect(() => {
         setText((was) =>
             Number(was) === value || (was === '' && shown === '') ? was : shown
@@ -891,7 +875,6 @@ function NumberField({
     )
 }
 
-/** A Device's name; one since removed keeps the name the Automation has. */
 function useDeviceName(automation?: Automation): (deviceId: string) => string {
     const { devices } = useHomeControl()
     return (deviceId) => {
@@ -908,7 +891,6 @@ function useDeviceName(automation?: Automation): (deviceId: string) => string {
 
 const MATCH_LABELS = { equals: 'Equal to', above: 'Above', below: 'Below' }
 
-/** The Device, field, comparison and value a trigger or condition watches. */
 function StatePartFields({
     part,
     context,
@@ -1029,7 +1011,6 @@ function StatePartFields({
     )
 }
 
-/** A value a field can take: a choice for on/off and lists, else a number. */
 function ValueField({
     field,
     label,
@@ -1075,7 +1056,6 @@ function ValueField({
     )
 }
 
-/** One Device and the fields this action sets on it. */
 function ActionCard({
     action,
     number,

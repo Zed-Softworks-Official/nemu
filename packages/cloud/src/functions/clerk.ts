@@ -10,9 +10,6 @@ import {
     type MutationCtx,
 } from './_generated/server'
 
-// Accounts' Plans (NEM-462), from Clerk Billing webhooks. A Plan change
-// re-evaluates the Cloud backup entitlement of every Home the Account owns.
-
 async function reevaluateHomesOf(ctx: MutationCtx, accountId: string) {
     for (const controllerId of await homesOwnedBy(ctx, accountId)) {
         await reevaluate(ctx, controllerId)
@@ -33,15 +30,9 @@ async function deletion(ctx: MutationCtx, accountId: string) {
         .unique()
 }
 
-/**
- * Sets an Account's Plan, unless the Plan stored, or the Account's
- * deletion, came from a newer event: Svix may deliver a late retry after a
- * newer event.
- */
 export const setAccountPlan = internalMutation({
     args: {
         accountId: v.string(),
-        /** When Clerk created the event, Unix milliseconds. */
         eventAt: v.number(),
         plan: v.union(
             v.literal('community'),
@@ -71,14 +62,9 @@ export const setAccountPlan = internalMutation({
     },
 })
 
-/**
- * Forgets a deleted Account's Plan, keeping only when Clerk deleted it, so
- * a late Plan event from before the deletion is ignored.
- */
 export const forgetAccountPlan = internalMutation({
     args: {
         accountId: v.string(),
-        /** When Clerk created the deletion event, Unix milliseconds. */
         eventAt: v.number(),
     },
     returns: v.null(),
@@ -99,19 +85,9 @@ export const forgetAccountPlan = internalMutation({
     },
 })
 
-/**
- * How long a deletion is kept: past Svix's retry schedule, which gives up
- * about 28 hours after the first attempt, with room for a manual replay
- * from the Clerk dashboard (NEM-497).
- */
 export const DELETION_KEPT_MS = 3 * 24 * 60 * 60 * 1000
 const PRUNE_BATCH = 500
 
-/**
- * Forgets deletions older than `DELETION_KEPT_MS`: no Plan event from
- * before them can still arrive. Runs daily, rescheduling itself while more
- * remain.
- */
 export const pruneDeletedAccounts = internalMutation({
     args: {},
     returns: v.null(),
@@ -134,14 +110,7 @@ export const pruneDeletedAccounts = internalMutation({
     },
 })
 
-/**
- * `POST /clerk/webhook`, from Clerk through Svix. 200 for every verified
- * event, handled or not; 401 `bad_signature`; 503 `not_configured` while
- * `CLERK_WEBHOOK_SECRET` is unset, so Svix retries once it is.
- */
 export const clerkWebhookHttp = httpAction(async (ctx, req) => {
-    // Read at request time, not through `env`, so a deployment picks up a
-    // newly set secret and tests can set one.
     const secret = process.env.CLERK_WEBHOOK_SECRET
     if (!secret) return jsonError(503, 'not_configured')
 

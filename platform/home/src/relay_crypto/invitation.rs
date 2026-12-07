@@ -1,14 +1,3 @@
-//! Signed Invitation projections (ADR-0005, NEM-135).
-//!
-//! The Controller is the only Invitation authority: an Invitation is its
-//! pending Member. Each time the Controller creates, revokes or accepts one,
-//! it signs a projection and publishes it through its outbox
-//! ([`crate::pairing::invitations`]). Convex keeps the latest one per
-//! Invitation and lists the pending ones to the invitee by email.
-//!
-//! The signed bytes are `lv_cat("nemu-invitation-v1", controllerId,
-//! u64be(identityEpoch), invitationId, email, state, u64be(sequence))`.
-//! The TypeScript twin is `@nemu/protocol/relay-crypto`'s `invitation.ts`.
 
 use ed25519_dalek::{Signer, SigningKey};
 use serde::{Deserialize, Serialize};
@@ -50,15 +39,11 @@ impl InvitationState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct InvitationProjection {
-    /// The Home, named by its Controller.
     pub(crate) controller_id: String,
     pub identity_epoch: u64,
-    /// The pending Member's ID.
     pub invitation_id: String,
-    /// Normalized: trimmed and lowercase.
     pub email: String,
     pub state: InvitationState,
-    /// Grows with every Invitation change this Controller publishes.
     pub sequence: u64,
 }
 
@@ -66,7 +51,6 @@ pub struct InvitationProjection {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SignedInvitationProjection {
     pub(crate) projection: InvitationProjection,
-    /// Ed25519 over [`InvitationProjection::encode`], base64url.
     pub(crate) signature: String,
 }
 
@@ -84,7 +68,6 @@ fn normalized_email(email: &str) -> bool {
 }
 
 impl InvitationProjection {
-    /// The bytes the Controller signs.
     pub(crate) fn encode(&self) -> Vec<u8> {
         lv_cat(&[
             INVITATION_LABEL,
@@ -120,8 +103,6 @@ pub(crate) fn sign_invitation(
     })
 }
 
-/// Strict verification against the Controller's ID and key. Core only signs;
-/// Convex verifies. Kept here for the wire vectors.
 #[cfg(any(test, feature = "test-support"))]
 pub fn verify_invitation(
     signed: &SignedInvitationProjection,

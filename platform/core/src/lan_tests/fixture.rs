@@ -1,14 +1,3 @@
-//! The Home these suites drive, and its Access Clients. Every request is
-//! sealed by an Access Client and handed to Core's request handler as one
-//! that arrived on a Local link (or over the Relay); Core's HTTP server
-//! answers only `health`, `identify` and the link upgrade.
-//!
-//! Most tests need an Access Client but not a particular way of pairing it,
-//! so [`pair`] binds one straight to a Membership. Pairing itself runs as
-//! handshakes in `local_link_handler_tests` and `local_pairing_tests`.
-//!
-//! These tests need the isolated test PostgreSQL
-//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
 use std::sync::Arc;
 
@@ -50,10 +39,8 @@ pub(super) async fn empty_home() -> DbPool {
         diesel::delete(members::table).execute(conn)?;
         diesel::delete(nemu_db::schema::claim_window::table).execute(conn)?;
         clear_tombstones(conn)?;
-        // Tests that restore a Home raise the epoch; every Home starts at 1.
         diesel::delete(settings::table.find(nemu_relay::handler::IDENTITY_EPOCH_SETTING))
             .execute(conn)?;
-        // Tests that retire this Controller keep that; every Home starts live.
         diesel::delete(settings::table.find(nemu_relay::registration::RETIRED_INSTANCE_SETTING))
             .execute(conn)?;
         diesel::delete(settings::table.find(OWNER_RECOVERY_SECRET_SETTING)).execute(conn)?;
@@ -74,8 +61,6 @@ pub(super) async fn empty_home() -> DbPool {
     pool
 }
 
-/// Tombstones are permanent: the table refuses DELETE. Tests start each
-/// Home from nothing with TRUNCATE, which the row trigger does not see.
 pub(crate) fn clear_tombstones(conn: &mut PgConnection) -> QueryResult<usize> {
     diesel::sql_query("TRUNCATE access_client_tombstones").execute(conn)
 }
@@ -90,8 +75,6 @@ fn app_state_on_host(pool: DbPool, host: Arc<dyn nemu_system::Host>) -> HomeStat
     state
 }
 
-/// Core's HTTP server over `state`: `health`, `identify`, and the
-/// incompatibility error for everything an older client asks.
 fn router(state: HomeState) -> Router {
     nemu_api::router(ApiState {
         home: state,
@@ -114,13 +97,10 @@ impl Home {
         Self { state, app }
     }
 
-    /// A Home reading `host` instead of the real one.
     pub(super) async fn on_host(host: Arc<dyn nemu_system::Host>) -> Self {
         Self::serving(app_state_on_host(empty_home().await, host))
     }
 
-    /// The same Home after Core restarts on `host`: the database stays, and
-    /// everything Core keeps in memory starts over.
     pub(super) fn restarted_on(&self, host: Arc<dyn nemu_system::Host>) -> Self {
         let mut home = self.moved_to_new_hardware(Arc::clone(&host));
         home.state.system = Arc::new(nemu_home::test_support::system_restarted_on(
@@ -130,15 +110,12 @@ impl Home {
         home.rebuilt()
     }
 
-    /// The same Home on another Controller: the database comes along, but
-    /// nothing kept on the old Controller's disk outside it.
     pub(super) fn moved_to_new_hardware(&self, host: Arc<dyn nemu_system::Host>) -> Self {
         let mut state = app_state_on_host(self.state.db.clone(), host);
         state.identity = Arc::clone(&self.state.identity);
         Self::serving(state)
     }
 
-    /// A Home whose Controller has never registered with Convex.
     pub(super) async fn unregistered() -> Self {
         let home = Self::new().await;
         let conn = home.state.db.get().await.unwrap();
@@ -151,17 +128,14 @@ impl Home {
         home
     }
 
-    /// The Relay transport over the same state.
     pub(super) fn relay(&self) -> RelayState {
         RelayState::new(self.state.clone(), None)
     }
 
-    /// A path on a fresh Local link.
     pub(super) fn link(&self) -> RequestPath {
         RequestPath::LocalLink(self.relay().open_links.open().0)
     }
 
-    /// The same Home, reading Service logs from `reader`.
     pub(super) fn with_service_log(
         mut self,
         reader: Arc<dyn nemu_home::service_log::ServiceLogReader>,
@@ -170,23 +144,18 @@ impl Home {
         self.rebuilt()
     }
 
-    /// The same Home, serving its (changed) state.
     pub(super) fn rebuilt(self) -> Self {
         Self::serving(self.state)
     }
 
-    /// One pairing handshake message on a fresh Local link, and Core's reply.
     pub(super) async fn handshake(&self, message: Value) -> Value {
         self.handshake_on(self.link(), message).await
     }
 
-    /// One pairing handshake message on `path`, and Core's reply.
     pub(super) async fn handshake_on(&self, path: RequestPath, message: Value) -> Value {
         handle_handshake(&self.relay(), path, message.to_string().as_bytes()).await
     }
 
-    /// The Audit log's latest records, as Core keeps them. No client reads
-    /// it; tests read it straight from the database.
     pub(super) async fn audit_records(&self) -> Vec<Value> {
         nemu_home::audit::list_recent(&self.state.db, 200)
             .await
@@ -203,25 +172,19 @@ impl Home {
             .collect()
     }
 
-    /// `action` sealed by `client`, sent on a fresh Local link, and Core's
-    /// opened reply.
     pub(super) async fn ask(&self, client: &Client, action: Value) -> Value {
         self.ask_on(self.link(), client, action).await
     }
 
-    /// `action` sealed by `client` and sent over the Relay.
     pub(super) async fn ask_over_relay(&self, client: &Client, action: Value) -> Value {
         self.ask_on(RequestPath::RELAY, client, action).await
     }
 
-    /// `action` sealed by `client` with its next counter and sent on `path`.
     pub(super) async fn ask_on(&self, path: RequestPath, client: &Client, action: Value) -> Value {
         let request_id = uuid::Uuid::new_v4().to_string();
         self.ask_as(path, client, &request_id, action).await
     }
 
-    /// `action` under `request_id`, sealed with `client`'s next counter: a
-    /// retry when the same `request_id` was sent before.
     pub(super) async fn ask_as(
         &self,
         path: RequestPath,
@@ -237,7 +200,6 @@ impl Home {
         open(client, &sealed, &keys, &reply)
     }
 
-    /// `action` sealed by `client` with its next counter, not yet sent.
     pub(super) async fn seal(
         &self,
         client: &Client,
@@ -248,16 +210,12 @@ impl Home {
         self.seal_as(client, &request_id, epoch, action).await
     }
 
-    /// The Home's identity epoch, which a client learns from its signed
-    /// Membership routing projection.
     pub(super) async fn identity_epoch(&self) -> u64 {
         nemu_home::identity::current_identity_epoch(&self.state)
             .await
             .unwrap()
     }
 
-    /// `action` addressed to `identity_epoch` rather than the Home's own, on
-    /// a Local link.
     pub(super) async fn ask_at_epoch(
         &self,
         identity_epoch: u64,
@@ -300,7 +258,6 @@ impl Home {
         .unwrap()
     }
 
-    /// One past the highest counter Core accepted from `client`.
     async fn next_counter(&self, client: &Client) -> u64 {
         let Ok(id) = uuid::Uuid::parse_str(&client.access_client_id) else {
             return 1;
@@ -320,8 +277,6 @@ impl Home {
         u64::try_from(highest.unwrap_or(0)).unwrap() + 1
     }
 
-    /// A plain HTTP request to Core's server, as an older client or
-    /// `identify` sends one.
     pub(super) async fn call(&self, method: &str, path: &str) -> (StatusCode, Value) {
         let request = Request::builder()
             .method(method)
@@ -369,7 +324,6 @@ impl Home {
     }
 }
 
-/// Core's reply to `sealed`, opened by `client`.
 pub(super) fn open(
     client: &Client,
     sealed: &SealedRequest,
@@ -380,25 +334,20 @@ pub(super) fn open(
     serde_json::from_slice(&plaintext).unwrap()
 }
 
-/// The error code of a refusal Core answered, or `""`.
 pub(super) fn code(reply: &Value) -> &str {
     reply["error"]["code"].as_str().unwrap_or("")
 }
 
-/// The reply's body without its `type`, which must be `kind`: what Core
-/// answered, as its HTTP routes once did.
 pub(super) fn body_of(mut reply: Value, kind: &str) -> Value {
     assert_eq!(reply["type"], kind, "{reply}");
     reply.as_object_mut().unwrap().remove("type");
     reply
 }
 
-/// Whether Core answered an action with a plain success.
 pub(super) fn done(reply: &Value) -> bool {
     *reply == json!({ "type": "commandResult", "ok": true })
 }
 
-/// An Access Client: its keys, and what pairing gave it.
 pub(super) struct Client {
     pub(super) signing: SigningKey,
     pub(super) keys: PartyKeys,
@@ -417,14 +366,10 @@ pub(super) fn new_keys(seed: u8) -> (SigningKey, PartyKeys) {
     (signing, keys)
 }
 
-/// The Account a fixture Access Client pairs for.
 pub(super) fn identity_body(user_id: &str, email: &str) -> Value {
     json!({ "clientLabel": "phone", "userId": user_id, "email": email })
 }
 
-/// The Membership a fixture Access Client binds to: the first Owner of an
-/// empty Home, the Account's existing Membership, or the pending Invitation
-/// for its email. Anything else is `not_a_member`.
 async fn fixture_member(home: &Home, user_id: &str, email: &str) -> Result<Member, String> {
     let db = &home.state.db;
     if count_members(db).await.unwrap() == 0 {
@@ -450,8 +395,6 @@ async fn fixture_member(home: &Home, user_id: &str, email: &str) -> Result<Membe
     }
 }
 
-/// Binds the keys of `seed` to the Account in `identity` without a pairing
-/// run, as every pairing path ends; on refusal, Core's error code.
 pub(super) async fn try_pair(home: &Home, seed: u8, identity: Value) -> Result<Client, String> {
     let (signing, keys) = new_keys(seed);
     let member = fixture_member(

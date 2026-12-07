@@ -10,21 +10,13 @@ export type RestoreSource =
     | { kind: 'file'; file: Uint8Array; name: string }
     | { kind: 'cloud'; backupId: string; createdAt: number }
 
-/** What the one confirmation dialog on the page is asking. */
 export type Pending =
     | {
           kind: 'restore'
           source: RestoreSource
-          /** The backup is another Controller's (NEM-147). */
           needsRetirement: boolean
-          /** This browser's key that opens the backup, if it holds one. */
           storedKey: RestoreKey | null
-          /**
-           * Ask for the Recovery Key: the Controller may not hold the key
-           * that opens the backup, and this browser doesn't.
-           */
           askKey: boolean
-          /** Core refused for want of the key: the Recovery Key is needed. */
           keyRefusal: string | null
       }
     | { kind: 'deleteLocal'; entry: BackupEntry }
@@ -34,7 +26,6 @@ export type Pending =
 
 export type RestoreRequest = Extract<Pending, { kind: 'restore' }>
 
-/** What the confirmation dialog says for `pending`, in one place. */
 export function describeDialog(pending: Pending): {
     title: string
     body: string
@@ -84,11 +75,6 @@ export function describeDialog(pending: Pending): {
     }
 }
 
-/**
- * Asks for the Recovery Key a restore may need, as Restore a Home does:
- * neither this browser nor, perhaps, the Controller holds the key the
- * backup was made under. Required once Core refused without it.
- */
 export function RecoveryKeyField(props: {
     value: string
     onChange: (value: string) => void

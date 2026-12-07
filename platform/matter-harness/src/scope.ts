@@ -1,29 +1,6 @@
-/**
- * Which part of the scenario a run checks. An adapter that is still being
- * built (the matter.js adapter, ticket by ticket) runs only the steps it
- * supports and leaves out topics a later ticket adds. The golden file is
- * filtered the same way, so the comparison stays exact for what is in scope.
- *
- *   MATTER_HARNESS_STEPS          comma-separated step names (default: all)
- *   MATTER_HARNESS_IGNORE_TOPICS  comma-separated topics or topic leaves left
- *                                 out of the comparison, for example
- *                                 `capabilities,observations`
- *   MATTER_HARNESS_UNCHECKED_STEPS
- *                                 comma-separated steps that run, because later
- *                                 steps need them, but are not compared: a step
- *                                 another ticket still has to make match, or one
- *                                 where the golden records a deliberate fix the
- *                                 adapter under test does not have
- *
- * Recording (`--record`) always runs the whole scenario.
- */
-
 export interface Scope {
-    /** Step names to run, or undefined for every step. */
     steps?: ReadonlySet<string>
-    /** A topic is left out when it equals one of these or ends in `/<entry>`. */
     ignoredTopics: readonly string[]
-    /** Steps that run but are left out of the comparison. */
     uncheckedSteps?: ReadonlySet<string>
 }
 
@@ -71,7 +48,6 @@ export interface ScopedStep {
     messages: Record<string, unknown[]>
 }
 
-/** The steps and topics of a normalised run (or golden file) that are in scope. */
 export function applyScope<T extends ScopedStep>(
     steps: readonly T[],
     scope: Scope
@@ -92,7 +68,6 @@ export function applyScope<T extends ScopedStep>(
         }))
 }
 
-/** Names in the scope that the scenario does not have, so a typo fails loudly. */
 export function unknownSteps(scope: Scope, known: readonly string[]): string[] {
     return [...(scope.steps ?? []), ...(scope.uncheckedSteps ?? [])].filter(
         (step) => !known.includes(step)

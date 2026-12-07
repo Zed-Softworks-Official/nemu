@@ -24,7 +24,6 @@ async fn joined(home: &Home, device_type: DeviceType) -> Device {
         .unwrap()
 }
 
-/// The changes broadcast so far, by field name.
 fn received(changes: &mut broadcast::Receiver<DeviceStateChange>) -> Vec<DeviceStateChange> {
     let mut seen = Vec::new();
     while let Ok(change) = changes.try_recv() {
@@ -88,7 +87,6 @@ async fn a_state_report_publishes_each_changed_field_with_its_previous_value() {
     );
     assert_eq!(second[0].epoch, first[0].epoch);
 
-    // The event stream clients watch is unchanged.
     let mut states = Vec::new();
     while let Ok(event) = events.try_recv() {
         if let DeviceEvent::DeviceState { device_id, state } = event {
@@ -113,7 +111,6 @@ async fn a_state_report_publishes_each_changed_field_with_its_previous_value() {
         Some(json!({ "state": "OFF", "brightness": 120 }))
     );
 
-    // A Core restart starts a new State epoch with no previous values.
     let restarted = test_support::home(pool, CONTROLLER_ID);
     restarted
         .registry
@@ -141,7 +138,6 @@ async fn a_report_that_confirms_a_command_carries_its_chain_depth() {
     crate::commands::execute_set(&home, &command_id, lamp.id, json!({ "state": "ON" }), 2)
         .await
         .unwrap();
-    // The broker replaying old state confirms nothing.
     record_state(
         &home,
         &lamp,
@@ -171,7 +167,6 @@ async fn a_report_that_confirms_a_command_carries_its_chain_depth() {
     );
     assert_eq!(confirmed[0].chain_depth, 2);
 
-    // Later reports are not tied to the Command.
     record_state(
         &home,
         &lamp,

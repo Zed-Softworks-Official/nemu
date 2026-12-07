@@ -140,7 +140,6 @@ export function SystemDashboard() {
     )
 }
 
-/** Whether this session is an Owner's, as last reported while connected. */
 function useIsOwner(): boolean {
     const role = useControllerSession()?.role
     const [isOwner, setIsOwner] = useState(false)

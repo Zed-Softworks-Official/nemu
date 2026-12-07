@@ -2,8 +2,6 @@ import { internal } from '../functions/_generated/api'
 import type { ActionCtx } from '../functions/_generated/server'
 import { sessionController } from './auth'
 
-// Helpers for the Convex HTTP actions.
-
 export function json(status: number, body: unknown): Response {
     return new Response(JSON.stringify(body), {
         status,
@@ -15,7 +13,6 @@ export function jsonError(status: number, error: string): Response {
     return json(status, { error })
 }
 
-/** The request's JSON object, or null when it is not one. */
 export async function readJson(
     req: Request
 ): Promise<Record<string, unknown> | null> {
@@ -29,11 +26,6 @@ export async function readJson(
     }
 }
 
-/**
- * A Controller endpoint (NEM-134): refuses a request without a Controller
- * session with 401, and one from an instance a restore retired with 409
- * `retired_epoch` (NEM-147), and hands the handler the Controller it names.
- */
 export function withControllerSession(
     handler: (
         ctx: ActionCtx,

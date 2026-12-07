@@ -1,24 +1,3 @@
-//! The Recovery Key (ADR-0012, ADR-0050): 160 random bits the Controller
-//! makes at the First-Owner claim and shows the Owner once, written as 32
-//! Crockford base32 characters in groups of four.
-//!
-//! Two keys come from it, by HKDF-SHA256 with the key bytes as input and
-//! separate `info` labels, so neither says anything about the other:
-//!
-//! - [`RecoveryKey::owner_recovery_secret`] (`"nemu-recovery-key-owner-recovery-v1"`):
-//!   the CPace password of Recovery Key Owner authorization. The Controller
-//!   keeps this, and only this, to check the Recovery Key.
-//! - [`RecoveryKey::backup_wrap_key`] (`"nemu-recovery-key-backup-wrap-v1"`):
-//!   the seed of the X25519 key pair the Home's Backup key is wrapped to
-//!   (HPKE base mode). The Controller keeps only its public half, so it can
-//!   wrap each new Backup key generation; it derives the private half only
-//!   from a Recovery Key an Owner types.
-//!
-//! The Recovery Key reaches the first Owner in the pair reply of the claim,
-//! encrypted under a key exported from that pair request's HPKE context
-//! ([`seal_for_first_owner`]), because a Local link's handshakes aren't
-//! sealed. The TypeScript twin is `@nemu/protocol/relay-crypto`'s
-//! `recovery-key.ts`; both are checked against the shared wire vectors.
 
 use hkdf::Hkdf;
 use rand::Rng;
@@ -28,9 +7,7 @@ use subtle::ConstantTimeEq;
 use super::hpke::{self, HpkeError, KEY_LEN, NONCE_LEN};
 use super::wire::lv_cat;
 
-/// The Recovery Key's length in bytes.
 pub const RECOVERY_KEY_LEN: usize = 20;
-/// Characters a Recovery Key is written with.
 const ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const CHARS: usize = RECOVERY_KEY_LEN * 8 / 5;
 const GROUP: usize = 4;
@@ -38,8 +15,6 @@ const GROUP: usize = 4;
 const SALT: &[u8] = b"nemu-recovery-key-v1";
 pub(crate) const OWNER_RECOVERY_INFO: &[u8] = b"nemu-recovery-key-owner-recovery-v1";
 pub(crate) const BACKUP_WRAP_INFO: &[u8] = b"nemu-recovery-key-backup-wrap-v1";
-/// HPKE exporter context for the key that carries the Recovery Key in the
-/// First-Owner claim's pair reply.
 pub const FIRST_OWNER_EXPORT: &[u8] = b"nemu-first-owner-recovery-key-v1";
 const FIRST_OWNER_LABEL: &[u8] = b"nemu-first-owner-recovery-key-payload-v1";
 const BACKUP_WRAP_LABEL: &[u8] = b"nemu-backup-key-wrap-v1";
@@ -48,7 +23,6 @@ const BACKUP_WRAP_LABEL: &[u8] = b"nemu-backup-key-wrap-v1";
 #[error("invalid_recovery_key")]
 pub struct InvalidRecoveryKey;
 
-/// The Recovery Key. Debug output does not reveal it, and it is zeroed on drop.
 pub struct RecoveryKey([u8; RECOVERY_KEY_LEN]);
 
 impl std::fmt::Debug for RecoveryKey {
@@ -78,8 +52,6 @@ impl RecoveryKey {
         &self.0
     }
 
-    /// Reads a Recovery Key as an Owner types it: any case, with or without
-    /// hyphens and spaces, and `O`, `I` and `L` read as `0`, `1` and `1`.
     pub fn parse(text: &str) -> Result<Self, InvalidRecoveryKey> {
         let mut bits: u64 = 0;
         let mut held = 0u32;
@@ -117,8 +89,6 @@ impl RecoveryKey {
         Ok(Self(out))
     }
 
-    /// The Recovery Key as the Owner writes it down:
-    /// `XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX`.
     pub fn to_display(&self) -> String {
         let mut chars = Vec::with_capacity(CHARS);
         let mut bits: u64 = 0;
@@ -147,20 +117,15 @@ impl RecoveryKey {
         out
     }
 
-    /// What the Controller keeps to check the Recovery Key, and the CPace
-    /// password both sides of a recovery run use.
     pub fn owner_recovery_secret(&self) -> OwnerRecoverySecret {
         OwnerRecoverySecret(self.derive(OWNER_RECOVERY_INFO))
     }
 
-    /// The derivation the Home's Backup key is wrapped to.
     pub fn backup_wrap_key(&self) -> BackupWrapKey {
         BackupWrapKey(self.derive(BACKUP_WRAP_INFO))
     }
 }
 
-/// The Owner-recovery derivation of a Recovery Key. It authorizes Owner
-/// recovery runs only; nothing derives the Backup wrap key from it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct OwnerRecoverySecret(pub(crate) [u8; 32]);
 
@@ -180,8 +145,6 @@ impl std::fmt::Debug for OwnerRecoverySecret {
     }
 }
 
-/// The Backup-key-wrap derivation of a Recovery Key (ADR-0050). Debug output
-/// does not reveal it, and it is zeroed on drop.
 pub struct BackupWrapKey([u8; 32]);
 
 impl std::fmt::Debug for BackupWrapKey {
@@ -197,25 +160,19 @@ impl Drop for BackupWrapKey {
 }
 
 impl BackupWrapKey {
-    /// The key's bytes, for tests that check nothing keeps or sends them.
     #[cfg(any(test, feature = "test-support"))]
     pub fn expose_for_test(&self) -> &[u8; 32] {
         &self.0
     }
 
-    /// The X25519 key pair this derivation names (RFC 9180 `DeriveKeyPair`).
     fn key_pair(&self) -> ([u8; 32], [u8; 32]) {
         hpke::derive_key_pair(&self.0)
     }
 
-    /// What the Controller keeps to wrap each new Backup key generation
-    /// ([`wrap_to_recovery_key`]) without being able to unwrap one.
     pub fn public_key(&self) -> [u8; 32] {
         self.key_pair().1
     }
 
-    /// Unwraps what [`wrap_to_recovery_key`] made to this key's public half
-    /// under the same `context`.
     pub fn unwrap(&self, context: &[u8], wrapped: &[u8]) -> Result<Vec<u8>, HpkeError> {
         if wrapped.len() < KEY_LEN {
             return Err(HpkeError::DecryptFailed);
@@ -230,10 +187,6 @@ impl BackupWrapKey {
     }
 }
 
-/// Wraps `secret` (a Backup private key) to the public half of a Recovery
-/// Key's Backup-wrap derivation ([`BackupWrapKey::public_key`]), bound to
-/// `context` (the Controller ID and key generation). HPKE base mode, so only
-/// a typed Recovery Key unwraps it. The result is `enc || ciphertext`.
 pub fn wrap_to_recovery_key(
     recovery_public_key: &[u8; KEY_LEN],
     context: &[u8],
@@ -245,7 +198,6 @@ pub fn wrap_to_recovery_key(
     Ok(out)
 }
 
-/// Whether `typed` is the Recovery Key `kept` was derived from, in constant time.
 pub fn matches(kept: &OwnerRecoverySecret, typed: &RecoveryKey) -> bool {
     kept.0.ct_eq(&typed.owner_recovery_secret().0).into()
 }
@@ -258,9 +210,6 @@ fn first_owner_aad(controller_id: &str, access_client_id: &str) -> Vec<u8> {
     ])
 }
 
-/// Encrypts the Recovery Key for the first Owner's Access Client under
-/// `reply_key`, which both sides export from the claim's pair request
-/// ([`FIRST_OWNER_EXPORT`]). The key is used once, so the nonce is zero.
 pub fn seal_for_first_owner(
     reply_key: &[u8; KEY_LEN],
     controller_id: &str,
@@ -275,7 +224,6 @@ pub fn seal_for_first_owner(
     )
 }
 
-/// The Access Client's side of [`seal_for_first_owner`].
 pub fn open_for_first_owner(
     reply_key: &[u8; KEY_LEN],
     controller_id: &str,
@@ -363,8 +311,6 @@ mod tests {
         );
     }
 
-    /// The shared vectors the TypeScript twin builds
-    /// (`build-recovery-key-vectors.ts`).
     #[test]
     fn matches_the_shared_vectors() {
         let path = concat!(

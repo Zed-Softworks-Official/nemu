@@ -1,5 +1,3 @@
-//! The only place Core reads its environment. Each crate gets a plain
-//! config struct built from it.
 
 use std::env;
 use std::path::PathBuf;
@@ -17,25 +15,13 @@ pub struct Config {
     pub mqtt_client_id: String,
     pub bridges: Vec<BridgeConfig>,
     pub convex_site_url: Option<String>,
-    /// Clerk's issuer (Frontend API URL) for verifying Account proofs during
-    /// pairing (NEM-161). The same value as Convex's `CLERK_JWT_ISSUER_DOMAIN`.
     pub clerk_issuer: Option<String>,
     pub controller_name: String,
-    /// The host Updater's control socket (ADR-0033).
     pub updater_socket: PathBuf,
-    /// The host Log reader's socket (ADR-0042).
     pub log_reader_socket: PathBuf,
-    /// The host Archiver's socket (ADR-0049).
     pub archiver_socket: PathBuf,
-    /// `NEMU_HOST_FIRMWARE`: the host's `/sys/firmware`, mounted where
-    /// Docker doesn't mask it, for the device-tree model.
     pub host_firmware: Option<PathBuf>,
-    /// `NEMU_CONVEX_URL`: overrides the Convex cloud URL derived from the
-    /// site URL. Read as set, even when empty; the Relay ignores an unusable
-    /// value with a warning.
     pub convex_url_override: Option<String>,
-    /// Where the Health trend journal lives: outside every Rollback snapshot
-    /// tree and the Home backup.
     pub health_trend_journal_path: PathBuf,
     pub home: HomeConfig,
 }
@@ -106,8 +92,6 @@ impl Config {
     }
 }
 
-/// The path in `variable`, or `file` in `NEMU_DATA_DIR` (default the
-/// working directory).
 fn data_file(variable: &str, file: &str) -> PathBuf {
     if let Ok(path) = env::var(variable)
         && !path.is_empty()
@@ -118,8 +102,6 @@ fn data_file(variable: &str, file: &str) -> PathBuf {
     PathBuf::from(dir).join(file)
 }
 
-/// Zigbee is always on. Matter defaults to base topic `matter`; set
-/// `MQTT_MATTER_BASE_TOPIC` to empty to disable.
 fn bridges_from_env() -> Vec<BridgeConfig> {
     let mut bridges = vec![BridgeConfig {
         protocol: Protocol::Zigbee,

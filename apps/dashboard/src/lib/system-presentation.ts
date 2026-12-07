@@ -25,7 +25,6 @@ export type ServiceTimeline = {
     segments: TimelineSegment[]
 }
 
-/** The newest instant in the trend, for reading only newer points. */
 export function healthTrendCursor(trend: HealthTrend): string | undefined {
     let newest: string | undefined
     for (const { at } of [...trend.samples, ...trend.events]) {
@@ -36,11 +35,6 @@ export function healthTrendCursor(trend: HealthTrend): string | undefined {
     return newest
 }
 
-/**
- * Appends newer points and drops what has left the 24-hour window, keeping
- * each service's latest earlier event so its status at the window's start
- * stays known.
- */
 export function appendHealthTrend(
     current: HealthTrend,
     newer: HealthTrend,
@@ -66,11 +60,6 @@ export function appendHealthTrend(
     }
 }
 
-/**
- * Each service's status over the 24 hours before `now`. A service with no
- * event holds its current status for the whole window; time before a
- * service's first event is unknown.
- */
 export function serviceTimelines(
     events: ServiceStatusEvent[],
     current: ServiceReport[],

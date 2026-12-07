@@ -1,10 +1,3 @@
-/**
- * How Automations read, on the dashboard and in the mobile app: friendly
- * names for Device state fields, and one-line summaries of triggers,
- * conditions, actions, runs and needs-attention reasons. Times in an
- * Automation are wall-clock times in the Home timezone, so they are shown
- * as written; instants are shown in the Home timezone too.
- */
 import type {
     AccountRef,
     ActionInput,
@@ -60,7 +53,6 @@ const FIELD_LABELS: Record<string, string> = {
     linkquality: 'Signal strength',
 }
 
-/** A Device state field's name in words: `color_temp` is "Colour temperature". */
 export function fieldLabel(name: string): string {
     const known = FIELD_LABELS[name]
     if (known) return known
@@ -70,7 +62,6 @@ export function fieldLabel(name: string): string {
     return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
-/** The field's name in the middle of a sentence: "on/off", but "CO2". */
 function fieldWords(name: string): string {
     const label = fieldLabel(name)
     const second = label.charAt(1)
@@ -79,14 +70,8 @@ function fieldWords(name: string): string {
         : label.charAt(0).toLowerCase() + label.slice(1)
 }
 
-/** Looks up a Device's name; the Controller's copy wins when it sent one. */
 export type DeviceNames = (deviceId: string) => string
 
-/**
- * What a summary can look up: Device names, and each Device's state fields
- * for their units. Both are optional; the editor's `AutomationContext` has
- * both.
- */
 export type TextLookup = {
     deviceName?: DeviceNames
     fields?: ReadonlyMap<string, readonly StateField[]>
@@ -110,7 +95,6 @@ function unitOf(
     return value?.kind === 'numeric' ? value.unit : undefined
 }
 
-/** Words for true and false, by field; others read yes and no. */
 const BOOLEAN_WORDS: Record<string, [string, string]> = {
     contact: ['closed', 'open'],
     occupancy: ['occupied', 'clear'],
@@ -122,10 +106,6 @@ const BOOLEAN_WORDS: Record<string, [string, string]> = {
     battery_low: ['low', 'not low'],
 }
 
-/**
- * A Device state value in the middle of a sentence: `ON` is "on", a door's
- * `contact: false` is "open", and a number carries its unit ("40 W", "55%").
- */
 export function stateValueText(
     field: string,
     value: unknown,
@@ -146,7 +126,6 @@ export function stateValueText(
     return JSON.stringify(value)
 }
 
-/** A label for a value of `field`, with its unit when it has one: "Value (W)". */
 export function withUnit(label: string, field: StateField | undefined): string {
     const value = field?.value
     return value?.kind === 'numeric' && value.unit
@@ -154,7 +133,6 @@ export function withUnit(label: string, field: StateField | undefined): string {
         : label
 }
 
-/** A Device state value as a choice in a picker: "On", "Open". */
 export function stateValueLabel(field: string, value: unknown): string {
     return capital(stateValueText(field, value))
 }
@@ -167,7 +145,6 @@ function capital(text: string): string {
     return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
-/** "Mon, Tue", in week order. */
 export function weekdaysText(days: readonly Weekday[]): string {
     return WEEKDAYS.filter(({ value }) => days.includes(value))
         .map(({ label }) => label)
@@ -182,10 +159,6 @@ function sunText(event: 'sunrise' | 'sunset', offsetMinutes: number): string {
 
 type Watched = { deviceId: string; field: string; match: StateMatch }
 
-/**
- * How a match reads: `holds` when it must hold (a condition, or a held
- * trigger), else as the change that fires a State trigger.
- */
 function matchText(part: Watched, lookup: TextLookup, holds: boolean): string {
     const { match, field } = part
     const unit = unitOf(lookup, part.deviceId, field)
@@ -225,7 +198,6 @@ export function triggerText(
     }
 }
 
-/** The list's trigger line: the first trigger, and how many more. */
 export function triggersSummary(
     first: Named<TriggerInput>,
     count: number,
@@ -286,7 +258,6 @@ export function skipReasonText(reason: SkipReason): string {
     return SKIP_REASONS[reason]
 }
 
-/** "Ran on time, succeeded", "Ran late, partly failed", "Skipped: …". */
 export function runResultText(
     run: Pick<AutomationRunSummary, 'result' | 'skipReason' | 'outcome'>
 ): string {
@@ -317,10 +288,6 @@ const TRIGGER_KINDS: Record<TriggerKind, string> = {
     state: 'Device state',
 }
 
-/**
- * Who or what started a run: "Run now by Ana", or "Started by trigger 2
- * (time)" when the trigger is still in `triggers`.
- */
 export function startedByText(
     startedBy: RunStartedBy,
     triggers: readonly { id: string }[] = []
@@ -358,7 +325,6 @@ export function needsAttentionText(needs: NeedsAttention): string {
     return `Needs attention: ${needsAttentionReason(needs)}`
 }
 
-/** Why an Automation needs attention, without the "Needs attention" label. */
 export function needsAttentionReason(needs: NeedsAttention): string {
     if (needs.reason === 'homeLocationMissing') {
         return 'the Home location was cleared, so sunrise and sunset are unknown. Set it in Home settings, then edit this Automation.'
@@ -371,7 +337,6 @@ export function needsAttentionReason(needs: NeedsAttention): string {
     return `${listed} removed. Edit the Automation to fix it.`
 }
 
-/** An instant as a date and time in the Home timezone (UTC until one is set). */
 export function instantText(instant: string, timezone: string | null): string {
     const text = new Intl.DateTimeFormat(undefined, {
         dateStyle: 'medium',

@@ -10,13 +10,6 @@ import {
 import type { MutationCtx } from '../functions/_generated/server'
 import { codedError } from './errors'
 
-// Controller authentication (ADR-0009, NEM-134). Convex issues a fresh,
-// single-use nonce; the Controller signs it with its Ed25519 Controller
-// identity key. Registration accepts only the key a Controller ID was
-// derived from (ADR-0041), and that binding never changes. A Controller session is minted only
-// for a signature by the bound key. Refusals carry a code and nothing else.
-
-/** A challenge nonce is good for this long. */
 export const CHALLENGE_TTL_MS = 60_000
 
 const MAX_NAME_LENGTH = 128
@@ -64,10 +57,6 @@ const NONCE_RANDOM_BYTES = 8
 const NONCE_MAC_BYTES =
     CONTROLLER_NONCE_LENGTH - NONCE_TIME_BYTES - NONCE_RANDOM_BYTES
 
-/**
- * The key Convex MACs its nonces with, derived from the Controller session
- * signing key so there is no second secret to configure.
- */
 async function nonceKey(): Promise<CryptoKey> {
     const secret = process.env.CONTROLLER_JWT_PRIVATE_KEY
     if (!secret) throw new Error('CONTROLLER_JWT_PRIVATE_KEY is not configured')
@@ -97,11 +86,6 @@ async function nonceMac(
     return new Uint8Array(mac).subarray(0, NONCE_MAC_BYTES)
 }
 
-/**
- * A fresh nonce for this Controller, base64url: its expiry, random bytes
- * and a MAC over both and the Controller ID. Issuing one stores nothing, so
- * nobody can exhaust a Controller's challenges by asking for them.
- */
 export async function issueNonce(
     controllerId: string
 ): Promise<{ nonce: string; expiresAt: number }> {
@@ -118,11 +102,6 @@ export async function issueNonce(
     return { nonce: b64urlEncode(nonce), expiresAt }
 }
 
-/**
- * Checks a nonce Convex issued for this Controller and that has not
- * expired. Returns its expiry, or throws `bad_challenge`. Whether it was
- * already used is `spendChallenge`'s to check.
- */
 export async function checkNonce(
     controllerId: string,
     nonce: string
@@ -149,11 +128,6 @@ export async function checkNonce(
     return expiresAt
 }
 
-/**
- * Records a checked nonce as used. Runs in its own mutation, before the
- * signature is checked, so a nonce is gone after one try whatever happens
- * next. Returns false when it was already used.
- */
 export async function spendNonce(
     ctx: MutationCtx,
     controllerId: string,
@@ -181,7 +155,6 @@ export function nonceBytes(nonce: string): Uint8Array {
     return bytes
 }
 
-/** Controllers register their Ed25519 public key as standard base64. */
 export function decodePublicKey(text: string): Uint8Array | null {
     try {
         const binary = atob(text)
@@ -203,7 +176,6 @@ function decodeSignature(text: string): Uint8Array {
     return bytes
 }
 
-/** Refuses a key the Controller ID was not derived from (ADR-0041). */
 export function checkControllerIdIsDerivedFrom(
     controllerId: string,
     publicKey: Uint8Array

@@ -1,16 +1,9 @@
-//! Automations as clients send and read them, and as Core stores them: the
-//! shapes of `@nemu/protocol` `automations.ts` (NEM-410 wire contract).
-//!
-//! One type serves input, output and storage. A client may leave out a
-//! trigger `id` and every `deviceName`; Core fills them in when it saves, so
-//! what it stores and sends always has them.
 
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value as JsonValue};
 use uuid::Uuid;
 
-/// A local time of day in the Home timezone, `HH:MM` on the wire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LocalTime(pub NaiveTime);
 
@@ -65,11 +58,9 @@ impl From<Weekday> for chrono::Weekday {
     }
 }
 
-/// How a State trigger or condition compares a Device state field.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum StateMatch {
-    /// A string, number or boolean.
     Equals {
         value: JsonValue,
     },
@@ -158,7 +149,6 @@ impl Trigger {
     }
 }
 
-/// One end of a time window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
@@ -199,7 +189,6 @@ pub enum Condition {
     },
 }
 
-/// A Command to one Device: absolute values, in a direct Command's form.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Action {
@@ -209,7 +198,6 @@ pub struct Action {
     pub payload: Map<String, JsonValue>,
 }
 
-/// A whole Automation as a client creates or replaces it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AutomationInput {
     pub name: String,
@@ -227,7 +215,6 @@ pub struct RemovedDevice {
     pub device_name: String,
 }
 
-/// Why an Automation skips its runs until someone edits it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "reason", rename_all = "camelCase")]
 pub enum NeedsAttention {
@@ -235,12 +222,10 @@ pub enum NeedsAttention {
     HomeLocationMissing,
 }
 
-/// Who made a change, as Core recorded it then.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountRef {
     pub account_id: String,
-    /// Display name, else email.
     pub name: Option<String>,
 }
 
@@ -260,7 +245,6 @@ pub struct Automation {
     pub actions: Vec<Action>,
 }
 
-/// An Automation run, in brief, for the list.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutomationRunSummary {
@@ -272,7 +256,6 @@ pub struct AutomationRunSummary {
     pub outcome: Option<String>,
 }
 
-/// One list entry. `getAutomation` has the rest.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutomationSummary {
@@ -288,19 +271,16 @@ pub struct AutomationSummary {
     pub updated_at: DateTime<Utc>,
 }
 
-/// The `automation` reply body.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AutomationReply {
     pub automation: Automation,
 }
 
-/// The `automations` reply body.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AutomationList {
     pub automations: Vec<AutomationSummary>,
 }
 
-/// The `automationDeleted` reply body.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutomationDeleted {

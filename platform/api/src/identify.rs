@@ -6,8 +6,6 @@ use crate::error::ApiResult;
 use crate::state::ApiState;
 use nemu_home::Error;
 
-/// Until its first registration with Convex the Controller shows neither its
-/// ID nor a Claim window (ADR-0041).
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct IdentifyResponse {
@@ -33,8 +31,6 @@ impl IdentifyResponse {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Registered {
     controller_id: String,
-    /// Whether a First-Owner claim would be accepted now. Never who claimed
-    /// the Home: that is only for the host (ADR-0039).
     claimable: bool,
 }
 

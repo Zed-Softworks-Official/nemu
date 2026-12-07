@@ -1,10 +1,3 @@
-//! The Home location (NEM-415): optional coarse coordinates that sunrise and
-//! sunset are computed from.
-//!
-//! Owners set or clear it; every Membership reads it. Core rounds both
-//! coordinates to two decimal places (about 1 km) before storing them, so the
-//! Controller never keeps a precise address. It never leaves the Controller
-//! except inside the encrypted History backup.
 
 use chrono::{DateTime, Utc};
 use diesel::prelude::*;
@@ -28,8 +21,6 @@ pub struct Coordinates {
 }
 
 impl Coordinates {
-    /// Both coordinates rounded to two decimal places, half away from zero,
-    /// or `None` when either is out of range or not finite.
     pub fn rounded(latitude: f64, longitude: f64) -> Option<Self> {
         let in_range = |value: f64, limit: f64| value.is_finite() && value.abs() <= limit;
         if !in_range(latitude, 90.0) || !in_range(longitude, 180.0) {
@@ -44,17 +35,14 @@ impl Coordinates {
 
 fn round_coordinate(value: f64) -> f64 {
     let rounded = (value.abs() * 100.0).round().copysign(value) / 100.0;
-    // Never a negative zero: it would read back as `-0.0`.
     if rounded == 0.0 { 0.0 } else { rounded }
 }
 
-/// The `homeLocation` reply body.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct HomeLocation {
     pub location: Option<Coordinates>,
 }
 
-/// Any Membership reads the Home location.
 pub async fn read_for_client(home: &Home, auth: &AuthenticatedClient) -> Result<HomeLocation> {
     active_membership(&home.db, auth).await?;
     Ok(HomeLocation {
@@ -62,8 +50,6 @@ pub async fn read_for_client(home: &Home, auth: &AuthenticatedClient) -> Result<
     })
 }
 
-/// An Owner sets the Home location. The reply carries the rounded value
-/// Core stored.
 pub async fn set_for_client(
     home: &Home,
     auth: &AuthenticatedClient,
@@ -114,9 +100,6 @@ pub async fn set_for_client(
     })
 }
 
-/// An Owner clears the Home location. Clearing when none is set changes
-/// nothing and still answers. Every Automation with a sun event then needs
-/// attention (`homeLocationMissing`).
 pub async fn clear_for_client(home: &Home, auth: &AuthenticatedClient) -> Result<HomeLocation> {
     require_owner(home, auth).await?;
     let actor = auth.user_id.clone();
@@ -138,14 +121,12 @@ pub async fn clear_for_client(home: &Home, auth: &AuthenticatedClient) -> Result
     Ok(HomeLocation { location: None })
 }
 
-/// Tells open clients to read the Home location again after a change.
 fn announce(home: &Home, changed: bool) {
     if changed {
         home.emit(DeviceEvent::HomeLocationChanged);
     }
 }
 
-/// The stored Home location, if any.
 pub async fn read(db: &DbPool) -> Result<Option<Coordinates>> {
     interact(db, load).await
 }
@@ -163,7 +144,6 @@ pub(crate) fn load(conn: &mut PgConnection) -> QueryResult<Option<Coordinates>> 
         })
 }
 
-/// Restores a backed-up Home location unless this Home already has one.
 pub(crate) fn restore_on(
     conn: &mut PgConnection,
     restored: &ArchivedHomeLocation,
@@ -180,7 +160,6 @@ pub(crate) fn restore_on(
         .map(drop)
 }
 
-/// The Home location as the History backup carries it.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ArchivedHomeLocation {
     pub(crate) latitude: f64,
@@ -188,8 +167,6 @@ pub(crate) struct ArchivedHomeLocation {
     pub(crate) updated_at: DateTime<Utc>,
 }
 
-/// The store only holds finite coordinates (the table's range checks refuse
-/// NaN), so equality is total.
 impl Eq for ArchivedHomeLocation {}
 
 pub(crate) fn load_archived(conn: &mut PgConnection) -> QueryResult<Option<ArchivedHomeLocation>> {
@@ -210,7 +187,6 @@ pub(crate) fn load_archived(conn: &mut PgConnection) -> QueryResult<Option<Archi
         })
 }
 
-/// What happened to the Home location, for the audit log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LocationAudit {
     Set,
@@ -218,9 +194,6 @@ enum LocationAudit {
     Cleared,
 }
 
-/// The audit log keeps its records for a year, so it says only what
-/// happened, never where the Home is: an Owner who clears the location
-/// withdraws it (story 54).
 fn audit_record(actor: Option<String>, what: LocationAudit) -> AuditWrite {
     let (summary, action) = match what {
         LocationAudit::Set => ("Home location set", "set"),
@@ -263,7 +236,6 @@ mod tests {
                 longitude: -0.13
             }
         );
-        // Halves that binary floating point holds exactly.
         let halves = Coordinates::rounded(-33.125, 151.375).unwrap();
         assert_eq!(
             halves,

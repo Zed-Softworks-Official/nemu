@@ -1,8 +1,3 @@
-/**
- * Matter attribute values as JSON, the form an attribute snapshot holds:
- * integers that fit as numbers (larger ones as decimal strings), octet strings
- * as lowercase hex, structs and bitmaps as plain objects.
- */
 export function toJson(value: unknown): unknown {
     if (value === null || value === undefined) return value ?? null
     if (typeof value === 'bigint')

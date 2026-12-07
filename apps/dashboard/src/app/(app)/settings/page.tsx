@@ -112,11 +112,6 @@ export default function SettingsPage() {
     const [members, setMembers] = useState<HouseholdMember[]>([])
     const [accessClients, setAccessClients] = useState<AccessClient[]>([])
     const [householdError, setHouseholdError] = useState<string | null>(null)
-    /**
-     * The Backup key rotated since this browser last looked: an Owner
-     * stopped being one (ADR-0050), here or on another device. Every
-     * household change reloads, so the reload notices it either way.
-     */
     const [backupKeyRotated, setBackupKeyRotated] = useState(false)
     const backupKeySeen = useMemo(() => webBackupKeySeenStore(), [])
     const [busyRole, setBusyRole] = useState<string | null>(null)
@@ -161,8 +156,6 @@ export default function SettingsPage() {
             return
         }
         try {
-            // Pairing bootstraps the first Owner, so a paired Home always
-            // has Members here.
             const [nextMembers, nextAccessClients, keyChanged] =
                 await Promise.all([
                     getMembers(),
@@ -196,9 +189,6 @@ export default function SettingsPage() {
         void loadHousehold()
     }, [loadHousehold])
 
-    // Every active Membership can read the installed Release; only Owners
-    // see the update actions (NEM-95). The local part shows first; the
-    // newer Release waits for the channel manifest. The latest read wins.
     const readRelease = useCallback(async () => {
         if (!connected) return
         const read = ++latestReleaseRead.current
@@ -333,7 +323,6 @@ export default function SettingsPage() {
         setBusyInvite(true)
         setInviteError(null)
         try {
-            // The Controller publishes the signed Invitation to Nemu cloud.
             await inviteMember(email)
             setInviteHint(email)
             await loadHousehold()
@@ -356,8 +345,6 @@ export default function SettingsPage() {
     async function handleRemoveMember(member: HouseholdMember) {
         if (!controllerId) return
         try {
-            // Removing a Member ends its Membership, and revoking a pending
-            // one revokes the Invitation; the Controller publishes both.
             await removeMember(member.id)
             await loadHousehold()
         } catch (err) {
@@ -395,7 +382,6 @@ export default function SettingsPage() {
         }
     }
 
-    /** Drops this browser's keys and Home on this browser only. */
     async function clearThisBrowser() {
         if (controllerId) {
             await dashboardKeyStore.clear(controllerId).catch(() => {})
@@ -410,9 +396,7 @@ export default function SettingsPage() {
             if (connected) {
                 try {
                     await revokeCurrentAccessClient()
-                } catch {
-                    // Local credentials still need to be cleared.
-                }
+                } catch {}
             }
             await clearThisBrowser()
             router.replace('/setup')
@@ -725,7 +709,6 @@ export default function SettingsPage() {
                                             canChangeRole={
                                                 isOwner &&
                                                 member.status === 'active' &&
-                                                // The last Owner stays one.
                                                 (member.role === 'member' ||
                                                     ownerCount > 1)
                                             }
@@ -1098,11 +1081,6 @@ function ClientRow({
     )
 }
 
-/**
- * Pending Access Client approval requests (ADR-0039), kept for pairing
- * requests made over the Relay; pairing on a Local link needs none. Decided
- * over LAN or Relay; an Owner sees every Membership's requests.
- */
 function ApprovalsCard({
     connected,
     members,

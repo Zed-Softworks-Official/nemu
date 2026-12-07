@@ -45,7 +45,6 @@ const STRIP: Device = {
 
 const ON_OFF: StateField['value'] = { kind: 'enum', values: ['ON', 'OFF'] }
 
-/** What each Device reports and accepts, as Core describes it. */
 const STATE_FIELDS: Record<string, StateField[]> = {
     [PORCH_LIGHT_ID]: [
         { name: 'state', observable: true, settable: true, value: ON_OFF },
@@ -80,11 +79,6 @@ const STATE_FIELDS: Record<string, StateField[]> = {
     ],
 }
 
-/**
- * A Home with a light, a door sensor, a metered plug and a power strip, its
- * timezone set to Europe/London and no location, reached over a Local link
- * or the Relay.
- */
 export function automationHome(
     options: {
         lanReachable?: boolean
@@ -110,7 +104,6 @@ export function automationHome(
     return controller
 }
 
-/** "Porch light at sunset-ish": 07:00 on weekdays, turns the porch light on. */
 export const MORNING_LIGHT: AutomationInput = {
     name: 'Morning light',
     enabled: true,
@@ -125,7 +118,6 @@ export const MORNING_LIGHT: AutomationInput = {
     actions: [{ deviceId: PORCH_LIGHT_ID, payload: { state: 'ON' } }],
 }
 
-/** Turns the heater off when the front door opens. */
 export const DOOR_OPEN: AutomationInput = {
     name: 'Door opens',
     enabled: false,

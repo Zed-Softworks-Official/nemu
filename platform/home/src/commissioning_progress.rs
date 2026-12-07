@@ -1,19 +1,6 @@
-//! Commissioning progress in Protocol-neutral steps, matching
-//! `@nemu/protocol` `commissioning-progress.ts` (NEM-110).
-//!
-//! A Protocol adapter publishes progress on `{base}/bridge/commissioning`.
-//! Core reads it strictly, so a payload with any field beyond the step,
-//! status and reason is dropped, and forwards it to Access Clients as the
-//! `commissioningStep` event: over the LAN WebSocket, and over Relay as a
-//! sealed push on the capability watch (`relay/watches.rs`). Every field is
-//! an enum: a pairing code, passcode or Wi-Fi credential has nowhere to go,
-//! so none can reach a client over either. The older `bridge/event`
-//! `commission_progress` and `device_interview` events are read as before
-//! and stay on the LAN WebSocket.
 
 use serde::{Deserialize, Serialize};
 
-/// The steps, in the order a commissioning reaches them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CommissioningStep {
@@ -25,7 +12,6 @@ pub enum CommissioningStep {
     SettingUp,
 }
 
-/// Why a step failed, for the guidance an Access Client shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CommissioningFailureReason {
@@ -42,7 +28,6 @@ pub enum CommissioningProgress {
     Active {
         step: CommissioningStep,
     },
-    /// A struct variant, not a unit one: serde checks unknown fields only on these.
     Completed {},
     Failed {
         step: CommissioningStep,
@@ -50,8 +35,6 @@ pub enum CommissioningProgress {
     },
 }
 
-/// Reads a `bridge/commissioning` payload. Refuses unknown fields. The error
-/// is fixed text: serde's would echo the refused value into the log.
 pub fn parse_commissioning_progress(payload: &str) -> Result<CommissioningProgress, String> {
     serde_json::from_str(payload)
         .map_err(|_| "bridge/commissioning payload is not a known step; dropped".to_string())
@@ -101,8 +84,6 @@ mod tests {
         }
     }
 
-    /// Progress crosses Relay: a payload that carries a secret, under any
-    /// name, is dropped rather than forwarded without it.
     #[test]
     fn refuses_progress_carrying_a_secret() {
         let secrets = [
@@ -135,7 +116,6 @@ mod tests {
             r#"{"status":"active","step":"connecting","wifiPassword":"hunter2"}"#,
         ] {
             let error = parse_commissioning_progress(payload).expect_err(payload);
-            // The error is logged, so it must not echo what it refused.
             assert!(
                 !error.contains("34970112332") && !error.contains("hunter2"),
                 "{error}"

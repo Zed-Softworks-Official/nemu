@@ -1,9 +1,3 @@
-// The Recovery Key against the shared vectors. Core's
-// `relay_crypto::recovery_key` derives and seals the same inputs. To
-// regenerate the fixture after a deliberate format change, run
-// `NEMU_WRITE_VECTORS=1 pnpm test`, then `pnpm exec biome format --write
-// testdata`, then Core's `cargo test recovery_key`.
-
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { describe, it } from 'node:test'
@@ -38,8 +32,6 @@ describe('the Recovery Key', () => {
     })
 
     it('is written in eight groups of four Crockford base32 characters', () => {
-        // RFC 4648 base32 of bytes 0..19 is AAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQT;
-        // in Crockford's alphabet that reads as below.
         const bytes = Uint8Array.from({ length: 20 }, (_, i) => i)
         assert.equal(
             formatRecoveryKey(bytes),

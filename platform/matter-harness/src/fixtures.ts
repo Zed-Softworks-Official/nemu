@@ -1,23 +1,12 @@
-/** Fixed identities and readings for the simulated Devices, so every run is the same. */
-
 export type DeviceKind = 'plug' | 'light' | 'strip'
 
 export interface PowerReading {
-    /** Electrical Power Measurement ActivePower, mW. */
     activePower: number
-    /** Voltage, mV. */
     voltage: number
-    /** ActiveCurrent, mA. */
     activeCurrent: number
-    /** Electrical Energy Measurement CumulativeEnergyImported, mWh. */
     energyImported: number
 }
 
-/**
- * Discriminators are multiples of 256. A manual pairing code carries only the
- * top four bits, and the Rust commissioner looks the Device up by the full
- * discriminator those bits imply (short 0xf becomes 3840).
- */
 export interface DeviceFixture {
     productName: string
     productId: number
@@ -96,10 +85,8 @@ export const DEVICE_FIXTURES: Record<DeviceKind, DeviceFixture> = {
     },
 }
 
-/** The strip's outlets, each an On/Off Plug-in Unit endpoint (1, 2, ...). */
 export const STRIP_OUTLETS = 2
 
-/** The plug's second load, sent mid-run to produce a fresh observation. */
 export const SECOND_LOAD: PowerReading = {
     activePower: 1_250_000,
     voltage: 119_800,

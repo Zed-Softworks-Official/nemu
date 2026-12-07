@@ -29,13 +29,9 @@ impl UpdateKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UpdateStep {
-    /// Bytes copied into the Rollback snapshot.
     Preparing,
-    /// Services recreated, out of those the Release changes.
     Installing,
-    /// Seconds continuously healthy, out of the health gate's 60.
     CheckingHealth,
-    /// Bytes restored from the Rollback snapshot.
     RollingBack,
 }
 
@@ -64,9 +60,7 @@ pub struct Update {
     pub step_progress: StepProgress,
     pub target_platform_version: Option<String>,
     pub previous_platform_version: Option<String>,
-    /// Unix seconds.
     pub started_at: u64,
-    /// True while a rollback could not finish and is waiting for a retry.
     pub stuck: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<RollbackReason>,
@@ -80,7 +74,6 @@ pub enum UpdateResult {
         platform_version: String,
     },
     RolledBack {
-        /// Absent for a rollback an Updater that predates Update records began.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reason: Option<RollbackReason>,
     },

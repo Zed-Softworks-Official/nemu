@@ -2,10 +2,8 @@ import { MINUTE, RateLimiter } from '@convex-dev/rate-limiter'
 import { components } from '../functions/_generated/api'
 import { codedError } from './errors'
 
-/** How long a connection-setup offer and its answer stay in Convex. */
 export const SETUP_TTL_MS = 2 * MINUTE
 
-/** An SDP offer or a signed answer is a few KB; this leaves headroom. */
 export const MAX_SETUP_CHARS = 16 * 1024
 
 export const SETUP_ACCOUNT_LIMIT = {
@@ -44,17 +42,8 @@ export function checkSetupText(text: string): string {
     return text
 }
 
-/** Core's Claim window length; a reported window never outlasts it. */
 export const CLAIM_WINDOW_MS = 30 * MINUTE
 
-/**
- * The public network an HTTP request came from: an IPv4 address, or an IPv6
- * address's /64 prefix, since each device on a home IPv6 network has its own
- * address. Null when the request carries no usable address.
- *
- * Convex's edge appends the address it accepted the connection from to
- * `X-Forwarded-For`, so the right-most entry is the one a caller can't write.
- */
 export function requestPublicNetwork(req: Request): string | null {
     const forwardedFor = req.headers.get('X-Forwarded-For') ?? ''
     const last = forwardedFor.split(',').at(-1)?.trim() ?? ''

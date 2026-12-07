@@ -20,8 +20,6 @@ pub struct Memory {
     pub total_bytes: u64,
 }
 
-/// One read of the host. An `Err` is an unavailable reading: callers show it as unavailable,
-/// never as 0.
 #[derive(Debug)]
 pub struct HostReadings {
     pub memory: Result<Memory, Unavailable>,
@@ -39,7 +37,6 @@ pub struct CpuTimes {
 }
 
 impl CpuTimes {
-    /// `None` when no ticks passed between the samples or the counters went backwards.
     pub fn busy_percent_since(&self, earlier: &CpuTimes) -> Option<f64> {
         let total = self.total_ticks.checked_sub(earlier.total_ticks)?;
         let idle = self.idle_ticks.checked_sub(earlier.idle_ticks)?;
@@ -64,7 +61,6 @@ pub struct FilesystemUsage {
     pub free_bytes: u64,
 }
 
-/// What `home` reads the host through, so its tests can swap in a fake host.
 pub trait Host: Send + Sync {
     fn readings(&self) -> HostReadings;
     fn filesystem(&self, path: &Path) -> Result<FilesystemUsage, Unavailable>;
@@ -77,7 +73,6 @@ pub struct HostReader {
 }
 
 impl HostReader {
-    /// Reads `proc` and `sys` under `root`: `/` on a real host, a fixture folder in tests.
     pub fn rooted_at(root: impl Into<PathBuf>) -> Self {
         let root = root.into();
         Self {
@@ -86,8 +81,6 @@ impl HostReader {
         }
     }
 
-    /// Reads the device-tree model from the host's `/sys/firmware` mounted at `firmware`.
-    /// Docker masks `/sys/firmware` in a container, so it has to be mounted elsewhere.
     pub fn with_firmware_at(self, firmware: impl Into<PathBuf>) -> Self {
         Self {
             firmware: firmware.into(),
@@ -177,7 +170,6 @@ impl HostReader {
         }
     }
 
-    /// The hottest CPU thermal zone, or, on a host without one, the hottest CPU hwmon sensor.
     fn temperature(&self) -> Result<Celsius, Unavailable> {
         match self.thermal_zone_temperature() {
             Err(Unavailable::NoSensor) => self.hwmon_temperature(),
@@ -212,8 +204,6 @@ impl HostReader {
         )
     }
 
-    /// A sensor's temperature inputs. When it reports `Tdie`, its `Tctl` is left out: some
-    /// AMD parts offset `Tctl` above the real die temperature.
     fn hwmon_inputs(&self, dir: &str) -> Vec<String> {
         let label = |input: &str| {
             let name = input.trim_end_matches("_input");
@@ -232,8 +222,6 @@ impl HostReader {
             .collect()
     }
 
-    /// The sorted names in the directory at `relative` that `keep` accepts; none when it can't
-    /// be listed.
     fn entries(&self, relative: &str, keep: impl Fn(&str) -> bool) -> Vec<String> {
         let mut names: Vec<String> = std::fs::read_dir(self.root.join(relative))
             .into_iter()
@@ -252,7 +240,6 @@ impl HostReader {
     }
 }
 
-/// `NoSensor` when there are no readings; otherwise the first failure if none succeeded.
 fn hottest(
     readings: impl Iterator<Item = Result<Celsius, Unavailable>>,
 ) -> Result<Celsius, Unavailable> {
@@ -281,8 +268,6 @@ fn read_file(path: PathBuf) -> Result<(PathBuf, String), Unavailable> {
 
 const THERMAL_ZONES: &str = "sys/class/thermal";
 const HWMON: &str = "sys/class/hwmon";
-/// On-die CPU sensors for hosts that expose no CPU thermal zone: AMD (`k10temp` and the
-/// out-of-tree `zenpower`), Intel (`coretemp`), and ARM boards (`cpu_thermal`).
 const CPU_HWMON_DRIVERS: [&str; 4] = ["k10temp", "zenpower", "coretemp", "cpu_thermal"];
 
 fn is_temperature_input(name: &str) -> bool {
@@ -340,7 +325,6 @@ impl Host for HostReader {
         // SAFETY: `statvfs` is a plain C struct of integers, so all-zero bytes are a valid value.
         let mut stat = unsafe { std::mem::zeroed::<libc::statvfs>() };
         // SAFETY: `c_path` is a NUL-terminated C string that outlives the call, and `stat` is a
-        // valid, writable `statvfs`.
         if unsafe { libc::statvfs(c_path.as_ptr(), &mut stat) } != 0 {
             let source = io::Error::last_os_error();
             let path = path.to_owned();

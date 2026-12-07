@@ -1,16 +1,3 @@
-//! The plaintext inside a Home backup: a sequence of entries, each a
-//! directory, a file, a symlink or the database dump. Data is framed in
-//! pieces, so an entry of unknown length (the dump) streams too.
-//!
-//! ```text
-//! entry  = kind u8 | path (u16 length | UTF-8) | body
-//! dir    = mode u32 | uid u32 | gid u32
-//! file   = mode u32 | uid u32 | gid u32 | data
-//! link   = target (u16 length | UTF-8)
-//! dump   = data
-//! data   = (u32 length > 0 | bytes)* | u32 0
-//! end    = kind 0
-//! ```
 
 use std::io::{self, Read, Write};
 use std::path::{Component, Path};
@@ -22,7 +9,6 @@ const LINK: u8 = 3;
 const DUMP: u8 = 4;
 const PIECE: usize = 64 * 1024;
 
-/// Ownership and permissions of a file or directory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Owner {
     pub(crate) mode: u32,
@@ -63,8 +49,6 @@ impl<W: Write> PayloadWriter<W> {
         self.text(target)
     }
 
-    /// Starts the database dump. Write it to the returned writer, then call
-    /// [`DataWriter::end`].
     pub(crate) fn dump(&mut self, name: &str) -> io::Result<DataWriter<'_, W>> {
         self.head(DUMP, name)?;
         Ok(DataWriter {
@@ -104,7 +88,6 @@ impl<W: Write> PayloadWriter<W> {
     }
 }
 
-/// Frames what is written to it as data pieces.
 pub(crate) struct DataWriter<'a, W: Write> {
     inner: &'a mut W,
 }
@@ -140,8 +123,6 @@ impl<R: Read> PayloadReader<R> {
         Self { inner }
     }
 
-    /// The next entry's path and kind. `None` at the end. A file or dump's
-    /// data must be read with [`PayloadReader::data`] before the next entry.
     pub(crate) fn next(&mut self) -> io::Result<Option<(String, EntryKind)>> {
         let mut kind = [0u8; 1];
         self.inner.read_exact(&mut kind)?;
@@ -162,7 +143,6 @@ impl<R: Read> PayloadReader<R> {
         Ok(Some((path, entry)))
     }
 
-    /// The current entry's data.
     pub(crate) fn data(&mut self) -> DataReader<'_, R> {
         DataReader {
             inner: &mut self.inner,
@@ -195,7 +175,6 @@ impl<R: Read> PayloadReader<R> {
     }
 }
 
-/// Reads one entry's data pieces, ending at the empty piece.
 pub(crate) struct DataReader<'a, R: Read> {
     inner: &'a mut R,
     left: usize,
@@ -229,7 +208,6 @@ impl<R: Read> Read for DataReader<'_, R> {
     }
 }
 
-/// A relative path with no `..`, root or prefix part.
 pub(crate) fn safe_relative(path: &str) -> bool {
     !path.is_empty()
         && Path::new(path)

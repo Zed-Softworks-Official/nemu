@@ -1,14 +1,9 @@
-//! Byte encodings shared by every Relay crypto module.
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
-/// Largest integer both Rust and JavaScript represent exactly. Header
-/// numbers above it are rejected so the two sides never disagree.
 pub const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
-/// Appends `data` prefixed with its LEB128-encoded length
-/// (draft-irtf-cfrg-cpace `prepend_len`).
 pub(crate) fn prepend_len(out: &mut Vec<u8>, data: &[u8]) {
     let mut len = data.len();
     loop {
@@ -25,7 +20,6 @@ pub(crate) fn prepend_len(out: &mut Vec<u8>, data: &[u8]) {
     out.extend_from_slice(data);
 }
 
-/// Length of `prepend_len(data)` without building it.
 pub(crate) fn prepend_len_size(data: &[u8]) -> usize {
     let mut len = data.len();
     let mut size = 1;
@@ -36,7 +30,6 @@ pub(crate) fn prepend_len_size(data: &[u8]) -> usize {
     size + data.len()
 }
 
-/// draft-irtf-cfrg-cpace `lv_cat`.
 pub(crate) fn lv_cat(parts: &[&[u8]]) -> Vec<u8> {
     let mut out = Vec::new();
     for part in parts {
@@ -45,8 +38,6 @@ pub(crate) fn lv_cat(parts: &[&[u8]]) -> Vec<u8> {
     out
 }
 
-/// Splits an `lv_cat` encoding back into its parts. Returns `None` for a
-/// truncated or oversized length prefix.
 pub(crate) fn lv_split(mut data: &[u8]) -> Option<Vec<&[u8]>> {
     let mut parts = Vec::new();
     while !data.is_empty() {
@@ -83,7 +74,6 @@ pub fn b64url_encode(bytes: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-/// Strict unpadded base64url: rejects padding and non-canonical trailing bits.
 pub fn b64url_decode(text: &str) -> Option<Vec<u8>> {
     URL_SAFE_NO_PAD.decode(text).ok()
 }

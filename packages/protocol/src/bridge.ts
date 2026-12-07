@@ -1,11 +1,3 @@
-/**
- * MQTT payloads a Protocol adapter publishes under its base topic, in the
- * zigbee2mqtt-shaped dialect Core reads (`platform/mqtt/src/z2m.rs`).
- * The Matter adapter validates what it publishes against these before sending.
- *
- * These describe the existing contract. Changing one changes what Core reads,
- * so each change needs matching Core work.
- */
 import { z } from 'zod'
 import {
     canonicalUnitSchema,
@@ -21,11 +13,9 @@ import { deviceStateSchema } from './device.ts'
 
 const onlineSchema = z.enum(['online', 'offline'])
 
-/** Retained `bridge/state`; also the adapter's MQTT last will. */
 export const bridgeStateSchema = z.strictObject({ state: onlineSchema })
 export type BridgeState = z.infer<typeof bridgeStateSchema>
 
-/** One feature in a descriptor's `exposes`, for example a binary `state`. */
 export const bridgeExposeFeatureSchema = z.looseObject({
     type: z.string(),
     name: z.string(),
@@ -42,11 +32,8 @@ export const bridgeExposeSchema = z.looseObject({
     features: z.array(bridgeExposeFeatureSchema),
 })
 
-/** One entry of retained `bridge/devices`. */
 export const bridgeDeviceSchema = z.strictObject({
-    /** Device ID; also the Device's topic. */
     external_id: z.string().min(1),
-    /** Core's key for the Device. Equal to `external_id` for Matter. */
     ieee_address: z.string().min(1),
     friendly_name: z.string(),
     type: z.string(),
@@ -61,14 +48,11 @@ export type BridgeDevice = z.infer<typeof bridgeDeviceSchema>
 
 export const bridgeDevicesSchema = z.array(bridgeDeviceSchema)
 
-/** Retained `{id}`: the state the Device last reported. */
 export const bridgeDeviceStateSchema = deviceStateSchema
 
-/** Retained `{id}/availability`. */
 export const bridgeAvailabilitySchema = z.strictObject({ state: onlineSchema })
 export type BridgeAvailability = z.infer<typeof bridgeAvailabilitySchema>
 
-/** `bridge/response/{endpoint}`, echoing the request's `transaction`. */
 export const bridgeResponseSchema = z.discriminatedUnion('status', [
     z.looseObject({
         status: z.literal('ok'),
@@ -82,7 +66,6 @@ export const bridgeResponseSchema = z.discriminatedUnion('status', [
 ])
 export type BridgeResponse = z.infer<typeof bridgeResponseSchema>
 
-/** `bridge/event`. Core reads the Command ID back from `transaction`. */
 export const bridgeEventSchema = z.discriminatedUnion('type', [
     z.strictObject({
         type: z.literal('command_failed'),
@@ -101,7 +84,6 @@ export const bridgeEventSchema = z.discriminatedUnion('type', [
             error: z.string().optional(),
         }),
     }),
-    /** A Device ID that is gone: removed (Core tombstones it, ADR-0017) or folded into a strip. */
     z.strictObject({
         type: z.literal('device_leave'),
         data: z.strictObject({ ieee_address: z.string() }),
@@ -113,23 +95,12 @@ export const bridgeEventSchema = z.discriminatedUnion('type', [
 ])
 export type BridgeEvent = z.infer<typeof bridgeEventSchema>
 
-/**
- * Non-retained `bridge/commissioning`: progress in Protocol-neutral steps
- * (`commissioning-progress.ts`). Added alongside `bridge/event`, whose
- * `commission_progress` and `device_interview` events stay as they are, so a
- * Core that ignores this topic still works.
- */
 export const bridgeCommissioningSchema = commissioningProgressSchema
-/** The Device a Capability manifest or observation belongs to. */
 export const bridgeCapabilityDeviceSchema = z.strictObject({
     protocol: z.string().min(1),
     externalId: z.string().min(1),
 })
 
-/**
- * What a Capability is before Core assigns it an ID: its Device, its
- * Component path, its kind and where it measures.
- */
 export const bridgeCapabilityIdentitySchema = z.strictObject({
     device: bridgeCapabilityDeviceSchema,
     componentPath: z.array(z.string()),
@@ -140,12 +111,6 @@ export type BridgeCapabilityIdentity = z.input<
     typeof bridgeCapabilityIdentitySchema
 >
 
-/**
- * Retained `{id}/capabilities`: the Capability manifest Core registers
- * (`platform/home/src/capabilities/adapter.rs`). An empty
- * `supportedObservationEnvelopeVersions` keeps the Device's readings out of
- * History.
- */
 export const bridgeCapabilityManifestSchema = z.strictObject({
     schemaVersion: z.literal(1),
     supportedObservationEnvelopeVersions: z.array(
@@ -167,7 +132,6 @@ export type BridgeCapabilityManifest = z.input<
     typeof bridgeCapabilityManifestSchema
 >
 
-/** Retained `{id}/observations`: one envelope of readings. */
 export const bridgeObservationReportSchema = z.strictObject({
     schemaVersion: observationEnvelopeSchemaVersionSchema.optional(),
     observationId: z.string().min(1).optional(),
@@ -177,7 +141,6 @@ export const bridgeObservationReportSchema = z.strictObject({
         z.strictObject({
             identity: bridgeCapabilityIdentitySchema,
             capabilityId: z.string().min(1).optional(),
-            /** Set only when the adapter knows a cumulative counter was reset. */
             reset: z.boolean().optional(),
             reading: z.discriminatedUnion('status', [
                 z.strictObject({

@@ -1,8 +1,3 @@
-//! Which build a Release carries, and the builds a Home has declined.
-//!
-//! A Release candidate and its promotion are two Releases with one build, so
-//! a declined Platform version alone would let the same build return.
-
 use std::path::Path;
 
 use ed25519_dalek::VerifyingKey;
@@ -12,16 +7,8 @@ use crate::install::{UpdaterArch, decode_binary};
 use crate::manifest::{CANARY_CONVEX_STACK_PATH, ManifestHost, ReleaseManifest, verify_manifest};
 use crate::{ReleaseChannel, StoredRelease};
 
-/// One build identity per line. It is neither in the Rollback snapshot nor in
-/// the stored Release, so a restored snapshot keeps it, and so does an Updater
-/// older than 0.1.3, which drops stored fields it does not know.
 const DECLINED_BUILDS_FILE: &str = "updater/declined-builds";
 
-/// A hash of the build a Home of this architecture would run: service digests,
-/// stack files, migrations, and its Updater binary. The Platform version,
-/// release notes, hotfix mark, next pin, Canary Convex site URL, and list
-/// order are not part of it.
-/// `None` when the manifest has no readable binary for the architecture.
 pub(crate) fn build_identity(manifest: &ReleaseManifest, arch: UpdaterArch) -> Option<String> {
     let binary = decode_binary(manifest, arch).ok()?;
     let mut services: Vec<_> = manifest
@@ -30,7 +17,6 @@ pub(crate) fn build_identity(manifest: &ReleaseManifest, arch: UpdaterArch) -> O
         .map(|service| (&service.service, &service.digest))
         .collect();
     services.sort();
-    // Stable sorts: the last entry for a path or key is the one that applies.
     let mut stack_files: Vec<_> = manifest
         .stack_files
         .iter()
@@ -56,9 +42,6 @@ fn sha256(bytes: &[u8]) -> String {
     format!("sha256:{hex}")
 }
 
-/// The build of the installed Release. An Updater older than 0.1.3 does not
-/// store it, so it is then taken from a channel manifest that still serves
-/// that Platform version.
 pub(crate) fn installed_build(
     stored: &StoredRelease,
     manifests: &dyn ManifestHost,

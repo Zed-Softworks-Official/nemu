@@ -1,10 +1,3 @@
-//! The Home's domain (ADR-0038): its operations, the caller identity, and
-//! the domain errors. Every transport (`nemu-api`, `nemu-relay`,
-//! `nemu-mqtt`) calls into this crate and none of them into each other, so
-//! an operation behaves the same over LAN and Relay (ADR-0023).
-//!
-//! This crate reports only through `tracing`; the binary installs the
-//! subscriber.
 
 pub mod access;
 pub mod access_clients;
@@ -51,8 +44,6 @@ pub mod trustworthy_time;
 pub mod updater_control;
 pub mod updates;
 
-/// The schema and models, under the path domain code has always used. Not
-/// re-exported: transports reach the database only through this crate.
 use nemu_db as db;
 
 pub use caller::AuthenticatedClient;

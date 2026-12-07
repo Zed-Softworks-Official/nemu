@@ -38,11 +38,6 @@ type GateStep =
     | { kind: 'choose' }
     | { kind: 'notOnCanary' }
 
-/**
- * Where a signed-in browser goes once its Homes and keys are known. The
- * Canary dashboard lists only Canary Homes: it asks which one to open when
- * there are several, and never redirects for a Home it can't find.
- */
 function nextStep(homes: ListedHome[], hasKeys: boolean): GateStep {
     if (DASHBOARD_CHANNEL === 'stable') {
         return hasKeys && homes.length > 0 ? OPEN : TO_SETUP
@@ -71,29 +66,13 @@ function nextStep(homes: ListedHome[], hasKeys: boolean): GateStep {
     }
 }
 
-/**
- * Whether the gate opens the dashboard for the remembered Home once this
- * browser holds its keys, given the Homes Nemu cloud lists.
- */
 export function opensRememberedHome(homes: ListedHome[]): boolean {
     return nextStep(homes, true).kind === 'open'
 }
 
-/**
- * Lets the dashboard open only for a browser that holds Access Client keys
- * for its Home. Every other browser pairs on the home network in the setup
- * wizard: a new browser, an invitee, and one that only holds a bearer token
- * from before Access Client keys. A browser the Controller revoked, or whose
- * keys are gone, goes back to setup with the reason.
- *
- * The Canary dashboard first tries a Channel handoff through the Stable
- * dashboard (ADR-0046) for a Home it has no keys for, unless `?stay=1`.
- */
 export function PairingGate(props: { children: React.ReactNode }) {
     const router = useRouter()
     const { isAuthenticated, isLoading: authLoading } = useConvexAuth()
-    // The Account's Homes, from the Controller's signed Membership routing
-    // projections (NEM-135).
     const homes = useQuery(
         api.controllers.listMine,
         isAuthenticated ? {} : 'skip'

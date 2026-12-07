@@ -1,6 +1,3 @@
-//! A webrtc-rs browser for the Updater link tests, framing messages by hand
-//! from the documented wire format (`nemu-local-link`'s frame.rs).
-
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -68,7 +65,6 @@ impl Browser {
         }
     }
 
-    /// Whether the data channel opens within `within` of taking `answer`.
     pub async fn opens_with(&mut self, answer: &str, within: Duration) -> bool {
         let answer = RTCSessionDescription::answer(answer.to_owned()).unwrap();
         self.pc.set_remote_description(answer).await.unwrap();

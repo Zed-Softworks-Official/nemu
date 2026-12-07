@@ -11,12 +11,6 @@ import {
 } from '~/lib/channel-handoff'
 import { DASHBOARD_CHANNEL } from '~/lib/dashboard-channel'
 
-/**
- * Sends a Home on the other Release channel to that channel's dashboard,
- * at the same path, by a Channel handoff (ADR-0046). It trusts only the
- * channel the Controller reports in System status, and stays for a visit
- * opened with `?stay=1`.
- */
 export function ChannelRedirect(props: { children: React.ReactNode }) {
     const { status, getSystemStatus } = useController()
     const connected = status.mode === 'lan' || status.mode === 'relay'

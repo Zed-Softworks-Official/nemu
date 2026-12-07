@@ -1,5 +1,3 @@
-//! The System status read: the Controller's own health as every Membership
-//! sees it (amended ADR-0006). LAN and Relay both call [`read_system_status`].
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -28,8 +26,6 @@ const DISK_WARNING_PERCENT: u64 = 85;
 const DISK_CRITICAL_PERCENT: u64 = 95;
 const CPU_BUSY_PERCENT: f64 = 90.0;
 const CPU_BUSY_SUSTAINED: Duration = Duration::minutes(5);
-/// The Controller session lasts an hour, but while Convex is reachable the
-/// Relay subscription or its reconnects reach Convex far more often.
 const CONVEX_DEGRADED_AFTER: Duration = Duration::minutes(5);
 const CONVEX_DOWN_AFTER: Duration = Duration::minutes(15);
 const SAMPLER_EVERY: std::time::Duration = std::time::Duration::from_secs(15);
@@ -51,7 +47,6 @@ pub enum Severity {
     Critical,
 }
 
-/// One numeric reading: its value and level, or unavailable, never 0.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Reading<T> {
     measured: Option<(T, Severity)>,
@@ -161,7 +156,6 @@ pub struct ServiceReport {
     pub service: Service,
     pub status: ServiceStatus,
     pub level: Severity,
-    /// When the status last changed.
     pub since: DateTime<Utc>,
 }
 
@@ -211,16 +205,10 @@ pub struct SystemStatus {
     pub host: HostStatus,
     pub storage: Storage,
     pub services: Vec<ServiceReport>,
-    /// Whether the Controller clock is trustworthy (ADR-0048). Time
-    /// triggers pause while it isn't.
     pub trustworthy_time: bool,
-    /// A restore put this Home on another Controller, which retired this
-    /// one (NEM-147): Convex refuses it, so it no longer calls Convex.
     pub replaced: bool,
 }
 
-/// The CPU busy share between the last two samples, and since when it has
-/// stayed above [`CPU_BUSY_PERCENT`].
 #[derive(Debug, Default)]
 struct CpuTracker {
     last: Option<(CpuTimes, DateTime<Utc>)>,
@@ -258,34 +246,24 @@ impl CpuTracker {
     }
 }
 
-/// Reads the host and keeps what one read can't tell: CPU use between
-/// samples and when each service last changed. Memory only.
 pub struct SystemMonitor {
     host: Arc<dyn Host>,
-    /// Added to the wall clock. Tests move time forward with it.
     offset: Mutex<Duration>,
     cpu: Mutex<CpuTracker>,
     services: Mutex<HashMap<Service, KnownService>>,
     gatherings: AtomicU64,
     trend: tokio::sync::Mutex<TrendRecorder>,
     last_convex_success: Mutex<Option<DateTime<Utc>>>,
-    /// Convex refused this Controller as one a restore retired.
     replaced: AtomicBool,
-    /// The Platform version and Release channel the Updater last reported,
-    /// so the identity block keeps them while the Updater is down.
     last_release: Mutex<Option<(String, String)>>,
 }
 
-/// When a read of the services started: `order` says which of two reads
-/// is newer, whatever the wall clock did; `at` is only the `since` it gives.
 #[derive(Debug, Clone, Copy)]
 struct Gathering {
     order: u64,
     at: DateTime<Utc>,
 }
 
-/// A service's status, when it changed, and the read that saw the change.
-/// A status seeded from the Health trend has order 0, so any read replaces it.
 #[derive(Debug, Clone, Copy)]
 struct KnownService {
     status: ServiceStatus,
@@ -298,7 +276,6 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl SystemMonitor {
-    /// `trend_journal` is where the Health trend's journal lives.
     pub fn new(host: Arc<dyn Host>, trend_journal: PathBuf) -> Self {
         Self {
             host,
@@ -324,27 +301,18 @@ impl SystemMonitor {
         last.clone()
     }
 
-    /// Notes a successful Convex call: a Controller session issued or
-    /// renewed, or a Convex endpoint that answered with success.
     pub fn record_convex_success(&self) {
         *locked(&self.last_convex_success) = Some(self.now());
     }
 
-    /// Notes that Convex refused this Controller as one a restore retired
-    /// (NEM-147): another Controller now runs this Home.
     pub fn record_controller_replaced(&self) {
         self.replaced.store(true, Ordering::Relaxed);
     }
 
-    /// Whether Convex refused this Controller as one a restore retired.
     pub fn controller_replaced(&self) -> bool {
         self.replaced.load(Ordering::Relaxed)
     }
 
-    /// The Convex link, measured passively: the Controller sends Convex no
-    /// probes. A live Relay subscription is a Convex call still answering.
-    /// `None` while Convex has never answered and no Relay is configured.
-    /// Down for good once Convex refused this Controller as replaced.
     pub fn convex_link(&self, relay_link: Option<bool>) -> Option<ServiceStatus> {
         if self.controller_replaced() {
             return Some(ServiceStatus::Down);
@@ -365,16 +333,11 @@ impl SystemMonitor {
         Utc::now() + *locked(&self.offset)
     }
 
-    /// Moves this Controller's System status clock forward.
     #[cfg(any(test, feature = "test-support"))]
     pub fn advance(&self, by: Duration) {
         *locked(&self.offset) += by;
     }
 
-    /// A service whose status is still the one last recorded keeps the
-    /// time it last changed, across Core restarts.
-    /// This Controller's monitor after Core restarts on `host`: what it
-    /// kept in memory starts over, and its Health trend journal stays.
     #[cfg(any(test, feature = "test-support"))]
     pub fn restarted_on(&self, host: Arc<dyn Host>) -> Self {
         let trend = self.trend.try_lock().expect("no tick is running");
@@ -399,7 +362,6 @@ impl SystemMonitor {
         }
     }
 
-    /// Taken before reading the services.
     fn start_gathering(&self) -> Gathering {
         Gathering {
             order: self.gatherings.fetch_add(1, Ordering::Relaxed) + 1,
@@ -407,8 +369,6 @@ impl SystemMonitor {
         }
     }
 
-    /// Statuses read since `gathering` started. A read older than a change
-    /// already recorded leaves that change, and reports it.
     fn observe_services(
         &self,
         statuses: Vec<(Service, ServiceStatus)>,
@@ -443,7 +403,6 @@ impl SystemMonitor {
     }
 }
 
-/// A service whose source has never reported is left out.
 async fn service_statuses(
     home: &Home,
     release: &std::result::Result<ReleaseStatus, String>,
@@ -477,8 +436,6 @@ async fn service_statuses(
     .collect()
 }
 
-/// One pass of Core's sampler: the only CPU sample, so the sustained-CPU
-/// rule holds whoever reads; each service's `since`; and the Health trend.
 pub async fn tick(home: &Home) {
     let monitor = &home.system;
     let mut trend = monitor.trend.lock().await;
@@ -627,7 +584,6 @@ fn temperature_level(celsius: f64) -> Severity {
     }
 }
 
-/// `part / whole` against percent thresholds, in exact integer arithmetic.
 fn share_level(part: u64, whole: u64, warning: u64, critical: u64) -> Severity {
     let at_least = |percent: u64| u128::from(part) * 100 >= u128::from(whole) * u128::from(percent);
     if whole == 0 {

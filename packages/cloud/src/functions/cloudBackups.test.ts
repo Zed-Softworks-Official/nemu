@@ -1,8 +1,3 @@
-// NEM-462 (ADR-0050): Convex stores nightly Cloud backups for a Home while
-// one of its Owners is on the Supporter or Whale Plan, keeps the newest 2 or
-// 7, gives a lapsed Home 30 days, and hands archives out only through
-// one-time download grants.
-
 import rateLimiter from '@convex-dev/rate-limiter/test'
 import {
     ed25519PublicKey,
@@ -93,7 +88,6 @@ async function setPlan(t: TestConvex, accountId: string, plan: Plan) {
     })
 }
 
-/** A Controller session; `identityEpoch` is the epoch its instance states. */
 const asController = (t: TestConvex, controllerId: string, identityEpoch = 1) =>
     t.withIdentity({
         subject: controllerId,
@@ -134,7 +128,6 @@ async function storeArchive(t: TestConvex, bytes = 64, fill = 7) {
     )
 }
 
-/** The base64 SHA-256 of an archive `storeArchive` stores. */
 async function archiveSha256(bytes = 64, fill = 7) {
     const digest = await crypto.subtle.digest(
         'SHA-256',
@@ -145,7 +138,6 @@ async function archiveSha256(bytes = 64, fill = 7) {
 
 let clock = 0
 
-/** Stores an archive and records it as a Cloud backup of `controllerId`. */
 async function backUp(
     t: TestConvex,
     options: {
@@ -202,10 +194,6 @@ async function homeRow(t: TestConvex, controllerId = HOME) {
     )
 }
 
-/**
- * convex-test runs each transaction's clock a millisecond past the last
- * commit, so a time written in one can sit just ahead of the fake clock.
- */
 function expectAboutNow(value: number | null | undefined) {
     expect(value).toBeGreaterThanOrEqual(Date.now())
     expect(value).toBeLessThan(Date.now() + 1_000)
@@ -273,7 +261,6 @@ describe('Entitlement', () => {
             await setPlan(t, account, 'whale')
         }
 
-        // The Home was restored: its instance runs at epoch 2.
         expect((await optIn(t, HOME, 2)).body).toEqual({
             error: 'not_entitled',
         })
@@ -341,8 +328,6 @@ describe('Uploading', () => {
         await seedHome(t)
         await setPlan(t, OWNER, 'supporter')
         await optIn(t)
-        // A Plan row changed behind the webhook's back: only the request
-        // notices.
         await t.run(async (ctx) => {
             const row = await ctx.db
                 .query('accountPlans')
@@ -443,8 +428,6 @@ describe('Uploading', () => {
         await optIn(t)
         await seedHome(t, [{ accountId: OWNER, role: 'owner' }], OTHER_HOME)
         await optIn(t, OTHER_HOME)
-        // OTHER_HOME's upload, not yet recorded; HOME learnt its storage ID
-        // but not its contents.
         const storageId = await storeArchive(t, 64, 9)
         const body = {
             storageId,
@@ -502,7 +485,6 @@ describe('Uploading', () => {
             body: { backupId: first.body.backupId, deleted: 0 },
         })
         expect(await backups(t)).toHaveLength(1)
-        // Another Controller cannot claim it.
         await seedHome(t, [{ accountId: OWNER, role: 'owner' }], OTHER_HOME)
         await optIn(t, OTHER_HOME)
         expect(await post(t, '/backups/record', body, OTHER_HOME)).toEqual({
@@ -531,8 +513,6 @@ describe('Uploading', () => {
 })
 
 describe('Unrecorded uploads', () => {
-    // S4: an upload whose record never arrives (Core failed or stopped
-    // between the two) would stay in storage for good, up to 4 GiB each time.
     test('the sweep deletes an upload nobody recorded once it is six hours old', async () => {
         const t = setup()
         await seedHome(t)
@@ -1118,7 +1098,6 @@ describe('Account functions', () => {
             const wrong = await grant()
             expect((await download(t, wrong.url, OTHER_HOME)).status).toBe(403)
             expect((await download(t, wrong.url)).status).toBe(403)
-            // A refused attempt doesn't use the grant up.
             expect((await download(t, wrong.url, HOME)).status).toBe(302)
         })
 

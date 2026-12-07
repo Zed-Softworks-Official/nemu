@@ -5,17 +5,14 @@ import { View } from 'react-native'
 
 import type { NativeToggleProps } from '~/components/native-toggle'
 
-/** A Compose Switch. See `native-toggle.tsx`. */
 export function NativeToggle({
     label,
     value,
     disabled,
     onValueChange,
 }: NativeToggleProps) {
-    // Remounting returns the Switch to `value`, the reported state.
     const [generation, setGeneration] = useState(0)
     return (
-        // Claim the touch so a tap here never also opens a surrounding card.
         <View onStartShouldSetResponder={() => true}>
             <Host key={generation} matchContents>
                 <Switch

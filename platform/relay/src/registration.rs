@@ -1,13 +1,3 @@
-//! Core's identity with Convex (ADR-0009, NEM-134).
-//!
-//! The Controller proves who it is only when it registers and when it gets a
-//! Controller session: it asks Convex for a fresh nonce and signs it with its
-//! Ed25519 Controller identity key ([`nemu_home::relay_crypto::controller_auth`]).
-//! The Controller ID is derived from that key (ADR-0041), and Convex refuses
-//! any other key for it. Every other Convex endpoint Core
-//! calls (Relay, projections, connection setup) takes the Controller session, a
-//! short-lived JWT, as a bearer token. [`ControllerSessions`] keeps one and
-//! renews it before it expires.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -26,29 +16,19 @@ use nemu_home::relay_crypto::controller_auth::{self, Registration, SessionChalle
 use nemu_home::relay_crypto::wire::{b64url_decode, b64url_encode};
 use nemu_home::system::SystemMonitor;
 
-/// A Controller session this close to expiry is renewed before use.
 const RENEW_BEFORE_MS: i64 = 5 * 60 * 1000;
 
-/// What every Convex call answers once Convex refused this Controller as an
-/// instance a restore retired (NEM-147, NEM-480): another Controller runs
-/// this Home now, so this one stops calling Convex.
 pub const REPLACED: &str =
     "this Controller was replaced: its Home was restored onto another Controller";
 
-/// Convex's refusal of a Controller instance a restore retired.
 const RETIRED_EPOCH: &str = "retired_epoch";
 
-/// The settings key naming the Controller instance Convex refused as
-/// retired, as `<Controller ID>@<identity epoch>`, so a restarted Core stays
-/// quiet without asking Convex again. A restore raises the epoch, so a Home
-/// restored from a backup carrying it is not taken for the retired one.
 pub const RETIRED_INSTANCE_SETTING: &str = "retired_controller_instance";
 
 fn instance_of(identity: &ControllerIdentity) -> String {
     format!("{}@{}", identity.controller_id, identity.identity_epoch)
 }
 
-/// Whether a refusal's body is Convex's `retired_epoch`.
 fn is_retired_reply(body: &[u8]) -> bool {
     serde_json::from_slice::<JsonValue>(body)
         .ok()
@@ -60,7 +40,6 @@ fn is_retired_reply(body: &[u8]) -> bool {
 #[serde(rename_all = "camelCase")]
 pub struct ControllerSession {
     pub token: String,
-    /// Unix milliseconds.
     pub expires_at: i64,
 }
 
@@ -72,9 +51,6 @@ pub struct RegisterBody {
     pub name: String,
     pub nonce: String,
     pub signature: String,
-    /// The identity epoch this instance runs at. Convex refuses a session
-    /// for an epoch older than the newest the Controller has signed a
-    /// projection under: the instance a restore retired (NEM-147).
     pub identity_epoch: u64,
 }
 
@@ -84,21 +60,17 @@ pub struct SessionBody {
     pub controller_id: String,
     pub nonce: String,
     pub signature: String,
-    /// As [`RegisterBody::identity_epoch`].
     pub identity_epoch: u64,
 }
 
 type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
 
-/// Convex's challenge, registration and session endpoints.
 pub trait ConvexAuthTransport: Send + Sync {
-    /// A fresh nonce for this Controller, base64url.
     fn challenge<'a>(&'a self, controller_id: &'a str) -> BoxFuture<'a, String>;
     fn register<'a>(&'a self, body: &'a RegisterBody) -> BoxFuture<'a, ControllerSession>;
     fn session<'a>(&'a self, body: &'a SessionBody) -> BoxFuture<'a, ControllerSession>;
 }
 
-/// Accept only a non-empty `https` URL; trim a trailing slash when valid.
 fn normalize_https_url(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -115,8 +87,6 @@ fn normalize_https_url(raw: &str) -> Option<String> {
     Some(trimmed.trim_end_matches('/').to_string())
 }
 
-/// Derive the Convex WebSocket (`.convex.cloud`) URL from the HTTP site URL,
-/// unless `NEMU_CONVEX_URL` is a valid https URL.
 pub fn convex_cloud_url(site_url: &str, override_url: Option<&str>) -> String {
     if let Some(url) = override_url {
         if let Some(normalized) = normalize_https_url(url) {
@@ -131,12 +101,9 @@ pub fn convex_cloud_url(site_url: &str, override_url: Option<&str>) -> String {
         .replace(".convex.site", ".convex.cloud")
 }
 
-/// How long a Convex HTTP call may take to connect, and in all. Posts share
-/// one client, so a hung connection must not hold up the ones after it.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The client every Convex HTTP call goes through.
 pub(crate) fn http_client() -> reqwest::Client {
     http_client_with(CONNECT_TIMEOUT, REQUEST_TIMEOUT)
 }
@@ -149,7 +116,6 @@ fn http_client_with(connect: Duration, request: Duration) -> reqwest::Client {
         .expect("the HTTP client builds with the process's TLS provider")
 }
 
-/// The Convex HTTP actions, over the site URL.
 pub struct HttpTransport {
     client: reqwest::Client,
     site_url: String,
@@ -165,7 +131,6 @@ impl HttpTransport {
         })
     }
 
-    /// Over plain HTTP, to a fake Convex on this machine.
     #[cfg(feature = "test-support")]
     pub(crate) fn loopback(site_url: &str) -> Self {
         Self {
@@ -188,7 +153,6 @@ impl HttpTransport {
             .map_err(|e| format!("{path} request failed: {e}"))?;
         let status = response.status();
         if !status.is_success() {
-            // Convex refuses with a bare code; nothing it echoes is secret.
             let code = response
                 .json::<JsonValue>()
                 .await
@@ -238,21 +202,13 @@ impl ConvexAuthTransport for HttpTransport {
     }
 }
 
-/// Registers the Controller with Convex and keeps a Controller session.
 pub struct ControllerSessions {
     transport: Box<dyn ConvexAuthTransport>,
     identity: Arc<ControllerIdentity>,
     current: Mutex<Option<ControllerSession>>,
-    /// Convex has accepted a registration from this process.
     accepted: AtomicBool,
-    /// Convex refused this Controller as an instance a restore retired. For
-    /// good: no call reaches Convex after that.
     retired: watch::Sender<bool>,
-    /// The Home database that keeps the retirement across restarts, once
-    /// [`Self::keep_retirement_in`] named it.
     kept_in: OnceLock<DbPool>,
-    /// Hears of every successful Convex call, the passive Convex link signal.
-    /// Only the production link has one.
     system: Option<Arc<SystemMonitor>>,
     client: reqwest::Client,
 }
@@ -285,17 +241,11 @@ impl ControllerSessions {
         }
     }
 
-    /// Registers (or re-registers) this Controller and records it in the
-    /// Home. The first registration of this Controller ID opens the Claim
-    /// window of a Home with no Members (ADR-0041).
     pub async fn register(&self, db: &DbPool) -> Result<(), String> {
         self.register_with_convex().await?;
         self.record_accepted(db).await.map(|_| ())
     }
 
-    /// Records in the Home a registration Convex has accepted, so a
-    /// recording that failed can be retried without registering again.
-    /// `false` while Convex has accepted none.
     pub async fn record_accepted(&self, db: &DbPool) -> Result<bool, String> {
         if !self.accepted.load(Ordering::Acquire) {
             return Ok(false);
@@ -315,23 +265,15 @@ impl ControllerSessions {
         Ok(true)
     }
 
-    /// Whether Convex refused this Controller as an instance a restore
-    /// retired. Every call answers [`REPLACED`] from then on, without
-    /// reaching Convex.
     pub fn retired(&self) -> bool {
         *self.retired.borrow()
     }
 
-    /// Resolves once Convex refused this Controller as retired, so a
-    /// background loop that calls Convex can stop.
     pub async fn until_retired(&self) {
         let mut retired = self.retired.subscribe();
-        // The sender lives as long as `self`, so this cannot fail.
         let _ = retired.wait_for(|retired| *retired).await;
     }
 
-    /// Runs `task` until it ends or Convex refuses this Controller as
-    /// retired, for the background loops that call Convex.
     pub(crate) fn spawn_until_retired(
         self: &Arc<Self>,
         task: impl Future<Output = ()> + Send + 'static,
@@ -345,9 +287,6 @@ impl ControllerSessions {
         })
     }
 
-    /// Keeps this Controller's retirement in the Home at `db`, and takes up
-    /// one kept there before, so a restarted Core makes no Convex call that
-    /// would only be refused again.
     pub async fn keep_retirement_in(&self, db: &DbPool) -> Result<(), String> {
         let _ = self.kept_in.set(db.clone());
         if self.retired() {
@@ -377,8 +316,6 @@ impl ControllerSessions {
         }
     }
 
-    /// Notes Convex's refusal of this Controller as retired, once, and
-    /// keeps it in the Home when one was named.
     async fn retire(&self) {
         if self.retired.send_replace(true) {
             return;
@@ -397,7 +334,6 @@ impl ControllerSessions {
         }
     }
 
-    /// `result`, noting a refusal that says this Controller was retired.
     async fn noting_retirement<T>(&self, result: Result<T, String>) -> Result<T, String> {
         if matches!(&result, Err(error) if error == REPLACED) {
             self.retire().await;
@@ -405,8 +341,6 @@ impl ControllerSessions {
         result
     }
 
-    /// Signs a fresh nonce with the identity key, registers with Convex,
-    /// and keeps the Controller session Convex returns.
     pub(crate) async fn register_with_convex(&self) -> Result<(), String> {
         self.refuse_if_retired()?;
         let result = self.try_register_with_convex().await;
@@ -451,8 +385,6 @@ impl ControllerSessions {
         }
     }
 
-    /// A Controller session that is good for a while yet, renewing it by a
-    /// signed challenge when it is missing or close to expiry.
     pub async fn token(&self) -> Result<String, String> {
         self.refuse_if_retired()?;
         let mut current = self.current.lock().await;
@@ -469,7 +401,6 @@ impl ControllerSessions {
         Ok(token)
     }
 
-    /// Drops the held session, after Convex refused it.
     pub async fn invalidate(&self) {
         *self.current.lock().await = None;
     }
@@ -495,10 +426,6 @@ impl ControllerSessions {
             .await
     }
 
-    /// GETs a large download from a Convex endpoint with the Controller
-    /// session, following its redirect to storage (which drops the session
-    /// on the way, being another host). No total timeout: a Cloud backup
-    /// takes as long as it takes, so only a stalled read gives up.
     pub async fn download(&self, url: &str) -> Result<reqwest::Response, String> {
         let token = self.token().await?;
         let client = reqwest::Client::builder()
@@ -518,10 +445,6 @@ impl ControllerSessions {
         Ok(response)
     }
 
-    /// POSTs `body` to a Convex endpoint with the Controller session. A 401
-    /// drops the session, so the next call signs a new challenge; a
-    /// `retired_epoch` refusal retires this Controller and answers
-    /// [`REPLACED`].
     pub async fn post(
         &self,
         url: &str,
@@ -546,9 +469,6 @@ impl ControllerSessions {
         Ok(response)
     }
 
-    /// A 409 as it came, unless it is Convex's `retired_epoch`, which
-    /// retires this Controller. Reading the body to tell means handing the
-    /// caller a copy.
     async fn unless_retired(
         &self,
         response: reqwest::Response,
@@ -612,9 +532,6 @@ mod tests {
         FakeHost, HOME_TABLES, clear_memberships, test_pool, unreachable_pool,
     };
 
-    /// Convex's side of the challenge, as `controllers.ts` does it: single-use
-    /// nonces bound to a Controller ID, an ID that must derive from the
-    /// registering key (ADR-0041), and strict signatures.
     #[derive(Default)]
     struct FakeConvex {
         state: StdMutex<FakeState>,
@@ -795,7 +712,6 @@ mod tests {
     async fn the_registration_and_every_session_state_the_controllers_identity_epoch() {
         let fake = FakeConvex::with_ttl(60 * 60 * 1000);
         let keypair = ControllerKeypair::generate();
-        // A restored Home, started at its new epoch.
         let mut restored = (*identity(id_of(&keypair), keypair)).clone();
         restored.identity_epoch = 3;
         let core =
@@ -916,8 +832,6 @@ mod tests {
         );
     }
 
-    /// A Convex that refuses this Controller as an instance a restore
-    /// retired, as [`HttpTransport`] reports `retired_epoch`.
     struct Retired;
 
     impl ConvexAuthTransport for Retired {
@@ -945,7 +859,6 @@ mod tests {
         retired.keep_retirement_in(&pool).await.unwrap();
         assert_eq!(retired.register_with_convex().await, Err(REPLACED.into()));
 
-        // Core restarts: it asks Convex nothing.
         let fake = FakeConvex::with_ttl(60 * 60 * 1000);
         let restarted =
             ControllerSessions::new(Box::new(Shared(fake.clone())), instance.clone(), None);
@@ -954,7 +867,6 @@ mod tests {
         assert_eq!(restarted.token().await, Err(REPLACED.into()));
         assert_eq!(fake.state.lock().unwrap().issued, 0);
 
-        // A restore onto this Controller raises the epoch: a new instance.
         let mut restored = (*instance).clone();
         restored.identity_epoch += 1;
         let restored =

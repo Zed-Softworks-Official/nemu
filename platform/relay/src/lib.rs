@@ -1,6 +1,3 @@
-//! The Relay transport (ADR-0001): the Relay client and the sealed-request
-//! dispatcher, which maps Controller requests to `nemu-home` operations. It
-//! also owns the cloud link: Convex registration and the Controller session.
 
 mod canary;
 mod claim_window;

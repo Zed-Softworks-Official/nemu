@@ -31,12 +31,6 @@ import {
     type QueryCtx,
 } from './_generated/server'
 
-// Cloud backups (ADR-0050, NEM-462). The Controller uploads an archive
-// Convex cannot open straight to Convex storage, then records it here;
-// Owners list them and hand out one-time download grants. HTTP endpoints
-// serve only the Controller their session names, and every refusal is a
-// code that never echoes what was sent (ADR-0001).
-
 const refusal = <Code extends CloudBackupErrorCode>(error: Code) => ({ error })
 
 const errorValidator = v.object({
@@ -64,9 +58,6 @@ const backupViewValidator = v.object({
     keyGeneration: v.number(),
 })
 
-// --- Controller endpoints ---------------------------------------------------
-
-/** `{ on: true }` opts an entitled Home in; `{ on: false }` deletes its backups. */
 export const setOptIn = internalMutation({
     args: { controllerId: v.string(), on: v.boolean() },
     returns: v.union(
@@ -87,7 +78,6 @@ export const setOptIn = internalMutation({
         }
         const { retention } = await homeEntitlement(ctx, controllerId)
         if (retention === 0) {
-            // Re-evaluating keeps the lapse of a Home already opted in.
             await reevaluate(ctx, controllerId)
             return refusal('not_entitled')
         }
@@ -103,10 +93,6 @@ export const setOptIn = internalMutation({
     },
 })
 
-/**
- * Re-evaluates the Home's entitlement, recording a lapse or its end, then
- * reports its Cloud backup status. A mutation because of that write.
- */
 export const reevaluateAndReport = internalMutation({
     args: { controllerId: v.string() },
     returns: v.object({
@@ -130,7 +116,6 @@ export const reevaluateAndReport = internalMutation({
     },
 })
 
-/** Refuses a Home that may not upload now, recording a lapse it finds. */
 async function uploadRefusal(
     ctx: MutationCtx,
     controllerId: string
@@ -151,22 +136,10 @@ export const uploadUrl = internalMutation({
     },
 })
 
-/**
- * Records an uploaded archive as a Cloud backup, then keeps the newest the
- * Plan allows. Retention shrinks only here, after a backup succeeded, and
- * never deletes the one just recorded. Recording the same archive again
- * answers as the first time did.
- *
- * The record names the archive's SHA-256, which only the Home that uploaded
- * it knows: Convex cannot link a storage ID to the upload URL it came
- * through, so this ties the file to its uploader. Nothing is accepted or
- * deleted for a record whose hash does not match.
- */
 export const record = internalMutation({
     args: {
         controllerId: v.string(),
         storageId: v.string(),
-        /** The archive's SHA-256, base64, as Convex storage records it. */
         sha256: v.string(),
         createdAt: v.number(),
         bytes: v.number(),
@@ -220,10 +193,6 @@ export const record = internalMutation({
     },
 })
 
-/**
- * Deletes the Home's backups sealed under a Backup key generation older
- * than `keyGeneration`, once one sealed under it or a newer one exists.
- */
 export const deleteOlderGenerations = internalMutation({
     args: { controllerId: v.string(), keyGeneration: v.number() },
     returns: v.union(v.object({ deleted: v.number() }), errorValidator),
@@ -240,10 +209,6 @@ export const deleteOlderGenerations = internalMutation({
     },
 })
 
-/**
- * Redeems a download grant once. A grant made for a Controller needs that
- * Controller's session; a refused attempt leaves the grant unused.
- */
 export const redeemGrant = internalMutation({
     args: {
         tokenHash: v.string(),
@@ -273,7 +238,6 @@ export const redeemGrant = internalMutation({
     },
 })
 
-/** Re-evaluates one Home's entitlement (a routing projection changed). */
 export const reevaluateHome = internalMutation({
     args: { controllerId: v.string() },
     returns: v.null(),
@@ -286,19 +250,8 @@ export const reevaluateHome = internalMutation({
 const SWEEP_BATCH = 100
 const GRANT_CLEANUP_BATCH = 500
 const UNRECORDED_BATCH = 200
-/**
- * How old an upload no Cloud backup records gets before the sweep deletes
- * it. Core records an upload as soon as it finishes; one still unrecorded
- * after this never will be.
- */
 const UNRECORDED_GRACE_MS = 6 * 60 * 60 * 1000
 
-/**
- * The hourly sweep: re-evaluates every Home with a Cloud backup setting,
- * deletes the backups of a Home 30 days after it lapsed, forgets expired
- * grants, and starts [`sweepUnrecorded`]. Reschedules itself while Homes
- * remain.
- */
 export const sweep = internalMutation({
     args: { cursor: v.optional(v.union(v.string(), v.null())) },
     returns: v.null(),
@@ -338,13 +291,6 @@ export const sweep = internalMutation({
     },
 })
 
-/**
- * Deletes uploads no Cloud backup records, once they are older than
- * `UNRECORDED_GRACE_MS` (S4): an upload whose record failed, or whose Core
- * stopped before recording it, would otherwise stay in storage for good.
- * Storage holds nothing but Cloud backup archives. Pages through the older
- * files, rescheduling itself.
- */
 export const sweepUnrecorded = internalMutation({
     args: { cursor: v.optional(v.union(v.string(), v.null())) },
     returns: v.null(),
@@ -381,7 +327,6 @@ const ERROR_STATUS: Record<CloudBackupErrorCode, number> = {
     no_current_backup: 409,
 }
 
-/** A Controller endpoint whose mutation answers a value or `{ error }`. */
 function backupEndpoint(
     run: (
         ctx: ActionCtx,
@@ -410,7 +355,6 @@ const isCount = (value: unknown): value is number =>
 
 const MAX_PLATFORM_VERSION_CHARS = 64
 
-/** Body: `{ on: boolean }`. */
 export const optInHttp = backupEndpoint(async (ctx, controllerId, body) => {
     if (typeof body.on !== 'boolean') return refusal('malformed')
     return await ctx.runMutation(internal.cloudBackups.setOptIn, {
@@ -419,7 +363,6 @@ export const optInHttp = backupEndpoint(async (ctx, controllerId, body) => {
     })
 })
 
-/** Body: `{}`. */
 export const statusHttp = backupEndpoint(
     async (ctx, controllerId) =>
         await ctx.runMutation(internal.cloudBackups.reevaluateAndReport, {
@@ -427,7 +370,6 @@ export const statusHttp = backupEndpoint(
         })
 )
 
-/** Body: `{}`. 200 `{ uploadUrl }`, a URL the archive is POSTed to. */
 export const uploadUrlHttp = backupEndpoint(
     async (ctx, controllerId) =>
         await ctx.runMutation(internal.cloudBackups.uploadUrl, {
@@ -435,11 +377,6 @@ export const uploadUrlHttp = backupEndpoint(
         })
 )
 
-/**
- * Body: `{ storageId, sha256, createdAt, bytes, platformVersion,
- * keyGeneration }`, `sha256` the archive's SHA-256 in base64.
- * 200 `{ backupId, deleted }`.
- */
 export const recordHttp = backupEndpoint(async (ctx, controllerId, body) => {
     const {
         storageId,
@@ -472,7 +409,6 @@ export const recordHttp = backupEndpoint(async (ctx, controllerId, body) => {
     })
 })
 
-/** Body: `{ keyGeneration }`. 200 `{ deleted }`. */
 export const deleteOlderGenerationsHttp = backupEndpoint(
     async (ctx, controllerId, body) => {
         if (!isCount(body.keyGeneration)) return refusal('malformed')
@@ -483,10 +419,6 @@ export const deleteOlderGenerationsHttp = backupEndpoint(
     }
 )
 
-/**
- * The newest identity epoch a Controller signed a Membership routing
- * projection under, or null for one that never did (NEM-147, P3).
- */
 export const identityEpoch = internalQuery({
     args: { controllerId: v.string() },
     returns: v.union(v.number(), v.null()),
@@ -494,15 +426,6 @@ export const identityEpoch = internalQuery({
         await currentEpoch(ctx, controllerId),
 })
 
-/**
- * Body: `{ controllerId }`. 200 `{ identityEpoch }`: the epoch the named
- * Controller runs at, by its newest signed projection, or null. A
- * Controller restoring another Controller's backup asks before it starts,
- * so the restored Home moves past the instance it retires even when the
- * backup is older than that instance's last restore. Any Controller session
- * may ask: an epoch only counts a Home's restores, and stating one never
- * retires anyone (see `lib/identityEpoch.ts`).
- */
 export const identityEpochHttp = backupEndpoint(
     async (ctx, _controllerId, body) => {
         if (
@@ -519,12 +442,6 @@ export const identityEpochHttp = backupEndpoint(
     }
 )
 
-/**
- * `GET /backups/download?grant=TOKEN`: redeems a grant and redirects to the
- * archive, so the archive never streams through an HTTP action. The token
- * is the credential; a Controller-bound grant also needs that Controller's
- * session.
- */
 export const downloadHttp = httpAction(async (ctx, req) => {
     const token = new URL(req.url).searchParams.get('grant')
     if (!token) return jsonError(404, 'grant_not_found')
@@ -545,8 +462,6 @@ export const downloadHttp = httpAction(async (ctx, req) => {
         return jsonError(500, 'internal')
     }
 })
-
-// --- Account functions ------------------------------------------------------
 
 async function requireOwner(
     ctx: QueryCtx,
@@ -570,7 +485,6 @@ async function ownedBackup(
     return backup
 }
 
-/** A Home's Cloud backups and setting, for its Owners. */
 export const listForHome = authedQuery({
     args: { controllerId: v.string() },
     returns: v.object({
@@ -596,10 +510,6 @@ export const listForHome = authedQuery({
     },
 })
 
-/**
- * Every Home the caller owns that has Cloud backups, to restore one onto
- * new hardware.
- */
 export const listMine = authedQuery({
     args: {},
     returns: v.array(
@@ -633,11 +543,6 @@ export const listMine = authedQuery({
     },
 })
 
-/**
- * Whether a grant may name this Controller: the backup's own Controller,
- * or an unclaimed one with its Claim window open (Restore a Home onto new
- * hardware).
- */
 async function mayReceive(
     ctx: QueryCtx,
     backup: Doc<'cloudBackups'>,
@@ -669,10 +574,6 @@ async function mayReceive(
     return active === null
 }
 
-/**
- * A one-time link to download a Cloud backup, valid for 10 minutes. With
- * `forControllerId`, only that Controller can redeem it.
- */
 export const downloadGrant = authedMutation({
     args: {
         backupId: v.id('cloudBackups'),
@@ -690,10 +591,6 @@ export const downloadGrant = authedMutation({
         const site = process.env.CONVEX_SITE_URL
         if (!site) throw codedError('not_configured')
 
-        // Convex seeds a mutation's randomness from fresh OS entropy for each
-        // execution and draws it from ChaCha12, a CSPRNG; the seed is only
-        // fixed so the execution replays. So the token cannot be predicted
-        // (NEM-486).
         const token = base64url(crypto.getRandomValues(new Uint8Array(32)))
         const expiresAt = Date.now() + GRANT_TTL_MS
         await ctx.db.insert('cloudBackupGrants', {
@@ -708,7 +605,6 @@ export const downloadGrant = authedMutation({
     },
 })
 
-/** Deletes one Cloud backup, its archive and its grants. */
 export const remove = authedMutation({
     args: { backupId: v.id('cloudBackups') },
     returns: v.null(),

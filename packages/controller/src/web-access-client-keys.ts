@@ -14,34 +14,23 @@ import {
     serializeEnrollment,
 } from './access-client-keys.ts'
 
-/**
- * Error code when this browser has no Web Crypto Ed25519 or X25519, so it
- * cannot hold non-extractable Access Client keys and must not pair (ADR-0001).
- */
 export const UNSUPPORTED_BROWSER_ERROR_CODE = 'unsupported_browser'
 
-/** The slice of IndexedDB the store uses: one object store, keyed by Home. */
 export type AccessClientKeyDatabase = {
     get(controllerId: string): Promise<unknown>
     put(controllerId: string, value: unknown): Promise<void>
     delete(controllerId: string): Promise<void>
-    /** Every Controller ID a record is kept under. */
     keys(): Promise<string[]>
 }
 
-/** The slice of `navigator.storage` the store uses. */
 export type PersistentStorage = {
     persist?(): Promise<boolean>
 }
 
 export type WebAccessClientKeyStoreOptions = {
-    /** Defaults to IndexedDB database `nemu-access-clients`. */
     database?: AccessClientKeyDatabase
-    /** Defaults to IndexedDB database `nemu-channel-handoffs`. */
     pendingDatabase?: AccessClientKeyDatabase
-    /** Defaults to `crypto.subtle`; `null` means the browser has none. */
     subtle?: SubtleCrypto | null
-    /** Defaults to `navigator.storage`. */
     storage?: PersistentStorage | null
 }
 
@@ -54,13 +43,11 @@ const privateKeySchema = z.custom<CryptoKey>(
 
 const storedWebRecordSchema = z.object({
     version: z.literal(1),
-    /** Always `non-extractable`. Older builds also wrote `stored-bytes`. */
     protection: z.literal('non-extractable'),
     signingPrivateKey: privateKeySchema,
     encryptionPrivateKey: privateKeySchema,
     signingKey: bytes32Schema,
     encryptionKey: bytes32Schema,
-    /** A serialized enrollment; `parseEnrollment` reads it. */
     enrollment: z.unknown(),
 })
 type StoredWebRecord = z.infer<typeof storedWebRecordSchema>
@@ -69,7 +56,6 @@ const pendingWebRecordSchema = storedWebRecordSchema
     .omit({ enrollment: true })
     .extend({ expiresAt: z.number() })
 
-/** A record from before `stored-bytes` was removed: keys page script could read. */
 const legacyStoredBytesSchema = z.object({
     protection: z.literal('stored-bytes'),
 })
@@ -78,7 +64,6 @@ type GeneratedKeys = {
     signingPrivateKey: CryptoKey
     encryptionPrivateKey: CryptoKey
     keys: AccessClientKeys
-    /** The Home a Channel handoff keeps these keys for until `save`. */
     pendingFor?: string
 }
 
@@ -93,7 +78,6 @@ function request<T>(req: IDBRequest<T>): Promise<T> {
     })
 }
 
-/** IndexedDB, opened on first use so server rendering never touches it. */
 export function openIndexedDbKeyDatabase(
     name = DATABASE_NAME
 ): AccessClientKeyDatabase {
@@ -184,7 +168,6 @@ function unsupportedBrowser(): ApiError {
     )
 }
 
-/** Where `supported()` writes its trial record; never a Controller id. */
 const SUPPORT_CHECK_ID = 'nemu-support-check'
 
 function storedRecord(
@@ -202,23 +185,10 @@ function storedRecord(
     }
 }
 
-/**
- * The dashboard's Access Client key store. Keys are non-extractable Web
- * Crypto keys kept in IndexedDB, which stores `CryptoKey` objects without
- * exposing their bytes. Saving asks the browser for persistent storage so it
- * does not evict them; if they are lost anyway, the browser pairs again.
- *
- * Browsers without Web Crypto Ed25519 or X25519, or whose IndexedDB does not
- * give the keys back, cannot pair: `generate` and `save` throw
- * `unsupported_browser`, and `supported()` says so up front. A record
- * from older builds that kept key bytes (`stored-bytes`) loads as not paired and
- * is deleted.
- */
 export function createWebAccessClientKeyStore(
     options: WebAccessClientKeyStoreOptions = {}
 ): AccessClientKeyStore &
     PendingAccessClientKeys & {
-        /** Whether this browser can make non-extractable Ed25519 and X25519 keys. */
         supported(): Promise<boolean>
     } {
     let database = options.database ?? null
@@ -252,13 +222,9 @@ export function createWebAccessClientKeyStore(
         askedToPersist = true
         try {
             await storage?.persist?.()
-        } catch {
-            // Best effort: without it the browser may evict the keys.
-        }
+        } catch {}
     }
 
-    // Records for IDs from before ADR-0041 belong to Controllers that have
-    // since re-derived their ID: delete them, once, before first use.
     let forgotten: Promise<void> | null = null
     const forgetOldControllerIds = () => {
         forgotten ??= (async () => {
@@ -269,9 +235,7 @@ export function createWebAccessClientKeyStore(
                         await db().delete(id)
                     }
                 }
-            } catch {
-                // Best effort: the next page load tries again.
-            }
+            } catch {}
         })()
         return forgotten
     }
@@ -282,7 +246,6 @@ export function createWebAccessClientKeyStore(
         await forgetOldControllerIds()
         const value = await db().get(controllerId)
         if (legacyStoredBytesSchema.safeParse(value).success) {
-            // Keys page script could read: never use them, pair again.
             await db().delete(controllerId)
             return null
         }
@@ -290,7 +253,6 @@ export function createWebAccessClientKeyStore(
         return record.success ? record.data : null
     }
 
-    /** Whether IndexedDB gives back the record saved under `id` intact. */
     const readsBack = async (id: string, signingKey: Uint8Array) => {
         const stored = storedWebRecordSchema.safeParse(await db().get(id))
         return (
@@ -301,8 +263,6 @@ export function createWebAccessClientKeyStore(
 
     return {
         supported() {
-            // iOS Safari 27 saves a record holding an X25519 key, then reads
-            // it back as null, so only a full round trip shows support.
             support ??= (async () => {
                 if (!subtle) return false
                 try {
@@ -340,7 +300,6 @@ export function createWebAccessClientKeyStore(
             const id = b64urlEncode(record.keys.signingKey)
             let generated = pending.get(id)
             if (!generated) {
-                // Keys loaded earlier, saved again with a new enrollment.
                 const stored = await readRecord(record.enrollment.controllerId)
                 if (stored && b64urlEncode(stored.signingKey) === id) {
                     generated = {

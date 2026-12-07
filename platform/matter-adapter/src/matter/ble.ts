@@ -1,21 +1,3 @@
-/**
- * Whether the adapter commissions over Bluetooth LE, and on which HCI adapter.
- *
- * BLE is optional. A host with no Bluetooth adapter (CI, a macOS dev machine,
- * a container started without the HCI device) still runs the adapter, and it
- * commissions on-network only.
- *
- * `MATTER_BLE_ENABLE`:
- * - unset or `auto` (default): on when Linux has `/sys/class/bluetooth/hci<id>`.
- * - `true`: always try. On macOS noble uses CoreBluetooth instead of HCI.
- * - `false`: never.
- *
- * `MATTER_BLE_HCI_ID`: the HCI adapter number, default 0 (`hci0`).
- *
- * matter.js reads `MATTER_*` variables into its own settings, and these two
- * are its `ble.enable` and `ble.hci.id`; the session sets both explicitly.
- */
-
 export type BleSettings =
     | { enabled: true; hciId: number }
     | { enabled: false; reason: string }
@@ -24,7 +6,6 @@ type Env = Readonly<Record<string, string | undefined>>
 
 export interface BleHost {
     platform: NodeJS.Platform
-    /** Whether a path exists; used to find the HCI adapter. */
     exists(path: string): boolean
 }
 

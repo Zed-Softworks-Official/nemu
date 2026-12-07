@@ -20,25 +20,15 @@ type Search = { phase: 'searching' } | ({ phase: 'found' } & FoundControllers)
 
 type RegisteredController = Extract<LanController, { kind: 'registered' }>
 
-/** How soon to look again while a Controller is still connecting. */
 const CONNECTING_POLL_MS = 3_000
 
-/**
- * First-Owner claim (ADR-0039): lists every Controller that answers on
- * this network by name, and the person picks the one to set up. The
- * Controller decides whether the claim is allowed.
- */
 export function ClaimControllerScreen(props: { onBack: () => void }) {
     const { findControllers, joinHome } = useHomeSession()
     const [search, setSearch] = useState<Search>({ phase: 'searching' })
     const [round, setRound] = useState(0)
-    // Typed for a network that blocks mDNS; it goes with the Controller
-    // claimed there.
     const [typed, setTyped] = useState<string | null>(null)
 
     useEffect(() => {
-        // A late answer from an earlier round is dropped. A round keeps the
-        // Controllers already found on screen until its own answer arrives.
         void round
         const abort = new AbortController()
         let poll: ReturnType<typeof setTimeout> | undefined

@@ -1,10 +1,3 @@
-//! NEM-422: the attention summary tells each Membership what needs
-//! attention: the latest failed or skipped run of each Automation, and
-//! Automations with a needs-attention reason. Owners also learn that
-//! schedules are paused while the clock isn't trustworthy.
-//!
-//! These tests need the isolated test PostgreSQL
-//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
 use std::sync::Arc;
 
@@ -21,8 +14,6 @@ use nemu_home::events::DeviceEvent;
 use nemu_home::test_support::RecordingPublisher;
 use nemu_home::updater_control::ClockSync;
 
-/// A Household whose Automation engine runs on a clock the test moves and
-/// whose Commands a [`RecordingPublisher`] takes.
 struct Attention {
     home: Home,
     owner: Client,
@@ -70,7 +61,6 @@ impl Attention {
         body_of(reply, "automationAttention")["timezone"].clone()
     }
 
-    /// Time triggers need a Home timezone.
     async fn set_timezone(&self, timezone: &str) {
         let reply = self
             .home
@@ -97,7 +87,6 @@ impl Attention {
         body_of(reply, "automation");
     }
 
-    /// A Device that joined the Home and reported `state`.
     async fn device(
         &self,
         external_id: &str,
@@ -155,7 +144,6 @@ impl Attention {
             .to_owned()
     }
 
-    /// The Member runs the Automation now; returns the run.
     async fn run_now(&self, automation_id: &str) -> Value {
         let reply = self
             .home
@@ -167,7 +155,6 @@ impl Attention {
         body_of(reply, "automationRun")["run"].clone()
     }
 
-    /// Waits for the run's `automationRunFinished` push.
     async fn finished(&mut self, run: &Value) {
         let run_id = run["id"].as_str().unwrap().to_owned();
         tokio::time::timeout(std::time::Duration::from_secs(10), async {
@@ -201,7 +188,6 @@ impl Attention {
     }
 }
 
-/// A Time trigger every morning.
 fn morning() -> Value {
     json!([{
         "kind": "time", "time": "07:00",
@@ -253,8 +239,6 @@ async fn each_membership_sees_failed_and_skipped_runs_and_automations_needing_at
     }]);
     assert_eq!(home.summary(&home.member).await, json!([]));
 
-    // Hall light fails, then skips because its condition doesn't hold: an
-    // unmet condition is the Automation working, so the failure still shows.
     let hall = home
         .automation("Hall light", door_opens.clone(), lamp_off, &lamp)
         .await;
@@ -279,8 +263,6 @@ async fn each_membership_sees_failed_and_skipped_runs_and_automations_needing_at
     let newest = &body_of(runs, "automationRuns")["runs"][0];
     assert_eq!(newest["skipReason"], "conditionNotMet", "{newest}");
 
-    // Porch light's Device is removed: it needs attention, and its run is
-    // skipped.
     let porch_light = home
         .automation("Porch light", door_opens.clone(), json!([]), &porch)
         .await;
@@ -321,11 +303,9 @@ async fn each_membership_sees_failed_and_skipped_runs_and_automations_needing_at
             },
         },
     ]);
-    // The clock is trustworthy, so the Owner sees the same.
     assert_eq!(home.summary(&home.member).await, expected);
     assert_eq!(home.summary(&home.owner).await, expected);
 
-    // A later run that succeeds clears the failure.
     let succeeded = home.run_now(&hall).await;
     home.report(&lamp, json!({ "state": "ON" })).await;
     home.finished(&succeeded).await;
@@ -370,7 +350,6 @@ async fn only_owners_see_that_schedules_are_paused_and_since_when() {
         .await
         .unwrap();
 
-    // Untrustworthy since Core started: Core doesn't know since when.
     let owner = home.summary(&home.owner).await;
     assert_eq!(
         owner[0],
@@ -395,9 +374,6 @@ async fn only_owners_see_that_schedules_are_paused_and_since_when() {
     assert_eq!(home.summary(&home.member).await, member);
 }
 
-/// NEM-451: an untrustworthy clock only pauses Automations that read it, so
-/// the banner shows only while an enabled Automation has a Time, one-off or
-/// sun trigger, or a time window or weekday condition.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn schedules_are_paused_only_while_an_enabled_automation_reads_the_clock() {
@@ -417,14 +393,12 @@ async fn schedules_are_paused_only_while_an_enabled_automation_reads_the_clock()
         "match": { "kind": "equals", "value": "ON" },
     }]);
 
-    // No Automations, then only a State-triggered one: nothing is paused.
     assert_eq!(home.summary(&home.owner).await, json!([]));
     let state_only = home
         .automation("Lamp follows", lamp_on.clone(), json!([]), &lamp)
         .await;
     assert_eq!(home.summary(&home.owner).await, json!([]));
 
-    // A disabled Time-triggered Automation doesn't run anyway.
     home.set_timezone("Europe/Amsterdam").await;
     let morning_light = home
         .automation("Morning light", morning(), json!([]), &lamp)
@@ -432,12 +406,10 @@ async fn schedules_are_paused_only_while_an_enabled_automation_reads_the_clock()
     home.set_enabled(&morning_light, false).await;
     assert_eq!(home.summary(&home.owner).await, json!([]));
 
-    // Enabled, it waits for the clock.
     home.set_enabled(&morning_light, true).await;
     assert_eq!(home.summary(&home.owner).await, json!([paused]));
     home.set_enabled(&morning_light, false).await;
 
-    // So does a State-triggered one with a weekday condition.
     let reply = home
         .home
         .ask(
@@ -455,8 +427,6 @@ async fn schedules_are_paused_only_while_an_enabled_automation_reads_the_clock()
     assert_eq!(home.summary(&home.owner).await, json!([paused]));
 }
 
-/// NEM-451: the reply carries the Home timezone so banners show times in
-/// it, not in the viewer's timezone.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn the_summary_carries_the_home_timezone() {
@@ -467,13 +437,10 @@ async fn the_summary_carries_the_home_timezone() {
     assert_eq!(home.timezone(&home.member).await, json!("Europe/Amsterdam"));
 }
 
-/// NEM-451: runs are listed newest first, and runs at the same instant by
-/// Automation name, so every Membership sees one order.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn runs_at_the_same_instant_are_ordered_by_automation_name() {
     let _home = nemu_db::HOME_TABLES.lock().await;
-    // The clock stays untrustworthy so the Time triggers never fire.
     let mut home = attention().await;
     home.set_timezone("Europe/Amsterdam").await;
     let lamp = home
@@ -489,7 +456,6 @@ async fn runs_at_the_same_instant_are_ordered_by_automation_name() {
     for name in names {
         ids.push(home.automation(name, morning(), json!([]), &lamp).await);
     }
-    // Every run fails at the same instant.
     for id in &ids {
         let run = home.run_now(id).await;
         nemu_home::commands::fail_device_command(
@@ -500,7 +466,6 @@ async fn runs_at_the_same_instant_are_ordered_by_automation_name() {
         .await;
         home.finished(&run).await;
     }
-    // One more fails a minute later: newest first.
     home.clock.advance(Duration::minutes(1));
     let late = home.automation("Zulu", morning(), json!([]), &lamp).await;
     let run = home.run_now(&late).await;
@@ -512,7 +477,6 @@ async fn runs_at_the_same_instant_are_ordered_by_automation_name() {
     .await;
     home.finished(&run).await;
 
-    // The Owner also sees that schedules are paused.
     let order = |items: Value| -> Vec<Value> {
         items
             .as_array()

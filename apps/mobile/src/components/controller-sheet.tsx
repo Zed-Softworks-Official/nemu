@@ -6,23 +6,11 @@ import { Button } from '~/components/ui/button'
 import { Text } from '~/components/ui/text'
 
 type ControllerSheetValue = {
-    /** LAN or Relay reaches the Controller, so the sheet may change things. */
     reachable: boolean
 }
 
 const ControllerSheetContext = createContext<ControllerSheetValue | null>(null)
 
-/**
- * The frame for every sheet that controls or changes something on the
- * Controller: the Device, Room, add-Device and update-confirmation sheets.
- *
- * When the Controller becomes unreachable the sheet stays open with the
- * same layout, shows `SheetUnreachableBanner`, and tells its controls
- * through `useControllerSheet()` to disable themselves. Nothing is queued:
- * controls in a sheet disable themselves and their actions refuse to run
- * while `reachable` is false (setup actions through `useSetupAction`,
- * Commands through the Command tracker), so nothing is sent later.
- */
 export function ControllerSheet({
     title,
     detail,
@@ -30,7 +18,6 @@ export function ControllerSheet({
     children,
 }: {
     title: string
-    /** One line under the title, for example the Device's availability. */
     detail?: string
     onClose: () => void
     children: ReactNode
@@ -65,17 +52,12 @@ export function ControllerSheet({
     )
 }
 
-/**
- * Whether a control inside a `ControllerSheet` may act. Outside a sheet it
- * follows the connection the same way.
- */
 export function useControllerSheet(): ControllerSheetValue {
     const sheet = useContext(ControllerSheetContext)
     const { live } = useHomeControl()
     return sheet ?? { reachable: live }
 }
 
-/** One titled group of controls or edits inside a sheet. */
 export function SheetSection({
     title,
     children,
@@ -96,7 +78,6 @@ export function SheetSection({
     )
 }
 
-/** Says the sheet shows old values and that nothing will be sent later. */
 export function SheetUnreachableBanner() {
     const { reconnect } = useHomeControl()
     return (

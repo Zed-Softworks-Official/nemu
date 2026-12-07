@@ -1,10 +1,3 @@
-//! Host adapters for an install outside the test seam.
-//!
-//! Tests pass fakes into [`crate::install`]. A Controller directory uses these
-//! adapters: channel manifests and the release public key are files under that
-//! directory, free space is the filesystem, and service recreation goes through
-//! the container runtime. Nothing here is sent to Convex.
-
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::os::unix::net::UnixStream;
@@ -23,15 +16,9 @@ use crate::install::{
 use crate::manifest::{ManifestHost, ManifestHostError};
 
 const MANIFEST_DIR: &str = "updater/manifests";
-/// Where `nemu-logs.service` listens, unless `NEMU_LOG_READER_SOCKET` says.
 const LOG_READER_SOCKET: &str = "run/logs.sock";
-/// Where systemd units live on the host.
 const UNIT_DIR: &str = "/etc/systemd/system";
 
-/// Channel manifests read from `updater/manifests/{channel}.json`.
-///
-/// A missing file is not a Release. Status with no release key still reports
-/// nothing newer, whether or not this host has a file.
 pub struct DirectoryManifestHost {
     controller_dir: PathBuf,
 }
@@ -59,17 +46,9 @@ impl ManifestHost for DirectoryManifestHost {
     }
 }
 
-/// Default install host. Manifests are signed, so this host is not trusted.
 pub const DEFAULT_RELEASE_BASE_URL: &str = "https://get.nemu.sh";
 const MANIFEST_FETCH_SECS: &str = "20";
 
-/// Channel manifests fetched from `{base}/releases/{channel}.json`.
-///
-/// Each fetched manifest is kept at `updater/manifests/{channel}.json`. When
-/// the host cannot be reached, the kept copy is used, so an offline Home still
-/// reports what it last saw. A 404 is not a Release. The download goes through
-/// `curl` on the host, which the installer requires; the Updater links no TLS
-/// stack of its own.
 pub struct RemoteManifestHost {
     base_url: String,
     cache: DirectoryManifestHost,
@@ -86,7 +65,6 @@ impl RemoteManifestHost {
         }
     }
 
-    /// `NEMU_RELEASE_BASE_URL`, or the default install host.
     pub fn from_env(controller_dir: impl Into<PathBuf>) -> Self {
         let base = std::env::var("NEMU_RELEASE_BASE_URL")
             .ok()
@@ -148,27 +126,22 @@ impl ManifestHost for RemoteManifestHost {
     }
 }
 
-/// The release-signing public key the wrapper pins, when the Home has one.
 pub fn load_release_key(controller_dir: &Path) -> Option<VerifyingKey> {
     crate::wrapper::load_pin(controller_dir)
 }
 
-/// Roll back using the host adapters. The library call is still in-process.
 pub fn run_rollback(controller_dir: &Path) -> Result<(), crate::rollback::RollbackError> {
     with_host_env(controller_dir, |env| {
         crate::rollback::rollback(controller_dir, env)
     })
 }
 
-/// Install using the host adapters. The library call is still in-process.
 pub fn run_install(controller_dir: &Path, confirmed: Option<&str>) -> Result<(), InstallError> {
     with_host_env(controller_dir, |env| {
         install(controller_dir, env, confirmed)
     })
 }
 
-/// Switch channel using the host adapters. A newer Release is installed by
-/// `install`; an older one is only saved.
 pub fn run_switch_channel(
     controller_dir: &Path,
     channel: ReleaseChannel,
@@ -178,8 +151,6 @@ pub fn run_switch_channel(
     })
 }
 
-/// Runs `use_env` with the host adapters: manifests from the install host,
-/// the pinned release key, `docker compose`, Core health, and free space.
 pub fn with_host_env<T>(controller_dir: &Path, use_env: impl FnOnce(&InstallEnv<'_>) -> T) -> T {
     let manifests = RemoteManifestHost::from_env(controller_dir);
     let release_key = load_release_key(controller_dir);
@@ -198,7 +169,6 @@ pub fn with_host_env<T>(controller_dir: &Path, use_env: impl FnOnce(&InstallEnv<
     })
 }
 
-/// The host's wall clock.
 pub struct SystemClock;
 
 impl Clock for SystemClock {
@@ -235,7 +205,6 @@ impl FreeSpace for PosixFreeSpace {
         // SAFETY: `statvfs` is a plain C struct of integers, so all-zero bytes are a valid value.
         let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
         // SAFETY: `path` is a NUL-terminated C string that outlives the call, and `stat` is a
-        // valid, writable `statvfs`.
         let rc = unsafe { libc::statvfs(path.as_ptr(), &mut stat) };
         if rc != 0 {
             return Err(format!(
@@ -251,7 +220,6 @@ impl FreeSpace for PosixFreeSpace {
     }
 }
 
-/// Core's health endpoint, and the Log reader's socket beside it.
 pub struct HttpCoreHealth {
     url: String,
     log_reader_socket: PathBuf,
@@ -361,7 +329,6 @@ fn http_get(url: &str) -> Option<String> {
     Some(body.to_string())
 }
 
-/// `docker compose` in the Controller directory.
 pub struct DockerComposeRuntime {
     dir: PathBuf,
 }
@@ -554,8 +521,6 @@ fn systemctl(args: &[&str]) -> Result<(), String> {
     }
 }
 
-/// The Log reader is up when its socket answers anything: an empty request
-/// draws a refusal, which is enough.
 pub(crate) fn log_reader_answers(socket: &Path) -> bool {
     let Ok(mut stream) = UnixStream::connect(socket) else {
         return false;
@@ -587,9 +552,6 @@ fn compose_ps_rows(text: &str) -> Vec<serde_json::Value> {
         .collect()
 }
 
-/// The `com.docker.compose.config-hash` label from `docker compose ps`'s
-/// comma-joined labels. Other label values may contain commas; this one is
-/// hex.
 fn config_hash_label(labels: &str) -> Option<String> {
     labels
         .split(',')
@@ -598,8 +560,6 @@ fn config_hash_label(labels: &str) -> Option<String> {
         .filter(|hash| !hash.is_empty())
 }
 
-/// `docker compose config --hash '*'` prints one `service hash` per line,
-/// the same hash compose labels a container with when it creates it.
 fn parse_config_hashes(text: &str) -> Vec<(String, String)> {
     text.lines()
         .filter_map(|line| {
@@ -653,8 +613,6 @@ fn inspect_digest(image: &str) -> Result<String, String> {
     digest_from_reference(text.trim()).ok_or_else(|| format!("no digest for {image}"))
 }
 
-/// Stack files mounted into one compose service. The compose file itself is
-/// not a mount; a path has to appear in that service's block.
 pub(crate) fn mounted_stack_files(compose: &str, service: &str) -> Vec<String> {
     let block = service_block(compose, service);
     [
@@ -708,7 +666,6 @@ mod tests {
     use crate::HostBinary;
     use crate::install::ImagePull;
 
-    /// The unit `scripts/install.sh` writes for `binary` under `controller_dir`.
     fn installer_unit(binary: HostBinary, controller_dir: &str) -> String {
         let (unit_file, bin) = match binary {
             HostBinary::LogReader => ("${LOG_READER_UNIT_FILE}", "${LOG_READER_BIN}"),

@@ -26,7 +26,6 @@ beforeEach(() => {
     push.mockReset()
 })
 
-/** Morning light, which also turns the heater off, with a weekday condition. */
 function morningHome(options: { lanReachable?: boolean } = {}) {
     const controller = automationHome(options)
     const automation = controller.automations.create({

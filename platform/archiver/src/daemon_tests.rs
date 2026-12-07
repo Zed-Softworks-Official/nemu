@@ -15,7 +15,6 @@ use crate::database::Database;
 use crate::host::Host;
 use crate::keys::BackupPrivateKey;
 
-/// A database held in memory: its dump is its bytes.
 #[derive(Default)]
 struct MemoryDatabase {
     live: Mutex<Vec<u8>>,
@@ -110,7 +109,6 @@ impl Drop for World {
     }
 }
 
-/// The test Controller's identity secret.
 const IDENTITY: [u8; 32] = [21; 32];
 
 fn key() -> BackupPrivateKey {
@@ -123,7 +121,6 @@ fn send(stream: &mut UnixStream, value: Value) {
     stream.write_all(&line).unwrap();
 }
 
-/// Plays Core for one backup: acks each event and gathers the data.
 fn take_backup(world: &World, request: Value) -> (Vec<String>, Vec<u8>, Value) {
     let (mut core, archiver) = UnixStream::pair().unwrap();
     std::thread::scope(|scope| {
@@ -263,10 +260,8 @@ fn a_restore_with_the_wrong_generation_says_so_and_leaves_the_home() {
     assert!(target.runtime.log().is_empty());
 }
 
-/// NEM-477: Core hears `damaged` before the Home stops, not a rollback.
 #[test]
 fn a_damaged_restore_says_so_and_leaves_the_home() {
-    // Several chunks, so the damage is past the one opening the archive.
     let dump = vec![b'x'; 300_000];
     let source = World::new(&dump);
     let (_, mut archive, _) = take_backup(&source, backup_request(&key()));
@@ -326,7 +321,6 @@ fn a_ping_is_answered() {
     assert_eq!(line.trim(), r#"{"ok":true}"#);
 }
 
-/// Asks the Archiver one question and returns its one-line answer.
 fn ask(world: &World, request: Value) -> Value {
     let (core, archiver) = UnixStream::pair().unwrap();
     let mut writer = core.try_clone().unwrap();
@@ -353,15 +347,11 @@ fn the_header_names_the_backup_key_and_carries_its_recovery_key_wrap() {
         Some(BASE64.encode(b"wrapped to the Recovery Key").as_str())
     );
 
-    // A Home without a Recovery Key makes backups without a wrap.
     let (_, archive, _) = take_backup(&world, backup_request(&key()));
     let (header, _) = crate::archive::read_header(&mut archive.as_slice()).unwrap();
     assert_eq!(header.recovery_wrap, None);
 }
 
-/// A restore whose Core goes away once it is told the restore was accepted,
-/// as the real Core does when the Archiver stops it. Returns whether Core
-/// had sent the whole archive by then, and the events it read.
 fn restore_and_hang_up(world: &World, archive: &[u8]) -> (bool, Vec<Value>) {
     use std::sync::atomic::AtomicBool;
     let (core, archiver) = UnixStream::pair().unwrap();
@@ -401,7 +391,6 @@ fn restore_and_hang_up(world: &World, archive: &[u8]) -> (bool, Vec<Value>) {
         let whole = sent_all.load(Ordering::SeqCst);
         events.push(first.clone());
         if first["event"] == "accepted" {
-            // Core is stopped: the connection goes with it.
             core.shutdown(std::net::Shutdown::Both).unwrap();
         }
         job.join().unwrap();
@@ -425,7 +414,6 @@ fn a_streamed_restore_reads_the_whole_archive_and_says_so_before_core_stops() {
         whole,
         "the Archiver had the whole archive before Core stopped"
     );
-    // Core going away doesn't stop the restore.
     assert_eq!(
         *target.database.live.lock().unwrap(),
         b"COPY devices FROM stdin;\nlamp\n"
@@ -434,7 +422,6 @@ fn a_streamed_restore_reads_the_whole_archive_and_says_so_before_core_stops() {
         std::fs::read(target.dir.join("zigbee2mqtt/database.db")).unwrap(),
         big
     );
-    // Nothing of the archive stays on the disk.
     assert!(!target.dir.join("archiver/incoming-restore").exists());
 }
 
@@ -460,13 +447,9 @@ fn the_last_restore_outcome_is_kept_for_core_to_read_after_it_restarts() {
     assert_eq!(last["restore"]["state"], "restored", "{last}");
     assert_eq!(last["restore"]["platformVersion"], "0.4.10");
     assert_eq!(last["restore"]["migrated"], false);
-    // What the replaced Home handed over waits for the restored Core.
     assert_eq!(last["restore"]["carryOver"], "dG9tYnN0b25lcw==");
 }
 
-/// A stand-in for a Convex upload URL: takes one POST with a chunked body
-/// (as `curl -T -` sends a stream of unknown length), keeps the body and
-/// answers like Convex storage does.
 fn fake_upload_url() -> (String, std::thread::JoinHandle<(String, Vec<u8>)>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!(
@@ -542,8 +525,6 @@ fn an_uploaded_backup_hands_core_the_receipt_convex_answered_with() {
         done["backup"]["upload"],
         json!({ "storageId": "kg2storage" })
     );
-    // Convex records an upload's SHA-256, base64; Core names it to record
-    // the upload, which ties the storage ID to this Home (NEM-486).
     let digest = {
         use sha2::Digest;
         BASE64.encode(sha2::Sha256::digest(&uploaded))
@@ -559,8 +540,6 @@ fn an_uploaded_backup_hands_core_the_receipt_convex_answered_with() {
     );
 }
 
-/// S8: a restore refused because another one holds the host never touches
-/// the running restore's kept outcome and carry-over.
 #[test]
 fn a_refused_restore_keeps_the_running_restores_carry_over() {
     let source = World::new(b"dump");
@@ -583,8 +562,6 @@ fn a_refused_restore_keeps_the_running_restores_carry_over() {
     drop(held);
 }
 
-/// S7: a restore takes no more than a backup can be, before it stages a
-/// byte past that on the disk.
 #[test]
 fn a_restore_larger_than_any_backup_is_refused_while_it_streams() {
     let world = World::new(b"home");

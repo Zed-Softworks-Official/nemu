@@ -1,16 +1,3 @@
-//! Pairing handshakes on the handler (ADR-0039, ADR-0044): the messages a
-//! client with no Access grant yet sends, so they are not sealed. The
-//! First-Owner claim, Local pairing (an Owner's or a Member's new Access
-//! Client, and an accepted Invitation) and Recovery Key recovery are
-//! Presence checks: they run only on a Local link.
-//!
-//! What protects them is unchanged. A signed run starts with a nonce the
-//! Controller's identity key signs, and its pair request is sealed to the
-//! Controller and carries the Account's `nemu-pairing` token. A Recovery
-//! Key run is CPace; it starts with a signed start too, and its key exchange
-//! carries the token sealed to that start, so no handshake field a passive
-//! listener reads can be replayed into another run. The waiting Access Client reads its approval by ID,
-//! which is its credential. Bytes are base64url without padding.
 
 use serde::Deserialize;
 use serde_json::{Value as JsonValue, json};
@@ -34,17 +21,12 @@ use nemu_protocol::relay_error;
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
 enum Handshake {
-    /// A signed run, or a CPace run when it names a `secret`.
     #[serde(rename_all = "camelCase")]
     StartPairing {
         #[serde(default)]
         secret: Option<PairingSecret>,
     },
-    /// A signed run's sealed pair request.
     Pair { request: SealedPairRequest },
-    /// A CPace run's first message, with the Account's `nemu-pairing`
-    /// token sealed to the run's signed start. The Account is taken from the
-    /// token, never from the client.
     #[serde(rename_all = "camelCase")]
     ExchangePairingKeys {
         run_id: String,
@@ -57,20 +39,14 @@ enum Handshake {
     ConfirmPairing { run_id: String, tag_a: String },
     #[serde(rename_all = "camelCase")]
     GetApprovalStatus { approval_id: String },
-    /// Restore a Home (NEM-146) on an unclaimed Controller whose Claim
-    /// window is open, instead of the First-Owner claim. It takes a signed
-    /// run; the Backup key or Recovery Key comes sealed to it.
     #[serde(rename_all = "camelCase")]
     BeginHomeRestore {
         run_id: String,
         #[serde(default)]
         sealed_key: Option<SealedRestoreKey>,
-        /// The Owner confirms the Controller the backup came from is
-        /// retired (NEM-147).
         #[serde(default)]
         previous_controller_retired: bool,
     },
-    /// One piece of the backup file. The upload ID is the credential.
     #[serde(rename_all = "camelCase")]
     UploadHomeRestorePiece {
         upload_id: String,
@@ -79,29 +55,19 @@ enum Handshake {
         #[serde(default)]
         last: bool,
     },
-    /// How the last restore ended, while the Controller has no Home.
     GetHomeRestoreOutcome,
-    /// Restore a Home from a Cloud backup (NEM-462): as
-    /// [`Handshake::BeginHomeRestore`], but Core downloads the archive
-    /// itself from a grant Convex made for this Controller.
     #[serde(rename_all = "camelCase")]
     BeginHomeCloudRestore {
         run_id: String,
         #[serde(default)]
         sealed_key: Option<SealedRestoreKey>,
-        /// The Owner confirms the Controller the backup came from is
-        /// retired (NEM-147).
         #[serde(default)]
         previous_controller_retired: bool,
         download_url: String,
     },
-    /// A Cloud backup restore before the Archiver takes it, while the
-    /// Controller has no Home.
     GetHomeCloudRestoreProgress,
 }
 
-/// Handles one handshake message that arrived on `path`, and returns the
-/// reply. A handshake over the Relay is refused before it is read.
 pub(crate) async fn handle(state: &RelayState, path: RequestPath, message: &[u8]) -> JsonValue {
     if path.is_relay() {
         return error_message(

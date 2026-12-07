@@ -1,4 +1,3 @@
-/** The `bridge/devices` entry for a Device. */
 import type { BridgeDevice } from '@nemu/protocol'
 import type { AttributeSnapshot } from '../attributes.ts'
 import {
@@ -46,7 +45,6 @@ export function deviceDescriptor(
     }
 }
 
-/** A change to one of these changes the descriptor's `exposes`. */
 export function isLimitAttribute(cluster: number, attribute: number): boolean {
     if (cluster === CLUSTER_LEVEL_CONTROL)
         return attribute === ATTR_MIN_LEVEL || attribute === ATTR_MAX_LEVEL
@@ -62,14 +60,12 @@ function features(
 ): Feature[] {
     const { endpoint } = device
     const features = [STATE_FEATURE]
-    // A strip's outlets are on/off only.
     if (device.kind === 'strip') return features
     if (device.kind === 'light') {
         features.push(brightnessFeature(snapshot, endpoint))
         const colorTemp = colorTempFeature(snapshot, endpoint)
         if (colorTemp) features.push(colorTemp)
     } else if (
-        // A dimmable plug is a switch with a level.
         attr(snapshot, endpoint, CLUSTER_LEVEL_CONTROL, ATTR_CURRENT_LEVEL) !==
         undefined
     ) {
@@ -89,7 +85,6 @@ function numericFeature(property: string, min: number, max: number): Feature {
     }
 }
 
-/** A limit attribute as the Rust adapter reads it: an unsigned integer. */
 function limit(
     snapshot: AttributeSnapshot,
     endpoint: number,
@@ -102,7 +97,6 @@ function limit(
         : undefined
 }
 
-/** The level range. The optional limits default to the cluster's 0-254. */
 function brightnessFeature(
     snapshot: AttributeSnapshot,
     endpoint: number
@@ -116,7 +110,6 @@ function brightnessFeature(
     )
 }
 
-/** The color temperature range in mireds, when the Device reports both ends. */
 function colorTempFeature(
     snapshot: AttributeSnapshot,
     endpoint: number

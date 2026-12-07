@@ -7,8 +7,6 @@ import {
 } from './commissioning.ts'
 
 describe('classifyCommissionError', () => {
-    // The messages are the Rust adapter's Owner- or Member-facing text,
-    // unchanged.
     it('keeps the Rust adapter messages', () => {
         assert.equal(
             humanCommissionError('device attestation failed: PaaNotTrusted'),
@@ -33,7 +31,6 @@ describe('classifyCommissionError', () => {
     })
 
     it('gives the step and the message from one rule', () => {
-        // The step and the message used to disagree on a BTP handshake.
         assert.deepEqual(classifyCommissionError('BTP handshake failed'), {
             kind: 'pase_session',
             step: 'connecting',

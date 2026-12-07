@@ -19,7 +19,6 @@ import {
 } from './rust-adapter-archive.ts'
 import { rustFabricNodeIds } from './rust-fabric.ts'
 
-/** Matter TLV, enough to write a `matter-controller` 0.7 snapshot. */
 type Tlv =
     | { uint: number }
     | { bytes: number[] }
@@ -46,7 +45,6 @@ function tlv(value: Tlv, tag?: number): number[] {
     ]
 }
 
-/** A snapshot with one fabric, its commissioner (node 1) and these Devices. */
 function snapshot(nodeIds: number[]): Uint8Array {
     const key = { bytes: [1, 2, 3, 4] }
     return Uint8Array.from(
@@ -96,7 +94,6 @@ afterEach(() => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true })
 })
 
-/** A data dir as the Rust adapter left it: a plug (2), a light (3), a strip (4). */
 function rustDataDir(): string {
     const dir = mkdtempSync(join(tmpdir(), 'nemu-rust-data-'))
     dirs.push(dir)
@@ -175,7 +172,6 @@ describe('RustAdapterArchive', () => {
     it('announces them again after a crash before they were published', () => {
         const dir = rustDataDir()
         RustAdapterArchive.prepare(dir)
-        // matter.js started, then the process died before MQTT connected.
         mkdirSync(join(dir, 'matter'))
         assert.equal(RustAdapterArchive.prepare(dir).pendingDeviceIds.length, 4)
     })

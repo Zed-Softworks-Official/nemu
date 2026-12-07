@@ -6,8 +6,6 @@ use serde::Serialize;
 use nemu_home::events::ErrorBody;
 use nemu_home::{Error, ErrorKind};
 
-/// A domain [`Error`] on its way out as an HTTP response: the status comes
-/// from its [`ErrorKind`], the JSON body from its code, message and details.
 #[derive(Debug)]
 pub(crate) struct ApiError(Error);
 
@@ -35,7 +33,6 @@ impl IntoResponse for ApiError {
     }
 }
 
-/// The HTTP status for each kind of domain error.
 pub(crate) fn status_of(kind: ErrorKind) -> StatusCode {
     match kind {
         ErrorKind::BadRequest => StatusCode::BAD_REQUEST,

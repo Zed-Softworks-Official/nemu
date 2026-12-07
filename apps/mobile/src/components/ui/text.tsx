@@ -19,16 +19,6 @@ function fontFamilyFromClassName(className?: string): string {
         : manropeFamilyFromClassName(className)
 }
 
-/**
- * App text — Manrope, or the platform monospace family for `font-mono`.
- * Import this instead of react-native's Text.
- *
- * Weights (use either Tailwind weight or font-sans-*):
- * - default / font-normal → regular
- * - font-medium / font-sans-medium → medium
- * - font-semibold / font-sans-semibold → semibold
- * - font-bold / font-sans-bold → bold
- */
 export function Text({ className, style, ...props }: AppTextProps) {
     return (
         <RNText

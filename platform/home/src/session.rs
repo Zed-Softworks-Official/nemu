@@ -1,9 +1,3 @@
-//! The caller's Membership role and the Controller's features for the current
-//! session.
-//!
-//! Clients use the role and features only to decide what to show. Every operation still
-//! checks its own permission in Core (ADR-0005). LAN and Relay both call
-//! [`read_session`], so the answer cannot differ between them (ADR-0023).
 
 use serde::Serialize;
 
@@ -16,13 +10,9 @@ use crate::state::Home;
 #[serde(rename_all = "camelCase")]
 pub struct SessionResource {
     pub(crate) role: MembershipRole,
-    /// What this Controller supports beyond the baseline protocol. An older
-    /// Controller sends no list, which clients read as none, so they hide the
-    /// surfaces it can't serve.
     pub(crate) features: &'static [&'static str],
 }
 
-/// The features this Controller announces.
 const FEATURES: &[&str] = &["automations"];
 
 impl SessionResource {
@@ -34,8 +24,6 @@ impl SessionResource {
     }
 }
 
-/// Reports the calling Access Client's Membership role and the Controller's
-/// features.
 pub async fn read_session(state: &Home, auth: &AuthenticatedClient) -> Result<SessionResource> {
     let (_, role) = active_membership(&state.db, auth).await?;
     Ok(SessionResource::new(role))

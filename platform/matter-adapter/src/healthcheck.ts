@@ -1,11 +1,3 @@
-/**
- * The container's health check (Dockerfile HEALTHCHECK). It asks the running
- * adapter over MQTT, as Core does, so it fails when the adapter is wedged or
- * off the broker. It connects with its own client ID: reusing the adapter's
- * would disconnect the adapter.
- *
- *   node dist/healthcheck.js   exit 0 when the adapter answers within 4 s
- */
 import { randomUUID } from 'node:crypto'
 import mqtt from 'mqtt'
 import { configFromEnv } from './config.ts'
@@ -15,7 +7,6 @@ export interface HealthProbeTransport {
     onMessage(listener: (topic: string, payload: string) => void): void
 }
 
-/** True when `{base}/bridge/response/health/check` answers ok for `transaction`. */
 export function probeHealth(
     transport: HealthProbeTransport,
     base: string,

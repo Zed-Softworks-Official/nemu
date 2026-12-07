@@ -1,23 +1,3 @@
-/**
- * Seam 1 harness: Mosquitto, simulated matter.js Devices and the adapter under
- * test, driven only over MQTT and compared with the golden payloads.
- *
- *   node dist/cli.js            run and compare with the golden file
- *   node dist/cli.js --record   run and write the golden file
- *
- * The golden file was recorded from the Rust adapter, which NEM-121 deleted,
- * and is the frozen reference for the MQTT contract. Re-record it only for a
- * deliberate payload change, and review the diff step by step.
- *
- * MATTER_HARNESS_ADAPTER_CMD   shell command that starts the adapter
- *                              (default: the matter.js adapter's build)
- * MATTER_HARNESS_GOLDEN        golden file (default: golden/matter-mqtt.json)
- * MATTER_HARNESS_OUTPUT        where this run's normalised output is written
- * MATTER_HARNESS_MQTT_URL      use this broker instead of starting Mosquitto
- * MATTER_HARNESS_STEPS, MATTER_HARNESS_IGNORE_TOPICS,
- * MATTER_HARNESS_UNCHECKED_STEPS
- *                              check only part of the scenario (see scope.ts)
- */
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -98,7 +78,6 @@ async function main(): Promise<number> {
                 join(runDir, 'strip.log')
             ),
         }
-        // The strip starts in its own step, so earlier steps see no change.
         for (const device of [devices.plug, devices.light]) {
             await device.start()
         }

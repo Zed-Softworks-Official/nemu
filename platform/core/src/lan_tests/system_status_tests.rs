@@ -1,8 +1,3 @@
-//! Seam 1 (NEM-231 spec): the System status read through Core's HTTP router
-//! and its Relay handler, on a fake host and the System status clock.
-//!
-//! These tests need the isolated test PostgreSQL
-//! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
 
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
@@ -79,13 +74,10 @@ impl Household {
         self.host.update(change);
     }
 
-    /// One pass of Core's sampler.
     pub(super) async fn sample(&self) {
         nemu_home::system::tick(&self.home.state).await;
     }
 
-    /// Adds CPU ticks, `busy_percent` of them busy, moves the clock, and
-    /// samples.
     pub(super) async fn run_cpu(&self, busy_percent: u64, for_how_long: Duration) {
         self.add_cpu_ticks(100, 100 - busy_percent, for_how_long);
         self.sample().await;
@@ -112,8 +104,6 @@ fn reading(value: Value, unit: &str, level: &str) -> Value {
     json!({ "value": value, "unit": unit, "level": level })
 }
 
-/// PostgreSQL's own sizes move between two reads as it writes stats or
-/// vacuums, so comparisons of two reads leave their values out.
 fn without_database_sizes(mut body: Value) -> Value {
     for live in ["databaseSize", "historyUsage"] {
         assert!(body["storage"][live]["value"].is_u64(), "{live}: {body}");
@@ -448,7 +438,6 @@ async fn the_archiver_is_up_while_it_answers() {
     assert_eq!(report["level"], "ok");
 }
 
-/// An Updater that only answers the host clock's NTP synchronization.
 struct ClockUpdater(ClockSync);
 
 impl UpdaterControl for ClockUpdater {
@@ -493,8 +482,6 @@ async fn system_status_says_whether_the_controller_clock_is_trustworthy() {
     assert_eq!(household.status().await["trustworthyTime"], false);
 }
 
-/// NEM-480: once Convex says a restore retired this Controller instance,
-/// Core stops calling Convex, and System status says it was replaced.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_controller_a_restore_retired_stops_calling_convex_and_says_it_was_replaced() {
@@ -523,15 +510,12 @@ async fn a_controller_a_restore_retired_stops_calling_convex_and_says_it_was_rep
     };
     assert_eq!(service(&status, "convexLink")["status"], "down", "{status}");
     let calls = convex.all_calls();
-    // Longer than the Relay loop waits before it tries Convex again.
     tokio::time::sleep(StdDuration::from_secs(7)).await;
     assert_eq!(convex.all_calls(), calls);
     let member = status_with(&household.home, &household.member).await;
     assert_eq!(member["replaced"], true);
 }
 
-/// NEM-492: the Home keeps that its Controller was replaced, so after Core
-/// restarts it says so at once and calls Convex not even once more.
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_replaced_controller_stays_quiet_after_core_restarts() {
@@ -626,8 +610,6 @@ async fn over_relay(home: &Home, client: &Client) -> Value {
         .await
 }
 
-/// `action` sealed by `client` with `counter` and sent on `path`, and the
-/// opened reply.
 pub(super) async fn request_on(
     home: &Home,
     path: RequestPath,

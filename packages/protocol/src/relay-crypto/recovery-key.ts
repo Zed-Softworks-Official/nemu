@@ -1,18 +1,9 @@
-// The Recovery Key (ADR-0012, ADR-0050), the Access Client's side. Twin of
-// Core's `relay_crypto::recovery_key`; see that module for the design.
-//
-// The Access Client never keeps the Recovery Key. It reads one from the
-// First-Owner claim's pair reply to show it once, and turns one the Owner
-// types into its Owner-recovery derivation, the CPace password of Recovery
-// Key recovery. The Backup-wrap derivation is Core's alone.
-
 import { hkdf } from '@noble/hashes/hkdf.js'
 import { sha256 } from '@noble/hashes/sha2.js'
 
 import { lvCat, utf8Encode } from './bytes.ts'
 import { aeadOpen, aeadSeal, NONCE_LENGTH } from './hpke.ts'
 
-/** The Recovery Key's length in bytes. */
 export const RECOVERY_KEY_LENGTH = 20
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 const CHARS = (RECOVERY_KEY_LENGTH * 8) / 5
@@ -22,7 +13,6 @@ const SALT = utf8Encode('nemu-recovery-key-v1')
 export const OWNER_RECOVERY_INFO = utf8Encode(
     'nemu-recovery-key-owner-recovery-v1'
 )
-/** HPKE exporter context of the First-Owner claim's reply key. */
 export const FIRST_OWNER_EXPORT = utf8Encode('nemu-first-owner-recovery-key-v1')
 const FIRST_OWNER_LABEL = utf8Encode('nemu-first-owner-recovery-key-payload-v1')
 
@@ -33,11 +23,6 @@ export class RecoveryKeyError extends Error {
     }
 }
 
-/**
- * Reads a Recovery Key as an Owner types it: any case, with or without
- * hyphens and spaces, and `O`, `I` and `L` read as `0`, `1` and `1`.
- * Throws `RecoveryKeyError`.
- */
 export function parseRecoveryKey(text: string): Uint8Array {
     const out = new Uint8Array(RECOVERY_KEY_LENGTH)
     let bits = 0
@@ -69,7 +54,6 @@ export function parseRecoveryKey(text: string): Uint8Array {
     return out
 }
 
-/** `XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX`, as the Owner writes it down. */
 export function formatRecoveryKey(key: Uint8Array): string {
     if (key.length !== RECOVERY_KEY_LENGTH) throw new RecoveryKeyError()
     let chars = ''
@@ -91,10 +75,6 @@ export function formatRecoveryKey(key: Uint8Array): string {
     return groups.join('-')
 }
 
-/**
- * The Owner-recovery derivation of a typed Recovery Key: the CPace password
- * of Recovery Key recovery. Throws `RecoveryKeyError`.
- */
 export function ownerRecoverySecret(typed: string): Uint8Array {
     return hkdf(sha256, parseRecoveryKey(typed), SALT, OWNER_RECOVERY_INFO, 32)
 }
@@ -113,10 +93,6 @@ function firstOwnerAad(reply: FirstOwnerReply): Uint8Array {
     )
 }
 
-/**
- * Core's side of `openFirstOwnerRecoveryKey`, for fakes and the wire
- * vectors: the Recovery Key `typed` sealed under the reply key.
- */
 export function sealFirstOwnerRecoveryKey(
     input: FirstOwnerReply & { recoveryKey: string }
 ): Uint8Array {
@@ -128,11 +104,6 @@ export function sealFirstOwnerRecoveryKey(
     )
 }
 
-/**
- * Opens the Recovery Key a First-Owner claim's pair reply carries, under
- * the reply key exported from that pair request, and formats it to show.
- * Throws `HpkeError` when it doesn't open.
- */
 export function openFirstOwnerRecoveryKey(
     input: FirstOwnerReply & { sealed: Uint8Array }
 ): string {

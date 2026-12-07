@@ -47,7 +47,6 @@ const buttonTextVariants = cva('text-center font-sans-medium text-sm', {
 
 type ButtonVariant = NonNullable<VariantProps<typeof buttonVariants>['variant']>
 
-/** Dark-mode fallbacks — mobile is dark-only */
 const buttonTextFallback: Record<ButtonVariant, string> = {
     default: '#030303',
     outline: '#f0f2f5',
