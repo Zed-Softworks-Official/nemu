@@ -44,6 +44,7 @@ hmac = "0.13.0"
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["http1", "server-auto", "tokio"] }
 libc = "0.2"
+pq-sys = "0.7.5"
 rand = "0.10.2"
 reqwest = { version = "0.13.4", default-features = false, features = ["json", "rustls"] }
 ring = "0.17.14"

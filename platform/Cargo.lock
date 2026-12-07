@@ -66,6 +66,7 @@ dependencies = [
  "libc",
  "nemu-backup-format",
  "nemu-db",
+ "pq-sys",
  "rand 0.10.2",
  "serde",
  "serde_json",
@@ -2260,6 +2261,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pq-src"
+version = "0.3.15+libpq-19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08d29f57f03d6de963083c65bbe24f94353f6046bb206b0a1df4adbe1e4aeb8d"
+dependencies = [
+ "cc",
+]
+
+[[package]]
 name = "pq-sys"
 version = "0.7.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2267,6 +2277,7 @@ checksum = "574ddd6a267294433f140b02a726b0640c43cf7c6f717084684aaa3b285aba61"
 dependencies = [
  "libc",
  "pkg-config",
+ "pq-src",
  "vcpkg",
 ]
 
