@@ -91,6 +91,8 @@ pub(crate) fn insert_error(error: diesel::result::Error) -> AccessClientInsertEr
 }
 
 /// Whether an Access Client already holds either of these public keys.
+/// Only an approval request checks this before binding (`approvals::request`).
+#[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
 pub(crate) fn keys_in_use_on(
     conn: &mut PgConnection,
     signing_key: &[u8; 32],

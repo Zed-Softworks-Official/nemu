@@ -333,7 +333,7 @@ async fn a_pair_request_takes_its_run_so_a_replay_finds_none() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
-async fn a_members_new_access_client_waits_on_a_local_link_until_their_other_one_approves() {
+async fn a_members_new_access_client_pairs_on_a_local_link_without_an_approval() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let home = Home::new().await;
     home.member(Some("owner-1"), "owner@example.com", "owner", "active")
@@ -342,50 +342,25 @@ async fn a_members_new_access_client_waits_on_a_local_link_until_their_other_one
         .await;
     let laptop = pair(&home, 70, identity_body("member-1", "member@example.com")).await;
 
-    let waiting = try_pair_signed(&home, 71, &token("member-1", "member@example.com"))
+    // The Member's Account and LAN presence are the authority: the new
+    // phone gets its grant at once, with no approval request.
+    let phone = try_pair_signed(&home, 71, &token("member-1", "member@example.com"))
         .await
-        .err()
-        .unwrap();
-    assert_eq!(waiting["type"], "pairOutcome", "{waiting}");
-    assert_eq!(waiting["outcome"], "awaitingApproval", "{waiting}");
-    let approval_id = waiting["approvalId"].as_str().unwrap().to_string();
-    let status = json!({ "type": "getApprovalStatus", "approvalId": approval_id });
-    let pending = handshake(&home, status.clone()).await;
-    assert_eq!(pending["type"], "approvalStatus", "{pending}");
-    assert_eq!(pending["state"], "pending", "{pending}");
+        .unwrap_or_else(|reply| panic!("the Member's phone pairs at once: {reply}"));
+    assert_eq!(phone.membership_id, laptop.membership_id);
+    let grant = verify_grant(&phone.grant, CONTROLLER_ID, &phone.pinned.signing_key).unwrap();
+    assert_eq!(grant.access_client_id, phone.access_client_id);
+    assert_eq!(grant.membership_id, laptop.membership_id);
 
-    let decided = request_on(
+    let listed = request_on(
         &home,
         link(&home),
         &laptop,
         1,
-        json!({
-            "type": "decideAccessClientApproval",
-            "approvalId": approval_id,
-            "decision": "approve",
-        }),
+        json!({ "type": "listAccessClientApprovals" }),
     )
     .await;
-    assert_eq!(decided["type"], "accessClientApproval", "{decided}");
-
-    let approved = handshake(&home, status).await;
-    assert_eq!(approved["state"], "approved", "{approved}");
-    assert_eq!(approved["controllerId"], CONTROLLER_ID);
-    let signing_key = home
-        .state
-        .identity
-        .keypair
-        .signing_key
-        .verifying_key()
-        .to_bytes();
-    let grant = verify_grant(
-        approved["grant"].as_str().unwrap(),
-        CONTROLLER_ID,
-        &signing_key,
-    )
-    .unwrap();
-    assert_eq!(grant.access_client_id, approved["accessClientId"]);
-    assert_eq!(grant.membership_id, laptop.membership_id);
+    assert_eq!(listed["approvals"], json!([]), "{listed}");
 }
 
 /// The Recovery Key these tests keep, as the Owner types it.

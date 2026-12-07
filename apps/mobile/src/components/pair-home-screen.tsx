@@ -229,8 +229,7 @@ function PairingBody({
             return (
                 <Message>
                     This phone needs its own access to {homeName}. Pair it at
-                    home, on the Home network. Someone in {homeName} approves it
-                    with one tap.
+                    home, on the Home network. Your account is all it needs.
                 </Message>
             )
         case 'discovering':

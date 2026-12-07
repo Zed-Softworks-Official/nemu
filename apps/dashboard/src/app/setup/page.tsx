@@ -318,7 +318,7 @@ export default function SetupPage() {
         isSignedIn ? {} : 'skip'
     )
     // The Homes the Account belongs to. A Member's new browser pairs with
-    // one of them, which the Controller holds for approval; it is no claim.
+    // one of them on the Member's Account; it is no claim.
     const homes = useQuery(api.controllers.listMine, isSignedIn ? {} : 'skip')
 
     const [phase, setPhase] = useState<Phase>('discover')
@@ -462,7 +462,7 @@ export default function SetupPage() {
                 // the key its Controller ID derives from, this browser proves
                 // its Account with a `nemu-pairing` Clerk token. The Controller
                 // decides whether this claims a new Controller, accepts an
-                // Invitation or waits for a Member's approval.
+                // Invitation or pairs an Owner's or a Member's new browser.
                 pairOnLocalLink: async (link, staging, progress) => {
                     await pairOverLocalLink(link, {
                         ...progress,
@@ -571,8 +571,7 @@ export default function SetupPage() {
                     Pair this dashboard with your Nemu controller while you are
                     on your Home network. Signing in is all it takes: a new
                     controller becomes your Home, an invitation is accepted, and
-                    an Owner pairs right away. A Member's new browser waits for
-                    approval from another of their devices or an Owner.
+                    Owners and Members pair right away.
                 </p>
             </div>
 
@@ -651,9 +650,7 @@ export default function SetupPage() {
                             <p className="font-medium">{home.name}</p>
                             <p className="text-muted-foreground text-xs leading-relaxed">
                                 Pair this browser at home: join that home&apos;s
-                                Wi-Fi network, then pair. An Owner pairs right
-                                away; a Member&apos;s new browser waits for
-                                approval.
+                                Wi-Fi network, then pair. It pairs right away.
                             </p>
                             <Button
                                 disabled={!label.trim()}

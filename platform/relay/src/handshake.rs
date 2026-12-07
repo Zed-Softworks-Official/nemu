@@ -146,26 +146,17 @@ async fn run(state: &RelayState, handshake: Handshake) -> Result<JsonValue, Erro
         }
         Handshake::Pair { request } => {
             let run_id = run_id(&request.run_id)?;
-            Ok(match signed::pair(home, run_id, &request).await? {
-                PairOutcome::Paired {
-                    paired,
-                    recovery_key,
-                } => {
-                    let mut reply = paired_body(&paired);
-                    reply["type"] = json!("pairOutcome");
-                    reply["outcome"] = json!("paired");
-                    if let Some(sealed) = recovery_key {
-                        reply["recoveryKey"] = json!(b64url_encode(&sealed));
-                    }
-                    reply
-                }
-                PairOutcome::AwaitingApproval(created) => json!({
-                    "type": "pairOutcome",
-                    "outcome": "awaitingApproval",
-                    "approvalId": created.approval_id,
-                    "expiresAt": created.expires_at.to_rfc3339(),
-                }),
-            })
+            let PairOutcome {
+                paired,
+                recovery_key,
+            } = signed::pair(home, run_id, &request).await?;
+            let mut reply = paired_body(&paired);
+            reply["type"] = json!("pairOutcome");
+            reply["outcome"] = json!("paired");
+            if let Some(sealed) = recovery_key {
+                reply["recoveryKey"] = json!(b64url_encode(&sealed));
+            }
+            Ok(reply)
         }
         Handshake::ExchangePairingKeys {
             run_id: raw_run_id,
