@@ -14,11 +14,24 @@ import {
     dashboardBackupKeyStore,
     dashboardKeyStore,
 } from '~/lib/access-client-keys'
+import { CloudBackupConvexProvider } from '~/lib/cloud-backup-convex'
+import { cloudBackupConvexUrl } from '~/lib/cloud-backup-convex-url'
+import { DASHBOARD_CHANNEL } from '~/lib/dashboard-channel'
 import { localLinkSetupApi } from '~/lib/local-link'
 
-const convex = new ConvexReactClient(
-    env.NEXT_PUBLIC_CONVEX_URL.replace(/\/$/, '')
-)
+const convexUrl = env.NEXT_PUBLIC_CONVEX_URL.replace(/\/$/, '')
+const convex = new ConvexReactClient(convexUrl)
+
+// A Canary Home's Cloud backups are in production Convex (ADR-0045).
+const backupConvexUrl = cloudBackupConvexUrl({
+    channel: DASHBOARD_CHANNEL,
+    convexUrl,
+    override: env.NEXT_PUBLIC_CLOUD_BACKUP_CONVEX_URL,
+})
+const cloudBackupConvex =
+    backupConvexUrl === convexUrl
+        ? convex
+        : new ConvexReactClient(backupConvexUrl)
 
 // Sealed envelopes only (ADR-0001): RelayTransport seals every request with
 // this browser's Access Client keys.
@@ -31,11 +44,13 @@ const relayApi: RelayApi = {
 
 export function NemuProvider(props: { children: React.ReactNode }) {
     return (
-        <ConvexProviderWithClerk client={convex} useAuth={useAuth}>
-            <PairedControllerProvider>
-                {props.children}
-            </PairedControllerProvider>
-        </ConvexProviderWithClerk>
+        <CloudBackupConvexProvider client={cloudBackupConvex} main={convex}>
+            <ConvexProviderWithClerk client={convex} useAuth={useAuth}>
+                <PairedControllerProvider>
+                    {props.children}
+                </PairedControllerProvider>
+            </ConvexProviderWithClerk>
+        </CloudBackupConvexProvider>
     )
 }
 
