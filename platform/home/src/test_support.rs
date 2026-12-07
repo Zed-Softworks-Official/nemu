@@ -483,9 +483,24 @@ pub async fn set_access_client_last_seen(
 }
 
 /// Asks for approval of a new Access Client, `label`, for `user_id`'s
-/// Membership, as a new device of that Membership pairing at home does.
-/// Returns the approval ID.
+/// Membership, as a request made over the Relay will. Returns the approval
+/// ID.
 pub async fn request_approval(home: &Home, user_id: &str, label: &str, seed: u8) -> String {
+    try_request_approval(home, user_id, label, seed)
+        .await
+        .expect("the approval request is created")
+        .approval_id
+}
+
+/// [`request_approval`], returning the created request or Core's refusal.
+/// The new Access Client's keys come from `seed` as the Core fixture's
+/// `new_keys` makes them.
+pub async fn try_request_approval(
+    home: &Home,
+    user_id: &str,
+    label: &str,
+    seed: u8,
+) -> crate::error::Result<crate::pairing::approvals::CreatedApproval> {
     let member = crate::pairing::members::find_member_by_user_id(&home.db, user_id)
         .await
         .expect("read the Membership")
@@ -501,8 +516,7 @@ pub async fn request_approval(home: &Home, user_id: &str, label: &str, seed: u8)
         },
     )
     .await
-    .expect("the approval request is created")
-    .approval_id
+    .map_err(crate::error::Error::from)
 }
 
 /// Stores a full minute of readings at each of `at`, and a `wifi` status

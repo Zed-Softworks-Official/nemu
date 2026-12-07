@@ -1,7 +1,8 @@
 //! Access Client approval (ADR-0039, NEM-166), on a Local link and over the
-//! Relay: an existing Member's new Access Client asks for approval, waits on
-//! a Local link, and receives its Access grant once another
-//! Access Client of its Membership, or an Owner, approves.
+//! Relay: a request to pair a Member's new Access Client waits until another
+//! Access Client of its Membership, or an Owner, approves, then gives the new
+//! Access Client its Access grant. Pairing on a Local link needs no approval,
+//! so these tests create requests directly, as Relay pairing will.
 //!
 //! These tests need the isolated test PostgreSQL
 //! (`CAPABILITY_TEST_DATABASE_URL`), as the other database tests do.
@@ -11,12 +12,13 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::fixture::{CONTROLLER_ID, Client, Home, code, new_keys};
-use super::local_pairing_tests::{refused, seal, send, start, token};
+use super::local_pairing_tests::refused;
 use nemu_home::pairing::access_clients::{AccessClientInput, insert_access_client};
 use nemu_home::pairing::approvals::{APPROVAL_TTL, MAX_PENDING_PER_MEMBERSHIP};
 use nemu_home::relay_crypto::cpace::PartyKeys;
 use nemu_home::relay_crypto::grant::verify_grant;
 use nemu_home::relay_crypto::wire::b64url_decode;
+use nemu_home::test_support;
 
 /// An Access Client already paired to `member`.
 async fn approver(home: &Home, member: Uuid, seed: u8) -> Client {
@@ -80,28 +82,21 @@ struct Waiting {
     approval_id: String,
 }
 
-/// Pairs fresh keys for the Account; it must wait for approval.
-async fn request(home: &Home, seed: u8, user_id: &str, email: &str) -> Waiting {
-    try_request(home, seed, user_id, email).await.unwrap()
+/// Asks for approval of fresh keys for the Account, as a request made over
+/// the Relay will: pairing on a Local link needs none.
+async fn request(home: &Home, seed: u8, user_id: &str) -> Waiting {
+    try_request(home, seed, user_id).await.unwrap()
 }
 
-async fn try_request(home: &Home, seed: u8, user_id: &str, email: &str) -> Result<Waiting, String> {
+async fn try_request(home: &Home, seed: u8, user_id: &str) -> Result<Waiting, String> {
     let (signing, keys) = new_keys(seed);
-    let started = start(home).await;
-    let body = send(
-        home,
-        &seal(&started, &signing, &keys, &token(user_id, email)),
-    )
-    .await?;
-    assert_eq!(body["outcome"], "awaitingApproval");
-    assert!(body.get("grant").is_none(), "no grant before approval");
-    let approval_id = body["approvalId"].as_str().unwrap().to_string();
+    let created = test_support::try_request_approval(&home.state, user_id, "new phone", seed)
+        .await
+        .map_err(|error| error.code)?;
+    let approval_id = created.approval_id;
     // 256 random bits: the waiting client's only credential.
     assert_eq!(b64url_decode(&approval_id).unwrap().len(), 32);
-    let expires_at = chrono::DateTime::parse_from_rfc3339(body["expiresAt"].as_str().unwrap())
-        .unwrap()
-        .with_timezone(&chrono::Utc);
-    let ttl = expires_at - home.state.approvals.now();
+    let ttl = created.expires_at - home.state.approvals.now();
     assert!(ttl <= APPROVAL_TTL && ttl > APPROVAL_TTL - chrono::Duration::seconds(30));
     Ok(Waiting {
         signing,
@@ -211,7 +206,7 @@ async fn a_member_approves_their_new_access_client_over_lan() {
     let home = &household.home;
     let mut events = home.state.approvals.subscribe();
 
-    let waiting = request(home, 10, "member-1", "member@example.com").await;
+    let waiting = request(home, 10, "member-1").await;
     let pending = status(home, &waiting).await;
     assert_eq!(pending["state"], "pending");
     assert!(pending["expiresAt"].is_string());
@@ -307,7 +302,7 @@ async fn a_member_lists_and_approves_over_relay() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let household = household().await;
     let home = &household.home;
-    let waiting = request(home, 11, "member-1", "member@example.com").await;
+    let waiting = request(home, 11, "member-1").await;
     let relay = &household.member_client;
 
     let listed = home
@@ -358,14 +353,14 @@ async fn a_denied_request_and_an_expired_one_get_no_grant() {
     let home = &household.home;
     let approver = &household.member_client;
 
-    let denied = request(home, 12, "member-1", "member@example.com").await;
+    let denied = request(home, 12, "member-1").await;
     let body = decide(home, approver, &denied.approval_id, "deny")
         .await
         .unwrap();
     assert_eq!(body["state"], "denied");
     assert_eq!(status(home, &denied).await, json!({ "state": "denied" }));
 
-    let expiring = request(home, 13, "member-1", "member@example.com").await;
+    let expiring = request(home, 13, "member-1").await;
     home.state
         .approvals
         .advance(APPROVAL_TTL - chrono::Duration::seconds(1));
@@ -381,7 +376,7 @@ async fn a_denied_request_and_an_expired_one_get_no_grant() {
     );
 
     // Neither got an Access Client: fresh requests with the same keys work.
-    request(home, 12, "member-1", "member@example.com").await;
+    request(home, 12, "member-1").await;
 
     let records = home.audit_records().await;
     let denials = approval_records(&records, "approval_denied", household.member);
@@ -418,8 +413,8 @@ async fn an_owner_approves_for_a_member_who_cannot_decide_for_another() {
         .await;
     let other_client = approver(home, other, 3).await;
 
-    let waiting = request(home, 14, "member-1", "member@example.com").await;
-    let others_own = request(home, 15, "member-2", "other@example.com").await;
+    let waiting = request(home, 14, "member-1").await;
+    let others_own = request(home, 15, "member-2").await;
 
     // Another Membership neither sees nor decides it.
     let others = list(home, &other_client).await;
@@ -484,18 +479,16 @@ async fn a_membership_holds_at_most_three_pending_requests() {
 
     let mut pending = Vec::new();
     for seed in 0..MAX_PENDING_PER_MEMBERSHIP {
-        pending.push(request(home, 20 + seed as u8, "member-1", "member@example.com").await);
+        pending.push(request(home, 20 + seed as u8, "member-1").await);
     }
     assert_eq!(
-        try_request(home, 30, "member-1", "member@example.com")
-            .await
-            .err(),
+        try_request(home, 30, "member-1").await.err(),
         refused("too_many_pending_approvals")
     );
     // The limit is per Membership.
     home.member(Some("member-2"), "other@example.com", "member", "active")
         .await;
-    request(home, 31, "member-2", "other@example.com").await;
+    request(home, 31, "member-2").await;
 
     // Deciding one frees a slot, and so does expiry.
     decide(
@@ -506,16 +499,12 @@ async fn a_membership_holds_at_most_three_pending_requests() {
     )
     .await
     .unwrap();
-    request(home, 32, "member-1", "member@example.com").await;
-    assert!(
-        try_request(home, 33, "member-1", "member@example.com")
-            .await
-            .is_err()
-    );
+    request(home, 32, "member-1").await;
+    assert!(try_request(home, 33, "member-1").await.is_err());
     home.state
         .approvals
         .advance(APPROVAL_TTL + chrono::Duration::seconds(1));
-    request(home, 33, "member-1", "member@example.com").await;
+    request(home, 33, "member-1").await;
 }
 
 #[tokio::test]
@@ -523,7 +512,7 @@ async fn a_membership_holds_at_most_three_pending_requests() {
 async fn approvals_survive_a_restart() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let household = household().await;
-    let waiting = request(&household.home, 40, "member-1", "member@example.com").await;
+    let waiting = request(&household.home, 40, "member-1").await;
 
     // A new Core on the same database and keys.
     let mut state = super::fixture::app_state(household.home.state.db.clone());
