@@ -1,7 +1,9 @@
-//! Access Client approval (ADR-0039, NEM-166). An Account that already
-//! holds an active Membership pairs a new Access Client by asking for
-//! approval. Any Access Client of the same Membership can approve or deny,
-//! and so can any Owner, over LAN or Relay (`api::approvals`).
+//! Access Client approval (ADR-0039, NEM-166). A request asks to pair a new
+//! Access Client to an active Membership. Any Access Client of the same
+//! Membership can approve or deny, and so can any Owner, over LAN or Relay
+//! (`api::approvals`). Pairing on a Local link needs no approval: the
+//! Account and LAN presence are the authority. Approval is for a request
+//! made over the Relay, which Core does not accept yet.
 //!
 //! Requests are stored in PostgreSQL (`access_client_approvals`), so they
 //! survive a restart. Each is pending for [`APPROVAL_TTL`], then expires. A
@@ -159,6 +161,7 @@ impl From<AccessClientInsertError> for ApprovalError {
 }
 
 /// A new request: the requesting Membership and the new Access Client.
+#[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
 pub(crate) struct NewApproval<'a> {
     pub(crate) member: &'a Member,
     pub(crate) label: &'a str,
@@ -216,6 +219,7 @@ fn view(row: &Row, email: &str) -> AccessClientApproval {
     }
 }
 
+#[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
 fn new_approval_id() -> String {
     let mut bytes = [0u8; 32];
     rand::rng().fill_bytes(&mut bytes);
@@ -315,6 +319,10 @@ where
 }
 
 /// Creates a pending request for `new.member`, refusing a fourth one.
+// Pairing runs only on a Local link, where a Member pairs on their own
+// Account, so nothing creates approval requests yet. Pairing over the Relay
+// will, so the request path stays (ADR-0039).
+#[cfg_attr(not(any(test, feature = "test-support")), allow(dead_code))]
 pub(crate) async fn request(
     state: &Home,
     new: NewApproval<'_>,
