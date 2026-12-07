@@ -216,6 +216,23 @@ jobs:
       - name: Build the Archiver binary
         run: cargo build --release --locked --bin archiver --manifest-path platform/archiver/Cargo.toml
 
+      - name: Check the host binaries need only the C runtime
+        # They run straight on the host, which has no libpq or other extras:
+        # a missing library makes the service exit 127 on every start.
+        run: |
+          set -euo pipefail
+          status=0
+          for bin in updater log-reader archiver; do
+            extra="$(readelf -d "platform/target/release/$bin" \
+              | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' \
+              | grep -vE '^(libc|libm|libgcc_s|ld-linux-[a-z0-9_-]+)\.so\.[0-9]+$' || true)"
+            if [ -n "$extra" ]; then
+              echo "::error::$bin needs shared libraries the host lacks: $extra"
+              status=1
+            fi
+          done
+          exit "$status"
+
       - name: Upload the Archiver binary
         uses: actions/upload-artifact@v4
         with:
