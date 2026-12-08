@@ -437,9 +437,6 @@ struct MeteredHome {
 }
 
 impl MeteredHome {
-    /// A Home meter on the grid device and several contributors: a Device with
-    /// a measured counter and power, a Device with power only, a power strip
-    /// with two outlets, an idle counter, and series the breakdown ignores.
     async fn seed(home: &Home) -> Self {
         let seeded = Self {
             grid_power: Uuid::new_v4(),

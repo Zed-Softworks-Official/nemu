@@ -76,10 +76,8 @@ async fn the_ledger_broadcasts_each_final_command_outcome() {
     let _ledger = test_support::COMMAND_LEDGER.lock().await;
     let (home, publisher) = home_recording();
     let lamp = reporting_light(&home).await;
-    // Other tests sharing this database, such as Core's, can leave Commands
-    // pending. Settle them first, so this test's sweep only ends its own and
-    // their outcomes can't crowd the broadcast channel.
-    sweep(&home, Utc::now() + Duration::seconds(31))
+    let settle_commands_other_tests_left_pending = Utc::now() + Duration::seconds(31);
+    sweep(&home, settle_commands_other_tests_left_pending)
         .await
         .unwrap();
     let mut outcomes = home.command_outcomes.subscribe();
