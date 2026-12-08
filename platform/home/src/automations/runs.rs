@@ -243,7 +243,7 @@ pub async fn run_now_for_client(
     auth: &AuthenticatedClient,
     automation_id: Uuid,
 ) -> Result<AutomationRunReply> {
-    let member = require_active_member(home, auth).await?;
+    let member = require_active_member(auth)?;
     let automation = load(home, automation_id)
         .await?
         .ok_or_else(store::not_found)?;
@@ -287,7 +287,7 @@ pub async fn list_runs_for_client(
     cursor: Option<String>,
     limit: Option<RunsPageLimit>,
 ) -> Result<AutomationRunsPage> {
-    require_active_member(home, auth).await?;
+    require_active_member(auth)?;
     let after = cursor.as_deref().map(parse_cursor).transpose()?;
     let limit = i64::from(limit.map_or(MAX_RUNS_PAGE, |limit| limit.0));
     let (exists, rows) = interact(&home.db, move |conn| {

@@ -49,7 +49,7 @@ pub(crate) struct AutomationRow {
 }
 
 pub async fn list_for_client(home: &Home, auth: &AuthenticatedClient) -> Result<AutomationList> {
-    require_active_member(home, auth).await?;
+    require_active_member(auth)?;
     let (rows, last_runs) = interact(&home.db, |conn| {
         let rows = automations::table
             .select(AutomationRow::as_select())
@@ -92,7 +92,7 @@ pub async fn get_for_client(
     auth: &AuthenticatedClient,
     automation_id: Uuid,
 ) -> Result<AutomationReply> {
-    require_active_member(home, auth).await?;
+    require_active_member(auth)?;
     let row = interact(&home.db, move |conn| find(conn, automation_id)).await?;
     reply(home, row.ok_or_else(not_found)?).await
 }
@@ -102,10 +102,10 @@ pub async fn create_for_client(
     auth: &AuthenticatedClient,
     input: AutomationInput,
 ) -> Result<AutomationReply> {
-    let member = require_active_member(home, auth).await?;
+    let member = require_active_member(auth)?;
     let input = validated(home, input).await?;
     let actor = account_ref(&member);
-    let audit_actor = auth.user_id.clone();
+    let audit_actor = auth.user_id();
     let now = home.automations.now();
     let row = interact(&home.db, move |conn| {
         conn.transaction(|conn| {
@@ -155,11 +155,11 @@ pub async fn update_for_client(
     automation_id: Uuid,
     input: AutomationInput,
 ) -> Result<AutomationReply> {
-    let member = require_active_member(home, auth).await?;
+    let member = require_active_member(auth)?;
     get_existing(&home.db, automation_id).await?;
     let input = validated(home, input).await?;
     let actor = account_ref(&member);
-    let audit_actor = auth.user_id.clone();
+    let audit_actor = auth.user_id();
     let saved_at = home.automations.now();
     let row = interact(&home.db, move |conn| {
         conn.transaction(|conn| {
@@ -198,14 +198,14 @@ pub async fn set_enabled_for_client(
     automation_id: Uuid,
     enabled: bool,
 ) -> Result<AutomationReply> {
-    let member = require_active_member(home, auth).await?;
+    let member = require_active_member(auth)?;
     if enabled {
         let existing = get_existing(&home.db, automation_id).await?;
         let triggers: Vec<Trigger> = from_json(existing.triggers)?;
         check_can_run_again(home, &triggers).await?;
     }
     let actor = account_ref(&member);
-    let audit_actor = auth.user_id.clone();
+    let audit_actor = auth.user_id();
     let saved_at = home.automations.now();
     let row = interact(&home.db, move |conn| {
         conn.transaction(|conn| {
@@ -239,8 +239,8 @@ pub async fn delete_for_client(
     auth: &AuthenticatedClient,
     automation_id: Uuid,
 ) -> Result<AutomationDeleted> {
-    require_active_member(home, auth).await?;
-    let audit_actor = auth.user_id.clone();
+    require_active_member(auth)?;
+    let audit_actor = auth.user_id();
     interact(&home.db, move |conn| {
         conn.transaction(|conn| {
             let row = diesel::delete(automations::table.find(automation_id))

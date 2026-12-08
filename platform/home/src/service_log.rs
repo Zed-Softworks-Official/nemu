@@ -90,7 +90,7 @@ pub async fn read_service_log(
     auth: &AuthenticatedClient,
     request: ServiceLogRequest,
 ) -> Result<ServiceLogSnapshot> {
-    require_owner(home, auth).await?;
+    require_owner(auth)?;
     let service = LoggedService::of(request.service).ok_or_else(no_log)?;
     home.service_log
         .snapshot(service, request.since)
@@ -112,7 +112,7 @@ pub async fn start_service_log_tail(
     auth: &AuthenticatedClient,
     request: ServiceLogRequest,
 ) -> Result<LiveTail> {
-    require_owner(home, auth).await?;
+    require_owner(auth)?;
     let service = LoggedService::of(request.service).ok_or_else(no_log)?;
     let slot = std::sync::Arc::clone(&home.service_log_tail_slots)
         .try_acquire_owned()

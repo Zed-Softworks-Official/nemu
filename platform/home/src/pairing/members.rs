@@ -29,7 +29,6 @@ pub(crate) enum MembershipRole {
 pub(crate) enum MembershipRefusal {
     Unauthenticated,
     Inactive,
-    Internal(String),
 }
 
 impl From<MembershipRefusal> for Error {
@@ -43,7 +42,6 @@ impl From<MembershipRefusal> for Error {
             MembershipRefusal::Inactive => {
                 Error::forbidden("inactive_membership", "This Membership is not active")
             }
-            MembershipRefusal::Internal(message) => Error::internal(message),
         }
     }
 }
@@ -57,16 +55,12 @@ pub(crate) fn active_role(role: &str, status: &str) -> Result<MembershipRole, Me
     }
 }
 
-pub(crate) async fn active_membership(
-    pool: &DbPool,
+pub(crate) fn active_membership(
     auth: &AuthenticatedClient,
 ) -> Result<(Member, MembershipRole), MembershipRefusal> {
-    let Some(user_id) = auth.user_id.as_deref() else {
-        return Err(MembershipRefusal::Unauthenticated);
-    };
-    let member = find_member_by_user_id(pool, user_id)
-        .await
-        .map_err(MembershipRefusal::Internal)?
+    let member = auth
+        .membership()
+        .cloned()
         .ok_or(MembershipRefusal::Unauthenticated)?;
     let role = active_role(&member.role, &member.status)?;
     Ok((member, role))

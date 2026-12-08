@@ -9,8 +9,8 @@ use crate::error::{Error, Result};
 use crate::pairing::access_clients::list_access_clients;
 use crate::pairing::claim::{self, ClaimError, ClaimOutcome};
 use crate::pairing::members::{
-    activate_pending_member_on, delete_member, find_member_by_email, find_member_by_user_id,
-    get_member, insert_member, list_members, normalize_email,
+    activate_pending_member_on, delete_member, find_member_by_email, get_member, insert_member,
+    list_members, normalize_email,
 };
 use crate::state::Home;
 
@@ -50,7 +50,7 @@ pub async fn invite_member(
     auth: &AuthenticatedClient,
     email: &str,
 ) -> Result<MemberResource> {
-    require_owner(state, auth).await?;
+    require_owner(auth)?;
     let email =
         normalize_email(email).map_err(|message| Error::bad_request("invalid_email", message))?;
 
@@ -70,7 +70,7 @@ pub async fn invite_member(
         "pending",
         Some(AuditWrite {
             kind: AuditKind::MembershipChange,
-            actor_user_id: auth.user_id.clone(),
+            actor_user_id: auth.user_id(),
             summary: format!("invited {email}"),
             detail: serde_json::json!({ "action": "invite", "email": email, "role": "member" }),
         }),
@@ -92,15 +92,14 @@ pub async fn remove_member(
         .map_err(Error::internal)?
         .ok_or_else(|| Error::not_found("not_found", "Member not found"))?;
 
-    let actor = member_for_client(state, auth).await?;
+    let actor = auth.membership();
     let is_self = actor
-        .as_ref()
         .and_then(|member| member.user_id.as_deref())
         .is_some_and(|user_id| target.user_id.as_deref() == Some(user_id))
-        || actor.as_ref().is_some_and(|member| member.id == target.id);
+        || actor.is_some_and(|member| member.id == target.id);
 
     if !is_self {
-        require_owner(state, auth).await?;
+        require_owner(auth)?;
     }
 
     if target.role == "owner" {
@@ -165,7 +164,7 @@ pub async fn set_member_role(
     use crate::db::schema::members;
     use diesel::prelude::*;
 
-    let actor = require_owner(state, auth).await?;
+    let actor = require_owner(auth)?;
     let id = Uuid::parse_str(member_id)
         .map_err(|_| Error::bad_request("invalid_id", "member id must be a UUID"))?;
     if role != "owner" && role != "member" {
@@ -359,8 +358,8 @@ pub(crate) fn resolve_pairing_authority_on(
     Ok(PairingAuthority::InvitationAccepted(accepted))
 }
 
-pub async fn require_active_member(state: &Home, auth: &AuthenticatedClient) -> Result<Member> {
-    let member = member_for_client(state, auth).await?.ok_or_else(|| {
+pub fn require_active_member(auth: &AuthenticatedClient) -> Result<Member> {
+    let member = auth.membership().cloned().ok_or_else(|| {
         Error::forbidden(
             "bootstrap_required",
             "Link this dashboard to a household account first",
@@ -375,8 +374,8 @@ pub async fn require_active_member(state: &Home, auth: &AuthenticatedClient) -> 
     Ok(member)
 }
 
-pub async fn require_owner(state: &Home, auth: &AuthenticatedClient) -> Result<Member> {
-    let member = member_for_client(state, auth).await?.ok_or_else(|| {
+pub fn require_owner(auth: &AuthenticatedClient) -> Result<Member> {
+    let member = auth.membership().cloned().ok_or_else(|| {
         Error::forbidden(
             "bootstrap_required",
             "Link this dashboard to a household account first",
@@ -385,13 +384,4 @@ pub async fn require_owner(state: &Home, auth: &AuthenticatedClient) -> Result<M
     audit::authorize_read(&member.role, &member.status)
         .map_err(|_| Error::forbidden("owner_required", "Only the home owner can do that"))?;
     Ok(member)
-}
-
-async fn member_for_client(state: &Home, auth: &AuthenticatedClient) -> Result<Option<Member>> {
-    if let Some(user_id) = auth.user_id.as_deref() {
-        return find_member_by_user_id(&state.db, user_id)
-            .await
-            .map_err(Error::internal);
-    }
-    Ok(None)
 }
