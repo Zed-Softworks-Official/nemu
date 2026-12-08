@@ -49,7 +49,7 @@ pub(super) struct Household {
 
 pub(super) async fn household() -> Household {
     let host = Arc::new(FakeHost::new(healthy_host()));
-    let home = Home::on_host(host.clone()).await;
+    let home = Home::uncached_on_host(host.clone()).await;
     home.member(Some("owner-1"), "owner@example.com", "owner", "active")
         .await;
     home.member(Some("member-1"), "member@example.com", "member", "active")
