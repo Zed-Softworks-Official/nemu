@@ -1014,4 +1014,171 @@ mod tests {
             })
         );
     }
+
+    mod home_meter {
+        use std::collections::HashMap;
+
+        use serde_json::{Value, json};
+        use uuid::Uuid;
+
+        use nemu_home::caller::AuthenticatedClient;
+        use nemu_home::capabilities::home_meter::{
+            designate_for_client, read_designation_for_client,
+        };
+        use nemu_home::pairing::members::insert_member;
+        use nemu_home::test_support;
+
+        use super::super::{MqttState, Protocol, create_client, handle_capability_manifest};
+        use crate::{BridgeConfig, MqttConfig};
+
+        struct Meter {
+            state: MqttState,
+            owner: AuthenticatedClient,
+            external_id: String,
+            power: Uuid,
+            manifests: HashMap<String, nemu_home::capabilities::AdapterCapabilityManifest>,
+            reports: HashMap<String, nemu_home::capabilities::AdapterObservationReport>,
+        }
+
+        impl Meter {
+            async fn designated() -> Self {
+                let pool = test_support::test_pool();
+                test_support::clear_memberships(&pool).await;
+                let external_id = format!("meter-{}", Uuid::new_v4().simple());
+                let power = Uuid::new_v4();
+                test_support::execute_sql(
+                    &pool,
+                    format!(
+                        "DELETE FROM home_meter_designation_periods;
+                         INSERT INTO capability_identities (
+                             id, protocol, device_external_id, component_path, kind,
+                             physical_scope_kind, physical_scope_component_id
+                         ) VALUES ('{power}', 'matter', '{external_id}', '{{}}', 'power', 'device', '');"
+                    ),
+                )
+                .await;
+                let home = test_support::home(pool.clone(), "nemu_00000000a11ce5ee");
+                home.registry
+                    .upsert_from_join(&home, Protocol::Matter, &external_id, "Meter", None, None)
+                    .await
+                    .unwrap();
+                let member = insert_member(
+                    &pool,
+                    Some("user_owner"),
+                    "user_owner@example.com",
+                    None,
+                    "owner",
+                    "active",
+                    None,
+                )
+                .await
+                .unwrap();
+                let owner = AuthenticatedClient {
+                    access_client_id: Uuid::new_v4(),
+                    label: "phone".into(),
+                    member,
+                };
+                let (mqtt, _eventloop) = create_client(&MqttConfig {
+                    host: "127.0.0.1".into(),
+                    port: 1,
+                    client_id: "home-meter-test".into(),
+                    bridges: vec![BridgeConfig {
+                        protocol: Protocol::Matter,
+                        base_topic: "matter".into(),
+                    }],
+                });
+                designate_for_client(
+                    &home,
+                    &owner,
+                    serde_json::from_value(json!({ "powerCapabilityId": power })).unwrap(),
+                )
+                .await
+                .unwrap();
+                Self {
+                    state: MqttState { home, mqtt },
+                    owner,
+                    external_id,
+                    power,
+                    manifests: HashMap::new(),
+                    reports: HashMap::new(),
+                }
+            }
+
+            async fn designation(&self) -> Value {
+                let read = read_designation_for_client(&self.state, &self.owner)
+                    .await
+                    .unwrap();
+                serde_json::to_value(read).unwrap()["powerCapabilityId"].clone()
+            }
+
+            async fn receive(&mut self, payload: &str) {
+                handle_capability_manifest(
+                    &self.state,
+                    Protocol::Matter,
+                    &self.external_id.clone(),
+                    payload,
+                    &mut self.manifests,
+                    &mut self.reports,
+                )
+                .await
+                .unwrap();
+            }
+
+            fn manifest(&self) -> String {
+                let device = json!({ "protocol": "matter", "externalId": self.external_id });
+                json!({
+                    "schemaVersion": 1,
+                    "supportedObservationEnvelopeVersions": [],
+                    "device": device,
+                    "capabilities": [{
+                        "identity": {
+                            "device": device,
+                            "componentPath": [],
+                            "kind": "power",
+                            "physicalScope": { "kind": "device" },
+                        },
+                        "unit": "W",
+                        "directionality": "bidirectional",
+                        "constraintRevisions": [{
+                            "revisionId": "matter-electrical-v1",
+                            "declaredAt": "2026-01-01T00:00:00Z",
+                            "effectiveAt": "2026-01-01T00:00:00Z",
+                            "bounds": { "minimum": -1_000_000, "maximum": 1_000_000 },
+                            "resolution": 1,
+                            "scale": 3,
+                            "freshnessMs": 90_000,
+                            "historyAdmission": { "intervalMs": 60_000, "maximumObservations": 60 },
+                        }],
+                    }],
+                })
+                .to_string()
+            }
+        }
+
+        #[tokio::test]
+        #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+        async fn a_cleared_capability_manifest_clears_the_home_meter_designation_read() {
+            let _home = test_support::HOME_TABLES.lock().await;
+            let mut meter = Meter::designated().await;
+            assert_eq!(meter.designation().await, json!(meter.power));
+
+            meter.receive("").await;
+
+            assert_eq!(meter.designation().await, Value::Null);
+        }
+
+        #[tokio::test]
+        #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+        async fn a_returning_capability_manifest_restores_the_home_meter_designation_read() {
+            let _home = test_support::HOME_TABLES.lock().await;
+            let mut meter = Meter::designated().await;
+            meter.receive("").await;
+            assert_eq!(meter.designation().await, Value::Null);
+
+            let manifest = meter.manifest();
+            meter.receive(&manifest).await;
+
+            assert_eq!(meter.designation().await, json!(meter.power));
+        }
+    }
 }
