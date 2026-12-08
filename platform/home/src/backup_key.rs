@@ -1,4 +1,3 @@
-
 use diesel::PgConnection;
 use diesel::prelude::*;
 use rand::Rng;

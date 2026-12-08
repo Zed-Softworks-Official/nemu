@@ -1,4 +1,3 @@
-
 use diesel::{PgConnection, QueryResult};
 
 use crate::error::{Error, Result};

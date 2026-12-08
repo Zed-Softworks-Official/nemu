@@ -1,4 +1,3 @@
-
 use chrono::{DateTime, Utc};
 use serde_json::{Value as JsonValue, json};
 use tracing::warn;
@@ -12,9 +11,9 @@ use nemu_home::caller::AuthenticatedClient;
 pub use nemu_home::identity::{
     IDENTITY_EPOCH_SETTING, INITIAL_IDENTITY_EPOCH, current_identity_epoch,
 };
-use nemu_home::pairing::access_clients::{find_access_client, touch_access_client};
+use nemu_home::pairing::access_clients::touch_access_client;
 use nemu_home::pairing::outbox::ConvexDeployment;
-use nemu_home::pairing::tombstones::access_client_status;
+use nemu_home::pairing::tombstones::authenticate_access_client;
 use nemu_home::relay_crypto::envelope::{
     AccessClientStatus, RelayRejection, RequestHeader, RequestKeys, RequestPolicy, SealedRequest,
     SealedResponse, TOMBSTONED_ACCESS_CLIENT, UNKNOWN_ACCESS_CLIENT, open_request, reply_keys,
@@ -138,30 +137,20 @@ async fn lookup(
     state: &RelayState,
     access_client_id: &str,
 ) -> Result<(AccessClientStatus, Option<Caller>), String> {
-    let status = access_client_status(&state.home.db, access_client_id).await?;
-    let AccessClientStatus::Active { .. } = status else {
+    let (status, found) = authenticate_access_client(&state.home.db, access_client_id).await?;
+    let Some((access_client, member)) = found else {
         return Ok((status, None));
     };
-    let Ok(id) = Uuid::parse_str(access_client_id) else {
-        return Ok((AccessClientStatus::Unknown, None));
+    let caller = Caller {
+        id: access_client.id,
+        last_seen_at: access_client.last_seen_at,
+        auth: AuthenticatedClient {
+            access_client_id: access_client.id,
+            label: access_client.label,
+            user_id: member.user_id,
+        },
     };
-    let Some((access_client, member)) = find_access_client(&state.home.db, id).await? else {
-        return Ok((AccessClientStatus::Unknown, None));
-    };
-    let last_seen_at = access_client.last_seen_at;
-    let auth = AuthenticatedClient {
-        access_client_id: access_client.id,
-        label: access_client.label,
-        user_id: member.user_id,
-    };
-    Ok((
-        status,
-        Some(Caller {
-            auth,
-            id,
-            last_seen_at,
-        }),
-    ))
+    Ok((status, Some(caller)))
 }
 
 async fn run(

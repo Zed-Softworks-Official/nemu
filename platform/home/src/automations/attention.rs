@@ -1,4 +1,3 @@
-
 use chrono::{DateTime, Utc};
 use diesel::prelude::*;
 use serde::Serialize;
@@ -21,7 +20,9 @@ use crate::state::Home;
     rename_all_fields = "camelCase"
 )]
 pub enum AttentionItem {
-    SchedulesPaused { since: Option<DateTime<Utc>> },
+    SchedulesPaused {
+        since: Option<DateTime<Utc>>,
+    },
     RunFailed {
         automation_id: Uuid,
         automation_name: String,

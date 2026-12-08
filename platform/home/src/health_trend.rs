@@ -1,4 +1,3 @@
-
 mod journal;
 
 use std::collections::HashMap;

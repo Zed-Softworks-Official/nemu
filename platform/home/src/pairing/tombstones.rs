@@ -1,9 +1,11 @@
-
+use diesel::dsl::sql;
 use diesel::prelude::*;
+use diesel::sql_types::Bool;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::db::schema::{access_client_tombstones, access_clients};
+use crate::db::models::{AccessClient, Member};
+use crate::db::schema::{access_client_tombstones, access_clients, members};
 use crate::relay_crypto::envelope::AccessClientStatus;
 use crate::state::DbPool;
 
@@ -17,50 +19,76 @@ pub struct ArchivedAccessClientTombstone {
     pub revoked_at: chrono::DateTime<chrono::Utc>,
 }
 
-pub(crate) fn access_client_status_on(
+pub type AuthenticatedAccessClient = (AccessClientStatus, Option<(AccessClient, Member)>);
+
+pub(crate) fn authenticate_access_client_on(
     conn: &mut PgConnection,
     access_client_id: &str,
-) -> QueryResult<AccessClientStatus> {
+) -> QueryResult<AuthenticatedAccessClient> {
     let Ok(id) = Uuid::parse_str(access_client_id) else {
-        return Ok(AccessClientStatus::Unknown);
+        return Ok((AccessClientStatus::Unknown, None));
     };
-    let tombstoned = diesel::select(diesel::dsl::exists(
-        access_client_tombstones::table.find(id),
-    ))
-    .get_result::<bool>(conn)?;
+    let found = access_clients::table
+        .inner_join(members::table)
+        .filter(access_clients::id.eq(id))
+        .select((
+            AccessClient::as_select(),
+            Member::as_select(),
+            sql::<Bool>(
+                "EXISTS (SELECT 1 FROM access_client_tombstones t \
+                 WHERE t.access_client_id = access_clients.id \
+                 OR t.signing_key = access_clients.signing_key \
+                 OR t.encryption_key = access_clients.encryption_key)",
+            ),
+        ))
+        .first::<(AccessClient, Member, bool)>(conn)
+        .optional()?;
+    let Some((access_client, member, tombstoned)) = found else {
+        let tombstoned = diesel::select(diesel::dsl::exists(
+            access_client_tombstones::table.find(id),
+        ))
+        .get_result::<bool>(conn)?;
+        let status = if tombstoned {
+            AccessClientStatus::Tombstoned
+        } else {
+            AccessClientStatus::Unknown
+        };
+        return Ok((status, None));
+    };
     if tombstoned {
-        return Ok(AccessClientStatus::Tombstoned);
+        return Ok((AccessClientStatus::Tombstoned, None));
     }
-    let Some((signing_key, encryption_key)) = access_clients::table
-        .find(id)
-        .select((access_clients::signing_key, access_clients::encryption_key))
-        .first::<(Vec<u8>, Vec<u8>)>(conn)
-        .optional()?
-    else {
-        return Ok(AccessClientStatus::Unknown);
-    };
-    if keys_tombstoned_on(conn, &signing_key, &encryption_key)? {
-        return Ok(AccessClientStatus::Tombstoned);
+    match <[u8; 32]>::try_from(access_client.signing_key.as_slice()) {
+        Ok(signing_key) => Ok((
+            AccessClientStatus::Active { signing_key },
+            Some((access_client, member)),
+        )),
+        Err(_) => Ok((AccessClientStatus::Unknown, None)),
     }
-    match <[u8; 32]>::try_from(signing_key.as_slice()) {
-        Ok(signing_key) => Ok(AccessClientStatus::Active { signing_key }),
-        Err(_) => Ok(AccessClientStatus::Unknown),
-    }
+}
+
+pub async fn authenticate_access_client(
+    pool: &DbPool,
+    access_client_id: &str,
+) -> Result<AuthenticatedAccessClient, String> {
+    let access_client_id = access_client_id.to_string();
+    let conn = pool
+        .get()
+        .await
+        .map_err(|e| format!("db pool error: {e}"))?;
+    conn.interact(move |conn| authenticate_access_client_on(conn, &access_client_id))
+        .await
+        .map_err(|e| format!("db interact error: {e}"))?
+        .map_err(|e| format!("access client lookup failed: {e}"))
 }
 
 pub async fn access_client_status(
     pool: &DbPool,
     access_client_id: &str,
 ) -> Result<AccessClientStatus, String> {
-    let access_client_id = access_client_id.to_string();
-    let conn = pool
-        .get()
+    authenticate_access_client(pool, access_client_id)
         .await
-        .map_err(|e| format!("db pool error: {e}"))?;
-    conn.interact(move |conn| access_client_status_on(conn, &access_client_id))
-        .await
-        .map_err(|e| format!("db interact error: {e}"))?
-        .map_err(|e| format!("access client status lookup failed: {e}"))
+        .map(|(status, _)| status)
 }
 
 pub(crate) fn keys_tombstoned_on(

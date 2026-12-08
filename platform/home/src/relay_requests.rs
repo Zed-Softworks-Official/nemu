@@ -1,4 +1,3 @@
-
 use chrono::{DateTime, Duration, Utc};
 use diesel::prelude::*;
 use uuid::Uuid;
@@ -24,7 +23,6 @@ async fn interact<T: Send + 'static>(
         .map_err(|e| format!("db interact error: {e}"))?
         .map_err(|e| e.to_string())
 }
-
 
 pub async fn load_window(pool: &DbPool, access_client_id: Uuid) -> Result<ReplayWindow, String> {
     let row = interact(pool, move |conn| {
@@ -84,7 +82,6 @@ pub async fn accept_counter(
     })
     .await
 }
-
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Claim {

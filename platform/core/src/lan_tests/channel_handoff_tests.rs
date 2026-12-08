@@ -1,4 +1,3 @@
-
 use std::sync::Arc;
 
 use ed25519_dalek::SigningKey;

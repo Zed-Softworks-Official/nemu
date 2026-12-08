@@ -1,4 +1,3 @@
-
 pub(crate) fn install() {
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 }

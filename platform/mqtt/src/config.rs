@@ -1,4 +1,3 @@
-
 use nemu_home::devices::Protocol;
 
 #[derive(Debug, Clone)]
