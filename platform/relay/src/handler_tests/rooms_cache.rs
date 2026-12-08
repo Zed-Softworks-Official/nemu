@@ -209,6 +209,31 @@ async fn a_missed_invalidation_stops_cached_reads_until_the_cache_is_cleared() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_cache_write_that_lands_after_its_timeout_is_never_read() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let valkey = Arc::new(test_support::MemoryCache::default());
+    let port = valkey.clone();
+    let home = Home::configured(|home| home.cache = test_support::cache_over(port)).await;
+    let mut owner = home.client("user_owner", "owner", 1).await;
+    let kitchen = create_room(&home, &mut owner, "create", "Kitchen").await;
+
+    valkey.delay_writes();
+    assert_eq!(
+        sorted_room_names(&home, &mut owner, "slow-write").await,
+        ["Kitchen"]
+    );
+    rename_room(&home, &mut owner, "rename", &kitchen, "Galley").await;
+    valkey.heal();
+
+    assert_eq!(
+        sorted_room_names(&home, &mut owner, "after-landing").await,
+        ["Galley"],
+        "the late write holds the Room from before the rename"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn starting_core_clears_what_the_cache_held() {
     let _home = test_support::HOME_TABLES.lock().await;
     let valkey: Arc<dyn nemu_home::cache::HomeCache> =
