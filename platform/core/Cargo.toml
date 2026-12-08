@@ -22,6 +22,7 @@ dotenvy.workspace = true
 hex.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
+redis.workspace = true
 reqwest.workspace = true
 rustls = { version = "0.23.41", default-features = false, features = ["aws_lc_rs"] }
 serde.workspace = true

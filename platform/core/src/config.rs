@@ -8,6 +8,7 @@ use nemu_mqtt::{BridgeConfig, MqttConfig};
 #[derive(Debug, Clone)]
 pub struct Config {
     pub database_url: String,
+    pub valkey_url: Option<String>,
     pub listen_addr: String,
     pub mqtt_host: String,
     pub mqtt_port: u16,
@@ -30,6 +31,10 @@ impl Config {
         Self {
             database_url: env::var("DATABASE_URL")
                 .unwrap_or_else(|_| "postgres://nemu:nemu@localhost:5432/nemu".to_string()),
+            valkey_url: env::var("NEMU_VALKEY_URL")
+                .ok()
+                .map(|url| url.trim().to_string())
+                .filter(|url| !url.is_empty()),
             listen_addr: env::var("NEMU_LISTEN_ADDR")
                 .unwrap_or_else(|_| "0.0.0.0:6368".to_string()),
             mqtt_host: env::var("MQTT_HOST").unwrap_or_else(|_| "localhost".to_string()),
