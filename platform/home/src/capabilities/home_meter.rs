@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::audit::{self, AuditKind, AuditWrite};
+use crate::cache::CacheKey;
 use crate::caller::AuthenticatedClient;
 use crate::capabilities::CapabilityKind;
 use crate::members::require_owner;
@@ -108,7 +109,7 @@ impl DesignationSelection {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesignationPeriod {
     pub(crate) id: Uuid,
@@ -436,15 +437,20 @@ pub async fn read_designation_for_client(
 ) -> Result<Option<DesignationPeriod>, DesignationClientError> {
     let (role, status, _) = caller(auth)?;
     authorize(&role, &status, DesignationAccess::Read).map_err(DesignationClientError::Reject)?;
-    let conn = state
-        .db
-        .get()
+    state
+        .cache
+        .get_or_load(&CacheKey::home_meter_designation(), || async {
+            let conn = state
+                .db
+                .get()
+                .await
+                .map_err(|error| DesignationClientError::Database(error.to_string()))?;
+            conn.interact(load_open_period)
+                .await
+                .map_err(|error| DesignationClientError::Database(error.to_string()))?
+                .map_err(|error| DesignationClientError::Database(error.to_string()))
+        })
         .await
-        .map_err(|error| DesignationClientError::Database(error.to_string()))?;
-    conn.interact(load_open_period)
-        .await
-        .map_err(|error| DesignationClientError::Database(error.to_string()))?
-        .map_err(|error| DesignationClientError::Database(error.to_string()))
 }
 
 pub async fn designate_for_client(
@@ -462,42 +468,49 @@ pub async fn designate_for_client(
         .get()
         .await
         .map_err(|error| DesignationClientError::Database(error.to_string()))?;
-    conn.interact(move |conn| {
-        conn.transaction(|conn| {
-            let candidates = load_candidates(conn, &selection)?;
-            let open = load_open_period(conn)?;
-            let at = Utc::now();
-            let outcome = decide_designation(
-                &role,
-                &status,
-                &selection,
-                &candidates,
-                open.as_ref(),
-                at,
-                actor.clone(),
-            )
-            .map_err(StoreError::Reject)?;
-            match outcome {
-                DesignationOutcome::Unchanged => open.ok_or_else(|| {
-                    StoreError::Database(diesel::result::Error::RollbackTransaction)
-                }),
-                DesignationOutcome::Changed(commit) => {
-                    if let Some(closed) = &commit.closed {
-                        close_period(conn, closed)?;
+    let designated = conn
+        .interact(move |conn| {
+            conn.transaction(|conn| {
+                let candidates = load_candidates(conn, &selection)?;
+                let open = load_open_period(conn)?;
+                let at = Utc::now();
+                let outcome = decide_designation(
+                    &role,
+                    &status,
+                    &selection,
+                    &candidates,
+                    open.as_ref(),
+                    at,
+                    actor.clone(),
+                )
+                .map_err(StoreError::Reject)?;
+                match outcome {
+                    DesignationOutcome::Unchanged => open.ok_or_else(|| {
+                        StoreError::Database(diesel::result::Error::RollbackTransaction)
+                    }),
+                    DesignationOutcome::Changed(commit) => {
+                        if let Some(closed) = &commit.closed {
+                            close_period(conn, closed)?;
+                        }
+                        insert_period(conn, &commit.opened)?;
+                        audit::insert_on(conn, &commit.audit)?;
+                        Ok(commit.opened)
                     }
-                    insert_period(conn, &commit.opened)?;
-                    audit::insert_on(conn, &commit.audit)?;
-                    Ok(commit.opened)
                 }
-            }
+            })
         })
-    })
-    .await
-    .map_err(|error| DesignationClientError::Database(error.to_string()))?
-    .map_err(|error| match error {
-        StoreError::Reject(reject) => DesignationClientError::Reject(reject),
-        StoreError::Database(error) => DesignationClientError::Database(error.to_string()),
-    })
+        .await
+        .map_err(|error| DesignationClientError::Database(error.to_string()))?
+        .map_err(|error| match error {
+            StoreError::Reject(reject) => DesignationClientError::Reject(reject),
+            StoreError::Database(error) => DesignationClientError::Database(error.to_string()),
+        });
+    designation_changed(state).await;
+    designated
+}
+
+pub async fn designation_changed(state: &Home) {
+    state.cache.forget(CacheKey::home_meter_designation()).await;
 }
 
 enum StoreError {
