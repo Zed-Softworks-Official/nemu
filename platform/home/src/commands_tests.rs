@@ -46,12 +46,14 @@ fn settled(
     command_id: &str,
 ) -> Vec<FinalCommandOutcome> {
     let mut seen = Vec::new();
-    while let Ok(outcome) = outcomes.try_recv() {
-        if outcome.command_id == command_id {
-            seen.push(outcome);
+    loop {
+        match outcomes.try_recv() {
+            Ok(outcome) if outcome.command_id == command_id => seen.push(outcome),
+            Ok(_) => {}
+            Err(broadcast::error::TryRecvError::Empty) => return seen,
+            Err(error) => panic!("outcomes were lost before {command_id} settled: {error}"),
         }
     }
-    seen
 }
 
 fn outcome(
@@ -74,6 +76,12 @@ async fn the_ledger_broadcasts_each_final_command_outcome() {
     let _ledger = test_support::COMMAND_LEDGER.lock().await;
     let (home, publisher) = home_recording();
     let lamp = reporting_light(&home).await;
+    // Other tests sharing this database, such as Core's, can leave Commands
+    // pending. Settle them first, so this test's sweep only ends its own and
+    // their outcomes can't crowd the broadcast channel.
+    sweep(&home, Utc::now() + Duration::seconds(31))
+        .await
+        .unwrap();
     let mut outcomes = home.command_outcomes.subscribe();
 
     let confirmed = command_id("confirmed");
