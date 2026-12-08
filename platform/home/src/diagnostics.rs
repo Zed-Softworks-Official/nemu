@@ -176,8 +176,12 @@ fn ensure_partition(
         start.format("%Y-%m-%d %H:%M:%S+00"),
         end.format("%Y-%m-%d %H:%M:%S+00")
     );
-    diesel::sql_query(statement).execute(conn)?;
-    Ok(())
+    conn.transaction(|conn| {
+        diesel::sql_query("SELECT pg_advisory_xact_lock(hashtext('diagnostic_events_partitions'))")
+            .execute(conn)?;
+        diesel::sql_query(statement).execute(conn)?;
+        Ok(())
+    })
 }
 
 fn hour_start(received_at: DateTime<Utc>) -> DateTime<Utc> {
