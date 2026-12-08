@@ -1200,6 +1200,7 @@ pub async fn import_for_client(
         crate::cache::CacheKey::home_timezone(),
         crate::cache::CacheKey::home_location(),
         crate::cache::CacheKey::home_meter_designation(),
+        crate::cache::CacheKey::cloud_backup_status(),
     ] {
         state.cache.forget(restored).await;
     }
