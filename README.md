@@ -136,7 +136,7 @@ To run the Matter adapter too, use `pnpm infra:full`. It needs Linux for host ne
 | `pnpm fmt:rust` | Formats the Rust code |
 | `pnpm format` | Formats the TypeScript code |
 
-`pnpm test` does not run the Rust tests. Run `cargo test --workspace` in `platform/`, which covers Core's crates and the Updater. The database tests are ignored by default; `platform/core/scripts/verify-capability-migration.sh` runs them against a throwaway PostgreSQL: a local server when `initdb` is on the PATH, otherwise a `postgres:18-alpine` container that it removes on exit. The Matter adapter's MQTT parity suite is `pnpm --filter @nemu/matter-harness harness` (see [`platform/matter-harness`](platform/matter-harness)).
+`pnpm test` does not run the Rust tests. Run `cargo test --workspace` in `platform/`, which covers Core's crates and the Updater. The database tests are ignored by default; `platform/core/scripts/verify-capability-migration.sh` runs them against a throwaway PostgreSQL: a local server when `initdb` is on the PATH, otherwise a `postgres:18-alpine` container that it removes on exit. It also starts a throwaway `valkey/valkey` container for Core's Valkey cache tests (`CACHE_TEST_VALKEY_URL`), so it needs Docker. The Matter adapter's MQTT parity suite is `pnpm --filter @nemu/matter-harness harness` (see [`platform/matter-harness`](platform/matter-harness)).
 
 ## Find your way around
 
