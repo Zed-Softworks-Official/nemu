@@ -15,6 +15,7 @@ use crate::archiver_control::{
     last_restore, last_restore_from, restore_backup, take_backup,
 };
 use crate::backup_key::{self, BackupKeyHeader, SuppliedBackupKey};
+use crate::cache::CacheKey;
 use crate::caller::AuthenticatedClient;
 use crate::db::schema::local_backups;
 use crate::db_conn::query;
@@ -68,7 +69,7 @@ impl HomeBackups {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalBackupRecord {
     pub id: Uuid,
@@ -79,7 +80,7 @@ pub struct LocalBackupRecord {
     pub key_generation: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedBy {
     pub user_id: Option<String>,
@@ -197,30 +198,39 @@ async fn insert_record(home: &Home, record: LocalBackupRecord) -> Result<()> {
             .execute(conn)
             .map(|_| ())
     })
-    .await
+    .await?;
+    home.cache.forget(CacheKey::local_backups()).await;
+    Ok(())
 }
 
 pub async fn list_backups(home: &Home, auth: &AuthenticatedClient) -> Result<BackupList> {
     require_owner(auth)?;
-    let local_backups = query(home, |conn| {
-        local_backups::table
-            .select((
-                local_backups::id,
-                local_backups::created_at,
-                local_backups::saved_by_user_id,
-                local_backups::saved_by_email,
-                local_backups::bytes,
-                local_backups::platform_version,
-                local_backups::key_generation,
-            ))
-            .order((local_backups::created_at.desc(), local_backups::id))
-            .load::<RecordRow>(conn)
-    })
-    .await?
-    .into_iter()
-    .map(LocalBackupRecord::from)
-    .collect();
-    let key_generation = backup_key::current_public_key(&home.db)
+    let local_backups = home
+        .cache
+        .get_or_load(&CacheKey::local_backups(), || async {
+            Ok::<_, Error>(
+                query(home, |conn| {
+                    local_backups::table
+                        .select((
+                            local_backups::id,
+                            local_backups::created_at,
+                            local_backups::saved_by_user_id,
+                            local_backups::saved_by_email,
+                            local_backups::bytes,
+                            local_backups::platform_version,
+                            local_backups::key_generation,
+                        ))
+                        .order((local_backups::created_at.desc(), local_backups::id))
+                        .load::<RecordRow>(conn)
+                })
+                .await?
+                .into_iter()
+                .map(LocalBackupRecord::from)
+                .collect::<Vec<_>>(),
+            )
+        })
+        .await?;
+    let key_generation = backup_key::current_public_half(home)
         .await
         .map_err(Error::internal)?
         .map(|key| key.generation);
@@ -243,6 +253,7 @@ pub async fn delete_local_backup(
         diesel::delete(local_backups::table.find(id)).execute(conn)
     })
     .await?;
+    home.cache.forget(CacheKey::local_backups()).await;
     if deleted == 0 {
         return Err(not_found());
     }
@@ -934,7 +945,9 @@ async fn retired_epoch(home: &Home, controller_id: &str) -> Result<u64> {
 }
 
 pub async fn keep_after_restore(home: &Home) -> std::result::Result<(), String> {
-    keep_after_restore_on(&home.db, &home.archiver).await
+    let kept = keep_after_restore_on(&home.db, &home.archiver).await;
+    home.cache.forget_everything();
+    kept
 }
 
 pub async fn keep_after_restore_on(

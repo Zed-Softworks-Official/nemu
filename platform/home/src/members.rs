@@ -1,8 +1,9 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::account_proof::AccountIdentity;
 use crate::audit::{self, AuditKind, AuditWrite};
+use crate::cache::{CacheKey, Namespace};
 use crate::caller::AuthenticatedClient;
 use crate::db::models::Member;
 use crate::error::{Error, Result};
@@ -14,7 +15,7 @@ use crate::pairing::members::{
 };
 use crate::state::Home;
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct MemberResource {
     pub(crate) id: String,
@@ -41,8 +42,19 @@ impl From<&Member> for MemberResource {
 }
 
 pub async fn list_household_members(state: &Home) -> Result<Vec<MemberResource>> {
-    let members = list_members(&state.db).await.map_err(Error::internal)?;
-    Ok(members.iter().map(MemberResource::from).collect())
+    state
+        .cache
+        .get_or_load(&CacheKey::members(), || async {
+            let members = list_members(&state.db).await.map_err(Error::internal)?;
+            Ok(members.iter().map(MemberResource::from).collect())
+        })
+        .await
+}
+
+pub(crate) async fn memberships_changed(state: &Home) {
+    state.cache.forget(Namespace::Members).await;
+    state.cache.forget(Namespace::AccessClients).await;
+    state.cache.forget(CacheKey::backup_public_key()).await;
 }
 
 pub async fn invite_member(
@@ -77,6 +89,7 @@ pub async fn invite_member(
     )
     .await
     .map_err(Error::internal)?;
+    memberships_changed(state).await;
     Ok(MemberResource::from(&member))
 }
 
@@ -142,6 +155,7 @@ pub async fn remove_member(
     )
     .await
     .map_err(Error::internal)?;
+    memberships_changed(state).await;
     for access_client in access_clients {
         state.drop_access_client(access_client);
     }
@@ -230,6 +244,7 @@ pub async fn set_member_role(
         })
         .await
         .map_err(|e| Error::internal(format!("db interact error: {e}")))??;
+    memberships_changed(state).await;
     crate::backup_key::announce(state)
         .await
         .map_err(Error::internal)?;

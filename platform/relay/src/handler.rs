@@ -111,6 +111,11 @@ async fn handle(
         .is_none_or(|seen| now - seen >= LAST_SEEN_RESOLUTION)
     {
         touch_access_client(&state.home.db, caller.id, now).await?;
+        state
+            .home
+            .cache
+            .forget(nemu_home::cache::Namespace::AccessClients)
+            .await;
     }
 
     let reply = match dispatch::parse_action(&opened.plaintext, path) {

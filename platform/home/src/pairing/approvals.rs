@@ -553,6 +553,7 @@ pub(crate) async fn decide(
         Ok((decided.clone(), Some(decided)))
     })
     .await?;
+    crate::members::memberships_changed(state).await;
     Ok(decided)
 }
 
