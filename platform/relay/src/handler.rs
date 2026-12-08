@@ -19,6 +19,7 @@ use nemu_home::relay_crypto::envelope::{
     SealedResponse, TOMBSTONED_ACCESS_CLIENT, UNKNOWN_ACCESS_CLIENT, open_request, reply_keys,
     seal_response,
 };
+use nemu_home::relay_crypto::replay::ReplayWindow;
 use nemu_home::relay_requests::{self, Claim};
 use nemu_protocol::relay_error;
 
@@ -70,11 +71,7 @@ async fn handle(
     let identity_epoch = current_identity_epoch(&state.home).await?;
     let now_ms = u64::try_from(Utc::now().timestamp_millis()).unwrap_or(0);
 
-    let (status, caller) = lookup(state, &sealed.header.access_client_id).await?;
-    let window = match &caller {
-        Some(caller) => relay_requests::load_window(&state.home.db, caller.id).await?,
-        None => Default::default(),
-    };
+    let (status, caller, window) = lookup(state, &sealed.header.access_client_id).await?;
 
     let policy = RequestPolicy {
         controller_id: &state.home.identity.controller_id,
@@ -136,12 +133,9 @@ async fn handle(
 async fn lookup(
     state: &RelayState,
     access_client_id: &str,
-) -> Result<(AccessClientStatus, Option<Caller>), String> {
-    let (status, found) = authenticate_access_client(&state.home.db, access_client_id).await?;
-    let Some((access_client, member)) = found else {
-        return Ok((status, None));
-    };
-    let caller = Caller {
+) -> Result<(AccessClientStatus, Option<Caller>, ReplayWindow), String> {
+    let lookup = authenticate_access_client(&state.home.db, access_client_id).await?;
+    let caller = lookup.client.map(|(access_client, member)| Caller {
         id: access_client.id,
         last_seen_at: access_client.last_seen_at,
         auth: AuthenticatedClient {
@@ -149,8 +143,8 @@ async fn lookup(
             label: access_client.label,
             member,
         },
-    };
-    Ok((status, Some(caller)))
+    });
+    Ok((lookup.status, caller, lookup.window))
 }
 
 async fn run(

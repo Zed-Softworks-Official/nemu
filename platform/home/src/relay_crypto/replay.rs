@@ -15,6 +15,13 @@ pub(crate) enum ReplayRejection {
 }
 
 impl ReplayWindow {
+    pub(crate) fn stored(highest: i64, seen: i64) -> Self {
+        Self {
+            highest: highest as u64,
+            seen: seen as u64,
+        }
+    }
+
     pub(crate) fn accept(&self, counter: u64) -> Result<ReplayWindow, ReplayRejection> {
         if counter == 0 {
             return Err(ReplayRejection::OutsideWindow);
