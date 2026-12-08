@@ -8,9 +8,7 @@ pub use crate::open_links::LocalLinkId;
 use crate::state::RelayState;
 use crate::store;
 use nemu_home::caller::AuthenticatedClient;
-pub use nemu_home::identity::{
-    IDENTITY_EPOCH_SETTING, INITIAL_IDENTITY_EPOCH, current_identity_epoch,
-};
+pub use nemu_home::identity::{IDENTITY_EPOCH_SETTING, INITIAL_IDENTITY_EPOCH};
 use nemu_home::pairing::access_clients::touch_access_client;
 use nemu_home::pairing::outbox::ConvexDeployment;
 use nemu_home::pairing::tombstones::authenticate_access_client;
@@ -68,10 +66,10 @@ async fn handle(
     path: RequestPath,
     sealed: &SealedRequest,
 ) -> Result<Option<SealedResponse>, String> {
-    let identity_epoch = current_identity_epoch(&state.home).await?;
     let now_ms = u64::try_from(Utc::now().timestamp_millis()).unwrap_or(0);
 
-    let (status, caller, window) = lookup(state, &sealed.header.access_client_id).await?;
+    let (status, caller, window, identity_epoch) =
+        lookup(state, &sealed.header.access_client_id).await?;
 
     let policy = RequestPolicy {
         controller_id: &state.home.identity.controller_id,
@@ -138,7 +136,7 @@ async fn handle(
 async fn lookup(
     state: &RelayState,
     access_client_id: &str,
-) -> Result<(AccessClientStatus, Option<Caller>, ReplayWindow), String> {
+) -> Result<(AccessClientStatus, Option<Caller>, ReplayWindow, u64), String> {
     let lookup = authenticate_access_client(&state.home.db, access_client_id).await?;
     let caller = lookup.client.map(|(access_client, member)| Caller {
         id: access_client.id,
@@ -149,7 +147,7 @@ async fn lookup(
             member,
         },
     });
-    Ok((lookup.status, caller, lookup.window))
+    Ok((lookup.status, caller, lookup.window, lookup.identity_epoch))
 }
 
 async fn run(

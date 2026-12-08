@@ -120,10 +120,6 @@ impl CacheKey {
         Self::new(Namespace::AccessClients, "all")
     }
 
-    pub fn identity_epoch() -> Self {
-        Self::new(Namespace::Settings, "identity-epoch")
-    }
-
     pub fn home_timezone() -> Self {
         Self::new(Namespace::Settings, "home-timezone")
     }
