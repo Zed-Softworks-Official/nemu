@@ -16,6 +16,7 @@ use super::model::{
 use super::time_triggers;
 use super::validate::{self, Context, KnownDevice, MAX_AUTOMATIONS};
 use crate::audit::{self, AuditKind, AuditWrite};
+use crate::cache::{CacheKey, Namespace, Stale};
 use crate::caller::AuthenticatedClient;
 use crate::db::models::Member;
 use crate::db::schema::{automations, devices};
@@ -50,14 +51,18 @@ pub(crate) struct AutomationRow {
 
 pub async fn list_for_client(home: &Home, auth: &AuthenticatedClient) -> Result<AutomationList> {
     require_active_member(auth)?;
-    let (rows, last_runs) = interact(&home.db, |conn| {
-        let rows = automations::table
-            .select(AutomationRow::as_select())
-            .order((diesel::dsl::sql::<Varchar>("lower(name)"), automations::id))
-            .load::<AutomationRow>(conn)?;
-        Ok((rows, last_runs(conn)?))
-    })
-    .await?;
+    let (rows, last_runs) = home
+        .cache
+        .get_or_load(&CacheKey::automations(), || {
+            interact(&home.db, |conn| {
+                let rows = automations::table
+                    .select(AutomationRow::as_select())
+                    .order((diesel::dsl::sql::<Varchar>("lower(name)"), automations::id))
+                    .load::<AutomationRow>(conn)?;
+                Ok((rows, last_runs(conn)?))
+            })
+        })
+        .await?;
     let names = device_names(home).await;
     let mut last_runs = last_runs;
     let automations = rows
@@ -93,7 +98,12 @@ pub async fn get_for_client(
     automation_id: Uuid,
 ) -> Result<AutomationReply> {
     require_active_member(auth)?;
-    let row = interact(&home.db, move |conn| find(conn, automation_id)).await?;
+    let row = home
+        .cache
+        .get_or_load(&CacheKey::automation(automation_id), || {
+            interact(&home.db, move |conn| find(conn, automation_id))
+        })
+        .await?;
     reply(home, row.ok_or_else(not_found)?).await
 }
 
@@ -145,7 +155,7 @@ pub async fn create_for_client(
         )
         .with_details(Some(json!({ "limit": MAX_AUTOMATIONS })))
     })?;
-    announce(home, row.id, AutomationChange::Created);
+    changed(home, row.id, AutomationChange::Created).await;
     reply(home, row).await
 }
 
@@ -188,7 +198,7 @@ pub async fn update_for_client(
     })
     .await?
     .ok_or_else(not_found)?;
-    announce(home, row.id, AutomationChange::Updated);
+    changed(home, row.id, AutomationChange::Updated).await;
     reply(home, row).await
 }
 
@@ -230,7 +240,7 @@ pub async fn set_enabled_for_client(
     })
     .await?
     .ok_or_else(not_found)?;
-    announce(home, row.id, AutomationChange::Updated);
+    changed(home, row.id, AutomationChange::Updated).await;
     reply(home, row).await
 }
 
@@ -255,7 +265,10 @@ pub async fn delete_for_client(
     })
     .await?
     .ok_or_else(not_found)?;
-    announce(home, automation_id, AutomationChange::Deleted);
+    home.cache
+        .forget(Stale::automation_runs(automation_id))
+        .await;
+    changed(home, automation_id, AutomationChange::Deleted).await;
     Ok(AutomationDeleted { automation_id })
 }
 
@@ -355,11 +368,22 @@ pub(super) fn audit_record(actor: Option<String>, action: &str, row: &Automation
     }
 }
 
-fn announce(home: &Home, automation_id: Uuid, change: AutomationChange) {
-    home.emit(DeviceEvent::AutomationChanged {
-        automation_id,
-        change,
-    });
+pub(crate) async fn changed(home: &Home, automation_id: Uuid, change: AutomationChange) {
+    all_changed(home, [automation_id], change).await;
+}
+
+pub(crate) async fn all_changed(
+    home: &Home,
+    automation_ids: impl IntoIterator<Item = Uuid>,
+    change: AutomationChange,
+) {
+    forget(home).await;
+    for automation_id in automation_ids {
+        home.emit(DeviceEvent::AutomationChanged {
+            automation_id,
+            change,
+        });
+    }
 }
 
 async fn reply(home: &Home, row: AutomationRow) -> Result<AutomationReply> {
@@ -516,10 +540,19 @@ pub(crate) fn restore_on(
     Ok(outcome)
 }
 
-pub(crate) fn announce_restored(home: &Home, restored: &RestoredAutomations) {
-    for automation_id in &restored.added {
-        announce(home, *automation_id, AutomationChange::Created);
-    }
+pub(crate) async fn forget(home: &Home) {
+    home.cache.forget(Namespace::Automations).await;
+    home.cache.forget(Namespace::AutomationAttention).await;
+}
+
+pub(crate) async fn announce_restored(home: &Home, restored: &RestoredAutomations) {
+    home.cache.forget(Namespace::AutomationRuns).await;
+    all_changed(
+        home,
+        restored.added.iter().copied(),
+        AutomationChange::Created,
+    )
+    .await;
 }
 
 fn named_devices(row: &AutomationRow) -> Vec<RemovedDevice> {

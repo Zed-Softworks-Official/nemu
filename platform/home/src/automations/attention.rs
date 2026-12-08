@@ -1,12 +1,13 @@
 use chrono::{DateTime, Utc};
 use diesel::prelude::*;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 use uuid::Uuid;
 
 use super::model::{Condition, NeedsAttention, Trigger};
 use super::runs::{RunOutcome, SkipReason};
 use super::store::{from_json, interact};
+use crate::cache::CacheKey;
 use crate::caller::AuthenticatedClient;
 use crate::db::schema::{automation_runs as runs, automations};
 use crate::error::Result;
@@ -55,24 +56,28 @@ pub async fn attention_for_client(
     auth: &AuthenticatedClient,
 ) -> Result<AutomationAttention> {
     let member = require_active_member(auth)?;
-    let (rows, latest) = interact(&home.db, |conn| {
-        let rows = automations::table
-            .select((
-                automations::id,
-                automations::name,
-                automations::enabled,
-                automations::needs_attention,
-                automations::triggers,
-                automations::conditions,
-            ))
-            .order((
-                diesel::dsl::sql::<diesel::sql_types::Varchar>("lower(name)"),
-                automations::id,
-            ))
-            .load::<AutomationRow>(conn)?;
-        Ok((rows, latest_runs(conn)?))
-    })
-    .await?;
+    let (rows, latest) = home
+        .cache
+        .get_or_load(&CacheKey::automation_attention(), || {
+            interact(&home.db, |conn| {
+                let rows = automations::table
+                    .select((
+                        automations::id,
+                        automations::name,
+                        automations::enabled,
+                        automations::needs_attention,
+                        automations::triggers,
+                        automations::conditions,
+                    ))
+                    .order((
+                        diesel::dsl::sql::<diesel::sql_types::Varchar>("lower(name)"),
+                        automations::id,
+                    ))
+                    .load::<AutomationRow>(conn)?;
+                Ok((rows, latest_runs(conn)?))
+            })
+        })
+        .await?;
     let timezone = crate::home_timezone::read_at(&home.db, Utc::now())
         .await?
         .timezone;
@@ -114,7 +119,7 @@ pub async fn attention_for_client(
     Ok(AutomationAttention { items, timezone })
 }
 
-#[derive(Queryable)]
+#[derive(Queryable, Serialize, Deserialize)]
 struct AutomationRow {
     id: Uuid,
     name: String,
@@ -135,6 +140,7 @@ fn reads_clock(row: &AutomationRow) -> Result<bool> {
             .any(|condition| !matches!(condition, Condition::State { .. })))
 }
 
+#[derive(Serialize, Deserialize)]
 struct LatestRun {
     automation_id: Uuid,
     run_id: Uuid,
