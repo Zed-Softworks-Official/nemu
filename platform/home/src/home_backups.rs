@@ -1,4 +1,3 @@
-
 use std::io::Read;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -23,6 +22,7 @@ use crate::error::{Error, Result};
 use crate::members::require_owner;
 use crate::relay_crypto::wire::{b64url_decode, b64url_decode_32, b64url_encode};
 use crate::state::Home;
+use crate::updater_control;
 
 pub const PIECE_BYTES: usize = 4 * 1024 * 1024;
 const IDLE_LIMIT: Duration = Duration::from_secs(120);
@@ -155,7 +155,6 @@ impl RestoreKey {
     }
 }
 
-
 #[derive(Queryable)]
 struct RecordRow {
     id: Uuid,
@@ -249,7 +248,6 @@ pub async fn delete_local_backup(
     }
     Ok(id)
 }
-
 
 struct Download {
     id: Uuid,
@@ -423,7 +421,6 @@ fn watch_download(home: Home, id: Uuid) {
         }
     });
 }
-
 
 struct Upload {
     id: Uuid,
@@ -734,11 +731,9 @@ fn refuse_unknown_signer(home: &Home, header: &BackupKeyHeader) -> Result<()> {
 }
 
 async fn refuse_newer_release(home: &Home, platform_version: String) -> Result<()> {
-    let updater = home.updater.clone();
-    let installed = tokio::task::spawn_blocking(move || updater.status_check())
+    let installed = updater_control::check_status(&home.updater)
         .await
         .ok()
-        .and_then(|status| status.ok())
         .map(|status| status.platform_version);
     let newer = installed.is_some_and(|installed| {
         match (
@@ -1066,7 +1061,6 @@ pub fn archiver_error(error: &ArchiverError) -> Error {
 fn not_a_backup() -> Error {
     archiver_error(&ArchiverError::NotAnArchive)
 }
-
 
 fn read_header(prefix: &[u8]) -> Result<Option<(BackupKeyHeader, String)>> {
     use nemu_backup_format::ArchiveError;
