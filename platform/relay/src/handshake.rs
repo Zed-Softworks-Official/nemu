@@ -1,4 +1,3 @@
-
 use serde::Deserialize;
 use serde_json::{Value as JsonValue, json};
 use uuid::Uuid;
@@ -26,7 +25,9 @@ enum Handshake {
         #[serde(default)]
         secret: Option<PairingSecret>,
     },
-    Pair { request: SealedPairRequest },
+    Pair {
+        request: SealedPairRequest,
+    },
     #[serde(rename_all = "camelCase")]
     ExchangePairingKeys {
         run_id: String,
@@ -36,9 +37,14 @@ enum Handshake {
         sealed_token: SealedRecoveryToken,
     },
     #[serde(rename_all = "camelCase")]
-    ConfirmPairing { run_id: String, tag_a: String },
+    ConfirmPairing {
+        run_id: String,
+        tag_a: String,
+    },
     #[serde(rename_all = "camelCase")]
-    GetApprovalStatus { approval_id: String },
+    GetApprovalStatus {
+        approval_id: String,
+    },
     #[serde(rename_all = "camelCase")]
     BeginHomeRestore {
         run_id: String,

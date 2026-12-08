@@ -1,4 +1,3 @@
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -77,7 +76,6 @@ fn open(client: &Client, sent: &Sent, message: &[u8]) -> Value {
     .unwrap();
     serde_json::from_slice(&plaintext).unwrap()
 }
-
 
 async fn serve_core(home: &Home) -> std::net::SocketAddr {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -249,7 +247,6 @@ where
         .into_data()
         .to_vec()
 }
-
 
 fn loopback_links(home: &Home, config: EndpointConfig) -> LocalLinks {
     LocalLinks::new(
@@ -599,7 +596,6 @@ async fn the_updater_link_is_set_up_through_core_which_signs_the_updaters_answer
     to_updater.send(br#"{"type":"status"}"#).await;
     assert_eq!(to_updater.recv().await, UPDATING.as_bytes());
 }
-
 
 const LAST: u8 = 1;
 const MORE: u8 = 0;

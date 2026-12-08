@@ -1,4 +1,3 @@
-
 use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, KeyInit as AeadKeyInit, Nonce};
 use curve25519_dalek::montgomery::MontgomeryPoint;

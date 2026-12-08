@@ -1,4 +1,3 @@
-
 #![expect(
     clippy::redundant_field_names,
     reason = "diesel 2.3 QueryableByName derive expands `field: field`; fixed in diesel 2.4"

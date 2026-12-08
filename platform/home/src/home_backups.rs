@@ -1,4 +1,3 @@
-
 use std::io::Read;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -155,7 +154,6 @@ impl RestoreKey {
     }
 }
 
-
 #[derive(Queryable)]
 struct RecordRow {
     id: Uuid,
@@ -249,7 +247,6 @@ pub async fn delete_local_backup(
     }
     Ok(id)
 }
-
 
 struct Download {
     id: Uuid,
@@ -423,7 +420,6 @@ fn watch_download(home: Home, id: Uuid) {
         }
     });
 }
-
 
 struct Upload {
     id: Uuid,
@@ -1066,7 +1062,6 @@ pub fn archiver_error(error: &ArchiverError) -> Error {
 fn not_a_backup() -> Error {
     archiver_error(&ArchiverError::NotAnArchive)
 }
-
 
 fn read_header(prefix: &[u8]) -> Result<Option<(BackupKeyHeader, String)>> {
     use nemu_backup_format::ArchiveError;

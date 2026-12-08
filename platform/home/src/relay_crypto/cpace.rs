@@ -1,4 +1,3 @@
-
 use curve25519_dalek::ristretto::{CompressedRistretto, RistrettoPoint};
 use curve25519_dalek::scalar::Scalar;
 use curve25519_dalek::traits::IsIdentity;
@@ -26,7 +25,6 @@ pub enum CpaceError {
     #[error("confirmation_failed")]
     ConfirmationFailed,
 }
-
 
 pub(crate) fn generator_string(prs: &[u8], ci: &[u8], sid: &[u8]) -> Vec<u8> {
     let len_zpad = S_IN_BYTES.saturating_sub(prepend_len_size(prs) + prepend_len_size(DSI) + 1);
@@ -97,7 +95,6 @@ pub(crate) fn confirmation_tag(sid: &[u8], isk: &[u8; 64], y: &[u8], ad: &[u8]) 
     mac.update(&lv_cat(&[y, ad]));
     mac.finalize().into_bytes().into()
 }
-
 
 #[derive(Debug, Clone, Copy)]
 pub struct PairingContext<'a> {

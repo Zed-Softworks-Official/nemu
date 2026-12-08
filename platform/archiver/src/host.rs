@@ -1,4 +1,3 @@
-
 use std::path::Path;
 
 use updater::{Clock, ContainerRuntime, CoreHealth};
