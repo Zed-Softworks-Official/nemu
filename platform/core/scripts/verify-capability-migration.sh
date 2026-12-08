@@ -112,6 +112,7 @@ cargo test --locked -p nemu-home -- --ignored
 # The Diagnostic tests leave partitions behind; regenerating must ignore them.
 diesel print-schema | diff -u src/schema.rs -
 cargo test --locked -p nemu-relay -- --ignored
+cargo test --locked -p nemu-mqtt -- --ignored
 cargo test --locked -p nemu -- --ignored
 # The Archiver dumps and loads the Home with the local pg_dump and psql, which
 # need the server's major version.

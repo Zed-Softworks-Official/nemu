@@ -32,6 +32,7 @@ async fn empty_home() -> DbPool {
     test_support::clear_rooms(&pool).await;
     test_support::clear_health_trend(&pool).await;
     test_support::clear_automations(&pool).await;
+    test_support::clear_cloud_backup_schedule(&pool).await;
     pool
 }
 

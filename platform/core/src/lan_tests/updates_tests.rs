@@ -737,6 +737,25 @@ async fn a_system_status_read_on_canary_registers_with_the_canary_convex() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_health_sample_on_canary_registers_with_the_canary_convex_without_a_system_status_read() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let switching = switching(naming_the_canary_convex).await;
+    switching.updater.now_on("canary");
+
+    nemu_home::system::tick(&switching.home.state).await;
+
+    eventually("the Canary registration", || {
+        switching.clouds.canary.registered()
+            && switching
+                .clouds
+                .canary
+                .holds_membership(&switching.owner.membership_id)
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_release_status_read_on_stable_leaves_the_canary_convex() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let switching = switching(naming_the_canary_convex).await;

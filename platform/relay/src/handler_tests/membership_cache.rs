@@ -464,3 +464,98 @@ async fn the_home_meter_is_designated_and_read_while_the_cache_is_down() {
     let home = Home::configured(|home| home.cache = test_support::down_cache()).await;
     the_home_meter_is_read_after_each_designation(&home).await;
 }
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_approved_access_client_is_listed_on_the_next_read_while_the_cache_is_warm() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut owner = home.client("user_owner", "owner", 1).await;
+    let member = home.client("user_member", "member", 2).await;
+    let labels = |listed: &[Value]| {
+        let mut labels: Vec<String> = listed
+            .iter()
+            .map(|access_client| access_client["label"].as_str().unwrap().to_string())
+            .collect();
+        labels.sort();
+        labels
+    };
+    assert_eq!(
+        access_client_ids(&home, &mut owner).await,
+        sorted(&[&owner.id, &member.id])
+    );
+    let approval =
+        test_support::request_approval(&home.state().home, "user_member", "tablet", 7).await;
+
+    let approved = ask(
+        &home,
+        &mut owner,
+        json!({
+            "type": "decideAccessClientApproval",
+            "approvalId": approval,
+            "decision": "approve",
+        }),
+    )
+    .await;
+    assert_eq!(approved["approval"]["state"], "approved", "{approved}");
+
+    assert_eq!(
+        labels(&access_clients(&home, &mut owner).await),
+        ["phone", "phone", "tablet"]
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn removing_the_home_meter_device_clears_the_designation_on_the_next_read() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::with_commands(Arc::new(RecordingMatter::default())).await;
+    let external_id = format!("0xmeter{}", Uuid::new_v4().simple());
+    let device = home
+        .state()
+        .home
+        .registry
+        .upsert_from_join(
+            &home.state().home,
+            nemu_home::devices::Protocol::Zigbee,
+            &external_id,
+            "Grid meter",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    let meter = Uuid::new_v4();
+    test_support::execute_sql(
+        &home.state().home.db,
+        format!(
+            "DELETE FROM home_meter_designation_periods;
+             INSERT INTO capability_identities (
+                 id, protocol, device_external_id, component_path, kind,
+                 physical_scope_kind, physical_scope_component_id
+             ) VALUES ('{meter}', 'zigbee', '{external_id}', '{{}}', 'power', 'device', '');"
+        ),
+    )
+    .await;
+    let mut owner = home.client("user_owner", "owner", 1).await;
+    let designation = async |owner: &mut Client| {
+        let read = ask(&home, owner, json!({ "type": "getHomeMeterDesignation" })).await;
+        read["designation"]["powerCapabilityId"].clone()
+    };
+    ok(&ask(
+        &home,
+        &mut owner,
+        json!({ "type": "designateHomeMeter", "powerCapabilityId": meter }),
+    )
+    .await);
+    assert_eq!(designation(&mut owner).await, json!(meter));
+
+    ok(&ask(
+        &home,
+        &mut owner,
+        json!({ "type": "removeDevice", "deviceId": device.id }),
+    )
+    .await);
+
+    assert_eq!(designation(&mut owner).await, Value::Null);
+}

@@ -16,6 +16,9 @@ tokio.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 
+[dev-dependencies]
+nemu-home = { workspace = true, features = ["test-support"] }
+
 [lints.rust]
 # Crate internals are crate-private; a `pub` must be reachable from the root.
 unreachable_pub = "warn"
