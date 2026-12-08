@@ -68,6 +68,7 @@ pub async fn set_for_client(
     home.cache.forget(CacheKey::home_timezone()).await;
     if changed {
         home.cache.forget(crate::cache::Namespace::History).await;
+        home.cache.forget(CacheKey::cloud_backup_status()).await;
         home.emit(DeviceEvent::HomeTimezoneChanged);
     }
     Ok(timezone)
