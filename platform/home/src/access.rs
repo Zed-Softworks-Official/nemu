@@ -154,15 +154,9 @@ pub async fn revoke_current(state: &Home, caller: &AuthenticatedClient) -> Resul
         caller.access_client_id,
         &caller.label,
     ));
-    let deleted = delete_access_client(
-        &state.db,
-        &state.identity.controller_id,
-        caller.access_client_id,
-        audit,
-    )
-    .await
-    .map_err(Error::internal)?;
-    crate::members::memberships_changed(state).await;
+    let deleted = delete_access_client(state, caller.access_client_id, audit)
+        .await
+        .map_err(Error::internal)?;
     state.drop_access_client(caller.access_client_id);
     crate::backup_key::announce(state)
         .await
