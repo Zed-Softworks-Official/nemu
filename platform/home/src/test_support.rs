@@ -200,11 +200,13 @@ impl ServiceLogReader for MissingLogReader {
     }
 }
 
+type Stored = (Vec<u8>, std::time::Instant);
+
 #[derive(Debug, Default)]
 pub struct MemoryCache {
-    values: std::sync::Mutex<std::collections::HashMap<String, (Vec<u8>, std::time::Instant)>>,
+    values: std::sync::Mutex<std::collections::HashMap<String, Stored>>,
     refuses_deletes: std::sync::atomic::AtomicBool,
-    delayed_writes: std::sync::Mutex<Option<Vec<(String, Vec<u8>, std::time::Instant)>>>,
+    delayed_writes: std::sync::Mutex<Option<Vec<(String, Stored)>>>,
 }
 
 impl MemoryCache {
@@ -229,18 +231,10 @@ impl MemoryCache {
         self.refuses_deletes
             .store(false, std::sync::atomic::Ordering::Relaxed);
         let landed = self.delayed_writes.lock().unwrap().take();
-        self.values().extend(
-            landed
-                .into_iter()
-                .flatten()
-                .map(|(key, value, expires_at)| (key, (value, expires_at))),
-        );
+        self.values().extend(landed.into_iter().flatten());
     }
 
-    fn values(
-        &self,
-    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, (Vec<u8>, std::time::Instant)>>
-    {
+    fn values(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, Stored>> {
         self.values.lock().unwrap()
     }
 
@@ -281,7 +275,7 @@ impl crate::cache::HomeCache for MemoryCache {
         Box::pin(async move {
             let expires_at = std::time::Instant::now() + ttl;
             if let Some(delayed) = self.delayed_writes.lock().unwrap().as_mut() {
-                delayed.push((key.to_string(), value.to_vec(), expires_at));
+                delayed.push((key.to_string(), (value.to_vec(), expires_at)));
                 return Err(crate::cache::CacheFailure(
                     "the test delayed the write past its timeout".to_string(),
                 ));
