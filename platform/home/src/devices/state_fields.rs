@@ -320,7 +320,7 @@ pub async fn list_state_fields_for_client(
     home: &Home,
     auth: &AuthenticatedClient,
 ) -> Result<DeviceStateFieldsList> {
-    require_active_member(home, auth).await?;
+    require_active_member(auth)?;
     let mut ids: Vec<Uuid> = home
         .registry
         .list()

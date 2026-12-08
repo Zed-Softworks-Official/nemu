@@ -616,7 +616,7 @@ pub async fn list_access_client_approvals(
     state: &crate::Home,
     auth: &crate::caller::AuthenticatedClient,
 ) -> crate::error::Result<Vec<AccessClientApproval>> {
-    let approver = crate::members::require_active_member(state, auth).await?;
+    let approver = crate::members::require_active_member(auth)?;
     Ok(list_pending(state, &approver).await?)
 }
 
@@ -626,7 +626,7 @@ pub async fn decide_access_client_approval(
     approval_id: &str,
     decision: Decision,
 ) -> crate::error::Result<AccessClientApproval> {
-    let approver = crate::members::require_active_member(state, auth).await?;
+    let approver = crate::members::require_active_member(auth)?;
     Ok(decide(
         state,
         &approver,

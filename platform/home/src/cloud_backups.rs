@@ -232,7 +232,7 @@ pub struct CloudBackupStatus {
 }
 
 pub async fn status(home: &Home, auth: &AuthenticatedClient) -> Result<CloudBackupStatus> {
-    require_owner(home, auth).await?;
+    require_owner(auth)?;
     status_at(home, Utc::now()).await
 }
 
@@ -304,7 +304,7 @@ pub async fn set_enabled(
     auth: &AuthenticatedClient,
     on: bool,
 ) -> Result<CloudBackupStatus> {
-    require_owner(home, auth).await?;
+    require_owner(auth)?;
     let link = home.cloud_backups.link().map_err(|e| cloud_error(&e))?;
     link.set_opt_in(on).await.map_err(|e| cloud_error(&e))?;
     load(home).await?;
@@ -332,7 +332,7 @@ pub async fn set_time(
     auth: &AuthenticatedClient,
     time: &str,
 ) -> Result<CloudBackupStatus> {
-    require_owner(home, auth).await?;
+    require_owner(auth)?;
     let parsed = NaiveTime::parse_from_str(time, "%H:%M").map_err(|_| {
         Error::bad_request(
             "invalid_backup_time",
@@ -584,7 +584,7 @@ pub async fn run_due(home: &Home, now: DateTime<Utc>) -> Result<Option<Attempt>>
 }
 
 pub async fn back_up_now(home: &Home, auth: &AuthenticatedClient) -> Result<CloudBackupStatus> {
-    require_owner(home, auth).await?;
+    require_owner(auth)?;
     let row = load(home).await?;
     if !row.enabled {
         return Err(cloud_error(&CloudError::NotOptedIn));
@@ -676,7 +676,7 @@ pub async fn restore_cloud_backup(
     download_url: &str,
     key: RestoreKey,
 ) -> Result<CloudRestoreProgress> {
-    require_owner(home, auth).await?;
+    require_owner(auth)?;
     if !confirmation.confirm {
         return Err(Error::bad_request(
             "confirmation_required",
@@ -711,7 +711,7 @@ pub async fn restore_progress(
     home: &Home,
     auth: &AuthenticatedClient,
 ) -> Result<Option<CloudRestoreProgress>> {
-    require_owner(home, auth).await?;
+    require_owner(auth)?;
     Ok(home
         .cloud_backups
         .restore

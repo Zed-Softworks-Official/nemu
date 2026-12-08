@@ -419,6 +419,38 @@ pub async fn set_member_role(pool: &DbPool, user_id: &str, role: &str) {
     .await;
 }
 
+pub async fn set_member_status(pool: &DbPool, user_id: &str, status: &str) {
+    use crate::db::schema::members;
+    use diesel::prelude::*;
+
+    let (user_id, status) = (user_id.to_string(), status.to_string());
+    on_test_database(pool, move |conn| {
+        diesel::update(members::table.filter(members::user_id.eq(user_id)))
+            .set(members::status.eq(status))
+            .execute(conn)
+            .map(|_| ())
+    })
+    .await;
+}
+
+pub async fn tombstone_keys(pool: &DbPool, signing_key: [u8; 32], encryption_key: [u8; 32]) {
+    use crate::db::schema::access_client_tombstones;
+    use diesel::prelude::*;
+
+    on_test_database(pool, move |conn| {
+        diesel::insert_into(access_client_tombstones::table)
+            .values((
+                access_client_tombstones::access_client_id.eq(uuid::Uuid::new_v4()),
+                access_client_tombstones::signing_key.eq(signing_key.as_slice()),
+                access_client_tombstones::encryption_key.eq(encryption_key.as_slice()),
+                access_client_tombstones::revoked_at.eq(chrono::Utc::now()),
+            ))
+            .execute(conn)
+            .map(|_| ())
+    })
+    .await;
+}
+
 pub async fn set_access_client_last_seen(
     pool: &DbPool,
     access_client_id: uuid::Uuid,

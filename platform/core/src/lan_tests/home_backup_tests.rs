@@ -833,7 +833,10 @@ async fn a_save_nobody_reads_is_abandoned_after_the_idle_limit() {
     let owner = AuthenticatedClient {
         access_client_id: backups.owner.access_client_id.parse().unwrap(),
         label: "phone".into(),
-        user_id: Some("owner-1".into()),
+        member: nemu_home::pairing::members::find_member_by_user_id(&state.db, "owner-1")
+            .await
+            .unwrap()
+            .unwrap(),
     };
     let download_id = save_local_backup(state, &owner)
         .await

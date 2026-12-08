@@ -14,7 +14,6 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::caller::AuthenticatedClient;
-use crate::pairing::members::find_member_by_user_id;
 use crate::state::Home;
 
 use super::CapabilityKind;
@@ -1069,7 +1068,7 @@ pub async fn query_for_client(
     auth: &AuthenticatedClient,
     request: HistoryQueryRequest,
 ) -> Result<HistoryQueryOutcome, HistoryQueryError> {
-    let role = caller_role(state, auth).await?;
+    let role = caller_role(auth)?;
     match request {
         HistoryQueryRequest::Continuation { cursor } => {
             let mut cursors = state
@@ -1120,19 +1119,10 @@ pub async fn query_for_client(
     }
 }
 
-async fn caller_role(
-    state: &Home,
-    auth: &AuthenticatedClient,
-) -> Result<HistoryRole, HistoryQueryError> {
-    let Some(user_id) = auth.user_id.as_deref() else {
-        return Err(HistoryQueryError::Unauthenticated);
-    };
-    let member = find_member_by_user_id(&state.db, user_id)
-        .await
-        .map_err(|_| HistoryQueryError::Database)?;
-    let Some(member) = member else {
-        return Err(HistoryQueryError::Unauthenticated);
-    };
+fn caller_role(auth: &AuthenticatedClient) -> Result<HistoryRole, HistoryQueryError> {
+    let member = auth
+        .membership()
+        .ok_or(HistoryQueryError::Unauthenticated)?;
     authorize_history_read(&member.role, &member.status)
 }
 

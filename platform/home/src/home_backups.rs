@@ -201,7 +201,7 @@ async fn insert_record(home: &Home, record: LocalBackupRecord) -> Result<()> {
 }
 
 pub async fn list_backups(home: &Home, auth: &AuthenticatedClient) -> Result<BackupList> {
-    require_owner(home, auth).await?;
+    require_owner(auth)?;
     let local_backups = query(home, |conn| {
         local_backups::table
             .select((
@@ -235,7 +235,7 @@ pub async fn delete_local_backup(
     auth: &AuthenticatedClient,
     backup_id: &str,
 ) -> Result<Uuid> {
-    require_owner(home, auth).await?;
+    require_owner(auth)?;
     let not_found =
         || Error::not_found("backup_not_found", "There is no such local backup record.");
     let id = Uuid::parse_str(backup_id).map_err(|_| not_found())?;
@@ -264,7 +264,7 @@ pub async fn save_local_backup(
     home: &Home,
     auth: &AuthenticatedClient,
 ) -> Result<LocalBackupStarted> {
-    let owner = require_owner(home, auth).await?;
+    let owner = require_owner(auth)?;
     let mut download = home.home_backups.download.lock().await;
     let saving = download
         .as_ref()
@@ -320,7 +320,7 @@ pub async fn read_local_backup(
     download_id: &str,
     offset: u64,
 ) -> Result<LocalBackupPiece> {
-    require_owner(home, auth).await?;
+    require_owner(auth)?;
     let mut slot = home.home_backups.download.lock().await;
     let not_found = || {
         Error::not_found(
@@ -457,7 +457,7 @@ pub async fn begin_restore(
     confirmation: RestoreConfirmation,
     key: RestoreKey,
 ) -> Result<RestoreUpload> {
-    require_owner(home, auth).await?;
+    require_owner(auth)?;
     if !confirmation.confirm {
         return Err(Error::bad_request(
             "confirmation_required",
@@ -862,7 +862,7 @@ pub async fn restore_outcome(
     home: &Home,
     auth: &AuthenticatedClient,
 ) -> Result<Option<RestoreOutcome>> {
-    require_owner(home, auth).await?;
+    require_owner(auth)?;
     outcome(home).await
 }
 

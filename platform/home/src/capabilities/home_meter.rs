@@ -13,7 +13,6 @@ use crate::audit::{self, AuditKind, AuditWrite};
 use crate::caller::AuthenticatedClient;
 use crate::capabilities::CapabilityKind;
 use crate::members::require_owner;
-use crate::pairing::members::find_member_by_user_id;
 use crate::state::Home;
 
 pub(crate) fn close_period_sql() -> &'static str {
@@ -435,7 +434,7 @@ pub async fn read_designation_for_client(
     state: &Home,
     auth: &AuthenticatedClient,
 ) -> Result<Option<DesignationPeriod>, DesignationClientError> {
-    let (role, status, _) = caller(state, auth).await?;
+    let (role, status, _) = caller(auth)?;
     authorize(&role, &status, DesignationAccess::Read).map_err(DesignationClientError::Reject)?;
     let conn = state
         .db
@@ -453,10 +452,9 @@ pub async fn designate_for_client(
     auth: &AuthenticatedClient,
     selection: DesignationSelection,
 ) -> Result<DesignationPeriod, DesignationClientError> {
-    let member = require_owner(state, auth)
-        .await
+    let member = require_owner(auth)
         .map_err(|_| DesignationClientError::Reject(DesignationReject::Forbidden))?;
-    let actor = auth.user_id.clone();
+    let actor = auth.user_id();
     let role = member.role.clone();
     let status = member.status.clone();
     let conn = state
@@ -519,22 +517,17 @@ impl From<DesignationReject> for StoreError {
     }
 }
 
-async fn caller(
-    state: &Home,
+fn caller(
     auth: &AuthenticatedClient,
 ) -> Result<(String, String, Option<String>), DesignationClientError> {
-    let Some(user_id) = auth.user_id.clone() else {
-        return Err(DesignationClientError::Reject(
-            DesignationReject::Unauthenticated,
-        ));
-    };
-    let member = find_member_by_user_id(&state.db, &user_id)
-        .await
-        .map_err(|error| DesignationClientError::Database(error.to_string()))?
-        .ok_or(DesignationClientError::Reject(
-            DesignationReject::Unauthenticated,
-        ))?;
-    Ok((member.role, member.status, Some(user_id)))
+    let member = auth.membership().ok_or(DesignationClientError::Reject(
+        DesignationReject::Unauthenticated,
+    ))?;
+    Ok((
+        member.role.clone(),
+        member.status.clone(),
+        member.user_id.clone(),
+    ))
 }
 
 pub(crate) fn on_device_tombstoned(

@@ -23,7 +23,7 @@ pub async fn read_release_status(
     state: &Home,
     auth: &AuthenticatedClient,
 ) -> Result<ReleaseStatus> {
-    let member = require_active_member(state, auth).await?;
+    let member = require_active_member(auth)?;
     let status = ask_updater(state, move |updater| {
         updater_control::forward_release_status(&member.role, &member.status, updater)
     })
@@ -36,7 +36,7 @@ pub async fn read_local_release_status(
     state: &Home,
     auth: &AuthenticatedClient,
 ) -> Result<LocalReleaseStatus> {
-    let member = require_active_member(state, auth).await?;
+    let member = require_active_member(auth)?;
     let status = ask_updater(state, move |updater| {
         updater_control::forward_local_release_status(&member.role, &member.status, updater)
     })
@@ -62,7 +62,7 @@ pub async fn install_release(
     auth: &AuthenticatedClient,
     confirmed: Option<&str>,
 ) -> Result<ApplyUpdateResponse> {
-    let member = require_owner(state, auth).await?;
+    let member = require_owner(auth)?;
     updater_control::check_confirmed_release(
         &member.role,
         &member.status,
@@ -72,7 +72,7 @@ pub async fn install_release(
     .map_err(forward_error)?;
     audit::record(
         &state.db,
-        updater_control::install_audit(auth.user_id.clone(), confirmed),
+        updater_control::install_audit(auth.user_id(), confirmed),
     )
     .await
     .map_err(Error::internal)?;
@@ -90,13 +90,10 @@ pub async fn rollback_release(
     state: &Home,
     auth: &AuthenticatedClient,
 ) -> Result<ApplyUpdateResponse> {
-    let member = require_owner(state, auth).await?;
-    audit::record(
-        &state.db,
-        updater_control::rollback_audit(auth.user_id.clone()),
-    )
-    .await
-    .map_err(Error::internal)?;
+    let member = require_owner(auth)?;
+    audit::record(&state.db, updater_control::rollback_audit(auth.user_id()))
+        .await
+        .map_err(Error::internal)?;
     updater_control::forward_rollback(&member.role, &member.status, state.updater.as_ref())
         .map_err(forward_error)?;
     Ok(ApplyUpdateResponse { started: true })
@@ -107,7 +104,7 @@ pub async fn switch_release_channel(
     auth: &AuthenticatedClient,
     channel: &str,
 ) -> Result<updater_control::SwitchChannelOutcome> {
-    let member = require_owner(state, auth).await?;
+    let member = require_owner(auth)?;
     let Some(channel) = ReleaseChannel::parse(channel) else {
         return Err(Error::bad_request(
             "unknown_channel",
@@ -140,7 +137,7 @@ pub async fn switch_release_channel(
     let outcome = switched.map_err(forward_error)?;
     audit::record(
         &state.db,
-        updater_control::switch_channel_audit(auth.user_id.clone(), channel.as_str()),
+        updater_control::switch_channel_audit(auth.user_id(), channel.as_str()),
     )
     .await
     .map_err(Error::internal)?;
@@ -189,7 +186,7 @@ pub async fn open_updater_link(
     auth: &AuthenticatedClient,
     offer: &str,
 ) -> Result<SignedAnswer> {
-    require_active_member(state, auth).await?;
+    require_active_member(auth)?;
     let (client, owned_offer) = (auth.access_client_id.to_string(), offer.to_owned());
     let link = ask_updater(state, move |updater| {
         updater.open_link(&client, &owned_offer)

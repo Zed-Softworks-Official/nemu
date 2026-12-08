@@ -466,6 +466,53 @@ async fn the_role_is_read_on_every_request() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_membership_change_decides_the_very_next_request() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_member", "member", 2).await;
+    let db = &home.state().home.db;
+
+    let sent = client.seal(
+        "r1",
+        json!({ "type": "setHomeTimezone", "timezone": "Europe/London" }),
+    );
+    assert_eq!(
+        error_code(&home.exchange(&client, &sent).await),
+        "owner_required"
+    );
+
+    test_support::set_member_role(db, "user_member", "owner").await;
+    let sent = client.seal(
+        "r2",
+        json!({ "type": "setHomeTimezone", "timezone": "Europe/London" }),
+    );
+    assert_eq!(
+        home.exchange(&client, &sent).await["timezone"],
+        "Europe/London"
+    );
+
+    test_support::set_member_role(db, "user_member", "member").await;
+    let sent = client.seal(
+        "r3",
+        json!({ "type": "setHomeTimezone", "timezone": "Europe/London" }),
+    );
+    assert_eq!(
+        error_code(&home.exchange(&client, &sent).await),
+        "owner_required"
+    );
+    let sent = client.seal("r4", json!({ "type": "getHomeTimezone" }));
+    assert!(home.exchange(&client, &sent).await["error"].is_null());
+
+    test_support::set_member_status(db, "user_member", "suspended").await;
+    let sent = client.seal("r5", json!({ "type": "getHomeTimezone" }));
+    assert_eq!(
+        error_code(&home.exchange(&client, &sent).await),
+        "inactive_membership"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn envelopes_for_another_home_or_garbled_ones_are_dropped() {
     let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
@@ -563,6 +610,27 @@ async fn unknown_and_tombstoned_access_clients_are_told_to_pair_again() {
             .unwrap()
             .contains("Pair it again")
     );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn an_access_client_whose_keys_were_revoked_is_told_to_pair_again() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut signing = home.client("user_signing", "owner", 1).await;
+    let mut encryption = home.client("user_encryption", "member", 2).await;
+    let db = &home.state().home.db;
+
+    test_support::tombstone_keys(db, signing.signing.verifying_key().to_bytes(), [9; 32]).await;
+    test_support::tombstone_keys(db, [8; 32], hpke::public_key(&[102; 32])).await;
+
+    for client in [&mut signing, &mut encryption] {
+        let sent = client.seal("r1", json!({ "type": "getSession" }));
+        assert_eq!(
+            error_code(&home.exchange(client, &sent).await),
+            "tombstoned_access_client"
+        );
+    }
 }
 
 #[tokio::test]
