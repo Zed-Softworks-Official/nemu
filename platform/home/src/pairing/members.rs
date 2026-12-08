@@ -238,38 +238,42 @@ pub async fn activate_member(
 }
 
 pub async fn delete_member(
-    pool: &DbPool,
-    controller_id: &str,
+    state: &crate::Home,
     id: Uuid,
     audit: Option<AuditWrite>,
 ) -> Result<bool, String> {
-    let controller_id = controller_id.to_string();
-    let conn = pool
+    let controller_id = state.identity.controller_id.clone();
+    let conn = state
+        .db
         .get()
         .await
         .map_err(|e| format!("db pool error: {e}"))?;
-    conn.interact(move |conn| {
-        conn.transaction(|conn| -> Result<bool, anyhow::Error> {
-            let was_owner = members::table
-                .find(id)
-                .first::<Member>(conn)
-                .optional()?
-                .is_some_and(|member| member.role == "owner" && member.status == "active");
-            let deleted = diesel::delete(members::table.find(id)).execute(conn)?;
-            if deleted > 0
-                && let Some(audit) = &audit
-            {
-                audit::insert_on(conn, audit)?;
-            }
-            if deleted > 0 && was_owner {
-                crate::backup_key::rotate_on(conn, &controller_id).map_err(anyhow::Error::msg)?;
-            }
-            Ok(deleted > 0)
+    let deleted = conn
+        .interact(move |conn| {
+            conn.transaction(|conn| -> Result<bool, anyhow::Error> {
+                let was_owner = members::table
+                    .find(id)
+                    .first::<Member>(conn)
+                    .optional()?
+                    .is_some_and(|member| member.role == "owner" && member.status == "active");
+                let deleted = diesel::delete(members::table.find(id)).execute(conn)?;
+                if deleted > 0
+                    && let Some(audit) = &audit
+                {
+                    audit::insert_on(conn, audit)?;
+                }
+                if deleted > 0 && was_owner {
+                    crate::backup_key::rotate_on(conn, &controller_id)
+                        .map_err(anyhow::Error::msg)?;
+                }
+                Ok(deleted > 0)
+            })
+            .map_err(|error| error.to_string())
         })
-        .map_err(|error| error.to_string())
-    })
-    .await
-    .map_err(|e| format!("db interact error: {e}"))?
+        .await
+        .map_err(|e| format!("db interact error: {e}"))??;
+    crate::members::memberships_changed(state).await;
+    Ok(deleted)
 }
 
 #[cfg(test)]
