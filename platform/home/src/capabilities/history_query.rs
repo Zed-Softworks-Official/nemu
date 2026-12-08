@@ -10,9 +10,11 @@ use diesel::prelude::*;
 use diesel::sql_types::{Array, BigInt, Nullable, SmallInt, Text, Timestamptz, Uuid as SqlUuid};
 use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 use uuid::Uuid;
 
+use crate::cache::CacheKey;
 use crate::caller::AuthenticatedClient;
 use crate::state::Home;
 
@@ -22,6 +24,7 @@ use super::contributor_breakdown::{
     self, AlignedBucket, BreakdownInput, BreakdownMeter, BreakdownQuantity, BreakdownScope,
     ContributorBreakdown, HomeMeterScope, SeriesProvenance,
 };
+use super::history_cache;
 use super::history_retention::{self, Resolution as RetainedResolution};
 use super::home_calendar::{self, TimezonePeriod};
 
@@ -193,7 +196,7 @@ pub enum HistoryQueryRequest {
     Query(HistoryQueryBody),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryQueryBody {
     pub(crate) scope: HistoryScope,
@@ -225,14 +228,14 @@ impl<'de> Deserialize<'de> for HistoryQueryRequest {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Provenance {
     Measured,
     Estimated,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum IntervalKind {
     History,
@@ -242,14 +245,14 @@ pub(crate) enum IntervalKind {
     Unavailable,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Coverage {
     pub(crate) covered_ns: i64,
     pub(crate) elapsed_ns: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HistoryInterval {
     pub(crate) kind: IntervalKind,
@@ -259,7 +262,7 @@ pub(crate) struct HistoryInterval {
     pub(crate) reason: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HistoryPoint {
     pub(crate) start: DateTime<Utc>,
@@ -272,7 +275,7 @@ pub(crate) struct HistoryPoint {
     pub(crate) partial: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HistorySeries {
     pub(crate) capability_id: Uuid,
@@ -284,7 +287,7 @@ pub(crate) struct HistorySeries {
     pub(crate) recording_since: DateTime<Utc>,
     pub(crate) available_since: Option<DateTime<Utc>>,
     pub(crate) meter_epoch_boundaries: Vec<DateTime<Utc>>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) designation_boundaries: Vec<DateTime<Utc>>,
     pub(crate) gaps: Vec<HistoryInterval>,
     pub(crate) missing: Vec<HistoryInterval>,
@@ -328,7 +331,7 @@ pub(crate) enum RestartReason {
     CursorUnknown,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 struct Span {
     start: DateTime<Utc>,
     end: DateTime<Utc>,
@@ -1088,34 +1091,146 @@ pub async fn query_for_client(
                 .get()
                 .await
                 .map_err(|_| HistoryQueryError::Database)?;
-            let mut loaded = conn
-                .interact(move |conn| load_query(conn, &request, freshness))
-                .await
-                .map_err(|_| HistoryQueryError::Database)?
-                .map_err(|error| match error {
-                    QueryLoadError::Invalid => HistoryQueryError::InvalidQuery,
-                    QueryLoadError::Database(message) => {
-                        tracing::warn!(error = %message, "history query failed");
-                        HistoryQueryError::Database
-                    }
-                })?;
-            let breakdown = loaded.breakdown_input.take().map(|mut input| {
-                fill_breakdown_accuracy(
-                    &mut input,
-                    &state.capabilities,
-                    loaded.query.start,
-                    loaded.query.end,
-                );
-                contributor_breakdown::calculate_contributor_breakdown(&input)
-            });
+            let now = Utc::now();
+            let (assembled, breakdown) = match finished_query(&conn, &request, now).await? {
+                Some(finished) => {
+                    state
+                        .capabilities
+                        .history_horizon()
+                        .extend(finished.period_start);
+                    let loaded = state
+                        .cache
+                        .get_or_load(&finished.key, || {
+                            load_finished(&conn, &request, freshness, &finished)
+                        })
+                        .await;
+                    let mut assembled = match loaded {
+                        Ok(assembled) | Err(FinishedLoad::Uncacheable(assembled)) => assembled,
+                        Err(FinishedLoad::Failed(error)) => return Err(error),
+                    };
+                    assembled.as_of = now;
+                    (assembled, None)
+                }
+                None => {
+                    let mut loaded = run_query(&conn, request.clone(), freshness).await?;
+                    let breakdown = loaded.breakdown_input.take().map(|mut input| {
+                        fill_breakdown_accuracy(
+                            &mut input,
+                            &state.capabilities,
+                            loaded.query.start,
+                            loaded.query.end,
+                        );
+                        contributor_breakdown::calculate_contributor_breakdown(&input)
+                    });
+                    (assemble(loaded)?, breakdown)
+                }
+            };
             let health = state.capabilities.history_health();
             let now = Utc::now();
             let mut cursors = state
                 .history_cursors
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            finish_response(role, loaded, breakdown, &health, &mut cursors, now)
+            Ok(finish_response(
+                role,
+                request,
+                assembled,
+                breakdown,
+                &health,
+                &mut cursors,
+                now,
+            ))
         }
+    }
+}
+
+type HistoryConnection = deadpool_diesel::postgres::Object;
+
+async fn run_query(
+    conn: &HistoryConnection,
+    request: HistoryQueryBody,
+    freshness: Duration,
+) -> Result<LoadedQuery, HistoryQueryError> {
+    conn.interact(move |conn| load_query(conn, &request, freshness))
+        .await
+        .map_err(|_| HistoryQueryError::Database)?
+        .map_err(|error| match error {
+            QueryLoadError::Invalid => HistoryQueryError::InvalidQuery,
+            QueryLoadError::Database(message) => {
+                tracing::warn!(error = %message, "history query failed");
+                HistoryQueryError::Database
+            }
+        })
+}
+
+struct FinishedQuery {
+    key: CacheKey,
+    capability_ids: Vec<Uuid>,
+    period_start: DateTime<Utc>,
+}
+
+async fn finished_query(
+    conn: &HistoryConnection,
+    request: &HistoryQueryBody,
+    now: DateTime<Utc>,
+) -> Result<Option<FinishedQuery>, HistoryQueryError> {
+    if request.scope == HistoryScope::Home || request.end > now {
+        return Ok(None);
+    }
+    let scope = request.scope.clone();
+    let (periods, capability_ids) = conn
+        .interact(move |conn| {
+            Ok::<_, diesel::result::Error>((
+                load_periods(conn)?,
+                scope_capability_ids(conn, &scope)?,
+            ))
+        })
+        .await
+        .map_err(|_| HistoryQueryError::Database)?
+        .map_err(|error| {
+            tracing::warn!(%error, "history query failed");
+            HistoryQueryError::Database
+        })?;
+    let home_day = calendar_owner(false, now, &periods).ok();
+    let period_start = history_cache::current_period_start(now, home_day.map(|day| day.start));
+    if request.end > period_start {
+        return Ok(None);
+    }
+    let digest = serde_json::to_vec(&(request, &capability_ids))
+        .map(|bytes| hex::encode(Sha256::digest(bytes)))
+        .map_err(|_| HistoryQueryError::InvalidQuery)?;
+    Ok(Some(FinishedQuery {
+        key: CacheKey::history(&digest),
+        capability_ids,
+        period_start,
+    }))
+}
+
+enum FinishedLoad {
+    Failed(HistoryQueryError),
+    Uncacheable(AssembledHistory),
+}
+
+async fn load_finished(
+    conn: &HistoryConnection,
+    request: &HistoryQueryBody,
+    freshness: Duration,
+    finished: &FinishedQuery,
+) -> Result<AssembledHistory, FinishedLoad> {
+    let loaded = run_query(conn, request.clone(), freshness)
+        .await
+        .map_err(FinishedLoad::Failed)?;
+    let same_capabilities = loaded.capability_ids == finished.capability_ids;
+    let assembled = assemble(loaded).map_err(FinishedLoad::Failed)?;
+    let settled = assembled.series.iter().all(|series| {
+        series
+            .available_since
+            .is_some_and(|since| since < finished.period_start)
+    });
+    if same_capabilities && settled {
+        Ok(assembled)
+    } else {
+        Err(FinishedLoad::Uncacheable(assembled))
     }
 }
 
@@ -1126,42 +1241,23 @@ fn caller_role(auth: &AuthenticatedClient) -> Result<HistoryRole, HistoryQueryEr
     authorize_history_read(&member.role, &member.status)
 }
 
-fn finish_response(
-    role: HistoryRole,
-    loaded: LoadedQuery,
-    breakdown: Option<ContributorBreakdown>,
-    health: &HistoryHealth,
-    cursors: &mut HistoryCursorStore,
-    now: DateTime<Utc>,
-) -> Result<HistoryQueryOutcome, HistoryQueryError> {
-    if let Some(mut series) = loaded.home_series {
-        if role != HistoryRole::Owner {
-            for row in &mut series {
-                for gap in &mut row.gaps {
-                    gap.reason = None;
-                }
-            }
-        }
-        let series_have_gaps = series.iter().any(|row| !row.gaps.is_empty());
-        return Ok(HistoryQueryOutcome::Page(Box::new(cursors.open_page(
-            now,
-            MaterializedHistory {
-                role,
-                query: loaded.query,
-                as_of: loaded.as_of,
-                snapshot: loaded.snapshot,
-                buckets: loaded.home_buckets,
-                series,
-                reasons: safe_reasons(health, series_have_gaps),
-                health: match role {
-                    HistoryRole::Owner => Some(health.clone()),
-                    HistoryRole::Member => None,
-                },
-                breakdown,
-            },
-        ))));
+#[derive(Serialize, Deserialize)]
+struct AssembledHistory {
+    as_of: DateTime<Utc>,
+    snapshot: String,
+    buckets: Vec<Span>,
+    series: Vec<HistorySeries>,
+}
+
+fn assemble(loaded: LoadedQuery) -> Result<AssembledHistory, HistoryQueryError> {
+    if let Some(series) = loaded.home_series {
+        return Ok(AssembledHistory {
+            as_of: loaded.as_of,
+            snapshot: loaded.snapshot,
+            buckets: loaded.home_buckets,
+            series,
+        });
     }
-    let reveal = role == HistoryRole::Owner;
     let mut series = Vec::with_capacity(loaded.series.len());
     let mut buckets = Vec::new();
     for row in loaded.series {
@@ -1184,18 +1280,48 @@ fn finish_response(
             meter_epoch_boundaries: row.meter_epoch_boundaries,
             freshness: row.freshness,
             point_limit: row.point_limit,
-            reveal_gap_reasons: reveal,
+            reveal_gap_reasons: true,
             periods: row.periods,
         })?);
     }
+    Ok(AssembledHistory {
+        as_of: loaded.as_of,
+        snapshot: loaded.snapshot,
+        buckets,
+        series,
+    })
+}
+
+fn finish_response(
+    role: HistoryRole,
+    query: HistoryQueryBody,
+    assembled: AssembledHistory,
+    breakdown: Option<ContributorBreakdown>,
+    health: &HistoryHealth,
+    cursors: &mut HistoryCursorStore,
+    now: DateTime<Utc>,
+) -> HistoryQueryOutcome {
+    let AssembledHistory {
+        as_of,
+        snapshot,
+        buckets,
+        mut series,
+    } = assembled;
+    if role != HistoryRole::Owner {
+        for row in &mut series {
+            for gap in &mut row.gaps {
+                gap.reason = None;
+            }
+        }
+    }
     let series_have_gaps = series.iter().any(|row| !row.gaps.is_empty());
-    Ok(HistoryQueryOutcome::Page(Box::new(cursors.open_page(
+    HistoryQueryOutcome::Page(Box::new(cursors.open_page(
         now,
         MaterializedHistory {
             role,
-            query: loaded.query,
-            as_of: loaded.as_of,
-            snapshot: loaded.snapshot,
+            query,
+            as_of,
+            snapshot,
             buckets,
             series,
             reasons: safe_reasons(health, series_have_gaps),
@@ -1203,9 +1329,9 @@ fn finish_response(
                 HistoryRole::Owner => Some(health.clone()),
                 HistoryRole::Member => None,
             },
-            breakdown: None,
+            breakdown,
         },
-    ))))
+    )))
 }
 
 enum QueryLoadError {
@@ -1232,6 +1358,7 @@ struct LoadedQuery {
     as_of: DateTime<Utc>,
     snapshot: String,
     query: HistoryQueryBody,
+    capability_ids: Vec<Uuid>,
     series: Vec<LoadedSeries>,
     home_series: Option<Vec<HistorySeries>>,
     home_buckets: Vec<Span>,
@@ -2238,13 +2365,16 @@ fn load_query(
                 as_of,
                 snapshot,
                 query: request.clone(),
+                capability_ids: Vec::new(),
                 series: Vec::new(),
                 home_series: Some(home.series),
                 home_buckets: home.buckets,
                 breakdown_input,
             });
         }
-        let candidates: Vec<CapabilityRef> = load_identities(conn, &request.scope)?
+        let identities = load_identities(conn, &request.scope)?;
+        let capability_ids = sorted_ids(&identities);
+        let candidates: Vec<CapabilityRef> = identities
             .iter()
             .filter_map(identity_ref)
             .filter(|row| {
@@ -2351,6 +2481,7 @@ fn load_query(
             as_of,
             snapshot,
             query: request.clone(),
+            capability_ids,
             series,
             home_series: None,
             home_buckets: Vec::new(),
@@ -2571,6 +2702,19 @@ fn load_identities(
             .load(conn)
         }
     }
+}
+
+fn sorted_ids(identities: &[IdentityRow]) -> Vec<Uuid> {
+    let mut ids: Vec<Uuid> = identities.iter().map(|row| row.id).collect();
+    ids.sort_unstable();
+    ids
+}
+
+fn scope_capability_ids(
+    conn: &mut PgConnection,
+    scope: &HistoryScope,
+) -> Result<Vec<Uuid>, diesel::result::Error> {
+    Ok(sorted_ids(&load_identities(conn, scope)?))
 }
 
 fn identity_ref(row: &IdentityRow) -> Option<CapabilityRef> {

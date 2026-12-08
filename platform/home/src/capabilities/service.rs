@@ -36,6 +36,7 @@ pub struct CapabilityService {
     history_journal_path: std::path::PathBuf,
     postgres_data_dir: Arc<super::history_budget::PostgresDataDir>,
     admission: Arc<super::admission_journal::AdmissionStatus>,
+    history_horizon: Arc<super::history_cache::HistoryHorizon>,
     diagnostic_tx: mpsc::UnboundedSender<DiagnosticWrite>,
 }
 
@@ -66,6 +67,7 @@ impl CapabilityService {
             history_journal_path: config.history_journal_path,
             postgres_data_dir,
             admission,
+            history_horizon: Arc::default(),
             diagnostic_tx,
         }
     }
@@ -240,13 +242,19 @@ impl CapabilityService {
         self.current.subscribe()
     }
 
-    pub fn spawn_history_loop(&self) {
+    pub fn spawn_history_loop(&self, cache: Arc<crate::cache::Cache>) {
         super::history::spawn_loop(
             Arc::clone(&self.history),
             self.history_store.clone(),
+            cache,
+            Arc::clone(&self.history_horizon),
             self.history_journal_path.clone(),
             Arc::clone(&self.admission),
         );
+    }
+
+    pub(crate) fn history_horizon(&self) -> &super::history_cache::HistoryHorizon {
+        &self.history_horizon
     }
 
     pub fn history_health(&self) -> super::admission_journal::HistoryHealth {
