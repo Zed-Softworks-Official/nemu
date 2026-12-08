@@ -2,6 +2,7 @@
     "core",
     "postgresql",
     "mqttBroker",
+    "valkey",
     "zigbee",
     "matter",
     "updater",
