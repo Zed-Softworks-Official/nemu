@@ -121,12 +121,10 @@ services:
         exec valkey-server - --maxmemory 64mb --maxmemory-policy allkeys-lru --save "" --appendonly no <<EOF
         requirepass $$VALKEY_PASSWORD
         EOF
-    # nemu-core reaches it on the host loopback, like PostgreSQL. Nothing off
-    # the host can.
+    # nemu-core reaches it on the host loopback. Nothing off the host can, and
+    # it stays off the nemu network so the other containers can't either.
     ports:
       - "127.0.0.1:6371:6379"
-    networks:
-      - nemu
 
   nemu-core:
     image: ghcr.io/zed-softworks-official/nemu-core:latest
