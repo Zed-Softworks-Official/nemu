@@ -154,6 +154,22 @@ async fn a_health_trend_read_since_a_moment_is_not_answered_with_another_moments
     assert_eq!(reply["samples"], json!([]), "{reply}");
 }
 
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_health_trend_read_since_a_moment_is_read_fresh_every_time() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut owner = home.client("user_owner", "owner", 1).await;
+    let since = json!({ "type": "getHealthTrend", "since": chrono::Utc::now() });
+    let first = ask(&home, &mut owner, "first", since.clone()).await;
+    assert_eq!(first["samples"], json!([]), "{first}");
+
+    add_sample(&home).await;
+
+    let second = ask(&home, &mut owner, "second", since).await;
+    assert_eq!(second["samples"].as_array().unwrap().len(), 1, "{second}");
+}
+
 #[derive(Default)]
 struct CountingCloud {
     status_calls: AtomicUsize,
