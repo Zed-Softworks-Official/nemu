@@ -19,6 +19,8 @@ use nemu_home::test_support;
 mod automations_cache;
 mod history;
 mod history_cache;
+mod live_readings_cache;
+mod membership_cache;
 mod rooms_cache;
 mod service_log;
 
