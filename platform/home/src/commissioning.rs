@@ -140,10 +140,15 @@ pub async fn read_matter_wifi(
     auth: &AuthenticatedClient,
 ) -> Result<MatterWifi, Error> {
     authorize_caller(auth)?;
-    let saved = load_wifi(state).await?;
+    let network_name = state
+        .cache
+        .get_or_load(&crate::cache::CacheKey::matter_wifi(), || async {
+            Ok::<_, Error>(load_wifi(state).await?.map(|(ssid, _)| ssid))
+        })
+        .await?;
     Ok(MatterWifi {
-        configured: saved.is_some(),
-        network_name: saved.map(|(ssid, _)| ssid),
+        configured: network_name.is_some(),
+        network_name,
     })
 }
 
@@ -227,29 +232,25 @@ fn validate_wifi_credentials<'a>(ssid: &'a str, password: &str) -> Result<&'a st
 }
 
 async fn load_wifi(state: &Home) -> Result<Option<(String, String)>, Error> {
-    let stored = state
-        .cache
-        .get_or_load(&crate::cache::CacheKey::matter_wifi(), || async {
-            let conn = state
-                .db
-                .get()
-                .await
-                .map_err(|error| Error::internal(format!("db pool error: {error}")))?;
-            conn.interact(|conn| -> Result<Option<(String, String)>, String> {
-                let ssid = get_string(conn, KEY_WIFI_SSID)?;
-                let password = get_string(conn, KEY_WIFI_PASSWORD)?;
-                Ok(match (ssid, password) {
-                    (Some(ssid), Some(password)) if !ssid.is_empty() => Some((ssid, password)),
-                    _ => None,
-                })
-            })
-            .await
-            .map_err(|error| Error::internal(format!("db interact error: {error}")))?
-            .map_err(Error::internal)
-        })
-        .await?;
     let cloak = cloak_key(state);
-    Ok(stored.map(|(ssid, password)| (ssid, uncloak(&cloak, &password))))
+    let conn = state
+        .db
+        .get()
+        .await
+        .map_err(|error| Error::internal(format!("db pool error: {error}")))?;
+    conn.interact(move |conn| -> Result<Option<(String, String)>, String> {
+        let ssid = get_string(conn, KEY_WIFI_SSID)?;
+        let password = get_string(conn, KEY_WIFI_PASSWORD)?;
+        Ok(match (ssid, password) {
+            (Some(ssid), Some(password)) if !ssid.is_empty() => {
+                Some((ssid, uncloak(&cloak, &password)))
+            }
+            _ => None,
+        })
+    })
+    .await
+    .map_err(|error| Error::internal(format!("db interact error: {error}")))?
+    .map_err(Error::internal)
 }
 
 async fn save_wifi(state: &Home, ssid: &str, password: &str) -> Result<(), Error> {

@@ -213,6 +213,14 @@ impl MemoryCache {
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
+    pub fn holds(&self, needle: &str) -> bool {
+        self.values().values().any(|(value, _)| {
+            value
+                .windows(needle.len())
+                .any(|window| window == needle.as_bytes())
+        })
+    }
+
     pub fn delay_writes(&self) {
         *self.delayed_writes.lock().unwrap() = Some(Vec::new());
     }
