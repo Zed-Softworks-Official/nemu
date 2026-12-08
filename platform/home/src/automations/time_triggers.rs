@@ -354,10 +354,7 @@ async fn disable(home: &Home, automation_id: Uuid) -> Result<()> {
     })
     .await?;
     if disabled {
-        home.emit(DeviceEvent::AutomationChanged {
-            automation_id,
-            change: AutomationChange::Updated,
-        });
+        store::changed(home, automation_id, AutomationChange::Updated).await;
     }
     Ok(())
 }

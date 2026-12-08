@@ -28,30 +28,26 @@ pub trait HomeCache: Send + Sync {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Namespace {
     Rooms,
-    Members,
-    AccessClients,
-    Settings,
-    LocalBackups,
+    Automations,
+    AutomationRuns,
+    AutomationAttention,
 }
 
 impl Namespace {
     fn name(self) -> &'static str {
         match self {
             Self::Rooms => "rooms",
-            Self::Members => "members",
-            Self::AccessClients => "access-clients",
-            Self::Settings => "settings",
-            Self::LocalBackups => "local-backups",
+            Self::Automations => "automations",
+            Self::AutomationRuns => "automation-runs",
+            Self::AutomationAttention => "automation-attention",
         }
     }
 
     fn ttl(self) -> Duration {
         match self {
-            Self::Rooms => DEFAULT_TTL,
-            Self::Members => DEFAULT_TTL,
-            Self::AccessClients => DEFAULT_TTL,
-            Self::Settings => DEFAULT_TTL,
-            Self::LocalBackups => DEFAULT_TTL,
+            Self::Rooms | Self::Automations | Self::AutomationRuns | Self::AutomationAttention => {
+                DEFAULT_TTL
+            }
         }
     }
 
@@ -78,40 +74,23 @@ impl CacheKey {
         Self::new(Namespace::Rooms, "all")
     }
 
-    pub fn members() -> Self {
-        Self::new(Namespace::Members, "all")
+    pub fn automations() -> Self {
+        Self::new(Namespace::Automations, "all")
     }
 
-    pub fn access_clients() -> Self {
-        Self::new(Namespace::AccessClients, "all")
+    pub fn automation(automation_id: uuid::Uuid) -> Self {
+        Self::new(Namespace::Automations, &automation_id.to_string())
     }
 
-    pub fn identity_epoch() -> Self {
-        Self::new(Namespace::Settings, "identity-epoch")
+    pub fn automation_runs(automation_id: uuid::Uuid, page: &str) -> Self {
+        Self::new(
+            Namespace::AutomationRuns,
+            &format!("{automation_id}:{page}"),
+        )
     }
 
-    pub fn home_timezone() -> Self {
-        Self::new(Namespace::Settings, "home-timezone")
-    }
-
-    pub fn home_location() -> Self {
-        Self::new(Namespace::Settings, "home-location")
-    }
-
-    pub fn home_meter_designation() -> Self {
-        Self::new(Namespace::Settings, "home-meter-designation")
-    }
-
-    pub fn backup_public_key() -> Self {
-        Self::new(Namespace::Settings, "backup-public-key")
-    }
-
-    pub fn matter_wifi() -> Self {
-        Self::new(Namespace::Settings, "matter-wifi")
-    }
-
-    pub fn local_backups() -> Self {
-        Self::new(Namespace::LocalBackups, "all")
+    pub fn automation_attention() -> Self {
+        Self::new(Namespace::AutomationAttention, "all")
     }
 
     fn as_str(&self) -> &str {
@@ -123,6 +102,13 @@ impl CacheKey {
 pub enum Stale {
     Key(CacheKey),
     Namespace(Namespace),
+    Scope(Namespace, String),
+}
+
+impl Stale {
+    pub fn automation_runs(automation_id: uuid::Uuid) -> Self {
+        Self::Scope(Namespace::AutomationRuns, automation_id.to_string())
+    }
 }
 
 impl From<CacheKey> for Stale {
@@ -237,6 +223,10 @@ impl Cache {
         let result = match stale.into() {
             Stale::Key(key) => self.port.delete(key.as_str()).await,
             Stale::Namespace(namespace) => self.port.delete_prefix(&namespace.prefix()).await,
+            Stale::Scope(namespace, scope) => {
+                let prefix = format!("{}{scope}:", namespace.prefix());
+                self.port.delete_prefix(&prefix).await
+            }
         };
         if let Err(error) = result {
             self.mark_dirty(&error);
