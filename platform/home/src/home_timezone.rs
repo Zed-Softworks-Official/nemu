@@ -48,7 +48,7 @@ impl From<PeriodRow> for TimezonePeriod {
 }
 
 pub async fn read_for_client(home: &Home, auth: &AuthenticatedClient) -> Result<HomeTimezone> {
-    active_membership(&home.db, auth).await?;
+    active_membership(auth)?;
     read_at(&home.db, Utc::now()).await
 }
 
@@ -57,8 +57,8 @@ pub async fn set_for_client(
     auth: &AuthenticatedClient,
     timezone: &str,
 ) -> Result<HomeTimezone> {
-    require_owner(home, auth).await?;
-    let (timezone, changed) = apply(&home.db, auth.user_id.clone(), timezone, Utc::now()).await?;
+    require_owner(auth)?;
+    let (timezone, changed) = apply(&home.db, auth.user_id(), timezone, Utc::now()).await?;
     if changed {
         home.emit(DeviceEvent::HomeTimezoneChanged);
     }

@@ -26,7 +26,6 @@ use crate::caller::AuthenticatedClient;
 use crate::events::DeviceEvent;
 use crate::home_location::{self, ArchivedHomeLocation};
 use crate::identity::ControllerIdentity;
-use crate::pairing::members::find_member_by_user_id;
 use crate::state::Home;
 
 use super::admission_journal::GapReason;
@@ -1133,7 +1132,7 @@ pub async fn export_for_client(
     state: &Home,
     auth: &AuthenticatedClient,
 ) -> Result<String, BackupClientError> {
-    let (role, status) = caller_membership(state, auth).await?;
+    let (role, status) = caller_membership(auth)?;
     authorize_history_backup(&role, &status)?;
     let key = history_backup_key(&state.identity)?;
     let backup_at = Utc::now();
@@ -1157,14 +1156,14 @@ pub async fn import_for_client(
     auth: &AuthenticatedClient,
     archive_b64: &str,
 ) -> Result<RestoredAutomations, BackupClientError> {
-    let (role, status) = caller_membership(state, auth).await?;
+    let (role, status) = caller_membership(auth)?;
     authorize_history_backup(&role, &status)?;
     let bytes = BASE64
         .decode(archive_b64)
         .map_err(|_| BackupClientError::Rejected)?;
     let key = history_backup_key(&state.identity)?;
     let resumed_at = Utc::now();
-    let actor = auth.user_id.clone();
+    let actor = auth.user_id();
     let conn = state
         .db
         .get()
@@ -1206,20 +1205,11 @@ pub async fn import_for_client(
     Ok(automations)
 }
 
-async fn caller_membership(
-    state: &Home,
-    auth: &AuthenticatedClient,
-) -> Result<(String, String), BackupClientError> {
-    let Some(user_id) = auth.user_id.as_deref() else {
-        return Err(BackupClientError::Unauthenticated);
-    };
-    let member = find_member_by_user_id(&state.db, user_id)
-        .await
-        .map_err(|_| BackupClientError::Failed)?;
-    let Some(member) = member else {
-        return Err(BackupClientError::Unauthenticated);
-    };
-    Ok((member.role, member.status))
+fn caller_membership(auth: &AuthenticatedClient) -> Result<(String, String), BackupClientError> {
+    let member = auth
+        .membership()
+        .ok_or(BackupClientError::Unauthenticated)?;
+    Ok((member.role.clone(), member.status.clone()))
 }
 
 fn load_history_snapshot(

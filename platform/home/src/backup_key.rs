@@ -250,7 +250,7 @@ pub struct BackupKeyResource {
 }
 
 pub async fn get_backup_key(state: &Home, auth: &AuthenticatedClient) -> Result<BackupKeyResource> {
-    require_owner(state, auth).await?;
+    require_owner(auth)?;
     let controller_id = state.identity.controller_id.clone();
     let key = with_conn(&state.db, move |conn| {
         transaction(conn, |conn| {

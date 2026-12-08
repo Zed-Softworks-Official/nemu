@@ -147,7 +147,7 @@ async fn lookup(
         auth: AuthenticatedClient {
             access_client_id: access_client.id,
             label: access_client.label,
-            user_id: member.user_id,
+            member,
         },
     };
     Ok((status, Some(caller)))

@@ -280,7 +280,7 @@ pub async fn read_health_trend(
     auth: &AuthenticatedClient,
     since: Option<DateTime<Utc>>,
 ) -> Result<HealthTrend> {
-    active_membership(&home.db, auth).await?;
+    active_membership(auth)?;
     interact(&home.db, move |conn| {
         let mut sample_query = samples::table.order(samples::sampled_at).into_boxed();
         let mut event_query = events::table
