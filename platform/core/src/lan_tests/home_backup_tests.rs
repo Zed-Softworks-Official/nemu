@@ -266,7 +266,7 @@ pub(super) async fn backups() -> Backups {
 }
 
 impl Backups {
-    async fn save(&self) -> (Vec<u8>, Value) {
+    pub(super) async fn save(&self) -> (Vec<u8>, Value) {
         let started = self
             .home
             .ask(&self.owner, json!({ "type": "saveLocalBackup" }))

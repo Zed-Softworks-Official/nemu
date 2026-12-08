@@ -16,7 +16,10 @@ use nemu_home::relay_crypto::hpke;
 use nemu_home::relay_crypto::wire::{b64url_decode, b64url_encode};
 use nemu_home::test_support;
 
+mod automations_cache;
 mod history;
+mod live_readings_cache;
+mod membership_cache;
 mod rooms_cache;
 mod service_log;
 

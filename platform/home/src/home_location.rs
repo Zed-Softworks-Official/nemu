@@ -5,6 +5,7 @@ use serde_json::json;
 
 use crate::audit::{self, AuditKind, AuditWrite};
 use crate::automations::needs_attention;
+use crate::cache::CacheKey;
 use crate::caller::AuthenticatedClient;
 use crate::db::schema::home_location as location;
 use crate::error::{Error, Result};
@@ -44,9 +45,11 @@ pub struct HomeLocation {
 
 pub async fn read_for_client(home: &Home, auth: &AuthenticatedClient) -> Result<HomeLocation> {
     active_membership(auth)?;
-    Ok(HomeLocation {
-        location: read(&home.db).await?,
-    })
+    let location = home
+        .cache
+        .get_or_load(&CacheKey::home_location(), || read(&home.db))
+        .await?;
+    Ok(HomeLocation { location })
 }
 
 pub async fn set_for_client(
@@ -93,7 +96,7 @@ pub async fn set_for_client(
         })
     })
     .await?;
-    announce(home, changed);
+    announce(home, changed).await;
     Ok(HomeLocation {
         location: Some(coordinates),
     })
@@ -115,12 +118,13 @@ pub async fn clear_for_client(home: &Home, auth: &AuthenticatedClient) -> Result
     })
     .await?;
     let (changed, flagged) = changed;
-    announce(home, changed);
-    needs_attention::announce(home, flagged);
+    announce(home, changed).await;
+    needs_attention::announce(home, flagged).await;
     Ok(HomeLocation { location: None })
 }
 
-fn announce(home: &Home, changed: bool) {
+async fn announce(home: &Home, changed: bool) {
+    home.cache.forget(CacheKey::home_location()).await;
     if changed {
         home.emit(DeviceEvent::HomeLocationChanged);
     }

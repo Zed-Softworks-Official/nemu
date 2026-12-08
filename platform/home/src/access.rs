@@ -138,6 +138,7 @@ pub async fn leave_home(state: &Home, caller: &AuthenticatedClient) -> Result<()
         .map_err(|e| Error::internal(format!("db interact error: {e}")))?
         .map_err(|e| Error::internal(format!("leave failed: {e}")))?;
     let access_client_ids = outcome.map_err(AccessExitError::into_error)?;
+    crate::members::memberships_changed(state).await;
     for id in access_client_ids {
         state.drop_access_client(id);
     }
@@ -161,6 +162,7 @@ pub async fn revoke_current(state: &Home, caller: &AuthenticatedClient) -> Resul
     )
     .await
     .map_err(Error::internal)?;
+    crate::members::memberships_changed(state).await;
     state.drop_access_client(caller.access_client_id);
     crate::backup_key::announce(state)
         .await

@@ -1,14 +1,15 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::audit::{AuditKind, AuditWrite};
+use crate::cache::CacheKey;
 use crate::caller::AuthenticatedClient;
 use crate::error::{Error, Result};
 use crate::members::require_owner;
 use crate::pairing::access_clients::{delete_access_client, list_access_clients};
 use crate::state::Home;
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccessClientResource {
     pub(crate) id: String,
@@ -19,6 +20,13 @@ pub struct AccessClientResource {
 }
 
 pub async fn list_household_access_clients(state: &Home) -> Result<Vec<AccessClientResource>> {
+    state
+        .cache
+        .get_or_load(&CacheKey::access_clients(), || load_access_clients(state))
+        .await
+}
+
+async fn load_access_clients(state: &Home) -> Result<Vec<AccessClientResource>> {
     let access_clients = list_access_clients(&state.db)
         .await
         .map_err(Error::internal)?;
@@ -53,7 +61,7 @@ pub async fn revoke_household_access_client(
     let id = Uuid::parse_str(access_client_id)
         .map_err(|_| Error::bad_request("invalid_id", "The Access Client ID must be a UUID"))?;
 
-    let target = list_household_access_clients(state)
+    let target = load_access_clients(state)
         .await?
         .into_iter()
         .find(|client| client.id == id.to_string())
@@ -69,6 +77,7 @@ pub async fn revoke_household_access_client(
     let deleted = delete_access_client(&state.db, &state.identity.controller_id, id, audit)
         .await
         .map_err(Error::internal)?;
+    crate::members::memberships_changed(state).await;
     state.drop_access_client(id);
     crate::backup_key::announce(state)
         .await
