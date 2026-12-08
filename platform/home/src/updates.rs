@@ -63,12 +63,16 @@ pub async fn install_release(
     confirmed: Option<&str>,
 ) -> Result<ApplyUpdateResponse> {
     let member = require_owner(auth)?;
-    updater_control::check_confirmed_release(
-        &member.role,
-        &member.status,
-        confirmed,
-        state.updater.as_ref(),
-    )
+    let (checked, owned) = (member.clone(), confirmed.map(str::to_owned));
+    ask_updater(state, move |updater| {
+        updater_control::check_confirmed_release(
+            &checked.role,
+            &checked.status,
+            owned.as_deref(),
+            updater,
+        )
+    })
+    .await?
     .map_err(forward_error)?;
     audit::record(
         &state.db,
@@ -76,12 +80,11 @@ pub async fn install_release(
     )
     .await
     .map_err(Error::internal)?;
-    updater_control::forward_install(
-        &member.role,
-        &member.status,
-        confirmed,
-        state.updater.as_ref(),
-    )
+    let owned = confirmed.map(str::to_owned);
+    ask_updater(state, move |updater| {
+        updater_control::forward_install(&member.role, &member.status, owned.as_deref(), updater)
+    })
+    .await?
     .map_err(forward_error)?;
     Ok(ApplyUpdateResponse { started: true })
 }
@@ -94,8 +97,11 @@ pub async fn rollback_release(
     audit::record(&state.db, updater_control::rollback_audit(auth.user_id()))
         .await
         .map_err(Error::internal)?;
-    updater_control::forward_rollback(&member.role, &member.status, state.updater.as_ref())
-        .map_err(forward_error)?;
+    ask_updater(state, move |updater| {
+        updater_control::forward_rollback(&member.role, &member.status, updater)
+    })
+    .await?
+    .map_err(forward_error)?;
     Ok(ApplyUpdateResponse { started: true })
 }
 
