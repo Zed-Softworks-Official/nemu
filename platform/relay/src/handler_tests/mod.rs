@@ -17,6 +17,7 @@ use nemu_home::relay_crypto::wire::{b64url_decode, b64url_encode};
 use nemu_home::test_support;
 
 mod history;
+mod membership_cache;
 mod rooms_cache;
 mod service_log;
 

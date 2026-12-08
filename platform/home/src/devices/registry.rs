@@ -368,6 +368,7 @@ impl DeviceRegistry {
         {
             warn!(%protocol, %external_id, %error, "failed to tombstone Device Capabilities");
         }
+        crate::capabilities::home_meter::designation_changed(state).await;
         let removed = self.forget_tombstoned(state, &device).await;
         if let Err(error) = diagnostics::record(
             pool,

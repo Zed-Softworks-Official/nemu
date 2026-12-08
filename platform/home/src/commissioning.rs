@@ -227,25 +227,29 @@ fn validate_wifi_credentials<'a>(ssid: &'a str, password: &str) -> Result<&'a st
 }
 
 async fn load_wifi(state: &Home) -> Result<Option<(String, String)>, Error> {
-    let cloak = cloak_key(state);
-    let conn = state
-        .db
-        .get()
-        .await
-        .map_err(|error| Error::internal(format!("db pool error: {error}")))?;
-    conn.interact(move |conn| -> Result<Option<(String, String)>, String> {
-        let ssid = get_string(conn, KEY_WIFI_SSID)?;
-        let password = get_string(conn, KEY_WIFI_PASSWORD)?;
-        Ok(match (ssid, password) {
-            (Some(ssid), Some(password)) if !ssid.is_empty() => {
-                Some((ssid, uncloak(&cloak, &password)))
-            }
-            _ => None,
+    let stored = state
+        .cache
+        .get_or_load(&crate::cache::CacheKey::matter_wifi(), || async {
+            let conn = state
+                .db
+                .get()
+                .await
+                .map_err(|error| Error::internal(format!("db pool error: {error}")))?;
+            conn.interact(|conn| -> Result<Option<(String, String)>, String> {
+                let ssid = get_string(conn, KEY_WIFI_SSID)?;
+                let password = get_string(conn, KEY_WIFI_PASSWORD)?;
+                Ok(match (ssid, password) {
+                    (Some(ssid), Some(password)) if !ssid.is_empty() => Some((ssid, password)),
+                    _ => None,
+                })
+            })
+            .await
+            .map_err(|error| Error::internal(format!("db interact error: {error}")))?
+            .map_err(Error::internal)
         })
-    })
-    .await
-    .map_err(|error| Error::internal(format!("db interact error: {error}")))?
-    .map_err(Error::internal)
+        .await?;
+    let cloak = cloak_key(state);
+    Ok(stored.map(|(ssid, password)| (ssid, uncloak(&cloak, &password))))
 }
 
 async fn save_wifi(state: &Home, ssid: &str, password: &str) -> Result<(), Error> {
@@ -264,7 +268,12 @@ async fn save_wifi(state: &Home, ssid: &str, password: &str) -> Result<(), Error
     })
     .await
     .map_err(|error| Error::internal(format!("db interact error: {error}")))?
-    .map_err(Error::internal)
+    .map_err(Error::internal)?;
+    state
+        .cache
+        .forget(crate::cache::CacheKey::matter_wifi())
+        .await;
+    Ok(())
 }
 
 fn cloak_key(state: &Home) -> String {

@@ -27,18 +27,30 @@ pub trait HomeCache: Send + Sync {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Namespace {
     Rooms,
+    Members,
+    AccessClients,
+    Settings,
+    LocalBackups,
 }
 
 impl Namespace {
     fn name(self) -> &'static str {
         match self {
             Self::Rooms => "rooms",
+            Self::Members => "members",
+            Self::AccessClients => "access-clients",
+            Self::Settings => "settings",
+            Self::LocalBackups => "local-backups",
         }
     }
 
     fn ttl(self) -> Duration {
         match self {
             Self::Rooms => DEFAULT_TTL,
+            Self::Members => DEFAULT_TTL,
+            Self::AccessClients => DEFAULT_TTL,
+            Self::Settings => DEFAULT_TTL,
+            Self::LocalBackups => DEFAULT_TTL,
         }
     }
 
@@ -63,6 +75,42 @@ impl CacheKey {
 
     pub fn rooms() -> Self {
         Self::new(Namespace::Rooms, "all")
+    }
+
+    pub fn members() -> Self {
+        Self::new(Namespace::Members, "all")
+    }
+
+    pub fn access_clients() -> Self {
+        Self::new(Namespace::AccessClients, "all")
+    }
+
+    pub fn identity_epoch() -> Self {
+        Self::new(Namespace::Settings, "identity-epoch")
+    }
+
+    pub fn home_timezone() -> Self {
+        Self::new(Namespace::Settings, "home-timezone")
+    }
+
+    pub fn home_location() -> Self {
+        Self::new(Namespace::Settings, "home-location")
+    }
+
+    pub fn home_meter_designation() -> Self {
+        Self::new(Namespace::Settings, "home-meter-designation")
+    }
+
+    pub fn backup_public_key() -> Self {
+        Self::new(Namespace::Settings, "backup-public-key")
+    }
+
+    pub fn matter_wifi() -> Self {
+        Self::new(Namespace::Settings, "matter-wifi")
+    }
+
+    pub fn local_backups() -> Self {
+        Self::new(Namespace::LocalBackups, "all")
     }
 
     fn as_str(&self) -> &str {
@@ -192,6 +240,12 @@ impl Cache {
         if let Err(error) = result {
             self.mark_dirty(&error);
         }
+    }
+
+    pub fn forget_everything(&self) {
+        let mut freshness = self.freshness();
+        freshness.generation += 1;
+        freshness.dirty = true;
     }
 
     async fn ready(&self) -> bool {

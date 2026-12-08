@@ -1,9 +1,10 @@
 use chrono::{DateTime, Utc};
 use diesel::prelude::*;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::audit::{self, AuditKind, AuditWrite};
+use crate::cache::CacheKey;
 use crate::caller::AuthenticatedClient;
 use crate::capabilities::home_calendar::{self, TimezonePeriod};
 use crate::db::schema::home_timezone_periods as periods;
@@ -28,7 +29,7 @@ pub struct PendingTimezone {
     pub effective_from: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, Queryable, Selectable)]
+#[derive(Debug, Clone, Queryable, Selectable, Serialize, Deserialize)]
 #[diesel(table_name = periods)]
 #[diesel(check_for_backend(diesel::pg::Pg))]
 struct PeriodRow {
@@ -49,7 +50,12 @@ impl From<PeriodRow> for TimezonePeriod {
 
 pub async fn read_for_client(home: &Home, auth: &AuthenticatedClient) -> Result<HomeTimezone> {
     active_membership(auth)?;
-    read_at(&home.db, Utc::now()).await
+    let rows = home
+        .cache
+        .get_or_load(&CacheKey::home_timezone(), || interact(&home.db, load_rows))
+        .await?;
+    let periods: Vec<TimezonePeriod> = rows.into_iter().map(TimezonePeriod::from).collect();
+    Ok(view(&periods, Utc::now()))
 }
 
 pub async fn set_for_client(
@@ -59,6 +65,7 @@ pub async fn set_for_client(
 ) -> Result<HomeTimezone> {
     require_owner(auth)?;
     let (timezone, changed) = apply(&home.db, auth.user_id(), timezone, Utc::now()).await?;
+    home.cache.forget(CacheKey::home_timezone()).await;
     if changed {
         home.emit(DeviceEvent::HomeTimezoneChanged);
     }
@@ -162,13 +169,17 @@ fn change(
 }
 
 pub(crate) fn load_periods(conn: &mut PgConnection) -> QueryResult<Vec<TimezonePeriod>> {
-    Ok(periods::table
-        .select(PeriodRow::as_select())
-        .order(periods::effective_from)
-        .load(conn)?
+    Ok(load_rows(conn)?
         .into_iter()
         .map(TimezonePeriod::from)
         .collect())
+}
+
+fn load_rows(conn: &mut PgConnection) -> QueryResult<Vec<PeriodRow>> {
+    periods::table
+        .select(PeriodRow::as_select())
+        .order(periods::effective_from)
+        .load(conn)
 }
 
 fn covering(periods: &[TimezonePeriod], now: DateTime<Utc>) -> Option<&TimezonePeriod> {
