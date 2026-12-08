@@ -141,6 +141,10 @@ impl HomeCache for ValkeyCache {
     fn clear(&self) -> CacheFuture<'_, ()> {
         Box::pin(async move { self.run(redis::cmd("FLUSHDB").arg("ASYNC")).await })
     }
+
+    fn ping(&self) -> CacheFuture<'_, ()> {
+        Box::pin(async move { self.run(&redis::cmd("PING")).await })
+    }
 }
 
 #[cfg(test)]
@@ -161,6 +165,22 @@ mod tests {
     fn a_prefix_pattern_matches_glob_characters_literally() {
         assert_eq!(prefix_pattern("nemu:rooms:"), "nemu:rooms:*");
         assert_eq!(prefix_pattern("a*b?[c]\\"), "a\\*b\\?\\[c\\]\\\\*");
+    }
+
+    #[tokio::test]
+    #[ignore = "needs CACHE_TEST_VALKEY_URL"]
+    async fn a_running_valkey_answers_a_ping() {
+        let _valkey = VALKEY.lock().await;
+        assert_eq!(valkey().ping().await, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn a_valkey_nobody_listens_for_does_not_answer_a_ping() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let cache = ValkeyCache::new(&format!("redis://127.0.0.1:{port}")).unwrap();
+        assert!(cache.ping().await.is_err());
     }
 
     #[tokio::test]

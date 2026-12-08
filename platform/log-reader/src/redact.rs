@@ -75,6 +75,7 @@ impl Redactor {
             Service::Core => core(line),
             Service::Postgresql => postgresql(line),
             Service::MqttBroker => mqtt_broker(&mut self.topic_list, line),
+            Service::Valkey => valkey(line),
             Service::Zigbee => zigbee(line),
             Service::Matter => matter(line),
             Service::Updater | Service::LogReader | Service::Archiver => journal(line),
@@ -393,6 +394,33 @@ fn mqtt_broker(topic_list: &mut Option<TopicList>, line: &str) -> Redacted {
         return Err(Unredactable);
     };
     Ok(format!("{stamp}{message}"))
+}
+
+static VALKEY_PREFIX: LazyLock<Regex> =
+    LazyLock::new(|| regex(r"^(\d+:[XCSM] \d{2} [A-Z][a-z]{2} \d{4} [\d:.]+ [.*#-] )(.*)$"));
+static VALKEY_SIGNAL: LazyLock<Regex> = LazyLock::new(|| {
+    regex(r"^\d+:signal-handler \(\d+\) Received SIG[A-Z]+ scheduling shutdown\.\.\.$")
+});
+static VALKEY_QUOTES_NO_VALUE: LazyLock<RegexSet> = LazyLock::new(|| {
+    RegexSet::new([
+        r"^WARNING Memory overcommit must be enabled! .* To fix this issue add 'vm\.overcommit_memory = 1' to /etc/sysctl\.conf and then reboot or run the command 'sysctl vm\.overcommit_memory=1' for this to take effect\.$",
+        r"^Static Module '\w+' successfully loaded \(version \d+\)$",
+    ])
+    .expect("redaction pattern")
+});
+
+fn valkey(line: &str) -> Redacted {
+    if VALKEY_SIGNAL.is_match(line) {
+        return Ok(line.to_string());
+    }
+    let parts = VALKEY_PREFIX.captures(line).ok_or(Unredactable)?;
+    let message = &parts[2];
+    if VALKEY_QUOTES_NO_VALUE.is_match(message) {
+        return Ok(line.to_string());
+    }
+    mask_spans(message, &['\'', '"'])
+        .map(|message| format!("{}{message}", &parts[1]))
+        .ok_or(Unredactable)
 }
 
 static Z2M_PREFIX: LazyLock<Regex> =

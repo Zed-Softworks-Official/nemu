@@ -79,8 +79,9 @@ describe('System reading formatting', () => {
         )
     })
 
-    it('gives the Archiver a Service log, and the links none', () => {
+    it('gives the Archiver and Valkey a Service log, and the links none', () => {
         assert.equal(hasServiceLog('archiver'), true)
+        assert.equal(hasServiceLog('valkey'), true)
         assert.equal(hasServiceLog('relayLink'), false)
     })
 
@@ -88,6 +89,7 @@ describe('System reading formatting', () => {
         assert.equal(serviceLabel('mqttBroker'), 'MQTT broker')
         assert.equal(serviceLabel('convexLink'), 'Convex link')
         assert.equal(serviceLabel('archiver'), 'Archiver')
+        assert.equal(serviceLabel('valkey'), 'Valkey')
         assert.equal(serviceLabel('threadBorderRouter'), 'Thread border router')
         assert.deepEqual(serviceStatusLabel, {
             up: 'Up',

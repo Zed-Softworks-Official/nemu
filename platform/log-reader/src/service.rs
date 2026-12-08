@@ -6,6 +6,7 @@ pub enum Service {
     Core,
     Postgresql,
     MqttBroker,
+    Valkey,
     Zigbee,
     Matter,
     Updater,
@@ -20,10 +21,11 @@ pub enum Origin {
 }
 
 impl Service {
-    pub const ALL: [Service; 8] = [
+    pub const ALL: [Service; 9] = [
         Service::Core,
         Service::Postgresql,
         Service::MqttBroker,
+        Service::Valkey,
         Service::Zigbee,
         Service::Matter,
         Service::Updater,
@@ -36,6 +38,7 @@ impl Service {
             Service::Core => Origin::Compose("nemu-core"),
             Service::Postgresql => Origin::Compose("postgres"),
             Service::MqttBroker => Origin::Compose("mosquitto"),
+            Service::Valkey => Origin::Compose("valkey"),
             Service::Zigbee => Origin::Compose("zigbee2mqtt"),
             Service::Matter => Origin::Compose("nemu-matter"),
             Service::Updater => Origin::Journald("nemu-updater.service"),

@@ -23,6 +23,11 @@ pub trait HomeCache: Send + Sync {
     fn delete<'a>(&'a self, key: &'a str) -> CacheFuture<'a, ()>;
     fn delete_prefix<'a>(&'a self, prefix: &'a str) -> CacheFuture<'a, ()>;
     fn clear(&self) -> CacheFuture<'_, ()>;
+    fn ping(&self) -> CacheFuture<'_, ()>;
+
+    fn configured(&self) -> bool {
+        true
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -332,6 +337,13 @@ impl Cache {
         !freshness.dirty
     }
 
+    pub async fn answers(&self) -> Option<bool> {
+        if !self.port.configured() {
+            return None;
+        }
+        Some(self.port.ping().await.is_ok())
+    }
+
     fn mark_dirty(&self, error: &CacheFailure) {
         tracing::warn!(%error, "the Home cache missed an invalidation; it is cleared once it answers");
         self.freshness().dirty = true;
@@ -366,5 +378,13 @@ impl HomeCache for NoCache {
 
     fn clear(&self) -> CacheFuture<'_, ()> {
         Self::unavailable()
+    }
+
+    fn ping(&self) -> CacheFuture<'_, ()> {
+        Self::unavailable()
+    }
+
+    fn configured(&self) -> bool {
+        false
     }
 }
