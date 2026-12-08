@@ -422,6 +422,30 @@ async fn a_service_status_change_moves_its_since() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_health_sample_observes_a_service_change_without_a_system_status_read() {
+    let _home = nemu_db::HOME_TABLES.lock().await;
+    let household = household().await;
+    let down_since = since(&household.status().await, "zigbee");
+
+    household
+        .home
+        .state
+        .health
+        .set_bridge(nemu_home::devices::Protocol::Zigbee, true);
+    household.home.state.system.advance(Duration::minutes(10));
+    household.sample().await;
+    household.home.state.system.advance(Duration::minutes(5));
+
+    let up_since = since(&household.status().await, "zigbee");
+    assert!(up_since >= down_since + Duration::minutes(10), "{up_since}");
+    assert!(
+        up_since < down_since + Duration::minutes(15),
+        "the change is dated by the sample, not the later read: {up_since}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn the_archiver_is_up_while_it_answers() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     let mut household = household().await;
