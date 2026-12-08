@@ -271,7 +271,7 @@ impl Cache {
             .set(key.as_str(), bytes, key.namespace.ttl())
             .await
         {
-            tracing::debug!(%error, key = key.as_str(), "writing the Home cache failed");
+            self.mark_dirty(&error);
             return;
         }
         if self.generation() != loaded_at
