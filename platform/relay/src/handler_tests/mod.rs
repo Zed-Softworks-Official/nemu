@@ -772,6 +772,30 @@ async fn a_replayed_counter_is_refused_even_after_a_restart() {
 
 #[tokio::test]
 #[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+async fn a_replayed_request_is_refused_while_its_answer_is_cached() {
+    let _home = test_support::HOME_TABLES.lock().await;
+    let home = Home::new().await;
+    let mut client = home.client("user_owner", "owner", 1).await;
+    let rooms = client.seal("r1", json!({ "type": "getRooms" }));
+    assert_eq!(home.exchange(&client, &rooms).await["type"], "rooms");
+    let members = client.seal("r2", json!({ "type": "listMembers" }));
+    assert_eq!(home.exchange(&client, &members).await["type"], "members");
+    let room = client.seal("r3", json!({ "type": "createRoom", "name": "Warm Room" }));
+    assert_eq!(home.exchange(&client, &room).await["type"], "room");
+    let rooms_again = client.seal("r4", json!({ "type": "getRooms" }));
+    assert_eq!(home.exchange(&client, &rooms_again).await["type"], "rooms");
+
+    for sent in [&rooms, &members, &room, &rooms_again] {
+        let replayed = home.exchange(&client, sent).await;
+        assert_eq!(error_code(&replayed), "replayed", "{replayed}");
+        let replayed = home.exchange_on(home.local_link(), &client, sent).await;
+        assert_eq!(error_code(&replayed), "replayed", "{replayed}");
+    }
+    assert_eq!(home.count_rooms("Warm Room").await, 1);
+}
+
+#[tokio::test]
+#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
 async fn a_counter_behind_the_window_is_refused_with_the_highest_seen() {
     let _home = test_support::HOME_TABLES.lock().await;
     let home = Home::new().await;
