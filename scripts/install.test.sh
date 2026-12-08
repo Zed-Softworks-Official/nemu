@@ -48,7 +48,19 @@ if [[ -f "$root/apps/web/public/install.sh" ]] && ! cmp -s "$root/scripts/instal
   fail "apps/web/public/install.sh differs from scripts/install.sh"
 fi
 
+# A Home's .env gets a Valkey password once, beside the PostgreSQL one.
+env_file="$stubs/env"
+printf 'POSTGRES_PASSWORD=pg\nTZ=UTC' >"$env_file"
+NEMU_INSTALL_SOURCED=1 sh -c '. "$1"; ensure_valkey_password "$2"; ensure_valkey_password "$2"' sh "$root/scripts/install.sh" "$env_file"
+grep -qx 'POSTGRES_PASSWORD=pg' "$env_file" || fail "the PostgreSQL password changed: $(cat "$env_file")"
+grep -qx 'TZ=UTC' "$env_file" || fail "the last line lost its value: $(cat "$env_file")"
+[[ "$(grep -c '^VALKEY_PASSWORD=' "$env_file")" == 1 ]] || fail "want one Valkey password: $(cat "$env_file")"
+grep -qE '^VALKEY_PASSWORD=[0-9a-f]{48}$' "$env_file" || fail "the Valkey password is not 48 hex digits: $(cat "$env_file")"
+printf 'VALKEY_PASSWORD=chosen\n' >"$env_file"
+NEMU_INSTALL_SOURCED=1 sh -c '. "$1"; ensure_valkey_password "$2"' sh "$root/scripts/install.sh" "$env_file"
+[[ "$(cat "$env_file")" == "VALKEY_PASSWORD=chosen" ]] || fail "an existing Valkey password was replaced: $(cat "$env_file")"
+
 if [[ "$failed" -ne 0 ]]; then
   exit 1
 fi
-echo "ok - install.sh prints a claim link with the Controller ID"
+echo "ok - install.sh prints a claim link with the Controller ID and keeps a Valkey password"

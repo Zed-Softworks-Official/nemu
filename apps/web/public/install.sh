@@ -296,6 +296,19 @@ random_hex() {
   fi
 }
 
+# Core's cache (ADR-0051) needs a password, made like the PostgreSQL one. A
+# Home that has one keeps it.
+ensure_valkey_password() {
+  file="$1"
+  if grep -q '^VALKEY_PASSWORD=' "${file}"; then
+    return 0
+  fi
+  if [ -s "${file}" ] && [ -n "$(tail -c 1 "${file}")" ]; then
+    printf '\n' >>"${file}"
+  fi
+  printf 'VALKEY_PASSWORD=%s\n' "$(random_hex)" >>"${file}"
+}
+
 detect_zigbee_device() {
   if [ -n "${ARG_ZIGBEE_DEVICE:-}" ]; then
     printf '%s\n' "${ARG_ZIGBEE_DEVICE}"
@@ -467,6 +480,7 @@ EOF
     log "Keeping existing ${ENV_FILE}"
     write_env_overrides "${convex_site_url}" "${controller_name}" "${zigbee_dev}" "${clerk_issuer}"
   fi
+  ensure_valkey_password "${ENV_FILE}"
 
   if [ -n "${convex_site_url}" ]; then
     log "Convex site URL: ${convex_site_url}"

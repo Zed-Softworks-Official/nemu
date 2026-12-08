@@ -5,13 +5,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::ReleaseChannel;
 
-pub const RELEASE_SERVICES: [&str; 5] = [
+pub const RELEASE_SERVICES: [&str; 6] = [
     "mosquitto",
     "zigbee2mqtt",
     "nemu-matter",
     "postgres",
     "nemu-core",
+    "valkey",
 ];
+
+const SERVICES_OLDER_RELEASES_LACK: [&str; 1] = ["valkey"];
 
 pub(crate) const STACK_FILES: [&str; 2] = ["docker-compose.yml", "mosquitto/mosquitto.conf"];
 
@@ -170,12 +173,12 @@ fn pins_every_service(manifest: &ReleaseManifest) -> bool {
             && image_is_repository(&service.image)
     });
     let required_once = RELEASE_SERVICES.iter().all(|required| {
-        manifest
+        let listed = manifest
             .services
             .iter()
             .filter(|service| service.service == *required)
-            .count()
-            == 1
+            .count();
+        listed == 1 || (listed == 0 && SERVICES_OLDER_RELEASES_LACK.contains(required))
     });
     listed_are_pinned && required_once
 }
