@@ -1,0 +1,22 @@
+7:M 08 Dec 2026 08:51:07.247 * Reading config from stdin
+7:M 08 Dec 2026 08:51:07.247 # WARNING Memory overcommit must be enabled! Without it, a background save or replication may fail under low memory condition. Being disabled, it can also cause failures without low memory condition, see https://github.com/jemalloc/jemalloc/issues/1328. To fix this issue add 'vm.overcommit_memory = 1' to /etc/sysctl.conf and then reboot or run the command 'sysctl vm.overcommit_memory=1' for this to take effect.
+7:M 08 Dec 2026 08:51:07.247 * oO0OoO0OoO0Oo Valkey is starting oO0OoO0OoO0Oo
+7:M 08 Dec 2026 08:51:07.247 * Valkey version=9.2.1, bits=64, commit=00000000, modified=1, pid=7, just started
+7:M 08 Dec 2026 08:51:07.247 * Configuration loaded
+7:M 08 Dec 2026 08:51:07.247 * Increased maximum number of open files to 10032 (it was originally set to 1024).
+7:M 08 Dec 2026 08:51:07.277 * monotonic clock: X86 TSC @ 4691.62 ticks/us
+7:M 08 Dec 2026 08:51:07.277 * Running mode=standalone, port=6379.
+7:M 08 Dec 2026 08:51:07.278 * Static Module 'lua' successfully loaded (version 1)
+7:M 08 Dec 2026 08:51:07.278 * Server initialized
+7:M 08 Dec 2026 08:51:07.278 * Ready to accept connections tcp
+7:M 08 Dec 2026 08:51:08.000 - Accepted '[redacted]' with "[redacted]"
+7:signal-handler (1796719869) Received SIGTERM scheduling shutdown...
+7:M 08 Dec 2026 08:51:09.383 * User requested shutdown...
+7:M 08 Dec 2026 08:51:09.383 * Module lua unloaded
+7:M 08 Dec 2026 08:51:09.383 # Valkey is now ready to exit, bye bye...
+7:M 08 Dec 2026 08:51:09.746 * Reading config from stdin
+
+[redacted line]
+[redacted line]
+[redacted line]
+[redacted line]

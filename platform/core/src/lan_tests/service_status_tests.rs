@@ -89,25 +89,31 @@ async fn the_relay_link_is_listed_only_once_a_relay_is_configured() {
     assert_eq!(status_of(&household, "relayLink").await, "down");
 }
 
-async fn with_valkey(valkey: Arc<nemu_home::test_support::MemoryCache>) -> Household {
+const VALKEY_DATABASE_OF_ITS_OWN: u8 = 3;
+
+async fn with_valkey(url: &str) -> Household {
     let mut household = household().await;
+    let valkey = Arc::new(crate::valkey_cache::ValkeyCache::new(url).unwrap());
     household.home.state.cache = nemu_home::test_support::cache_over(valkey);
     household.home = household.home.rebuilt();
     household
 }
 
 #[tokio::test]
-#[ignore = "requires the isolated PostgreSQL database created by the verification script"]
+#[ignore = "requires the isolated PostgreSQL database and Valkey created by the verification script"]
 async fn valkey_is_listed_only_once_core_has_one_and_follows_its_pings() {
     let _home = nemu_db::HOME_TABLES.lock().await;
     assert!(!listed(&household().await.status().await, "valkey"));
 
-    let answering = with_valkey(Arc::default()).await;
+    let url = std::env::var("CACHE_TEST_VALKEY_URL")
+        .expect("CACHE_TEST_VALKEY_URL must name a throwaway Valkey");
+    let answering = with_valkey(&format!("{url}/{VALKEY_DATABASE_OF_ITS_OWN}")).await;
     assert_eq!(status_of(&answering, "valkey").await, "up");
 
-    let silent = Arc::new(nemu_home::test_support::MemoryCache::default());
-    silent.refuse_pings();
-    let silent = with_valkey(silent).await;
+    let nobody = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = nobody.local_addr().unwrap().port();
+    drop(nobody);
+    let silent = with_valkey(&format!("redis://127.0.0.1:{port}")).await;
     assert_eq!(status_of(&silent, "valkey").await, "down");
 }
 

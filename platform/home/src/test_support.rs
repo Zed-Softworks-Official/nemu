@@ -206,18 +206,12 @@ type Stored = (Vec<u8>, std::time::Instant);
 pub struct MemoryCache {
     values: std::sync::Mutex<std::collections::HashMap<String, Stored>>,
     refuses_deletes: std::sync::atomic::AtomicBool,
-    refuses_pings: std::sync::atomic::AtomicBool,
     delayed_writes: std::sync::Mutex<Option<Vec<(String, Stored)>>>,
 }
 
 impl MemoryCache {
     pub fn refuse_deletes(&self) {
         self.refuses_deletes
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-
-    pub fn refuse_pings(&self) {
-        self.refuses_pings
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
@@ -305,15 +299,7 @@ impl crate::cache::HomeCache for MemoryCache {
     }
 
     fn ping(&self) -> crate::cache::CacheFuture<'_, ()> {
-        Box::pin(async move {
-            if self
-                .refuses_pings
-                .load(std::sync::atomic::Ordering::Relaxed)
-            {
-                return Err(crate::cache::CacheFailure("the test refused".to_string()));
-            }
-            Ok(())
-        })
+        Box::pin(async { Ok(()) })
     }
 }
 
